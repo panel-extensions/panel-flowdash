@@ -1316,3 +1316,170 @@ class TestBlockResize:
         resize._handle_msg({"index": 2, "height": None})
         # Clamping to the minimum height is left to the report view.
         assert calls == [(1, 402, False), (1, 20, True), (2, None, False)]
+
+
+class Opaque:
+    """A value no placeholder can write out, such as a source or a chart."""
+
+
+@register(
+    page=False,
+    component=True,
+    title="Sales",
+    provides=[
+        {"key": "table", "type": "DataFrame"},
+        {"key": "totals", "type": "DataFrame"},
+        {"key": "empty", "type": "DataFrame"},
+        {"key": "source", "type": "any"},
+    ],
+)
+def sales(config):
+    import pandas as pd
+
+    config.table = pd.DataFrame(
+        {"region": ["EMEA", "APAC", "AMER"], "revenue": [120.5, 80.0, 99.0]}
+    )
+    config.totals = pd.DataFrame({"revenue": [299.5], "best": ["EMEA"]})
+    config.empty = pd.DataFrame({"revenue": []})
+    config.source = Opaque()
+    return "sales"
+
+
+VALUES_DOC = """\
+flowdash: 1
+title: Values
+nodes:
+  m: {component: R/metrics, position: [0, 0]}
+  sales: {component: R/sales, config: {title: Sales by region}, position: [0, 200]}
+  shown: {component: R/chart, position: [300, 0]}
+  pick: {component: R/region, position: [600, 0]}
+edges:
+- {from: sales.totals, to: shown.value}
+layout:
+  tiles:
+  - {node: m}
+  - {node: sales}
+  - {node: shown}
+  - {node: pick}
+"""
+
+VALUES_REPORT = """\
+report:
+  blocks:
+  - text: Picked {{ pick.region }}.
+  - node: shown
+"""
+
+
+class TestValueChoices:
+    @pytest.fixture
+    def values_editor(self):
+        editor = FlowDash(
+            components={**COMPONENTS, "R/sales": sales},
+            include_builtin_components=False,
+            notifications=False,
+            user="alice",
+        )
+        editor.new_dashboard("Values")
+        editor.import_dashboard(VALUES_DOC + VALUES_REPORT)
+        yield editor
+        editor.dispose()
+
+    def test_offers_single_values_named_and_previewed(self, values_editor):
+        from panel_flowdash.report import value_choices
+
+        choices = {c["ref"]: c for c in value_choices(values_editor)}
+        assert choices["m.total"]["label"] == "m.total"
+        assert choices["m.total"]["secondary"] == "1,234,567.891"
+        assert choices["m.info.share"]["label"] == "m.info · share"
+        assert choices["m.info.share"]["secondary"] == "0.256"
+        # A node's own title comes before the preview; a one-port node is named alone.
+        assert choices["sales.totals.revenue"]["label"] == "sales.totals · revenue"
+        assert choices["sales.totals.revenue"]["secondary"] == "Sales by region · 299.5"
+        assert choices["pick.region"]["label"] == "pick"
+        assert choices["pick.region"]["secondary"] == "EMEA"
+        # Only the first row of a longer table is quotable, so it is under More.
+        first = choices["sales.table.region"]
+        assert first["more"] and first["secondary"] == "Sales by region · EMEA · first of 3 rows"
+        assert not choices["sales.totals.best"]["more"]
+
+    def test_leaves_out_what_prose_cannot_quote(self, values_editor):
+        from panel_flowdash.report import value_choices
+
+        refs = [c["ref"] for c in value_choices(values_editor)]
+        # Sources and other objects, tables without rows and anything holding one are left out.
+        assert not [r for r in refs if r.startswith(("sales.source", "sales.empty", "m.secret"))]
+        assert not [r for r in refs if r.startswith("m.nested")]
+        assert "sales.table" not in refs and "sales.totals" not in refs
+        assert SECRET not in json.dumps(value_choices(values_editor))
+        assert len(refs) == len(set(refs))
+
+    def test_orders_the_reports_nodes_first(self, values_editor):
+        from panel_flowdash.report import value_choices
+
+        refs = [c["ref"] for c in value_choices(values_editor) if not c["more"]]
+        # The text quotes pick, the report shows a chart fed by sales.totals, then the rest.
+        assert refs[:3] == ["pick.region", "sales.totals.revenue", "sales.totals.best"]
+        assert refs.index("m.total") > 2
+        more = [c["more"] for c in value_choices(values_editor)]
+        assert more == sorted(more)
+
+    def test_restricted_nodes_are_not_offered(self, values_editor, monkeypatch):
+        from panel_flowdash.report import value_choices
+
+        monkeypatch.setattr(values_editor, "_node_restricted", lambda iid: iid == "m")
+        assert not [c for c in value_choices(values_editor) if c["ref"].startswith("m.")]
+
+    def test_a_number_a_kpi_shows_is_quoted_in_its_format(self):
+        from panel_flowdash.report import render_report_text, value_choices
+
+        editor = FlowDash({}, notifications=False, editable=True)
+        editor.import_dashboard(
+            "flowdash: 1\ntitle: Plant\nnodes:\n"
+            "  level: {component: Widgets/Slider, config: {label: Level, default_value: 40}, "
+            "position: [0, 0]}\n"
+            "  output: {component: Widgets/KPI, config: {label: Output, format: '.1f'}, "
+            "position: [300, 0]}\n"
+            "edges:\n- {from: level.selected, to: output.value}\n"
+            "layout:\n  tiles:\n  - {node: level}\n  - {node: output}\n"
+        )
+        try:
+            choice = next(c for c in value_choices(editor) if c["ref"].startswith("level."))
+            assert choice == {
+                "label": "level",
+                "secondary": "Level · 40.0",
+                "ref": "level.selected:.1f",
+                "more": False,
+            }
+            assert ">40.0<" in render_report_text(editor, f"{{{{ {choice['ref']} }}}}", "v")
+        finally:
+            editor.dispose()
+
+    def test_the_text_editor_lists_values_with_a_more_group(self):
+        from panel_flowdash.ui.report_editing import TextBlockEditor
+
+        offered = [
+            {"label": "a", "secondary": "1", "ref": "a.value"},
+            {
+                "label": "t · x",
+                "secondary": "EMEA · first of 3 rows",
+                "ref": "t.rows.x",
+                "more": True,
+            },
+        ]
+        calls = []
+        text = TextBlockEditor(
+            "", "", on_commit=lambda _: None, choices=lambda: calls.append(1) or offered
+        )
+        assert text.value_list.items[0]["label"] == "No values to insert"
+        text._open_values()
+        assert calls == [1] and text.value_popup.open
+        items = text.value_list.items
+        assert [i["label"] for i in items] == ["a", "More"]
+        assert items[0]["secondary"] == "1"
+        assert items[1]["items"][0]["ref"] == "t.rows.x"
+        text._on_value(items[1])
+        assert text.value_popup.open
+        text._on_value(items[0])
+        assert not text.value_popup.open
+        assert text.editor.value == "{{ a.value }}"
