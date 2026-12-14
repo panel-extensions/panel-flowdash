@@ -1,6 +1,7 @@
 """Tests for the choices config fields offer, from declared columns and the config_choices hook."""
 
 import asyncio
+import datetime as dt
 import enum
 import json
 import time
@@ -28,7 +29,12 @@ from panel_flowdash.ui.choice_widgets import (
     choice_widget,
     plain_widget,
 )
+from panel_flowdash.ui.column_types import column_type, icon_token
 from panel_flowdash.ui.status_bar import select_on_canvas
+
+NUMBER = icon_token("number")
+TEXT = icon_token("text")
+DATETIME = icon_token("datetime")
 
 
 class LazyTable:
@@ -214,6 +220,26 @@ class TestColumns:
             ("t", "datetime"),
         ]
 
+    def test_columns_of_extension_dtypes_keep_their_names(self):
+        pa = pytest.importorskip("pyarrow")
+        frame = pd.DataFrame(
+            {
+                "p": pd.Series([pd.Period("2020-01", "M")]),
+                "l": pd.Series([[1]], dtype=pd.ArrowDtype(pa.list_(pa.int64()))),
+                "r": pd.Series([{"a": 1}], dtype=pd.ArrowDtype(pa.struct([("a", pa.int64())]))),
+                "d": pd.Series([dt.date(2020, 1, 1)], dtype=pd.ArrowDtype(pa.date32())),
+                "o": pd.Series([{"a": 1}], dtype=object),
+            }
+        )
+        types = dict(columns_of(frame))
+        assert {name: column_type(kind) for name, kind in types.items()} == {
+            "p": "date",
+            "l": "list",
+            "r": "struct",
+            "d": "date",
+            "o": "text",
+        }
+
     def test_columns_of_a_value_that_is_not_tabular(self):
         assert columns_of(None) is None
         assert columns_of([1, 2]) is None
@@ -234,9 +260,9 @@ class TestColumns:
 
 class TestChoicesValue:
     def test_labels_show_types(self):
-        choices = Choices(["a", "b"], types={"a": "integer"})
-        assert choices.labelled() == {"a (integer)": "a", "b": "b"}
-        assert choices.values() == ["a", "b"]
+        choices = Choices(["a", "b", "c"], types={"a": "integer", "c": "table"})
+        assert choices.labelled() == {f"{NUMBER} a": "a", "b": "b", "c (table)": "c"}
+        assert choices.values() == ["a", "b", "c"]
 
     def test_a_dict_keeps_its_labels(self):
         assert Choices({"First": 1}).labelled() == {"First": 1}
@@ -336,7 +362,7 @@ class TestChoiceWidget:
     def test_a_restricted_field_is_a_dropdown(self):
         spec = choice_widget(param.String(), Choices(["a", "b"], types={"a": "string"}), "a")
         assert issubclass(spec["type"], pmui.Select)
-        assert spec["options"] == {EMPTY: "", "a (string)": "a", "b": "b"}
+        assert spec["options"] == {EMPTY: "", f"{TEXT} a": "a", "b": "b"}
 
     def test_a_text_field_can_always_be_cleared(self):
         assert choice_widget(param.String(), Choices(["a"]), "")["options"] == {
@@ -444,9 +470,9 @@ class TestInspectorChoices:
         assert isinstance(column, pmui.Select)
         assert column.options == {
             EMPTY: "",
-            "state (string)": "state",
-            "year (integer)": "year",
-            "capacity (number)": "capacity",
+            f"{TEXT} state": "state",
+            f"{NUMBER} year": "year",
+            f"{NUMBER} capacity": "capacity",
         }
         assert isinstance(form._widgets["columns"], pmui.MultiChoice)
         assert not isinstance(form._widgets["label"], (pmui.Select, pmui.AutocompleteInput))
@@ -468,7 +494,7 @@ class TestInspectorChoices:
         await _settle()
         editor._component_instances[frame].wide = True
         await _settle()
-        assert "when (datetime)" in _form(editor)._widgets["column"].options
+        assert f"{DATETIME} when" in _form(editor)._widgets["column"].options
 
     async def test_disconnecting_drops_the_choices(self, editor):
         frame, pick = editor.add_component("Demo/frame"), editor.add_component("Demo/pick")

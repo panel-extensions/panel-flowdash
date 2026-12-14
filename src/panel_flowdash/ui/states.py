@@ -15,6 +15,7 @@ import param
 from panel.viewable import Viewable, Viewer
 
 from panel_flowdash.auth import ANONYMOUS_USER
+from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tokens import RADIUS, SURFACE_CARD, WIDTH, m, px
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
@@ -196,6 +197,7 @@ def dashboard_not_found(
             margin=0,
             max_width=420,
             sizing_mode="stretch_width",
+            sx={"bgcolor": SURFACE_CARD},
         )
         body.append(
             pn.Row(
@@ -782,8 +784,8 @@ class UnsavedChangesDialog(Viewer):
         self.leave_button = pmui.Button(
             label="Leave without saving", color="error", variant="text", margin=0
         )
-        self.stay_button = pmui.Button(label="Keep editing", variant="text", margin=0)
-        self.save_button = pmui.Button(label="Save and leave", variant="contained", margin=0)
+        self.stay_button = cancel_button("Keep editing")
+        self.save_button = primary_button("Save and leave")
         self._answered = threading.Lock()
         self.leave_button.on_click(self._answer_with("on_leave"))
         self.stay_button.on_click(self._answer_with("on_stay"))
@@ -792,11 +794,12 @@ class UnsavedChangesDialog(Viewer):
             margin=(0, 0, 8, 0), sizing_mode="stretch_width", stylesheets=[_CHANGES_CSS]
         )
         self.changes: list[tuple[str, str]] = []
-        self.dialog = pmui.Dialog(
-            objects=[self._changes],
-            actions=[self.leave_button, pn.layout.HSpacer(), self.stay_button, self.save_button],
+        self.dialog = make_dialog(
+            self._changes,
             title="Save changes before leaving?",
-            open=False,
+            primary=self.save_button,
+            cancel=self.stay_button,
+            extra=[self.leave_button],
         )
         self.dialog.param.watch(self._on_dismissed, "open")
 

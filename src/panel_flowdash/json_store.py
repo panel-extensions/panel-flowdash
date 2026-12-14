@@ -302,6 +302,24 @@ class JSONFolderAssetStore(BaseAssetStore):
             self._comments_path(asset_id).unlink(missing_ok=True)
         return True
 
+    def delete_asset_unless_discussed(
+        self, user_id: str, asset_id: str, expected_revision: int | None = None
+    ) -> bool:
+        self._check_writable()
+        with self._locked():
+            model = self._load_any(asset_id)
+            if model is None or model.user_id != user_id:
+                return False
+            if expected_revision is not None and model.revision != expected_revision:
+                return False
+            document = self.load_comments(asset_id)
+            if any(not c.get("thread") for c in document.get("comments") or []):
+                return False
+            (self.path / f"{asset_id}.json").unlink(missing_ok=True)
+            self._history_path(asset_id).unlink(missing_ok=True)
+            self._comments_path(asset_id).unlink(missing_ok=True)
+        return True
+
     def _comments_path(self, asset_id: str) -> Path:
         return self.path / _COMMENTS_DIR / f"{asset_id}.json"
 

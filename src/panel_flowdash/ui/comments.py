@@ -13,7 +13,6 @@ from panel.viewable import Viewer
 
 from panel_flowdash.comments import (
     _MENTION,
-    MAX_BODY,
     Comment,
     CommentAccess,
     CommentError,
@@ -22,19 +21,39 @@ from panel_flowdash.comments import (
     anchor_key,
     open_counts,
 )
+from panel_flowdash.ui.text_editor import TextEditor, heading_css, render_markdown_html
 
 _BODY_CSS = """
 :host { width: 100%; }
 .fd-comment-meta { color: var(--mui-palette-text-secondary); font-size: 0.75rem; }
 .fd-comment-author { color: var(--mui-palette-text-primary); font-weight: 500; }
-.fd-comment-body { font-size: 0.875rem; overflow-wrap: anywhere; margin-top: 2px; }
+.fd-comment-body { font-size: 0.875rem; overflow-wrap: anywhere; margin-top: 2px; line-height: 1.5; }
+.fd-comment-body > :first-child { margin-top: 0; }
+.fd-comment-body > :last-child { margin-bottom: 0; }
+.fd-comment-body p, .fd-comment-body ul, .fd-comment-body ol, .fd-comment-body pre { margin: 4px 0; }
+.fd-comment-body ul, .fd-comment-body ol { padding-left: 24px; }
+.fd-comment-body a { color: var(--mui-palette-primary-text, var(--mui-palette-primary-main)); }
+.fd-comment-body code {
+  font-family: "Roboto Mono", monospace; font-size: 0.8125rem; padding: 0 4px;
+  border-radius: var(--fd-radius-sm, 4px); background: var(--mui-palette-action-hover, rgba(127, 127, 127, 0.12));
+}
+.fd-comment-body pre {
+  padding: 8px; overflow-x: auto; border-radius: var(--fd-radius-sm, 4px);
+  background: var(--mui-palette-action-hover, rgba(127, 127, 127, 0.12));
+}
+.fd-comment-body pre code { padding: 0; background: none; }
+{headings}
 .fd-comment-mention { color: var(--mui-palette-primary-main); font-weight: 500; }
 .fd-comment-deleted { color: var(--mui-palette-text-secondary); font-style: italic; }
 """
+_BODY_CSS = _BODY_CSS.replace("{headings}", heading_css("small", ".fd-comment-body"))
 
 
 def comment_html(comment: Comment) -> str:
-    """Return a comment as HTML: its author, when and its text, escaped, with mentions marked."""
+    """Return a comment as HTML: its author, when and its text as sanitized Markdown, with mentions marked.
+
+    Line breaks are kept, so a comment typed as plain text reads as it was typed.
+    """
     when = _when(comment.created)
     edited = " · edited" if comment.edited else ""
     meta = (
@@ -43,9 +62,9 @@ def comment_html(comment: Comment) -> str:
     )
     if comment.deleted:
         return f'{meta}<div class="fd-comment-body fd-comment-deleted">Comment deleted</div>'
-    body = html.escape(comment.body)
-    body = _MENTION.sub(r'<span class="fd-comment-mention">@\1</span>', body)
-    body = body.replace("\n", "<br>")
+    body = render_markdown_html(
+        comment.body, breaks=True, highlight=(_MENTION, "fd-comment-mention")
+    )
     return f'{meta}<div class="fd-comment-body">{body}</div>'
 
 
@@ -131,13 +150,13 @@ class CommentsPanel(Viewer):
         self._context = pmui.Typography(variant="caption", margin=0, visible=False)
         self._cancel_button = _button("Cancel", visible=False)
         self._cancel_button.on_click(lambda _event: self._reset_composer())
-        self.input = pmui.TextAreaInput(
+        self.input = TextEditor(
             placeholder="Add a comment. Mention someone with @name, or pick them below.",
-            max_length=MAX_BODY,
-            rows=3,
-            auto_grow=True,
-            sizing_mode="stretch_width",
-            margin=0,
+            min_rows=3,
+            max_rows=12,
+            on_submit=lambda _text: self.post(),
+            on_cancel=self._cancel_composer,
+            headings="small",
             css_classes=["fd-comment-input"],
         )
         self.mention = pmui.AutocompleteInput(
@@ -280,7 +299,12 @@ class CommentsPanel(Viewer):
             variant="outlined",
             margin=0,
             sizing_mode="stretch_width",
-            sx={"p": 1.5, "gap": "8px", "opacity": 0.75 if thread.resolved else 1},
+            sx={
+                "p": 1.5,
+                "gap": "8px",
+                "bgcolor": "transparent",
+                "opacity": 0.75 if thread.resolved else 1,
+            },
             css_classes=classes,
         )
 
@@ -312,9 +336,7 @@ class CommentsPanel(Viewer):
         name = event.new
         if not name:
             return
-        text = self.input.value_input or self.input.value or ""
-        spacer = "" if not text or text.endswith((" ", "\n")) else " "
-        self.input.value = f"{text}{spacer}@{name} "
+        self.input.insert(f"@{name} ")
         self.mention.value = ""
 
     def _start_reply(self, thread: Thread):
@@ -332,9 +354,13 @@ class CommentsPanel(Viewer):
         self._context.visible = self._cancel_button.visible = True
         self.post_button.label = "Save"
 
+    def _cancel_composer(self, _text: str = ""):
+        if self._reply_to is not None or self._editing is not None:
+            self._reset_composer()
+
     def _reset_composer(self):
         self._reply_to = self._editing = None
-        self.input.value = ""
+        self.input.clear()
         self._context.visible = self._cancel_button.visible = False
         self.post_button.label = "Comment"
 

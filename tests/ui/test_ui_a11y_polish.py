@@ -138,7 +138,7 @@ def test_escape_dismisses_the_import_dialog_and_drops_the_file(page):
     editor = app._editor
     editor._pending_import = editor.to_model()
     editor._import_dialog.open = True
-    dialog = page.get_by_role("dialog").filter(has_text="Load dashboard file")
+    dialog = page.get_by_role("dialog").filter(has_text="Replace the canvas?")
     expect(dialog).to_be_visible()
     page.keyboard.press("Escape")
     expect(dialog).to_be_hidden()

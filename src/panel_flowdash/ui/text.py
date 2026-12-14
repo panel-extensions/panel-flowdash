@@ -106,15 +106,22 @@ def markdown_pane(object: t.Any = "", **params) -> pn.pane.Markdown:
     return _NoMathMarkdown(object, **params)
 
 
-def markdown_renderer(preset: str = "commonmark", new_tab: bool = True) -> MarkdownIt:
+def markdown_renderer(
+    preset: str = "commonmark",
+    new_tab: bool = True,
+    *,
+    breaks: bool = False,
+    nofollow: bool = False,
+) -> MarkdownIt:
     """Return a Markdown renderer that shows raw HTML as typed.
 
     With *new_tab* its links open in a new tab, since a link followed in the
     app's own tab would leave the dashboard and any unsaved edits behind; a
     link to an anchor on the page stays in it. Exported documents keep plain
-    links.
+    links. *breaks* turns each line break into ``<br>``, *nofollow* adds
+    ``nofollow`` to the links' ``rel``.
     """
-    md = MarkdownIt(preset, {"html": False})
+    md = MarkdownIt(preset, {"html": False, "breaks": breaks})
     if not new_tab:
         return md
 
@@ -122,9 +129,10 @@ def markdown_renderer(preset: str = "commonmark", new_tab: bool = True) -> Markd
         token = tokens[idx]
         if not str(token.attrGet("href") or "").startswith("#"):
             token.attrSet("target", "_blank")
-            token.attrSet("rel", "noopener noreferrer")
+            token.attrSet("rel", rel)
         return renderer.renderToken(tokens, idx, options, env)
 
+    rel = "noopener noreferrer nofollow" if nofollow else "noopener noreferrer"
     md.add_render_rule("link_open", link_open)
     return md
 

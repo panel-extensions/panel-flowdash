@@ -9,8 +9,8 @@ import panel_material_ui as pmui
 import param
 from panel.custom import Child
 
-from panel_flowdash.ui.flush_tables import FLUSH_TABLES_CLASS
-from panel_flowdash.ui.tokens import SPACE
+from panel_flowdash.ui.flush_tables import FLUSH_TABLES_CLASS, FRAME_SURFACE
+from panel_flowdash.ui.tokens import SPACE, SURFACE_CARD
 from panel_flowdash.ui.waiting import WaitingPlaceholder
 from panel_flowdash.ui.warning_note import WarningNote
 
@@ -103,6 +103,7 @@ _TILE_CSS = """
   min-width: 0;
 }
 :host {
+  FRAME_SURFACE: var(--fd-surface-page, var(--mui-palette-background-default));
   border: 1px solid transparent;
   border-radius: 12px;
   box-sizing: border-box;
@@ -119,7 +120,8 @@ _TILE_CSS = """
   min-width: 0 !important;
 }
 :host(.flowdash-tile-framed) {
-  background-color: var(--mui-palette-background-paper, var(--panel-surface-color, #fff));
+  FRAME_SURFACE: SURFACE_CARD;
+  background-color: SURFACE_CARD;
   border: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
   border-radius: 12px;
   box-sizing: border-box;
@@ -128,7 +130,7 @@ _TILE_CSS = """
   position: relative;
 }
 :host(.flowdash-tile-floating) .flowdash-tile-header {
-  background-color: var(--mui-palette-background-paper, var(--panel-surface-color, #fff));
+  background-color: SURFACE_CARD;
   border: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
   border-radius: 8px;
   opacity: 0;
@@ -194,6 +196,7 @@ _TILE_CSS = """
   pointer-events: auto;
 }
 """.replace("NOTES_TOP", str(_NOTES_TOP)).replace("NOTE_GAP", str(_NOTE_GAP))
+_TILE_CSS = _TILE_CSS.replace("FRAME_SURFACE", FRAME_SURFACE).replace("SURFACE_CARD", SURFACE_CARD)
 
 _STATUS = {
     "failed": ("Failed", "error"),

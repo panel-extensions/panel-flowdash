@@ -359,7 +359,7 @@ class TestInspector:
             for b in body.select(pn.viewable.Viewable)
             if "fd-inspector-menu" in getattr(b, "css_classes", [])
         )
-        labels = [item["label"] for item in menu.items]
+        labels = [item["label"] for item in menu.items if item]
         assert labels == ["Duplicate", "Remove from dashboard"]
         editor._inspector._on_node_menu(table, menu.items[-1])
         assert editor._tile_items == []
@@ -410,11 +410,27 @@ class TestInspector:
             for b in body.select(pn.viewable.Viewable)
             if "fd-inspector-menu" in getattr(b, "css_classes", [])
         )
-        assert [item["label"] for item in menu.items] == ["Duplicate", "Remove from dashboard"]
+        assert [item["label"] for item in menu.items if item] == [
+            "Duplicate",
+            "Remove from dashboard",
+        ]
         assert editor._inspector._tab_labels == ["Settings", "Data", "Tile", "History"]
         mine = editor.add_component(TABLE)
         select_on_canvas(editor._flow, node_id=mine)
         assert editor._inspector._tab_labels == ["Settings", "Data", "Tile"]
+
+    async def test_summarize_input_html_for_a_table_without_dtypes(self):
+        from panel_flowdash.ui.inspector import summarize_input_html
+
+        class Grid:
+            shape = (3, 2)
+            columns = ("a", "b")
+
+            def head(self, n=5):
+                return self
+
+        html = summarize_input_html(Grid())
+        assert "3 rows" in html and "<code>a</code>" in html and "<code>b</code>" in html
 
     async def test_summarize_input_html_for_rich_types(self, monkeypatch):
         from panel_flowdash import port_types
@@ -522,9 +538,9 @@ class TestInspector:
         inspector.collapse_button.clicks += 1
         assert inspector.collapsed and inspector.current_width < 60
         inspector.expand_button.clicks += 1
-        assert not inspector.collapsed and inspector.current_width == 367
+        assert not inspector.collapsed and inspector.current_width == 360
         inspector.width = 480
-        assert inspector.__panel__().styles["width"] == "487px"
+        assert inspector.__panel__().styles["width"] == "480px"
 
     async def test_placeholder_selection(self, editor):
         editor.load_model(
@@ -543,7 +559,7 @@ class TestInspector:
             for b in pn.Column(*editor._inspector._body).select(pn.viewable.Viewable)
             if "fd-inspector-menu" in getattr(b, "css_classes", [])
         )
-        assert [item["label"] for item in menu.items] == ["Remove from dashboard"]
+        assert [item["label"] for item in menu.items if item] == ["Remove from dashboard"]
 
     @pytest.mark.parametrize("component_id", ["Gone/widget", SELECTOR])
     async def test_placeholder_node_and_tile_are_separate_views(self, component_id):

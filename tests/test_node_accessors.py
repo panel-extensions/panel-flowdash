@@ -42,6 +42,7 @@ NON_MODEL_ALLOWLIST: dict[str, frozenset[str]] = {
     "decisions.py": frozenset({"request.items"}),
     "editor.py": frozenset({"self._palette.items", "copied.items", "copied.edges"}),
     "explore.py": frozenset({"state.items", "self.outline.items"}),
+    "graph_ops.py": frozenset({"copied.items"}),
     "export/build.py": frozenset({"self.items"}),
     "model_node.py": frozenset({"plan.items"}),
     "project_archive.py": frozenset({"copied.items", "copied.edges"}),

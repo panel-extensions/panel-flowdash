@@ -10,7 +10,7 @@ from panel.viewable import Viewer
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
 
-from .util import serve_component
+from .util import in_session, serve_component
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -37,29 +37,86 @@ def test_text_components_render_in_tiles(page):
     expect(page.locator("em", has_text="text")).to_be_visible()
 
 
-def test_notes_are_typed_into_the_tile_and_saved(page):
+def _open(tile):
+    """Open a text tile's editor as a person would, by clicking its text."""
+    tile.locator(".fd-text-view").click(position={"x": 4, "y": 4})
+    expect(tile.locator(".CodeMirror-focused")).to_be_visible()
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_a_markdown_tile_is_edited_in_place(page, scheme):
     editor = FlowDash({}, notifications=False)
-    node = editor.add_component("Text/Notes", config={"text": "<p>First</p>"})
+    node = editor.add_component("Text/Markdown", config={"text": "Level is high"})
+    editor.mode = "dashboard"
+    page.emulate_media(color_scheme=scheme)
+    serve_component(page, editor)
+
+    tile = page.locator(".flowdash-tile")
+    expect(tile.locator(".fd-text-view p")).to_have_text("Level is high")
+    _open(tile)
+    page.keyboard.press("ControlOrMeta+End")
+    page.keyboard.type(" and **rising**")
+    page.keyboard.press("ControlOrMeta+Enter")
+    expect(tile.locator(".CodeMirror")).to_have_count(0)
+    expect(tile.locator(".fd-text-view strong")).to_have_text("rising")
+    wait_until(
+        lambda: editor.graph.get_config_state(node).text == "Level is high and **rising**", page
+    )
+    assert editor._tile_items[0]["config"]["text"] == "Level is high and **rising**"
+
+    # Escape commits too, and the inspector's text reaches the tile.
+    _open(tile)
+    page.keyboard.type("# ")
+    page.keyboard.press("Escape")
+    expect(tile.get_by_role("heading", name="Level is high and rising")).to_be_visible()
+    in_session(page, editor, lambda: setattr(editor.graph.get_config_state(node), "text", "*Set*"))
+    expect(tile.locator(".fd-text-view em")).to_have_text("Set")
+
+    in_session(page, editor, lambda: setattr(editor, "editable", False))
+    expect(tile.locator(".fd-text-view")).not_to_have_attribute("role", "button")
+    tile.locator(".fd-text-view").click()
+    page.wait_for_timeout(300)
+    expect(tile.locator(".CodeMirror")).to_have_count(0)
+
+
+def test_one_text_tile_is_edited_at_a_time(page):
+    editor = FlowDash({}, notifications=False)
+    first = editor.add_component("Text/Markdown", config={"text": "First"})
+    editor.add_component("Text/Notes", config={"text": "Second"})
     editor.mode = "dashboard"
     serve_component(page, editor)
 
-    notes = page.locator(".ql-editor")
-    expect(notes).to_have_attribute("contenteditable", "true")
-    notes.click()
-    page.keyboard.press("End")
-    page.keyboard.type(" and more")
-    wait_until(lambda: editor.graph.get_config_state(node).text == "<p>First and more</p>", page)
-    assert editor._tile_items[0]["config"]["text"] == "<p>First and more</p>"
-
-    page.keyboard.press("Shift+Home")
-    expect(page.locator(".ql-tooltip:not(.ql-hidden) .ql-bold")).to_be_visible()
-
-    editor.editable = False
-    expect(notes).to_have_attribute("contenteditable", "false")
+    tiles = page.locator(".flowdash-tile")
+    _open(tiles.nth(0))
+    page.keyboard.press("ControlOrMeta+End")
+    page.keyboard.type(" edited")
+    _open(tiles.nth(1))
+    expect(page.locator(".CodeMirror")).to_have_count(1)
+    wait_until(lambda: editor.graph.get_config_state(first).text == "First edited", page)
+    expect(tiles.nth(0).locator(".fd-text-view")).to_have_text("First edited")
 
 
-def test_notes_the_editor_rewrites_on_render_stay_saved_as_they_are(page):
-    stored = "<p>Line one</p>\n<p>Hello   world</p><p></p><h1>T</h1>x"
+def test_notes_are_typed_into_the_tile_and_saved_as_markdown(page):
+    editor = FlowDash({}, notifications=False)
+    node = editor.add_component("Text/Notes", config={"text": "First"})
+    editor.mode = "dashboard"
+    serve_component(page, editor)
+
+    tile = page.locator(".flowdash-tile")
+    _open(tile)
+    page.keyboard.press("ControlOrMeta+End")
+    page.keyboard.type(" and *more*")
+    page.keyboard.press("Escape")
+    wait_until(lambda: editor.graph.get_config_state(node).text == "First and *more*", page)
+    assert editor._tile_items[0]["config"]["text"] == "First and *more*"
+    expect(tile.locator(".fd-text-view em")).to_have_text("more")
+
+    in_session(page, editor, lambda: setattr(editor, "editable", False))
+    expect(tile.locator(".fd-text-view")).not_to_have_attribute("role", "button")
+
+
+def test_notes_saved_as_html_are_shown_and_edited_as_markdown(page):
+    stored = "<h1>Plan</h1><p>Check <strong>pumps</strong></p><ul><li>A</li></ul>"
     editor = FlowDash({}, notifications=False)
     node = editor.add_component("Text/Notes", config={"text": stored})
     editor.load_model(editor.to_model(title="Notes"))
@@ -67,34 +124,47 @@ def test_notes_the_editor_rewrites_on_render_stay_saved_as_they_are(page):
     assert not editor.dirty
     serve_component(page, editor)
 
-    notes = page.locator(".ql-editor")
-    expect(notes).to_have_attribute("contenteditable", "true")
-    notes_widget = editor._component_instances[node]._editor
-    shown = "<p>Line one</p><p>Hello world</p><p></p><h1>T</h1><p>x</p>"
-    wait_until(lambda: notes_widget.value == shown, page)
+    tile = page.locator(".flowdash-tile")
+    expect(tile.get_by_role("heading", name="Plan")).to_be_visible()
+    expect(tile.locator(".fd-text-view strong")).to_have_text("pumps")
+    _open(tile)
+    expect(tile.locator(".CodeMirror-line")).to_have_text(
+        ["## Plan", "", "Check **pumps**", "", "- A"]
+    )
+    page.keyboard.press("Escape")
     page.wait_for_timeout(300)
     assert editor.graph.get_config_state(node).text == stored
     assert not editor.dirty
 
-    notes.get_by_text("x", exact=True).click()
-    page.keyboard.press("End")
-    page.keyboard.type("yz")
-    edited = shown.replace("x</p>", "xyz</p>")
-    wait_until(lambda: editor.graph.get_config_state(node).text == edited, page)
+    _open(tile)
+    page.keyboard.press("ControlOrMeta+End")
+    page.keyboard.press("Enter")
+    page.keyboard.type("B")
+    page.keyboard.press("Escape")
+    wait_until(
+        lambda: (
+            editor.graph.get_config_state(node).text == "## Plan\n\nCheck **pumps**\n\n- A\n- B"
+        ),
+        page,
+    )
     assert editor.dirty
 
 
 def test_notes_are_not_editable_in_preview(page):
     editor = FlowDash({}, notifications=False)
-    node = editor.add_component("Text/Notes", config={"text": "<p>First</p>"})
+    node = editor.add_component("Text/Notes", config={"text": "First"})
     editor.mode = "dashboard"
     editor.preview = True
     serve_component(page, editor)
 
-    expect(page.locator(".ql-editor")).to_have_attribute("contenteditable", "false")
-    editor.preview = False
-    expect(page.locator(".ql-editor")).to_have_attribute("contenteditable", "true")
-    assert editor.graph.get_config_state(node).text == "<p>First</p>"
+    view = page.locator(".flowdash-tile .fd-text-view")
+    expect(view).not_to_have_attribute("role", "button")
+    view.click()
+    page.wait_for_timeout(300)
+    expect(page.locator(".CodeMirror")).to_have_count(0)
+    in_session(page, editor, lambda: setattr(editor, "preview", False))
+    expect(view).to_have_attribute("role", "button")
+    assert editor.graph.get_config_state(node).text == "First"
 
 
 @register(
@@ -148,3 +218,28 @@ def test_a_text_tile_fills_from_a_table_and_follows_it(page):
     expect(tile.locator("strong", has_text="APAC")).to_be_visible()
     expect(tile.get_by_text("Leader: APAC at 61%")).to_be_visible()
     expect(tile.locator("li")).to_have_text(["APAC: 61%", "EMEA: 39%"])
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_headings_are_restrained_and_match_while_editing(page, scheme):
+    editor = FlowDash({}, notifications=False)
+    editor.add_component("Text/Markdown", config={"text": "# One\n\n## Two\n\n### Three\n\nBody"})
+    editor.mode = "dashboard"
+    page.emulate_media(color_scheme=scheme)
+    serve_component(page, editor)
+    tile = page.locator(".flowdash-tile")
+    expect(tile.locator(".fd-text-view h1")).to_be_visible()
+
+    def size(locator):
+        return locator.first.evaluate("e => parseFloat(getComputedStyle(e).fontSize)")
+
+    body = size(tile.locator(".fd-text-view p"))
+    rendered = [size(tile.locator(f".fd-text-view h{n}")) / body for n in (1, 2, 3)]
+    assert rendered[0] <= 1.6 and rendered[0] > rendered[1] > rendered[2] >= 1.0
+
+    _open(tile)
+    expect(tile.locator(".cm-header-3").first).to_be_visible()
+    editing_body = size(tile.locator(".CodeMirror-line").nth(6))
+    editing = [size(tile.locator(f".cm-header-{n}")) / editing_body for n in (1, 2, 3)]
+    for before, after in zip(rendered, editing, strict=True):
+        assert after == pytest.approx(before, abs=0.05)

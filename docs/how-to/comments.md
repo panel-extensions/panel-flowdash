@@ -27,6 +27,12 @@ count on the button, the tile or the report. You can **Edit** and **Delete**
 your own comments; deleting the first comment of a thread with replies leaves
 "Comment deleted" in its place so the replies keep their context.
 
+Comments are written in Markdown: `**bold**`, `*italic*`, lists, links,
+`` `code` `` and code blocks show formatted, while raw HTML is shown as typed
+and images are not shown. A comment typed as plain text keeps its line breaks.
+**Ctrl+Enter** (**Cmd+Enter** on macOS) posts the comment and **Esc** cancels
+a reply or an edit.
+
 Type `@name` to mention someone, or pick them in **Mention**, which offers the
 people and groups the app knows from `AuthConfig.user_groups` and the project
 file's `permissions.people`. Mentioning a group (`@analysts`) mentions its

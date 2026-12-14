@@ -10,6 +10,7 @@ import param
 from panel_flowdash.component_spec import widget_hint
 from panel_flowdash.spec_settings import declared_settings
 from panel_flowdash.ui.code_field import CodeField, code_language
+from panel_flowdash.ui.column_types import COLUMN_ICON_CSS
 from panel_flowdash.ui.number_widgets import (
     FORMAT_WIDGET,
     THRESHOLDS_WIDGET,
@@ -46,11 +47,19 @@ class _KeepValue:
         return props
 
 
-class ChoiceSelect(_KeepValue, pmui.Select):
+class _ColumnIcons:
+    """Mutes the type icons of the column choices among the options, see :mod:`.column_types`."""
+
+    def __init__(self, **params):
+        params["stylesheets"] = [*params.get("stylesheets", []), COLUMN_ICON_CSS]
+        super().__init__(**params)
+
+
+class ChoiceSelect(_ColumnIcons, _KeepValue, pmui.Select):
     """A dropdown of a field's choices."""
 
 
-class ChoiceMultiSelect(_KeepValue, pmui.MultiChoice):
+class ChoiceMultiSelect(_ColumnIcons, _KeepValue, pmui.MultiChoice):
     """A multi-select of a list field's choices."""
 
 

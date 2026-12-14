@@ -34,10 +34,13 @@ from panel_flowdash.spec_settings import (
     unknown_paths,
 )
 from panel_flowdash.ui.choice_widgets import plain_widget
+from panel_flowdash.ui.column_types import icon_token
 from panel_flowdash.ui.spec_field import SpecEditor
 from panel_flowdash.ui.status_bar import select_on_canvas
 
 from .test_config_choices import _settle
+
+NUMBER = icon_token("number")
 
 
 async def _until(condition, timeout=5.0):
@@ -506,10 +509,10 @@ class TestChoices:
         x = field._controls["encoding.x.field"][1]
         assert field._labels["encoding.x.field"] == {
             "Not set": None,
-            "year (integer)": "year",
-            "capacity (number)": "capacity",
+            f"{NUMBER} year": "year",
+            f"{NUMBER} capacity": "capacity",
         }
-        assert x.value == "year (integer)"
+        assert x.value == f"{NUMBER} year"
 
 
 class TestCodePanel:

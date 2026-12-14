@@ -61,7 +61,8 @@ from panel_flowdash.ui.controls_bar import (
     _loading_control,
     _row_width,
 )
-from panel_flowdash.ui.flush_tables import FLUSH_TABLES_CLASS
+from panel_flowdash.ui.flush_tables import FLUSH_TABLES_CLASS, FRAME_SURFACE
+from panel_flowdash.ui.menus import menu_stylesheets, with_danger_last
 from panel_flowdash.ui.report_editing import (
     KIND_LABELS,
     MIN_BLOCK_HEIGHT,
@@ -77,7 +78,17 @@ from panel_flowdash.ui.states import (
     view_loading,
 )
 from panel_flowdash.ui.text import escape_markdown, text_typography
-from panel_flowdash.ui.tokens import BREAKPOINTS, GUTTER, WIDTH, below, m, notice_sx, px
+from panel_flowdash.ui.tokens import (
+    BREAKPOINTS,
+    GUTTER,
+    SURFACE_CARD,
+    SURFACE_OVERLAY,
+    WIDTH,
+    below,
+    m,
+    notice_sx,
+    px,
+)
 
 if t.TYPE_CHECKING:
     from panel_flowdash.asset_store import AssetModel
@@ -130,6 +141,10 @@ _HIDE_BELOW_LG = f"@media {below('lg')} {{ :host {{ display: none !important; }}
 # A view that stretches makes its frame stretch too, to the height of the section
 # it is in; blocks, sections and frames take the height of their content instead.
 _HOST_FITS_CONTENT = ":host { height: auto !important; flex: 0 0 auto !important; }"
+
+# A block's optional frame: a line around content that sits on the sheet, not
+# a second surface on it.
+_FRAME_SX = {"p": 1, "gap": "8px", "overflow": "hidden", "bgcolor": "transparent"}
 
 _LAYOUT_CSS = """
 :host {
@@ -192,6 +207,7 @@ _ARTICLE_CSS = f"""
   flex: 1 1 auto;
   min-width: 0;
   max-width: {COLUMN_WIDTH}px;
+  {FRAME_SURFACE}: {SURFACE_CARD};
 }}
 :host .MuiPaper-root {{
   padding-left: {px(8)};
@@ -204,7 +220,7 @@ _ARTICLE_CSS = f"""
   }}
 }}
 @media {_PHONE} {{
-  :host {{ max-width: 100%; }}
+  :host {{ max-width: 100%; {FRAME_SURFACE}: var(--fd-surface-page, var(--mui-palette-background-default)); }}
   :host .MuiPaper-root {{
     padding-left: {px(5)};
     padding-right: {px(5)};
@@ -343,7 +359,7 @@ class ReportContents(JSComponent):
     .fd-contents-chip .fd-contents-list {
       position: fixed; z-index: 1300; min-width: 240px; max-width: calc(100vw - 16px);
       max-height: calc(100vh - 120px); overflow-y: auto; box-sizing: border-box;
-      background: var(--mui-palette-background-paper, #fff); border-radius: var(--fd-radius-sm, 4px);
+      background: SURFACE_OVERLAY; border-radius: var(--fd-radius-sm, 4px);
       padding: 4px 0;
       box-shadow: var(--mui-shadows-8, 0 5px 5px -3px rgba(0,0,0,.2), 0 8px 10px 1px rgba(0,0,0,.14));
     }
@@ -355,7 +371,7 @@ class ReportContents(JSComponent):
       color: var(--mui-palette-text-primary, #212121); background: transparent;
       border: 1px solid var(--mui-palette-divider, #c4c4c4);
     }
-    """
+    """.replace("SURFACE_OVERLAY", SURFACE_OVERLAY)
     ]
 
 
@@ -370,7 +386,8 @@ def block_height(editor, item: t.Mapping, block: t.Mapping) -> int | None:
     return None if height is None else int(height)
 
 
-def _notice_icon(name: str, severity: str) -> pn.pane.HTML:
+def notice_icon(name: str, severity: str) -> pn.pane.HTML:
+    """Return a decorative Material icon in a notice's severity colour, hidden from screen readers."""
     return _icon(
         name, f"var(--mui-palette-Alert-{severity}IconColor, var(--mui-palette-{severity}-main))"
     )
@@ -420,11 +437,6 @@ class _EditItem:
     updating: bool = False
     extras: dict = field(default_factory=dict)
 
-
-# The destructive last entry of a block's menu, in the error colour.
-_DANGER_LAST_ITEM = """
-li.MuiMenuItem-root:last-of-type { color: var(--mui-palette-error-main); }
-"""
 
 _MENU_SX = {
     "minWidth": 0,
@@ -673,8 +685,51 @@ class ReportView(Viewer):
             },
             css_classes=["fd-report-title-input"],
         )
-        self._title_input.param.watch(self._on_title, "value")
         self._syncing_title = False
+        self._title_input.param.watch(self._on_title, "value")
+        self._origin_prefix = pmui.Typography(
+            "Made from the dashboard",
+            variant="caption",
+            margin=0,
+            sx={"color": "text.secondary"},
+        )
+        self._origin_link = pmui.Button(
+            label="",
+            variant="text",
+            size="small",
+            margin=0,
+            sx={
+                "minWidth": 0,
+                "p": 0,
+                "textTransform": "none",
+                "fontSize": "var(--fd-text-sm, 0.75rem)",
+                "lineHeight": "1.2",
+                "fontWeight": 500,
+            },
+            css_classes=["fd-report-origin-link"],
+        )
+        self._origin_asset_id: str | None = None
+        # The origin line's (cache key, info), so a rebuild does not query the store.
+        self._origin_cache: tuple[tuple, t.Any] | None = None
+        self._origin_link.on_click(self._on_origin_click)
+        self._origin_suffix = pmui.Typography(
+            "",
+            variant="caption",
+            margin=0,
+            sx={"color": "text.secondary"},
+        )
+        self._origin_row = pn.FlexBox(
+            self._origin_prefix,
+            self._origin_link,
+            self._origin_suffix,
+            flex_wrap="wrap",
+            align_items="center",
+            gap=px(2),
+            margin=0,
+            sizing_mode="stretch_width",
+            visible=False,
+            css_classes=["fd-report-origin"],
+        )
         self._notice_text = pmui.Typography(
             "",
             variant="body2",
@@ -684,7 +739,7 @@ class ReportView(Viewer):
         )
         self._notice = pmui.Paper(
             pn.FlexBox(
-                _notice_icon("info", "info"),
+                notice_icon("info", "info"),
                 self._notice_text,
                 flex_wrap="nowrap",
                 align_items="center",
@@ -797,7 +852,7 @@ class ReportView(Viewer):
         self._ask_dismiss_btn.on_click(lambda _event: self._dismiss_ask())
         self._ask_error_card = pmui.Paper(
             pn.FlexBox(
-                _notice_icon("error_outline", "error"),
+                notice_icon("error_outline", "error"),
                 self._ask_error_text,
                 flex_wrap="nowrap",
                 align_items="center",
@@ -856,6 +911,7 @@ class ReportView(Viewer):
             ),
             self._title,
             self._title_input,
+            self._origin_row,
             self._notice,
             margin=0,
             sizing_mode="stretch_width",
@@ -874,6 +930,8 @@ class ReportView(Viewer):
                 "borderRadius": {"xs": 0, "sm": 1},
                 "border": {"xs": 0, "sm": 1},
                 "borderColor": {"sm": "divider"},
+                # The sheet is a card on the page; on a phone it is the page.
+                "bgcolor": {"xs": "transparent", "sm": SURFACE_CARD},
             },
             css_classes=["fd-report-article"],
             stylesheets=[_ARTICLE_CSS],
@@ -1020,8 +1078,8 @@ class ReportView(Viewer):
                 pane.object = rendered
         for text_editor, text in self._editors:
             rendered = render_report_text(self.editor, text, VALUE_CLASS)
-            if text_editor.area.html != rendered:
-                text_editor.area.html = rendered
+            if text_editor.editor.html != rendered:
+                text_editor.editor.html = rendered
         meta = self._meta_html()
         if self._meta.object != meta:
             self._meta.object = meta
@@ -1142,7 +1200,7 @@ class ReportView(Viewer):
             variant="outlined",
             margin=0,
             sizing_mode="stretch_width",
-            sx={"p": 1, "gap": "8px", "overflow": "hidden"},
+            sx=_FRAME_SX,
             css_classes=["fd-report-node"],
             stylesheets=[_HOST_FITS_CONTENT],
         )
@@ -1191,6 +1249,7 @@ class ReportView(Viewer):
                 self._title_input.value = resolved.title
             finally:
                 self._syncing_title = False
+        self._sync_origin()
         self._notice.visible = resolved.derived
         hint = CUSTOMIZE_HINT if editing else "" if editor.read_only else EDIT_HINT
         self._notice_text.object = escape_markdown(f"{DERIVED_NOTICE} {hint}".strip())
@@ -1276,6 +1335,38 @@ class ReportView(Viewer):
         elif self._rendering_later:
             self._rendering_later = False
             editor.sync_loading_bar()
+
+    def _sync_origin(self):
+        """Show 'Made from the dashboard <link> on <date> · its own copy of the dataflow' under the title."""
+        info = self._origin_info()
+        if not info:
+            self._origin_asset_id = None
+            self._origin_row.visible = False
+            return
+        source_id, source_title, date_text = info
+        self._origin_asset_id = source_id
+        self._origin_link.label = source_title
+        prefix = f"on {date_text} · " if date_text else "· "
+        self._origin_suffix.object = f"{prefix}its own copy of the dataflow"
+        self._origin_row.visible = True
+
+    def _origin_info(self):
+        """Return the report's origin, cached per asset until the bar reloads its related siblings."""
+        editor = self.editor
+        provider = getattr(editor, "_report_origin", None)
+        report = editor.dashboard
+        if not editor.is_report or not callable(provider) or report is None:
+            return None
+        bar = getattr(editor, "_dashboard_bar", None)
+        key = (report.asset_id, report.source, getattr(bar, "related_generation", None))
+        if self._origin_cache is None or self._origin_cache[0] != key:
+            self._origin_cache = (key, provider(report))
+        return self._origin_cache[1]
+
+    def _on_origin_click(self, _event):
+        opener = getattr(self.editor, "_on_open_asset", None)
+        if self._origin_asset_id and callable(opener):
+            opener(self._origin_asset_id)
 
     def _shown_tile(self, instance_id: str) -> bool:
         return tile_layout.tile_entry(self.editor, instance_id).get("visible") is not False
@@ -1542,7 +1633,7 @@ class ReportView(Viewer):
                 variant="outlined",
                 margin=0,
                 sizing_mode="stretch_width",
-                sx={"p": 1, "gap": "8px", "overflow": "hidden"},
+                sx=_FRAME_SX,
                 css_classes=classes,
                 stylesheets=[_HOST_FITS_CONTENT, _SELECTED_CSS],
             )
@@ -1998,7 +2089,7 @@ class ReportView(Viewer):
         )
         return pmui.Paper(
             pn.FlexBox(
-                _notice_icon("help", "warning"),
+                notice_icon("help", "warning"),
                 text,
                 run,
                 flex_wrap="wrap",
@@ -2259,7 +2350,7 @@ class ReportView(Viewer):
             margin=0,
             align="start",
             sx=_MENU_SX,
-            stylesheets=[_DANGER_LAST_ITEM],
+            stylesheets=menu_stylesheets(danger_last=True),
             css_classes=["fd-report-block-menu"],
         )
         page_break = pn.pane.HTML(
@@ -2375,7 +2466,7 @@ class ReportView(Viewer):
                     "cursor": "ns-resize",
                     "touchAction": "none",
                     "color": "text.secondary",
-                    "bgcolor": "background.paper",
+                    "bgcolor": SURFACE_OVERLAY,
                     "width": "28px",
                     "height": "20px",
                     "borderRadius": "var(--fd-radius-full, 999px)",
@@ -2598,12 +2689,15 @@ class ReportView(Viewer):
             )
         if kind == "node":
             items.append({"label": "Select on canvas", "icon": "ads_click", "action": "select"})
+        if kind in ("node", "group") and self.editor.may_move():
+            items.append({"label": "Move to…", "icon": "drive_file_move", "action": "move_to"})
+            items.append({"label": "Copy to…", "icon": "file_copy", "action": "copy_to"})
         if index > 0:
             items.append({"label": "Move up", "icon": "arrow_upward", "action": "up"})
         if index < count - 1:
             items.append({"label": "Move down", "icon": "arrow_downward", "action": "down"})
         items.append({"label": "Remove from report", "icon": "delete", "action": "remove"})
-        return items
+        return with_danger_last(items)
 
     def _can_show_table(self, instance_id: str) -> bool:
         """Whether a node shows its view by default and has an output a table could show instead."""
@@ -2667,6 +2761,14 @@ class ReportView(Viewer):
             self._resize_block(index, None)
         elif action == "select" and item.key is not None:
             self._select_on_canvas(item.key)
+        elif action in ("move_to", "copy_to"):
+            block = report["blocks"][index]
+            nodes = (
+                [block["node"]]
+                if "node" in block
+                else group_members(self.editor, block.get("group", ""))
+            )
+            self.editor.offer_move(nodes, "move" if action == "move_to" else "copy")
 
     def _select_on_canvas(self, instance_id: str):
         editor = self.editor

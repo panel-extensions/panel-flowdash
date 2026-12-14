@@ -358,7 +358,7 @@ def test_overflow_downloads_and_clears(page, tmp_path):
 
     with page.expect_download() as download:
         _overflow(page).click()
-        page.get_by_role("menuitem", name=re.compile(r"Download$")).click()
+        page.get_by_role("menuitem", name=re.compile(r"Download as file$")).click()
     assert download.value.suggested_filename == "Wired_pair.json"
     path = tmp_path / "export.json"
     download.value.save_as(path)
@@ -366,7 +366,7 @@ def test_overflow_downloads_and_clears(page, tmp_path):
 
     _overflow(page).click()
     clear = page.get_by_role("menuitem", name="Clear canvas")
-    download_item = page.get_by_role("menuitem", name=re.compile(r"Download$"))
+    download_item = page.get_by_role("menuitem", name=re.compile(r"Download as file$"))
     style = "el => getComputedStyle(el).color"
     assert clear.evaluate(style) != download_item.evaluate(style)
     clear.click()
@@ -389,7 +389,7 @@ def test_import_file_from_the_overflow_menu(page, tmp_path):
     editor = editors[0]
 
     _overflow(page).click()
-    page.get_by_role("menuitem", name="Import file").click()
+    page.get_by_role("menuitem", name="Import a file").click()
     page.get_by_role("dialog").locator("input[type=file]").set_input_files(path)
 
     wait_until(
