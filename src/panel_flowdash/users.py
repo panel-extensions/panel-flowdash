@@ -34,6 +34,7 @@ explains and pre-fills, the sign-in is the credential.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import inspect
 import json
@@ -507,18 +508,39 @@ class UserDirectory:
         """Give the member *email* *groups*; False if they are not a member."""
         return self._update_member(email, groups_json=json.dumps(list(_groups(groups))))
 
+    def _withdraw_invites(self, conn, email: str) -> int:
+        """Delete *email*'s pending invites in the transaction *conn*; return how many.
+
+        A sign-in using one at the same time holds its row lock, so either it
+        finishes first (and the revocation written after it holds) or the
+        invite is gone before it can be used.
+        """
+        import sqlalchemy as sa
+
+        invites = self._invites
+        return conn.execute(
+            sa.delete(invites).where(
+                invites.c.email == normalize_email(email),
+                invites.c.workspace == self.workspace,
+                invites.c.consumed_at.is_(None),
+            )
+        ).rowcount
+
     def revoke(self, email: str, by: str | None = None) -> bool:
         """Revoke the access of *email*; their sessions end on their next request.
 
         Someone with no membership yet gets a revoked one in the same
-        transaction, so the revocation holds even in an open mode. Raises when
-        it can't be saved; True once it is.
+        transaction, so the revocation holds even in an open mode. Their
+        pending invites are withdrawn in it too, so an invite made before
+        the revocation can't undo it; one made after it can. Raises when it
+        can't be saved; True once it is.
         """
         import sqlalchemy as sa
 
         members = self._members
 
         def work(conn):
+            self._withdraw_invites(conn, email)
             user_id = self._user_id(conn, email)
             now = _now()
             done = conn.execute(
@@ -554,14 +576,28 @@ class UserDirectory:
         """
         import sqlalchemy as sa
 
-        members = self._members
+        members, users = self._members, self._users
         now = _now()
-        return self._update_member(
-            email,
-            removed_at=now,
-            revoked_at=sa.func.coalesce(members.c.revoked_at, now),
-            revoked_by=sa.func.coalesce(members.c.revoked_by, by),
-        )
+
+        def work(conn):
+            self._withdraw_invites(conn, email)
+            row = conn.execute(
+                sa.select(users.c.id).where(users.c.email == normalize_email(email))
+            ).first()
+            if row is None:
+                return False
+            result = conn.execute(
+                sa.update(members)
+                .where(members.c.user_id == row.id, members.c.workspace == self.workspace)
+                .values(
+                    removed_at=now,
+                    revoked_at=sa.func.coalesce(members.c.revoked_at, now),
+                    revoked_by=sa.func.coalesce(members.c.revoked_by, by),
+                )
+            )
+            return result.rowcount > 0
+
+        return bool(self.db.run(work))
 
     # -- invites -----------------------------------------------------------
 
@@ -875,14 +911,20 @@ def users_section(project: t.Any, *, strict: bool = False) -> dict[str, t.Any]:
 _NO_SQL_WARNED = False
 
 
-def _configured(project: t.Any, database: t.Any, database_url: str | None) -> bool:
-    """Whether a database or users URL was set for the directory, so there is one to read."""
+def _configured(
+    project: t.Any,
+    database: t.Any,
+    database_url: str | None,
+    project_dir: str | os.PathLike | None = None,
+) -> bool:
+    """Whether a directory exists to be read: a database or users URL is set, or the local file is made."""
     section = users_section(project) if project is not None else {}
     return bool(
         database is not None
         or database_url
         or section.get("url")
         or os.environ.get(USERS_DATABASE_ENV)
+        or (project_dir is not None and (Path(project_dir).resolve() / USERS_FILE).is_file())
     )
 
 
@@ -917,7 +959,7 @@ def directory_for(
     try:
         import sqlalchemy  # noqa: F401
     except ImportError:
-        if _configured(project, database, database_url):
+        if _configured(project, database, database_url, project_dir):
             raise DirectoryUnavailable(
                 "The user directory needs SQLAlchemy: pip install 'panel-flowdash[sql]'."
             ) from None
@@ -995,6 +1037,8 @@ class Decision:
     role: str | None = None
     invite: Invite | None = None
     email: str | None = None
+    #: The access mode the decision was made under, when it was read.
+    mode: str | None = None
 
 
 def decide(
@@ -1140,7 +1184,7 @@ class AccessGate:
     on every request, so changes apply to the next one. Any of them failing
     refuses everyone but those admins (``unavailable``). *routes* are the
     patterns of the app's routes, without the prefix, so that a process
-    serving several apps asks the right gate.
+    serving several apps asks the right gate. *key* names the app.
     """
 
     def __init__(
@@ -1153,6 +1197,7 @@ class AccessGate:
         url_prefix: str = "",
         provider: str | None = None,
         routes: Iterable[str] = (),
+        key: str | None = None,
     ):
         self._directory = directory
         self._section = settings_section
@@ -1161,6 +1206,9 @@ class AccessGate:
         self.url_prefix = url_prefix.rstrip("/")
         self.provider = provider
         self.routes = tuple(routes)
+        #: What the gate's app is (its project and database), so building that
+        #: app's routes again replaces its gate while another app's clashes.
+        self.key = key
 
     def directory(self, create: bool = False) -> UserDirectory | None:
         """Return the user directory; raises `DirectoryUnavailable` when it can't be opened."""
@@ -1173,6 +1221,14 @@ class AccessGate:
             raise
         except Exception as exc:
             raise DirectoryUnavailable(f"The user directory can't be opened: {exc}") from exc
+
+    def audit_trail(self) -> AuditTrail | None:
+        """Return the audit log, or None when it can't be opened, so logging never stops a refusal."""
+        try:
+            return self._audit()
+        except Exception:
+            logger.exception("Could not open the audit log")
+            return None
 
     def oauth_provider(self) -> str | None:
         """Return the sign-in provider, e.g. ``google``."""
@@ -1247,8 +1303,9 @@ class AccessGate:
             logger.exception("Could not read who may sign in; refusing %s", user)
             return Decision(False, "unavailable", email=email)
         if directory is None and settings.mode != SIGNED_IN:
-            return Decision(False, "unavailable", email=email)
-        return decide(email, settings, person=person, invite=invite, user=user)
+            return Decision(False, "unavailable", email=email, mode=settings.mode)
+        decision = decide(email, settings, person=person, invite=invite, user=user)
+        return dataclasses.replace(decision, mode=settings.mode)
 
     def admit(
         self, decision: Decision, user_info: Mapping[str, t.Any] | None, user: str | None
@@ -1266,12 +1323,14 @@ class AccessGate:
         try:
             directory = self.directory(create=True)
             if directory is None:
+                if decision.reason == "invite":
+                    return Decision(False, "unavailable", email=email)
                 return decision
             if decision.reason == "invite":
                 used = directory.consume(email, name=name)
                 if used is not None:
                     record(
-                        self._audit(),
+                        self.audit_trail(),
                         "invite used",
                         person=email,
                         target=email,
@@ -1305,12 +1364,9 @@ class AccessGate:
             first = not _refused_today(workspace, account)
         if not first:
             return
-        try:
-            mode = MODES[self.settings().mode].lower()
-        except Exception:
-            mode = "unknown"
+        mode = MODES[decision.mode].lower() if decision.mode in MODES else "unknown"
         record(
-            self._audit(),
+            self.audit_trail(),
             "sign-in refused",
             person=account,
             target=account,
@@ -1342,25 +1398,85 @@ class AccessGate:
         *host* runs the host's own callback; someone is admitted (their
         invite used up) only once both let them in.
         """
-        import panel as pn
+        return _authorize([self], user_info, path, host)
 
-        if not pn.config.oauth_provider:
-            return True if host is None else host()
-        if _EXEMPT.fullmatch(self.route(path)):
-            # The gate's own pages; the invite page explains a mismatch itself.
-            return True
-        refused = f"{self.url_prefix}{NO_ACCESS_ROUTE}"
-        decision = self.check(user_info, pn.state.user)
-        if decision.allowed and host is not None:
-            result = host()
-            if result is not True:
-                return result
-        if decision.allowed:
-            decision = self.admit(decision, user_info, pn.state.user)
-        if not decision.allowed:
-            self.refuse(decision, pn.state.user)
-            return refused
+
+def _authorize(
+    gates: t.Sequence[AccessGate],
+    user_info: Mapping[str, t.Any] | None,
+    path: str,
+    host: Callable[[], t.Any] | None,
+) -> bool | str:
+    """Let a request through only when every one of *gates* and the *host* callback do.
+
+    Everything is checked before anything is changed, so no invite is used
+    up for a request that one of them refuses.
+    """
+    import panel as pn
+
+    if not pn.config.oauth_provider or not gates:
+        return True if host is None else host()
+    if any(_EXEMPT.fullmatch(g.route(path)) for g in gates):
+        # The gate's own pages; the invite page explains a mismatch itself.
         return True
+    user = pn.state.user
+    decisions = []
+    for gate in gates:
+        decision = gate.check(user_info, user)
+        if not decision.allowed:
+            gate.refuse(decision, user)
+            return f"{gate.url_prefix}{NO_ACCESS_ROUTE}"
+        decisions.append((gate, decision))
+    if host is not None:
+        result = host()
+        if result is not True:
+            return result
+    for gate, decision in decisions:
+        decision = gate.admit(decision, user_info, user)
+        if not decision.allowed:
+            gate.refuse(decision, user)
+            return f"{gate.url_prefix}{NO_ACCESS_ROUTE}"
+    return True
+
+
+def check_request(
+    user_info: Mapping[str, t.Any] | None,
+    user: str | None,
+    path: str,
+    gate: AccessGate | None = None,
+) -> Decision | None:
+    """Decide, changing nothing, whether a request outside the app's pages may go on.
+
+    For handlers such as the MCP sign-in routes: *gate* (else every gate
+    *path* needs) and the host's own ``authorize_callback`` must let the
+    person in, and a pending invite does not count until the app used it.
+    Returns the gate's decision when allowed, a refusal otherwise, and None
+    when no gate is installed and the host lets them in.
+    """
+    import panel as pn
+
+    current = pn.config.authorize_callback
+    gates = [gate] if gate is not None else _gates_for(getattr(current, _GATES_ATTR, ()), path)
+    allowed: Decision | None = None
+    for one in gates:
+        decision = one.check(user_info, user)
+        if decision.allowed and decision.reason == "invite":
+            decision = Decision(False, "not_invited", email=decision.email)
+        if not decision.allowed:
+            one.refuse(decision, user)
+            return decision
+        if allowed is None or decision.reason == "admin":
+            allowed = decision
+    inner = getattr(current, "_flowdash_inner", current)
+    if inner is not None:
+        try:
+            result = _call_host(inner, user_info, path)
+        except Exception:
+            logger.exception("The host's authorize_callback failed; refusing %s", user)
+            result = False
+        if result is not True:
+            return Decision(False, "host")
+    return allowed
 
 
 def users_section_or_raise(section: Callable[[], Mapping[str, t.Any] | None]) -> dict[str, t.Any]:
@@ -1380,6 +1496,7 @@ _REFUSALS = {
     "disabled": "Account disabled",
     "no_email": "No verified email",
     "unavailable": "User directory unavailable",
+    "host": "Refused by the host's authorize callback",
 }
 
 
@@ -1398,7 +1515,8 @@ def _gate_for(gates: t.Sequence[AccessGate], path: str | None) -> AccessGate | N
         for gate in reversed(gates):
             if gate.serves(path):
                 return gate
-    return gates[-1]
+        return None
+    return gates[-1] if len(gates) == 1 else None
 
 
 def _gates_for(gates: t.Sequence[AccessGate], path: str | None) -> list[AccessGate]:
@@ -1418,37 +1536,32 @@ def install_gate(gate: AccessGate) -> None:
     """Make *gate* part of Panel's ``authorize_callback``, before any callback the host set.
 
     Each app's gate answers for its own routes, so building the routes of a
-    second app does not change the first one's. Installing a gate for the
-    same routes again replaces it and keeps the host's callback.
+    second app does not change the first one's. Installing the gate of the
+    same app (same *key*) for the same routes again replaces it and keeps
+    the host's callback; another app serving any of the same routes raises
+    before anything changes.
     """
     import panel as pn
 
     current = pn.config.authorize_callback
     inner = getattr(current, "_flowdash_inner", current)
-    gates = [
-        g
-        for g in getattr(current, _GATES_ATTR, ())
-        if (g.routes, g.url_prefix) != (gate.routes, gate.url_prefix)
-    ]
-    for other in gates:
+    gates = []
+    for other in getattr(current, _GATES_ATTR, ()):
+        same_routes = (other.routes, other.url_prefix) == (gate.routes, gate.url_prefix)
+        if same_routes and other.key == gate.key:
+            # The same app's routes built again.
+            continue
         if _literal_routes(other) & _literal_routes(gate):
             raise ValueError(
-                "Two apps in this process serve the same route with different access "
-                "settings; give each its own URL prefix so every request has one gate."
+                "Two apps in this process serve the same route; give each its own URL "
+                "prefix (build_routes(..., url_prefix=...)) so every request has one gate."
             )
+        gates.append(other)
     gates.append(gate)
 
     def authorize(user_info, path=""):
         host = None if inner is None else (lambda: _call_host(inner, user_info, path))
-        chosen = _gates_for(gates, path)
-        if not chosen:
-            return True if host is None else host()
-        result: bool | str = True
-        for one in chosen:
-            result = one.authorize(user_info, path, host)
-            if result is not True:
-                return result
-        return result
+        return _authorize(_gates_for(gates, path), user_info, path, host)
 
     setattr(authorize, _GATES_ATTR, tuple(gates))
     authorize._flowdash_inner = inner  # type: ignore[attr-defined]
@@ -1490,6 +1603,7 @@ __all__ = [
     "Person",
     "UserDirectory",
     "access_settings",
+    "check_request",
     "decide",
     "directory_url",
     "email_unverified",

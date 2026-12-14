@@ -144,7 +144,7 @@ def _project_admins(project_file: Path | None, project_dir: Path) -> list[str]:
     project = _unloaded_project(path, {})
     if project is None:
         raise ValueError(f"The project file {path} can't be read")
-    return project_admins(project)
+    return project_admins(project, fresh=True, strict=True)
 
 
 def _other_admins_exist() -> bool:
@@ -167,7 +167,7 @@ def _admins_may_exist(current_auth_config, project_file: Path | None, project_di
     """Whether any admin source names an admin, or can't be read, so no default link is offered."""
     try:
         return bool(
-            _admin_groups(current_auth_config)
+            current_auth_config().admin_groups
             or _project_admins(project_file, project_dir)
             or _other_admins_exist()
         )
@@ -195,13 +195,6 @@ def _project_auth_config(
         return effective_auth_config(auth_config, project_permissions(path), in_code)
 
     return current
-
-
-def _admin_groups(current) -> frozenset[str]:
-    try:
-        return current().admin_groups
-    except Exception:
-        return frozenset()
 
 
 def _resolve_store(
@@ -592,6 +585,7 @@ class Serve(_PanelServe):
                 registry=registry,
                 auth_config=auth_config,
                 settings_sources=sources,
+                url_prefix=url_prefix,
                 **options,
             )
         except (ComponentLibraryError, ProjectError) as exc:
@@ -601,9 +595,6 @@ class Serve(_PanelServe):
         from panel_flowdash.users import installed_gate
 
         gate = installed_gate()
-        if gate is not None:
-            # Refused sign-ins are sent to the "not invited" page under the prefix.
-            gate.url_prefix = url_prefix
         log.info(f"Serving FlowDash from '{project_dir}' on port {args.port}")
         log.info(f"Dashboard store: {store_description}")
 
@@ -635,6 +626,7 @@ class Serve(_PanelServe):
                 trusted_proxies=options.get("trusted_proxies") or (),
                 url_prefix=url_prefix,
                 client_name=title or "FlowDash",
+                get_gate=lambda: gate,
             )
         )
         if options.get("admin_link", True) and args.admin_link:

@@ -255,8 +255,10 @@ class AuditAdmin(Viewer):
     def _update_options(self):
         values: dict[str, dict[str, str]] = {name: {} for name in self._selects}
         for entry in self._entries:
-            if entry.get("person"):
-                values["person"][str(entry["person"])] = str(entry["person"])
+            # `filtered` matches a person as actor or target, so both can be picked.
+            for key in ("person", "target"):
+                if entry.get(key):
+                    values["person"][str(entry[key])] = str(entry[key])
             if entry.get("asset"):
                 values["asset"][str(entry.get("asset_title") or entry["asset"])] = str(
                     entry["asset"]

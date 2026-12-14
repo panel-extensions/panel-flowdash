@@ -1377,9 +1377,7 @@ class FlowDashApp(Viewer):
             if (
                 doc is not None
                 and doc.session_context is not None
-                and not self._admin_groups()
-                and not self._configured_admins()
-                and not self._other_admins_exist()
+                and not self._admins_may_exist()
             ):
                 # Served some other way than `flowdash serve`, which prints it at startup.
                 show_admin_link()
@@ -2008,30 +2006,47 @@ class FlowDashApp(Viewer):
             return False
         return person is not None and person.active and person.role == user_directory.ADMIN
 
-    def _fresh_admin_groups(self) -> frozenset[str]:
-        """Return the admin groups as the permissions have them now, adding those of startup."""
+    def _fresh_admin_groups(self, strict: bool = False) -> frozenset[str]:
+        """Return the admin groups as the permissions have them now, adding those of startup.
+
+        When they can't be read again, those of startup, or with *strict* the error.
+        """
         try:
             config = effective_auth_config(
                 self._code_auth_config, self._read_permissions(), self._auth_code_fields()
             )
         except Exception:
+            if strict:
+                raise
             logger.exception("Could not read the admin groups again")
             return self._admin_groups()
         return config.admin_groups | self._admin_groups()
 
-    def _other_admins_exist(self) -> bool:
-        """Whether admins exist outside the project file, failing closed when it can't be told."""
-        if user_directory.env_admins() or self._fresh_admin_groups():
-            return True
+    def _admins_may_exist(self) -> bool:
+        """Whether any admin source names an admin, or one can't be read, so no admin link is shown."""
         try:
-            project_admins(self._settings_project(), fresh=True)
+            return bool(
+                self._admin_groups()
+                or project_admins(self._settings_project(), fresh=True, strict=True)
+                or self._other_admins_exist(strict=True)
+            )
         except Exception:
-            logger.exception("Could not tell whether the project file names admins")
+            logger.exception("Not showing the admin link: the admins can't all be read")
             return True
+
+    def _other_admins_exist(self, strict: bool = False) -> bool:
+        """Whether admins exist outside the project file.
+
+        When it can't be told, True (failing closed), or with *strict* the error.
+        """
         try:
+            if user_directory.env_admins() or self._fresh_admin_groups(strict=True):
+                return True
             return bool(user_directory.directory_admins(self._user_directory()))
-        except user_directory.DirectoryUnavailable:
-            logger.exception("Could not tell whether the user directory has admins")
+        except Exception:
+            if strict:
+                raise
+            logger.exception("Could not tell whether admins exist")
             return True
 
     def _user_directory(self, create: bool = False) -> user_directory.UserDirectory | None:
@@ -2088,8 +2103,8 @@ class FlowDashApp(Viewer):
                 project,
                 entry,
                 token,
-                self._fresh_admin_groups(),
-                other_admins=self._other_admins_exist,
+                lambda: self._fresh_admin_groups(strict=True),
+                other_admins=lambda: self._other_admins_exist(strict=True),
             )
         except (ProjectError, OSError) as exc:
             logger.warning("Could not record %s as an admin: %s", user, exc)
@@ -2098,6 +2113,13 @@ class FlowDashApp(Viewer):
             if outcome == "invalid":
                 logger.warning("Refused an admin link with a wrong or used token.")
                 self._notify("error", "This admin link is not valid or was already used.")
+                return
+            if outcome == "unreadable":
+                self._notify(
+                    "error",
+                    "The admins can't all be read, so the admin link can't be used yet. "
+                    "See the server log.",
+                )
                 return
             if outcome == "taken":
                 logger.warning("Refused an admin link: the project already has admins.")
@@ -2276,9 +2298,11 @@ class FlowDashApp(Viewer):
     def _still_let_in(self) -> bool:
         """Whether the sign-in gate still lets this session's person in.
 
-        Asked on every navigation and periodically, at most every few
-        seconds; a refusal is final for the session. Revoking someone's
-        access ends their open sessions this way.
+        Asked before every change or event the browser sends, on every
+        navigation and periodically; a refusal is final for the session.
+        Revoking someone's access ends their open sessions this way. While
+        they stay in, their groups are resolved again, so a group taken
+        away from them stops applying at once.
         """
         if getattr(self, "_access_ended", False):
             return False
@@ -2288,20 +2312,55 @@ class FlowDashApp(Viewer):
         decision = gate.check(self._identity.user_info, self._identity.oauth_user)
         if not decision.allowed:
             gate.refuse(decision, self._identity.oauth_user)
-        return decision.allowed
+            return False
+        self._refresh_groups()
+        return True
 
-    def _on_document_change(self, event):
-        """Check access before a change the browser sent counts, ending the session when refused."""
-        if getattr(event, "setter", None) is None or getattr(self, "_access_ended", False):
-            return
-        if getattr(self, "_access_checking", False):
-            return
-        self._access_checking = True
+    def _refresh_groups(self):
+        """Give this session's identity the groups its person has now."""
         try:
-            if not self._still_let_in():
+            config = effective_auth_config(
+                self._code_auth_config, self._read_permissions(), self._auth_code_fields()
+            )
+        except Exception:
+            config = self.auth_config or AuthConfig()
+        fresh = self._fresh_identity(config)
+        if fresh.groups == self._identity.groups:
+            return
+        lost = bool(self._identity.groups - fresh.groups)
+        self._identity = dataclasses.replace(self._identity, groups=fresh.groups)
+        if lost:
+            # Menus and pages built for the old groups are rebuilt.
+            location = pn.state.location
+            if location is not None:
+                location.reload = True
+
+    def _guard_document(self, doc):
+        """Check access before the browser's changes and events reach any model.
+
+        Bokeh applies everything a browser sends through the document's
+        ``apply_json_patch``, so once access is refused nothing the browser
+        sends runs, whether or not the browser leaves the page.
+        """
+        apply = doc.apply_json_patch
+
+        def guarded(patch_json, *args, **kwargs):
+            if getattr(self, "_access_ended", False):
+                return None
+            if getattr(self, "_access_checking", False):
+                return apply(patch_json, *args, **kwargs)
+            self._access_checking = True
+            try:
+                allowed = self._still_let_in()
+            finally:
+                self._access_checking = False
+            if not allowed:
                 self._end_session()
-        finally:
-            self._access_checking = False
+                return None
+            return apply(patch_json, *args, **kwargs)
+
+        doc.apply_json_patch = guarded
+        self._access_unguard = lambda: doc.__dict__.pop("apply_json_patch", None)
 
     def _access_gate_now(self) -> user_directory.AccessGate | None:
         gate = getattr(self, "_access_gate_cached", None)
@@ -2315,8 +2374,12 @@ class FlowDashApp(Viewer):
             self._end_session()
 
     def _end_session(self):
-        """Take the app off the page of someone no longer let in and send them to the refusal page."""
-        if getattr(self, "_access_ended", False) and getattr(self, "_access_left", False):
+        """End the session of someone no longer let in and send them to the refusal page.
+
+        The session stops taking anything from the browser and runs no more
+        periodic work, whether or not the browser follows the navigation.
+        """
+        if getattr(self, "_access_left", False):
             return
         self._access_ended = True
         self._access_left = True
@@ -2325,10 +2388,11 @@ class FlowDashApp(Viewer):
             callback.stop()
         doc = pn.state.curdoc
         if doc is not None:
-            try:
-                doc.remove_on_change(self._on_document_change)
-            except Exception:
-                logger.debug("Could not remove the access hook", exc_info=True)
+            for session_callback in list(doc.session_callbacks):
+                try:
+                    doc.remove_session_callback(session_callback)
+                except Exception:
+                    logger.debug("Could not stop a refused session's callback", exc_info=True)
         gate = self._access_gate_now()
         target = f"{gate.url_prefix if gate is not None else ''}{user_directory.NO_ACCESS_ROUTE}"
         try:
@@ -2341,7 +2405,7 @@ class FlowDashApp(Viewer):
             location.param.update(reload=True, search="", hash="", pathname=target)
 
     def _watch_access(self):
-        """Re-check access every few seconds while the session is open, when sign-in limits it."""
+        """Check access before every browser change and every few seconds, when sign-in limits it."""
         doc = pn.state.curdoc
         if (
             doc is None
@@ -2354,7 +2418,7 @@ class FlowDashApp(Viewer):
         self._access_callback = pn.state.add_periodic_callback(
             self._check_access, period=self._ACCESS_RECHECK * 3 * 1000
         )
-        doc.on_change(self._on_document_change)
+        self._guard_document(doc)
 
     def _on_admin_saved(self, section: str):
         if section == "theme":
@@ -6518,10 +6582,13 @@ class FlowDashApp(Viewer):
             section_list.append(reports_section())
         cls._validate_section_routes(section_list, page_entries)
 
+        # A routing option for the sign-in gate, not a parameter of the app.
+        url_prefix = str(params.pop("url_prefix", None) or "")
+
         def factory():
             return cls(registry=registry, **params)
 
-        gate, branding, contact = cls._access_gate(params, project_dir)
+        gate, branding, contact = cls._access_gate(params, project_dir, url_prefix)
 
         def no_access():
             return no_access_page(gate, branding(), contact=contact(), url_prefix=gate.url_prefix)
@@ -6579,7 +6646,10 @@ class FlowDashApp(Viewer):
 
     @classmethod
     def _access_gate(
-        cls, params: dict[str, t.Any], project_dir: str | pathlib.Path | None
+        cls,
+        params: dict[str, t.Any],
+        project_dir: str | pathlib.Path | None,
+        url_prefix: str = "",
     ) -> tuple[user_directory.AccessGate, t.Callable[[], Branding], t.Callable[[], str | None]]:
         """Return the sign-in gate of the app *params* describe, its branding and its contact.
 
@@ -6592,15 +6662,21 @@ class FlowDashApp(Viewer):
             pathlib.Path(base) if base is not None else _working_settings_dir()
         ).resolve() / PROJECT_FILE
 
-        def current_project() -> Project | None:
+        def current_project(strict: bool = False) -> Project | None:
             # The same file the admin view writes (`_settings_project`), read
             # again on every request: it may be made or replaced after startup.
+            # *strict* raises when the file exists but can't be read, so the
+            # gate refuses rather than taking it for a project with no settings.
             if fixed is not None:
                 return fixed
             known = _SETTINGS_PROJECTS.get(str(path))
             if known is not None:
                 return known
-            return _unloaded_project(path, {}) if path.is_file() else None
+            if not path.is_file():
+                return None
+            if strict:
+                return load_project(path, {}, lazy=True)
+            return _unloaded_project(path, {})
 
         if fixed is not None:
             file_dir = (
@@ -6616,7 +6692,6 @@ class FlowDashApp(Viewer):
         )
         proxies = tuple(params.get("trusted_proxies") or ())
         database_url = params.get("database_url") or None
-        url_prefix = str(params.get("url_prefix") or "")
 
         def auth() -> AuthConfig:
             project = current_project()
@@ -6638,7 +6713,10 @@ class FlowDashApp(Viewer):
 
         def directory(create: bool = False):
             return user_directory.directory_for(
-                current_project(), database_url=database_url, project_dir=file_dir, create=create
+                current_project(strict=True),
+                database_url=database_url,
+                project_dir=file_dir,
+                create=create,
             )
 
         def audit() -> AuditTrail:
@@ -6678,11 +6756,14 @@ class FlowDashApp(Viewer):
 
         gate = user_directory.AccessGate(
             directory=directory,
-            settings_section=lambda: user_directory.users_section(current_project(), strict=True),
+            settings_section=lambda: user_directory.users_section(
+                current_project(strict=True), strict=True
+            ),
             is_admin=is_admin_now,
             audit=audit,
             url_prefix=url_prefix,
             provider=None,
+            key=f"{fixed.path if fixed is not None else path}|{database_url or ''}",
         )
         return gate, branding, contact
 

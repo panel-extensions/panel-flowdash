@@ -667,3 +667,279 @@ def test_an_import_without_access_keeps_the_database_that_holds_the_directory():
     from panel_flowdash import project_archive
 
     assert "database" in project_archive._DIRECTORY_SECTIONS
+
+
+# ---------------------------------------------------------------------------
+# Failing closed, revocation, gates per app and the MCP routes
+# ---------------------------------------------------------------------------
+
+
+def test_a_malformed_project_file_refuses_through_the_route_builder(oauth, tmp_path, monkeypatch):
+    from panel_flowdash import app as app_module
+    from panel_flowdash.app import FlowDashApp
+
+    monkeypatch.setattr(pn.config, "authorize_callback", None)
+    monkeypatch.setattr(app_module, "_working_settings_dir", lambda: tmp_path)
+    (tmp_path / "flowdash.yaml").write_text("users:\n  access: [invited\n")
+    FlowDashApp.build_routes(registry={})
+    callback = pn.config.authorize_callback
+    assert callback(_info("eve@example.com"), "/") == users.NO_ACCESS_ROUTE
+
+
+def test_a_local_directory_without_sqlalchemy_is_unavailable(tmp_path, monkeypatch):
+    import sys
+
+    from panel_flowdash.project import Project
+
+    project = Project(str(tmp_path / "flowdash.yaml"))
+    users.directory_for(project, create=True).set_access(mode=INVITED)
+    monkeypatch.setitem(sys.modules, "sqlalchemy", None)
+    with pytest.raises(users.DirectoryUnavailable):
+        users.directory_for(project, create=False)
+    gate = AccessGate(directory=lambda create=False: users.directory_for(project, create=create))
+    monkeypatch.setattr(pn.config, "oauth_provider", "google")
+    assert gate.check(_info("eve@example.com"), "eve").reason == "unavailable"
+
+
+def test_revoking_withdraws_older_invites_but_a_later_invite_works(oauth, directory):
+    gate = _gate(directory)
+    assert gate.authorize(_info("ann@example.com"), "/") is True
+    directory.invite(["ann@example.com"])
+    directory.revoke("ann@example.com")
+    assert directory.invites() == []
+    decision = gate.check(_info("ann@example.com"), "ann")
+    assert (decision.allowed, decision.reason) == (False, "revoked")
+    directory.invite(["ann@example.com"])
+    assert gate.authorize(_info("ann@example.com"), "/") is True
+    assert directory.person("ann@example.com").active
+
+
+def test_removing_withdraws_pending_invites(oauth, directory):
+    directory.add_member("ann@example.com")
+    directory.invite(["ann@example.com"], role=ADMIN)
+    directory.remove("ann@example.com")
+    assert directory.invites() == []
+    assert not _gate(directory).check(_info("ann@example.com"), "ann").allowed
+
+
+def test_an_invite_is_not_admitted_when_the_directory_is_gone(oauth, directory):
+    directory.invite(["ann@example.com"])
+    gone = iter([directory, None])
+    gate = AccessGate(directory=lambda create=False: next(gone))
+    decision = gate.decide(_info("ann@example.com"), "ann")
+    assert (decision.allowed, decision.reason) == (False, "unavailable")
+
+
+def _project_app(root, name):
+    path = root / name
+    path.mkdir()
+    (path / "flowdash.yaml").write_text("users:\n  access: invited\n")
+    return path
+
+
+def test_another_app_with_the_same_routes_is_refused_and_a_prefix_separates_them(
+    oauth, tmp_path, monkeypatch
+):
+    from panel_flowdash.app import FlowDashApp
+
+    monkeypatch.setattr(pn.config, "authorize_callback", None)
+    first = _project_app(tmp_path, "a")
+    second = _project_app(tmp_path, "b")
+    FlowDashApp.build_routes(registry={}, project_dir=first)
+    gates = pn.config.authorize_callback._flowdash_access_gates
+    # The same app built again replaces its own gate.
+    FlowDashApp.build_routes(registry={}, project_dir=first)
+    assert len(pn.config.authorize_callback._flowdash_access_gates) == 1
+    with pytest.raises(ValueError, match="same route"):
+        FlowDashApp.build_routes(registry={}, project_dir=second)
+    assert pn.config.authorize_callback._flowdash_access_gates[0].key == gates[0].key
+    routes = FlowDashApp.build_routes(registry={}, project_dir=second, url_prefix="/b")
+    assert len(pn.config.authorize_callback._flowdash_access_gates) == 2
+    assert installed_gate("/b/").url_prefix == "/b"
+    assert installed_gate("/").url_prefix == ""
+    factory = routes["/"]
+    assert "url_prefix" not in factory.__closure__[1].cell_contents
+
+
+def test_an_unclaimed_route_is_checked_by_every_gate_before_any_invite_is_used(
+    oauth, directory, monkeypatch
+):
+    monkeypatch.setattr(pn.config, "authorize_callback", None)
+    directory.invite(["ann@example.com"])
+    open_gate = AccessGate(directory=lambda create=False: directory, routes=("/",))
+    closed = AccessGate(
+        directory=lambda create=False: None,
+        settings_section=lambda: {"access": INVITED},
+        routes=("/",),
+        url_prefix="/x",
+    )
+    install_gate(open_gate)
+    install_gate(closed)
+    assert installed_gate("/oauth/mcp/start") is None
+    assert pn.config.authorize_callback(_info("ann@example.com"), "/oauth/mcp/start") != True
+    assert len(directory.invites()) == 1
+
+
+def test_mcp_routes_need_the_gate_and_the_host_and_a_used_invite(oauth, directory, monkeypatch):
+    host_allows = {"ok": True}
+    monkeypatch.setattr(pn.config, "authorize_callback", lambda info: host_allows["ok"])
+    gate = _gate(directory, {"access": INVITED})
+    gate.routes = ("/",)
+    install_gate(gate)
+    directory.invite(["ann@example.com"])
+    decision = users.check_request(_info("ann@example.com"), "ann", "/oauth/mcp/start", gate)
+    assert not decision.allowed
+    assert len(directory.invites()) == 1
+    directory.add_member("bob@example.com")
+    assert users.check_request(_info("bob@example.com"), "bob", "/oauth/mcp/start", gate).allowed
+    host_allows["ok"] = False
+    decision = users.check_request(_info("bob@example.com"), "bob", "/oauth/mcp/start", gate)
+    assert (decision.allowed, decision.reason) == (False, "host")
+
+
+def test_the_refusal_names_the_mode_saved_in_the_directory(oauth, directory):
+    trail = AuditTrail()
+    directory.set_access(mode=INVITED)
+    gate = _gate(directory, trail=trail)
+    assert gate.authorize(_info("eve@example.com"), "/") == users.NO_ACCESS_ROUTE
+    (entry,) = [e for e in trail.entries() if e["action"] == "sign-in refused"]
+    assert entry["details"] == "Not invited (mode: invited people only)"
+
+
+def test_a_failing_audit_log_does_not_stop_a_refusal(oauth, directory):
+    def broken():
+        raise RuntimeError("no sink")
+
+    gate = AccessGate(
+        directory=lambda create=False: directory,
+        settings_section=lambda: {"access": INVITED},
+        audit=broken,
+    )
+    assert gate.authorize(_info("eve@example.com"), "/") == users.NO_ACCESS_ROUTE
+
+
+@pytest.mark.parametrize(
+    ("info", "user", "shown"),
+    [
+        ({"email": "Ann@Example.com"}, "ann", True),
+        ({"email": "eve@example.com"}, "eve", False),
+        ({}, "ann", False),
+    ],
+)
+def test_the_invite_page_shows_the_invite_only_to_its_address(
+    oauth, directory, monkeypatch, info, user, shown
+):
+    from panel_flowdash.ui.access_page import Branding, invite_page
+
+    monkeypatch.setattr(pn.config, "oauth_provider", "github")
+    (invite,) = directory.invite(["ann@example.com"], note="See you there", invited_by="Bob")
+    gate = _gate(directory)
+    monkeypatch.setattr(type(pn.state), "user_info", property(lambda s: info))
+    monkeypatch.setattr(type(pn.state), "user", property(lambda s: user))
+    page = invite_page(gate, Branding(title="App"), invite.id)
+    text = " ".join(str(getattr(o, "object", "")) for o in page.select())
+    assert ("See you there" in text) is shown
+    assert ("Bob invited you" in text) is shown
+
+
+def test_the_admin_link_is_refused_while_an_admin_source_is_unreadable(tmp_path):
+    from panel_flowdash.admin.access import admin_token, check_token, reset_admin_token
+    from panel_flowdash.admin.sections import claim_admin
+    from panel_flowdash.project import Project
+
+    path = tmp_path / "flowdash.yaml"
+    path.write_text("general:\n  title: App\n")
+    project = Project(str(path))
+    path.write_text("general: [broken\n")
+    reset_admin_token()
+    token = admin_token()
+    assert claim_admin(project, "auth:eve@example.com", token) == "unreadable"
+    assert check_token(token)
+
+    def unreadable():
+        raise users.DirectoryUnavailable("down")
+
+    path.write_text("general:\n  title: App\n")
+    assert claim_admin(project, "auth:eve", token, other_admins=unreadable) == "unreadable"
+    assert claim_admin(project, "auth:eve", token, lambda: unreadable()) == "unreadable"
+    assert check_token(token)
+
+
+def test_serve_withholds_the_admin_link_when_admin_groups_cannot_be_read(tmp_path):
+    from panel_flowdash.auth import AuthConfig
+    from panel_flowdash.command.serve import _admins_may_exist, _project_auth_config
+
+    path = tmp_path / "flowdash.yaml"
+    path.write_text("permissions:\n  admin_groups: {broken: [}\n")
+    current = _project_auth_config(AuthConfig(), {}, path, tmp_path)
+    assert _admins_may_exist(current, path, tmp_path) is True
+    path.write_text("general:\n  admins: 5\n")
+    assert _admins_may_exist(lambda: AuthConfig(), path, tmp_path) is True
+
+
+def _session(allowed):
+    import types
+
+    from panel_flowdash.app import FlowDashApp
+
+    app = types.SimpleNamespace(ended=[], allowed=allowed)
+    app._still_let_in = lambda: app.allowed["ok"]
+    app._end_session = lambda: (app.ended.append(True), setattr(app, "_access_ended", True))
+    app._guard_document = types.MethodType(FlowDashApp._guard_document, app)
+    return app
+
+
+def test_a_revoked_session_applies_nothing_the_browser_sends_afterwards():
+    from bokeh.document import Document
+    from bokeh.models import Div
+
+    doc = Document()
+    div = Div(text="before")
+    doc.add_root(div)
+    allowed = {"ok": True}
+    app = _session(allowed)
+    app._guard_document(doc)
+
+    def change(text):
+        return {
+            "events": [
+                {
+                    "kind": "ModelChanged",
+                    "model": {"id": div.id},
+                    "attr": "text",
+                    "new": text,
+                }
+            ]
+        }
+
+    doc.apply_json_patch(change("allowed"))
+    assert div.text == "allowed"
+    allowed["ok"] = False
+    doc.apply_json_patch(change("after revoke"))
+    assert div.text == "allowed"
+    assert app.ended == [True]
+    allowed["ok"] = True
+    doc.apply_json_patch(change("still ended"))
+    assert div.text == "allowed"
+
+
+def test_a_group_taken_away_stops_applying_to_an_open_session(monkeypatch):
+    import types
+
+    from panel_flowdash.app import FlowDashApp
+    from panel_flowdash.auth import Identity
+
+    fresh = {"groups": frozenset({"viewers", "sales"})}
+    app = types.SimpleNamespace(
+        _identity=Identity(user="ann", groups=frozenset({"viewers", "sales"})),
+        _code_auth_config=None,
+        _read_permissions=lambda: None,
+        _auth_code_fields=dict,
+    )
+    app._fresh_identity = lambda config: Identity(user="ann", groups=fresh["groups"])
+    monkeypatch.setattr(pn.state, "_location", None, raising=False)
+    FlowDashApp._refresh_groups(app)
+    assert app._identity.groups == {"viewers", "sales"}
+    fresh["groups"] = frozenset({"sales"})
+    FlowDashApp._refresh_groups(app)
+    assert app._identity.groups == {"sales"}

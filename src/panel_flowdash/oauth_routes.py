@@ -64,6 +64,9 @@ class OAuthRouteContext:
     trusted_proxies: tuple[str, ...] = ()
     url_prefix: str = ""
     client_name: str = "FlowDash"
+    #: The sign-in gate of the app these routes belong to, if known; else
+    #: every gate the request's path needs is asked.
+    get_gate: Callable[[], t.Any] = lambda: None
 
 
 def _request_origin(handler: RequestHandler, trusted_proxies: Iterable[str] = ()) -> str:
@@ -119,17 +122,20 @@ def _resolve_request_identity(
     if signed_in and identity.oauth_user is not None:
         # The same sign-in gate as the app's pages: someone it refuses (not
         # invited, revoked) can't use these handlers, and a directory admin is one here too.
-        from panel_flowdash.users import ADMIN, installed_gate
+        # The host's own authorize_callback must let them in too, and a pending
+        # invite is not admission yet.
+        from panel_flowdash.users import ADMIN, check_request
 
-        gate = installed_gate(handler.request.path)
-        if gate is not None:
-            with set_curdoc(t.cast(t.Any, _RequestDocument(handler.request))):
-                decision = gate.check(identity.user_info, identity.oauth_user)
-            if not decision.allowed:
-                with set_curdoc(t.cast(t.Any, _RequestDocument(handler.request))):
-                    gate.refuse(decision, identity.oauth_user)
-                return None, False, False, False
-            # A pending invite is not admission yet, so it grants no role here.
+        with set_curdoc(t.cast(t.Any, _RequestDocument(handler.request))):
+            decision = check_request(
+                identity.user_info,
+                identity.oauth_user,
+                handler.request.path,
+                gate=ctx.get_gate(),
+            )
+        if decision is not None and not decision.allowed:
+            return None, False, False, False
+        if decision is not None:
             admin = admin or (decision.reason in ("admin", "member") and decision.role == ADMIN)
     return identity, signed_in, is_local, admin
 
@@ -389,6 +395,7 @@ def build_project_oauth_context(
     url_prefix: str = "",
     client_name: str = "FlowDash",
     oauth_manager: OAuthTokenManager | None = None,
+    get_gate: Callable[[], t.Any] = lambda: None,
 ) -> OAuthRouteContext:
     """Build an :class:`OAuthRouteContext` wired to a FlowDash project directory and file."""
     from panel_flowdash.database import database_config, oauth_store
@@ -450,6 +457,7 @@ def build_project_oauth_context(
         trusted_proxies=tuple(trusted_proxies),
         url_prefix=url_prefix,
         client_name=client_name,
+        get_gate=get_gate,
     )
 
 

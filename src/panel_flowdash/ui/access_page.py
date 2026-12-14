@@ -200,7 +200,7 @@ def no_access_page(
 ) -> pn.viewable.Viewable:
     """Build the page someone the gate refuses sees: why, whom to ask and how to switch accounts."""
     info = pn.state.user_info or {}
-    email = users.signed_in_email(info, pn.state.user)
+    email = users.signed_in_email(info, pn.state.user, gate.oauth_provider() if gate else None)
     if gate is None or not pn.config.oauth_provider:
         decision = users.Decision(True, "signed_in")
         settings = users.AccessSettings()
@@ -250,7 +250,8 @@ def invite_page(
     the app, once the gate and the host's own check let them in.
     """
     info = pn.state.user_info or {}
-    email = users.signed_in_email(info, pn.state.user)
+    # The same verified address the gate goes by.
+    email = users.signed_in_email(info, pn.state.user, gate.oauth_provider() if gate else None)
     prefix = url_prefix.rstrip("/")
     try:
         directory = gate.directory() if gate is not None else None
@@ -267,7 +268,8 @@ def invite_page(
     else:
         decision = gate.decide(info, pn.state.user, consume=False)
     title = html.escape(branding.title)
-    if invite is not None and email and invite.email != email:
+    if invite is not None and invite.email != email:
+        # Who invited them, as what and the note are shown only to the invited address.
         body = (
             f"{_brand(branding)}<h1>This invite is for another address</h1>"
             f"<p>The invite is for {html.escape(mask_email(invite.email))}, and you're signed in "
