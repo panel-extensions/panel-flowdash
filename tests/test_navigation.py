@@ -1530,3 +1530,29 @@ class TestSectionPages:
         assert app._content_wrapper is None
         await _goto(app, "/data/metrics")
         assert list(_shown_column(app).objects) == [page]
+
+
+async def test_an_app_built_again_in_a_session_takes_over_the_history_watcher(
+    tmp_path, monkeypatch
+):
+    import panel_flowdash.app as app_module
+
+    _create_project(tmp_path)
+    sys.path.insert(0, str(tmp_path))
+    previous = pn.state._location
+    location = FakeLocation()
+    pn.state._location = location
+    monkeypatch.setattr(app_module, "sync_route", lambda route: True)
+    monkeypatch.setattr(app_module, "claim_served_components_endpoints", lambda: None)
+    try:
+        first = FlowDashApp(project_dir=tmp_path, store=AssetStore(tmp_path / "a.db"))
+        second = FlowDashApp(project_dir=tmp_path, store=AssetStore(tmp_path / "b.db"))
+        calls = []
+        monkeypatch.setattr(first, "_navigate_to", lambda *a, **kw: calls.append("first"))
+        monkeypatch.setattr(second, "_navigate_to", lambda *a, **kw: calls.append("second"))
+        location.navigating = True
+        location.pathname = "/asset/abc"
+        assert calls == ["second"]
+    finally:
+        pn.state._location = previous
+        sys.path.remove(str(tmp_path))

@@ -1,17 +1,15 @@
 """Tests for the app's routes: reading and writing the URL path, and serving them."""
 
 import argparse
-import re
 import types
 
 import panel as pn
 import param
 import pytest
-import tornado.web
 from panel.io.server import ComponentResourceHandler
-from tornado.web import RedirectHandler
 
 from panel_flowdash.routing import (
+    _TrailingSlashRedirect,
     claim_components_endpoints,
     navigate,
     relative_route,
@@ -90,12 +88,58 @@ def test_the_components_page_keeps_its_endpoints(prefix):
 
 
 @pytest.mark.parametrize("prefix", ["", "/fd"])
-def test_the_trailing_slash_redirect_keeps_the_prefix_and_query(prefix):
-    pattern, handler, kwargs = trailing_slash_redirect(prefix)
-    assert re.fullmatch(pattern, "/asset/abc/").group(1) == "asset/abc"
-    assert re.fullmatch(pattern, "/") is None
-    assert kwargs["url"].format("asset/abc") == f"{prefix}/asset/abc"
-    assert issubclass(handler, tornado.web.RedirectHandler)
+def test_the_trailing_slash_redirect_stays_on_the_site(prefix):
+    import http.client
+    import socket
+    import time
+    from urllib.parse import urljoin
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    server = pn.serve(
+        {"/": lambda: pn.pane.Markdown("x")},
+        subpaths=True,
+        port=port,
+        threaded=True,
+        show=False,
+        prefix=prefix,
+        extra_patterns=[trailing_slash_redirect(prefix)],
+    )
+
+    def get(path):
+        for _ in range(50):
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+        conn = http.client.HTTPConnection("127.0.0.1", port)
+        try:
+            conn.request("GET", path)
+            response = conn.getresponse()
+            return response.status, response.getheader("Location")
+        finally:
+            conn.close()
+
+    try:
+        assert get(f"{prefix}/asset/abc/?x=1") == (302, f"{prefix}/asset/abc?x=1")
+        for hostile in (
+            "//evil.example.com/",
+            "/%2F%2Fevil.example.com/",
+            "/%5Cevil.example.com/",
+        ):
+            status, location = get(f"{prefix}{hostile}")
+            if status == 404:
+                continue
+            target = urljoin("http://127.0.0.1/", location)
+            assert target.startswith("http://127.0.0.1/")
+            assert not location.startswith(("//", "/\\"))
+        for hostile in ("//evil.example.com/", "/\\evil.example.com/"):
+            status, location = get(hostile)
+            assert status == 404 or not location.startswith(("//", "/\\"))
+    finally:
+        server.stop()
 
 
 def test_the_served_app_takes_every_subpath_and_trailing_slashes_redirect():
@@ -116,7 +160,7 @@ def test_the_served_app_takes_every_subpath_and_trailing_slashes_redirect():
         return next(rule.target for rule in rules if rule.matcher.regex.match(path))
 
     try:
-        assert handler(f"{prefix}/asset/abc/") is RedirectHandler
+        assert handler(f"{prefix}/asset/abc/") is _TrailingSlashRedirect
         assert handler(f"{prefix}/asset/abc").__name__ == "DocHandler"
         assert handler(f"{prefix}/").__name__ == "DocHandler"
     finally:

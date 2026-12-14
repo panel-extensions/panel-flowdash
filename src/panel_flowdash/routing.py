@@ -18,7 +18,7 @@ import param
 from panel.io.location import Location
 from panel.io.server import ComponentResourceHandler
 from tornado.routing import PathMatches, Rule
-from tornado.web import RedirectHandler
+from tornado.web import HTTPError, RequestHandler
 
 # The component gallery's page, whose path Panel's component resources share.
 COMPONENTS_PAGE = "components"
@@ -135,16 +135,36 @@ def claim_served_components_endpoints() -> None:
             claim_components_endpoints(tornado_app)
 
 
+class _TrailingSlashRedirect(RequestHandler):
+    """Temporary redirect of ``/path/`` to ``/path``, query kept.
+
+    The target is built from the raw request path, which still has its
+    percent-escapes, so it never becomes ``//host`` or a backslash host; such paths
+    are answered with 404 instead of redirecting off-site.
+    """
+
+    def get(self, *_):
+        path = self.request.path.rstrip("/")
+        if path.startswith(("//", "/\\")):
+            raise HTTPError(404)
+        query = self.request.query
+        self.redirect(f"{path}?{query}" if query else path, permanent=False)
+
+    head = get
+
+
 def trailing_slash_redirect(prefix: str = "") -> tuple:
-    """Return the ``extra_patterns`` entry redirecting ``/path/`` to ``/path`` below *prefix*.
+    """Return the ``extra_patterns`` entry redirecting ``/path/`` to ``/path``.
 
     Panel resolves an app's resources relative to the page it is served on
     without counting a trailing slash, so ``/asset/abc/`` would request its
     stylesheets and bundles from ``/asset/static/...`` and render blank.
     Pass the entry to ``pn.serve(..., subpaths=True, extra_patterns=[...])``;
-    ``flowdash serve`` adds it itself. *prefix* is the server's ``prefix``, as
-    Bokeh puts it in front of the pattern but not of the redirect target.
-    The query string is kept.
+    ``flowdash serve`` adds it itself. The redirect is temporary and the query
+    string is kept. *prefix* is accepted for compatibility: the request path
+    already includes the server's prefix.
+
+    TODO: drop this once Panel counts a trailing slash in the resource prefix
+    (tracked in the hub as a follow-up to holoviz/panel#9209).
     """
-    prefix = "/" + prefix.strip("/") if prefix.strip("/") else ""
-    return (r"/(.*[^/])/+", RedirectHandler, {"url": f"{prefix}/{{0}}"})
+    return (r"/(.*[^/])/+", _TrailingSlashRedirect)

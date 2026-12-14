@@ -5882,7 +5882,15 @@ class FlowDashApp(Viewer):
         Serve it on every path below its root, so that a page's URL can be
         reloaded and shared::
 
-            pn.serve(FlowDashApp.build_routes(...), subpaths=True)
+            pn.serve(
+                FlowDashApp.build_routes(...),
+                subpaths=True,
+                extra_patterns=[trailing_slash_redirect(prefix)],
+            )
+
+        The extra pattern redirects ``/asset/<id>/`` to ``/asset/<id>``: Panel
+        resolves resources without counting a trailing slash, so such a URL
+        would render blank.
 
         Each session reads its page from the URL path (``/asset/<id>``,
         ``/admin/<section>``, a page or a routed
