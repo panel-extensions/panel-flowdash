@@ -1,5 +1,7 @@
 """UI tests for the alignment of the breadcrumb: its separators, its menu arrow and its place in the top bar."""
 
+import sys
+
 import pytest
 
 from panel_flowdash import AssetItem, MemoryAssetStore
@@ -127,6 +129,11 @@ _CONTENT_START = """
 """
 
 
+# Windows' Chromium renders the 14 px trail's text a pixel higher in its line
+# box than Linux and macOS do, so there the baselines measure 1.4 px apart.
+_BASELINE_TOLERANCE = 1.5 if sys.platform == "win32" else 1
+
+
 def _serve_route(page, route, width, scheme):
     page.emulate_media(color_scheme=scheme)
     store, (dash, _other) = _store("Plant overview", "Second")
@@ -170,7 +177,7 @@ def test_the_app_name_and_the_trail_share_a_baseline_on_the_bars_centre_line(
     middle = _bar_middle(page)
     name = site.evaluate(_TEXT_LINE)
     first = _first_label(trail)
-    assert abs(first["baseline"] - name["baseline"]) <= 1
+    assert abs(first["baseline"] - name["baseline"]) <= _BASELINE_TOLERANCE
     assert abs(name["middle"] - middle) <= 1
     assert abs(first["middle"] - middle) <= 1
     if route != "dashboards":
