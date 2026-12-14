@@ -235,7 +235,7 @@ _EDITOR_CSS = """
 :host { width: 100%; }
 .pnmde-root, .pnmde-root.pnmde-compact { font-size: FONT_SIZE; --pnmde-font-size: FONT_SIZE; }
 /* panel-mde paints the paper colour, a darker well on a raised card in dark mode; show the host's surface. */
-.pnmde-root:not(.pnmde-disabled) .EasyMDEContainer .CodeMirror,
+.pnmde-root:not(.pnmde-disabled) .pnmde-editor .EasyMDEContainer .CodeMirror,
 .pnmde-root .pnmde-editor .editor-toolbar { background: transparent; }
 """
 

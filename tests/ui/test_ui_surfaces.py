@@ -235,3 +235,6 @@ def test_the_report_editor_draws_no_darker_wells_on_the_sheet_in_dark_mode(page,
     area = _surface(report.locator(".fd-md .CodeMirror").first)
     assert area["own"] == TRANSPARENT
     assert area["shown"] == area["card"]
+    toolbar = _surface(report.locator(".fd-md .editor-toolbar").first)
+    assert toolbar["own"] == TRANSPARENT
+    assert toolbar["shown"] == toolbar["card"]

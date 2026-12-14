@@ -249,7 +249,7 @@ def _report_editor():
     return editor
 
 
-def _serve_report_app(page, kind=REPORT_KIND):
+def _serve_provenance_app(page, kind=REPORT_KIND):
     from panel_flowdash.auth import resolve_identity
 
     source = _report_editor()
@@ -271,7 +271,7 @@ def _serve_report_app(page, kind=REPORT_KIND):
 
 
 def test_how_was_this_made_opens_the_sheet_in_report_view(page):
-    _serve_report_app(page)
+    _serve_provenance_app(page)
     report = page.locator(".flowdash-report")
 
     # Click "How was this made?" under "Answered by the assistant".
@@ -318,7 +318,7 @@ def test_how_was_this_made_opens_the_sheet_in_report_view(page):
 
 
 def test_editing_from_explore_hands_the_open_sheet_to_the_history_tab(page):
-    editor = _serve_report_app(page, kind=DASHBOARD_KIND)
+    editor = _serve_provenance_app(page, kind=DASHBOARD_KIND)
     in_session(page, editor, lambda: setattr(editor, "surface", "explore"))
     expect(page.locator(".flowdash-explore")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     in_session(page, editor, lambda: editor.show_how_made("output"))
@@ -338,7 +338,7 @@ def test_editing_from_explore_hands_the_open_sheet_to_the_history_tab(page):
 
 
 def test_editing_a_report_from_explore_keeps_the_open_sheet(page):
-    editor = _serve_report_app(page)
+    editor = _serve_provenance_app(page)
     in_session(page, editor, lambda: setattr(editor, "surface", "explore"))
     expect(page.locator(".flowdash-explore")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     in_session(page, editor, lambda: editor.show_how_made("output"))
@@ -351,13 +351,16 @@ def test_editing_a_report_from_explore_keeps_the_open_sheet(page):
     expect(report.locator(".fd-report-block-turn").first).to_be_visible(
         timeout=DASHBOARD_LOAD_TIMEOUT
     )
+    expect(report.get_by_role("button", name="Insert a block at the start")).to_be_visible(
+        timeout=DASHBOARD_LOAD_TIMEOUT
+    )
     assert editor.surface == "report" and editor.editable
     expect(paper.locator(".sv-question")).to_have_text("How much does the plant make?")
     expect(page.locator(".fd-sidecar")).to_be_hidden()
 
 
 def test_turning_provenance_off_removes_the_history_tab_in_place(page):
-    editor = _serve_report_app(page, kind=DASHBOARD_KIND)
+    editor = _serve_provenance_app(page, kind=DASHBOARD_KIND)
     in_session(page, editor, lambda: setattr(editor, "surface", "explore"))
     expect(page.locator(".flowdash-explore")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     in_session(page, editor, lambda: editor.show_how_made("output"))
