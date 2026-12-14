@@ -361,8 +361,8 @@ def test_reordering_report_blocks_does_not_rerender_deckgl_vega_or_table_views(p
 
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
+    editor.surface = "report"
     serve_component(page, editor)
-    page.get_by_role("button", name="Report", exact=True).click(timeout=DASHBOARD_LOAD_TIMEOUT)
     report = page.locator(".flowdash-report")
     expect(report.locator(".fd-report-handle button")).to_have_count(
         8, timeout=DASHBOARD_LOAD_TIMEOUT
@@ -521,8 +521,8 @@ def test_resizing_a_block_after_reordering_updates_the_moved_block(page):
 
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
+    editor.surface = "report"
     serve_component(page, editor)
-    page.get_by_role("button", name="Report", exact=True).click(timeout=DASHBOARD_LOAD_TIMEOUT)
     report = page.locator(".flowdash-report")
     expect(report.locator(".fd-report-resize button")).to_have_count(
         2, timeout=DASHBOARD_LOAD_TIMEOUT
