@@ -1,6 +1,8 @@
 """Helpers shared by the UI tests."""
 
+import json
 import re
+import time
 import uuid
 import warnings
 from contextlib import contextmanager
@@ -366,3 +368,72 @@ def brightness(color: str) -> float:
     if color.startswith("color("):
         values = [255 * v for v in values]
     return sum(values) / 3
+
+
+def model_ids(*objects) -> set[str]:
+    """The ids of the Bokeh models rendered for Panel *objects* on the page."""
+    return {model.id for obj in objects for model, _parent in list(obj._models.values())}
+
+
+class PatchRecorder:
+    """Records the document patches the server sends *page*, one entry per message.
+
+    The browser applies each message on its own and may paint in between, so
+    a logical update whose changes arrive in several messages shows its
+    intermediate states: a button restyled before the panel it belongs to,
+    a placeholder emptied before it is filled. Create the recorder before the
+    page loads.
+    """
+
+    def __init__(self, page):
+        self.page = page
+        self.messages: list[list[dict]] = []
+        self._last = time.monotonic()
+        page.on("websocket", lambda ws: ws.on("framereceived", self._received))
+
+    def _received(self, payload):
+        # Never raise: an error in a listener breaks Playwright's dispatch of later events.
+        if not isinstance(payload, str) or '"events"' not in payload:
+            return
+        try:
+            events = json.loads(payload).get("events")
+        except ValueError:
+            return
+        if isinstance(events, list):
+            self.messages.append(events)
+            self._last = time.monotonic()
+
+    def mark(self) -> int:
+        """Return a mark to read the messages received after it with `since`."""
+        return len(self.messages)
+
+    def since(self, mark: int, *objects) -> list[list[dict]]:
+        """Return the messages received since *mark*, only those changing one of *objects* if any are given."""
+        messages = self.messages[mark:]
+        if not objects:
+            return messages
+        ids = model_ids(*objects)
+        return [events for events in messages if touches(events, ids)]
+
+    def settle(self, quiet_ms: int = 600, timeout: int = 15000):
+        """Wait until no message arrived for *quiet_ms*, e.g. once an update is visible on the page."""
+        # Playwright's sync API only delivers events while the test calls into it.
+        end = time.monotonic() + timeout / 1000
+        while time.monotonic() < end:
+            self.page.wait_for_timeout(100)
+            if time.monotonic() - self._last > quiet_ms / 1000:
+                return
+        raise TimeoutError(f"Messages kept arriving for {timeout} ms")
+
+    def assert_one_message(self, mark: int, *objects):
+        """Assert that the changes of *objects* since *mark* reached the page in one message."""
+        messages = self.since(mark, *objects)
+        assert len(messages) == 1, (
+            f"{len(messages)} messages changed {[type(o).__name__ for o in objects]}: "
+            f"{[[e.get('attr') for e in m] for m in messages]}"
+        )
+
+
+def touches(events: list[dict], ids: set[str]) -> bool:
+    """Whether a message's *events* change one of the models *ids*."""
+    return any((event.get("model") or {}).get("id") in ids for event in events)
