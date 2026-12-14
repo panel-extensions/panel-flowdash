@@ -1,12 +1,13 @@
-"""The Users section of the admin view: who may sign in, their roles, and invites.
+"""The Users section of the admin view: who may sign in, their roles and groups, and invites.
 
 It shows the access mode with a Change button, the pending invites and
 everyone in the user directory, and saves each change at once to the
 directory (see :mod:`panel_flowdash.users`), logged in the audit log. The
-admins the project file or ``FLOWDASH_ADMINS`` names show locked: they
-can't be demoted or revoked here. A member made admin here opens Admin like
-any other admin; what they may do with each dashboard is up to its own
-sharing rules and the permissions.
+admins the project file or ``FLOWDASH_ADMINS`` names, and those an admin
+group given outside Users makes admin, show locked: they can't be demoted
+or revoked here. A member made admin here opens Admin like any other
+admin; what they may do with each dashboard is up to its own sharing rules
+and the permissions, where the groups given here count like any other.
 
 Every change checks again that this session is still an admin, so someone
 demoted meanwhile can't finish one from a page they still have open.
@@ -52,13 +53,15 @@ AUDIT_FAILED = "The change was saved but couldn't be written to the audit log. S
 INVITE_COLUMNS = [
     {"key": "person", "label": "Invite", "width": "2.4fr", "kind": "person"},
     {"key": "role", "label": "Role", "width": "0.8fr", "kind": "chip"},
+    {"key": "groups", "label": "Groups", "width": "1.6fr", "kind": "chip"},
     {"key": "link", "label": "", "width": "40px", "kind": "button", "sortable": False},
     {"key": "remove", "label": "", "width": "40px", "kind": "button", "sortable": False},
 ]
 
 PEOPLE_COLUMNS = [
-    {"key": "person", "label": "Person", "width": "2.4fr", "kind": "person"},
+    {"key": "person", "label": "Person", "width": "2.2fr", "kind": "person"},
     {"key": "role", "label": "Role", "width": "1fr", "kind": "chip"},
+    {"key": "groups", "label": "Groups", "width": "2fr", "kind": "tags"},
     {"key": "seen", "label": "Last seen", "width": "1fr", "kind": "date"},
     {"key": "menu", "label": "", "width": "48px", "kind": "actions", "sortable": False},
 ]
@@ -109,7 +112,14 @@ def _seen(when) -> dict[str, t.Any]:
     }
 
 
-def _role_chip(role: str | None, locked: str | None = None, visitor: bool = False) -> t.Any:
+def _chips(groups: t.Iterable[str]) -> list[dict[str, t.Any]] | dict[str, str]:
+    groups = list(groups)
+    return [{"label": g} for g in groups] if groups else {"text": "No groups"}
+
+
+def _role_chip(
+    role: str | None, locked: str | None = None, visitor: bool = False, via: str | None = None
+) -> t.Any:
     if role is None:
         return {"label": "Revoked", "tone": "outlined"}
     if visitor:
@@ -121,6 +131,8 @@ def _role_chip(role: str | None, locked: str | None = None, visitor: bool = Fals
     label = {"label": "Admin" if role == users.ADMIN else "Member"}
     if role == users.ADMIN:
         label["tone"] = "primary"
+    if via and not locked:
+        label["title"] = via
     if locked:
         return [{**label, "title": locked}, {"lock": "", "title": locked}]
     return label
@@ -170,6 +182,7 @@ class UsersAdmin(Viewer):
         self._app: FlowDashApp | None = current_app()
         self._unreachable = False
         self._audit_failed = False
+        self._admin_groups: frozenset[str] = frozenset()
         self._alert = pmui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
@@ -208,6 +221,7 @@ class UsersAdmin(Viewer):
             css_classes=["flowdash-admin-table", "flowdash-users-people"],
         )
         self._people.on_action(self._on_person_action)
+        self._people.on_edit(self._on_person_edit)
         self._dialog_slot = pn.Column(margin=0, sizing_mode="stretch_width")
         self._layout = pn.Column(
             self._alert,
@@ -222,8 +236,10 @@ class UsersAdmin(Viewer):
             self._people_heading,
             self._people,
             caption(
-                "Admins named in the project file (general.admins) or in FLOWDASH_ADMINS show a "
-                "lock: they can't be demoted or revoked here.",
+                "Admins named in the project file (general.admins), in FLOWDASH_ADMINS or in an "
+                "admin group given outside Users show a lock: they can't be demoted or revoked "
+                "here. Groups from the sign-in, the code or the project file can't be removed "
+                "here either.",
                 margin=(12, 0, 0, 0),
             ),
             self._dialog_slot,
@@ -317,6 +333,31 @@ class UsersAdmin(Viewer):
             return name == person.login
         return users.is_email(name) and users.normalize_email(name) == person.email
 
+    def _group_policy(
+        self,
+    ) -> tuple[frozenset[str], dict[str, frozenset[str]], dict[str, dict[str, t.Any]]] | None:
+        """Return the admin groups and the groups given outside Users, as they are now.
+
+        That is the admin groups and each user name's groups by the code and
+        the project file's permissions, read strictly, and the record of
+        visits, which keeps the groups each account's sign-in gave. None
+        when the permissions can't be read: who is admin can't be told then.
+        """
+        app = self._app
+        if app is None:
+            return frozenset(), {}, {}
+        try:
+            config = app._fresh_auth_config()
+        except Exception:
+            logger.exception("The permissions can't be read")
+            return None
+        try:
+            seen = app._usage_ledger().people()
+        except Exception:
+            logger.exception("The record of visits can't be read")
+            return None
+        return frozenset(config.admin_groups), dict(config.user_groups), seen
+
     def people(self) -> dict[str, dict[str, t.Any]] | None:
         """Return everyone in the directory and every locked admin, by email; None when unreadable."""
         directory = self.directory()
@@ -335,15 +376,46 @@ class UsersAdmin(Viewer):
             self._unreachable = True
             self._show_error("The project file's admins can't be read. See the server log.")
             return None
+        policy = self._group_policy()
+        if policy is None:
+            self._unreachable = True
+            self._show_error(
+                "The permissions can't be read, so who the admin groups make admin isn't known. "
+                "See the server log."
+            )
+            return None
+        admin_groups, user_groups, seen = policy
+        self._admin_groups = admin_groups
         unmatched = dict(locked)
         result: dict[str, dict[str, t.Any]] = {}
         for person in found:
             name = next((n for n in locked if self._named(person, n)), None)
             where = locked.get(name) if name is not None else None
             unmatched.pop(name, None)
+            login = person.login or person.email
+            visit = seen.get(login) or seen.get(person.email) or {}
+            # Kept apart from the groups given here, so taking one away here never hides
+            # the same group from the sign-in.
+            provider = set(visit.get("provider_groups") or ())
+            configured = set(user_groups.get(login, ())) | set(user_groups.get(person.email, ()))
+            mine = set(person.groups)
+            if where is None and provider & admin_groups:
+                where = (
+                    f"the admin group {', '.join(sorted(provider & admin_groups))} from the "
+                    "sign-in; remove them from it there"
+                )
+            if where is None and configured & admin_groups:
+                where = (
+                    f"the admin group {', '.join(sorted(configured & admin_groups))} given in "
+                    "the code or the project file's permissions"
+                )
+            member = person.role is not None and person.revoked_at is None
+            via = None
+            if where is None and member and mine & admin_groups:
+                via = f"Admin through the group {', '.join(sorted(mine & admin_groups))}"
             # Let in by an open mode, with no membership: they need an invite once it is limited.
             visitor = where is None and person.role is None
-            if where is not None:
+            if where is not None or via is not None:
                 role = users.ADMIN
             elif visitor:
                 role = users.MEMBER
@@ -353,7 +425,11 @@ class UsersAdmin(Viewer):
                 "name": person.name or person.email,
                 "role": role,
                 "locked": where,
+                "via": via,
                 "visitor": visitor,
+                "member": member,
+                "groups": sorted(mine),
+                "fixed_groups": sorted((provider | configured) - mine),
                 "last_seen": person.last_seen,
             }
         for name, where in unmatched.items():
@@ -364,7 +440,11 @@ class UsersAdmin(Viewer):
                     "name": name,
                     "role": users.ADMIN,
                     "locked": where,
+                    "via": None,
                     "visitor": False,
+                    "member": False,
+                    "groups": [],
+                    "fixed_groups": [],
                     "last_seen": None,
                 },
             )
@@ -383,6 +463,28 @@ class UsersAdmin(Viewer):
     @staticmethod
     def _admin_count(people: dict[str, dict[str, t.Any]]) -> int:
         return sum(1 for p in people.values() if p["role"] == users.ADMIN)
+
+    def _known_groups(
+        self,
+        directory: users.UserDirectory | None = None,
+        people: dict[str, dict[str, t.Any]] | None = None,
+    ) -> list[str]:
+        """Return the group names to offer: those the app knows of, the admin groups and any given here."""
+        if people is None:
+            people = self.people()
+            directory = self.directory() if people is not None else None
+        groups: set[str] = set(self._admin_groups)
+        if self._app is not None:
+            groups |= set(self._app._known_groups())
+        for person in (people or {}).values():
+            groups |= set(person["groups"]) | set(person["fixed_groups"])
+        if directory is not None:
+            try:
+                for invite in directory.invites():
+                    groups |= set(invite.groups)
+            except Exception:
+                logger.exception("The invites' groups can't be read")
+        return sorted(groups)
 
     # ------------------------------------------------------------------
     # Showing
@@ -461,6 +563,7 @@ class UsersAdmin(Viewer):
                     "color": "#90a4ae",
                 },
                 "role": _role_chip(invite.role),
+                "groups": _chips(invite.groups),
                 "link": {
                     "icon": "link",
                     "action": "link",
@@ -480,6 +583,7 @@ class UsersAdmin(Viewer):
 
         people = people or {}
         admins = self._admin_count(people)
+        known = self._known_groups(directory, people) if people else []
         rows = []
         ordered = sorted(
             people.items(), key=lambda item: (item[1]["role"] is None, item[1]["name"].lower())
@@ -497,7 +601,18 @@ class UsersAdmin(Viewer):
                         if revoked
                         else _AVATAR_COLORS[index % len(_AVATAR_COLORS)],
                     },
-                    "role": _role_chip(person["role"], person["locked"], person["visitor"]),
+                    "role": _role_chip(
+                        person["role"], person["locked"], person["visitor"], person["via"]
+                    ),
+                    "groups": {
+                        "fixed": person["fixed_groups"],
+                        "value": person["groups"],
+                        "options": sorted(set(known) | set(person["groups"])),
+                        "placeholder": "+ Group",
+                        # Groups are kept on a membership: someone let in by an open
+                        # mode, or revoked, has none to keep them on.
+                        "disabled": locked or not person["member"],
+                    },
                     "seen": _seen(person["last_seen"]),
                     "menu": self._menu(person, admins, locked),
                 }
@@ -520,10 +635,12 @@ class UsersAdmin(Viewer):
             ]
         last_admin = person["role"] == users.ADMIN and admins <= 1
         items = []
-        if person["role"] == users.ADMIN:
+        if person["role"] == users.ADMIN and not person["via"]:
+            # Someone admin through a group given here has no role to change: taking
+            # the group away makes them a member.
             if not last_admin:
                 items.append({"label": "Make member", "icon": "person", "action": "member"})
-        else:
+        elif person["role"] != users.ADMIN:
             items.append(
                 {"label": "Make admin", "icon": "admin_panel_settings", "action": "admin"}
             )
@@ -618,6 +735,45 @@ class UsersAdmin(Viewer):
 
         return bool(self._write(work))
 
+    def set_groups(self, email: str, groups: t.Iterable[str]) -> bool:
+        """Give the member *email* *groups* in the directory, in place of those given here.
+
+        Groups the sign-in, the code or the project file give them stay as
+        they are. The last admin can't lose the admin group that makes them
+        one.
+        """
+        if not self._guard():
+            return False
+        people = self.people() if self.settings() is not None else None
+        person = (people or {}).get(email)
+        if person is None or not person["member"]:
+            return False
+        fixed = set(person["fixed_groups"])
+        wanted = [g for g in users.clean_groups(groups) if g not in fixed]
+        before = person["groups"]
+        if wanted == before:
+            return True
+        admin_groups = self._admin_groups
+        if (
+            person["via"]
+            and not set(wanted) & admin_groups
+            and not person["locked"]
+            and self._admin_count(people) <= 1
+        ):
+            self._show_error("The last admin can't lose the group that makes them admin.")
+            self._render()
+            return False
+
+        def work(directory):
+            if not directory.set_groups(email, wanted):
+                raise RuntimeError(f"{email} has no membership to change")
+            plus = [f"+ {g}" for g in wanted if g not in before]
+            minus = [f"- {g}" for g in before if g not in wanted]
+            self._audit("groups", email, " ".join(plus + minus))
+            return True
+
+        return bool(self._write(work))
+
     def revoke(self, email: str) -> bool:
         """Revoke *email*'s access; their dashboards and chats stay theirs."""
         if not self._guard():
@@ -671,9 +827,13 @@ class UsersAdmin(Viewer):
         return bool(self._write(work))
 
     def invite(
-        self, emails: t.Iterable[str], role: str = users.MEMBER, note: str | None = None
+        self,
+        emails: t.Iterable[str],
+        role: str = users.MEMBER,
+        note: str | None = None,
+        groups: t.Iterable[str] = (),
     ) -> tuple[list[users.Invite], list[str]]:
-        """Invite *emails*; return the invites made and the addresses skipped as having access."""
+        """Invite *emails* with *role* and *groups*; return the invites made and the addresses skipped as having access."""
         if not self._guard():
             return [], []
         people = self.people() if self.settings() is not None else None
@@ -693,9 +853,13 @@ class UsersAdmin(Viewer):
             return [], skipped
 
         def work(directory):
-            made = directory.invite(wanted, role, note=note, invited_by=self._actor_name())
+            made = directory.invite(wanted, role, groups, note=note, invited_by=self._actor_name())
             for invite in made:
-                self._audit("invite", invite.email, role)
+                self._audit(
+                    "invite",
+                    invite.email,
+                    " · ".join(p for p in (role, ", ".join(invite.groups)) if p),
+                )
             return made
 
         return self._write(work) or [], skipped
@@ -797,6 +961,13 @@ class UsersAdmin(Viewer):
         elif action == "link":
             self.open_links([invite])
 
+    def _on_person_edit(self, email: str, key: str, value: t.Any):
+        if not self._guard():
+            return
+        if key == "groups" and not self.set_groups(email, value or ()):
+            # Show the groups as they are, not as the refused edit left them.
+            self._people.reset_edits()
+
     def _on_person_action(self, email: str, action: str):
         if not self._guard():
             return
@@ -829,7 +1000,7 @@ class UsersAdmin(Viewer):
         if people is None:
             self._render()
             return None
-        dialog = InviteDialog(self, self._has_access(people))
+        dialog = InviteDialog(self, self._has_access(people), self._known_groups(people=people))
         self._open(dialog.dialog)
         return dialog
 
@@ -931,9 +1102,9 @@ def _email_chips(emails: list[str], has_access: set[str]) -> str:
 
 
 class InviteDialog:
-    """The Invite people dialog: addresses, role and an optional note."""
+    """The Invite people dialog: addresses, role, groups and an optional note."""
 
-    def __init__(self, section: UsersAdmin, has_access: set[str]):
+    def __init__(self, section: UsersAdmin, has_access: set[str], groups: list[str]):
         self.section = section
         self._has_access = has_access
         self.emails = pmui.TextAreaInput(
@@ -949,6 +1120,15 @@ class InviteDialog:
             value=users.MEMBER,
             margin=0,
             css_classes=["flowdash-users-role"],
+        )
+        self.groups = pmui.MultiChoice(
+            label="Groups",
+            options=groups,
+            value=[],
+            placeholder="Add a group",
+            sizing_mode="stretch_width",
+            margin=0,
+            css_classes=["flowdash-users-groups"],
         )
         self.note = pmui.TextAreaInput(
             label="Note (optional)", rows=2, sizing_mode="stretch_width"
@@ -969,9 +1149,16 @@ class InviteDialog:
             self.emails,
             self.preview,
             caption("Paste a list: commas, spaces and new lines split it. Matching ignores case."),
-            pn.Column(pmui.Typography("Role", variant="body2", margin=0), self.role, margin=0),
+            pn.Row(
+                pn.Column(pmui.Typography("Role", variant="body2", margin=0), self.role, margin=0),
+                self.groups,
+                margin=0,
+                sizing_mode="stretch_width",
+                styles={"gap": "24px", "align-items": "flex-end"},
+            ),
             caption(
-                "Members open what's shared with them and ask questions. Admins also open Admin."
+                "Members open what's shared with them and ask questions. Admins also open Admin. "
+                "Groups are the ones used in Permissions and AI."
             ),
             self.note,
             title="Invite people",
@@ -999,6 +1186,7 @@ class InviteDialog:
             [a for a in self.addresses() if users.is_email(a)],
             self.role.value,
             self.note.value or None,
+            self.groups.value,
         )
         if made:
             self.section.open_links(made, self.note.value or None)
