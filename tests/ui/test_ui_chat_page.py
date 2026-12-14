@@ -106,6 +106,60 @@ def test_a_chat_reads_as_a_column_with_its_own_bar_and_what_i_did(page):
     assert abs((box["x"] + box["width"] / 2) - (composer["x"] + composer["width"] / 2)) < 40
 
 
+# Resolves with the element's scroll position once it has held for 40 frames, after the
+# feed has finished following its latest message.
+_SETTLED = """
+(el) => new Promise((resolve) => {
+  let last = el.scrollTop, still = 0
+  const tick = () => {
+    still = el.scrollTop === last ? still + 1 : 0
+    last = el.scrollTop
+    still >= 40 ? resolve(last) : requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+})
+"""
+
+
+@pytest.mark.xfail(
+    reason="panel-material-ui's Feed loses its scroll position in a layout pass until "
+    "panel-extensions/panel-material-ui#900 is released",
+    strict=False,
+)
+def test_opening_the_trace_keeps_the_chat_where_it_was(page):
+    # Ten steps make the answer taller than the chat, so the chat scrolls.
+    agent = Agent(
+        scripted(
+            *(("add_node", {"component": "Test/note", "name": f"memo{i}"}) for i in range(10))
+        ),
+        deps_type=FlowDashDeps,
+        toolsets=[dashboard_toolset()],
+    )
+    explore, apps = _serve_chat(page, agent)
+    _ask(page, explore, apps, "Write me notes")
+    summary = page.locator(".pa-step-list-summary button")
+    expect(summary).to_contain_text("Added note")
+    summary.click()
+    expect(page.locator(".pa-step-list [role='list']")).to_be_attached()
+    calls = page.get_by_role("button", name="Show model calls")
+    calls.scroll_into_view_if_needed()
+    calls.click()
+    trace = page.get_by_role("button", name="Open the trace")
+    log = explore.locator(".chat-feed-log").first
+    log.evaluate(_SETTLED)
+    trace.scroll_into_view_if_needed()
+    position = log.evaluate(_SETTLED)
+    assert position > 0
+
+    trace.click()
+    dialog = page.locator(".fd-answer-trace .MuiDialog-container")
+    expect(dialog.get_by_text("The trace of this answer")).to_be_visible()
+    expect(dialog.locator(".sv-question")).to_have_text("Write me notes")
+    expect(dialog).to_have_css("opacity", "1")
+    # Opening a dialog lays out the whole page again; the chat must not jump behind it.
+    assert log.evaluate("(el) => el.scrollTop") == position
+
+
 def _per_question_agent():
     """An agent adding a note for each question, then answering."""
     from pydantic_ai.messages import (
