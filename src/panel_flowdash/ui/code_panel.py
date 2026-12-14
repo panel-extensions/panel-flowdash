@@ -730,6 +730,9 @@ class CodePanel(Viewer):
             self.definition,
             code_footer,
             margin=0,
+            # Not the sum of every editor's minimum, shown or not, so the shown
+            # editor shrinks to its pane and the footer stays in view.
+            min_height=0,
             sizing_mode="stretch_both",
             styles={"min-width": "0", "overflow": "hidden"},
             css_classes=["fd-code-panel-code"],
