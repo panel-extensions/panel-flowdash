@@ -1021,13 +1021,19 @@ def _table_cells(
     if not lazy:
         return [], None, {}
     names = [c for c in q.schema() if _quotable(c)]
+    if not names:
+        return names, None, {}
     df = queryable_frame(q, columns=names[:_MAX_VALUE_COLUMNS], limit=2)
     shape = getattr(value, "shape", None)
     if isinstance(shape, tuple) and len(shape) == 2 and isinstance(shape[0], int):
         rows = shape[0]
     else:
         rows = len(df) if len(df) < 2 else None
-    first = {str(c): _cell(df[c][0]) for c in df.columns} if len(df) else {}
+    first = (
+        {c: _cell(df[c][0]) for c in names[:_MAX_VALUE_COLUMNS] if c in df.columns}
+        if len(df)
+        else {}
+    )
     return names, rows, first
 
 

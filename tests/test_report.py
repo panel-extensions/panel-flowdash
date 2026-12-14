@@ -1355,6 +1355,7 @@ def sales(config):
         {"key": "one", "type": "any"},
         {"key": "many", "type": "any"},
         {"key": "odd", "type": "DataFrame"},
+        {"key": "allodd", "type": "any"},
     ],
 )
 def lazy(config):
@@ -1365,6 +1366,7 @@ def lazy(config):
     config.one = as_queryable(pd.DataFrame({"mw": [12.5], "site": ["north"]}))
     config.many = as_queryable(pd.DataFrame({"mw": [1.5, 2.5, 3.5], "site": list("abc")}))
     config.odd = pd.DataFrame({"Total MW": [3.0], "avg.mw": [1.0], 0: [7], "ok": [5]})
+    config.allodd = as_queryable(pd.DataFrame({"Total MW": [3.0]}))
     return "lazy"
 
 
@@ -1502,6 +1504,7 @@ class TestValueChoices:
 
         odd = [c for c in value_choices(lazy_editor) if c["ref"].startswith("shown.odd.")]
         assert [c["ref"] for c in odd] == ["shown.odd.ok"]
+        assert not [c for c in value_choices(lazy_editor) if c["ref"].startswith("shown.allodd.")]
         for choice in value_choices(lazy_editor):
             text = render_report_text(lazy_editor, f"{{{{ {choice['ref']} }}}}", "v")
             preview = choice["secondary"].split(" · ")[-1] if not choice["more"] else None
