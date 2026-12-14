@@ -224,8 +224,16 @@ class UsersAdmin(Viewer):
             css_classes=["flowdash-users-invite"],
             on_click=lambda _e: self.open_invite(),
         )
+        self._add_file_button = pmui.Button(
+            label="Add by user name",
+            icon="badge",
+            variant="outlined",
+            margin=0,
+            css_classes=["flowdash-users-add-file"],
+            on_click=lambda _e: self.open_add_file_person(),
+        )
         #: Shown in the admin page's header, at the right of the section's title.
-        self.header_actions = [self._invite_button]
+        self.header_actions = [self._add_file_button, self._invite_button]
         self._summary = cell("", stylesheets=[_SUMMARY_CSS], css_classes=["flowdash-users-mode"])
         self._change = pmui.Button(
             label="Change",
@@ -327,14 +335,16 @@ class UsersAdmin(Viewer):
     def _file_section(self) -> dict[str, t.Any]:
         return users.users_section(self.project, strict=True)
 
-    def settings(self) -> users.AccessSettings:
-        """Return the access settings in force.
+    def settings(self) -> users.AccessSettings | None:
+        """Return the access settings in force, or None with the error shown when they can't be read.
 
-        When they can't be read, the error is shown and invited-only is
-        shown rather than an open default, matching what the gate enforces.
+        No mode is made up then: the gate refuses everyone but admins until
+        they can be read again.
         """
         try:
             directory = self.directory()
+            if self._unreachable:
+                return None
             saved = directory.access() if directory is not None else {}
             return users.access_settings(self._file_section(), saved)
         except Exception:
@@ -343,7 +353,7 @@ class UsersAdmin(Viewer):
             self._show_error(
                 "The access settings can't be read, so who can sign in is not shown. See the server log."
             )
-            return users.AccessSettings(mode=users.INVITED)
+            return None
 
     def _signed_in(self) -> bool:
         return bool(pn.config.oauth_provider)
@@ -398,11 +408,13 @@ class UsersAdmin(Viewer):
         gone: set[str] = set()
         # The verified email of each login that differs from it: one row per person.
         aliases: dict[str, str] = {}
+        known_names: dict[str, str] = {}
         if directory is not None:
             try:
                 members = {p.email: p for p in directory.people()}
                 gone = directory.removed()
                 aliases = directory.logins()
+                known_names = directory.names()
             except Exception:
                 logger.exception("The user directory can't be read")
                 self._show_error("The user directory can't be read. See the server log.")
@@ -453,6 +465,10 @@ class UsersAdmin(Viewer):
             where = locked.get(name)
             if where is None and (fixed | file_groups | mine) & admin_groups:
                 where = "an admin group"
+            if where is None and set(visit.get("groups") or ()) & admin_groups:
+                # Only the sign-in provider can take this group away: revoking
+                # here would report access removed while they stay admin.
+                where = "an admin group from the sign-in provider; remove them from it there"
             if where is not None:
                 role = users.ADMIN
             elif member is not None and member.role is not None:
@@ -468,7 +484,9 @@ class UsersAdmin(Viewer):
                 "email": name if users.is_email(name) else None,
                 # The user name assets and the project file's permissions go by.
                 "principal": principal,
-                "name": (member.name if member is not None else None) or name,
+                "name": (member.name if member is not None else None)
+                or known_names.get(name)
+                or name,
                 "role": role,
                 "locked": where,
                 "member": member is not None and member.role is not None,
@@ -524,7 +542,13 @@ class UsersAdmin(Viewer):
         query = self.search.strip().lower()
         return not query or any(query in str(text or "").lower() for text in texts)
 
-    def _render_summary(self, settings: users.AccessSettings):
+    def _render_summary(self, settings: users.AccessSettings | None):
+        if settings is None:
+            self._summary.object = (
+                f'<div class="k">{_LOCK_ICON}<div><span class="mode">Who can sign in '
+                "can't be read</span> Only admins get in until it can.</div></div>"
+            )
+            return
         mode, rest = _MODE_SUMMARY[settings.mode]
         mode = mode.format(domains=", ".join(settings.domains) or "no domains yet")
         email = (
@@ -547,6 +571,7 @@ class UsersAdmin(Viewer):
             return
         settings = self.settings()
         self._render_summary(settings)
+        self._change.disabled = settings is None
         directory = self.directory()
         invites = []
         if directory is not None:
@@ -692,17 +717,24 @@ class UsersAdmin(Viewer):
     # ------------------------------------------------------------------
 
     def _audit(self, action: str, target: str | None, details: str | None = None):
+        """Log a change already saved; a log that fails doesn't make it look unsaved."""
         if self._app is None:
             return
-        directory = self.directory()
-        users.record(
-            self._app._audit_trail(),
-            action,
-            person=self._actor(),
-            target=target,
-            details=details,
-            workspace=directory.workspace if directory is not None else users.WORKSPACE,
-        )
+        try:
+            directory = self.directory()
+            users.record(
+                self._app._audit_trail(),
+                action,
+                person=self._actor(),
+                target=target,
+                details=details,
+                workspace=directory.workspace if directory is not None else users.WORKSPACE,
+            )
+        except Exception:
+            logger.exception(
+                "A saved change to users (%s) wasn't written to the audit log", action
+            )
+            self._audit_failed = True
 
     def _write(self, work: t.Callable[[t.Any], t.Any], directory_needed: bool = True) -> t.Any:
         """Run *work* on the directory if this session is still an admin; refresh either way.
@@ -724,6 +756,7 @@ class UsersAdmin(Viewer):
                 "(and install panel-flowdash[sql])."
             )
             return None
+        self._audit_failed = False
         try:
             return work(directory)
         except Exception:
@@ -732,6 +765,11 @@ class UsersAdmin(Viewer):
             return None
         finally:
             self._render()
+            if self._audit_failed:
+                self._show_error(
+                    "The change was saved but couldn't be written to the audit log. "
+                    "See the server log."
+                )
 
     def _member(self, directory: users.UserDirectory, email: str):
         """Make sure *email* has a membership to change, as someone an open mode let in may not."""
@@ -815,6 +853,37 @@ class UsersAdmin(Viewer):
         else:
             permissions.pop("people", None)
         self.project.set("permissions", permissions or None)
+
+    def add_file_person(self, principal: str, groups: t.Iterable[str] = ()) -> bool:
+        """Give *principal*, a user name that isn't an email (``local:ana``, a login), *groups* in the project file.
+
+        It grants no membership: whether they get in stays the gate's decision.
+        """
+        principal = (principal or "").strip()
+        if not self._guard() or not principal or users.is_email(principal):
+            return False
+        groups = sorted(dict.fromkeys(str(g).strip() for g in groups if str(g).strip()))
+        if principal in self._file_people():
+            return False
+
+        def work(_directory):
+            permissions = dict(current_section(self.project, "permissions") or {})
+            people = {k: dict(v) for k, v in (permissions.get("people") or {}).items()}
+            people[principal] = {"groups": groups}
+            permissions["people"] = people
+            self.project.set("permissions", permissions)
+            self._audit("add to file", principal, " ".join(f"+{g}" for g in groups) or None)
+            return True
+
+        return bool(self._write(work, directory_needed=False))
+
+    def open_add_file_person(self) -> FilePersonDialog | None:
+        """Open the Add by user name dialog."""
+        if not self._guard():
+            return None
+        dialog = FilePersonDialog(self)
+        self._open(dialog.dialog)
+        return dialog
 
     def set_assistant(self, user: str, allowed: bool) -> bool:
         """Give *user* the assistant or keep it from them, in the project file's permissions."""
@@ -960,6 +1029,8 @@ class UsersAdmin(Viewer):
     def save_access(self, mode: str, domains: t.Iterable[str] = (), contact: str = "") -> bool:
         """Save the access mode, domains and contact; those the project file sets stay as it says."""
         before = self.settings()
+        if before is None:
+            return False
         values: dict[str, t.Any] = {}
         if "mode" not in before.locked and mode in users.MODES:
             values["mode"] = mode
@@ -1187,7 +1258,7 @@ class UsersAdmin(Viewer):
 
     def open_access(self) -> AccessDialog | None:
         """Open the Who can sign in dialog."""
-        if not self._guard():
+        if not self._guard() or self.settings() is None:
             return None
         dialog = AccessDialog(self)
         self._open(dialog.dialog)
@@ -1334,6 +1405,53 @@ class InviteDialog:
         else:
             self.section.open_links(made, self.note.value or None)
         return made
+
+
+class FilePersonDialog:
+    """Add someone the project file names by user name, e.g. ``local:ana``, with their groups."""
+
+    def __init__(self, section: UsersAdmin):
+        self.section = section
+        self.principal = pmui.TextInput(
+            label="User name",
+            placeholder="local:ana or a sign-in login",
+            sizing_mode="stretch_width",
+            css_classes=["flowdash-users-principal"],
+        )
+        self.groups = pmui.MultiChoice(
+            label="Groups",
+            options=section._known_groups(),
+            value=[],
+            placeholder="Add a group",
+            sizing_mode="stretch_width",
+            margin=0,
+        )
+        save = primary_button("Add", css_classes=["flowdash-users-add-file-save"])
+        save.on_click(lambda _e: self.save())
+        self.dialog = make_dialog(
+            pmui.Typography(
+                "For accounts without an email, such as a local user. This sets their groups "
+                "in the project file; it doesn't let anyone in. Invite people by email instead.",
+                variant="body2",
+                sx={"color": "text.secondary"},
+                margin=0,
+            ),
+            self.principal,
+            self.groups,
+            title="Add by user name",
+            primary=save,
+            cancel=cancel_button(on_click=lambda _e: section._close()),
+            gap=12,
+            css_classes=["flowdash-users-add-file-dialog"],
+        )
+
+    def save(self) -> bool:
+        if self.section.add_file_person(self.principal.value, self.groups.value):
+            self.section._close()
+            return True
+        if users.is_email((self.principal.value or "").strip()):
+            self.section._show_error("That's an email address: invite them instead.")
+        return False
 
 
 class AccessDialog:

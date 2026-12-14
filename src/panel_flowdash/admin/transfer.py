@@ -376,6 +376,7 @@ class ProjectTransfer(Viewer):
                 source_registry=self._registry(),
                 owner=self._person(),
                 include_access=self.include_access,
+                database_url=getattr(self._app, "database_url", None) or None,
             )
         except (ArchiveError, ProjectError) as exc:
             self.plan = None
@@ -447,8 +448,9 @@ class ProjectTransfer(Viewer):
             return True
         identity = app._fresh_identity(config)
         if directory_moves:
-            # The groups the directory being left gives don't count at the new one.
-            identity = _without_directory_groups(app, identity)
+            # The groups the directory being left gives don't count at the new
+            # one; those from the provider and the code do.
+            identity = _without_directory_groups(app, config, identity)
             if identity is None:
                 return False
         if is_admin(identity, config.admin_groups, [*admins, *env_admins()]):
@@ -535,24 +537,31 @@ TRANSFER = ProjectSection(
 )
 
 
-def _without_directory_groups(app, identity):
-    """Return *identity* without the groups the current user directory gives; None if unknown."""
-    import dataclasses
+class _NoDirectory:
+    """A gate giving no groups, to resolve an identity as it is without the user directory."""
 
-    from panel_flowdash import users
+    def groups_for(self, user_info, user):
+        return frozenset()
 
-    gate = app._access_gate_now()
-    if gate is None or identity.oauth_user is None:
+
+def _without_directory_groups(app, config, identity):
+    """Return *identity* with only the groups it has outside the user directory; None if unknown.
+
+    Its groups are resolved again without the directory, so a group the
+    provider or the code also gives is kept.
+    """
+    from panel_flowdash.auth import resolve_identity
+
+    if app._access_gate_now() is None or identity.oauth_user is None:
         return identity
     try:
-        email = users.signed_in_email(
-            identity.user_info, identity.oauth_user, gate.oauth_provider()
-        )
-        directory = gate.directory()
-        person = directory.person(email) if directory is not None and email else None
+        if config.group_header:
+            resolved = resolve_identity(
+                config, trusted_proxies=app.trusted_proxies, gate=_NoDirectory()
+            )
+        else:
+            resolved = resolve_identity(config, gate=_NoDirectory())
     except Exception:
-        logger.exception("Could not read the importer's groups from the user directory")
+        logger.exception("Could not resolve the importer's groups again")
         return None
-    if person is None:
-        return identity
-    return dataclasses.replace(identity, groups=identity.groups - set(person.groups))
+    return resolved if resolved.user == identity.user else None

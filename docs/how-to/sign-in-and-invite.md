@@ -61,9 +61,13 @@ export FLOWDASH_ADMINS=you@example.com     # several: a comma-separated list
 ```
 
 `FLOWDASH_ADMINS` reads plain addresses as `auth:` names. Admins named either
-way, and members of `admin_groups`, show a lock in Admin › Users: they can't be
-demoted or revoked there. Admins made in Admin › Users are kept in the user
-directory and can be changed there.
+way, and members of `admin_groups` through groups set in code, the project file
+or Admin › Users, show a lock in Admin › Users: they can't be demoted or
+revoked there. So does someone whose last sign-in brought an admin group from
+the identity provider; remove them from that group at the provider. Users only
+knows the provider's groups from that last sign-in, so a group added at the
+provider since shows once they sign in again. Admins made in Admin › Users are
+kept in the user directory and can be changed there.
 
 ## Choose who can sign in
 
@@ -91,16 +95,36 @@ The check runs on the server when a page of the app or its websocket opens,
 again before each change or click an open page sends, and for the MCP sign-in
 handlers, so a link to a dashboard does not get around it. Any
 `authorize_callback` your own code sets must let the person in too. If the
-user directory or the project file can't be read, everyone is refused until it
-can, except admins named in `FLOWDASH_ADMINS` (and in the project file, while
-it can be read). Admin › Users then shows the error rather than a mode.
+user directory or the project file can't be read (a missing file is fine, but
+one that can't be read, a directory where the file belongs or a folder on the
+way that can't be opened is not), everyone is refused until it can, except
+admins named in `FLOWDASH_ADMINS` (and in the project file, while it can be
+read), and the first-admin link is not offered or accepted. Admin › Users then
+shows the error rather than a mode, and the mode can't be changed until the
+settings can be read again.
 
 Each app in a process needs routes of its own: building a second app that
 could answer any of the first's paths (the same routes, or a prefix such as
-`/admin` that the first app serves) raises; give it a prefix of its own with
-`FlowDashApp.build_routes(..., url_prefix="/other")`. The MCP sign-in routes of
-an app belong to the app whose prefix they sit under; with several apps and no
-such prefix they refuse signed-in requests rather than guess.
+`/admin` that the first app serves) raises, also when the two share a project
+but differ in the admins or groups set in code. `url_prefix` only tells the
+sign-in gate which paths are the app's; the routes it returns are not prefixed,
+so mount them under the prefix yourself:
+
+```python
+main = FlowDashApp.build_routes(project_dir="main")
+other = FlowDashApp.build_routes(project_dir="other", url_prefix="/other")
+pn.serve({
+    **main,
+    **{("/other" + route).rstrip("/") or "/": app for route, app in other.items()},
+})
+```
+
+A server with only one app can use the server's own prefix instead
+(`flowdash serve --prefix other`), which mounts everything.
+
+The MCP sign-in routes of an app belong to the app whose prefix they sit under;
+with several apps and no such prefix they refuse signed-in requests rather than
+guess.
 
 ## Invite people
 
@@ -121,7 +145,7 @@ buttons to copy the link again or remove it.
 ## Change roles and revoke access
 
 Each person's row has a menu to make them admin or member, open their activity
-in Audit and revoke access. Revoking ends their open sessions: the next change or click their page
+in Audit and revoke access. Revoking ends their open sessions of the app: the next change or click their page
 sends is dropped, the page's timers stop and the page is sent to the "not
 invited" page; an idle tab follows within about 15 seconds. If you choose, you become the owner of
 their dashboards and reports. Revoking also withdraws an invite they had not

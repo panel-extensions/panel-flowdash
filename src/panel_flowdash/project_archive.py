@@ -637,6 +637,8 @@ class ImportPlan:
     secrets: dict[str, str]
     owner: str | None
     include_access: bool = False
+    #: The server's own database URL, which decides with the project file where the user directory is.
+    database_url: str | None = None
 
     def counts(self) -> dict[str, int]:
         """Return how many rows have each status."""
@@ -962,19 +964,35 @@ def access_after(plan: ImportPlan, project: Project | None) -> tuple[list[str], 
     )
 
 
-def _directory_location(users_section: t.Any, database: t.Any) -> tuple[t.Any, ...]:
-    """Return what decides where the user directory is kept: the URLs and table prefixes."""
+def _directory_location(
+    users_section: t.Any, database: t.Any, database_url: str | None = None
+) -> tuple[t.Any, ...]:
+    """Return where the user directory is kept, its URL and table prefix, as `users.directory_url` resolves them.
+
+    *database_url*, the server's own (``--database-url``), comes before the
+    project file's ``database``. None for the URL is the project's local file.
+    """
+    import os
+
+    from panel_flowdash.project import expand_env
+    from panel_flowdash.users import USERS_DATABASE_ENV
+
     users_section = _as_mapping(users_section)
     database = {"url": database} if isinstance(database, str) else _as_mapping(database)
-    return (
-        users_section.get("url"),
-        users_section.get("prefix"),
-        database.get("url"),
-        database.get("prefix"),
+    url = (
+        users_section.get("url")
+        or os.environ.get(USERS_DATABASE_ENV)
+        or database_url
+        or database.get("url")
+        or None
     )
+    prefix = users_section.get("prefix") or database.get("prefix") or "flowdash_"
+    return (expand_env(url, os.environ) if isinstance(url, str) else url, prefix)
 
 
-def moves_directory(plan: ImportPlan, project: Project | None = None) -> bool:
+def moves_directory(
+    plan: ImportPlan, project: Project | None = None, database_url: str | None = None
+) -> bool:
     """Whether importing *plan* into *project* keeps the user directory somewhere else.
 
     It does when the ``users`` or ``database`` URL or table prefix the
@@ -986,10 +1004,26 @@ def moves_directory(plan: ImportPlan, project: Project | None = None) -> bool:
         keys = {f"section:{name}" for name in _DIRECTORY_SECTIONS} | {_access_key("users", None)}
         return any(r.key in keys and r.action in _WRITES for r in plan.rows)
     before = _directory_location(
-        current_raw_section(project, "users"), current_raw_section(project, "database")
+        current_raw_section(project, "users"),
+        current_raw_section(project, "database"),
+        database_url,
     )
     after = _sections_after(plan, project)
-    return before != _directory_location(after["users"], after["database"])
+    return before != _directory_location(after["users"], after["database"], database_url)
+
+
+_MOVED = "Moves where people, invites and access settings are kept"
+
+
+def _mark_move(plan: ImportPlan, project: Project | None, database_url: str | None) -> None:
+    """Say on the rows that set where the user directory is kept whether the import moves it."""
+    moves = moves_directory(plan, project, database_url)
+    keys = {f"section:{name}" for name in _DIRECTORY_SECTIONS} | {_access_key("users", None)}
+    for i, row in enumerate(plan.rows):
+        if row.key not in keys or row.action not in _WRITES or not moves:
+            continue
+        detail = f"{row.detail}. {_MOVED}" if row.detail else _MOVED
+        plan.rows[i] = dataclasses.replace(row, detail=detail)
 
 
 def _keeps(keeps_admin: t.Callable[..., bool], admins, permissions, moves: bool) -> bool:
@@ -1020,6 +1054,7 @@ def plan_import(
     include_sections: bool = True,
     include_assets: bool = True,
     include_access: bool = False,
+    database_url: str | None = None,
 ) -> ImportPlan:
     """Return what importing *archive* into *project* and *store* would do, changing nothing.
 
@@ -1084,9 +1119,6 @@ def plan_import(
                     if _as_mapping(current).get(k) != _as_mapping(value).get(k)
                 )
                 detail = "Differs in " + ", ".join(map(str, changed)) if changed else ""
-            if name in _DIRECTORY_SECTIONS and action != "none":
-                moved = "Moves where people, invites and access settings are kept"
-                detail = f"{detail}. {moved}" if detail else moved
             rows.append(PlanRow(f"section:{name}", "section", label, status, action, detail))
             if action in ("add", "overwrite"):
                 for path in empty:
@@ -1187,7 +1219,7 @@ def plan_import(
                 )
             )
 
-    return ImportPlan(
+    plan = ImportPlan(
         archive,
         rows,
         policy,
@@ -1196,7 +1228,10 @@ def plan_import(
         secrets,
         owner,
         include_access=include_access,
+        database_url=database_url,
     )
+    _mark_move(plan, project, database_url)
+    return plan
 
 
 def _as_mapping(value: t.Any) -> Mapping:
@@ -1262,7 +1297,7 @@ def apply_import(
     archive = plan.archive
     rows = {r.key: r for r in plan.rows}
     writes_access = any(r.kind == "access" and r.action in _WRITES for r in plan.rows)
-    moves = moves_directory(plan, project)
+    moves = moves_directory(plan, project, plan.database_url)
     if (
         (writes_access or moves)
         and keeps_admin is not None

@@ -103,6 +103,7 @@ from panel_flowdash.project import (
     Project,
     ProjectError,
     current_section,
+    file_present,
     load_project,
 )
 from panel_flowdash.registry import RegistryEntry, build_registry
@@ -2308,14 +2309,27 @@ class FlowDashApp(Viewer):
         """
         if getattr(self, "_access_ended", False):
             return False
-        gate = self._access_gate_now()
-        if gate is None or self._identity.oauth_user is None or not pn.config.oauth_provider:
+        if self._identity.oauth_user is None or not pn.config.oauth_provider:
             return True
+        gate = self._access_gate_now()
+        if gate is None:
+            # A signed-in session no gate answers for, while gates are installed,
+            # is not taken for an ungated one.
+            return not user_directory.gates_installed()
         decision = gate.check(self._identity.user_info, self._identity.oauth_user)
         if not decision.allowed:
             gate.refuse(decision, self._identity.oauth_user)
             return False
         self._refresh_groups()
+        if (
+            not getattr(self, "_access_ended", False)
+            and self._is_admin
+            and not self._admin_by_token
+            and not self._still_admin()
+        ):
+            # Admin views were built and cached for an admin: none of them is
+            # shown again, and the reload builds a session without them.
+            self._retire_session()
         return True
 
     def _refresh_groups(self):
@@ -2369,7 +2383,10 @@ class FlowDashApp(Viewer):
     def _access_gate_now(self) -> user_directory.AccessGate | None:
         gate = getattr(self, "_access_gate_cached", None)
         if gate is None:
-            gate = self._access_gate_cached = user_directory.installed_gate()
+            gate = getattr(pn.state.curdoc, "_flowdash_access_gate", None)
+            if gate is None:
+                gate = user_directory.installed_gate()
+            self._access_gate_cached = gate
         return gate
 
     def _check_access(self):
@@ -2437,7 +2454,7 @@ class FlowDashApp(Viewer):
             or doc.session_context is None
             or self._identity.oauth_user is None
             or not pn.config.oauth_provider
-            or self._access_gate_now() is None
+            or (self._access_gate_now() is None and not user_directory.gates_installed())
         ):
             return
         self._access_callback = pn.state.add_periodic_callback(
@@ -6612,10 +6629,14 @@ class FlowDashApp(Viewer):
         # A routing option for the sign-in gate, not a parameter of the app.
         url_prefix = str(params.pop("url_prefix", None) or "")
 
-        def factory():
-            return cls(registry=registry, **params)
-
         gate, branding, contact = cls._access_gate(params, project_dir, url_prefix)
+
+        def factory():
+            # Bound before the app resolves anyone, so every session of this
+            # app is checked by its gate whatever variant of the route Bokeh served.
+            if pn.state.curdoc is not None:
+                pn.state.curdoc._flowdash_access_gate = gate
+            return cls(registry=registry, **params)
 
         def no_access():
             return no_access_page(gate, branding(), contact=contact(), url_prefix=gate.url_prefix)
@@ -6699,7 +6720,13 @@ class FlowDashApp(Viewer):
             known = _SETTINGS_PROJECTS.get(str(path))
             if known is not None:
                 return known
-            if not path.is_file():
+            try:
+                present = file_present(path)
+            except OSError:
+                if strict:
+                    raise
+                return None
+            if not present:
                 return None
             if strict:
                 return load_project(path, {}, lazy=True)
@@ -6791,9 +6818,11 @@ class FlowDashApp(Viewer):
             url_prefix=url_prefix,
             provider=None,
             # A project given in code with no file is its own app, however many there are.
+            # The policy given in code is part of the app: two apps sharing a
+            # project but not their admins must not replace each other's gate.
             key=(
                 f"{(fixed.path or f'project-{id(fixed)}') if fixed is not None else path}"
-                f"|{database_url or ''}"
+                f"|{database_url or ''}|{code_auth!r}|{sorted(in_code.items())!r}|{proxies!r}"
             ),
         )
         return gate, branding, contact

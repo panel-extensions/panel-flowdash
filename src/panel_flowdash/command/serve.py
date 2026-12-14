@@ -137,9 +137,10 @@ def _project_admins(project_file: Path | None, project_dir: Path) -> list[str]:
     """Return the admins the project file names, read without loading its other sections."""
     from panel_flowdash.admin.sections import project_admins
     from panel_flowdash.app import _unloaded_project
+    from panel_flowdash.project import file_present
 
     path = project_file or project_dir / PROJECT_FILE
-    if not path.is_file():
+    if not file_present(path):
         return []
     project = _unloaded_project(path, {})
     if project is None:

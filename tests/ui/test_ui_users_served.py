@@ -139,3 +139,27 @@ def test_revoking_a_member_ends_their_open_session(served):
     page.reload()
     expect(page.get_by_text("Your access was removed")).to_be_visible(timeout=30000)
     assert page.url.endswith("/no-access")
+
+
+def test_an_admin_revoking_a_member_in_users_ends_the_members_open_session(served):
+    served.directory.add_member(MEMBER)
+    member = served.open_as(MEMBER)
+    _in_the_app(member)
+    opened = member.url
+    admin = served.open_as(ADMIN, "/admin/users")
+    _in_the_app(admin)
+    row = admin.locator(".flowdash-users-people .flowdash-admin-row", has_text=MEMBER)
+    expect(row).to_be_visible(timeout=30000)
+    row.locator(".fd-table-menu").click()
+    admin.locator(".fd-table-menu-item-revoke").click()
+    admin.locator(".flowdash-users-revoke").click()
+    expect(row).to_have_count(0)
+    assert not served.directory.person(MEMBER).active
+    # The member's next change in the page they still have open is checked
+    # by the gate: it is dropped and the session ends.
+    member.get_by_text("Dashboards", exact=True).first.click()
+    expect(member.get_by_text("Your access was removed")).to_be_visible(timeout=30000)
+    member.goto(opened)
+    expect(member.get_by_text("Your access was removed")).to_be_visible(timeout=30000)
+    assert member.url.endswith("/no-access")
+    _in_the_app(admin)

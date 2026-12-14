@@ -410,6 +410,15 @@ class UserDirectory:
         rows = self.db.run(lambda conn: conn.execute(query).all(), write=False)
         return {row.login: row.email for row in rows}
 
+    def names(self) -> dict[str, str]:
+        """Return the name each signed-in user gave, by email, members or not."""
+        import sqlalchemy as sa
+
+        users = self._users
+        query = sa.select(users.c.email, users.c.name).where(users.c.name.is_not(None))
+        rows = self.db.run(lambda conn: conn.execute(query).all(), write=False)
+        return {row.email: row.name for row in rows if row.name}
+
     def person(self, email: str) -> Person | None:
         """Return the person signed in as *email*, with their membership if any, or None."""
         query = self._people_query().where(self._users.c.email == normalize_email(email))
@@ -925,7 +934,7 @@ def directory_url(
         return database.url, prefix
     if project_dir is not None:
         path = Path(project_dir).resolve() / USERS_FILE
-        if not create and not path.is_file():
+        if not _users_file_present(path) and not create:
             return None
         path.parent.mkdir(parents=True, exist_ok=True)
         return f"sqlite:///{path}", prefix
@@ -968,8 +977,21 @@ def _configured(
         or database_url
         or section.get("url")
         or os.environ.get(USERS_DATABASE_ENV)
-        or (project_dir is not None and (Path(project_dir).resolve() / USERS_FILE).is_file())
+        or (
+            project_dir is not None
+            and _users_file_present(Path(project_dir).resolve() / USERS_FILE)
+        )
     )
+
+
+def _users_file_present(path: Path) -> bool:
+    """Whether the local directory file is there; raises `DirectoryUnavailable` when that can't be told."""
+    from panel_flowdash.project import file_present
+
+    try:
+        return file_present(path)
+    except OSError as exc:
+        raise DirectoryUnavailable(f"The user directory file can't be read: {exc}") from exc
 
 
 def directory_for(
@@ -1293,11 +1315,18 @@ class AccessGate:
         return route
 
     def serves(self, path: str) -> bool:
-        """Whether *path* is one of this gate's app's routes, or the gate's own pages."""
+        """Whether *path* is one of this gate's app's routes, or the gate's own pages.
+
+        The variants Bokeh serves an app route under count too: a trailing
+        slash, ``autoload.js`` and the websocket.
+        """
         route = self.route(path)
         if self.url_prefix and not (path or "/").startswith(self.url_prefix):
             return False
-        return bool(_EXEMPT.fullmatch(route)) or any(re.fullmatch(p, route) for p in self.routes)
+        if _EXEMPT.fullmatch(route):
+            return True
+        candidates = {route, _APP_ENDPOINT.sub("", route).rstrip("/") or "/"}
+        return any(re.fullmatch(p, c) for p in self.routes for c in candidates)
 
     def settings(self, directory: UserDirectory | None = None) -> AccessSettings:
         """Return the access settings in force; raises `DirectoryUnavailable` when they can't be read."""
@@ -1560,6 +1589,9 @@ _REFUSALS = {
 
 _GATES_ATTR = "_flowdash_access_gates"
 
+# The endpoints Bokeh adds under an app's route.
+_APP_ENDPOINT = re.compile(r"/(?:autoload\.js|ws|metadata)/?$")
+
 
 def _call_host(inner: Callable, user_info: t.Any, path: str) -> t.Any:
     arity = len(inspect.signature(inner).parameters)
@@ -1677,6 +1709,13 @@ def request_gate(path: str | None, bound: AccessGate | None = None) -> AccessGat
     if len(owners) != 1:
         raise LookupError(f"Several apps are served and none of them serves {path!r}")
     return owners[0]
+
+
+def gates_installed() -> bool:
+    """Whether `install_gate` installed any gate in this process."""
+    import panel as pn
+
+    return bool(getattr(pn.config.authorize_callback, _GATES_ATTR, ()))
 
 
 def installed_gate(path: str | None = None) -> AccessGate | None:

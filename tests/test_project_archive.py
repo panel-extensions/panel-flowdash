@@ -518,6 +518,43 @@ class TestImport:
             assert apply_import(plan, prod, MemoryAssetStore(), keeps_admin=keeps_admin).ok
             assert seen == []
 
+    def test_a_database_change_does_not_move_a_directory_with_its_own_url(self, dev, tmp_path):
+        from panel_flowdash.project_archive import moves_directory
+
+        project, store, _ = dev
+        users_section = {"url": "postgresql://users-host/people", "prefix": "people_"}
+        project.set("users", users_section)
+        project.set("database", {"url": "postgresql://new-host/flowdash"})
+        prod = _project(
+            tmp_path / "prod",
+            "general:\n  admins: [sso:bob]\nusers:\n  url: postgresql://users-host/people\n"
+            "  prefix: people_\ndatabase:\n  url: postgresql://old-host/flowdash\n",
+        )
+        plan = plan_import(
+            export_project(project, store),
+            prod,
+            MemoryAssetStore(),
+            policy="overwrite",
+            include_access=True,
+        )
+        assert not moves_directory(plan, prod)
+        row = next(r for r in plan.rows if r.key == "section:database")
+        assert "Moves where people" not in row.detail
+
+    def test_a_users_prefix_move_is_shown_in_the_preview(self, dev, tmp_path):
+        project, store, _ = dev
+        project.set("users", {"prefix": "other_"})
+        prod = _project(tmp_path / "prod", "general:\n  admins: [sso:bob]\n")
+        plan = plan_import(
+            export_project(project, store),
+            prod,
+            MemoryAssetStore(),
+            policy="overwrite",
+            include_access=True,
+        )
+        row = next(r for r in plan.rows if r.key == "access:users")
+        assert "Moves where people" in row.detail
+
     @pytest.mark.parametrize(
         ("incoming", "moves"),
         [({"contact": "ops@example.com"}, False), ({"prefix": "other_"}, True)],

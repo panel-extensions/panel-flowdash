@@ -851,6 +851,22 @@ def find_project(places: Iterable[Any] = (), cwd: str | os.PathLike | None = Non
     )
 
 
+def file_present(path: str | os.PathLike) -> bool:
+    """Whether a regular file is at *path*; False only when nothing is there.
+
+    Raises `OSError` when that can't be told (a directory on the way that
+    can't be read) or something other than a file is there, unlike
+    `Path.is_file`, which takes both for absence.
+    """
+    try:
+        mode = os.stat(path).st_mode
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(mode):
+        raise OSError(f"{path} is not a regular file")
+    return True
+
+
 def current_section(project: Project, name: str, *, strict: bool = False) -> Any:
     """Return section *name* as the project file has it now, loaded by its loader.
 
@@ -861,8 +877,10 @@ def current_section(project: Project, name: str, *, strict: bool = False) -> Any
     """
     path = Path(project.path) if project.path else None
     section = sections().get(name)
-    if path is not None and path.is_file() and section is not None:
+    if path is not None and section is not None:
         try:
+            if not file_present(path):
+                return project.get(name)
             data, _ = parse_project_data(path.read_text(encoding="utf-8"), str(path))
             if name not in data:
                 return None

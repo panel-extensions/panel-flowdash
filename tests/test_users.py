@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import sys
+
 import panel as pn
 import pytest
 
@@ -860,7 +863,11 @@ def test_another_app_with_the_same_routes_is_refused_and_a_prefix_separates_them
     assert installed_gate("/b/").url_prefix == "/b"
     assert installed_gate("/").url_prefix == ""
     factory = routes["/"]
-    assert "url_prefix" not in factory.__closure__[1].cell_contents
+    assert not any(
+        "url_prefix" in cell.cell_contents
+        for cell in factory.__closure__
+        if isinstance(cell.cell_contents, dict)
+    )
 
 
 def test_an_unclaimed_route_is_checked_by_every_gate_before_any_invite_is_used(
@@ -1356,3 +1363,172 @@ def test_a_local_logo_is_embedded_in_the_sign_in_pages(tmp_path):
     brand = _brand(Branding(title="App", logo=str(logo)))
     assert "data:image/svg+xml;base64," in brand
     assert str(tmp_path) not in brand
+
+
+def test_an_edit_keeping_the_timestamp_still_stops_an_admin_claim(tmp_path):
+    import os
+
+    from panel_flowdash.admin.access import admin_token, check_token, reset_admin_token
+    from panel_flowdash.admin.sections import claim_admin
+    from panel_flowdash.app import FlowDashApp
+    from panel_flowdash.asset_store import MemoryAssetStore
+    from panel_flowdash.auth import AuthConfig
+
+    path = tmp_path / "flowdash.yaml"
+    path.write_text("general:\n  admins: []\npermissions:\n  admin_groups: []\n")
+    app = FlowDashApp(
+        registry={},
+        project_dir=tmp_path,
+        store=MemoryAssetStore(),
+        auth_config=AuthConfig(),
+        notifications=False,
+        include_builtin_components=False,
+    )
+    assert app._fresh_admin_groups(strict=True) == frozenset()
+    stat = path.stat()
+    path.write_text("general:\n  admins: []\npermissions:\n  admin_groups: [owner]\n")
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    assert app._fresh_admin_groups(strict=True) == frozenset({"owner"})
+    reset_admin_token()
+    token = admin_token()
+    outcome = claim_admin(
+        app._settings_project(),
+        "auth:eve@example.com",
+        token,
+        lambda: app._fresh_admin_groups(strict=True),
+        other_admins=lambda: app._other_admins_exist(strict=True),
+    )
+    assert outcome == "taken"
+    assert check_token(token)
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="POSIX permissions")
+def test_an_unreadable_local_directory_refuses_sign_in_and_enrollment(tmp_path):
+    from panel_flowdash.project import load_project
+
+    users.directory_for(None, project_dir=tmp_path).invite(
+        ["eve@example.com"], invited_by="auth:admin"
+    )
+    flowdash = tmp_path / ".flowdash"
+    flowdash.chmod(0)
+    try:
+        with pytest.raises(users.DirectoryUnavailable):
+            users.directory_for(None, project_dir=tmp_path, create=False)
+        with pytest.raises(users.DirectoryUnavailable):
+            users.directory_url(None, None, tmp_path, create=False)
+    finally:
+        flowdash.chmod(0o755)
+    assert users.directory_for(None, project_dir=tmp_path, create=False) is not None
+    (tmp_path / "flowdash.yaml").write_text("general:\n  admins: []\n")
+    project = load_project(tmp_path / "flowdash.yaml", {}, lazy=True)
+    os.chmod(tmp_path, 0o600)
+    try:
+        with pytest.raises(OSError):
+            from panel_flowdash.project import file_present
+
+            file_present(tmp_path / "flowdash.yaml")
+        with pytest.raises(users.DirectoryUnavailable):
+            users.users_section(project, strict=True)
+    finally:
+        os.chmod(tmp_path, 0o755)
+
+
+def test_a_directory_where_the_local_file_belongs_is_unavailable(tmp_path):
+    (tmp_path / users.USERS_FILE).mkdir(parents=True)
+    with pytest.raises(users.DirectoryUnavailable):
+        users.directory_for(None, project_dir=tmp_path, create=False)
+
+
+def test_two_apps_sharing_a_project_but_not_their_admins_do_not_replace_each_others_gate(
+    oauth, tmp_path, monkeypatch
+):
+    from panel_flowdash.app import FlowDashApp
+    from panel_flowdash.auth import AuthConfig
+
+    monkeypatch.setattr(pn.config, "authorize_callback", None)
+    root = _project_app(tmp_path, "a")
+    FlowDashApp.build_routes(registry={}, project_dir=root, auth_config=AuthConfig())
+    callback = pn.config.authorize_callback
+    assert callback(_info("eve@example.com"), "/") == users.NO_ACCESS_ROUTE
+    with pytest.raises(ValueError, match="same route"):
+        FlowDashApp.build_routes(
+            registry={},
+            project_dir=root,
+            auth_config=AuthConfig(admin_groups=frozenset({"everyone"})),
+        )
+    assert pn.config.authorize_callback is callback
+    assert pn.config.authorize_callback(_info("eve@example.com"), "/") == users.NO_ACCESS_ROUTE
+
+
+def test_every_variant_of_an_app_route_has_its_gate(oauth, tmp_path, monkeypatch):
+    from panel_flowdash.app import FlowDashApp
+
+    monkeypatch.setattr(pn.config, "authorize_callback", None)
+    routes = FlowDashApp.build_routes(registry={}, project_dir=_project_app(tmp_path, "a"))
+    gate = installed_gate("/")
+    for path in (
+        "/admin/users",
+        "/admin/users/",
+        "/admin/users/autoload.js",
+        "/admin/users/ws",
+        "/dashboards/",
+        "/",
+        "/ws",
+    ):
+        assert installed_gate(path) is gate, path
+    from bokeh.document import Document
+    from panel.io.state import set_curdoc
+
+    doc = Document()
+    with set_curdoc(doc):
+        try:
+            routes["/"]()
+        except Exception:
+            pass
+    assert doc._flowdash_access_gate is gate
+
+
+def _signed_in_session(**attrs):
+    import types
+
+    from panel_flowdash.auth import Identity
+
+    app = types.SimpleNamespace(
+        _access_ended=False,
+        _identity=Identity(user="eve@example.com", oauth_user="eve@example.com"),
+        _refresh_groups=lambda: None,
+        _is_admin=False,
+        _admin_by_token=False,
+        _still_admin=lambda: False,
+    )
+    app._retire_session = lambda: setattr(app, "retired", True)
+    app.__dict__.update(attrs)
+    return app
+
+
+def test_a_signed_in_session_no_gate_answers_for_is_not_let_in(oauth, monkeypatch):
+    from panel_flowdash.app import FlowDashApp
+
+    app = _signed_in_session(_access_gate_now=lambda: None)
+    monkeypatch.setattr(pn.config, "authorize_callback", None)
+    assert FlowDashApp._still_let_in(app)
+    gate = AccessGate(directory=lambda create=False: None, routes=("/other",))
+    users.install_gate(gate)
+    assert not FlowDashApp._still_let_in(app)
+
+
+def test_an_admin_demoted_to_member_has_their_session_retired(oauth, monkeypatch):
+    import types
+
+    from panel_flowdash.app import FlowDashApp
+
+    gate = types.SimpleNamespace(check=lambda *a: types.SimpleNamespace(allowed=True))
+    admin = {"still": True}
+    app = _signed_in_session(
+        _access_gate_now=lambda: gate, _is_admin=True, _still_admin=lambda: admin["still"]
+    )
+    assert FlowDashApp._still_let_in(app)
+    assert not hasattr(app, "retired")
+    admin["still"] = False
+    assert FlowDashApp._still_let_in(app)
+    assert app.retired

@@ -33,6 +33,7 @@ import dataclasses
 import fnmatch
 import logging
 import os
+import stat
 import threading
 import typing as t
 from collections.abc import Mapping
@@ -428,14 +429,18 @@ def project_permissions(path: str | os.PathLike, strict: bool = False) -> dict[s
     file = Path(path)
     key = str(file.resolve())
     try:
-        stamp = file.stat().st_mtime_ns
+        info = file.stat()
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError(f"{file} is not a regular file")
+        stamp = info.st_mtime_ns
     except FileNotFoundError:
         return {}
     except OSError as exc:
         return _last_good(key, exc, strict)
     with _LAST_GOOD_LOCK:
         cached = _LAST_GOOD.get(key)
-    if cached is not None and cached[0] == stamp:
+    # A strict read sees the file as it is: an edit may keep the timestamp.
+    if not strict and cached is not None and cached[0] == stamp:
         return cached[1]
     try:
         data, positions = _parse(file.read_text(encoding="utf-8"), key)

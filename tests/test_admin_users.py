@@ -312,3 +312,98 @@ def test_a_login_named_admin_in_the_file_is_one_locked_person(section, app, monk
     people = section.people()
     assert "eve-gh" not in people
     assert people["eve@example.com"]["locked"] == "general.admins in the project file"
+
+
+def test_an_admin_through_a_provider_group_is_locked_and_not_revoked(section, app, monkeypatch):
+    directory = section.directory(create=True)
+    directory.add_member("ops@example.com")
+    ledger = app._usage_ledger()
+    monkeypatch.setattr(
+        ledger,
+        "people",
+        lambda: {"ops@example.com": {"groups": ["operators"], "last_seen": None}},
+    )
+    monkeypatch.setattr(app, "_admin_groups", lambda: frozenset({"operators"}))
+    person = section.people()["ops@example.com"]
+    assert person["role"] == users.ADMIN
+    assert "sign-in provider" in person["locked"]
+    assert not section.revoke("ops@example.com")
+    assert directory.person("ops@example.com").active
+    assert _actions(section) == []
+
+
+def test_unreadable_settings_show_no_mode_and_cannot_be_edited(section, app, monkeypatch):
+    def raises(create=False):
+        raise users.DirectoryUnavailable(SECRET)
+
+    monkeypatch.setattr(app, "_user_directory", raises)
+    monkeypatch.setattr(app, "_still_admin", lambda: True)
+    assert section.settings() is None
+    section.refresh()
+    summary = section._summary.object
+    assert "can't be read" in summary
+    assert not any(label in summary for label in ("Anyone", "Invited", "invited"))
+    assert section._change.disabled
+    assert section.open_access() is None
+    assert not section.save_access(users.SIGNED_IN)
+
+
+def test_a_failing_audit_log_does_not_report_a_saved_change_as_failed(section, app, monkeypatch):
+    directory = section.directory(create=True)
+    directory.add_member("tom@example.com")
+
+    def broken():
+        raise RuntimeError(SECRET)
+
+    monkeypatch.setattr(app, "_audit_trail", broken)
+    assert section.revoke("tom@example.com")
+    assert not directory.person("tom@example.com").active
+    assert "saved but couldn't be written to the audit log" in section._alert.object
+    made, _ = section.invite(["new@example.com"])
+    assert [i.email for i in made] == ["new@example.com"]
+
+
+def test_an_observed_account_shows_the_name_it_signed_in_with(section, app, monkeypatch):
+    directory = section.directory(create=True)
+    directory.see("eve@example.com", name="Eve")
+    ledger = app._usage_ledger()
+    monkeypatch.setattr(
+        ledger, "people", lambda: {"eve@example.com": {"groups": [], "last_seen": None}}
+    )
+    assert section.people()["eve@example.com"]["name"] == "Eve"
+
+
+def test_a_directory_move_keeps_the_groups_the_provider_gives(monkeypatch):
+    import types
+
+    from panel_flowdash.admin.transfer import _without_directory_groups
+    from panel_flowdash.auth import Identity
+
+    monkeypatch.setattr(pn.config, "oauth_provider", "google")
+    monkeypatch.setattr(type(pn.state), "user", property(lambda self: "ops@example.com"))
+    monkeypatch.setattr(
+        type(pn.state), "user_info", property(lambda self: {"email": "ops@example.com"})
+    )
+    directory_gate = types.SimpleNamespace(groups_for=lambda *a: frozenset({"ops", "sales"}))
+    monkeypatch.setattr(users, "installed_gate", lambda *a: directory_gate)
+    app = types.SimpleNamespace(_access_gate_now=lambda: directory_gate, trusted_proxies=())
+    config = AuthConfig(resolve_groups=lambda identity: {"ops"})
+    signed_in = Identity(
+        user="ops@example.com", oauth_user="ops@example.com", groups=frozenset({"ops", "sales"})
+    )
+    identity = _without_directory_groups(app, config, signed_in)
+    assert identity.groups == {"ops"}
+
+
+def test_a_user_name_is_added_to_the_project_file_without_a_membership(section):
+    dialog = section.open_add_file_person()
+    dialog.principal.value = "local:ana"
+    dialog.groups.value = ["sales"]
+    assert dialog.save()
+    assert _file_people(section) == {"local:ana": {"groups": ["sales"]}}
+    directory = section.directory()
+    assert directory is None or directory.person("local:ana") is None
+    person = section.people()["local:ana"]
+    assert person["in_file"] and person["file_groups"] == ["sales"]
+    assert _actions(section)[-1]["target"] == "local:ana"
+    assert not section.add_file_person("ana@example.com", ["sales"])
