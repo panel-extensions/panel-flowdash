@@ -153,5 +153,18 @@ def test_a_history_tab_added_later_scrolls_inside_itself(page):
     history.click()
     question = sidecar.locator(".sv-question")
     expect(question).to_have_text("How much does the plant make?")
-    # The tab is held by a page that scrolls on its own, like the other tabs.
+
+    # In a short window the history overflows; it scrolls under a tab bar that stays put.
+    page.set_viewport_size({"width": 1280, "height": 420})
+    tab_bar = sidecar.get_by_role("tablist")
+    wait_until(
+        lambda: sum(sidecar.bounding_box()[k] for k in ("y", "height")) <= 420,
+        page,
+        timeout=TIMEOUT,
+    )
+    bar_box, top = tab_bar.bounding_box(), question.bounding_box()["y"]
+    _wheel_under_the_tabs(page)
+    assert question.bounding_box()["y"] < top
+    assert tab_bar.bounding_box() == bar_box
+    # It scrolls in the same kind of page as the tabs built with the view.
     expect(sidecar.locator(".fd-tab-page")).to_have_count(1)
