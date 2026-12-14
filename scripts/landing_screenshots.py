@@ -46,9 +46,9 @@ WEBP_QUALITY = 80
 USER, PASSWORD = "admin", "demo"
 READY = "Electricity mix of the selected countries"
 ASK_ATTEMPTS = 4
-#: Pixels between the top of an answer card and its "5 rows" line, so the card title stays in view.
-ANSWER_CARD_HEADER = 110
-METRIC_HEADER = re.compile(r"CO2 per (person|capita)|co2_per_capita", re.IGNORECASE)
+#: Columns the question asks to leave out; a turn can add a second table with them.
+EXTRA_COLUMNS = re.compile(r"^(iso_code|Iso code|Continent)$")
+METRIC_HEADER = re.compile(r"CO[2₂] per (person|capita)|co2_per_capita", re.IGNORECASE)
 REQUEST = "Add a line chart of the world's total CO2 emissions per year since 2000, with the years as the x axis labels."
 #: The usage line under the assistant's answer, shown once the run has finished.
 USAGE = re.compile(r"^\d+ requests? · ")
@@ -61,7 +61,7 @@ QUESTION = (
 CROPS: dict[str, tuple[int, int, int, int] | None] = {
     "hero": None,
     "build": None,
-    "report": None,
+    "report": (0, 0, 1280, 590),
     "ask": (80, 60, 1280, 800),
     "assistant": None,
     "trace": None,
@@ -175,37 +175,53 @@ def _build(page, base):
     return _both_themes(page, "build")
 
 
-def _ask_once(page, base) -> bool:
-    """Ask the question and report whether the answer is the five-row table it should be."""
-    page.context.clear_cookies()
+def _ask_once(page, base):
+    """Ask the question and return the answer card it added that is the five-row table, if any.
+
+    The dock keeps the local user's chat between attempts, so only the cards this
+    attempt added count; an earlier attempt's table would otherwise pass for it.
+    """
     _open_overview(page, base)
     page.get_by_role("button", name="Ask").first.click()
     page.wait_for_timeout(3000)
+    cards = page.locator(".answer-card").filter(visible=True)
+    before = cards.count()
     box = page.locator("textarea").first
     box.wait_for(state="attached", timeout=60_000)
     box.scroll_into_view_if_needed()
     box.fill(QUESTION)
     box.press("Enter")
-    page.get_by_text("Add to this dashboard").filter(visible=True).first.wait_for(timeout=240_000)
+    deadline = time.monotonic() + 240
+    while cards.count() <= before:
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"no answer to {QUESTION!r} in 240 s")
+        page.wait_for_timeout(1000)
+    cards.last.get_by_text("Add to this dashboard").first.wait_for(timeout=240_000)
     page.wait_for_timeout(8000)
-    five_rows = page.get_by_text("5 rows", exact=True).filter(visible=True).count() > 0
-    metric = page.get_by_text(METRIC_HEADER).filter(visible=True).count() > 0
-    return five_rows and metric
+    for index in range(before, cards.count()):
+        card = cards.nth(index)
+        if (
+            card.get_by_text("5 rows", exact=True).filter(visible=True).count()
+            and card.get_by_text(METRIC_HEADER).filter(visible=True).count()
+            and not card.get_by_text(EXTRA_COLUMNS).filter(visible=True).count()
+        ):
+            return card
+    return None
 
 
 def _ask(page, base):
     # The model's answer varies from run to run; only a matching one is worth keeping.
     for _ in range(ASK_ATTEMPTS):
-        if _ask_once(page, base):
+        card = _ask_once(page, base)
+        if card is not None:
             break
     else:
         raise RuntimeError(f"no attempt answered {QUESTION!r} with a five-row table")
-    rows = page.get_by_text("5 rows", exact=True).filter(visible=True).first
-    rows.evaluate("element => element.scrollIntoView({block: 'start'})")
+    # The turn can add a card after the table (the model step it ran); end the shot on the table.
+    card.evaluate("element => element.scrollIntoView({block: 'end'})")
     page.mouse.move(300, 400)
-    page.mouse.wheel(0, -ANSWER_CARD_HEADER)
     page.wait_for_timeout(1000)
-    # The floating scroll-to-bottom button would cover the next question's title.
+    # The floating scroll-to-bottom button would cover the answer's footer.
     page.get_by_role("button", name=re.compile("scroll", re.IGNORECASE)).evaluate_all(
         "elements => elements.forEach(element => { element.style.visibility = 'hidden' })"
     )
