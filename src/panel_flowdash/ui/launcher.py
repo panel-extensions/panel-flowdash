@@ -248,6 +248,7 @@ def copy_dashboard(
     # A copy was made from *source*, not from the dashboard *source* was made from.
     model.source = None
     model.permission = Permission()
+    model.created_at = None
     model.updated_at = None
     try:
         store.save_asset(model)

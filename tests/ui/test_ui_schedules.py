@@ -62,6 +62,30 @@ def test_admin_adds_a_schedule_sends_it_now_and_sees_the_delivery(page, tmp_path
     wait_until(lambda: schedules_for(tmp_path).all()[0].enabled is False, page)
 
 
+@pytest.mark.parametrize("dark", [False, True])
+def test_schedule_kind_labels_stay_on_one_line(page, tmp_path, dark):
+    page.set_viewport_size({"width": 1440, "height": 900})
+    if dark:
+        page.emulate_media(color_scheme="dark")
+    _serve(page, tmp_path, suffix="/admin/schedules", store=MemoryAssetStore())
+    page.get_by_role("button", name="New schedule").click()
+    dialog = page.get_by_role("dialog")
+    buttons = dialog.locator(".flowdash-schedule-kind button")
+    expect(buttons).to_have_count(2, timeout=DASHBOARD_LOAD_TIMEOUT)
+    heights = [buttons.nth(i).bounding_box()["height"] for i in range(2)]
+    lines = [
+        buttons.nth(i).evaluate(
+            "e => { const r = document.createRange(); r.selectNodeContents(e);"
+            " return r.getClientRects().length }"
+        )
+        for i in range(2)
+    ]
+    assert lines == [1, 1], lines
+    assert heights[0] == heights[1] and heights[0] < 50, heights
+    width = dialog.locator(".flowdash-schedule-kind").bounding_box()["width"]
+    assert width > 300, width
+
+
 def test_schedules_are_not_offered_to_someone_not_an_admin(page, tmp_path):
     _serve(page, tmp_path, suffix="/admin/schedules", admin=False)
     page.wait_for_timeout(2000)

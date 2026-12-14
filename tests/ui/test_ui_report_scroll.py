@@ -10,6 +10,7 @@ expect = pytest.importorskip("playwright.sync_api").expect
 
 from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import REPORT_KIND
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 
@@ -30,7 +31,7 @@ def serve_long_report(page, sections=30, width=1600, height=900, scheme="light")
     page.emulate_media(color_scheme=scheme)
     page.set_viewport_size({"width": width, "height": height})
     store = MemoryAssetStore()
-    model = store.create_asset(resolve_identity().user, "Plant")
+    model = store.create_asset(resolve_identity().user, "Plant", kind=REPORT_KIND)
     model.items = [
         AssetItem(instance_id="level", component_id="Widgets/Slider", config={"label": "Level"}),
         AssetItem(instance_id="panel", component_id="Test/panel", x=300),
@@ -52,9 +53,9 @@ def serve_long_report(page, sections=30, width=1600, height=900, scheme="light")
     serve_component(
         page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}"
     )
-    page.get_by_text("panel tile").first.wait_for(timeout=DASHBOARD_LOAD_TIMEOUT)
-    page.get_by_role("button", name="Report", exact=True).click()
-    expect(page.locator(".fd-report-title")).to_have_text("Plant review")
+    expect(page.locator(".fd-report-title")).to_have_text(
+        "Plant review", timeout=DASHBOARD_LOAD_TIMEOUT
+    )
 
 
 def _contents(page):

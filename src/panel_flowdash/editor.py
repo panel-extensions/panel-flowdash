@@ -2030,6 +2030,18 @@ class FlowDash(Viewer):
         doc="Optional callable converting a live port value to a Panel viewable or displayable value.",
     )
 
+    column_labels = param.Callable(
+        default=None,
+        allow_None=True,
+        doc="""
+        Called with a column name to label it in words in the built-in views,
+        e.g. from a data catalog's descriptions: a table's column headers and a
+        chart's axis and legend titles where the view's spec sets none. It
+        returns None to keep the column's name. Labels apply when a view draws
+        and are never written into its spec. The explore feed's answer cards use
+        it too unless ``ExploreFeed.column_labels`` is set.""",
+    )
+
     toolbar_extra = Children(
         default=[],
         doc="""
@@ -10410,6 +10422,7 @@ class FlowDash(Viewer):
             model.version = current.version
             model.permission = current.permission
             model.revision = current.revision
+            model.created_at = current.created_at
             model.kind = current.kind
             model.source = current.source
         # Keys this editor has no parameter for stay, so saving does not erase
@@ -11099,6 +11112,7 @@ class FlowDash(Viewer):
             if stored is not None:
                 model.user_id = stored.user_id
                 model.permission = stored.permission
+                model.created_at = stored.created_at
                 if model.kind == CHAT_KIND and not self._loads_chat_graph:
                     # A chat's answers are stored by its exploration; this editor never loaded them.
                     if nodes := model.nodes():
