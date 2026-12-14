@@ -5,12 +5,13 @@ import param
 import pytest
 from panel.tests.util import wait_until
 from panel.viewable import Viewer
+from panel_agents import RunState, events as ev
 
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
 from tests.test_code_panel import make_editor
-from tests.ui.test_ui_provenance import _serve_report_app
-from tests.ui.util import DASHBOARD_LOAD_TIMEOUT, in_session, serve_component, stable_boxes
+from tests.ui.test_ui_report import DOC as REPORT_DOC, REPORT as REPORT_BLOCK
+from tests.ui.util import in_session, serve_component, stable_boxes
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -138,14 +139,35 @@ def test_the_spec_tab_fills_the_inspector_with_its_footer_above_the_result(page)
     assert footer_box["y"] + footer_box["height"] <= result.bounding_box()["y"]
 
 
+def _long_run():
+    steps = []
+    for i in range(12):
+        steps += [
+            ev.ToolCallStart(
+                tool_call_id=f"c{i}", tool_name="add_node", run_id="r1", timestamp=2 * i + 1
+            ),
+            ev.ToolCallResult(
+                tool_call_id=f"c{i}", content="ok", run_id="r1", timestamp=2 * i + 2
+            ),
+        ]
+    return RunState.from_events(
+        [
+            ev.RunStarted(run_id="r1", input="How much does the plant make?", timestamp=0),
+            *steps,
+            ev.RunFinished(run_id="r1", timestamp=100),
+        ]
+    )
+
+
 def test_a_history_tab_added_later_scrolls_inside_itself(page):
-    editor = _serve_report_app(page)
-    in_session(page, editor, lambda: setattr(editor, "surface", "explore"))
-    expect(page.locator(".flowdash-explore")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-    in_session(page, editor, lambda: editor.show_how_made("output"))
-    page.get_by_role("button", name="Edit", exact=True).click()
+    editor = FlowDash({}, notifications=False)
+    editor.import_dashboard(REPORT_DOC + REPORT_BLOCK)
+    editor.agent_state = _long_run()
+    page.set_viewport_size({"width": 1280, "height": 700})
+    serve_component(page, editor)
+    _select(page, editor, "output")
     sidecar = page.locator(".fd-sidecar")
-    expect(sidecar.get_by_role("tab", name="History", selected=True)).to_be_visible(timeout=8000)
+    expect(sidecar.get_by_role("tab", name="History")).to_be_visible(timeout=TIMEOUT)
 
     in_session(page, editor, lambda: setattr(editor, "provenance", False))
     expect(sidecar.get_by_role("tab", name="History")).to_have_count(0, timeout=8000)
@@ -156,17 +178,14 @@ def test_a_history_tab_added_later_scrolls_inside_itself(page):
     question = sidecar.locator(".sv-question")
     expect(question).to_have_text("How much does the plant make?")
 
-    # In a short window the history overflows; it scrolls under a tab bar that stays put.
-    page.set_viewport_size({"width": 1280, "height": 420})
+    # A long run overflows the tab; it scrolls under a title and tab bar that stay put.
+    title = sidecar.get_by_text("output", exact=True).first
     tab_bar = sidecar.get_by_role("tablist")
-    wait_until(
-        lambda: sum(sidecar.bounding_box()[k] for k in ("y", "height")) <= 420,
-        page,
-        timeout=TIMEOUT,
-    )
-    bar_box, top = tab_bar.bounding_box(), question.bounding_box()["y"]
+    title_box, bar_box = stable_boxes([title, tab_bar], page)
+    top = question.bounding_box()["y"]
     _wheel_under_the_tabs(page)
     assert question.bounding_box()["y"] < top
+    assert title.bounding_box() == title_box
     assert tab_bar.bounding_box() == bar_box
     # Like the tabs built with the view, it scrolls in its own page, so its scroll position is kept per tab.
     expect(sidecar.locator(".fd-tab-page")).to_have_count(1)
