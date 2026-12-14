@@ -23,6 +23,7 @@ from panel_flowdash.auth import AuthConfig, Permission, make_authorize_callback
 from panel_flowdash.command import serve as serve_module
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.registry import build_registry
+from panel_flowdash.routing import trailing_slash_redirect
 from panel_flowdash.ui.states import (
     CHANGES_LIMIT,
     EmptyState,
@@ -184,7 +185,7 @@ class TestNotFoundAndDenied:
     async def test_suggestion_opens_the_dashboard(self, app):
         model = app.store.create_asset(app._user_id, "Wind")
         navigated = []
-        app._request_navigation = lambda path, search="": navigated.append(path)
+        app._request_navigation = lambda path, search="", **kw: navigated.append(path)
         state = app._missing_dashboard_view("wind")
         (menu,) = state.__panel__().select(pmui.MenuList)
         for callback in menu._on_click_callbacks:
@@ -193,7 +194,7 @@ class TestNotFoundAndDenied:
 
     async def test_go_home(self, app):
         navigated = []
-        app._request_navigation = lambda path, search="": navigated.append(path)
+        app._request_navigation = lambda path, search="", **kw: navigated.append(path)
         state = app._access_denied_view(owner="maya")
         state.actions[0].clicks += 1
         assert navigated == ["/"]
@@ -304,7 +305,9 @@ class TestServedOnSubpaths:
         serve._current_auth_config = None
         serve._oauth_patterns = []
         kwargs = serve_module.Serve.customize_kwargs(serve, None, {"extra_patterns": []})
-        assert kwargs["extra_patterns"] == []
+        assert [pattern for pattern, *_ in kwargs["extra_patterns"]] == [
+            trailing_slash_redirect()[0]
+        ]
         assert "default_handler_class" not in kwargs
 
 

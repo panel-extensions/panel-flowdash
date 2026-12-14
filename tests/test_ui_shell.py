@@ -759,7 +759,7 @@ class TestAppShell:
     async def test_switching_dashboards_goes_through_navigation(self, app):
         _open(app)
         calls = []
-        app._request_navigation = lambda path, search="": calls.append(path)
+        app._request_navigation = lambda path, search="", **kw: calls.append(path)
         app._shell.breadcrumb.widget._handle_msg({"type": "click", "item": [0], "path": [0]})
         assert calls == ["/dashboards"]
 
@@ -1177,7 +1177,7 @@ class TestSidebarSections:
         assert not app._page.sidebar_open
 
         navigated = []
-        app._request_navigation = lambda path, search="": navigated.append((path, search))
+        app._request_navigation = lambda path, search="", **kw: navigated.append((path, search))
         route_section = SidebarSection(
             id="data",
             label="Data",
@@ -1346,7 +1346,7 @@ class TestSidebarSections:
     async def test_ctx_navigate_opens_external_urls_in_browser(self, app):
         internal: list[tuple[str, str]] = []
         external: list[str] = []
-        app._request_navigation = lambda path, search="": internal.append((path, search))
+        app._request_navigation = lambda path, search="", **kw: internal.append((path, search))
         app._shell.open_url = lambda url: external.append(url)
 
         ctx = app._sidebar_context(app.sections[0])
@@ -1828,7 +1828,7 @@ class TestBreadcrumbTrail:
 
     async def test_pathless_ancestor_navigates_up_and_pathless_current_is_noop(self, app):
         calls = []
-        app._request_navigation = lambda path, search="": calls.append(path)
+        app._request_navigation = lambda path, search="", **kw: calls.append(path)
 
         pn.state.location.pathname = "/Analytics/page"
         app._shell.sync("/Analytics/page")

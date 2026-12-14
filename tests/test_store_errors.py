@@ -383,7 +383,7 @@ class TestSaveRefused:
         app, model = await _app_with_dashboard(make_app, store)
         app._editor.add_component("Analytics/selector")
         navigated = []
-        app._navigate_to = lambda path, search="": navigated.append(path)
+        app._navigate_to = lambda path, search="", **kw: navigated.append(path)
         app._request_navigation("/")
         assert app._unsaved_dialog.open
         store.refuse.add("save")
@@ -402,7 +402,7 @@ class TestSaveRefused:
         app, _ = await _app_with_dashboard(make_app, store)
         app._editor.add_component("Analytics/selector")
         navigated = []
-        app._navigate_to = lambda path, search="": navigated.append(path)
+        app._navigate_to = lambda path, search="", **kw: navigated.append(path)
         app._request_navigation("/")
 
         save_button = app._unsaved_view.save_button
