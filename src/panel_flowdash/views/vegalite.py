@@ -30,6 +30,7 @@ from panel_flowdash.views.chart_design import (
     derived_title,
     drawn as drawn_chart,
     field_column,
+    label_channels,
     vega_field,
 )
 
@@ -1028,6 +1029,8 @@ def _chart_summary(
 class VegaLite(SpecView):
     """Built-in Vega-Lite chart view over any Narwhals frame or :class:`Queryable`."""
 
+    labelled = True
+
     spec = spec_param(
         """
         The Vega-Lite JSON specification, without inline data. Omitted width
@@ -1089,6 +1092,7 @@ class VegaLite(SpecView):
         for_export: bool = False,
     ) -> tuple[dict[str, t.Any], str | None]:
         drawn_spec, drawn_frame = drawn_chart(spec, frame)
+        label_channels(drawn_spec, self._labels_for(drawn_frame.columns))
         full_spec = themed_spec(responsive_spec(drawn_spec), self._color_scheme())
         if "$schema" not in full_spec:
             full_spec["$schema"] = "https://vega.github.io/schema/vega-lite/v5.json"

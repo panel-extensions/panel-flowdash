@@ -169,11 +169,20 @@ HEADER_SX = {
     # what is laid out below it, e.g. the inspect sheet.
     "--fd-header-height": "61px",
     "& .header .MuiToolbar-root": {"gap": "4px"},
-    "& .header .site": {"fontSize": "1.25rem", "fontWeight": 600},
+    # Centred in the bar, the 20 px name's baseline sits about 2 px below the
+    # 14 px breadcrumb's. The name rises 1 px here and the trail drops 1 px
+    # (breadcrumb._BREADCRUMB_SX), so they share a baseline while both stay
+    # within a pixel of the bar's centre line, which the buttons sit on.
+    "& .header .site": {"fontSize": "1.25rem", "fontWeight": 600, "paddingBottom": "2px"},
     # The header items may get narrower than their content, so the breadcrumb
-    # can truncate, while the brand keeps its width.
+    # can truncate.
     "& .header .MuiToolbar-root > .MuiBox-root": {"minWidth": 0},
-    "& .header .MuiToolbar-root > .MuiBox-root:has(.site)": {"flexShrink": 0},
+    # The brand keeps its width and some room before the trail, also where the
+    # name is hidden and the trail starts over the rail.
+    "& .header .MuiToolbar-root > .MuiBox-root:has(.site)": {
+        "flexShrink": 0,
+        "marginRight": "8px",
+    },
     f"@media (max-width: {NARROW_BREAKPOINT - 0.05}px)": {"& .header .site": {"display": "none"}},
 }
 
@@ -1029,6 +1038,15 @@ class AppShell:
             key=lambda a: a.updated_at.timestamp() if a.updated_at is not None else float("-inf"),
             reverse=True,
         )
+        related = []
+        if loaded and current is not None and kind in (DASHBOARD_KIND, REPORT_KIND):
+            cached = app._editor._dashboard_bar.cached_related(current.asset_id)
+            related = (
+                list(cached)
+                if cached is not None
+                else app._related_assets(current, prefetched={kind: assets})
+            )
+        same_group = ("Reports" if kind == REPORT_KIND else "Dashboards") if related else None
         items = []
         for asset in ordered:
             is_current = asset.asset_id == asset_id
@@ -1040,6 +1058,18 @@ class AppShell:
                     current=is_current,
                     icon=icon,
                     meta=meta,
+                    group=same_group,
+                )
+            )
+        for rel in related:
+            items.append(
+                self._menu_item(
+                    rel.label,
+                    f"{app_module.ASSET_ROUTE_PREFIX}{rel.asset_id}",
+                    current=False,
+                    icon=rel.icon,
+                    meta=rel.subtitle(kind or DASHBOARD_KIND),
+                    group="Related",
                 )
             )
         return Segment(self._dashboard_title(), path, icon, items)

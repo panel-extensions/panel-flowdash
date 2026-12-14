@@ -18,7 +18,6 @@ expect = pytest.importorskip("playwright.sync_api").expect
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
 VIEW_ACTIONS = [
-    "Dashboard",
     "Ask",
     "Edit",
     "Refresh now",
@@ -26,7 +25,6 @@ VIEW_ACTIONS = [
     "More actions",
 ]
 EDIT_ACTIONS = [
-    "Dashboard",
     "Dataflow",
     "Layout",
     "Show the dataflow beside",
@@ -129,10 +127,7 @@ def test_every_view_action_is_reachable(page, width, header_layout):
 
     _assert_reachable(page, VIEW_ACTIONS + TOP_BAR)
     lefts = [
-        box["x"]
-        for box in stable_boxes(
-            [_button(page, name) for name in ("Dashboard", "Ask", "Edit")], page
-        )
+        box["x"] for box in stable_boxes([_button(page, name) for name in ("Ask", "Edit")], page)
     ]
     assert lefts == sorted(lefts)
 

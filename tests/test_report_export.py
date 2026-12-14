@@ -1,5 +1,6 @@
 """Report exports: the document built from a report, and the HTML, Markdown, Word, notebook and PDF writers."""
 
+import ast
 import io
 import json
 import re
@@ -794,6 +795,80 @@ class TestSafety:
         namespace = {}
         exec(source.split("dashboard = load_dashboard")[0], namespace)
         assert namespace["DASHBOARD"] == 'title: "Q3"\nnote: \'"""\\\n'
+
+    @pytest.mark.parametrize(
+        ("text", "opening"),
+        [
+            pytest.param("Plain text", 'DASHBOARD = """\\\n', id="plain"),
+            pytest.param("Say \"hi\" and 'bye'", 'DASHBOARD = """\\\n', id="quotes"),
+            pytest.param("C:\\data\\sales.csv and \\n", 'DASHBOARD = r"""', id="backslashes"),
+            pytest.param("Umsätze ≥ 5 € 📈 日本", 'DASHBOARD = """\\\n', id="unicode"),
+            pytest.param('Holds """ inside', "DASHBOARD = (\n", id="triple-quotes"),
+            pytest.param("Ends in a newline\n", 'DASHBOARD = """\\\n', id="trailing-newline"),
+        ],
+    )
+    def test_notebook_dashboard_round_trips(self, text, opening):
+        from panel_flowdash.export import dashboard_yaml, load_dashboard
+        from panel_flowdash.export.notebook import preamble
+
+        value = json.dumps(text, ensure_ascii=False)
+        editor = _editor()
+        editor.new_dashboard("Round trip")
+        editor.import_dashboard(
+            f"flowdash: 1\ntitle: {value}\nnodes:\n"
+            f"  note: {{component: Text/Markdown, config: {{text: {value}}}, position: [0, 0]}}\n"
+            f"report:\n  title: {value}\n  blocks:\n  - text: {value}\n  - node: note\n"
+        )
+        exported = dashboard_yaml(editor)
+        source = preamble(exported)
+        assert opening in source
+        namespace = {}
+        exec(source.split("dashboard = load_dashboard")[0], namespace)
+        assert namespace["DASHBOARD"] == exported
+        loaded = load_dashboard(namespace["DASHBOARD"], components=COMPONENTS)
+        try:
+            data, original = loaded.export_dashboard(), editor.export_dashboard()
+            for item in (*data["items"], *original["items"]):
+                item.pop("uid")
+            assert data["items"] == original["items"] and data["report"] == original["report"]
+            assert data["report"]["title"] == text
+            assert [item["config"]["text"] for item in data["items"]] == [text]
+        finally:
+            loaded.dispose()
+            editor.dispose()
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "",
+            '"',
+            "\\",
+            '""\n',
+            'a\\"\n',
+            '\\"b',
+            "a\r\nb\n",
+            "tab\there\x0c\n",
+            '"start\\',
+            "\u2028é\n",
+        ],
+    )
+    def test_dashboard_literal_is_the_text(self, text):
+        from panel_flowdash.export.notebook import _string_literal
+
+        literal = _string_literal(text)
+        assert isinstance(ast.parse(literal, mode="eval").body, ast.Constant)
+        namespace = {}
+        exec(f"DASHBOARD = {literal}\n", namespace)
+        assert namespace["DASHBOARD"] == text
+
+    def test_notebook_embeds_the_dashboard_as_one_block(self, editor):
+        pytest.importorskip("nbformat")
+        from panel_flowdash.export import dashboard_yaml
+
+        text = export_report(editor, "ipynb").data.decode()
+        source = json.loads(text)["cells"][1]["source"]
+        source = "".join(source) if isinstance(source, list) else source
+        assert f'DASHBOARD = """\\\n{dashboard_yaml(editor)}"""\n' in source
 
     @pytest.mark.parametrize("url", ["file:///etc/passwd", "javascript:alert(1)", "/local.png"])
     def test_image_urls_from_hooks_are_checked(self, url):
