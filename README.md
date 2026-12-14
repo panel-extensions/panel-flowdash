@@ -15,8 +15,8 @@ calls behind each change, and YAML you can review and keep in git. Components
 are plain Python, so you decide what the assistant builds with.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7dace144b0b92ebf9de48f12bba0d762781665f9/docs/assets/images/landing/hero-dark.webp">
-  <img alt="The Global Overview dashboard of the Energy Transition Tracker example: Year and Metric controls in the bar above KPIs, a world map and a ranking" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7dace144b0b92ebf9de48f12bba0d762781665f9/docs/assets/images/landing/hero-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/0cd0785ae3cce7c7b0dd223f86e1eee77dc585b6/docs/assets/images/landing/hero-dark.webp">
+  <img alt="The Global Overview dashboard of the Energy Transition Tracker example: Year and Metric controls in the bar above KPIs, a world map and a ranking" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/0cd0785ae3cce7c7b0dd223f86e1eee77dc585b6/docs/assets/images/landing/hero-light.webp">
 </picture>
 
 ## Why FlowDash
@@ -67,16 +67,16 @@ wires it to a second component.
 
 <table>
   <tr>
-    <td width="50%"><img alt="The assistant beside the dashboard in edit mode, with the line chart of world CO₂ emissions it just added highlighted" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7dace144b0b92ebf9de48f12bba0d762781665f9/docs/assets/images/landing/assistant-light.webp"><br><b>Build</b> a dashboard by describing it; the assistant adds, wires and lays out the tiles.</td>
-    <td width="50%"><img alt="How was this made? beside the dashboard: the request behind the new chart, its source, cost and every model and tool call" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7dace144b0b92ebf9de48f12bba0d762781665f9/docs/assets/images/landing/trace-light.webp"><br><b>Trace</b> a chart back to the request, the source and each tool call behind it.</td>
+    <td width="50%"><img alt="The assistant beside the dashboard in edit mode, with the line chart of world CO₂ emissions it just added highlighted" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/0cd0785ae3cce7c7b0dd223f86e1eee77dc585b6/docs/assets/images/landing/assistant-light.webp"><br><b>Build</b> a dashboard by describing it; the assistant adds, wires and lays out the tiles.</td>
+    <td width="50%"><img alt="How was this made? beside the dashboard: the request behind the new chart, its source, cost and every model and tool call" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/0cd0785ae3cce7c7b0dd223f86e1eee77dc585b6/docs/assets/images/landing/trace-light.webp"><br><b>Trace</b> a chart back to the request, the source and each tool call behind it.</td>
   </tr>
   <tr>
-    <td width="50%"><img alt="The dataflow canvas in edit mode with the World Map node selected and its settings in the inspector" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7dace144b0b92ebf9de48f12bba0d762781665f9/docs/assets/images/landing/build-light.webp"><br><b>Inspect</b> the node graph and each node's settings and spec.</td>
-    <td width="50%"><img alt="A report created from the dashboard, with live numbers filled into the prose" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7dace144b0b92ebf9de48f12bba0d762781665f9/docs/assets/images/landing/report-light.webp"><br><b>Report</b> on the same outputs, with numbers that follow the controls.</td>
+    <td width="50%"><img alt="The dataflow canvas in edit mode with the World Map node selected and its settings in the inspector" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/0cd0785ae3cce7c7b0dd223f86e1eee77dc585b6/docs/assets/images/landing/build-light.webp"><br><b>Inspect</b> the node graph and each node's settings and spec.</td>
+    <td width="50%"><img alt="A report created from the dashboard, with live numbers filled into the prose" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/0cd0785ae3cce7c7b0dd223f86e1eee77dc585b6/docs/assets/images/landing/report-light.webp"><br><b>Report</b> on the same outputs, with numbers that follow the controls.</td>
   </tr>
   <tr>
-    <td width="50%"><img alt="Ask beside the dashboard, answering a question with a five-row table" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7dace144b0b92ebf9de48f12bba0d762781665f9/docs/assets/images/landing/ask-light.webp"><br><b>Ask</b> about the data and add the answer to the dashboard.</td>
-    <td width="50%"><img alt="The admin view's General settings: administrators, assets and Explore defaults" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7dace144b0b92ebf9de48f12bba0d762781665f9/docs/assets/images/landing/admin-light.webp"><br><b>Administer</b> sign-in, models, permissions and the audit log.</td>
+    <td width="50%"><img alt="Ask beside the dashboard, answering a question with a five-row table" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/0cd0785ae3cce7c7b0dd223f86e1eee77dc585b6/docs/assets/images/landing/ask-light.webp"><br><b>Ask</b> about the data and add the answer to the dashboard.</td>
+    <td width="50%"><img alt="The admin view's General settings: administrators, assets and Explore defaults" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/0cd0785ae3cce7c7b0dd223f86e1eee77dc585b6/docs/assets/images/landing/admin-light.webp"><br><b>Administer</b> sign-in, models, permissions and the audit log.</td>
   </tr>
 </table>
 
