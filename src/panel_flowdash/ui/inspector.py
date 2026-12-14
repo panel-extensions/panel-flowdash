@@ -1476,7 +1476,7 @@ class Inspector(Viewer):
 
     def _duplicate_component(self, instance_id: str):
         """Place a copy of a component with its config, input values and tile size."""
-        from panel_flowdash.graph_ops import copy_nodes
+        from panel_flowdash.graph_ops import RenameError, copy_nodes
 
         editor = self.editor
         item = self._item(instance_id)
@@ -1484,16 +1484,22 @@ class Inspector(Viewer):
             return
         model = editor.to_model()
         copy_name = self._copy_name(instance_id)
-        copied = copy_nodes(
-            model,
-            [instance_id],
-            model,
-            include_upstream=False,
-            preferred_names={instance_id: copy_name} if copy_name is not None else None,
-            source_asset_id=editor.dashboard.asset_id if editor.dashboard is not None else None,
-            record_provenance=editor.dashboard is not None,
-            renamed_config=editor._renamed_config,
-        )
+        try:
+            copied = copy_nodes(
+                model,
+                [instance_id],
+                model,
+                include_upstream=False,
+                preferred_names={instance_id: copy_name} if copy_name is not None else None,
+                source_asset_id=editor.dashboard.asset_id
+                if editor.dashboard is not None
+                else None,
+                record_provenance=editor.dashboard is not None,
+                renamed_config=editor._renamed_config,
+            )
+        except RenameError as exc:
+            editor._notify("error", str(exc))
+            return
         new_item = copied.items[0]
         node = next((n for n in self._flow.nodes if n["id"] == instance_id), None)
         pos = node.get("position") if node else None

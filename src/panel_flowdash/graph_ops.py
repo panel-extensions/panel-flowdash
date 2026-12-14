@@ -60,9 +60,15 @@ class RenamedNode(t.NamedTuple):
 
 
 #: Called for each new copy as ``renamed_config(item, original, renamed)``: the
-#: copied item, its source instance id and the copy's :class:`RenamedNode`
-#: by source instance id. Returns the item's new config, or None to keep it.
+#: copied item, its source instance id, and the :class:`RenamedNode` by source
+#: instance id of itself and the nodes upstream of it whose id changed. Returns
+#: the item's new config, or None to keep it; raises :class:`RenameError` to
+#: abort the copy before anything is changed.
 RenamedConfig = Callable[[AssetItem, str, Mapping[str, RenamedNode]], "dict[str, t.Any] | None"]
+
+
+class RenameError(ValueError):
+    """A copy's config could not follow its renamed nodes, so nothing was copied."""
 
 
 @dataclasses.dataclass
@@ -531,6 +537,7 @@ def copy_nodes(
             source_items,
             id_map,
             target_items_by_id,
+            upstream_of,
             renamed_config,
             resolve_component,
         )
@@ -565,6 +572,7 @@ def _rename_configs(
     source_items: Mapping[str, AssetItem],
     id_map: Mapping[str, str],
     target_items: Mapping[str, AssetItem],
+    upstream_of: Mapping[str, list[str]],
     renamed_config: RenamedConfig,
     resolve_component: Callable[[str], str] | None,
 ):
@@ -585,7 +593,18 @@ def _rename_configs(
     if not renamed:
         return
     for item, original in zip(new_items, originals, strict=True):
-        config = renamed_config(item, original, renamed)
+        # A copy only sees the renames of itself and what it reads, so another
+        # branch of the same copy cannot rename a table of the same name here.
+        scope, pending = {original}, [original]
+        while pending:
+            for upstream in upstream_of.get(pending.pop(), ()):
+                if upstream not in scope:
+                    scope.add(upstream)
+                    pending.append(upstream)
+        own = {iid: node for iid, node in renamed.items() if iid in scope}
+        if not own:
+            continue
+        config = renamed_config(item, original, own)
         if config is not None:
             item.config = config
 
@@ -1101,6 +1120,7 @@ __all__ = [
     "CopyResult",
     "MovePlan",
     "MoveResult",
+    "RenameError",
     "RenamedConfig",
     "RenamedNode",
     "copy_into",

@@ -43,7 +43,7 @@ import param
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
 from panel_flowdash.auth import can_edit
 from panel_flowdash.config_check import CheckResult
-from panel_flowdash.graph_ops import copy_nodes
+from panel_flowdash.graph_ops import RenamedNode, copy_nodes
 from panel_flowdash.home import ADD_TARGET_SETTING, MADE_SETTING, note_on_chat
 from panel_flowdash.turns import agent_edits
 from panel_flowdash.ui import tile_layout
@@ -842,18 +842,37 @@ class ExplorationOps(DashboardOps):
             if new_item.inputs:
                 editor._set_inputs(new_item.instance_id, new_item.inputs)
         # This request's own nodes that read an original read its copy now: within a
-        # request, an edit applies to the answer being built. Earlier answers keep theirs.
-        rewired = []
+        # request, an edit applies to the answer being built. Earlier answers keep theirs,
+        # and so do the copies just made, which already read the copies.
+        consumers: dict[str, list[dict]] = {}
         for edge in list(editor.graph.edges):
             target = edge["target"]
             if (
                 edge["source"] in chain
-                and target not in copies.values()
+                and target not in created_ids
                 and not exploration.is_mirror(target)
                 and exploration.run_of(target) == run
             ):
-                self._rewire(edge, copies[edge["source"]])
-                rewired.append(names.get(target, target))
+                consumers.setdefault(target, []).append(edge)
+        if consumers:
+            models = {item.instance_id: item for item in source_model.nodes()}
+            renamed = {
+                src: RenamedNode(
+                    copies[src],
+                    editor._resolve_component_id(models[src].component_id),
+                    copy.deepcopy(models[src].config),
+                    None,
+                )
+                for src in chain
+            }
+        rewired = []
+        for target, edges in consumers.items():
+            upstream = set(exploration.upstream(target))
+            config = editor._renamed_config(
+                models[target], target, {k: v for k, v in renamed.items() if k in upstream}
+            )
+            self._rewire(target, edges, copies, config)
+            rewired.append(names.get(target, target))
         listed = ", ".join(f"'{old}' as '{new}'" for old, new in made)
         note = (
             f"Earlier answers stay as they are, so this request copied {listed} and made the "
@@ -865,17 +884,39 @@ class ExplorationOps(DashboardOps):
         self._notes.append(note)
         return copies[instance_id]
 
-    def _rewire(self, edge: dict, source: str):
-        """Feed *edge*'s target from *source* instead of the edge's own source, undoably."""
+    def _rewire(
+        self,
+        target: str,
+        edges: list[dict],
+        copies: t.Mapping[str, str],
+        config: dict[str, t.Any] | None,
+    ):
+        """Feed *target* from the copies of the sources of *edges*, with *config* if given, undoably."""
         editor = self.editor
-        key = (edge["source"], edge["source_port"], edge["target"], edge["target_port"])
-        transform = edge.get("transform") or None
-        editor.disconnect(*key)
-        editor.connect(source, key[1], key[2], key[3], transform)
+        item = next(i for i in editor._tile_items if i["instance_id"] == target)
+        before = copy.deepcopy(item.get("config") or {})
+        keys = [
+            (
+                e["source"],
+                copies[e["source"]],
+                e["source_port"],
+                e["target_port"],
+                e.get("transform") or None,
+            )
+            for e in edges
+        ]
+        for src, new, out, port, transform in keys:
+            editor.disconnect(src, out, target, port)
+            editor.connect(new, out, target, port, transform)
+        if config is not None:
+            editor._set_config(target, config)
 
         def undo():
-            editor.disconnect(source, key[1], key[2], key[3])
-            editor.connect(*key, transform)
+            if config is not None:
+                editor._set_config(target, before)
+            for src, new, out, port, transform in keys:
+                editor.disconnect(new, out, target, port)
+                editor.connect(src, out, target, port, transform)
 
         self._undo.append(undo)
 
@@ -1242,12 +1283,34 @@ class ExplorationOps(DashboardOps):
         source = exploration.editor
         results = await asyncio.gather(
             *(
-                check_node(source, iid, timeout=self.dashboard.check_timeout)
+                check_node(
+                    source,
+                    iid,
+                    self._planned_config(exploration, plan, iid),
+                    timeout=self.dashboard.check_timeout,
+                )
                 for iid, _ in plan.create
             )
         )
         for (_, name), problems in zip(plan.create, results, strict=True):
             _refuse_config(f"'{name}' was not added", problems)
+
+    def _planned_config(
+        self, exploration: Exploration, plan: _Plan, iid: str
+    ) -> dict[str, t.Any] | None:
+        """Return the config *iid* is written with, to check it with, or None to check its own.
+
+        A copy whose inputs keep their names is checked with the config it
+        is written with. One reading a node the dashboard gets under another
+        name is checked with its own config against its own inputs here,
+        which its written config only renames.
+        """
+        item = plan.copied.get(iid)
+        if item is None or any(
+            plan.on_dashboard.get(up, up) != up for up in exploration.upstream(iid)
+        ):
+            return None
+        return copy.deepcopy(item.config)
 
     def _write(
         self,
@@ -1284,10 +1347,13 @@ class ExplorationOps(DashboardOps):
         try:
             for iid, name in plan.create:
                 item = ours[iid]
-                config = copy.deepcopy(item.get("config") or {})
+                copied_item = plan.copied.get(iid)
+                # The copy's config, which follows the names the copy gives its nodes.
+                config = copy.deepcopy(
+                    copied_item.config if copied_item is not None else item.get("config") or {}
+                )
                 pinned()
                 spec, _ = target._new_node(item["component_id"], config)
-                copied_item = plan.copied.get(iid)
                 added = target._place_node(
                     spec,
                     config,

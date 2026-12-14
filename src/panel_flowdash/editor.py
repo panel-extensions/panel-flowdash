@@ -331,7 +331,7 @@ logger = logging.getLogger("panel_flowdash")
 
 PlacementReason = t.Literal["new", "load", "restore"]
 
-#: The component class method a copy whose nodes were renamed adjusts its config with.
+#: The component class method that adjusts a copy's config to the copy's new node names.
 RENAMED_HOOK = "__flowdash_renamed__"
 
 
@@ -2508,23 +2508,39 @@ class FlowDash(Viewer):
     def _renamed_config(
         self, item: AssetItem, original: str, renamed: t.Mapping[str, RenamedNode]
     ) -> dict[str, t.Any] | None:
-        """Return the config of the copy *item* of *original* once its copy renamed nodes.
+        """Return the config of *item*, a copy of node *original*, under the copy's new names.
 
-        A component class adjusts the config of its copies to the names
-        they and the nodes they read got with ``__flowdash_renamed__(config,
-        original, renamed)``, returning the new config or None, e.g. a query
-        that names the table of a node it reads. See
-        :func:`panel_flowdash.graph_ops.copy_nodes`.
+        *renamed* has the :class:`~panel_flowdash.graph_ops.RenamedNode` of
+        *original* and of the nodes upstream of it that the copy put under
+        new instance ids. The component class's
+        ``__flowdash_renamed__(config, original, renamed)`` returns the
+        adjusted config, e.g. a query reading a renamed node's result table
+        by its new name, or None to keep it. A class without the hook keeps
+        its config; a hook that raises raises :class:`RenameError`, so the
+        copy is abandoned before anything changed.
         """
+        from panel_flowdash.graph_ops import RenameError
+
         entry = self._component_entries.get(self._resolve_component_id(item.component_id))
         hook = getattr(entry.app if entry is not None else None, RENAMED_HOOK, None)
         if not callable(hook):
             return None
         try:
             return hook(copy.deepcopy(item.config), original, renamed)
-        except Exception:
-            logger.exception("Could not adjust the config of the copy %s", item.instance_id)
-            return None
+        except Exception as exc:
+            # The exception text may quote the config, so only its type is logged.
+            logger.error(
+                "%s.%s raised %s for the copy %s of %s",
+                getattr(entry.app, "__name__", type(entry.app).__name__),
+                RENAMED_HOOK,
+                type(exc).__name__,
+                item.instance_id,
+                original,
+            )
+            raise RenameError(
+                f"'{original}' could not be copied: its settings could not follow the new "
+                "names of the copied nodes, so nothing was changed."
+            ) from None
 
     def _unimported_ids(self, wanted: list[str]) -> list[str]:
         """Of *wanted*, the ids whose module has not been imported yet.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import sqlite3
 import uuid
@@ -39,7 +40,13 @@ from panel_flowdash.asset_store import (
     new_node_uid,
 )
 from panel_flowdash.editor import RESTRICTED_COMPONENT_ID, export_model, export_text
-from panel_flowdash.graph_ops import _model_hashes, copy_nodes, node_hash
+from panel_flowdash.graph_ops import (
+    RenamedNode,
+    RenameError,
+    _model_hashes,
+    copy_nodes,
+    node_hash,
+)
 from panel_flowdash.project import PROJECT_FILE, Project
 from panel_flowdash.project_archive import apply_import, export_project, plan_import
 from panel_flowdash.standalone_report import standalone_report
@@ -88,6 +95,7 @@ def _restricted(config):
 
 class _NamedConfig(param.Parameterized):
     table = param.String(default="")
+    sql = param.String(default="")
 
 
 @register(
@@ -103,10 +111,20 @@ def _named(config):
 
 
 def _follow_renames(config, original, renamed):
-    """Name the result after the node, as a node whose table was its name did."""
+    """Name the result after the node, and read the renamed results of the nodes it reads."""
+    if "boom" in config.get("sql", ""):
+        raise ValueError("cannot rename boom with secret settings")
+    changed = dict(config)
     if original in renamed and config.get("table") == original:
-        return {**config, "table": renamed[original].name}
-    return None
+        changed["table"] = renamed[original].name
+    tables = {
+        old: node.name
+        for old, node in renamed.items()
+        if node.component == "G/named" and node.config.get("table") == old
+    }
+    if config.get("sql"):
+        changed["sql"] = " ".join(tables.get(word, word) for word in config["sql"].split())
+    return changed if changed != config else None
 
 
 _named.__flowdash_renamed__ = _follow_renames
@@ -789,9 +807,74 @@ class TestCopyNodes:
             "q": ("q_2", "G/named", {"table": "q"}, None),
             "same": ("other", "G/num", {"amount": 1}, {"amount": 1}),
         }
-        assert calls == [("num", "num", renamed), ("q_2", "q", renamed)]
+        # Each copy hears of the renames of itself and its upstream only.
+        assert calls == [("num", "num", {"same": renamed["same"]}), ("q_2", "q", renamed)]
         assert {i.instance_id: i.config for i in res.items}["q_2"] == {"table": "q_2"}
         assert src.items[2].config == {"table": "q"}
+
+    def test_renames_reach_only_the_copies_that_read_the_renamed_nodes(self):
+        src = AssetModel(
+            asset_id="src-dash",
+            user_id="alice",
+            title="Source",
+            items=[
+                AssetItem("a", "G/num", config={"amount": 1}),
+                AssetItem("dist", "G/named", config={"table": "dist"}),
+                AssetItem("b", "G/num", config={"amount": 2}),
+                AssetItem("other", "G/named", config={"table": "other", "sql": "FROM dist"}),
+            ],
+            edges=[
+                AssetEdge("a", "value", "dist", "value"),
+                AssetEdge("b", "value", "other", "value"),
+            ],
+        )
+        dst = AssetModel(
+            asset_id="dst-dash",
+            user_id="alice",
+            title="Dest",
+            items=[AssetItem("dist", "G/num", config={"amount": 9})],
+        )
+        res = copy_nodes(
+            src,
+            ["dist", "other"],
+            dst,
+            deduplicate=True,
+            renamed_config=lambda item, original, renamed: _follow_renames(
+                item.config, original, renamed
+            ),
+        )
+        configs = {i.instance_id: i.config for i in res.items}
+        assert configs["dist_2"] == {"table": "dist_2"}
+        # The other branch reads a table of its own source called dist, not the copy.
+        assert configs["other"] == {"table": "other", "sql": "FROM dist"}
+
+    def test_a_failed_rename_copies_nothing(self):
+        src = AssetModel(
+            asset_id="src-dash",
+            user_id="alice",
+            title="Source",
+            items=[AssetItem("q", "G/named", config={"table": "q"})],
+        )
+        dst = AssetModel(
+            asset_id="dst-dash", user_id="alice", title="Dest", items=[AssetItem("q", "G/num")]
+        )
+
+        def fail(item, original, renamed):
+            raise RenameError("no")
+
+        with pytest.raises(RenameError):
+            copy_nodes(src, ["q"], dst, renamed_config=fail)
+        assert [i.instance_id for i in dst.items] == ["q"]
+
+    def test_a_raising_hook_aborts_with_an_error_that_quotes_no_config(self, caplog):
+        editor = FlowDash(components=_COMPONENTS, include_builtin_components=False)
+        item = AssetItem("q_2", "G/named", config={"table": "q", "sql": "boom"})
+        renamed = {"q": RenamedNode("q_2", "G/named", {"table": "q"}, None)}
+        with pytest.raises(RenameError, match="'q' could not be copied") as info:
+            editor._renamed_config(item, "q", renamed)
+        assert info.value.__cause__ is None and info.value.__suppress_context__
+        assert "ValueError" in caplog.text and "secret" not in caplog.text
+        editor.dispose()
 
     def test_renamed_config_is_not_called_without_renames(self):
         src = AssetModel(
@@ -1332,9 +1415,128 @@ class TestCopyPathsProvenance:
             assert configs["dist"] == {"table": "dist"} and configs["peak"] == {"table": "peak"}
             edges = {(e.source, e.target) for e in model.all_edges()}
             assert {("data", "dist_2"), ("dist_2", "peak_2")} <= edges
-            # The source itself is copied when it is the node changed.
+            # The source itself is copied when it is the node changed, and the copies this
+            # request made before read its copy, until the edit is taken back.
+            ops.begin_call()
             with agent_edits("run-2", "Copy earlier"):
                 assert ops._copy_earlier("data") == "data_2"
+            edges = {(e.source, e.target) for e in exploration.editor.to_model().all_edges()}
+            assert ("data_2", "dist_2") in edges and ("data", "dist_2") not in edges
+            assert ("data", "dist") in edges
+            ops.abort_call()
+            model = exploration.editor.to_model()
+            edges = {(e.source, e.target) for e in model.all_edges()}
+            assert ("data", "dist_2") in edges and "data_2" not in {
+                i.instance_id for i in model.items
+            }
+            ops.dispose()
+        finally:
+            editor.dispose()
+
+    def _earlier_chat(self, store, items, edges):
+        from panel_flowdash.turns import AssetTurn
+
+        chat = store.create_asset("alice", "Chat", kind=CHAT_KIND)
+        chat.turns = [
+            AssetTurn(id="t1", actor="agent", at="2026-01-01T00:00:00Z", summary="", run="run-1")
+        ]
+        chat.items = [dataclasses.replace(item, origin="t1") for item in items]
+        chat.edges = edges
+        store.save_asset(chat)
+        return chat
+
+    @pytest.mark.parametrize("abort", [False, True], ids=["kept", "taken-back"])
+    def test_this_requests_reader_of_an_earlier_node_reads_its_copy_by_name(
+        self, monkeypatch, abort
+    ):
+        pytest.importorskip("pydantic_ai")
+        from panel_flowdash.agent.exploration import ExplorationOps
+        from panel_flowdash.agent.ops import DashboardOps
+        from panel_flowdash.turns import agent_edits
+
+        store = MemoryAssetStore()
+        chat = self._earlier_chat(
+            store,
+            [
+                AssetItem("data", "G/num", config={"amount": 2}),
+                AssetItem("dist", "G/named", config={"table": "dist"}),
+            ],
+            [AssetEdge("data", "value", "dist", "value")],
+        )
+        editor = FlowDash(
+            components=_COMPONENTS,
+            include_builtin_components=False,
+            store=store,
+            user="alice",
+            notifications=False,
+        )
+        try:
+            editor.load(chat.asset_id)
+            ops = ExplorationOps(DashboardOps(editor))
+            exploration = ops.exploration(chat.asset_id)
+            monkeypatch.setattr("panel_agents.current_run_id", lambda: "run-2")
+            with agent_edits("run-2", "Peak"):
+                ops.add_node("G/named", {"table": "peak", "sql": "FROM dist"}, name="peak")
+                ops.connect("dist.out", "peak.value")
+                ops.begin_call()
+                assert ops._copy_earlier("dist") == "dist_2"
+            model = exploration.editor.to_model()
+            configs = {i.instance_id: i.config for i in model.items}
+            edges = {(e.source, e.target) for e in model.all_edges()}
+            assert configs["peak"]["sql"] == "FROM dist_2"
+            assert ("dist_2", "peak") in edges and ("dist", "peak") not in edges
+            if abort:
+                ops.abort_call()
+                model = exploration.editor.to_model()
+                configs = {i.instance_id: i.config for i in model.items}
+                edges = {(e.source, e.target) for e in model.all_edges()}
+                assert configs["peak"]["sql"] == "FROM dist" and "dist_2" not in configs
+                assert ("dist", "peak") in edges
+            ops.dispose()
+        finally:
+            editor.dispose()
+
+    async def test_adding_an_answer_under_a_taken_name_saves_the_renamed_config(self):
+        pytest.importorskip("pydantic_ai")
+        from panel_flowdash.agent.exploration import ExplorationOps
+        from panel_flowdash.agent.ops import DashboardOps
+
+        store = MemoryAssetStore()
+        target = store.create_asset("alice", "Target")
+        target.items = [AssetItem("dist", "G/named", config={"table": "dist", "sql": "x"})]
+        store.save_asset(target)
+        chat = self._earlier_chat(
+            store,
+            [
+                AssetItem("data", "G/num", config={"amount": 2}),
+                AssetItem("dist", "G/named", config={"table": "dist"}),
+                AssetItem("peak", "G/named", config={"table": "peak", "sql": "FROM dist"}),
+            ],
+            [
+                AssetEdge("data", "value", "dist", "value"),
+                AssetEdge("dist", "out", "peak", "value"),
+            ],
+        )
+        editor = FlowDash(
+            components=_COMPONENTS,
+            include_builtin_components=False,
+            store=store,
+            user="alice",
+            notifications=False,
+        )
+        try:
+            editor.load(chat.asset_id)
+            ops = ExplorationOps(DashboardOps(editor))
+            ops.exploration(chat.asset_id)
+            answer = ops._chat_answer(chat, "run-1", "peak")
+            saved, _ = await ops._copy_onto(chat, [answer], target.asset_id, "Target")
+            stored = store.get_asset(saved.asset_id)
+            configs = {i.instance_id: i.config for i in stored.items}
+            assert configs["dist"] == {"table": "dist", "sql": "x"}
+            assert configs["dist_2"]["table"] == "dist_2"
+            assert configs["peak"]["sql"] == "FROM dist_2"
+            edges = {(e.source, e.target) for e in stored.all_edges()}
+            assert ("dist_2", "peak") in edges
             ops.dispose()
         finally:
             editor.dispose()
