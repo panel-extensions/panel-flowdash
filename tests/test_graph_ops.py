@@ -918,7 +918,7 @@ class TestCopyPathsProvenance:
             title="Sales report",
         )
         assert rep.kind == REPORT_KIND
-        assert [i.instance_id for i in rep.items] == ["num", "dbl"]
+        assert [i.instance_id for i in rep.items] == ["num", "dbl", "extra"]
         src_by_id = {i.instance_id: i for i in src.items}
         for item in rep.items:
             orig = src_by_id[item.instance_id]
