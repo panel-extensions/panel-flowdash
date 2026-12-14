@@ -354,7 +354,9 @@ class ExploreFeed(Viewer):
         default=None,
         doc="""
         Called with a column name to label it in words on a card's Data tab,
-        returning None to keep the default, e.g. from a table's descriptions.""",
+        returning None to keep the default, e.g. from a table's descriptions.
+        Without it the editor's ``column_labels`` labels the card; this one
+        overrides it.""",
     )
 
     #: The chat showing the feed: an ``AgentChat`` whose runs say what they did in plain words.
@@ -1414,7 +1416,7 @@ class ExploreFeed(Viewer):
             may_comment=self._may_comment,
             phone=lambda: bool(getattr(self.editor, "_phone", False)),
             compact=self.docked,
-            labels=self.column_labels,
+            labels=self.column_labels or getattr(self.editor, "column_labels", None),
             filename=_file_slug(title),
             key=_card_key(answer),
         )
