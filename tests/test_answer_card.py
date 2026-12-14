@@ -305,6 +305,17 @@ async def test_a_table_view_answer_shows_only_its_data_and_sql(store, monkeypatc
     assert ">2010<" not in card._data_html
 
 
+async def test_a_table_answer_uses_editor_labels_only_for_columns_without_titles(
+    store, monkeypatch
+):
+    app, feed, _card, run = await _asked(store, monkeypatch, TABLE_VIEW_CALLS)
+    app._editor.column_labels = {"year_online": "Online since", "new_capacity_mw": "Power"}.get
+
+    card = feed._answer_card(feed._exploration(), run, "capacity_table")
+    assert "<div>Online since</div>" in card._data_html
+    assert "<div>Added (MW)</div>" in card._data_html
+
+
 async def test_an_answer_from_a_table_view_that_reshapes_its_rows_keeps_its_view(
     store, monkeypatch
 ):
