@@ -27,6 +27,7 @@ from panel_flowdash.admin.sources import SOURCES
 from panel_flowdash.admin.transfer import TRANSFER
 from panel_flowdash.admin.wizard import SETUP_SECTION
 from panel_flowdash.project import Project, ProjectSection, sections
+from panel_flowdash.sidebar import SECTION_NAV_CLASS
 from panel_flowdash.ui.text import alert_pane, escape_markdown
 from panel_flowdash.ui.tokens import BREAKPOINTS, PAGE_COLUMN_CLASS, m, page_column
 from panel_flowdash.value_text import error_text
@@ -341,7 +342,7 @@ class AdminPage(Viewer):
                 "min-height": "calc(100vh - 56px)",
             },
             stylesheets=[_HIDE_WHEN_NARROW],
-            css_classes=["flowdash-admin-nav"],
+            css_classes=["flowdash-admin-nav", SECTION_NAV_CLASS],
         )
 
     def _on_menu(self, event):
