@@ -6,6 +6,7 @@ from panel.tests.util import wait_until
 
 from panel_flowdash import register
 from panel_flowdash.asset_store import AssetItem, AssetModel
+from panel_flowdash.auto_layout import KPI_MAX_WIDTH, TILE_GUTTER
 from panel_flowdash.editor import FlowDash
 
 from .util import center, in_session, serve_component, stable_box, stable_boxes
@@ -56,29 +57,30 @@ def test_compact_rows_centres_kpis_without_changing_the_mixed_row_or_layout(page
     assert before[0]["width"] > 400
     saved = editor.layout
     in_session(page, editor, lambda: setattr(editor.settings, "compact_rows", True))
-    wait_until(lambda: frames[0].bounding_box()["width"] == 320, page=page, timeout=8000)
+    wait_until(lambda: frames[0].bounding_box()["width"] == KPI_MAX_WIDTH, page=page, timeout=8000)
     after = stable_boxes(frames, page)
     for i in range(4):
-        assert after[i]["width"] == 320
-        assert after[i]["x"] == pytest.approx(after[0]["x"] + i * 332, abs=1)
+        assert after[i]["width"] == KPI_MAX_WIDTH
+        expected_x = after[0]["x"] + i * (KPI_MAX_WIDTH + TILE_GUTTER)
+        assert after[i]["x"] == pytest.approx(expected_x, abs=1)
     left = after[0]["x"] - before[0]["x"]
     right = before[3]["x"] + before[3]["width"] - after[3]["x"] - after[3]["width"]
     assert left == pytest.approx(right, abs=1)
     for i in (4, 5):
-        assert after[i]["width"] == before[i]["width"]
-        assert after[i]["x"] == before[i]["x"]
-    assert after[6]["width"] == 320
+        assert after[i]["width"] == pytest.approx(before[i]["width"], abs=0.01)
+        assert after[i]["x"] == pytest.approx(before[i]["x"], abs=0.01)
+    assert after[6]["width"] == KPI_MAX_WIDTH
     assert editor.layout == saved
 
     page.set_viewport_size({"width": 1200, "height": 960})
     narrow = stable_boxes(frames, page)
-    assert narrow[0]["width"] < 320
+    assert narrow[0]["width"] < KPI_MAX_WIDTH
     in_session(page, editor, lambda: setattr(editor.settings, "compact_rows", False))
     wait_until(lambda: frames[6].bounding_box()["width"] > 1000, page=page, timeout=8000)
     restored = stable_boxes(frames, page)
     for i in range(4):
-        assert restored[i]["width"] == narrow[i]["width"]
-        assert restored[i]["x"] == narrow[i]["x"]
+        assert restored[i]["width"] == pytest.approx(narrow[i]["width"], abs=0.01)
+        assert restored[i]["x"] == pytest.approx(narrow[i]["x"], abs=0.01)
 
 
 def test_compact_rows_apply_in_view_mode_only(page):
@@ -99,15 +101,20 @@ report:
 """)
     serve_component(page, editor)
     frame = page.locator(".muuri-grid-item .flowdash-tile")
-    assert stable_box(frame, page)["width"] == 320
+    assert stable_box(frame, page)["width"] == KPI_MAX_WIDTH
     in_session(page, editor, lambda: setattr(editor, "surface", "report"))
     report_card = page.locator(".fd-report-kpi")
-    assert stable_box(report_card, page)["width"] == 320
+    assert stable_box(report_card, page)["width"] == KPI_MAX_WIDTH
+    in_session(page, editor, lambda: setattr(editor.settings, "compact_rows", False))
+    wait_until(lambda: report_card.bounding_box()["width"] > KPI_MAX_WIDTH, page, timeout=8000)
+    # Changing the app default doesn't record an edit that would also refresh the report.
+    in_session(page, editor, lambda: setattr(editor, "compact_rows", True))
+    wait_until(lambda: report_card.bounding_box()["width"] == KPI_MAX_WIDTH, page, timeout=8000)
     in_session(page, editor, lambda: setattr(editor, "surface", "workspace"))
     in_session(page, editor, lambda: editor.param.update(editable=True, mode="dashboard"))
     handle = page.locator(".muuri-grid-item .muuri-handle.resize")
     handle.wait_for(state="visible")
-    assert stable_box(frame, page)["width"] > 320
+    assert stable_box(frame, page)["width"] > KPI_MAX_WIDTH
 
 
 def test_dragging_a_kpi_tiles_edge_down_leaves_it_at_its_contents_height(page):

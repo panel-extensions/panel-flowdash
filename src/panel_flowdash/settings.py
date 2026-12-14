@@ -70,8 +70,9 @@ class DashboardSettings(param.Parameterized):
         default=False,
         label="Compact rows",
         doc="""
-        Centre rows of KPIs and limit each card to 320 pixels while viewing
-        a dashboard or report. Mixed rows keep their grid widths.""",
+        Centre KPI-only rows in dashboards and reports and limit each card
+        to 320 pixels. Dashboard tiles with a larger minimum width keep that
+        minimum. Mixed rows keep their grid widths.""",
     )
 
     tile_cards = param.Boolean(
