@@ -291,7 +291,7 @@ def _info(email, **fields):
 
 def _gate(directory, section=None, admin=False, trail=None):
     return AccessGate(
-        directory=lambda: directory,
+        directory=lambda create=False: directory,
         settings_section=lambda: section or {},
         is_admin=lambda: admin,
         audit=lambda: trail,
@@ -344,10 +344,12 @@ def test_the_gate_uses_the_mode_saved_from_admin(oauth, directory):
 
 
 def test_the_gate_fails_closed_without_a_directory(oauth):
-    gate = AccessGate(directory=lambda: None, settings_section=lambda: {"access": INVITED})
+    gate = AccessGate(
+        directory=lambda create=False: None, settings_section=lambda: {"access": INVITED}
+    )
     assert gate.authorize(_info("ada@example.com"), "/") == users.NO_ACCESS_ROUTE
     admin = AccessGate(
-        directory=lambda: None,
+        directory=lambda create=False: None,
         settings_section=lambda: {"access": INVITED},
         is_admin=lambda: True,
     )
@@ -406,7 +408,7 @@ def test_a_failing_read_refuses_everyone_but_admins(oauth, directory, broken):
     directory.add_member("bo@example.com")
     directory.revoke("bo@example.com")
 
-    def opened():
+    def opened(create=False):
         if broken == "open":
             raise RuntimeError("database is down")
         return _Broken(directory, broken)
@@ -501,12 +503,15 @@ def test_a_removed_person_stays_refused_until_invited_again(oauth, directory):
     assert directory.person("bo@example.com").active
 
 
-def test_unverified_and_login_only_accounts(oauth, directory):
+def test_unverified_and_login_only_accounts(oauth, directory, monkeypatch):
     gate = _gate(directory, admin=True)
     # An admin entry matched on an unverified address is not trusted.
     unverified = {"email": "philipp@example.com", "email_verified": False}
     assert gate.check(unverified, "philipp@example.com").reason == "no_email"
     open_gate = _gate(directory)
+    # Google always gives an email: a sign-in there without one is refused.
+    assert open_gate.check({"sub": "1"}, "octocat").reason == "no_email"
+    monkeypatch.setattr(pn.config, "oauth_provider", "github")
     # Login-only accounts keep working while anyone who signs in may.
     assert open_gate.check({"login": "octocat"}, "octocat").allowed
     assert not open_gate.check({}, "anonymous").allowed
@@ -842,7 +847,7 @@ def test_a_warm_permissions_cache_does_not_let_an_admin_be_claimed(tmp_path):
         notifications=False,
         include_builtin_components=False,
     )
-    assert app._fresh_admin_groups(strict=True) == frozenset()
+    assert app._fresh_admin_groups() == frozenset()
     path.write_text("general:\n  admins: []\npermissions:\n  admin_groups: 5\n")
     stat = path.stat()
     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10**9))
@@ -856,7 +861,7 @@ def test_a_warm_permissions_cache_does_not_let_an_admin_be_claimed(tmp_path):
         app._settings_project(),
         "auth:eve@example.com",
         token,
-        lambda: app._fresh_admin_groups(strict=True),
+        lambda: app._fresh_admin_groups(),
         other_admins=lambda: app._other_admins_exist(strict=True),
     )
     assert outcome == "unreadable"
@@ -873,7 +878,8 @@ def test_serve_withholds_the_admin_link_when_admin_groups_cannot_be_read(tmp_pat
     current = _project_auth_config(AuthConfig(), {}, path, tmp_path)
     assert _admins_may_exist(current, path, tmp_path) is True
     path.write_text("general:\n  admins: 5\n")
-    assert _admins_may_exist(lambda: AuthConfig(), path, tmp_path) is True
+    current = _project_auth_config(AuthConfig(), {}, path, tmp_path)
+    assert _admins_may_exist(current, path, tmp_path) is True
 
 
 # ---------------------------------------------------------------------------
@@ -1000,7 +1006,7 @@ def test_two_invites_at_once_leave_one_pending_invite(pg_directories):
     two, second_outcome = _run(lambda: second.invite(["ann@example.com"], role=ADMIN))
     one.join(10)
     two.join(10)
-    assert "value" in first_outcome or "value" in second_outcome
+    assert "value" in first_outcome and "value" in second_outcome
     assert len(first.invites()) == 1
 
 
@@ -1033,18 +1039,18 @@ def test_an_edit_keeping_the_timestamp_still_stops_an_admin_claim(tmp_path):
         notifications=False,
         include_builtin_components=False,
     )
-    assert app._fresh_admin_groups(strict=True) == frozenset()
+    assert app._fresh_admin_groups() == frozenset()
     stat = path.stat()
     path.write_text("general:\n  admins: []\npermissions:\n  admin_groups: [owner]\n")
     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-    assert app._fresh_admin_groups(strict=True) == frozenset({"owner"})
+    assert app._fresh_admin_groups() == frozenset({"owner"})
     reset_admin_token()
     token = admin_token()
     outcome = claim_admin(
         app._settings_project(),
         "auth:eve@example.com",
         token,
-        lambda: app._fresh_admin_groups(strict=True),
+        lambda: app._fresh_admin_groups(),
         other_admins=lambda: app._other_admins_exist(strict=True),
     )
     assert outcome == "taken"
@@ -1163,7 +1169,7 @@ def test_saved_settings_that_are_not_valid_withhold_and_refuse_the_admin_link(tm
         app._settings_project(),
         "auth:eve@example.com",
         token,
-        lambda: app._fresh_admin_groups(strict=True),
+        lambda: app._fresh_admin_groups(),
         other_admins=lambda: app._other_admins_exist(strict=True),
     )
     assert outcome == "unreadable"
@@ -1207,7 +1213,7 @@ def test_an_admin_named_in_an_unreadable_project_file_is_not_let_in(oauth, tmp_p
     assert gate.check(_info("root@example.com"), "root@example.com").reason == "admin"
 
 
-def test_a_directory_admin_gets_in_and_is_admin_in_the_app(oauth, tmp_path, monkeypatch):
+def test_a_directory_admin_gets_in_as_admin(oauth, tmp_path, monkeypatch):
     from panel_flowdash.app import FlowDashApp
     from panel_flowdash.project import Project
 
@@ -1255,3 +1261,166 @@ def test_the_no_access_page_names_no_mode_it_cant_read(oauth, directory, monkeyp
     page = no_access_page(gate, Branding(title="App"))
     text = " ".join(str(getattr(o, "object", "")) for o in page.select())
     assert "Sign-in isn't available right now" in text
+
+
+# ---------------------------------------------------------------------------
+# Revocations without an email, broken mounts, first sign-ins and bad rows
+# ---------------------------------------------------------------------------
+
+
+def test_a_revoked_account_signing_in_without_its_email_stays_refused(
+    oauth, directory, monkeypatch
+):
+    monkeypatch.setattr(pn.config, "oauth_provider", "github")
+    gate = _gate(directory)
+    info = _info("ann@example.com", id=42)
+    assert gate.authorize(info, "/") is True
+    directory.revoke("ann@example.com")
+    assert gate.check(info, "octo").reason == "revoked"
+    # The next connection's claims leave the email out: the account is still known.
+    assert gate.check({"id": 42}, "octo").reason == "revoked"
+    monkeypatch.setattr(type(pn.state), "user", property(lambda s: "octo"))
+    assert gate.authorize({"id": 42}, "/") == users.NO_ACCESS_ROUTE
+    # A different account of that provider is not caught by it.
+    assert gate.check({"id": 7}, "someone").allowed
+
+
+def test_a_revoked_login_is_matched_when_the_subject_is_missing(oauth, directory, monkeypatch):
+    monkeypatch.setattr(pn.config, "oauth_provider", "github")
+    directory.see("ann@example.com", provider="github", login="octo")
+    directory.revoke("ann@example.com")
+    assert _gate(directory).check({}, "octo").reason == "revoked"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Symbolic links need privileges on Windows")
+def test_a_directory_mount_that_is_gone_is_not_a_new_project(oauth, tmp_path):
+    from panel_flowdash.project import file_present
+
+    (tmp_path / ".flowdash").symlink_to(tmp_path / "mount" / "gone")
+    with pytest.raises(OSError):
+        file_present(tmp_path / users.USERS_FILE)
+    with pytest.raises(users.DirectoryUnavailable):
+        users.directory_for(None, project_dir=tmp_path, create=False)
+
+    def opened(create=False):
+        return users.directory_for(None, project_dir=tmp_path, create=create)
+
+    gate = AccessGate(directory=opened)
+    assert gate.check(_info("eve@example.com"), "eve").reason == "unavailable"
+    # Admitting someone the decision let in reads the directory strictly too.
+    decision = users.Decision(True, "signed_in", MEMBER, email="eve@example.com", mode=SIGNED_IN)
+    assert gate.admit(decision, _info("eve@example.com"), "eve").reason == "unavailable"
+    admin = users.Decision(True, "admin", ADMIN, email="root@example.com")
+    assert gate.admit(admin, _info("root@example.com"), "root").allowed
+    assert not (tmp_path / "mount").exists()
+
+
+def test_a_project_whose_directory_mount_is_gone_offers_no_admin_link(tmp_path):
+    from panel_flowdash.admin.access import admin_token
+    from panel_flowdash.admin.sections import check_token, claim_admin
+    from panel_flowdash.project import Project
+
+    (tmp_path / ".flowdash").symlink_to(tmp_path / "mount" / "gone")
+    path = tmp_path / "flowdash.yaml"
+    path.write_text("general:\n  admins: []\n")
+    project = Project(str(path))
+
+    def directory_admins():
+        return bool(users.directory_admins(users.directory_for(project, create=False)))
+
+    token = admin_token()
+    assert claim_admin(project, "auth:eve", token, other_admins=directory_admins) == "unreadable"
+    assert check_token(token)
+
+
+@pytest.mark.parametrize(
+    "section, email, reason",
+    [
+        ({"access": DOMAINS, "domains": ["example.com"]}, "ann@example.com", "domain"),
+        ({"access": DOMAINS, "domains": ["example.com"]}, "eve@example.org", "not_invited"),
+        ({"access": INVITED}, "eve@example.org", "not_invited"),
+    ],
+)
+def test_the_first_sign_in_of_a_new_project_gets_the_right_answer(
+    oauth, tmp_path, section, email, reason
+):
+    gate = AccessGate(
+        directory=lambda create=False: users.directory_for(
+            None, project_dir=tmp_path, create=create
+        ),
+        settings_section=lambda: section,
+    )
+    assert not (tmp_path / users.USERS_FILE).exists()
+    assert gate.check(_info(email), email).reason == reason
+
+
+def _corrupt_role(directory, table, role):
+    import sqlalchemy as sa
+
+    table = getattr(directory, table)
+    directory.db.run(lambda conn: conn.execute(sa.update(table).values(role=role)))
+
+
+@pytest.mark.parametrize("role", ["", "owner"])
+def test_a_stored_role_that_is_not_valid_grants_nothing(oauth, directory, role):
+    from panel_flowdash.admin.access import admin_token
+    from panel_flowdash.admin.sections import check_token, claim_admin
+    from panel_flowdash.project import Project
+
+    directory.set_access(mode=INVITED)
+    directory.add_member("ann@example.com", ADMIN)
+    _corrupt_role(directory, "_members", role)
+    with pytest.raises(users.DirectoryUnavailable):
+        directory.person("ann@example.com")
+    assert _gate(directory).check(_info("ann@example.com"), "ann").reason == "unavailable"
+    with pytest.raises(users.DirectoryUnavailable):
+        users.directory_admins(directory)
+    token = admin_token()
+    outcome = claim_admin(
+        Project(), "auth:eve", token, other_admins=lambda: bool(users.directory_admins(directory))
+    )
+    assert outcome == "unreadable" and check_token(token)
+    directory.invite(["bo@example.com"])
+    _corrupt_role(directory, "_invites", role)
+    assert _gate(directory).check(_info("bo@example.com"), "bo").reason == "unavailable"
+
+
+def test_the_last_admin_is_kept_in_one_transaction(directory):
+    directory.add_member("ann@example.com", ADMIN)
+    directory.add_member("bo@example.com", ADMIN)
+    assert directory.set_role("ann@example.com", MEMBER, keep_admins=1)
+    with pytest.raises(users.LastAdmin):
+        directory.set_role("bo@example.com", MEMBER, keep_admins=1)
+    with pytest.raises(users.LastAdmin):
+        directory.revoke("bo@example.com", keep_admins=1)
+    assert directory.person("bo@example.com").active
+    # Admins named elsewhere let the last one in the directory go.
+    assert directory.revoke("bo@example.com", keep_admins=0)
+
+
+def test_saving_access_settings_changed_meanwhile_is_refused(directory):
+    directory.set_access(mode=SIGNED_IN)
+    directory.set_access(mode=INVITED)
+    with pytest.raises(users.AccessChanged):
+        directory.set_access(expected={"mode": SIGNED_IN}, contact="ops")
+    assert directory.access() == {"mode": INVITED}
+    directory.set_access(expected={"mode": INVITED, "contact": ""}, contact="ops")
+    assert directory.access() == {"mode": INVITED, "contact": "ops"}
+
+
+def test_two_demotions_at_once_keep_an_admin(pg_directories):
+    import threading
+
+    first, second = pg_directories
+    first.add_member("ann@example.com", ADMIN)
+    first.add_member("bo@example.com", ADMIN)
+    inside = threading.Event()
+    _hold(first, "_keep_admins", inside)
+    one, first_outcome = _run(lambda: first.set_role("ann@example.com", MEMBER, keep_admins=1))
+    assert inside.wait(5)
+    two, second_outcome = _run(lambda: second.revoke("bo@example.com", keep_admins=1))
+    one.join(10)
+    two.join(10)
+    assert first_outcome.get("value") is True
+    assert isinstance(second_outcome.get("error"), users.LastAdmin)
+    assert users.directory_admins(first) == ["bo@example.com"]

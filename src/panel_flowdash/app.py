@@ -1211,16 +1211,7 @@ class FlowDashApp(Viewer):
         # Components log the queries they run on sources with `audit.record_data_access`.
         bind_session(pn.state.curdoc, lambda **fields: self._audit("data_access", **fields))
         self._is_admin = (
-            self._admin_possible
-            and self._permissions_error is None
-            and (
-                is_admin(
-                    self._identity,
-                    self._admin_groups(),
-                    self._configured_admins(),
-                )
-                or self._directory_admin()
-            )
+            self._admin_possible and self._permissions_error is None and self._admin_now()
         )
         self._admin_page: AdminPage | None = None
         self._content_wrapper: pmui.Column | None = None
@@ -1979,13 +1970,33 @@ class FlowDashApp(Viewer):
         except OSError as exc:
             logger.warning("Could not note the visit of %s: %s", self._identity.user, exc)
 
-    def _configured_admins(self, fresh: bool = False) -> list[str]:
-        """Return the admins the project file (``general.admins``) and the server (``FLOWDASH_ADMINS``) name."""
+    def _configured_admins(self, fresh: bool = False, strict: bool = False) -> list[str]:
+        """Return the admins the project file (``general.admins``) and the server (``FLOWDASH_ADMINS``) name.
+
+        With *strict*, a project file that can't be read raises rather than naming no one.
+        """
         try:
-            admins = project_admins(self._settings_project(), fresh=fresh)
+            admins = project_admins(self._settings_project(), fresh=fresh, strict=strict)
         except (ProjectError, OSError):
+            if strict:
+                raise
             admins = []
         return [*admins, *user_directory.env_admins()]
+
+    def _admin_now(self) -> bool:
+        """Whether this session's person is an admin, by every admin source as it is now.
+
+        The permissions and the project file are read again, strictly: a
+        grant removed since startup, or a file that can't be read, gives no
+        admin rights.
+        """
+        try:
+            groups = self._fresh_admin_groups()
+            admins = self._configured_admins(fresh=True, strict=True)
+        except Exception:
+            logger.exception("Could not read the admins; %s is not admin", self._identity.user)
+            return False
+        return is_admin(self._identity, groups, admins) or self._directory_admin()
 
     def _directory_admin(self, identity: Identity | None = None) -> bool:
         """Whether the user directory makes this session's verified email an active admin."""
@@ -2006,32 +2017,24 @@ class FlowDashApp(Viewer):
             return False
         return person is not None and person.active and person.role == user_directory.ADMIN
 
-    def _fresh_admin_groups(self, strict: bool = False) -> frozenset[str]:
-        """Return the admin groups as the permissions have them now, adding those of startup.
+    def _fresh_admin_groups(self) -> frozenset[str]:
+        """Return the admin groups as the code and the permissions have them now.
 
-        When they can't be read again, those of startup, or with *strict* the error.
+        Raises `PermissionsUnavailable` when the permissions can't be read: a
+        grant read at startup is never kept in their place.
         """
-        try:
-            config = effective_auth_config(
-                self._code_auth_config,
-                self._read_permissions(strict=strict),
-                self._auth_code_fields(),
-            )
-        except Exception:
-            if strict:
-                raise
-            logger.exception("Could not read the admin groups again")
-            return self._admin_groups()
-        return config.admin_groups | self._admin_groups()
+        config = effective_auth_config(
+            self._code_auth_config,
+            self._read_permissions(strict=True),
+            self._auth_code_fields(),
+        )
+        return config.admin_groups
 
     def _admins_may_exist(self) -> bool:
         """Whether any admin source names an admin, or one can't be read, so no admin link is shown."""
         try:
-            return bool(
-                self._admin_groups()
-                or project_admins(self._settings_project(), fresh=True, strict=True)
-                or self._other_admins_exist(strict=True)
-            )
+            in_file = project_admins(self._settings_project(), fresh=True, strict=True)
+            return bool(in_file) | self._other_admins_exist(strict=True)
         except Exception:
             logger.exception("Not showing the admin link: the admins can't all be read")
             return True
@@ -2042,9 +2045,13 @@ class FlowDashApp(Viewer):
         When it can't be told, True (failing closed), or with *strict* the error.
         """
         try:
-            if user_directory.env_admins() or self._fresh_admin_groups(strict=True):
-                return True
-            return bool(user_directory.directory_admins(self._user_directory()))
+            # Every source is read, so one that can't be is never skipped.
+            found = [
+                bool(user_directory.env_admins()),
+                bool(self._fresh_admin_groups()),
+                bool(user_directory.directory_admins(self._user_directory())),
+            ]
+            return any(found)
         except Exception:
             if strict:
                 raise
@@ -2105,7 +2112,7 @@ class FlowDashApp(Viewer):
                 project,
                 entry,
                 token,
-                lambda: self._fresh_admin_groups(strict=True),
+                lambda: self._fresh_admin_groups(),
                 other_admins=lambda: self._other_admins_exist(strict=True),
             )
         except (ProjectError, OSError) as exc:
@@ -2266,17 +2273,7 @@ class FlowDashApp(Viewer):
             return False
         if self._admin_by_token:
             return True
-        try:
-            permissions = self._read_permissions()
-        except PermissionsUnavailable:
-            return False
-        config = effective_auth_config(
-            self._code_auth_config, permissions, self._auth_code_fields()
-        )
-        return (
-            is_admin(self._identity, config.admin_groups, self._configured_admins(fresh=True))
-            or self._directory_admin()
-        )
+        return self._admin_now()
 
     def _on_admin_saved(self, section: str):
         if section == "theme":

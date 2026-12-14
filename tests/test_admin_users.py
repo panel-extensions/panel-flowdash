@@ -14,7 +14,7 @@ from panel_flowdash.admin import ADMIN_ROUTE, users as users_admin
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.audit import AuditTrail
 from panel_flowdash.auth import AuthConfig
-from panel_flowdash.project import PROJECT_FILE
+from panel_flowdash.project import PROJECT_FILE, Project, load_project
 
 ME = getpass.getuser()
 SECRET = "password=hunter2 postgresql://u:p@h/db"
@@ -39,9 +39,9 @@ def section(app):
 
 
 @pytest.fixture
-def demote(section, monkeypatch):
+def demote(section, tmp_path):
     def apply():
-        monkeypatch.setattr(section._app, "_still_admin", lambda: False)
+        (tmp_path / PROJECT_FILE).write_text("general:\n  admins: []\n")
 
     return apply
 
@@ -289,3 +289,131 @@ def test_the_invite_link_names_the_provider(monkeypatch):
     assert "Open https://x/invite/1 and sign in using" in users_admin.invite_message(
         "Ada", "Demo", "https://x/invite/1"
     )
+
+
+def _app_for(project_or_dir):
+    if isinstance(project_or_dir, Project):
+        where = {"project": project_or_dir}
+    else:
+        where = {"project_dir": project_or_dir}
+    return FlowDashApp(
+        registry={},
+        store=MemoryAssetStore(),
+        notifications=False,
+        include_builtin_components=False,
+        auth_config=AuthConfig(),
+        **where,
+    )
+
+
+def _corrupt(directory, data="{not json"):
+    import sqlalchemy as sa
+
+    directory.set_access(mode=users.SIGNED_IN)
+    table = directory._access
+    directory.db.run(lambda conn: conn.execute(sa.update(table).values(data_json=data)))
+
+
+def test_removing_a_named_admin_stops_their_users_changes(section, tmp_path):
+    assert section._app._still_admin()
+    (tmp_path / PROJECT_FILE).write_text("general:\n  admins: []\n")
+    assert not section._app._still_admin()
+    assert section.invite(["eve@example.com"]) == ([], [])
+    assert section.directory(create=True).invites() == []
+    (tmp_path / PROJECT_FILE).write_text(f"general:\n  admins: [{ME}\n")
+    assert not section._app._still_admin()
+
+
+def test_a_new_session_reads_the_admins_as_they_are_now(tmp_path):
+    path = tmp_path / PROJECT_FILE
+    path.write_text(f"general:\n  admins: [{ME}]\n")
+    project = load_project(path, lazy=True)
+    assert _app_for(project)._is_admin
+    path.write_text("general:\n  admins: []\n")
+    assert not _app_for(project)._is_admin
+    path.write_text(f"general:\n  admins: [{ME}\n")
+    assert not _app_for(project)._is_admin
+
+
+def test_admin_groups_taken_out_of_the_file_are_not_kept(tmp_path, monkeypatch):
+    import os
+
+    from panel_flowdash.auth import Identity
+    from panel_flowdash.permissions import PermissionsUnavailable
+
+    path = tmp_path / PROJECT_FILE
+    path.write_text("permissions:\n  admin_groups: [ops]\n")
+    app = _app_for(tmp_path)
+    monkeypatch.setattr(
+        app, "_identity", Identity(user="kim", oauth_user="kim", groups=frozenset({"ops"}))
+    )
+    assert app._fresh_admin_groups() == {"ops"}
+    assert app._admin_now()
+    stamp = path.stat()
+    path.write_text("permissions:\n  admin_groups: [opx]\n")
+    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    assert app._fresh_admin_groups() == {"opx"}
+    assert not app._admin_now()
+    path.write_text("permissions:\n  admin_groups: [ops\n")
+    with pytest.raises(PermissionsUnavailable):
+        app._fresh_admin_groups()
+    assert not app._admin_now()
+
+
+def test_a_dialog_opened_before_the_mode_was_limited_does_not_reopen_it(section):
+    dialog = section.open_access()
+    assert dialog.settings.mode == users.SIGNED_IN
+    section.directory(create=True).set_access(mode=users.INVITED, by="someone else")
+    dialog.contact.value = "ops@example.com"
+    assert not dialog.save()
+    assert section.directory().access() == {"mode": users.INVITED}
+    assert "changed meanwhile" in section._alert.object
+    assert _actions(section) == []
+
+
+def test_people_an_open_mode_let_in_can_be_invited_before_it_is_limited(section):
+    directory = section.directory(create=True)
+    directory.see("sam@example.com", name="Sam")
+    section.refresh()
+    assert _row(section, "sam@example.com")["role"]["label"] == "Visitor"
+    dialog = section.open_invite()
+    dialog.emails.value = "sam@example.com"
+    assert not dialog.submit.disabled
+    made = dialog.create()
+    assert [i.email for i in made] == ["sam@example.com"]
+    access = section.open_access()
+    access.mode.value = users.INVITED
+    assert access.save()
+    gate = users.AccessGate(directory=section._app._user_directory)
+    info = {"email": "sam@example.com", "email_verified": True}
+    assert gate.decide(info, "sam").reason == "invite"
+    assert gate.check(info, "sam").reason == "member"
+
+
+def test_changes_wait_while_the_access_settings_cant_be_read(section):
+    directory = section.directory(create=True)
+    directory.add_member("tom@example.com")
+    (invite,) = directory.invite(["new@example.com"])
+    section.refresh()
+    dialog = section.open_invite()
+    _corrupt(directory)
+    dialog.emails.value = "eve@example.com"
+    assert dialog.create() == []
+    assert not section.revoke("tom@example.com")
+    assert not section.set_role("tom@example.com", users.ADMIN)
+    assert not section.remove_invite(invite.id)
+    assert [i.email for i in directory.invites()] == ["new@example.com"]
+    assert _actions(section) == []
+
+
+def test_an_admin_named_by_sign_in_name_is_one_locked_row(section, monkeypatch):
+    monkeypatch.setenv(users.ADMINS_ENV, "octocat")
+    directory = section.directory(create=True)
+    directory.see("ann@example.com", login="octocat")
+    directory.add_member("ann@example.com")
+    section.refresh()
+    people = section.people()
+    assert "octocat" not in people
+    assert people["ann@example.com"]["locked"] == "FLOWDASH_ADMINS"
+    assert not section.revoke("ann@example.com")
+    assert directory.person("ann@example.com").active

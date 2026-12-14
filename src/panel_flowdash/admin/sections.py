@@ -572,12 +572,14 @@ def claim_admin(
         if not check_token(token):
             return "invalid"
         try:
-            groups = list(admin_groups() if callable(admin_groups) else admin_groups)
-            taken = bool(
-                groups
-                or project_admins(project, fresh=True, strict=True)
-                or (other_admins is not None and other_admins())
-            )
+            # Every source is read before deciding, so one that can't be is never skipped,
+            # and --admin-link (`adding_admins_allowed`) overrides admins, not unreadability.
+            found = [
+                bool(list(admin_groups() if callable(admin_groups) else admin_groups)),
+                bool(project_admins(project, fresh=True, strict=True)),
+                other_admins is not None and bool(other_admins()),
+            ]
+            taken = any(found)
         except Exception:
             logger.exception("Could not read the admins; refusing the admin link")
             return "unreadable"

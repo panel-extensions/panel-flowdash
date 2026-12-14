@@ -103,12 +103,24 @@ SEEN_INTERVAL = 60
 #: ``email_verified`` claim. Any other provider's address counts only with one.
 EMAIL_VERIFIED_PROVIDERS = frozenset({"github", "gitlab"})
 
+#: Providers whose accounts always come with an email: a sign-in there without
+#: a verified one is refused rather than let in as a login only.
+EMAIL_REQUIRED_PROVIDERS = frozenset({"google"})
+
 #: The user names Panel gives someone who did not sign in.
 _NO_USER = frozenset({"", "anonymous", "guest"})
 
 
 class DirectoryUnavailable(RuntimeError):
     """The user directory is configured but could not be opened or read."""
+
+
+class LastAdmin(RuntimeError):
+    """A change would leave the workspace without the admins it must keep."""
+
+
+class AccessChanged(RuntimeError):
+    """The access settings were changed since the change was started from them."""
 
 
 _EMAIL = re.compile(r"^[^@\s,;<>()\"']+@[^@\s,;<>()\"']+\.[^@\s,;<>()\"'.]{2,}$")
@@ -351,6 +363,8 @@ class UserDirectory:
     # -- people ------------------------------------------------------------
 
     def _person(self, row: t.Any) -> Person:
+        if row.role is not None and row.role not in ROLES:
+            raise DirectoryUnavailable(f"The saved role {row.role!r} of {row.email} is not valid.")
         return Person(
             id=row.id,
             email=row.email,
@@ -413,6 +427,32 @@ class UserDirectory:
         query = self._people_query().where(self._users.c.email == normalize_email(email))
         row = self.db.run(lambda conn: conn.execute(query).first(), write=False)
         return self._person(row) if row is not None else None
+
+    def account_refused(
+        self, provider: str | None, subject: str | None = None, login: str | None = None
+    ) -> bool:
+        """Whether the account *subject* or *login* of *provider* was seen before and is refused here.
+
+        Matched on what `see` recorded of an earlier sign-in, never on an
+        email, for a sign-in that comes without a verified one.
+        """
+        import sqlalchemy as sa
+
+        users, members = self._users, self._members
+        accounts = [c == v for c, v in ((users.c.subject, subject), (users.c.login, login)) if v]
+        if not provider or not accounts:
+            return False
+        join = users.outerjoin(
+            members,
+            sa.and_(members.c.user_id == users.c.id, members.c.workspace == self.workspace),
+        )
+        query = (
+            sa.select(members.c.revoked_at, users.c.disabled_at)
+            .select_from(join)
+            .where(users.c.provider == provider, sa.or_(*accounts))
+        )
+        rows = self.db.run(lambda conn: conn.execute(query).all(), write=False)
+        return any(r.revoked_at is not None or r.disabled_at is not None for r in rows)
 
     def _user_id(self, conn, email: str, **values: t.Any) -> str:
         """Return the id of the user *email*, adding them if new and updating *values* given."""
@@ -521,9 +561,70 @@ class UserDirectory:
 
         return bool(self.db.run(work))
 
-    def set_role(self, email: str, role: str) -> bool:
-        """Give the member *email* *role*; False if they are not a member."""
-        return self._update_member(email, role=_role(role))
+    def set_role(self, email: str, role: str, *, keep_admins: int = 0) -> bool:
+        """Give the member *email* *role*; False if they are not a member.
+
+        Raises `LastAdmin`, changing nothing, when demoting them would leave
+        fewer than *keep_admins* active admins.
+        """
+        import sqlalchemy as sa
+
+        users, members = self._users, self._members
+        role = _role(role)
+
+        def work(conn):
+            if keep_admins and role != ADMIN:
+                self._keep_admins(conn, email, keep_admins)
+            row = conn.execute(
+                sa.select(users.c.id).where(users.c.email == normalize_email(email))
+            ).first()
+            if row is None:
+                return False
+            result = conn.execute(
+                sa.update(members)
+                .where(members.c.user_id == row.id, members.c.workspace == self.workspace)
+                .values(role=role)
+            )
+            return result.rowcount > 0
+
+        return bool(self.db.run(work))
+
+    def _keep_admins(self, conn, email: str, keep: int) -> None:
+        """Raise `LastAdmin` if taking *email*'s admin role away leaves fewer than *keep* admins.
+
+        Holds the workspace's admins until the transaction *conn* ends, so of
+        two such changes at once the second counts after the first.
+        """
+        import sqlalchemy as sa
+
+        users, members = self._users, self._members
+        dialect = self.db.dialect
+        if dialect == "postgresql":
+            key = f"flowdash-admins|{self.db.prefix}|{self.workspace}"
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key}
+            )
+        elif dialect != "sqlite":
+            conn.execute(
+                self.db.lock(
+                    members, members.c.workspace == self.workspace, members.c.role == ADMIN
+                )
+            ).all()
+        rows = conn.execute(
+            sa.select(users.c.email)
+            .select_from(users.join(members, members.c.user_id == users.c.id))
+            .where(
+                members.c.workspace == self.workspace,
+                members.c.role == ADMIN,
+                members.c.revoked_at.is_(None),
+                members.c.removed_at.is_(None),
+                users.c.disabled_at.is_(None),
+            )
+        ).all()
+        admins = {r.email for r in rows}
+        email = normalize_email(email)
+        if email in admins and len(admins - {email}) < keep:
+            raise LastAdmin(f"{email} is the last admin.")
 
     def _lock_email(self, conn, email: str) -> None:
         """Hold *email*'s access in this workspace until the transaction *conn* ends.
@@ -564,20 +665,23 @@ class UserDirectory:
             )
         ).rowcount
 
-    def revoke(self, email: str, by: str | None = None) -> bool:
+    def revoke(self, email: str, by: str | None = None, *, keep_admins: int = 0) -> bool:
         """Revoke the access of *email*; their sessions end on their next request.
 
         Someone with no membership yet gets a revoked one in the same
         transaction, so the revocation holds even in an open mode. Their
         pending invites are withdrawn in it too, so an invite made before
         the revocation can't undo it; one made after it can. Raises when it
-        can't be saved; True once it is.
+        can't be saved, and `LastAdmin` when it would leave fewer than
+        *keep_admins* active admins; True once it is.
         """
         import sqlalchemy as sa
 
         members = self._members
 
         def work(conn):
+            if keep_admins:
+                self._keep_admins(conn, email, keep_admins)
             self._lock_email(conn, email)
             self._withdraw_invites(conn, email)
             user_id = self._user_id(conn, email)
@@ -643,6 +747,8 @@ class UserDirectory:
 
     @staticmethod
     def _invite(row: t.Any) -> Invite:
+        if row.role not in ROLES:
+            raise DirectoryUnavailable(f"The saved role {row.role!r} of an invite is not valid.")
         return Invite(
             id=row.id,
             email=row.email,
@@ -726,8 +832,20 @@ class UserDirectory:
 
     def invite_for(self, email: str) -> Invite | None:
         """Return the open invite of *email*, or None."""
-        email = normalize_email(email)
-        return next((i for i in self.invites() if i.email == email), None)
+        import sqlalchemy as sa
+
+        invites = self._invites
+        query = (
+            sa.select(invites)
+            .where(
+                invites.c.workspace == self.workspace,
+                invites.c.email == normalize_email(email),
+                invites.c.consumed_at.is_(None),
+            )
+            .order_by(invites.c.created_at.desc())
+        )
+        row = self.db.run(lambda conn: conn.execute(query).first(), write=False)
+        return self._invite(row) if row is not None else None
 
     def get_invite(self, invite_id: str) -> Invite | None:
         """Return the invite *invite_id*, open or used, or None."""
@@ -864,15 +982,36 @@ class UserDirectory:
             raise DirectoryUnavailable(f"The saved access settings are not JSON: {exc}") from exc
         return saved_access(data)
 
-    def set_access(self, by: str | None = None, **values: t.Any) -> dict[str, t.Any]:
-        """Save access settings (``mode``, ``domains``, ``contact``) and return them all."""
+    def set_access(
+        self,
+        by: str | None = None,
+        *,
+        expected: Mapping[str, t.Any] | None = None,
+        **values: t.Any,
+    ) -> dict[str, t.Any]:
+        """Save access settings (``mode``, ``domains``, ``contact``) and return them all.
+
+        With *expected*, the saved settings (`AccessSettings` field names and
+        values) the change was made from: raises `AccessChanged`, saving
+        nothing, when one of them is no longer what is saved.
+        """
         import sqlalchemy as sa
 
         access = self._access
 
         def work(conn):
             row = conn.execute(self.db.lock(access, access.c.workspace == self.workspace)).first()
-            data = json.loads(row.data_json) if row is not None else {}
+            try:
+                data = saved_access(json.loads(row.data_json)) if row is not None else {}
+            except (TypeError, ValueError) as exc:
+                raise DirectoryUnavailable(
+                    f"The saved access settings are not JSON: {exc}"
+                ) from exc
+            if expected is not None:
+                now = access_settings({}, data)
+                changed = [k for k, v in expected.items() if getattr(now, k) != v]
+                if changed:
+                    raise AccessChanged(f"Changed meanwhile: {', '.join(changed)}.")
             data.update(values)
             payload = {"data_json": json.dumps(data), "updated_by": by, "updated_at": _now()}
             if row is None:
@@ -1150,7 +1289,8 @@ def decide(
     *admin* is whether the project or server names them admin (always in),
     *person* their entry in the directory and *invite* their open invite.
     Someone signed in as *user* without a verified email gets in only while
-    anyone who signs in may; nothing in the directory can name them.
+    anyone who signs in may; `AccessGate.check` refuses them first when the
+    account was seen before and is revoked.
     """
     if admin:
         return Decision(True, "admin", ADMIN, email=email)
@@ -1275,8 +1415,8 @@ def record(
 class AccessGate:
     """Lets the signed-in people the access settings allow in, and sends the rest away.
 
-    *directory* returns the `UserDirectory` (None when nowhere is configured;
-    it takes ``create``), *settings_section* the project file's ``users``
+    *directory* returns the `UserDirectory` (None when nowhere is configured)
+    and is called with ``create``, *settings_section* the project file's ``users``
     section, *is_admin* whether the current request's person is an admin the
     project file or the server names, and *audit* the audit log. Each is
     called on every request, so changes apply to the next one. *is_admin*
@@ -1311,10 +1451,7 @@ class AccessGate:
     def directory(self, create: bool = False) -> UserDirectory | None:
         """Return the user directory; raises `DirectoryUnavailable` when it can't be opened."""
         try:
-            try:
-                return self._directory(create=create)
-            except TypeError:
-                return self._directory()
+            return self._directory(create=create)
         except DirectoryUnavailable:
             raise
         except Exception as exc:
@@ -1361,7 +1498,8 @@ class AccessGate:
         info = user_info or {}
         if email_unverified(info):
             return Decision(False, "no_email")
-        email = signed_in_email(info, user, self.oauth_provider())
+        provider = str(self.oauth_provider() or "").strip().lower()
+        email = signed_in_email(info, user, provider)
         if self.conflict:
             return Decision(False, "unavailable", email=email)
         try:
@@ -1373,19 +1511,29 @@ class AccessGate:
             # Named in the project file or FLOWDASH_ADMINS, both read without the
             # directory, so an admin can get in to repair one that can't be read.
             return Decision(True, "admin", ADMIN, email=email)
+        if not email and provider in EMAIL_REQUIRED_PROVIDERS:
+            return Decision(False, "no_email")
         try:
             directory = self.directory()
             settings = self.settings(directory)
+            if directory is None and settings.mode != SIGNED_IN:
+                # A local store not made yet is made now; one that can't be raises.
+                directory = self.directory(create=True)
             person = invite = None
+            refused = False
             if directory is not None and email:
                 person = directory.person(email)
                 if person is None or not person.active:
                     invite = directory.invite_for(email)
+            elif directory is not None:
+                refused = directory.account_refused(provider, _subject(info), user)
         except Exception:
             logger.exception("Could not read who may sign in; refusing %s", user)
             return Decision(False, "unavailable", email=email)
         if directory is None and settings.mode != SIGNED_IN:
             return Decision(False, "unavailable", email=email, mode=settings.mode)
+        if refused:
+            return Decision(False, "revoked", mode=settings.mode)
         decision = decide(email, settings, person=person, invite=invite, user=user)
         return dataclasses.replace(decision, mode=settings.mode)
 
@@ -1403,41 +1551,52 @@ class AccessGate:
             return decision
         info = user_info or {}
         name = info.get("name")
+        unavailable = Decision(False, "unavailable", email=email, mode=decision.mode)
         try:
-            directory = self.directory(create=True)
+            # Read as strictly as `check` did: a directory that can't be told
+            # apart from none now refuses, but for the admins named outside it.
+            directory = self.directory()
+        except DirectoryUnavailable:
+            logger.exception("Could not open the user directory to admit %s", email)
+            return decision if decision.reason == "admin" else unavailable
+        if decision.reason == "invite":
             if directory is None:
-                if decision.reason == "invite":
-                    return Decision(False, "unavailable", email=email, mode=decision.mode)
-                return decision
-            if decision.reason == "invite":
+                return unavailable
+            try:
                 used = directory.consume(email, name=name)
-                if used is not None:
-                    record(
-                        self.audit_trail(),
-                        "invite used",
-                        person=email,
-                        target=email,
-                        details=f"First sign-in, invited by {used.invited_by or 'an admin'}",
-                        workspace=directory.workspace,
-                    )
-                else:
+                if used is None:
                     person = directory.person(email)
                     if person is None or not person.active:
                         return Decision(False, "not_invited", email=email, mode=decision.mode)
                     decision = Decision(
                         True, "member", person.role, email=email, mode=decision.mode
                     )
-            directory.see(
-                email,
-                name=name,
-                provider=self.oauth_provider(),
-                subject=_subject(info),
-                login=str(user) if user else None,
-            )
+            except Exception:
+                logger.exception("Could not use the invite of %s", email)
+                return unavailable
+            if used is not None:
+                record(
+                    self.audit_trail(),
+                    "invite used",
+                    person=email,
+                    target=email,
+                    details=f"First sign-in, invited by {used.invited_by or 'an admin'}",
+                    workspace=directory.workspace,
+                )
+        # Noting the visit is best effort: it decides nothing.
+        try:
+            if directory is None:
+                directory = self.directory(create=True)
+            if directory is not None:
+                directory.see(
+                    email,
+                    name=name,
+                    provider=str(self.oauth_provider() or "").strip().lower() or None,
+                    subject=_subject(info),
+                    login=str(user) if user else None,
+                )
         except Exception:
-            logger.exception("Could not update the user directory for %s", email)
-            if decision.reason == "invite":
-                return Decision(False, "unavailable", email=email, mode=decision.mode)
+            logger.exception("Could not note the visit of %s", email)
         return decision
 
     def refuse(self, decision: Decision, user: str | None) -> None:

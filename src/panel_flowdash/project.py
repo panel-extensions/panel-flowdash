@@ -855,15 +855,20 @@ def file_present(path: str | os.PathLike) -> bool:
     """Whether a regular file is at *path*; False only when nothing is there.
 
     Raises `OSError` when that can't be told (a directory on the way that
-    can't be read) or something other than a file is there, a dangling
-    link included, unlike
-    `Path.is_file`, which takes both for absence.
+    can't be read) or something other than a file is there, unlike
+    `Path.is_file`, which takes both for absence. A link to nothing, at
+    *path* or at a directory on the way to it (a mount that is gone), is
+    not absence either.
     """
     try:
         mode = os.stat(path).st_mode
     except FileNotFoundError:
-        if os.path.lexists(path):
-            raise OSError(f"{path} is a link to nothing") from None
+        # The nearest part of the path that is there must be a real directory.
+        for part in (Path(path), *Path(path).parents):
+            if os.path.lexists(part):
+                if part == Path(path) or not os.path.isdir(part):
+                    raise OSError(f"{part} is a link to nothing") from None
+                break
         return False
     if not stat.S_ISREG(mode):
         raise OSError(f"{path} is not a regular file")

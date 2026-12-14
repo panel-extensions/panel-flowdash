@@ -149,32 +149,36 @@ def _project_admins(project_file: Path | None, project_dir: Path) -> list[str]:
 
 
 def _other_admins_exist() -> bool:
-    """Whether ``FLOWDASH_ADMINS`` or the user directory name admins; True when it can't be told."""
-    from panel_flowdash.users import DirectoryUnavailable, directory_admins, installed_gate
+    """Whether ``FLOWDASH_ADMINS`` or the user directory name admins; raises when it can't be told."""
+    from panel_flowdash.users import directory_admins, installed_gate
 
-    if env_admins():
-        return True
     gate = installed_gate()
-    if gate is None:
-        return False
+    in_directory = bool(directory_admins(gate.directory())) if gate is not None else False
+    return bool(env_admins()) or in_directory
+
+
+def _admins_exist(
+    current_auth_config, project_file: Path | None, project_dir: Path
+) -> bool | None:
+    """Whether any admin source names an admin; None when one can't be read.
+
+    Every source is read, so one that can't be is never skipped.
+    """
     try:
-        return bool(directory_admins(gate.directory()))
-    except DirectoryUnavailable as exc:
-        log.warning("Not printing the admin link: %s", exc)
-        return True
+        found = [
+            bool(current_auth_config(strict=True).admin_groups),
+            bool(_project_admins(project_file, project_dir)),
+            _other_admins_exist(),
+        ]
+    except Exception as exc:
+        log.warning("Not printing the admin link: the admins can't all be read: %s", exc)
+        return None
+    return any(found)
 
 
 def _admins_may_exist(current_auth_config, project_file: Path | None, project_dir: Path) -> bool:
     """Whether any admin source names an admin, or can't be read, so no default link is offered."""
-    try:
-        return bool(
-            current_auth_config(strict=True).admin_groups
-            or _project_admins(project_file, project_dir)
-            or _other_admins_exist()
-        )
-    except Exception as exc:
-        log.warning("Not printing the admin link: the admins can't all be read: %s", exc)
-        return True
+    return _admins_exist(current_auth_config, project_file, project_dir) is not False
 
 
 def _project_auth_config(
@@ -628,10 +632,13 @@ class Serve(_PanelServe):
         )
         if options.get("admin_link", True) and args.admin_link:
             allow_adding_admins()
-        if options.get("admin_link", True) and (
-            args.admin_link
-            or not _admins_may_exist(current_auth_config, project_file, project_dir)
-        ):
+        admins = (
+            _admins_exist(current_auth_config, project_file, project_dir)
+            if options.get("admin_link", True)
+            else None
+        )
+        # --admin-link adds an admin to those there are, never past a source that can't be read.
+        if admins is not None and (args.admin_link or not admins):
             # Printed from customize_server, once the server is bound to its port.
             self._admin_link_prefix = url_prefix
 

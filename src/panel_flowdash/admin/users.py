@@ -4,8 +4,9 @@ It shows the access mode with a Change button, the pending invites and
 everyone in the user directory, and saves each change at once to the
 directory (see :mod:`panel_flowdash.users`), logged in the audit log. The
 admins the project file or ``FLOWDASH_ADMINS`` names show locked: they
-can't be demoted or revoked here. Admin here is the same as everywhere: a
-member made admin opens Admin and edits every dashboard.
+can't be demoted or revoked here. A member made admin here opens Admin like
+any other admin; what they may do with each dashboard is up to its own
+sharing rules and the permissions.
 
 Every change checks again that this session is still an admin, so someone
 demoted meanwhile can't finish one from a page they still have open.
@@ -13,7 +14,6 @@ demoted meanwhile can't finish one from a page they still have open.
 
 from __future__ import annotations
 
-import datetime as dt
 import html
 import json
 import logging
@@ -34,6 +34,7 @@ from panel_flowdash.project import Project, register_section, sections
 from panel_flowdash.ui.access_page import provider_name
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
+from panel_flowdash.ui.launcher import relative_time
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -41,6 +42,10 @@ if t.TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 SAVE_FAILED = "The change wasn't saved. See the server log."
+
+CHANGED_MEANWHILE = (
+    "Who can sign in was changed meanwhile, so nothing was saved. Open Change again to see it."
+)
 
 AUDIT_FAILED = "The change was saved but couldn't be written to the audit log. See the server log."
 
@@ -88,25 +93,12 @@ _MODE_HELP = {
 }
 
 
-def age(when: dt.datetime | None) -> str:
+def age(when) -> str:
     """Say how long ago *when* was, e.g. "5 hours ago"."""
-    if when is None:
-        return ""
-    seconds = (dt.datetime.now(dt.UTC) - when).total_seconds()
-    if seconds < 120:
-        return "just now"
-    if seconds < 3600:
-        return f"{int(seconds // 60)} minutes ago"
-    if seconds < 2 * 3600:
-        return "an hour ago"
-    if seconds < 86400:
-        return f"{int(seconds // 3600)} hours ago"
-    if seconds < 2 * 86400:
-        return "yesterday"
-    return f"{int(seconds // 86400)} days ago"
+    return relative_time(when) or ""
 
 
-def _seen(when: dt.datetime | None) -> dict[str, t.Any]:
+def _seen(when) -> dict[str, t.Any]:
     if when is None:
         return {"value": None, "text": "never", "muted": True}
     text = age(when)
@@ -117,9 +109,15 @@ def _seen(when: dt.datetime | None) -> dict[str, t.Any]:
     }
 
 
-def _role_chip(role: str | None, locked: str | None = None) -> t.Any:
+def _role_chip(role: str | None, locked: str | None = None, visitor: bool = False) -> t.Any:
     if role is None:
         return {"label": "Revoked", "tone": "outlined"}
+    if visitor:
+        return {
+            "label": "Visitor",
+            "title": "Let in by the access mode, not invited: invite them to keep access "
+            "when it is limited",
+        }
     label = {"label": "Admin" if role == users.ADMIN else "Member"}
     if role == users.ADMIN:
         label["tone"] = "primary"
@@ -291,22 +289,33 @@ class UsersAdmin(Viewer):
             )
             return None
 
-    def _locked_admins(self) -> dict[str, str]:
-        """Return the people named admin outside the directory, each with where."""
-        locked: dict[str, str] = {}
+    def _locked_admins(self) -> dict[str, str] | None:
+        """Return the sign-in names of the admins named outside the directory, each with where.
+
+        None when the project file can't be read.
+        """
         try:
-            file_admins = project_admins(self.project, fresh=True)
+            file_admins = project_admins(self.project, fresh=True, strict=True)
         except Exception:
-            file_admins = []
+            logger.exception("The admins in the project file can't be read")
+            return None
+        locked: dict[str, str] = {}
         for name in admin_names(file_admins, True):
-            locked[users.normalize_email(name) if users.is_email(name) else name] = (
-                "general.admins in the project file"
-            )
+            locked[name] = "general.admins in the project file"
         for name in admin_names(users.env_admins(), True):
-            locked.setdefault(
-                users.normalize_email(name) if users.is_email(name) else name, "FLOWDASH_ADMINS"
-            )
+            locked.setdefault(name, "FLOWDASH_ADMINS")
         return locked
+
+    @staticmethod
+    def _named(person: users.Person, name: str) -> bool:
+        """Whether the admin entry *name* names *person*, as the sign-in gate matches it.
+
+        The gate matches the sign-in name (`access.entry_matches`); someone
+        who never signed in is matched on their email.
+        """
+        if person.login:
+            return name == person.login
+        return users.is_email(name) and users.normalize_email(name) == person.email
 
     def people(self) -> dict[str, dict[str, t.Any]] | None:
         """Return everyone in the directory and every locked admin, by email; None when unreadable."""
@@ -322,13 +331,21 @@ class UsersAdmin(Viewer):
                 self._show_error("The user directory can't be read. See the server log.")
                 return None
         locked = self._locked_admins()
+        if locked is None:
+            self._unreachable = True
+            self._show_error("The project file's admins can't be read. See the server log.")
+            return None
+        unmatched = dict(locked)
         result: dict[str, dict[str, t.Any]] = {}
         for person in found:
-            where = locked.get(person.email)
+            name = next((n for n in locked if self._named(person, n)), None)
+            where = locked.get(name) if name is not None else None
+            unmatched.pop(name, None)
+            # Let in by an open mode, with no membership: they need an invite once it is limited.
+            visitor = where is None and person.role is None
             if where is not None:
                 role = users.ADMIN
-            elif person.role is None:
-                # Let in by an open mode, with no membership yet.
+            elif visitor:
                 role = users.MEMBER
             else:
                 role = person.role if person.revoked_at is None else None
@@ -336,13 +353,32 @@ class UsersAdmin(Viewer):
                 "name": person.name or person.email,
                 "role": role,
                 "locked": where,
+                "visitor": visitor,
                 "last_seen": person.last_seen,
             }
-        for name, where in locked.items():
+        for name, where in unmatched.items():
+            key = users.normalize_email(name) if users.is_email(name) else name
             result.setdefault(
-                name, {"name": name, "role": users.ADMIN, "locked": where, "last_seen": None}
+                key,
+                {
+                    "name": name,
+                    "role": users.ADMIN,
+                    "locked": where,
+                    "visitor": False,
+                    "last_seen": None,
+                },
             )
         return result
+
+    @staticmethod
+    def _keep_admins(people: dict[str, dict[str, t.Any]]) -> int:
+        """Return how many directory admins must stay: one unless admins are named elsewhere."""
+        return 0 if any(p["locked"] for p in people.values()) else 1
+
+    @staticmethod
+    def _has_access(people: dict[str, dict[str, t.Any]]) -> set[str]:
+        """Return the emails of the members and admins, who need no invite."""
+        return {e for e, p in people.items() if p["role"] is not None and not p["visitor"]}
 
     @staticmethod
     def _admin_count(people: dict[str, dict[str, t.Any]]) -> int:
@@ -460,7 +496,7 @@ class UsersAdmin(Viewer):
                         if revoked
                         else _AVATAR_COLORS[index % len(_AVATAR_COLORS)],
                     },
-                    "role": _role_chip(person["role"], person["locked"]),
+                    "role": _role_chip(person["role"], person["locked"], person["visitor"]),
                     "seen": _seen(person["last_seen"]),
                     "menu": self._menu(person, admins, locked),
                 }
@@ -515,6 +551,10 @@ class UsersAdmin(Viewer):
         if not self.editable:
             self._show_error("Only admins can manage users.")
             return None
+        if self.settings() is None:
+            # Who may sign in can't be read: nothing is changed until it can.
+            self._render()
+            return None
         directory = self.directory(create=True)
         if directory is None:
             if not self._unreachable:
@@ -538,7 +578,7 @@ class UsersAdmin(Viewer):
 
     def _person(self, email: str) -> dict[str, t.Any] | None:
         """Return *email*'s entry if it may be changed here, else None."""
-        people = self.people()
+        people = self.people() if self.settings() is not None else None
         person = (people or {}).get(email)
         if person is None or person["locked"]:
             return None
@@ -548,8 +588,8 @@ class UsersAdmin(Viewer):
         """Make *email* a member or an admin."""
         if not self._guard():
             return False
-        people = self.people() or {}
-        person = people.get(email)
+        people = self.people() if self.settings() is not None else None
+        person = (people or {}).get(email)
         if person is None or person["locked"] or person["role"] is None:
             return False
         if (
@@ -560,10 +600,16 @@ class UsersAdmin(Viewer):
             self._show_error("The last admin can't be made a member.")
             return False
         before = person["role"]
+        keep = self._keep_admins(people)
 
         def work(directory):
             directory.add_member(email, users.MEMBER)
-            if not directory.set_role(email, role):
+            try:
+                changed = directory.set_role(email, role, keep_admins=keep)
+            except users.LastAdmin:
+                self._show_error("The last admin can't be made a member.")
+                return False
+            if not changed:
                 raise RuntimeError(f"{email} has no membership to change")
             self._audit("role", email, f"{before} → {role}")
             return True
@@ -574,16 +620,21 @@ class UsersAdmin(Viewer):
         """Revoke *email*'s access; their dashboards and chats stay theirs."""
         if not self._guard():
             return False
-        people = self.people() or {}
-        person = people.get(email)
+        people = self.people() if self.settings() is not None else None
+        person = (people or {}).get(email)
         if person is None or person["locked"] or person["role"] is None:
             return False
         if person["role"] == users.ADMIN and self._admin_count(people) <= 1:
             self._show_error("The last admin's access can't be revoked.")
             return False
+        keep = self._keep_admins(people)
 
         def work(directory):
-            directory.revoke(email, by=self._actor())
+            try:
+                directory.revoke(email, by=self._actor(), keep_admins=keep)
+            except users.LastAdmin:
+                self._show_error("The last admin's access can't be revoked.")
+                return False
             self._audit("revoke", email)
             return True
 
@@ -622,13 +673,16 @@ class UsersAdmin(Viewer):
         """Invite *emails*; return the invites made and the addresses skipped as having access."""
         if not self._guard():
             return [], []
-        people = self.people() or {}
+        people = self.people() if self.settings() is not None else None
+        if people is None:
+            self._render()
+            return [], []
+        has_access = self._has_access(people)
         skipped, wanted = [], []
         for email in dict.fromkeys(users.normalize_email(e) for e in emails):
             if not users.is_email(email):
                 continue
-            person = people.get(email)
-            if person is not None and person["role"] is not None:
+            if email in has_access:
                 skipped.append(email)
             else:
                 wanted.append(email)
@@ -663,10 +717,17 @@ class UsersAdmin(Viewer):
     ) -> bool:
         """Save the mode, domains and contact over *settings*, those the dialog was opened with.
 
-        What the project file sets stays as it says. The settings are read
-        again first: when they can't be, nothing is saved.
+        What the project file sets stays as it says. Nothing is saved when
+        the settings can't be read again, or when they or what the project
+        file locks changed since the dialog was opened: it would undo that
+        change unseen.
         """
-        if self.settings() is None:
+        current = self.settings()
+        if current is None:
+            return False
+        if current != settings:
+            self._show_error(CHANGED_MEANWHILE)
+            self._render()
             return False
         values: dict[str, t.Any] = {}
         if "mode" not in settings.locked and mode in users.MODES:
@@ -676,8 +737,18 @@ class UsersAdmin(Viewer):
         if "contact" not in settings.locked:
             values["contact"] = contact.strip()
 
+        expected = {
+            name: getattr(settings, name)
+            for name in ("mode", "domains", "contact")
+            if name not in settings.locked
+        }
+
         def work(directory):
-            directory.set_access(by=self._actor(), **values)
+            try:
+                directory.set_access(by=self._actor(), expected=expected, **values)
+            except users.AccessChanged:
+                self._show_error(CHANGED_MEANWHILE)
+                return False
             if values.get("mode") and values["mode"] != settings.mode:
                 self._audit(
                     "mode",
@@ -755,7 +826,7 @@ class UsersAdmin(Viewer):
         if people is None:
             self._render()
             return None
-        dialog = InviteDialog(self, {e for e, p in people.items() if p["role"] is not None})
+        dialog = InviteDialog(self, self._has_access(people))
         self._open(dialog.dialog)
         return dialog
 

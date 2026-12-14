@@ -2,8 +2,9 @@
 
 Neither loads any part of the app (rail, top bar, search): the sign-in gate
 (see :mod:`panel_flowdash.users`) sends whoever it refuses to the first, and
-an invite link opens the second, which uses the invite up and sends the
-person on to the app.
+an invite link opens the second, which explains the invite and sends the
+person on to sign in. Neither changes anything: the gate uses an invite up
+at the person's first sign-in to the app.
 """
 
 from __future__ import annotations

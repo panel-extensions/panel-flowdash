@@ -63,15 +63,20 @@ export FLOWDASH_ADMINS=you@example.com     # several: a comma-separated list
 
 `FLOWDASH_ADMINS` reads plain addresses as `auth:` names. The name must be
 what the provider signs the person in as; for Google that is their address.
-Admins named either way show a lock in Admin › Users: they can't be demoted or
-revoked there. Admins made in Admin › Users are kept in the user directory and
-can be changed there.
+Admins named either way show a lock in Admin › Users, on the person who signs
+in as that name: they can't be demoted or revoked there. Admins made in Admin ›
+Users are kept in the user directory and can be changed there. Who is admin is
+read again when a page opens and before every change in Admin › Users, so
+taking someone out of `general.admins`, `FLOWDASH_ADMINS`, the admin groups or
+the directory applies to their next page and their next change.
 
 Without any admin, `flowdash serve` prints a one-time admin link instead: the
 first person who opens it while signed in becomes the admin, recorded in
 `general.admins`. The link is only offered, and only accepted, when every
 place an admin could be named (the project file, its admin groups,
 `FLOWDASH_ADMINS` and the user directory) can be read and names no one.
+`flowdash serve --admin-link` offers it even when admins exist, but still not
+while one of those places can't be read.
 Admin groups (`permissions.admin_groups`, or `admin_groups` in code) make the
 people in them admins once they are in, but don't let anyone in by
 themselves: with invites on, invite them or name them as above.
@@ -86,7 +91,8 @@ Open Admin › Users and click **Change** on the summary bar:
 - **Anyone with an email at these domains**: for example `example.com`. You
   can still invite people at other addresses, to give them a role up front.
 - **Anyone who signs in**: everyone with an account at the provider. People
-  still show up in Admin › Users, where you can make them admin or revoke them.
+  still show up in Admin › Users, as visitors, where you can make them admin,
+  revoke them or invite them.
 
 The project file can set the mode instead, and a value set there shows locked
 in the dialog:
@@ -114,6 +120,14 @@ folder, a link to nothing) or a database that can't be reached is not. Admin ›
 Users then shows the error rather than a mode, and nothing in it can be
 changed until the settings can be read again. The admin link is not offered or
 accepted meanwhile.
+
+An account whose sign-in comes without a verified email gets in only while
+anyone who signs in may, and not at all with Google, which always gives one.
+It is refused if the same account of that provider was seen before and its
+access revoked.
+
+Importing a project archive never changes the `users` or `database` sections,
+since either could change who can sign in.
 
 One process serves one app with sign-in limits. If a process builds the
 routes of a second app with another project or database, both refuse everyone
@@ -180,6 +194,8 @@ For a deployment that let people in with its own `authorize_callback` and a
 list of addresses, the order is:
 
 1. Name yourself admin with `FLOWDASH_ADMINS` (or `general.admins`) and deploy.
-2. Sign in, open Admin › Users and invite the people on the old list.
+2. Sign in, open Admin › Users and invite the people on the old list,
+   including anyone listed as a visitor: they got in while access was open
+   and need an invite to keep it.
 3. Set the access mode to **Invited people only** in Admin › Users, or with
    `users: {access: invited}` in the project file, then drop the old callback.
