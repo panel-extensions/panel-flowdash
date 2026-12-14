@@ -265,6 +265,7 @@ class SpecView(Viewer):
 
     requires_spec: t.ClassVar[bool] = True
     themed: t.ClassVar[bool] = False
+    labelled: t.ClassVar[bool] = False
     _waiting: t.ClassVar[str] = "Waiting for data"
     _empty: t.ClassVar[str] = "No view yet"
     _placeholder_note: t.ClassVar[str] = (
@@ -295,7 +296,7 @@ class SpecView(Viewer):
 
             watcher = settings.param.watch(_follow_scheme, "color_scheme")
             weakref.finalize(self, settings.param.unwatch, watcher)
-        if editor is not None and "column_labels" in editor.param:
+        if self.labelled and editor is not None and "column_labels" in editor.param:
             ref = weakref.ref(self)
 
             def _relabel(*_events: t.Any) -> None:
@@ -328,7 +329,7 @@ class SpecView(Viewer):
         scheme = getattr(getattr(self.editor, "settings", None), "color_scheme", None)
         return scheme if isinstance(scheme, str) and scheme else None
 
-    def column_labels(self, columns: Iterable[t.Any]) -> dict[str, str]:
+    def _labels_for(self, columns: Iterable[t.Any]) -> dict[str, str]:
         """Return the words the editor's ``column_labels`` labels *columns* with, by column.
 
         Columns it leaves unlabelled, or labels with their own name, are left out.

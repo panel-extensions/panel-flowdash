@@ -51,7 +51,10 @@ class Aggregated:
     def filter_values(self, column: str) -> list[t.Any] | None:
         if column not in self._rows:
             return None
-        return sorted(self._rows[column].unique().tolist())
+        values = self._rows[column]
+        if column == "year":
+            return values.min().item(), values.max().item()
+        return sorted(values.unique().tolist())
 
     def apply_filters(
         self, predicates: Sequence[Predicate]
@@ -77,7 +80,7 @@ class TestViewOverAnAggregate:
     def test_a_view_asks_its_input_for_the_values_of_a_column(self):
         view = VegaLite(data=Aggregated(ROWS), spec=KPI_SPEC)
         assert view.__flowdash_column_values__("state") == ["CA", "IA", "TX"]
-        assert view.__flowdash_column_values__("year") == [1999, 2001, 2010, 2015]
+        assert view.__flowdash_column_values__("year") == (1999, 2015)
 
     def test_a_filter_on_a_column_the_input_aggregates_filters_before_it_aggregates(self):
         view = VegaLite(data=Aggregated(ROWS), spec=KPI_SPEC)
@@ -146,6 +149,7 @@ def test_a_global_filter_on_an_aggregated_column_reaches_a_view(aggregate_editor
     filters = editor._global_filters
     assert {"state", "year"} <= set(filters.available_columns())
     assert filters.options("state") == ["CA", "IA", "TX"]
+    assert filters.span("year") == (1999, 2015)
 
     editor.set_filters([{"column": "state", "label": "State", "value": ["TX"]}])
     assert kpi._last_frame["capacity"].to_list() == [6.0]

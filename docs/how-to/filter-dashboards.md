@@ -181,7 +181,8 @@ over their `data` input and push the predicates into it through its
 returns, for example a query summing rows it can filter before it sums them,
 tells the view so with two optional methods: `filterable_columns()` names every
 column a filter on it may use, and `filter_values(column)` returns the values a
-`select` filter offers, or the `(min, max)` a `range` filter spans. A chart of
+`select` filter offers, or the `(min, max)` a `range` filter spans: a pair for an
+integer, number, date or datetime column, the distinct values for any other. A chart of
 a total over such an input then offers its dimensions to the filter bar, and a
 filter on one of them changes the total:
 
@@ -193,7 +194,10 @@ class SummedSales:
         return ["total", "region", "year"]
 
     def filter_values(self, column):
-        return self.rows[column].drop_duplicates().sort_values().tolist()
+        values = self.rows[column]
+        if column == "year":
+            return values.min(), values.max()
+        return values.drop_duplicates().sort_values().tolist()
 
     def apply_filters(self, predicates):
         ...  # filter the rows, then sum them

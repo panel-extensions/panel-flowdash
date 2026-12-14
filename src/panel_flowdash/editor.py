@@ -2034,7 +2034,8 @@ class FlowDash(Viewer):
         e.g. from a data catalog's descriptions: a table's column headers and a
         chart's axis and legend titles where the view's spec sets none. It
         returns None to keep the column's name. Labels apply when a view draws
-        and are never written into its spec.""",
+        and are never written into its spec. The explore feed's answer cards use
+        it too unless ``ExploreFeed.column_labels`` is set.""",
     )
 
     toolbar_extra = Children(

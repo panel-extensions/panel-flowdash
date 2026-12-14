@@ -52,7 +52,8 @@ FORMATTER_PARAMS: dict[str, tuple[str, ...]] = {
 FORMATTERS = tuple(FORMATTER_PARAMS)
 
 # Tabulator's formatters of numbers draw a missing value, which reaches the browser as NaN, as
-# "NaN", an empty bar or no stars; each is wrapped to leave the cell empty instead.
+# "NaN", an empty bar or no stars; each is wrapped to leave the cell empty instead. The wrapper
+# calls ``lookupFormatter``, an internal of Tabulator's Format module (present in 6.x).
 _EMPTY_WHEN_MISSING = {
     name: JSCode(
         "function(cell, params, onRendered) {"
@@ -342,6 +343,8 @@ def _whole_columns_from_frame(frame: nw.DataFrame[t.Any]) -> tuple[str, ...]:
 class Table(SpecView):
     """Built-in Tabulator table view over any Narwhals frame or :class:`Queryable`."""
 
+    labelled = True
+
     spec = spec_param(
         "Tabulator options for the table; an empty spec shows every column. The options are "
         + "; ".join(f"{key}: {text}" for key, text in OPTIONS.items())
@@ -429,7 +432,7 @@ class Table(SpecView):
         """
         titles = {str(c): str(title) for c, title in (spec.get("titles") or {}).items()}
         columns = [str(c) for c in frame.columns]
-        labels = self.column_labels(c for c in columns if c not in titles)
+        labels = self._labels_for(c for c in columns if c not in titles)
         taken = set(columns) | set(titles.values())
         for column, label in labels.items():
             if label not in taken:
