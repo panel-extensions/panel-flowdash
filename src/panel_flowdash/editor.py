@@ -11447,7 +11447,6 @@ class FlowDash(Viewer):
             return self._put_back_move(moved)
         return redone
 
-    @pn.io.hold()
     def _restore_version(self, text: str):
         """Make the canvas match a version of its history, as undo, redo and reverting do.
 

@@ -873,7 +873,6 @@ class CommandPaletteController:
 
         pn.state.execute(step)
 
-    @pn.io.hold()
     def _apply_step(self, action: str):
         from panel_flowdash.history import HistoryBusy
 
