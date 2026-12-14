@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import typing as t
 from collections.abc import Callable
+from functools import partial
 
 import panel as pn
 import panel_material_ui as pmui
@@ -223,6 +224,9 @@ class Breadcrumb(pn.viewable.Viewer):
         self._navigate_callbacks: list[Callable[[str], t.Any]] = []
         self._expected_active: tuple[int, ...] | None = None
         self._syncing_widget = False
+        # Bumped by every selection, click and route sync, so that a reconcile
+        # scheduled before a newer one of them cannot put an old trail back.
+        self._reconcile_epoch = 0
         self._widget = pmui.NestedBreadcrumbs(
             items=[],
             active=None,
@@ -275,6 +279,7 @@ class Breadcrumb(pn.viewable.Viewer):
     def _sync_tree(self, *_events):
         items, active = build_items(self.root, self.segments)
         self._expected_active = active
+        self._reconcile_epoch += 1
         visible = self.visible and bool(items)
         self._syncing_widget = True
         try:
@@ -310,13 +315,11 @@ class Breadcrumb(pn.viewable.Viewer):
         # The click that changed them follows in a message of its own and may
         # navigate there, which sets the trail the widget already shows.
         # Putting back the old trail first would show it for a moment.
-        doc = pn.state.curdoc
-        if doc is not None and doc.session_context is not None:
-            doc.add_timeout_callback(self._reconcile, _RECONCILE_AFTER_MS)
-        else:
-            self._reconcile()
+        self._schedule_reconcile(_RECONCILE_AFTER_MS)
 
-    def _reconcile(self):
+    def _reconcile(self, epoch: int | None = None):
+        if epoch is not None and epoch != self._reconcile_epoch:
+            return
         expected = self._expected_active
         if self._widget.active != expected or self._widget.path != expected:
             self._syncing_widget = True
@@ -325,13 +328,16 @@ class Breadcrumb(pn.viewable.Viewer):
             finally:
                 self._syncing_widget = False
 
-    def _schedule_reconcile(self):
+    def _schedule_reconcile(self, delay_ms: int = 0):
         # NestedBreadcrumbs updates active client-side before sending the click
         # and assigns widget.path after on_click returns, so reconcile once the
         # click finishes (holding back navigation on unsaved edits or clicking
         # a pathless segment must leave the real trail intact).
+        self._reconcile_epoch += 1
         doc = pn.state.curdoc
-        if doc is not None and doc.session_context is not None:
-            doc.add_next_tick_callback(self._reconcile)
-        else:
+        if doc is None or doc.session_context is None:
             self._reconcile()
+        elif delay_ms:
+            doc.add_timeout_callback(partial(self._reconcile, self._reconcile_epoch), delay_ms)
+        else:
+            doc.add_next_tick_callback(partial(self._reconcile, self._reconcile_epoch))

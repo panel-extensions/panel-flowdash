@@ -355,12 +355,29 @@ def test_controls_follow_the_dashboard_switcher(page, serve_example):
     assert errors == []
 
 
+# The models holding the breadcrumb's state and the trail it shows.
+_BREADCRUMB = """() => {
+  const found = {}
+  for (const view of Object.values(window.Bokeh.index)) {
+    for (const model of view.model.document.all_models) {
+      if ('current_opens_menu' in model.properties && 'active' in model.properties) {
+        found[model.id] = model.active
+      }
+    }
+  }
+  return found
+}"""
+
+
 def test_switching_dashboards_never_puts_the_old_trail_back(page, serve_example):
     page.set_viewport_size({"width": 1400, "height": 900})
     recorder = PatchRecorder(page)
     serve_example("energy-overview")
     expect(shown(page, "37,048 Mt")).to_be_visible(timeout=LOAD_TIMEOUT)
     recorder.settle()
+    breadcrumb = page.evaluate(_BREADCRUMB)
+    old = {tuple(active) for active in breadcrumb.values() if active}
+    assert len(old) == 1, breadcrumb
     mark = recorder.mark()
 
     page.get_by_role("button", name="Global Overview", exact=True).click()
@@ -370,14 +387,16 @@ def test_switching_dashboards_never_puts_the_old_trail_back(page, serve_example)
     recorder.settle()
 
     # The browser shows the new trail as the menu closes. Until the server rebuilds the
-    # trail for the dashboard opened, a trail sent back can only be the old one.
-    trail = []
+    # trail for the dashboard opened, a trail it sends can only be the old one.
+    sent = []
     for events in recorder.since(mark):
-        crumbs = [e for e in events if e.get("attr") in ("active", "path", "items")]
-        if any(e["attr"] == "items" for e in crumbs):
+        crumbs = [e for e in events if (e.get("model") or {}).get("id") in breadcrumb]
+        if any(e.get("attr") == "items" for e in crumbs):
             break
-        trail += [tuple(e["new"]) for e in crumbs if e["attr"] == "active" and e["new"]]
-    assert len(set(trail)) <= 1, trail
+        sent += [
+            tuple(e["new"]) for e in crumbs if e.get("attr") in ("active", "path") and e.get("new")
+        ]
+    assert not old & set(sent), sent
 
 
 # The boxes of the shown tiles and of the grid they sit in.

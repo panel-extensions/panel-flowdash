@@ -1929,6 +1929,43 @@ class TestBreadcrumbTrail:
         reconcile()
         assert breadcrumb.widget.active == (3, 0)
 
+    async def test_a_reconcile_scheduled_before_a_newer_selection_leaves_it(
+        self, app, monkeypatch
+    ):
+        # Select B, the route syncs to B, select C: B's reconcile, firing before
+        # C's click arrives, must not put B back over C.
+        pn.state.location.pathname = "/Analytics/page"
+        app._shell.sync("/Analytics/page")
+        breadcrumb = app._shell.breadcrumb
+        b_path = breadcrumb.items[1]["path"]
+        timeouts, ticks = [], []
+        doc = SimpleNamespace(
+            session_context=object(),
+            add_timeout_callback=lambda callback, ms: timeouts.append(callback),
+            add_next_tick_callback=ticks.append,
+        )
+
+        def in_session(change):
+            with monkeypatch.context() as patched:
+                patched.setattr(type(pn.state), "curdoc", property(lambda _self: doc))
+                change()
+
+        in_session(lambda: breadcrumb.widget.param.update(active=(1,)))
+        pn.state.location.pathname = b_path
+        app._shell.sync(b_path)
+        assert breadcrumb.widget.active == (1,)
+        in_session(lambda: breadcrumb.widget.param.update(active=(2,)))
+        on_b, on_c = timeouts
+        on_b()
+        assert breadcrumb.widget.active == (2,)
+        # C's click is held back (nothing navigates), so the trail goes back to B.
+        in_session(lambda: breadcrumb._on_click(None))
+        on_c()
+        assert breadcrumb.widget.active == (2,)
+        (clicked,) = ticks
+        clicked()
+        assert breadcrumb.widget.active == (1,)
+
     async def test_top_level_menu_matches_rail_order_and_omits_home_and_help(self, app):
         app.add_section(
             SidebarSection(

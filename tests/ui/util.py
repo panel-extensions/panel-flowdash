@@ -375,6 +375,24 @@ def model_ids(*objects) -> set[str]:
     return {model.id for obj in objects for model, _parent in list(obj._models.values())}
 
 
+def patch_events(payload) -> list[dict] | None:
+    """The events of a server message's document patch, or None for any other frame.
+
+    Never raises: an error in a websocket listener breaks Playwright's
+    dispatch of later events.
+    """
+    if not isinstance(payload, str) or '"events"' not in payload:
+        return None
+    try:
+        content = json.loads(payload)
+    except ValueError:
+        return None
+    events = content.get("events") if isinstance(content, dict) else None
+    if not isinstance(events, list):
+        return None
+    return [event for event in events if isinstance(event, dict)]
+
+
 class PatchRecorder:
     """Records the document patches the server sends *page*, one entry per message.
 
@@ -392,14 +410,8 @@ class PatchRecorder:
         page.on("websocket", lambda ws: ws.on("framereceived", self._received))
 
     def _received(self, payload):
-        # Never raise: an error in a listener breaks Playwright's dispatch of later events.
-        if not isinstance(payload, str) or '"events"' not in payload:
-            return
-        try:
-            events = json.loads(payload).get("events")
-        except ValueError:
-            return
-        if isinstance(events, list):
+        events = patch_events(payload)
+        if events is not None:
             self.messages.append(events)
             self._last = time.monotonic()
 
