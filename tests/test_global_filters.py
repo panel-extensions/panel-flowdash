@@ -497,7 +497,46 @@ def typed():
     editor.dispose()
 
 
+@register(component=True, page=False, tags=["view"])
+class TypedResultView(Viewer):
+    """A view declaring the columns of its own result with their types, as a SQL tile does."""
+
+    columns = param.Dict(default={"t_state": "VARCHAR", "total": "number", "dimension": None})
+
+    def __flowdash_columns__(self):
+        return self.columns
+
+    def __flowdash_apply_filters__(self, filters):
+        return {}
+
+    def __panel__(self):
+        return pn.pane.Str("result")
+
+
+def _add_labels(editor):
+    from panel_flowdash.ui.global_filters import FilterBar
+
+    bar = FilterBar(filters=editor._global_filters, editable=True)
+    bar.sync()
+    return {item["column"]: item["label"] for item in bar._add.items}
+
+
 class TestColumnTypes:
+    def test_a_view_declaring_typed_columns_of_its_own_result_shows_their_icons(self):
+        editor = FlowDash({"T/Result": TypedResultView}, notifications=False)
+        DashboardOps(editor).add_node("T/Result", {}, name="result")
+        assert _add_labels(editor) == {
+            "dimension": "dimension",
+            "t_state": ":material/text_fields@color=fdmuted: t_state",
+            "total": ":material/numbers@color=fdmuted: total",
+        }
+        editor.dispose()
+
+    def test_declared_types_win_over_the_reader_of_the_views_input(self, typed):
+        view = typed.editor._component_instances[typed._instance("view")]
+        view.__flowdash_columns__ = lambda: {"state": "string", "year": "string"}
+        assert typed.editor._global_filters.column_types() == {"state": "string", "year": "string"}
+
     def test_the_add_menu_reads_types_from_the_port_types_column_reader(self, typed):
         from panel_flowdash.ui.global_filters import FilterBar
 

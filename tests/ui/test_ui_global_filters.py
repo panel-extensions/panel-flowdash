@@ -8,6 +8,7 @@ from panel.tests.util import wait_until
 from panel.viewable import Viewer
 
 from panel_flowdash import FlowDash, register
+from panel_flowdash.agent import DashboardOps
 from panel_flowdash.port_types import register_port_type
 
 from .util import DASHBOARD_LOAD_TIMEOUT, open_assistant, serve_component
@@ -226,7 +227,7 @@ TURBINES = pd.DataFrame(
         "xlong": [-101.2, -93.6],
         "ylat": [32.1, 42.0],
     }
-)
+).astype({"t_state": "string", "t_manu": "string"})
 
 
 class LazyTurbines:
@@ -307,6 +308,39 @@ def test_the_add_filter_menu_types_the_columns_of_a_lazy_query(page):
     wait_until(lambda: [f["column"] for f in editor.filters] == ["t_state", "xlong"], page)
     expect(widgets).to_have_count(2)
     expect(widgets.nth(1).locator(".MuiIcon-root")).to_have_text("numbers")
+
+
+@register(component=True, page=False, tags=["view"])
+class GFResultView(Viewer):
+    """A tile declaring the typed columns of its own result, as a SQL tile does."""
+
+    def __flowdash_columns__(self):
+        return {"t_state": "VARCHAR", "total_turbine_capacity_kw": "number", "region": None}
+
+    def __flowdash_apply_filters__(self, filters):
+        return {}
+
+    def __panel__(self):
+        return pn.pane.Str("totals")
+
+
+def test_the_add_filter_menu_shows_the_types_a_tile_declares(page):
+    editor = FlowDash({"T/Result": GFResultView}, notifications=False, editable=True)
+    DashboardOps(editor).add_node("T/Result", {}, name="totals")
+    editor.set_filters([{"column": "t_state", "widget": "select"}])
+    serve_component(page, editor)
+    page.get_by_role("button", name="Layout", exact=True).click()
+    wait_until(lambda: editor.mode == "dashboard", page)
+    add = page.locator(".fd-filter-add").get_by_role("button")
+    expect(add).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    widgets = page.locator(".fd-filter-widget")
+    expect(widgets.locator(".MuiIcon-root")).to_have_text("text_fields")
+    add.click()
+    total = page.get_by_role("menuitem", name="total_turbine_capacity_kw", exact=True)
+    expect(total.locator(".MuiIcon-root")).to_have_text("numbers")
+    region = page.get_by_role("menuitem", name="region", exact=True)
+    expect(region).to_be_visible()
+    expect(region.locator(".MuiIcon-root")).to_have_count(0)
 
 
 def test_the_assistant_adds_a_global_filter_that_filters_the_tiles(page):

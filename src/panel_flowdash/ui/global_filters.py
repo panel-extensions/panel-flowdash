@@ -20,6 +20,7 @@ import datetime as dt
 import logging
 import typing as t
 import weakref
+from collections.abc import Mapping
 from contextlib import contextmanager
 
 import narwhals as nw
@@ -309,12 +310,22 @@ class GlobalFilters(param.Parameterized):
     def column_types(self, schemas: dict[str, ColumnMeta] | None = None) -> dict[str, t.Any]:
         """Return what tells the type of each column the views' data holds, by column.
 
-        That is its :class:`ColumnMeta` from *schemas* (see :meth:`column_schemas`), or
-        else the type the ``columns`` reader of the port type it arrives at gives, as for
-        a view declaring its own columns from data that is no Queryable, e.g. a pipeline.
+        That is its :class:`ColumnMeta` from *schemas* (see :meth:`column_schemas`), else
+        the type a view applying filters itself declares for it, as a SQL tile does for
+        the columns of its own result, else the type the ``columns`` reader of the port
+        type it arrives at gives, as for a view declaring only names from data that is no
+        Queryable, e.g. a pipeline.
         """
         types: dict[str, t.Any] = dict(self.column_schemas() if schemas is None else schemas)
+        undeclared = []
         for iid in self.targets():
+            declared = self._declared_types(iid)
+            if declared is None:
+                undeclared.append(iid)
+                continue
+            for name, kind in declared.items():
+                types.setdefault(name, kind)
+        for iid in undeclared:
             for port, value in self._port_values(iid):
                 if value is None or is_queryable(value) or column_reader(port.type) is None:
                     continue
@@ -381,16 +392,32 @@ class GlobalFilters(param.Parameterized):
             return []
         return [(p, getattr(state, p.name, None)) for p in spec.inputs if p.name in state.param]
 
-    def columns(self, instance_id: str) -> set[str] | None:
-        """Return the columns a view can be filtered on, None while it does not know them."""
+    def _declare(self, instance_id: str) -> tuple[bool, t.Any]:
+        """Return whether a view declares its columns, and what ``__flowdash_columns__`` returned."""
         instance = self.editor._component_instances.get(instance_id)
         declare = getattr(instance, "__flowdash_columns__", None)
-        if callable(declare):
-            try:
-                declared = declare()
-            except Exception as exc:
-                logger.warning("__flowdash_columns__ of %r failed: %s", instance_id, exc)
-                return None
+        if not callable(declare):
+            return False, None
+        try:
+            return True, declare()
+        except Exception as exc:
+            logger.warning("__flowdash_columns__ of %r failed: %s", instance_id, exc)
+            return True, None
+
+    def _declared_types(self, instance_id: str) -> dict[str, t.Any] | None:
+        """Return the types a view gives the columns it declares, None if it names them only.
+
+        A column it gives no type (None) is left out.
+        """
+        _, declared = self._declare(instance_id)
+        if not isinstance(declared, Mapping):
+            return None
+        return {str(c): kind for c, kind in declared.items() if kind is not None}
+
+    def columns(self, instance_id: str) -> set[str] | None:
+        """Return the columns a view can be filtered on, None while it does not know them."""
+        declares, declared = self._declare(instance_id)
+        if declares:
             return None if declared is None else {str(c) for c in declared}
         values = list(self._inputs(instance_id).values())
         if not any(is_queryable(v) for v in values):
