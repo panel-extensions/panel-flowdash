@@ -16,7 +16,7 @@ import copy
 import datetime as dt
 import re
 import typing as t
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 import narwhals as nw
 
@@ -306,6 +306,26 @@ def _label(channel: dict[str, t.Any] | None) -> str | None:
         return "count"
     field = _field(channel)
     return humanize(field) if field else None
+
+
+def label_channels(spec: dict[str, t.Any], labels: Mapping[str, str]) -> None:
+    """Title *spec*'s encoding channels without a title by their column's label in *labels*, in place.
+
+    An aggregated channel reads like Vega-Lite's own title, e.g. "Sum of <label>".
+    """
+    if not labels:
+        return
+    for channel in _channels(spec):
+        field = channel.get("field")
+        if "title" in channel or not isinstance(field, str):
+            continue
+        label = labels.get(field_column(field))
+        if label is None:
+            continue
+        aggregate = channel.get("aggregate")
+        if isinstance(aggregate, str) and aggregate != "count":
+            label = f"{_capitalized(aggregate)} of {label}"
+        channel["title"] = label
 
 
 def _capitalized(text: str) -> str:
