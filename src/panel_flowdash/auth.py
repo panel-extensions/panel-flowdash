@@ -1326,6 +1326,7 @@ def resolve_identity(
     *,
     trusted_proxies: Iterable[str] = (),
     request: Any = None,
+    gate: Any = None,
 ) -> Identity:
     """Resolve the current session's :class:`Identity`.
 
@@ -1405,7 +1406,8 @@ def resolve_identity(
         # page routes, the app and the OAuth handlers alike.
         from panel_flowdash.users import installed_gate
 
-        gate = installed_gate()
+        # *gate* is the app the request belongs to, when the caller knows it.
+        gate = gate if gate is not None else installed_gate()
         extra = gate.groups_for(user_info, oauth_user) if gate is not None else frozenset()
         if extra - identity.groups:
             identity = Identity(

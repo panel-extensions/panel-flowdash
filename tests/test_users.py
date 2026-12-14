@@ -556,6 +556,53 @@ def test_each_app_keeps_its_own_gate(oauth, directory, monkeypatch):
     assert closed.authorize(_info("eve@example.com"), "/internal/no-access/x") != True
 
 
+def test_a_loaded_gate_follows_a_database_change_made_elsewhere(oauth, tmp_path, monkeypatch):
+    from panel_flowdash.app import FlowDashApp
+    from panel_flowdash.project import Project
+    from panel_flowdash.sql_store import database
+
+    monkeypatch.delenv("FLOWDASH_DATABASE_URL", raising=False)
+    monkeypatch.delenv("FLOWDASH_USERS_DATABASE_URL", raising=False)
+    path = tmp_path / "flowdash.yaml"
+    path.write_text("general:\n  admins: []\n")
+    project = Project(str(path))
+    assert project.get("database") is None
+    gate, _, _ = FlowDashApp._access_gate({"project": project}, None)
+    assert gate.check(_info("eve@example.com"), "eve").reason == "signed_in"
+    shared = tmp_path / "shared.db"
+    users.UserDirectory(database(f"sqlite:///{shared}")).set_access(mode=INVITED)
+    # Another process points the project at the shared database.
+    path.write_text(f"general:\n  admins: []\ndatabase:\n  url: sqlite:///{shared}\n")
+    decision = gate.check(_info("eve@example.com"), "eve")
+    assert (decision.allowed, decision.reason) == (False, "not_invited")
+    path.write_text("general:\n  admins: []\ndatabase:\n  url: ${FLOWDASH_NOT_SET_HERE}\n")
+    decision = gate.check(_info("eve@example.com"), "eve")
+    assert (decision.allowed, decision.reason) == (False, "unavailable")
+
+
+def test_two_apps_cannot_share_or_replace_a_gate(oauth, tmp_path, monkeypatch):
+    from panel_flowdash.app import FlowDashApp
+    from panel_flowdash.project import Project
+
+    monkeypatch.setattr(pn.config, "authorize_callback", None)
+    monkeypatch.chdir(tmp_path)
+    first = Project(None)
+    FlowDashApp.build_routes(registry={}, project=first)
+    # The same app's routes built again keep its one gate.
+    FlowDashApp.build_routes(registry={}, project=first)
+    assert len(pn.config.authorize_callback._flowdash_access_gates) == 1
+    with pytest.raises(ValueError, match="same route"):
+        FlowDashApp.build_routes(registry={}, project=Project(None))
+    # A prefixed app below a route the root app serves.
+    with pytest.raises(ValueError, match="same route"):
+        FlowDashApp.build_routes(registry={}, project=Project(None), url_prefix="/admin")
+    FlowDashApp.build_routes(registry={}, project=Project(None), url_prefix="/team")
+    callback = pn.config.authorize_callback
+    assert len(callback._flowdash_access_gates) == 2
+    assert installed_gate("/admin/users") is not installed_gate("/team/admin/users")
+    assert installed_gate("/team/admin/users") is not None
+
+
 def test_build_routes_reserves_the_sign_in_pages(oauth, tmp_path, monkeypatch):
     from panel_flowdash.app import FlowDashApp
     from panel_flowdash.sidebar import SidebarSection
@@ -689,9 +736,39 @@ def test_the_import_counts_every_admin_source_as_the_import_leaves_it(
         _auth_code_fields=dict,
         _fresh_identity=lambda config: identity,
         _directory_admin=lambda identity: directory_admin,
+        _access_gate_now=lambda: None,
     )
     section = types.SimpleNamespace(_app=app)
     assert ProjectTransfer._keeps_admin(section, admins, {}, directory_moves=moves) is kept
+
+
+@pytest.mark.parametrize("moves", [False, True])
+def test_an_admin_group_from_the_directory_left_behind_does_not_count(oauth, directory, moves):
+    import types
+
+    from panel_flowdash.admin.transfer import ProjectTransfer
+    from panel_flowdash.auth import Identity
+
+    directory.add_member("ann@example.com", groups=["ops"])
+    gate = _gate(directory)
+    identity = Identity(
+        user="ann@example.com",
+        oauth_user="ann@example.com",
+        groups=frozenset({"ops"}),
+        user_info=_info("ann@example.com"),
+    )
+    app = types.SimpleNamespace(
+        _admin_by_token=False,
+        _code_auth_config=None,
+        _auth_code_fields=dict,
+        _fresh_identity=lambda config: identity,
+        _directory_admin=lambda identity: False,
+        _access_gate_now=lambda: gate,
+    )
+    section = types.SimpleNamespace(_app=app)
+    permissions = {"admin_groups": ["ops"]}
+    kept = ProjectTransfer._keeps_admin(section, [], permissions, directory_moves=moves)
+    assert kept is not moves
 
 
 # ---------------------------------------------------------------------------
@@ -822,6 +899,67 @@ def test_mcp_routes_need_the_gate_and_the_host_and_a_used_invite(oauth, director
     assert (decision.allowed, decision.reason) == (False, "host")
 
 
+@pytest.mark.parametrize("a_first", [True, False])
+@pytest.mark.parametrize("bound", [True, False])
+def test_mcp_requests_take_groups_and_role_from_their_own_app(
+    oauth, sql_database, monkeypatch, a_first, bound
+):
+    import types
+
+    from panel_flowdash.oauth_routes import OAuthRouteContext, _resolve_request_identity
+
+    monkeypatch.setattr(pn.config, "authorize_callback", None)
+    monkeypatch.setattr(type(pn.state), "user", property(lambda s: "ann"))
+    monkeypatch.setattr(type(pn.state), "user_info", property(lambda s: _info("ann@example.com")))
+    a_dir = users.UserDirectory(sql_database, workspace="a")
+    b_dir = users.UserDirectory(sql_database, workspace="b")
+    a_dir.add_member("ann@example.com", role=ADMIN, groups=["ops"])
+    b_dir.add_member("ann@example.com")
+    a = _gate(a_dir, {"access": INVITED})
+    a.routes, a.url_prefix = ("/",), "/a"
+    b = _gate(b_dir, {"access": INVITED})
+    b.routes, b.url_prefix = ("/",), "/b"
+    for gate in (a, b) if a_first else (b, a):
+        install_gate(gate)
+
+    def resolve(path, gate):
+        request = types.SimpleNamespace(
+            path=path, cookies={}, headers={}, remote_ip="203.0.113.5", connection=None
+        )
+        ctx = OAuthRouteContext(
+            get_manager=lambda: None, get_servers=dict, get_gate=lambda: gate if bound else None
+        )
+        return _resolve_request_identity(types.SimpleNamespace(request=request), ctx)
+
+    identity, signed_in, _, admin = resolve("/a/oauth/mcp/start", a)
+    assert signed_in and admin and "ops" in identity.groups
+    identity, signed_in, _, admin = resolve("/b/oauth/mcp/start", b)
+    assert signed_in and not admin and "ops" not in identity.groups
+    if not bound:
+        # A path neither app serves, with nothing saying whose it is.
+        assert resolve("/oauth/mcp/start", None)[0] is None
+
+
+def test_refusals_after_a_decision_keep_its_mode(oauth, directory, monkeypatch):
+    monkeypatch.setattr(pn.config, "authorize_callback", None)
+    trail = AuditTrail()
+    gate = _gate(directory, {"access": INVITED}, trail=trail)
+    gate.routes = ("/",)
+    install_gate(gate)
+    directory.invite(["ann@example.com"])
+    # MCP: a pending invite is no admission yet.
+    assert not users.check_request(_info("ann@example.com"), "ann", "/oauth/mcp", gate).allowed
+    # The invite is withdrawn between the check and its use.
+    directory.invite(["bob@example.com"])
+    decision = gate.check(_info("bob@example.com"), "bob")
+    directory.remove_invite(directory.invite_for("bob@example.com").id)
+    refused = gate.admit(decision, _info("bob@example.com"), "bob")
+    assert (refused.allowed, refused.mode) == (False, INVITED)
+    gate.refuse(refused, "bob")
+    details = [e["details"] for e in trail.entries() if e["action"] == "sign-in refused"]
+    assert details == ["Not invited (mode: invited people only)"] * 2
+
+
 def test_the_refusal_names_the_mode_saved_in_the_directory(oauth, directory):
     trail = AuditTrail()
     directory.set_access(mode=INVITED)
@@ -884,10 +1022,58 @@ def test_the_admin_link_is_refused_while_an_admin_source_is_unreadable(tmp_path)
     def unreadable():
         raise users.DirectoryUnavailable("down")
 
-    path.write_text("general:\n  title: App\n")
+    path.write_text("general:\n  admins: []\n")
+    assert claim_admin(project, "auth:eve", token, other_admins=lambda: False) == "claimed"
+    reset_admin_token()
+    token = admin_token()
+    path.write_text("general:\n  admins: []\n")
     assert claim_admin(project, "auth:eve", token, other_admins=unreadable) == "unreadable"
     assert claim_admin(project, "auth:eve", token, lambda: unreadable()) == "unreadable"
     assert check_token(token)
+
+
+def test_a_warm_permissions_cache_does_not_let_an_admin_be_claimed(tmp_path):
+    import os
+
+    from panel_flowdash.admin.access import admin_token, check_token, reset_admin_token
+    from panel_flowdash.admin.sections import claim_admin
+    from panel_flowdash.app import FlowDashApp
+    from panel_flowdash.asset_store import MemoryAssetStore
+    from panel_flowdash.auth import AuthConfig
+    from panel_flowdash.command.serve import _admins_may_exist, _project_auth_config
+
+    path = tmp_path / "flowdash.yaml"
+    path.write_text("general:\n  admins: []\npermissions: {}\n")
+    current = _project_auth_config(AuthConfig(), {}, path, tmp_path)
+    assert current().admin_groups == frozenset()
+    app = FlowDashApp(
+        registry={},
+        project_dir=tmp_path,
+        store=MemoryAssetStore(),
+        auth_config=AuthConfig(),
+        notifications=False,
+        include_builtin_components=False,
+    )
+    assert app._fresh_admin_groups(strict=True) == frozenset()
+    path.write_text("general:\n  admins: []\npermissions:\n  admin_groups: 5\n")
+    stat = path.stat()
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10**9))
+    # The last good permissions still serve requests, but not a first-admin claim.
+    assert current().admin_groups == frozenset()
+    assert _admins_may_exist(current, path, tmp_path) is True
+    assert app._admins_may_exist() is True
+    reset_admin_token()
+    token = admin_token()
+    outcome = claim_admin(
+        app._settings_project(),
+        "auth:eve@example.com",
+        token,
+        lambda: app._fresh_admin_groups(strict=True),
+        other_admins=lambda: app._other_admins_exist(strict=True),
+    )
+    assert outcome == "unreadable"
+    assert check_token(token)
+    assert "eve" not in path.read_text()
 
 
 def test_serve_withholds_the_admin_link_when_admin_groups_cannot_be_read(tmp_path):
@@ -962,12 +1148,76 @@ def test_a_group_taken_away_stops_applying_to_an_open_session(monkeypatch):
         _auth_code_fields=dict,
     )
     app._fresh_identity = lambda config: Identity(user="ann", groups=fresh["groups"])
+    app._retire_session = lambda: setattr(app, "retired", True)
     monkeypatch.setattr(pn.state, "_location", None, raising=False)
     FlowDashApp._refresh_groups(app)
     assert app._identity.groups == {"viewers", "sales"}
+    assert not hasattr(app, "retired")
     fresh["groups"] = frozenset({"sales"})
     FlowDashApp._refresh_groups(app)
     assert app._identity.groups == {"sales"}
+    assert app.retired
+
+
+def _retiring_session(doc, groups):
+    import types
+
+    from panel_flowdash.app import FlowDashApp
+    from panel_flowdash.auth import Identity
+
+    app = types.SimpleNamespace(
+        _identity=Identity(user="ann", groups=frozenset({"ops"})),
+        _code_auth_config=None,
+        _read_permissions=lambda: None,
+        _auth_code_fields=dict,
+        _content_wrapper=None,
+        _access_gate_now=lambda: None,
+    )
+    app._fresh_identity = lambda config: Identity(user="ann", groups=groups["now"])
+    for name in ("_refresh_groups", "_retire_session", "_end_session", "_guard_document"):
+        setattr(app, name, types.MethodType(getattr(FlowDashApp, name), app))
+    app._still_let_in = lambda: (app._refresh_groups(), not app.__dict__.get("revoked"))[1]
+    app._guard_document(doc)
+    return app
+
+
+def _change(model, text):
+    return {
+        "events": [
+            {"kind": "ModelChanged", "model": {"id": model.id}, "attr": "text", "new": text}
+        ]
+    }
+
+
+@pytest.mark.parametrize("lose", ["group", "access"])
+def test_a_retired_session_runs_neither_the_change_nor_its_callbacks(monkeypatch, lose):
+    from bokeh.document import Document
+    from bokeh.models import Div
+
+    doc = Document()
+    div = Div(text="before")
+    doc.add_root(div)
+    from panel.io.state import set_curdoc
+
+    ran = []
+    div.on_change("text", lambda attr, old, new: ran.append("action"))
+    doc.add_periodic_callback(lambda: ran.append("tick"), 1000)
+    groups = {"now": frozenset({"ops"})}
+    monkeypatch.setattr(pn.state, "_location", None, raising=False)
+    with set_curdoc(doc):
+        assert len(doc.session_callbacks) == 1
+        app = _retiring_session(doc, groups)
+        doc.apply_json_patch(_change(div, "allowed"))
+        assert div.text == "allowed" and ran == ["action"]
+        if lose == "group":
+            groups["now"] = frozenset()
+        else:
+            app.revoked = True
+        doc.apply_json_patch(_change(div, "after"))
+    assert div.text == "allowed" and ran == ["action"]
+    assert app._access_ended
+    assert doc.session_callbacks == []
+    assert not pn.state._periodic.get(doc)
 
 
 # ---------------------------------------------------------------------------
@@ -1061,6 +1311,26 @@ def test_withdrawing_an_invite_during_its_sign_in_admits_one_way_only(oauth, pg_
     assert (removed is None) == (used is not None)
     person = admin.person("ann@example.com")
     assert (person is not None and person.active) == (used is not None)
+
+
+def test_a_revoke_during_a_replacement_invite_withdraws_the_new_invite(oauth, pg_directories):
+    import threading
+
+    inviting, admin = pg_directories
+    admin.invite(["ann@example.com"])
+    inside = threading.Event()
+    _hold(inviting, "_withdraw_invites", inside)
+    thread, outcome = _run(lambda: inviting.invite(["ann@example.com"], role=ADMIN))
+    assert inside.wait(5)
+    assert admin.revoke("ann@example.com") is True
+    thread.join(5)
+    assert len(outcome.get("value", [])) == 1
+    assert admin.invites() == []
+    decision = _gate(admin).check(_info("ann@example.com"), "ann")
+    assert (decision.allowed, decision.reason) == (False, "revoked")
+    # An invite made after the revocation still lets them back in.
+    admin.invite(["ann@example.com"])
+    assert _gate(admin).check(_info("ann@example.com"), "ann").allowed
 
 
 def test_two_invites_at_once_leave_one_pending_invite(pg_directories):

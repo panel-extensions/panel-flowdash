@@ -104,12 +104,23 @@ def _resolve_request_identity(
     read from the cookies Panel's sign-in set. A request that neither signed in
     nor comes from this machine has none.
     """
+    from panel_flowdash.users import ADMIN, check_request, request_gate
+
     is_local = is_loopback(client_address(handler.request, ctx.trusted_proxies))
     auth_config = ctx.get_auth_config()
+    # The app this request belongs to decides its groups, admission and role.
+    try:
+        gate = request_gate(handler.request.path, ctx.get_gate())
+        ambiguous = False
+    except LookupError:
+        gate, ambiguous = None, True
     try:
         with set_curdoc(t.cast(t.Any, _RequestDocument(handler.request))):
             identity = resolve_identity(
-                auth_config, trusted_proxies=ctx.trusted_proxies, request=handler.request
+                auth_config,
+                trusted_proxies=ctx.trusted_proxies,
+                request=handler.request,
+                gate=gate,
             )
             signed_in = has_sign_in(identity)
     except Exception as exc:
@@ -124,14 +135,16 @@ def _resolve_request_identity(
         # invited, revoked) can't use these handlers, and a directory admin is one here too.
         # The host's own authorize_callback must let them in too, and a pending
         # invite is not admission yet.
-        from panel_flowdash.users import ADMIN, check_request
-
-        with set_curdoc(t.cast(t.Any, _RequestDocument(handler.request))):
-            decision = check_request(
-                identity.user_info,
+        if ambiguous:
+            logger.warning(
+                "Refusing %s on %s: several apps are served and none owns this path",
                 identity.oauth_user,
                 handler.request.path,
-                gate=ctx.get_gate(),
+            )
+            return None, False, False, False
+        with set_curdoc(t.cast(t.Any, _RequestDocument(handler.request))):
+            decision = check_request(
+                identity.user_info, identity.oauth_user, handler.request.path, gate=gate
             )
         if decision is not None and not decision.allowed:
             return None, False, False, False

@@ -43,6 +43,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import datetime as dt
+import inspect
 import io
 import json
 import re
@@ -926,8 +927,8 @@ def _access_rows(
     return rows
 
 
-def access_after(plan: ImportPlan, project: Project | None) -> tuple[list[str], dict[str, t.Any]]:
-    """Return the project's ``general.admins`` and ``permissions`` as importing *plan* leaves them."""
+def _sections_after(plan: ImportPlan, project: Project | None) -> dict[str, t.Any]:
+    """Return the access sections and ``database`` as importing *plan* leaves them, raw."""
     values = {}
     rows = {r.key: r for r in plan.rows}
     for name, key in ACCESS:
@@ -940,6 +941,20 @@ def access_after(plan: ImportPlan, project: Project | None) -> tuple[list[str], 
             )
             current = _access_result(plan.policy, current, incoming)
         values[name] = current
+    for name in _DIRECTORY_SECTIONS:
+        current = current_raw_section(project, name) if project is not None else None
+        row = rows.get(f"section:{name}")
+        if row is not None and row.action in _WRITES:
+            current, _ = _section_value(
+                plan.policy, plan.archive, name, current, plan.env_map, plan.secrets
+            )
+        values[name] = current
+    return values
+
+
+def access_after(plan: ImportPlan, project: Project | None) -> tuple[list[str], dict[str, t.Any]]:
+    """Return the project's ``general.admins`` and ``permissions`` as importing *plan* leaves them."""
+    values = _sections_after(plan, project)
     admins = values["general"]
     return (
         list(admins) if isinstance(admins, list) else [],
@@ -947,14 +962,48 @@ def access_after(plan: ImportPlan, project: Project | None) -> tuple[list[str], 
     )
 
 
-def moves_directory(plan: ImportPlan) -> bool:
-    """Whether importing *plan* may keep the user directory somewhere else.
+def _directory_location(users_section: t.Any, database: t.Any) -> tuple[t.Any, ...]:
+    """Return what decides where the user directory is kept: the URLs and table prefixes."""
+    users_section = _as_mapping(users_section)
+    database = {"url": database} if isinstance(database, str) else _as_mapping(database)
+    return (
+        users_section.get("url"),
+        users_section.get("prefix"),
+        database.get("url"),
+        database.get("prefix"),
+    )
 
-    It does when it writes the ``database`` section or the ``users`` section,
-    which say where people, invites and access settings are kept.
+
+def moves_directory(plan: ImportPlan, project: Project | None = None) -> bool:
+    """Whether importing *plan* into *project* keeps the user directory somewhere else.
+
+    It does when the ``users`` or ``database`` URL or table prefix the
+    import leaves differs from the project's now; other settings, such as
+    the contact, move nothing. Without *project*, any write to those
+    sections counts as a move.
     """
-    keys = {f"section:{name}" for name in _DIRECTORY_SECTIONS} | {_access_key("users", None)}
-    return any(r.key in keys and r.action in _WRITES for r in plan.rows)
+    if project is None:
+        keys = {f"section:{name}" for name in _DIRECTORY_SECTIONS} | {_access_key("users", None)}
+        return any(r.key in keys and r.action in _WRITES for r in plan.rows)
+    before = _directory_location(
+        current_raw_section(project, "users"), current_raw_section(project, "database")
+    )
+    after = _sections_after(plan, project)
+    return before != _directory_location(after["users"], after["database"])
+
+
+def _keeps(keeps_admin: t.Callable[..., bool], admins, permissions, moves: bool) -> bool:
+    """Ask *keeps_admin*, passing ``directory_moves`` only to one that takes it.
+
+    A two-argument check knows nothing of the directory, so a move fails closed for it.
+    """
+    try:
+        takes_moves = "directory_moves" in inspect.signature(keeps_admin).parameters
+    except (TypeError, ValueError):
+        takes_moves = False
+    if takes_moves:
+        return bool(keeps_admin(admins, permissions, directory_moves=moves))
+    return bool(keeps_admin(admins, permissions)) and not moves
 
 
 def plan_import(
@@ -1213,11 +1262,11 @@ def apply_import(
     archive = plan.archive
     rows = {r.key: r for r in plan.rows}
     writes_access = any(r.kind == "access" and r.action in _WRITES for r in plan.rows)
-    moves = moves_directory(plan)
+    moves = moves_directory(plan, project)
     if (
         (writes_access or moves)
         and keeps_admin is not None
-        and not keeps_admin(*access_after(plan, project), directory_moves=moves)
+        and not _keeps(keeps_admin, *access_after(plan, project), moves)
     ):
         raise ArchiveError(
             "Importing these access settings would take away your own admin access. "

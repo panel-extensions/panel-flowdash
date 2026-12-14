@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import getpass
+from pathlib import Path
 
 import panel as pn
 import pytest
@@ -172,7 +173,7 @@ def test_a_person_only_the_project_file_names_can_be_removed(section):
     assert _file_people(section) == {"dana": {"assistant": False}}
     assert [i["action"] for i in section._menu("dana", section.people()["dana"], 1, False)] == [
         "audit",
-        "remove",
+        "unfile",
     ]
     assert section.remove("dana")
     assert _file_people(section) is None
@@ -285,3 +286,29 @@ def test_a_login_and_its_verified_email_are_one_person(section, app, monkeypatch
     assert section.revoke("ann@example.com")
     assert section.remove("ann@example.com")
     assert "ann@example.com" not in section.people()
+
+
+def test_an_observed_login_with_file_groups_can_still_be_revoked(section, app, monkeypatch):
+    directory = section.directory(create=True)
+    directory.see("eve@example.com", login="eve-gh")
+    ledger = app._usage_ledger()
+    monkeypatch.setattr(ledger, "people", lambda: {"eve-gh": {"groups": [], "last_seen": None}})
+    section._update_file_person("eve-gh", groups=["ops"])
+    eve = section.people()["eve@example.com"]
+    actions = [i["action"] for i in section._menu("eve@example.com", eve, 1, False)]
+    assert "revoke" in actions and actions[-1] == "unfile"
+    section._on_person_action("eve@example.com", "unfile")
+    assert _file_people(section) is None
+    assert section.people()["eve@example.com"]["role"] == "member"
+
+
+def test_a_login_named_admin_in_the_file_is_one_locked_person(section, app, monkeypatch):
+    directory = section.directory(create=True)
+    directory.see("eve@example.com", login="eve-gh")
+    ledger = app._usage_ledger()
+    monkeypatch.setattr(ledger, "people", lambda: {"eve-gh": {"groups": [], "last_seen": None}})
+    path = Path(section.project.path)
+    path.write_text(path.read_text().replace("admins: [", "admins: [auth:eve-gh, "))
+    people = section.people()
+    assert "eve-gh" not in people
+    assert people["eve@example.com"]["locked"] == "general.admins in the project file"

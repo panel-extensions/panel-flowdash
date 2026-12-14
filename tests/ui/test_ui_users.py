@@ -150,7 +150,7 @@ def test_a_person_only_the_project_file_names_gets_groups_and_can_be_removed(pag
     wait_until(lambda: _people(tmp_path) == {"dana": {"groups": ["analysts", "ops"]}}, page)
 
     row.locator(".fd-table-menu").click()
-    page.locator(".fd-table-menu-item-remove").click()
+    page.locator(".fd-table-menu-item-unfile").click()
     expect(row).to_have_count(0)
     wait_until(lambda: _people(tmp_path) is None, page)
 

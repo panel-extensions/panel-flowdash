@@ -518,6 +518,51 @@ class TestImport:
             assert apply_import(plan, prod, MemoryAssetStore(), keeps_admin=keeps_admin).ok
             assert seen == []
 
+    @pytest.mark.parametrize(
+        ("incoming", "moves"),
+        [({"contact": "ops@example.com"}, False), ({"prefix": "other_"}, True)],
+    )
+    def test_only_a_new_url_or_prefix_moves_the_user_directory(
+        self, dev, tmp_path, incoming, moves
+    ):
+        from panel_flowdash.project_archive import moves_directory
+
+        project, store, _ = dev
+        project.set("users", incoming)
+        prod = _project(
+            tmp_path / "prod", "general:\n  admins: [sso:bob]\nusers:\n  contact: a@example.com\n"
+        )
+        plan = plan_import(
+            export_project(project, store),
+            prod,
+            MemoryAssetStore(),
+            policy="overwrite",
+            include_access=True,
+        )
+        assert moves_directory(plan, prod) is moves
+        seen = []
+
+        def keeps_admin(admins, permissions, directory_moves=False):
+            seen.append(directory_moves)
+            return True
+
+        assert apply_import(plan, prod, MemoryAssetStore(), keeps_admin=keeps_admin).ok
+        assert seen == [moves]
+
+    def test_a_two_argument_admin_check_refuses_a_directory_move(self, dev, tmp_path):
+        project, store, _ = dev
+        project.set("database", {"url": "postgresql://new-host/flowdash"})
+        prod = _project(tmp_path / "prod", "general:\n  admins: [sso:bob]\n")
+        plan = plan_import(
+            export_project(project, store),
+            prod,
+            MemoryAssetStore(),
+            policy="overwrite",
+            include_access=True,
+        )
+        with pytest.raises(ArchiveError, match="take away your own admin access"):
+            apply_import(plan, prod, MemoryAssetStore(), keeps_admin=lambda a, p: True)
+
     def test_overwrite_keeps_the_projects_owner_and_sharing(self, dev, tmp_path):
         project, store, assets = dev
         sales = assets["sales"]

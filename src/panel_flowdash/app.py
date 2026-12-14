@@ -1754,16 +1754,16 @@ class FlowDashApp(Viewer):
             self._code_auth_config, self.settings_sources, "auth_config" in self._explicit
         )
 
-    def _read_permissions(self) -> dict[str, t.Any]:
+    def _read_permissions(self, strict: bool = False) -> dict[str, t.Any]:
         """Return the project file's permissions as they are now.
 
         Raises `PermissionsUnavailable` when the file cannot be read and no
         permissions were read from it before, so access is denied rather
-        than left to the defaults.
+        than left to the defaults; with *strict*, whenever it can't be read.
         """
         project = self._settings_project()
         if project.path and pathlib.Path(project.path).exists():
-            return project_permissions(project.path)
+            return project_permissions(project.path, strict=strict)
         try:
             return dict(project.get("permissions") or {})
         except ProjectError as exc:
@@ -2013,7 +2013,9 @@ class FlowDashApp(Viewer):
         """
         try:
             config = effective_auth_config(
-                self._code_auth_config, self._read_permissions(), self._auth_code_fields()
+                self._code_auth_config,
+                self._read_permissions(strict=strict),
+                self._auth_code_fields(),
             )
         except Exception:
             if strict:
@@ -2330,10 +2332,9 @@ class FlowDashApp(Viewer):
         lost = bool(self._identity.groups - fresh.groups)
         self._identity = dataclasses.replace(self._identity, groups=fresh.groups)
         if lost:
-            # Menus and pages built for the old groups are rebuilt.
-            location = pn.state.location
-            if location is not None:
-                location.reload = True
+            # Pages and callbacks were authorized for the old groups: none of
+            # them runs again, and the reload builds a session for the new ones.
+            self._retire_session()
 
     def _guard_document(self, doc):
         """Check access before the browser's changes and events reach any model.
@@ -2357,6 +2358,9 @@ class FlowDashApp(Viewer):
             if not allowed:
                 self._end_session()
                 return None
+            if getattr(self, "_access_ended", False):
+                # Retired by the check, e.g. a group taken away: the old page's change is dropped.
+                return None
             return apply(patch_json, *args, **kwargs)
 
         doc.apply_json_patch = guarded
@@ -2379,6 +2383,16 @@ class FlowDashApp(Viewer):
         The session stops taking anything from the browser and runs no more
         periodic work, whether or not the browser follows the navigation.
         """
+        gate = self._access_gate_now()
+        target = f"{gate.url_prefix if gate is not None else ''}{user_directory.NO_ACCESS_ROUTE}"
+        self._retire_session(target)
+
+    def _retire_session(self, pathname: str | None = None):
+        """Stop this session for good: apply nothing more the browser sends and run no more work.
+
+        The browser is sent to *pathname*, or reloads the page it is on for
+        a new session built for who the person is now.
+        """
         if getattr(self, "_access_left", False):
             return
         self._access_ended = True
@@ -2388,21 +2402,32 @@ class FlowDashApp(Viewer):
             callback.stop()
         doc = pn.state.curdoc
         if doc is not None:
+            for periodic in list(pn.state._periodic.get(doc, ())):
+                try:
+                    periodic.stop()
+                except Exception:
+                    logger.warning(
+                        "Could not stop a retired session's periodic callback", exc_info=True
+                    )
             for session_callback in list(doc.session_callbacks):
                 try:
-                    doc.remove_session_callback(session_callback)
+                    doc.callbacks.remove_session_callback(session_callback)
+                except ValueError:
+                    # Removed already, e.g. by stopping its periodic callback above.
+                    pass
                 except Exception:
-                    logger.debug("Could not stop a refused session's callback", exc_info=True)
-        gate = self._access_gate_now()
-        target = f"{gate.url_prefix if gate is not None else ''}{user_directory.NO_ACCESS_ROUTE}"
+                    logger.warning("Could not stop a retired session's callback", exc_info=True)
         try:
             if self._content_wrapper is not None:
                 self._content_wrapper[:] = []
         except Exception:
-            logger.exception("Could not clear the page of a refused session")
+            logger.exception("Could not clear the page of a retired session")
         location = pn.state.location
         if location is not None:
-            location.param.update(reload=True, search="", hash="", pathname=target)
+            if pathname is None:
+                location.reload = True
+            else:
+                location.param.update(reload=True, search="", hash="", pathname=pathname)
 
     def _watch_access(self):
         """Check access before every browser change and every few seconds, when sign-in limits it."""
@@ -4849,6 +4874,8 @@ class FlowDashApp(Viewer):
         if not self._still_let_in():
             self._end_session()
             return
+        if getattr(self, "_access_ended", False):
+            return
         try:
             await self._show_route()
             shown = self._shown_page
@@ -6763,7 +6790,11 @@ class FlowDashApp(Viewer):
             audit=audit,
             url_prefix=url_prefix,
             provider=None,
-            key=f"{fixed.path if fixed is not None else path}|{database_url or ''}",
+            # A project given in code with no file is its own app, however many there are.
+            key=(
+                f"{(fixed.path or f'project-{id(fixed)}') if fixed is not None else path}"
+                f"|{database_url or ''}"
+            ),
         )
         return gate, branding, contact
 

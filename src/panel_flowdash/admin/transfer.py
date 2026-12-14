@@ -446,6 +446,11 @@ class ProjectTransfer(Viewer):
             # Permissions the section's loader rejects are not written, so they lock no one out.
             return True
         identity = app._fresh_identity(config)
+        if directory_moves:
+            # The groups the directory being left gives don't count at the new one.
+            identity = _without_directory_groups(app, identity)
+            if identity is None:
+                return False
         if is_admin(identity, config.admin_groups, [*admins, *env_admins()]):
             return True
         return not directory_moves and app._directory_admin(identity)
@@ -528,3 +533,26 @@ TRANSFER = ProjectSection(
     settings_view=transfer_admin,
     group="Content",
 )
+
+
+def _without_directory_groups(app, identity):
+    """Return *identity* without the groups the current user directory gives; None if unknown."""
+    import dataclasses
+
+    from panel_flowdash import users
+
+    gate = app._access_gate_now()
+    if gate is None or identity.oauth_user is None:
+        return identity
+    try:
+        email = users.signed_in_email(
+            identity.user_info, identity.oauth_user, gate.oauth_provider()
+        )
+        directory = gate.directory()
+        person = directory.person(email) if directory is not None and email else None
+    except Exception:
+        logger.exception("Could not read the importer's groups from the user directory")
+        return None
+    if person is None:
+        return identity
+    return dataclasses.replace(identity, groups=identity.groups - set(person.groups))

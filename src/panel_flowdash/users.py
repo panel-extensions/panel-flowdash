@@ -531,12 +531,33 @@ class UserDirectory:
         """Give the member *email* *groups*; False if they are not a member."""
         return self._update_member(email, groups_json=json.dumps(list(_groups(groups))))
 
+    def _lock_email(self, conn, email: str) -> None:
+        """Hold *email*'s access in this workspace until the transaction *conn* ends.
+
+        Invite, revoke, remove, withdraw and consume take it before they read
+        or write invites, so they run one after the other per address, even
+        when the invite rows they would lock come and go meanwhile. SQLite
+        holds the whole database for a write transaction already.
+        """
+        import sqlalchemy as sa
+
+        dialect = self.db.dialect
+        key = f"flowdash-access|{self.db.prefix}|{self.workspace}|{normalize_email(email)}"
+        if dialect == "postgresql":
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key}
+            )
+        elif dialect != "sqlite":
+            users = self._users
+            user_id = self._user_id(conn, email)
+            conn.execute(sa.select(users.c.id).where(users.c.id == user_id).with_for_update())
+
     def _withdraw_invites(self, conn, email: str) -> int:
         """Delete *email*'s pending invites in the transaction *conn*; return how many.
 
-        A sign-in using one at the same time holds its row lock, so either it
-        finishes first (and the revocation written after it holds) or the
-        invite is gone before it can be used.
+        Callers hold `_lock_email`, so a sign-in or a replacement invite at
+        the same time either finishes first (and what is written after it
+        holds) or runs after this transaction commits.
         """
         import sqlalchemy as sa
 
@@ -563,6 +584,7 @@ class UserDirectory:
         members = self._members
 
         def work(conn):
+            self._lock_email(conn, email)
             self._withdraw_invites(conn, email)
             user_id = self._user_id(conn, email)
             now = _now()
@@ -603,6 +625,7 @@ class UserDirectory:
         now = _now()
 
         def work(conn):
+            self._lock_email(conn, email)
             self._withdraw_invites(conn, email)
             row = conn.execute(
                 sa.select(users.c.id).where(users.c.email == normalize_email(email))
@@ -661,6 +684,8 @@ class UserDirectory:
 
         def work(conn):
             made = []
+            for email in sorted(addresses):
+                self._lock_email(conn, email)
             for email in addresses:
                 self._withdraw_invites(conn, email)
                 values = {
@@ -737,6 +762,7 @@ class UserDirectory:
             ).first()
             if row is None:
                 return None
+            self._lock_email(conn, row.email)
             # Only while still pending: a sign-in using it meanwhile wins.
             done = conn.execute(
                 sa.delete(invites).where(invites.c.id == row.id, invites.c.consumed_at.is_(None))
@@ -758,6 +784,7 @@ class UserDirectory:
         email = normalize_email(email)
 
         def work(conn):
+            self._lock_email(conn, email)
             row = conn.execute(
                 self.db.lock(
                     invites,
@@ -964,9 +991,12 @@ def directory_for(
 
     if project is not None and getattr(project, "path", None):
         project_dir = Path(project.path).parent
+    from panel_flowdash.project import ProjectError
+
     try:
-        database = database_config(database_url, project)
-    except ValueError as exc:
+        # As the file has it now: another process may have pointed it elsewhere.
+        database = database_config(database_url, project, fresh=True)
+    except (ValueError, OSError, ProjectError) as exc:
         raise DirectoryUnavailable(f"The project's database setting is invalid: {exc}") from exc
     where = directory_url(
         users_section(project, strict=True), database, project_dir, create=create
@@ -1341,7 +1371,7 @@ class AccessGate:
             directory = self.directory(create=True)
             if directory is None:
                 if decision.reason == "invite":
-                    return Decision(False, "unavailable", email=email)
+                    return Decision(False, "unavailable", email=email, mode=decision.mode)
                 return decision
             if decision.reason == "invite":
                 used = directory.consume(email, name=name)
@@ -1357,8 +1387,10 @@ class AccessGate:
                 else:
                     person = directory.person(email)
                     if person is None or not person.active:
-                        return Decision(False, "not_invited", email=email)
-                    decision = Decision(True, "member", person.role, email=email)
+                        return Decision(False, "not_invited", email=email, mode=decision.mode)
+                    decision = Decision(
+                        True, "member", person.role, email=email, mode=decision.mode
+                    )
             directory.see(
                 email,
                 name=name,
@@ -1369,7 +1401,7 @@ class AccessGate:
         except Exception:
             logger.exception("Could not update the user directory for %s", email)
             if decision.reason == "invite":
-                return Decision(False, "unavailable", email=email)
+                return Decision(False, "unavailable", email=email, mode=decision.mode)
         return decision
 
     def refuse(self, decision: Decision, user: str | None) -> None:
@@ -1484,12 +1516,15 @@ def check_request(
     for one in gates:
         decision = one.check(user_info, user)
         if decision.allowed and decision.reason == "invite":
-            decision = Decision(False, "not_invited", email=decision.email)
+            decision = Decision(False, "not_invited", email=decision.email, mode=decision.mode)
         if not decision.allowed:
             one.refuse(decision, user)
             return decision
         if allowed is None or decision.reason == "admin":
             allowed = decision
+    if allowed is not None and len(gates) > 1:
+        # A path no app claims: everyone must let them in, but no app's role counts here.
+        allowed = Decision(True, "signed_in", email=allowed.email, mode=allowed.mode)
     inner = getattr(current, "_flowdash_inner", current)
     if inner is not None:
         try:
@@ -1551,8 +1586,29 @@ def _gates_for(gates: t.Sequence[AccessGate], path: str | None) -> list[AccessGa
     return list(gates)
 
 
-def _literal_routes(gate: AccessGate) -> set[str]:
-    return {f"{gate.url_prefix}{route}" for route in gate.routes}
+def _probes(gate: AccessGate, other: AccessGate) -> set[str]:
+    """Return paths *gate* serves that would tell whether *other* serves any of them too.
+
+    Its literal routes, paths at and below its URL prefix, and its sign-in
+    pages when the prefixes differ (with the same prefix they are shared).
+    """
+    prefix = gate.url_prefix
+    probes = {f"{prefix}{r}" for r in gate.routes if re.escape(r) == r}
+    probes |= {prefix or "/", f"{prefix}/", f"{prefix}/x", f"{prefix}/x/x"}
+    if prefix != other.url_prefix:
+        probes |= {
+            f"{prefix}{NO_ACCESS_ROUTE}",
+            f"{prefix}{INVITE_ROUTE}",
+            f"{prefix}{INVITE_ROUTE}/x",
+        }
+    return {p for p in probes if gate.serves(p)}
+
+
+def _overlap(one: AccessGate, other: AccessGate) -> bool:
+    """Whether a request path could belong to both *one*'s and *other*'s app."""
+    return any(other.serves(p) for p in _probes(one, other)) or any(
+        one.serves(p) for p in _probes(other, one)
+    )
 
 
 def install_gate(gate: AccessGate) -> None:
@@ -1574,7 +1630,7 @@ def install_gate(gate: AccessGate) -> None:
         if same_routes and other.key == gate.key:
             # The same app's routes built again.
             continue
-        if _literal_routes(other) & _literal_routes(gate):
+        if _overlap(other, gate):
             raise ValueError(
                 "Two apps in this process serve the same route; give each its own URL "
                 "prefix (build_routes(..., url_prefix=...)) so every request has one gate."
@@ -1589,6 +1645,38 @@ def install_gate(gate: AccessGate) -> None:
     setattr(authorize, _GATES_ATTR, tuple(gates))
     authorize._flowdash_inner = inner  # type: ignore[attr-defined]
     pn.config.authorize_callback = authorize
+
+
+def request_gate(path: str | None, bound: AccessGate | None = None) -> AccessGate | None:
+    """Return the gate of the app a request to *path* belongs to: *bound*, else the app serving it.
+
+    A path no app serves, such as its MCP sign-in routes, belongs to the
+    one app whose URL prefix it is under, the longest prefix winning; with
+    one app installed it owns every path. Raises `LookupError` when that
+    leaves several, so a request can't borrow one app's groups or role for
+    another.
+    """
+    import panel as pn
+
+    if bound is not None:
+        return bound
+    gates = getattr(pn.config.authorize_callback, _GATES_ATTR, ())
+    gate = _gate_for(gates, path)
+    if gate is not None or not gates:
+        return gate
+    if len(gates) == 1:
+        return gates[0]
+    path = path or "/"
+    under = [
+        g
+        for g in gates
+        if not g.url_prefix or path == g.url_prefix or path.startswith(f"{g.url_prefix}/")
+    ]
+    longest = max((len(g.url_prefix) for g in under), default=-1)
+    owners = [g for g in under if len(g.url_prefix) == longest]
+    if len(owners) != 1:
+        raise LookupError(f"Several apps are served and none of them serves {path!r}")
+    return owners[0]
 
 
 def installed_gate(path: str | None = None) -> AccessGate | None:
@@ -1636,6 +1724,7 @@ __all__ = [
     "is_email",
     "normalize_email",
     "open_directory",
+    "request_gate",
     "signed_in_email",
     "split_emails",
 ]

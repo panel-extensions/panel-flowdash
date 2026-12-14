@@ -429,7 +429,8 @@ class UsersAdmin(Viewer):
             for user, groups in (config.user_groups if config else {}).items():
                 code_groups[user] = set(groups)
             admin_groups = set(app._admin_groups())
-        locked = self._locked_admins()
+        # A login named admin in the file is the same person as its verified email.
+        locked = {aliases.get(k, k): v for k, v in self._locked_admins().items()}
         principals = {email: login for login, email in aliases.items()}
         file_people = {aliases.get(k, k): v for k, v in self._file_people().items()}
         names = dict.fromkeys(
@@ -651,19 +652,18 @@ class UsersAdmin(Viewer):
 
     def _menu(self, user: str, person: dict[str, t.Any], admins: int, locked: bool) -> list:
         audit = {"label": "Activity in Audit", "icon": "manage_search", "action": "audit"}
+        from_file = {
+            "label": "Remove from project file",
+            "icon": "delete_outline",
+            "action": "unfile",
+        }
         if locked or person["locked"]:
             return [audit]
-        if person["in_file"] and not person["member"]:
-            return [
-                audit,
-                {
-                    "label": "Remove from project file",
-                    "icon": "delete_outline",
-                    "action": "remove",
-                },
-            ]
         if not person["email"]:
-            return [audit]
+            return [audit, from_file] if person["in_file"] else [audit]
+        if person["in_file"] and not person["member"] and person["role"] is not None:
+            # Someone seen signing in whom the file gives groups: still theirs to revoke.
+            return [*self._menu(user, {**person, "in_file": False}, admins, locked), from_file]
         if person["role"] is None:
             return [
                 {
@@ -875,19 +875,28 @@ class UsersAdmin(Viewer):
 
         return bool(self._write(work))
 
+    def remove_from_file(self, user: str) -> bool:
+        """Drop *user*'s groups and settings from the project file's permissions."""
+        if not self._guard():
+            return False
+        person = self.people().get(user)
+        if person is None or not person["in_file"]:
+            return False
+
+        def work(_directory):
+            self._update_file_person(person["principal"], groups=None, assistant=None)
+            self._audit("remove", user, "removed from the project file")
+            return True
+
+        return bool(self._write(work, directory_needed=False))
+
     def remove(self, email: str) -> bool:
         """Drop the revoked *email* from the list, or a person only the project file names from it."""
         if not self._guard():
             return False
         person = self.people().get(email)
         if person is not None and person["in_file"] and not person["member"]:
-
-            def work(_directory):
-                self._update_file_person(person["principal"], groups=None, assistant=None)
-                self._audit("remove", email, "removed from the project file")
-                return True
-
-            return bool(self._write(work, directory_needed=False))
+            return self.remove_from_file(email)
 
         def work(directory):
             directory.remove(email)
@@ -1073,6 +1082,8 @@ class UsersAdmin(Viewer):
             self.restore(user)
         elif action == "remove":
             self.remove(user)
+        elif action == "unfile":
+            self.remove_from_file(user)
         elif action == "audit":
             self._show_activity(user)
 

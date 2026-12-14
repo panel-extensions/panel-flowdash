@@ -95,9 +95,12 @@ user directory or the project file can't be read, everyone is refused until it
 can, except admins named in `FLOWDASH_ADMINS` (and in the project file, while
 it can be read). Admin › Users then shows the error rather than a mode.
 
-Each app in a process needs routes of its own: building a second app whose
-routes overlap the first's raises unless you give it its own prefix with
-`FlowDashApp.build_routes(..., url_prefix="/other")`.
+Each app in a process needs routes of its own: building a second app that
+could answer any of the first's paths (the same routes, or a prefix such as
+`/admin` that the first app serves) raises; give it a prefix of its own with
+`FlowDashApp.build_routes(..., url_prefix="/other")`. The MCP sign-in routes of
+an app belong to the app whose prefix they sit under; with several apps and no
+such prefix they refuse signed-in requests rather than guess.
 
 ## Invite people
 
@@ -119,8 +122,8 @@ buttons to copy the link again or remove it.
 
 Each person's row has a menu to make them admin or member, open their activity
 in Audit and revoke access. Revoking ends their open sessions: the next change or click their page
-sends is dropped and the page is sent to the "not invited" page, and an idle
-tab follows within about 15 seconds. If you choose, you become the owner of
+sends is dropped, the page's timers stop and the page is sent to the "not
+invited" page; an idle tab follows within about 15 seconds. If you choose, you become the owner of
 their dashboards and reports. Revoking also withdraws an invite they had not
 used yet, so only an invite made after the revocation lets them back in.
 Their private chats stay private. A revoked person stays in the list, with
@@ -131,8 +134,9 @@ later they need an invite like anyone else.
 
 Groups picked for a person add to the groups their identity provider sends, so
 the same group names grant sharing, components and models as in
-[Manage Permissions](manage-permissions.md). Taking a group away applies to
-their open pages at their next change. Groups for someone without a
+[Manage Permissions](manage-permissions.md). Taking a group away retires
+their open pages at their next change or check: that change is dropped and the
+page reloads with the groups they have now. Groups for someone without a
 membership (an open mode let them in) are kept in the project file's
 permissions instead.
 
@@ -153,5 +157,9 @@ since all of them use the `default` workspace. Give each project its own
 `users.prefix` to keep them apart. Memberships, invites and the access mode
 carry a workspace key for later; the table of people itself is shared by every
 project using the same database and prefix. A configured database that can't be opened
-is an error; FlowDash never falls back to `.flowdash/users.db` instead. The user
+is an error; FlowDash never falls back to `.flowdash/users.db` instead. The
+`database` and `users` settings are read from the project file on every
+request, so pointing them elsewhere, from Admin or another process, applies at
+once. An import that changes their URL or table prefix asks first whether you
+would still be an admin without the groups the old directory gives you. The user
 directory needs the `sql` extra (`pip install "panel-flowdash[sql]"`).

@@ -167,7 +167,7 @@ def _admins_may_exist(current_auth_config, project_file: Path | None, project_di
     """Whether any admin source names an admin, or can't be read, so no default link is offered."""
     try:
         return bool(
-            current_auth_config().admin_groups
+            current_auth_config(strict=True).admin_groups
             or _project_admins(project_file, project_dir)
             or _other_admins_exist()
         )
@@ -189,10 +189,10 @@ def _project_auth_config(
 
     path = project_file or project_dir / PROJECT_FILE
 
-    def current() -> AuthConfig:
-        # Raises PermissionsUnavailable for a broken file with nothing read before; the
-        # authorize callback then denies.
-        return effective_auth_config(auth_config, project_permissions(path), in_code)
+    def current(strict: bool = False) -> AuthConfig:
+        # Raises PermissionsUnavailable for a broken file with nothing read before, or
+        # with *strict* for any broken file; the authorize callback then denies.
+        return effective_auth_config(auth_config, project_permissions(path, strict), in_code)
 
     return current
 
