@@ -20,7 +20,6 @@ import re
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
 from panel.viewable import Viewable
@@ -37,6 +36,7 @@ from panel_agents.components.answer_card import (
     table_html as _pa_table_html,
 )
 
+from panel_flowdash.ui._material import Reveal
 from panel_flowdash.ui.add_to_menu import AddTarget, AddToMenu
 from panel_flowdash.ui.chips import chip_sx
 from panel_flowdash.ui.controls_bar import STICKY_CLASS
@@ -320,7 +320,7 @@ class AnswerCard(_BaseAnswerCard):
     *refine*, *feedback*, *comment*, *slot*, *builds_on_key*) to
     :class:`panel_agents.AnswerCard`, gating every action on server-side state,
     wrapping tabular data with :func:`~panel_flowdash.value_text.safe_frame`,
-    and hosting FlowDash's lazy :class:`AddToMenu`, :class:`pmui.Reveal`
+    and hosting FlowDash's lazy :class:`AddToMenu`, :class:`Reveal`
     scroller and docked hover slot in ``overlay``.
     """
 
@@ -376,7 +376,7 @@ class AnswerCard(_BaseAnswerCard):
         self._builds_on_key = builds_on_key
         self._add_menu: AddToMenu | None = None
         self._add_menu_view: Viewable | None = None
-        self._scroller: pmui.Reveal | None = None
+        self._scroller: Reveal | None = None
         self._slot_bridge: SlotBridge | None = None
         self._overlay_row: pn.Row | None = None
         self._busy = False
@@ -540,7 +540,7 @@ class AnswerCard(_BaseAnswerCard):
         if self._builds_on_key is None:
             return
         if self._scroller is None:
-            self._scroller = pmui.Reveal(settled=True, sticky_class=STICKY_CLASS)
+            self._scroller = Reveal(settled=True, sticky_class=STICKY_CLASS)
             self._sync_overlay()
         self._scroller.scroll_to(self._builds_on_key, highlight=False, block="nearest")
 

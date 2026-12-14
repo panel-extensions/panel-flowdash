@@ -6,7 +6,7 @@ import io
 import logging
 import typing as t
 
-import panel_material_ui as pmui
+import panel as pn
 import param
 
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
@@ -35,7 +35,7 @@ class ReportExport(param.Parameterized):
         from panel_flowdash.export import FORMATS
 
         super().__init__(**params)
-        self.button = pmui.Button(
+        self.button = pn.ui.Button(
             label="Export",
             icon="download",
             variant="text",
@@ -45,7 +45,7 @@ class ReportExport(param.Parameterized):
             css_classes=["fd-report-export"],
         )
         self.button.on_click(lambda _event: self.open())
-        self._format = pmui.RadioBoxGroup(
+        self._format = pn.ui.RadioBoxGroup(
             label="Format",
             options={f.label: f.name for f in FORMATS.values()},
             value="html",
@@ -53,13 +53,13 @@ class ReportExport(param.Parameterized):
             margin=(0, 0, 8, 0),
             css_classes=["fd-report-export-format"],
         )
-        self._pending = pmui.Switch(
+        self._pending = pn.ui.Switch(
             label=PENDING_LABEL,
             value=False,
             margin=(0, 0, 8, 0),
             css_classes=["fd-report-export-pending"],
         )
-        self._note = pmui.Typography(
+        self._note = pn.ui.Typography(
             EXPORT_NOTE, variant="body2", margin=0, sx={"color": "text.secondary"}
         )
         self._cancel = cancel_button()

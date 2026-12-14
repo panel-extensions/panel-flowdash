@@ -1,7 +1,6 @@
 """Shows whether the quality gate let the selection through, failures included."""
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 
 from panel_flowdash import register
@@ -56,7 +55,7 @@ class app(pn.viewable.Viewer):
                 "Gate status",
                 pn.bind(lambda a: "" if a["title"] else "Waiting for the gate", alert),
             ),
-            pmui.Alert(
+            pn.ui.Alert(
                 title=pn.bind(lambda a: a["title"], alert),
                 object=pn.bind(lambda a: a["object"], alert),
                 severity=pn.bind(lambda a: a["severity"], alert),

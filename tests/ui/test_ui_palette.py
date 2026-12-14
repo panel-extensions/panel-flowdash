@@ -3,7 +3,6 @@
 import re
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 from panel.tests.util import wait_until
 
@@ -115,7 +114,7 @@ def test_slash_focuses_search_and_typing_filters(page):
 
 def test_slash_in_another_field_is_typed_not_captured(page):
     editor = _editor()
-    other = pmui.TextInput(label="Other", placeholder="Other field")
+    other = pn.ui.TextInput(label="Other", placeholder="Other field")
     serve_component(page, pn.Column(other, editor))
 
     field = page.get_by_placeholder("Other field")

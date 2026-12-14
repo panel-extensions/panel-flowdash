@@ -17,7 +17,6 @@ from typing import ClassVar
 
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 import panel_reactflow as pr
 import param
 import pytest
@@ -389,7 +388,7 @@ class TestBuiltinWidgets:
 
         editor.graph.get_state(src).bound = 0.5
         assert editor.connect(src, "bound", dst, "start") is True
-        assert widget.format == pmui.FloatSlider.param.format.default
+        assert widget.format == pn.ui.FloatSlider.param.format.default
         assert type(state.selected) is float
 
         editor.graph.get_config_state(dst).number_type = "integer"
@@ -401,7 +400,7 @@ class TestBuiltinWidgets:
         editor = FlowDash({}, notifications=False)
         dst = editor.add_component("Widgets/Slider", config={"number_type": "float"})
         assert type(editor.graph.get_state(dst).selected) is float
-        assert editor._tile_objects[-1].format == pmui.FloatSlider.param.format.default
+        assert editor._tile_objects[-1].format == pn.ui.FloatSlider.param.format.default
 
     def test_builtin_config_roundtrips(self):
         editor = FlowDash({}, notifications=False)
@@ -1760,7 +1759,7 @@ class TestDisplayModes:
         assert not editor._tile_grid.card
 
     async def test_toolbar_extra_is_seated_in_the_bar_actions(self):
-        button = pmui.Button(label="Share")
+        button = pn.ui.Button(label="Share")
         editor = FlowDash(COMPONENTS, notifications=False, toolbar_extra=[button])
         actions = editor._dashboard_bar._actions.objects
         assert actions.index(editor._settings_button) < actions.index(button)
@@ -1772,7 +1771,7 @@ class TestDisplayModes:
         assert actions.index(button) < actions.index(bar.overflow)
 
     async def test_toolbar_extra_updates_reactively(self, editor):
-        button = pmui.Button(label="Later")
+        button = pn.ui.Button(label="Later")
         editor.toolbar_extra = [button]
         assert button in editor._dashboard_bar._actions.objects
 
@@ -2755,7 +2754,7 @@ def _tile(editor, index=0):
 
 def _sections(sheet):
     """The sheet's output tabs, as (label, section) pairs."""
-    (tabs,) = sheet.select(pmui.Tabs)
+    (tabs,) = sheet.select(pn.ui.Tabs)
     return list(zip(tabs._names, tabs.objects, strict=True))
 
 
@@ -2928,7 +2927,7 @@ class TestInspectOutputs:
         _, label_section = _sections(editor._inspect_dialog)[1]
         assert isinstance(label_section[-1][-1], pn.pane.JSON)
         assert not any(
-            isinstance(obj, pn.pane.Markdown) and not isinstance(obj, pmui.Typography)
+            isinstance(obj, pn.pane.Markdown) and not isinstance(obj, pn.ui.Typography)
             for obj in label_section
         )
 
@@ -2941,7 +2940,7 @@ class TestInspectOutputs:
 
         sheet = editor._inspect_dialog
         assert sheet.open
-        alerts = sheet.select(pmui.Alert)
+        alerts = sheet.select(pn.ui.Alert)
         assert len(alerts) == 2
         assert "no explanation today" in alerts[0].object
         assert alerts[0].severity == "error"
@@ -3063,7 +3062,7 @@ class TestInspectOutputs:
 
         sheet = editor._inspect_dialog
         notice = sheet.objects[1]
-        assert isinstance(notice, pmui.Alert)
+        assert isinstance(notice, pn.ui.Alert)
         assert notice.severity == "info"
         assert "Waiting for Company" in notice.object
         assert "No value yet" in _texts(sheet)
@@ -3071,7 +3070,7 @@ class TestInspectOutputs:
         editor.graph.get_state(instance_id).company = "ACME"
         self._click(editor, instance_id)
 
-        assert not sheet.select(pmui.Alert)
+        assert not sheet.select(pn.ui.Alert)
         assert 4 in [pane.object for pane in sheet.select(pn.pane.JSON)]
 
     async def test_app_passes_the_switch_to_its_editor(self):
@@ -3462,7 +3461,7 @@ class TestFailurePropagation:
         )
 
         assert isinstance(shown[0], param.ReactiveError)
-        assert isinstance(editor._value_preview(shown[0]), pmui.Alert)
+        assert isinstance(editor._value_preview(shown[0]), pn.ui.Alert)
 
     async def test_failure_during_load_marks_the_canvas(self, editor):
         """A failure raised while a dashboard loads reaches nodes and edges still being batched."""
@@ -3553,7 +3552,7 @@ class TestFailurePropagation:
         editor.mode = "dashboard"
         editor._inspect_tiles[src]._on_inspect()
 
-        (alert,) = editor._inspect_dialog.select(pmui.Alert)
+        (alert,) = editor._inspect_dialog.select(pn.ui.Alert)
         assert alert.severity == "error"
         assert "ZeroDivisionError" in alert.objects[0].object
 
@@ -4360,8 +4359,8 @@ class TestSettingsForm:
 
     async def test_tile_settings_are_switches(self, editor):
         widgets = editor._settings_view._extra_form._widgets
-        assert isinstance(widgets["tile_cards"], pmui.Switch)
-        assert isinstance(widgets["tile_titles"], pmui.Switch)
+        assert isinstance(widgets["tile_cards"], pn.ui.Switch)
+        assert isinstance(widgets["tile_titles"], pn.ui.Switch)
         assert widgets["tile_cards"].label == "Frame tiles"
         assert widgets["tile_titles"].label == "Show tile titles"
 

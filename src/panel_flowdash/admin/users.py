@@ -21,7 +21,6 @@ import typing as t
 from dataclasses import replace
 
 import panel as pn
-import panel_material_ui as pmui
 from panel.viewable import Viewer
 
 from panel_flowdash import users
@@ -153,9 +152,9 @@ def invite_message(inviter: str, title: str, url: str, note: str | None = None) 
     return text
 
 
-def _copy_button(text: str, label: str = "Copy link", **params) -> pmui.Button:
+def _copy_button(text: str, label: str = "Copy link", **params) -> pn.ui.Button:
     params.setdefault("variant", "text")
-    button = pmui.Button(label=label, icon="content_copy", margin=0, **params)
+    button = pn.ui.Button(label=label, icon="content_copy", margin=0, **params)
     button.js_on_click(code=f"navigator.clipboard?.writeText({json.dumps(text)})")
     return button
 
@@ -170,10 +169,10 @@ class UsersAdmin(Viewer):
         self._app: FlowDashApp | None = current_app()
         self._unreachable = False
         self._audit_failed = False
-        self._alert = pmui.Alert(
+        self._alert = pn.ui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
-        self._invite_button = pmui.Button(
+        self._invite_button = pn.ui.Button(
             label="Invite people",
             icon="person_add",
             variant="contained",
@@ -184,7 +183,7 @@ class UsersAdmin(Viewer):
         #: Shown in the admin page's header, at the right of the section's title.
         self.header_actions = [self._invite_button]
         self._summary = cell("", stylesheets=[_SUMMARY_CSS], css_classes=["flowdash-users-mode"])
-        self._change = pmui.Button(
+        self._change = pn.ui.Button(
             label="Change",
             variant="text",
             margin=0,
@@ -813,7 +812,7 @@ class UsersAdmin(Viewer):
     # Dialogs
     # ------------------------------------------------------------------
 
-    def _open(self, dialog: pmui.Dialog):
+    def _open(self, dialog: pn.ui.Dialog):
         self._dialog_slot[:] = [dialog]
         dialog.open = True
 
@@ -835,14 +834,14 @@ class UsersAdmin(Viewer):
 
     def open_links(
         self, invites: list[users.Invite], note: str | None = None
-    ) -> pmui.Dialog | None:
+    ) -> pn.ui.Dialog | None:
         """Open the dialog listing *invites*' links to copy."""
         if not self._guard():
             return None
         prefix = self._prefix()
         rows = [
             pn.Row(
-                pmui.Typography(invite.email, margin=0, sx={"flex": "1 1 auto"}),
+                pn.ui.Typography(invite.email, margin=0, sx={"flex": "1 1 auto"}),
                 cell(chip("Admin" if invite.role == users.ADMIN else "Member"), sizing_mode=None),
                 _copy_button(invite_url(invite.id, prefix)),
                 margin=0,
@@ -858,7 +857,7 @@ class UsersAdmin(Viewer):
             for invite in invites
         ]
         message = invite_message(self._actor_name(), self._title(), invite_url(None, prefix), note)
-        text = pmui.TextAreaInput(
+        text = pn.ui.TextAreaInput(
             label="Or copy one message for everyone",
             value=message,
             disabled=True,
@@ -867,7 +866,7 @@ class UsersAdmin(Viewer):
         )
         count = len(invites)
         dialog = make_dialog(
-            pmui.Typography(
+            pn.ui.Typography(
                 "Send each person their link. The link explains who invited them and opens the "
                 "sign-in; it isn't a password, so forwarding it lets no one else in.",
                 variant="body2",
@@ -936,7 +935,7 @@ class InviteDialog:
     def __init__(self, section: UsersAdmin, has_access: set[str]):
         self.section = section
         self._has_access = has_access
-        self.emails = pmui.TextAreaInput(
+        self.emails = pn.ui.TextAreaInput(
             label="Email addresses",
             placeholder="ada@example.com, grace@example.org",
             rows=3,
@@ -944,13 +943,13 @@ class InviteDialog:
             css_classes=["flowdash-users-emails"],
         )
         self.preview = cell("", css_classes=["flowdash-users-email-chips"])
-        self.role = pmui.RadioButtonGroup(
+        self.role = pn.ui.RadioButtonGroup(
             options={"Member": users.MEMBER, "Admin": users.ADMIN},
             value=users.MEMBER,
             margin=0,
             css_classes=["flowdash-users-role"],
         )
-        self.note = pmui.TextAreaInput(
+        self.note = pn.ui.TextAreaInput(
             label="Note (optional)", rows=2, sizing_mode="stretch_width"
         )
         self.submit = primary_button(
@@ -960,7 +959,7 @@ class InviteDialog:
         self.emails.param.watch(self._update, "value_input")
         self.emails.param.watch(self._update, "value")
         self.dialog = make_dialog(
-            pmui.Typography(
+            pn.ui.Typography(
                 f"They {sign_in_with()} as that address. The first sign-in uses up the invite.",
                 variant="body2",
                 sx={"color": "text.secondary"},
@@ -969,7 +968,7 @@ class InviteDialog:
             self.emails,
             self.preview,
             caption("Paste a list: commas, spaces and new lines split it. Matching ignores case."),
-            pn.Column(pmui.Typography("Role", variant="body2", margin=0), self.role, margin=0),
+            pn.Column(pn.ui.Typography("Role", variant="body2", margin=0), self.role, margin=0),
             caption(
                 "Members open what's shared with them and ask questions. Admins also open Admin."
             ),
@@ -1012,7 +1011,7 @@ class AccessDialog:
         self.section = section
         self.settings = settings
         locked = settings.locked
-        self.mode = pmui.RadioBoxGroup(
+        self.mode = pn.ui.RadioBoxGroup(
             options={label: mode for mode, label in users.MODES.items()},
             value=settings.mode,
             inline=False,
@@ -1021,7 +1020,7 @@ class AccessDialog:
             css_classes=["flowdash-users-mode-choice"],
         )
         self.help = caption("")
-        self.domains = pmui.TextInput(
+        self.domains = pn.ui.TextInput(
             label="Domains",
             placeholder="example.com, example.org",
             value=", ".join(settings.domains),
@@ -1029,7 +1028,7 @@ class AccessDialog:
             sizing_mode="stretch_width",
             css_classes=["flowdash-users-domains"],
         )
-        self.warning = pmui.Alert(
+        self.warning = pn.ui.Alert(
             object=(
                 "Anyone with an account will get in and see every dashboard, report and data "
                 'source shared with everyone. Check Permissions → "Without sharing rules" '
@@ -1039,7 +1038,7 @@ class AccessDialog:
             sizing_mode="stretch_width",
             margin=0,
         )
-        self.contact = pmui.TextInput(
+        self.contact = pn.ui.TextInput(
             label="Contact for people who are refused",
             placeholder="Ada Lovelace <ada@example.com>",
             value=settings.contact,
@@ -1051,7 +1050,7 @@ class AccessDialog:
             notes.append(caption(f"Set in the project file: {', '.join(sorted(locked))}."))
         if not pn.config.oauth_provider:
             notes.append(
-                pmui.Alert(
+                pn.ui.Alert(
                     object=(
                         "Sign-in isn't set up for this server, so everyone is the same account. "
                         "These settings apply once it is (see the docs on signing in)."
@@ -1066,7 +1065,7 @@ class AccessDialog:
         self.mode.param.watch(self._update, "value")
         self._update()
         self.dialog = make_dialog(
-            pmui.Typography(
+            pn.ui.Typography(
                 "Everyone signs in first; this decides who gets in. Admins always do.",
                 variant="body2",
                 sx={"color": "text.secondary"},

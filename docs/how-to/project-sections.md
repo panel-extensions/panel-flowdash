@@ -199,7 +199,7 @@ have the page open: `current_app()` returns the app while the view is
 built, and its `still_admin()` reads the project file again.
 
 ```python
-import panel_material_ui as pmui
+import panel as pn
 
 from panel_flowdash.admin import current_app
 
@@ -207,15 +207,15 @@ from panel_flowdash.admin import current_app
 def branding_settings(project, editable):
     app = current_app()
     branding = project.get("branding") or Branding(logo="")
-    logo = pmui.TextInput(label="Logo", value=branding.logo, disabled=not editable)
-    save = pmui.Button(label="Save", disabled=not editable)
+    logo = pn.ui.TextInput(label="Logo", value=branding.logo, disabled=not editable)
+    save = pn.ui.Button(label="Save", disabled=not editable)
 
     def on_save(event):
         if app is None or app.still_admin():
             project.set("branding", Branding(logo.value, branding.accent))
 
     save.on_click(on_save)
-    return pmui.Column(logo, save)
+    return pn.ui.Column(logo, save)
 
 
 BRANDING = ProjectSection(
@@ -285,14 +285,14 @@ the section's form, `wizard_view=lambda project: SettingsForm(project,
 "limits", LIMIT_GROUPS)`; a `WizardStep` lays out its own page:
 
 ```python
-import panel_material_ui as pmui
+import panel as pn
 from panel_flowdash.admin import WizardStep
 
 
 class LimitsStep(WizardStep):
     def __init__(self, project):
         super().__init__(project, title="Limits", heading="Row limits")
-        self.rows = pmui.IntInput(label="Rows", value=1000)
+        self.rows = pn.ui.IntInput(label="Rows", value=1000)
 
     def changes(self):
         return {"limits": {"rows": self.rows.value}}

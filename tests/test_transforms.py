@@ -1,7 +1,7 @@
 """Tests for edge transforms: the step operations, graph wiring and persistence."""
 
 import pandas as pd
-import panel_material_ui as pmui
+import panel as pn
 import param
 import pytest
 from panel.viewable import Viewer
@@ -386,7 +386,7 @@ def test_labels_of_crossing_transformed_edges_merge_into_one_with_a_count():
 
 
 def _texts(view):
-    return [t.object for t in view._body.select(pmui.Typography)]
+    return [t.object for t in view._body.select(pn.ui.Typography)]
 
 
 class TestTransformEditor:
@@ -417,7 +417,7 @@ class TestTransformEditor:
         editor, key, edge_id, view = _editor_with_edge()
         view.__panel__()
         view._toggle(1)
-        how = next(w for w in view._body.select(pmui.Select) if w.label == "How")
+        how = next(w for w in view._body.select(pn.ui.Select) if w.label == "How")
         how.value = "max"
 
         assert editor.graph.get_state(key[2]).total == 40
@@ -461,7 +461,7 @@ class TestTransformEditor:
         view._remove(0)
 
         assert "Aggregate needs a Series or list, not a table." in _texts(view)
-        (add,) = (b for b in view._body.select(pmui.Button) if b.label == "Add step")
+        (add,) = (b for b in view._body.select(pn.ui.Button) if b.label == "Add step")
         assert add.disabled
         assert view.issue == "Aggregate step"
 
@@ -480,7 +480,7 @@ class TestTransformEditor:
             transform=[{"op": "filter", "column": "mw", "comparison": ">"}, *TOTAL_MW]
         )
         view.__panel__()
-        value = next(w for w in view._body.select(pmui.TextInput) if w.label == "Value")
+        value = next(w for w in view._body.select(pn.ui.TextInput) if w.label == "Value")
         value.value = "15"
 
         assert editor.graph.get_edge_transform(*key)[0]["value"] == 15

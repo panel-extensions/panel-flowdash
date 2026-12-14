@@ -12,7 +12,6 @@ import math
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -133,12 +132,12 @@ def band_edges_css(width: float | None) -> str:
 """
 
 
-def _caption(text: str, **kwargs) -> pmui.Typography:
-    return pmui.Typography(text, variant="caption", sx={"color": "text.secondary"}, **kwargs)
+def _caption(text: str, **kwargs) -> pn.ui.Typography:
+    return pn.ui.Typography(text, variant="caption", sx={"color": "text.secondary"}, **kwargs)
 
 
-def _heading(text: str, margin=(16, 0, 8, 0)) -> pmui.Typography:
-    return pmui.Typography(text, variant="subtitle2", margin=margin, sx=_SECTION_SX)
+def _heading(text: str, margin=(16, 0, 8, 0)) -> pn.ui.Typography:
+    return pn.ui.Typography(text, variant="subtitle2", margin=margin, sx=_SECTION_SX)
 
 
 class LayoutPanel(Viewer):
@@ -160,11 +159,11 @@ class LayoutPanel(Viewer):
         super().__init__(**params)
         self._syncing = False
         self._listed: list[OffGrid] | None = None
-        self.band_select = pmui.RadioButtonGroup(
+        self.band_select = pn.ui.RadioButtonGroup(
             options={}, size="small", sizing_mode="stretch_width", margin=(0, 0, 8, 0)
         )
         self.band_summary = _caption("", margin=0)
-        self.reset_band_button = pmui.Button(
+        self.reset_band_button = pn.ui.Button(
             label="Reset to automatic",
             icon="restart_alt",
             variant="text",
@@ -309,7 +308,7 @@ class LayoutPanel(Viewer):
             ),
         ]
         if entry.restorable:
-            show = pmui.Button(
+            show = pn.ui.Button(
                 label="Show",
                 icon="visibility",
                 variant="text",
@@ -325,7 +324,7 @@ class LayoutPanel(Viewer):
                 i for i in self.editor._tile_items if i["instance_id"] == entry.instance_id
             )
             objects += move_buttons(self.editor, item, areas=[GRID], margin=0)
-        return pmui.Paper(
+        return pn.ui.Paper(
             pn.Row(*objects, margin=0, sizing_mode="stretch_width", align="center"),
             variant="outlined",
             margin=(0, 0, 8, 0),

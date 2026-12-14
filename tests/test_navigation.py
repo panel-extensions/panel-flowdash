@@ -13,7 +13,6 @@ from functools import partial
 from types import SimpleNamespace
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from bokeh.document import Document
@@ -422,7 +421,7 @@ class TestStaleNavigation:
         await asyncio.wait_for(cancelled.wait(), 1)
         await asyncio.wait_for(first, 1)
 
-        assert not any(isinstance(obj, pmui.Column) for obj in app._page.main)
+        assert not any(isinstance(obj, pn.ui.Column) for obj in app._page.main)
 
     async def test_cancelling_navigation_itself_propagates(self, app):
         started = asyncio.Event()
@@ -1257,14 +1256,14 @@ class TestOverlay:
     def test_the_overlay_exists_without_a_served_document(self, tmp_path):
         assert pn.state.curdoc is None
         app = FlowDashApp(project_dir=tmp_path, store=AssetStore(tmp_path / "test.db"))
-        dialog = pmui.Dialog("About", open=False)
+        dialog = pn.ui.Dialog("About", open=False)
         app.overlay.append(dialog)
         assert list(app.overlay) == [dialog]
         assert app.overlay not in app._page_dialogs
 
     async def test_every_page_lays_out_the_overlay_and_keeps_its_state(self, app):
         dashboard = _dashboard(app, "Plant", "Analytics/chart")
-        dialog = pmui.Dialog("About", open=False)
+        dialog = pn.ui.Dialog("About", open=False)
         app.overlay.append(dialog)
         paths = (
             "/",
@@ -1281,12 +1280,12 @@ class TestOverlay:
             assert app.overlay[0] is dialog and dialog.open, path
 
     async def test_a_new_dashboard_lays_out_the_overlay(self, app):
-        app.overlay.append(pmui.Dialog("About", open=False))
+        app.overlay.append(pn.ui.Dialog("About", open=False))
         app._create_new_dashboard("Fresh")
         assert app.overlay in list(app._page.main)
 
     async def test_the_access_denied_page_lays_out_the_overlay(self, app):
-        app.overlay.append(pmui.Dialog("Sign in", open=True))
+        app.overlay.append(pn.ui.Dialog("Sign in", open=True))
         app._permissions_error = "Permissions could not be read."
         await _goto(app, "/")
         assert "Access is denied" in app._page.main[0].object

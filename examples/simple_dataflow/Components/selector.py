@@ -1,6 +1,6 @@
 """A selector component that outputs a chosen category."""
 
-import panel_material_ui as pmui
+import panel as pn
 
 from panel_flowdash import register
 
@@ -12,7 +12,7 @@ from panel_flowdash import register
     provides=[{"key": "category", "type": "str"}],
 )
 def app(config):
-    widget = pmui.Select(
+    widget = pn.ui.Select(
         label="Category",
         options=["Electronics", "Clothing", "Food", "Books"],
         value="Electronics",

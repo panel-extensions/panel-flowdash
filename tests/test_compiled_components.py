@@ -7,7 +7,7 @@ import panel as pn
 import pytest
 from bokeh.embed.bundle import extension_dirs
 from panel.models.esm import ESMBundle
-from panel_material_ui.base import MaterialUIComponent
+from panel.ui.base import MaterialUIComponent
 from pyviz_comms import Comm
 from tornado.httpclient import AsyncHTTPClient
 

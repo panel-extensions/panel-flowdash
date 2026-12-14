@@ -14,7 +14,6 @@ import typing as t
 from collections.abc import Callable, Iterable, Sequence
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.util import edit_readonly
 from panel.viewable import Viewer
@@ -80,7 +79,7 @@ def known_principals(app: t.Any = None, project: t.Any = None) -> tuple[list[str
     return sorted(users), sorted(groups)
 
 
-def _set_text(widget: pmui.TextInput, text: str) -> None:
+def _set_text(widget: pn.ui.TextInput, text: str) -> None:
     with edit_readonly(widget):
         widget.param.update(value=text, value_input=text)
 
@@ -178,7 +177,7 @@ class PermissionEditor(Viewer):
             "deny_groups": "",
         }
 
-        self._title = pmui.Typography(title, variant="subtitle2", margin=0)
+        self._title = pn.ui.Typography(title, variant="subtitle2", margin=0)
         self._caption = caption(caption_text, margin=(2, 0, 4, 0)) if caption_text else None
         self._effective_cell = cell(
             "",
@@ -191,7 +190,7 @@ class PermissionEditor(Viewer):
             sizing_mode="stretch_width",
             visible=False,
         )
-        self._lockout_warn = pmui.Alert(
+        self._lockout_warn = pn.ui.Alert(
             object="",
             severity="warning",
             visible=False,
@@ -199,7 +198,7 @@ class PermissionEditor(Viewer):
             margin=0,
             css_classes=["flowdash-permission-lockout-warning"],
         )
-        self._alert = pmui.Alert(
+        self._alert = pn.ui.Alert(
             object="",
             severity="error",
             visible=False,
@@ -213,7 +212,7 @@ class PermissionEditor(Viewer):
         self._deny_users = self._make_input("deny_users", "Deny users", "e.g. contractor")
         self._deny_groups = self._make_input("deny_groups", "Deny groups", "e.g. guests")
 
-        self._clear_btn = pmui.Button(
+        self._clear_btn = pn.ui.Button(
             label="Clear rule",
             variant="text",
             color="default",
@@ -222,7 +221,7 @@ class PermissionEditor(Viewer):
             css_classes=["flowdash-permission-clear"],
         )
         self._clear_btn.on_click(lambda _event: self.clear())
-        self._cancel_btn = pmui.Button(
+        self._cancel_btn = pn.ui.Button(
             label="Cancel",
             variant="outlined",
             color="default",
@@ -231,7 +230,7 @@ class PermissionEditor(Viewer):
             css_classes=["flowdash-permission-cancel"],
         )
         self._cancel_btn.on_click(lambda _event: self.cancel())
-        self._save_btn = pmui.Button(
+        self._save_btn = pn.ui.Button(
             label=save_label,
             icon="save",
             variant="contained",
@@ -288,7 +287,7 @@ class PermissionEditor(Viewer):
         )
         classes = ["flowdash-permission-editor", *css_classes]
         if framed:
-            self._layout: t.Any = pmui.Paper(
+            self._layout: t.Any = pn.ui.Paper(
                 inner,
                 variant="outlined",
                 margin=0,
@@ -304,28 +303,28 @@ class PermissionEditor(Viewer):
         self.load(permission)
 
     @property
-    def allow_users_input(self) -> pmui.TextInput:
+    def allow_users_input(self) -> pn.ui.TextInput:
         """Text input for ``allow_users``."""
         return self._allow_users
 
     @property
-    def allow_groups_input(self) -> pmui.TextInput:
+    def allow_groups_input(self) -> pn.ui.TextInput:
         """Text input for ``allow_groups``."""
         return self._allow_groups
 
     @property
-    def deny_users_input(self) -> pmui.TextInput:
+    def deny_users_input(self) -> pn.ui.TextInput:
         """Text input for ``deny_users``."""
         return self._deny_users
 
     @property
-    def deny_groups_input(self) -> pmui.TextInput:
+    def deny_groups_input(self) -> pn.ui.TextInput:
         """Text input for ``deny_groups``."""
         return self._deny_groups
 
-    def _make_input(self, key: str, label: str, placeholder: str) -> pmui.TextInput:
+    def _make_input(self, key: str, label: str, placeholder: str) -> pn.ui.TextInput:
         css = key.replace("_", "-")
-        widget = pmui.TextInput(
+        widget = pn.ui.TextInput(
             label=label,
             value="",
             placeholder=placeholder,

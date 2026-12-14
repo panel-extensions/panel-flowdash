@@ -16,7 +16,6 @@ from functools import cache, partial
 from urllib.parse import parse_qs, parse_qsl, urlencode
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Children, Viewer
 
@@ -1028,7 +1027,7 @@ class FlowDashApp(Viewer):
         default={},
         doc="""
         Extra keyword arguments passed through to the underlying
-        `panel_material_ui.Page`, overriding the app's own defaults.
+        `panel.ui.Page`, overriding the app's own defaults.
         ``favicon`` and ``apple_touch_icon`` set the page's icons; without
         them both are generated from ``logo``, if there is one.""",
     )
@@ -1215,7 +1214,7 @@ class FlowDashApp(Viewer):
             self._admin_possible and self._permissions_error is None and self._admin_now()
         )
         self._admin_page: AdminPage | None = None
-        self._content_wrapper: pmui.Column | None = None
+        self._content_wrapper: pn.ui.Column | None = None
         # The section (None for a registry page) whose column is on screen, and
         # the `main` it was shown in, to tell whether it is still shown.
         self._shown_page: tuple[str | None, list] | None = None
@@ -1229,7 +1228,7 @@ class FlowDashApp(Viewer):
         # Views of the open dashboard's sidebar components, shown after `sidebar`.
         self._sidebar_views: list = []
         self._sidebar_open_before_fullscreen: bool | None = None
-        self._share_button = pmui.Button(
+        self._share_button = pn.ui.Button(
             label="Share",
             icon="share",
             variant="text",
@@ -1288,14 +1287,14 @@ class FlowDashApp(Viewer):
         self._editor.param.watch(self._sync_comments_button, "editable")
         self._menu_bar = None
         self._nav_menu = self._build_nav_menu()
-        self._nav_drawer = pmui.Drawer(
-            pmui.Typography(
+        self._nav_drawer = pn.ui.Drawer(
+            pn.ui.Typography(
                 "Navigation",
                 variant="overline",
                 margin=(8, 16, 0, 16),
                 styles={"opacity": "0.6", "letter-spacing": "0.08em"},
             ),
-            pmui.Divider(margin=(4, 0, 4, 0)),
+            pn.ui.Divider(margin=(4, 0, 4, 0)),
             self._nav_menu,
             anchor="left" if self.nav_variant == "left" else "right",
             inline=True,
@@ -1449,7 +1448,7 @@ class FlowDashApp(Viewer):
             **page_kwargs.get("sx", {}),
             **self.page_options.get("sx", {}),
         }
-        self._page = pmui.Page(**{**page_kwargs, "sx": self._header_sx()})
+        self._page = pn.ui.Page(**{**page_kwargs, "sx": self._header_sx()})
         self._color_scheme = ColorSchemeFollower(
             page=self._page, following=not self._explicit_color_scheme()
         )
@@ -2198,7 +2197,7 @@ class FlowDashApp(Viewer):
         """A layout for overlays an embedder adds, such as their own dialogs.
 
         Laid out beside the main content of every page, in the page's palette
-        rather than the header's, so a `pmui.Dialog` appended here opens over
+        rather than the header's, so a `pn.ui.Dialog` appended here opens over
         the page and follows the light and dark theme. Unlike `page_dialog()`,
         whose content components replace, what is appended here stays across
         navigation and keeps its own state. Content that is not modal, such as
@@ -2737,7 +2736,7 @@ class FlowDashApp(Viewer):
         """
         wrapper = self._content_wrapper
         if wrapper is None or len(wrapper.objects) != 1 or wrapper.objects[0] is not content:
-            wrapper = self._content_wrapper = pmui.Column(content, sizing_mode="stretch_width")
+            wrapper = self._content_wrapper = pn.ui.Column(content, sizing_mode="stretch_width")
         return wrapper
 
     def _nav_content(self, content):
@@ -5601,16 +5600,16 @@ class FlowDashApp(Viewer):
     def _build_dialog(self):
         self._dialog_context: dict = {}
         self._dialog_subject = ""
-        self._dialog_name_input = pmui.TextInput(label="Name", sizing_mode="stretch_width")
-        self._dialog_message = pmui.Typography(
+        self._dialog_name_input = pn.ui.TextInput(label="Name", sizing_mode="stretch_width")
+        self._dialog_message = pn.ui.Typography(
             variant="body2", sx={"color": "text.secondary"}, visible=False
         )
         self._dialog_breaks = what_breaks_pane(css_classes=["fd-asset-what-breaks"])
-        self._dialog_delete_input = pmui.TextInput(
+        self._dialog_delete_input = pn.ui.TextInput(
             label="Type the name to confirm", sizing_mode="stretch_width", visible=False
         )
         self._dialog_confirm_button = primary_button("Create dashboard", disabled=True)
-        self._dialog_back_button = pmui.Button(label="Back", variant="text", visible=False)
+        self._dialog_back_button = pn.ui.Button(label="Back", variant="text", visible=False)
         self._template_picker = TemplatePicker(
             self._editor,
             icons={cid: component_icon(entry) for cid, entry in self._component_entries.items()},
@@ -5681,7 +5680,7 @@ class FlowDashApp(Viewer):
             on_counts=self._on_comment_counts,
             notify=lambda severity, message: self._notify(severity, message, duration=5000),
         )
-        self._comments_drawer = pmui.Drawer(
+        self._comments_drawer = pn.ui.Drawer(
             self._comments_panel,
             anchor="right",
             variant="temporary",
@@ -5691,7 +5690,7 @@ class FlowDashApp(Viewer):
         self._comments_panel.close_button.on_click(
             lambda _event: setattr(self._comments_drawer, "open", False)
         )
-        self._comments_button = pmui.Button(
+        self._comments_button = pn.ui.Button(
             label="Comments",
             icon="chat_bubble_outline",
             variant="text",
@@ -5704,7 +5703,7 @@ class FlowDashApp(Viewer):
         )
         self._comments_button.on_click(lambda _event: self._open_comments(None))
         self._comments_offered = False
-        self._comments_badge = pmui.Badge(
+        self._comments_badge = pn.ui.Badge(
             self._comments_button,
             content=0,
             color="primary",
@@ -6218,7 +6217,7 @@ class FlowDashApp(Viewer):
     def _build_nav_menu(self):
         menu_items = self._build_nav_menu_items()
 
-        self._menu_list = pmui.MenuList(
+        self._menu_list = pn.ui.MenuList(
             items=menu_items,
             on_click=self._on_nav_click,
             dense=True,
@@ -6305,7 +6304,7 @@ class FlowDashApp(Viewer):
 
     def _build_nav_bar(self):
         """Build the header MenuBar and its quick-action icons (menubar variant)."""
-        self._menu_bar = pmui.MenuBar(
+        self._menu_bar = pn.ui.MenuBar(
             items=self._build_menu_bar_items(),
             on_click=self._on_menu_bar_click,
             color="default",

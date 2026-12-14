@@ -852,7 +852,7 @@ them differently depending on which page is being served, define a
 
 ```python
 # my_project/__init__.py
-import panel_material_ui as pmui
+import panel as pn
 
 
 def configure_layout(app, content, route):
@@ -864,7 +864,7 @@ def configure_layout(app, content, route):
       route   - the current pathname, e.g. "/", "/components", "/asset/<id>"
     """
     if route.startswith("/asset/"):
-        app.sidebar = [pmui.Typography("Dashboard tools", variant="overline")]
+        app.sidebar = [pn.ui.Typography("Dashboard tools", variant="overline")]
         app.contextbar = []
     else:
         app.sidebar = []

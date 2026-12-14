@@ -7,7 +7,6 @@ import typing as t
 from collections.abc import Callable
 
 import panel as pn
-import panel_material_ui as pmui
 
 from panel_flowdash.asset_store import REPORT_KIND, AssetModel
 from panel_flowdash.ui.report_view import notice_icon
@@ -20,10 +19,10 @@ from panel_flowdash.util import close_dialog, open_dialog
 class CreateCopyDialogParts:
     """Interactive widgets of the create-copy dialog, returned for tests and callers."""
 
-    title_input: pmui.TextInput
-    start_with: pmui.RadioBoxGroup
-    cancel_button: pmui.Button
-    create_button: pmui.Button
+    title_input: pn.ui.TextInput
+    start_with: pn.ui.RadioBoxGroup
+    cancel_button: pn.ui.Button
+    create_button: pn.ui.Button
     content: pn.Column
     dialog_title: str
 
@@ -83,27 +82,27 @@ def build_create_copy_dialog(
         )
         confirm_label = "Create dashboard"
 
-    lead = pmui.Typography(
+    lead = pn.ui.Typography(
         lead_text,
         variant="body2",
         margin=0,
         sizing_mode="stretch_width",
         sx={"color": "text.secondary", "& p": {"m": 0}},
     )
-    title_input = pmui.TextInput(
+    title_input = pn.ui.TextInput(
         label="Title",
         value=default_title,
         sizing_mode="stretch_width",
         margin=0,
         css_classes=["fd-create-copy-title"],
     )
-    start_label = pmui.Typography(
+    start_label = pn.ui.Typography(
         "Start with",
         variant="caption",
         margin=0,
         sx={"color": "text.secondary", "fontWeight": 500},
     )
-    start_with = pmui.RadioBoxGroup(
+    start_with = pn.ui.RadioBoxGroup(
         options=options,
         descriptions=descriptions,
         value="seeded",
@@ -112,10 +111,10 @@ def build_create_copy_dialog(
         css_classes=["fd-create-copy-start"],
     )
     info_icon = notice_icon("info", "info")
-    notice = pmui.Paper(
+    notice = pn.ui.Paper(
         pn.FlexBox(
             info_icon,
-            pmui.Typography(
+            pn.ui.Typography(
                 info_text,
                 variant="body2",
                 margin=0,
@@ -138,13 +137,13 @@ def build_create_copy_dialog(
         },
         css_classes=["fd-create-copy-note"],
     )
-    cancel_button = pmui.Button(
+    cancel_button = pn.ui.Button(
         label="Cancel",
         variant="text",
         margin=0,
         css_classes=["fd-create-copy-cancel"],
     )
-    create_button = pmui.Button(
+    create_button = pn.ui.Button(
         label=confirm_label,
         variant="contained",
         color="primary",

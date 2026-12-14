@@ -10,7 +10,6 @@ import zipfile
 
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 
@@ -104,7 +103,7 @@ class bars(pn.viewable.Viewer):
 
     def __panel__(self):
         return pn.Column(
-            pmui.Typography("Sales by region", variant="subtitle2"),
+            pn.ui.Typography("Sales by region", variant="subtitle2"),
             pn.pane.Vega(pn.bind(_spec, self.param.frame)),
         )
 
@@ -1074,7 +1073,7 @@ class metric_picker(pn.viewable.Viewer):
     )
 
     def __panel__(self):
-        return pmui.Select.from_param(self.param.metric, label="Metric")
+        return pn.ui.Select.from_param(self.param.metric, label="Metric")
 
 
 METRIC_DOC = """\

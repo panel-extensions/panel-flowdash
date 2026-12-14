@@ -1,7 +1,7 @@
 """A transform editor only re-runs its edge's transform while it is shown."""
 
 import pandas as pd
-import panel_material_ui as pmui
+import panel as pn
 import param
 import pytest
 from panel.viewable import Viewer
@@ -63,7 +63,7 @@ def _edges(count):
 
 
 def _texts(view):
-    return [str(t.object) for t in view._body.select(pmui.Typography)]
+    return [str(t.object) for t in view._body.select(pn.ui.Typography)]
 
 
 async def test_hidden_transform_editors_do_not_rerun_their_transform(checks):

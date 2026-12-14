@@ -11,7 +11,6 @@ from __future__ import annotations
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -65,7 +64,7 @@ class AnswerFeedback(Viewer):
         super().__init__(rating=rating, note=note, **params)
         self._on_rate = on_rate
         self.buttons = {
-            key: pmui.Button(
+            key: pn.ui.Button(
                 label="",
                 icon=_ICONS[key][0],
                 variant="text",
@@ -78,7 +77,7 @@ class AnswerFeedback(Viewer):
         }
         for key, button in self.buttons.items():
             button.on_click(lambda _event, key=key: self._pressed(key))
-        self.note_input = pmui.TextAreaInput(
+        self.note_input = pn.ui.TextAreaInput(
             label="What was wrong? (optional)",
             placeholder="e.g. the total counts cancelled orders",
             rows=3,
@@ -92,7 +91,7 @@ class AnswerFeedback(Viewer):
         self.send.on_click(lambda _event: self._send())
         self.cancel.on_click(lambda _event: self._close())
         self.dialog = make_dialog(
-            pmui.Typography(
+            pn.ui.Typography(
                 _SHARED,
                 variant="body2",
                 sx={"color": "text.secondary"},

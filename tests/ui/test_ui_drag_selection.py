@@ -1,7 +1,6 @@
 """UI tests that dragging tiles, nodes, palette entries and report blocks selects no text."""
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 from panel.tests.util import wait_until
 
@@ -25,7 +24,7 @@ def notes(config):
 
 @register(page=False, component=True, title="Region")
 def region(config):
-    return pmui.Select(label="Region", options=["North", "South"])
+    return pn.ui.Select(label="Region", options=["North", "South"])
 
 
 COMPONENTS = {"T/notes": notes, "T/region": region}
