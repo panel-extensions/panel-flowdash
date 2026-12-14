@@ -1446,11 +1446,12 @@ class RevokeDialog:
         person = section.people().get(email) or {}
         name = person.get("name") or email
         owned = {DASHBOARD_KIND: 0, REPORT_KIND: 0, CHAT_KIND: 0}
+        owners = {email, person.get("principal") or email}
         app = section._app
         if app is not None:
             for kind in owned:
                 try:
-                    owned[kind] = sum(1 for m in app.store.all_assets(kind) if m.owner == email)
+                    owned[kind] = sum(1 for m in app.store.all_assets(kind) if m.owner in owners)
                 except Exception:
                     pass
         first = html.escape(str(name).split(" ")[0])

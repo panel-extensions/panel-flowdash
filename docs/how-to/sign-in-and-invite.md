@@ -87,10 +87,17 @@ users:
   contact: Ana Ruiz <ana@example.com>   # named on the "not invited" page
 ```
 
-The check runs on the server for every page of the app and its websocket, and
-for the MCP sign-in handlers, so a link to a dashboard does not get around it.
-If the user directory or the project file can't be read, everyone except the
-admins named in the project file or `FLOWDASH_ADMINS` is refused until it can.
+The check runs on the server when a page of the app or its websocket opens,
+again before each change or click an open page sends, and for the MCP sign-in
+handlers, so a link to a dashboard does not get around it. Any
+`authorize_callback` your own code sets must let the person in too. If the
+user directory or the project file can't be read, everyone is refused until it
+can, except admins named in `FLOWDASH_ADMINS` (and in the project file, while
+it can be read). Admin › Users then shows the error rather than a mode.
+
+Each app in a process needs routes of its own: building a second app whose
+routes overlap the first's raises unless you give it its own prefix with
+`FlowDashApp.build_routes(..., url_prefix="/other")`.
 
 ## Invite people
 
@@ -111,9 +118,11 @@ buttons to copy the link again or remove it.
 ## Change roles and revoke access
 
 Each person's row has a menu to make them admin or member, open their activity
-in Audit and revoke access. Revoking ends their open sessions at their next navigation or change
-they make in the page, or within about 15 seconds for an idle tab, and, if you
-choose, makes you the owner of their dashboards and reports.
+in Audit and revoke access. Revoking ends their open sessions: the next change or click their page
+sends is dropped and the page is sent to the "not invited" page, and an idle
+tab follows within about 15 seconds. If you choose, you become the owner of
+their dashboards and reports. Revoking also withdraws an invite they had not
+used yet, so only an invite made after the revocation lets them back in.
 Their private chats stay private. A revoked person stays in the list, with
 **Restore access** to let them back in. **Remove from list** hides them but
 keeps them refused, whatever the mode; only a new invite or a restore lets them
@@ -122,7 +131,10 @@ later they need an invite like anyone else.
 
 Groups picked for a person add to the groups their identity provider sends, so
 the same group names grant sharing, components and models as in
-[Manage Permissions](manage-permissions.md).
+[Manage Permissions](manage-permissions.md). Taking a group away applies to
+their open pages at their next change. Groups for someone without a
+membership (an open mode let them in) are kept in the project file's
+permissions instead.
 
 Every change goes to the Audit section as an **Access** entry, one per invited
 address, and so does a refused sign-in, once per account per day across the
@@ -138,6 +150,8 @@ Projects pointed at the same database and table prefix (with
 `FLOWDASH_USERS_DATABASE_URL` or `users.url` in the project file) share the
 whole directory for now: people, roles, invites and the access mode alike,
 since all of them use the `default` workspace. Give each project its own
-`users.prefix` to keep them apart. A configured database that can't be opened
+`users.prefix` to keep them apart. Memberships, invites and the access mode
+carry a workspace key for later; the table of people itself is shared by every
+project using the same database and prefix. A configured database that can't be opened
 is an error; FlowDash never falls back to `.flowdash/users.db` instead. The user
 directory needs the `sql` extra (`pip install "panel-flowdash[sql]"`).

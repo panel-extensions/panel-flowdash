@@ -1076,3 +1076,13 @@ def test_two_invites_at_once_leave_one_pending_invite(pg_directories):
     two.join(10)
     assert "value" in first_outcome or "value" in second_outcome
     assert len(first.invites()) == 1
+
+
+def test_a_local_logo_is_embedded_in_the_sign_in_pages(tmp_path):
+    from panel_flowdash.ui.access_page import Branding, _brand
+
+    logo = tmp_path / "logo.svg"
+    logo.write_text("<svg/>")
+    brand = _brand(Branding(title="App", logo=str(logo)))
+    assert "data:image/svg+xml;base64," in brand
+    assert str(tmp_path) not in brand

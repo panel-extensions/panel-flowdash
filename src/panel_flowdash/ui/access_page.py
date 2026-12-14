@@ -8,9 +8,12 @@ person on to the app.
 
 from __future__ import annotations
 
+import base64
 import html
+import mimetypes
 import typing as t
 from dataclasses import dataclass
+from pathlib import Path
 
 import panel as pn
 import panel_material_ui as pmui
@@ -151,8 +154,22 @@ def refusal_text(
     )
 
 
+def _logo_src(logo: str) -> str | None:
+    """Return an ``<img>`` source for *logo*: its URL, or a local file embedded as a data URL."""
+    if "://" in logo:
+        return logo
+    path = Path(logo)
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    mime = mimetypes.guess_type(path.name)[0] or "image/png"
+    return f"data:{mime};base64,{base64.b64encode(data).decode()}"
+
+
 def _brand(branding: Branding) -> str:
-    logo = f'<img src="{html.escape(branding.logo)}" alt="">' if branding.logo else ""
+    src = _logo_src(branding.logo) if branding.logo else None
+    logo = f'<img src="{html.escape(src)}" alt="">' if src else ""
     return f'<div class="brand">{logo}<span>{html.escape(branding.title)}</span></div>'
 
 
