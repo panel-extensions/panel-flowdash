@@ -24,6 +24,36 @@ expect = pytest.importorskip("playwright.sync_api").expect
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
 
+# Resolves with the element's scroll position once it has held for 40 frames, after the
+# feed has finished following its latest message.
+_SETTLED = """
+(el) => new Promise((resolve) => {
+  let last = el.scrollTop, still = 0
+  const tick = () => {
+    still = el.scrollTop === last ? still + 1 : 0
+    last = el.scrollTop
+    still >= 40 ? resolve(last) : requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+})
+"""
+
+
+# Records the lowest and highest scrollTop the element has on any frame from now on.
+_WATCH_SCROLL = """
+(el) => {
+  el._fdMin = el._fdMax = el.scrollTop
+  el._fdStop = false
+  const tick = () => {
+    el._fdMin = Math.min(el._fdMin, el.scrollTop)
+    el._fdMax = Math.max(el._fdMax, el.scrollTop)
+    if (!el._fdStop) requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+}
+"""
+
+
 def _serve_chat(page, agent, width=1280):
     store = MemoryAssetStore()
     chat = store.create_asset(resolve_identity().user, "Notes", kind=CHAT_KIND)
@@ -106,37 +136,8 @@ def test_a_chat_reads_as_a_column_with_its_own_bar_and_what_i_did(page):
     assert abs((box["x"] + box["width"] / 2) - (composer["x"] + composer["width"] / 2)) < 40
 
 
-# Resolves with the element's scroll position once it has held for 40 frames, after the
-# feed has finished following its latest message.
-_SETTLED = """
-(el) => new Promise((resolve) => {
-  let last = el.scrollTop, still = 0
-  const tick = () => {
-    still = el.scrollTop === last ? still + 1 : 0
-    last = el.scrollTop
-    still >= 40 ? resolve(last) : requestAnimationFrame(tick)
-  }
-  requestAnimationFrame(tick)
-})
-"""
-
-
-# Records the lowest and highest scrollTop the element has on any frame from now on.
-_WATCH_SCROLL = """
-(el) => {
-  el._fdMin = el._fdMax = el.scrollTop
-  el._fdStop = false
-  const tick = () => {
-    el._fdMin = Math.min(el._fdMin, el.scrollTop)
-    el._fdMax = Math.max(el._fdMax, el.scrollTop)
-    if (!el._fdStop) requestAnimationFrame(tick)
-  }
-  requestAnimationFrame(tick)
-}
-"""
-
-
 def test_opening_the_trace_keeps_the_chat_where_it_was(page):
+    """The chat must stay put on every frame as the trace opens (panel-material-ui#900)."""
     # Ten steps make the answer taller than the chat, so the chat scrolls.
     agent = Agent(
         scripted(
@@ -167,18 +168,10 @@ def test_opening_the_trace_keeps_the_chat_where_it_was(page):
     expect(dialog.get_by_text("The trace of this answer")).to_be_visible()
     expect(dialog.locator(".sv-question")).to_have_text("Write me notes")
     expect(dialog).to_have_css("opacity", "1")
-    log.evaluate("(el) => { el._fdStop = true }")
-    # Opening a dialog lays out the whole page again; the chat must not jump behind it, not
-    # even for a frame. pmui's Feed does until panel-extensions/panel-material-ui#900 ships,
-    # so only this final comparison is an expected failure and a broken setup above still
-    # fails the test. T644 tracks deleting this branch once pmui releases #900.
-    lowest, highest, final = log.evaluate("(el) => [el._fdMin, el._fdMax, el.scrollTop]")
-    if (lowest, highest, final) != (position, position, position):
-        pytest.xfail(
-            f"panel-material-ui's Feed moved the chat from {position} (lowest {lowest}, "
-            f"highest {highest}, ending at {final}) during the layout pass "
-            "(panel-extensions/panel-material-ui#900, T644)"
-        )
+    lowest, highest, final = log.evaluate(
+        "(el) => { el._fdStop = true; return [el._fdMin, el._fdMax, el.scrollTop] }"
+    )
+    assert lowest == highest == final == position
 
 
 def _per_question_agent():
