@@ -1,6 +1,9 @@
 """UI tests for the chat page: its bar, "What I did", follow-ups, a failed run and the phone layout."""
 
+from importlib.metadata import version
+
 import pytest
+from packaging.version import Version
 from panel.tests.util import wait_until
 
 pytest.importorskip("pydantic_ai")
@@ -124,11 +127,11 @@ _SETTLED = """
 # Records the lowest scrollTop the element has on any frame from now on.
 _WATCH_SCROLL = """
 (el) => {
-  window._fdMin = el.scrollTop
-  window._fdStop = false
+  el._fdMin = el.scrollTop
+  el._fdStop = false
   const tick = () => {
-    window._fdMin = Math.min(window._fdMin, el.scrollTop)
-    if (!window._fdStop) requestAnimationFrame(tick)
+    el._fdMin = Math.min(el._fdMin, el.scrollTop)
+    if (!el._fdStop) requestAnimationFrame(tick)
   }
   requestAnimationFrame(tick)
 }
@@ -166,12 +169,13 @@ def test_opening_the_trace_keeps_the_chat_where_it_was(page):
     expect(dialog.get_by_text("The trace of this answer")).to_be_visible()
     expect(dialog.locator(".sv-question")).to_have_text("Write me notes")
     expect(dialog).to_have_css("opacity", "1")
-    page.evaluate("window._fdStop = true")
+    log.evaluate("(el) => { el._fdStop = true }")
     # Opening a dialog lays out the whole page again; the chat must not jump behind it, not
-    # even for a frame. Until panel-material-ui#900 is released its Feed does, so only this
-    # final check is an expected failure and a broken setup above still fails the test.
-    lowest = page.evaluate("window._fdMin")
-    if lowest != position:
+    # even for a frame. Up to the locked pmui 0.18.0rc7 its Feed does (#900), so only this
+    # final check is an expected failure and a broken setup above still fails the test. A
+    # newer pmui, which whoever bumps pixi.lock then runs, must pass without the xfail.
+    lowest = log.evaluate("(el) => el._fdMin")
+    if lowest != position and Version(version("panel-material-ui")) <= Version("0.18.0rc7"):
         pytest.xfail(
             f"panel-material-ui's Feed scrolled the chat to {lowest} during the layout pass "
             "(panel-extensions/panel-material-ui#900)"
