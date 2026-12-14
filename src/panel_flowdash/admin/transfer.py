@@ -38,6 +38,7 @@ from panel_flowdash.project_archive import (
     read_archive,
 )
 from panel_flowdash.ui.data_table import DataTable
+from panel_flowdash.users import env_admins
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
@@ -425,7 +426,15 @@ class ProjectTransfer(Viewer):
             "_search": f"{row.name} {row.kind} {row.status}",
         }
 
-    def _keeps_admin(self, admins: list[str], permissions: dict[str, t.Any]) -> bool:
+    def _keeps_admin(
+        self, admins: list[str], permissions: dict[str, t.Any], directory_moves: bool = False
+    ) -> bool:
+        """Whether the person importing is still an admin once the import is written.
+
+        Every admin source counts as it would be then: the imported admins
+        and admin groups, ``FLOWDASH_ADMINS``, their groups resolved again,
+        and the user directory, unless the import may move it elsewhere.
+        """
         app = self._app
         if app is None or app._admin_by_token:
             return True
@@ -436,7 +445,10 @@ class ProjectTransfer(Viewer):
         except (TypeError, ValueError, AttributeError):
             # Permissions the section's loader rejects are not written, so they lock no one out.
             return True
-        return is_admin(app._identity, config.admin_groups, admins)
+        identity = app._fresh_identity(config)
+        if is_admin(identity, config.admin_groups, [*admins, *env_admins()]):
+            return True
+        return not directory_moves and app._directory_admin(identity)
 
     def apply(self) -> bool:
         """Import the archive as the dry run shows; False if nothing was imported.

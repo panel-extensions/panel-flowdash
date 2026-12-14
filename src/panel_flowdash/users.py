@@ -279,6 +279,7 @@ class Person:
     revoked_at: dt.datetime | None = None
     revoked_by: str | None = None
     removed_at: dt.datetime | None = None
+    login: str | None = None
 
     @property
     def active(self) -> bool:
@@ -357,6 +358,7 @@ class UserDirectory:
             revoked_at=_utc(row.revoked_at),
             revoked_by=row.revoked_by,
             removed_at=_utc(row.removed_at),
+            login=row.login,
         )
 
     def _people_query(self):
@@ -373,6 +375,7 @@ class UserDirectory:
             users.c.name,
             users.c.last_seen_at,
             users.c.disabled_at,
+            users.c.login,
             members.c.role,
             members.c.groups_json,
             members.c.invited_by,
@@ -395,6 +398,17 @@ class UserDirectory:
         query = self._people_query().where(self._members.c.removed_at.is_not(None))
         rows = self.db.run(lambda conn: conn.execute(query).all(), write=False)
         return {row.email for row in rows}
+
+    def logins(self) -> dict[str, str]:
+        """Return the verified email of each user name that differs from it, e.g. a GitHub login."""
+        import sqlalchemy as sa
+
+        users = self._users
+        query = sa.select(users.c.login, users.c.email).where(
+            users.c.login.is_not(None), users.c.login != users.c.email
+        )
+        rows = self.db.run(lambda conn: conn.execute(query).all(), write=False)
+        return {row.login: row.email for row in rows}
 
     def person(self, email: str) -> Person | None:
         """Return the person signed in as *email*, with their membership if any, or None."""
@@ -427,21 +441,30 @@ class UserDirectory:
         name: str | None = None,
         provider: str | None = None,
         subject: str | None = None,
+        login: str | None = None,
     ) -> None:
-        """Note that *email* signed in now, adding them to the directory if new.
+        """Note that *email* signed in now as *login*, adding them to the directory if new.
 
         The visit is written at most every `SEEN_INTERVAL` seconds per person.
         """
         now = _now()
         person = self.person(email)
         if person is not None and person.last_seen is not None:
-            if (now - person.last_seen).total_seconds() < SEEN_INTERVAL and (
-                not name or name == person.name
+            if (
+                (now - person.last_seen).total_seconds() < SEEN_INTERVAL
+                and (not name or name == person.name)
+                and (not login or login == person.login)
             ):
                 return
         self.db.run(
             lambda conn: self._user_id(
-                conn, email, name=name, provider=provider, subject=subject, last_seen_at=now
+                conn,
+                email,
+                name=name,
+                provider=provider,
+                subject=subject,
+                login=login,
+                last_seen_at=now,
             )
         )
 
@@ -639,13 +662,7 @@ class UserDirectory:
         def work(conn):
             made = []
             for email in addresses:
-                conn.execute(
-                    sa.delete(invites).where(
-                        invites.c.email == email,
-                        invites.c.workspace == self.workspace,
-                        invites.c.consumed_at.is_(None),
-                    )
-                )
+                self._withdraw_invites(conn, email)
                 values = {
                     "id": secrets.token_urlsafe(12),
                     "email": email,
@@ -1342,7 +1359,13 @@ class AccessGate:
                     if person is None or not person.active:
                         return Decision(False, "not_invited", email=email)
                     decision = Decision(True, "member", person.role, email=email)
-            directory.see(email, name=name, provider=self.oauth_provider(), subject=_subject(info))
+            directory.see(
+                email,
+                name=name,
+                provider=self.oauth_provider(),
+                subject=_subject(info),
+                login=str(user) if user else None,
+            )
         except Exception:
             logger.exception("Could not update the user directory for %s", email)
             if decision.reason == "invite":

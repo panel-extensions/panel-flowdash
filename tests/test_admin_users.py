@@ -148,8 +148,11 @@ def test_file_groups_are_editable_and_code_groups_stay_fixed(section, app):
 
 def test_groups_of_an_email_account_go_to_the_directory(section):
     section._update_file_person("ada@example.com", groups=["ops"])
-    assert not section.set_groups("ada@example.com", ["ops", "dev"])
-    assert section.directory().person("ada@example.com") is None
+    # Without a membership, the groups stay in the project file.
+    assert section.set_groups("ada@example.com", ["ops", "qa"])
+    assert section.directory() is None or section.directory().person("ada@example.com") is None
+    assert _file_people(section)["ada@example.com"]["groups"] == ["ops", "qa"]
+    section.set_groups("ada@example.com", ["ops"])
     section.directory(create=True).add_member("ada@example.com")
     assert section.set_groups("ada@example.com", ["ops", "dev"])
     assert section.directory().person("ada@example.com").groups == ("dev",)
@@ -264,3 +267,21 @@ def test_a_removed_person_stays_off_the_list_despite_a_ledger_visit(section, app
         ledger, "people", lambda: {"tom@example.com": {"groups": [], "last_seen": None}}
     )
     assert "tom@example.com" not in section.people()
+
+
+def test_a_login_and_its_verified_email_are_one_person(section, app, monkeypatch):
+    directory = section.directory(create=True)
+    directory.see("ann@example.com", login="ann-gh")
+    directory.add_member("ann@example.com")
+    ledger = app._usage_ledger()
+    monkeypatch.setattr(ledger, "people", lambda: {"ann-gh": {"groups": [], "last_seen": None}})
+    section._update_file_person("ann-gh", groups=["sales"])
+    people = section.people()
+    assert "ann-gh" not in people
+    ann = people["ann@example.com"]
+    assert (ann["principal"], ann["file_groups"]) == ("ann-gh", ["sales"])
+    assert section.set_assistant("ann@example.com", False)
+    assert _file_people(section)["ann-gh"] == {"groups": ["sales"], "assistant": False}
+    assert section.revoke("ann@example.com")
+    assert section.remove("ann@example.com")
+    assert "ann@example.com" not in section.people()

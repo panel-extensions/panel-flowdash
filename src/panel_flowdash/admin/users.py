@@ -396,10 +396,13 @@ class UsersAdmin(Viewer):
         directory = self.directory()
         members = {}
         gone: set[str] = set()
+        # The verified email of each login that differs from it: one row per person.
+        aliases: dict[str, str] = {}
         if directory is not None:
             try:
                 members = {p.email: p for p in directory.people()}
                 gone = directory.removed()
+                aliases = directory.logins()
             except Exception:
                 logger.exception("The user directory can't be read")
                 self._show_error("The user directory can't be read. See the server log.")
@@ -409,12 +412,17 @@ class UsersAdmin(Viewer):
         admin_groups: set[str] = set()
         if app is not None:
             try:
-                seen = app._usage_ledger().people()
+                for login, visit in app._usage_ledger().people().items():
+                    key = aliases.get(login, login)
+                    last = seen.get(key, {}).get("last_seen")
+                    if key not in seen or (visit.get("last_seen") or "") > (last or ""):
+                        seen[key] = visit
             except Exception:
                 seen = {}
             try:
                 for model in app.store.all_assets(DASHBOARD_KIND):
-                    owned[model.owner] = owned.get(model.owner, 0) + 1
+                    key = aliases.get(model.owner, model.owner)
+                    owned[key] = owned.get(key, 0) + 1
             except Exception:
                 pass
             config = app._code_auth_config
@@ -422,17 +430,24 @@ class UsersAdmin(Viewer):
                 code_groups[user] = set(groups)
             admin_groups = set(app._admin_groups())
         locked = self._locked_admins()
-        file_people = self._file_people()
+        principals = {email: login for login, email in aliases.items()}
+        file_people = {aliases.get(k, k): v for k, v in self._file_people().items()}
         names = dict.fromkeys(
-            [*members, *(n for n in seen if n not in gone), *locked, *file_people]
+            [
+                *members,
+                *(n for n in seen if n not in gone),
+                *locked,
+                *(n for n in file_people if n not in gone),
+            ]
         )
         names.pop("anonymous", None)
         result = {}
         for name in names:
             member = members.get(name)
             visit = seen.get(name) or {}
+            principal = principals.get(name, name)
+            fixed = code_groups.get(name, set()) | code_groups.get(principal, set())
             file_groups = set((file_people.get(name) or {}).get("groups") or ())
-            fixed = code_groups.get(name, set())
             mine = set(member.groups) if member is not None else set()
             where = locked.get(name)
             if where is None and (fixed | file_groups | mine) & admin_groups:
@@ -450,6 +465,8 @@ class UsersAdmin(Viewer):
             )
             result[name] = {
                 "email": name if users.is_email(name) else None,
+                # The user name assets and the project file's permissions go by.
+                "principal": principal,
                 "name": (member.name if member is not None else None) or name,
                 "role": role,
                 "locked": where,
@@ -763,28 +780,23 @@ class UsersAdmin(Viewer):
         in_directory = set(person["directory_groups"])
         in_file = set(person["file_groups"])
         added = wanted - in_directory - in_file
-        file_groups = (in_file & wanted) | (set() if person["email"] else added)
-        directory_groups = (in_directory & wanted) | (added if person["email"] else set())
+        # Groups go to the membership of someone who has one, else to the project file.
+        in_dir = bool(person["email"] and person["member"])
+        file_groups = (in_file & wanted) | (set() if in_dir else added)
+        directory_groups = (in_directory & wanted) | (added if in_dir else set())
         before = in_directory | in_file
 
         def work(directory):
             if directory_groups != in_directory:
-                member = directory.person(user)
-                if member is None or member.role is None:
-                    self._show_error(
-                        "Groups can only be set for people who have access. Invite them or "
-                        "give them a role first."
-                    )
-                    return False
                 directory.set_groups(user, sorted(directory_groups))
             if file_groups != in_file:
-                self._update_file_person(user, groups=sorted(file_groups) or None)
+                self._update_file_person(person["principal"], groups=sorted(file_groups) or None)
             plus = [f"+ {g}" for g in groups if g not in before]
             minus = [f"- {g}" for g in sorted(before) if g not in wanted]
             self._audit("groups", user, " ".join(plus + minus) or "unchanged")
             return True
 
-        return bool(self._write(work, directory_needed=person["email"] is not None))
+        return bool(self._write(work, directory_needed=in_dir))
 
     def _update_file_person(self, user: str, **changes: t.Any):
         """Set *changes* on *user*'s entry in the file's permissions, dropping what's empty."""
@@ -806,9 +818,11 @@ class UsersAdmin(Viewer):
 
     def set_assistant(self, user: str, allowed: bool) -> bool:
         """Give *user* the assistant or keep it from them, in the project file's permissions."""
+        person = self.people().get(user) or {}
+        principal = person.get("principal") or user
 
         def work(_directory):
-            self._update_file_person(user, assistant=None if allowed else False)
+            self._update_file_person(principal, assistant=None if allowed else False)
             self._audit("assistant", user, "assistant on" if allowed else "assistant off")
             return True
 
@@ -819,11 +833,12 @@ class UsersAdmin(Viewer):
         me = self._actor()
         if self._app is None or not me:
             return 0
+        owners = {email, (self.people().get(email) or {}).get("principal") or email}
         moved = 0
         for kind in (DASHBOARD_KIND, REPORT_KIND):
             try:
                 for model in self._app.store.all_assets(kind):
-                    if model.owner == email and self._app.store.set_owner(model.asset_id, me):
+                    if model.owner in owners and self._app.store.set_owner(model.asset_id, me):
                         moved += 1
             except Exception:
                 logger.exception("Dashboards of %s couldn't all be moved", email)
@@ -868,7 +883,7 @@ class UsersAdmin(Viewer):
         if person is not None and person["in_file"] and not person["member"]:
 
             def work(_directory):
-                self._update_file_person(email, groups=None, assistant=None)
+                self._update_file_person(person["principal"], groups=None, assistant=None)
                 self._audit("remove", email, "removed from the project file")
                 return True
 

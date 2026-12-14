@@ -663,10 +663,35 @@ def test_the_invite_is_used_only_when_the_host_allows_it(oauth, directory):
     assert directory.invites() == []
 
 
-def test_an_import_without_access_keeps_the_database_that_holds_the_directory():
-    from panel_flowdash import project_archive
+@pytest.mark.parametrize(
+    ("admins", "env", "directory_admin", "moves", "kept"),
+    [
+        ([], "", True, False, True),
+        ([], "", True, True, False),
+        ([], "ann@example.com", False, True, True),
+        (["auth:ann@example.com"], "", False, True, True),
+        ([], "", False, False, False),
+    ],
+)
+def test_the_import_counts_every_admin_source_as_the_import_leaves_it(
+    monkeypatch, admins, env, directory_admin, moves, kept
+):
+    import types
 
-    assert "database" in project_archive._DIRECTORY_SECTIONS
+    from panel_flowdash.admin.transfer import ProjectTransfer
+    from panel_flowdash.auth import Identity
+
+    monkeypatch.setenv(users.ADMINS_ENV, env)
+    identity = Identity(user="ann@example.com", oauth_user="ann@example.com")
+    app = types.SimpleNamespace(
+        _admin_by_token=False,
+        _code_auth_config=None,
+        _auth_code_fields=dict,
+        _fresh_identity=lambda config: identity,
+        _directory_admin=lambda identity: directory_admin,
+    )
+    section = types.SimpleNamespace(_app=app)
+    assert ProjectTransfer._keeps_admin(section, admins, {}, directory_moves=moves) is kept
 
 
 # ---------------------------------------------------------------------------
@@ -943,3 +968,111 @@ def test_a_group_taken_away_stops_applying_to_an_open_session(monkeypatch):
     fresh["groups"] = frozenset({"sales"})
     FlowDashApp._refresh_groups(app)
     assert app._identity.groups == {"sales"}
+
+
+# ---------------------------------------------------------------------------
+# Races, in independent PostgreSQL transactions
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def pg_directories(directory):
+    if directory.db.engine.dialect.name != "postgresql":
+        pytest.skip("Needs FLOWDASH_TEST_DATABASE_URL set to a PostgreSQL database")
+    return users.UserDirectory(directory.db), users.UserDirectory(directory.db)
+
+
+def _hold(directory, name, inside, wait=0.5):
+    """Make *directory*'s *name* signal *inside* and hold its transaction open a moment."""
+    import time
+
+    original = getattr(directory, name)
+
+    def held(*args, **kwargs):
+        result = original(*args, **kwargs)
+        inside.set()
+        time.sleep(wait)
+        return result
+
+    setattr(directory, name, held)
+
+
+def _run(target):
+    import threading
+
+    outcome = {}
+
+    def work():
+        try:
+            outcome["value"] = target()
+        except Exception as exc:
+            outcome["error"] = exc
+
+    thread = threading.Thread(target=work)
+    thread.start()
+    return thread, outcome
+
+
+def test_a_revoke_during_a_sign_in_that_uses_an_invite_holds(oauth, pg_directories):
+    import threading
+
+    signing_in, admin = pg_directories
+    signing_in.invite(["ann@example.com"])
+    inside = threading.Event()
+    _hold(signing_in, "_user_id", inside)
+    thread, outcome = _run(lambda: signing_in.consume("ann@example.com"))
+    assert inside.wait(5)
+    admin.revoke("ann@example.com")
+    thread.join(5)
+    assert outcome.get("value") is not None
+    assert admin.invites() == []
+    decision = _gate(admin).check(_info("ann@example.com"), "ann")
+    assert (decision.allowed, decision.reason) == (False, "revoked")
+
+
+def test_a_sign_in_during_a_revoke_uses_no_invite(oauth, pg_directories):
+    import threading
+
+    signing_in, admin = pg_directories
+    signing_in.invite(["ann@example.com"])
+    inside = threading.Event()
+    _hold(admin, "_withdraw_invites", inside)
+    thread, outcome = _run(lambda: admin.revoke("ann@example.com"))
+    assert inside.wait(5)
+    assert signing_in.consume("ann@example.com") is None
+    thread.join(5)
+    assert outcome.get("value") is True
+    assert not _gate(signing_in).check(_info("ann@example.com"), "ann").allowed
+
+
+def test_withdrawing_an_invite_during_its_sign_in_admits_one_way_only(oauth, pg_directories):
+    import threading
+
+    signing_in, admin = pg_directories
+    (invite,) = admin.invite(["ann@example.com"])
+    inside = threading.Event()
+    _hold(signing_in, "_user_id", inside)
+    thread, outcome = _run(lambda: signing_in.consume("ann@example.com"))
+    assert inside.wait(5)
+    removed = admin.remove_invite(invite.id)
+    thread.join(5)
+    used = outcome.get("value")
+    # Either the sign-in used it and the withdrawal found nothing, or the reverse.
+    assert (removed is None) == (used is not None)
+    person = admin.person("ann@example.com")
+    assert (person is not None and person.active) == (used is not None)
+
+
+def test_two_invites_at_once_leave_one_pending_invite(pg_directories):
+    import threading
+
+    first, second = pg_directories
+    inside = threading.Event()
+    _hold(first, "_withdraw_invites", inside)
+    one, first_outcome = _run(lambda: first.invite(["ann@example.com"]))
+    assert inside.wait(5)
+    two, second_outcome = _run(lambda: second.invite(["ann@example.com"], role=ADMIN))
+    one.join(10)
+    two.join(10)
+    assert "value" in first_outcome or "value" in second_outcome
+    assert len(first.invites()) == 1

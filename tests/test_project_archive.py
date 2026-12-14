@@ -475,7 +475,7 @@ class TestImport:
         )
         seen = []
 
-        def keeps_admin(admins, permissions):
+        def keeps_admin(admins, permissions, **kwargs):
             seen.append((admins, permissions.get("admin_groups")))
             return "sso:bob" in admins
 
@@ -484,6 +484,39 @@ class TestImport:
         assert seen == [(["local:ana"], ["admins"])]
         assert (tmp_path / "prod" / PROJECT_FILE).read_text() == before
         assert prod_store.all_assets(None) == []
+
+    @pytest.mark.parametrize("include_access", [False, True])
+    def test_moving_the_user_directory_asks_whether_the_importer_stays_admin(
+        self, dev, tmp_path, include_access
+    ):
+        from panel_flowdash.project_archive import moves_directory
+
+        project, store, _ = dev
+        project.set("database", {"url": "postgresql://new-host/flowdash"})
+        prod = _project(tmp_path / "prod", "general:\n  admins: [sso:bob]\n")
+        plan = plan_import(
+            export_project(project, store),
+            prod,
+            MemoryAssetStore(),
+            policy="overwrite",
+            include_access=include_access,
+        )
+        assert moves_directory(plan) is include_access
+        seen = []
+
+        def keeps_admin(admins, permissions, directory_moves=False):
+            seen.append(directory_moves)
+            return False
+
+        if include_access:
+            row = next(r for r in plan.rows if r.key == "section:database")
+            assert "Moves where people" in row.detail
+            with pytest.raises(ArchiveError, match="take away your own admin access"):
+                apply_import(plan, prod, MemoryAssetStore(), keeps_admin=keeps_admin)
+            assert seen == [True]
+        else:
+            assert apply_import(plan, prod, MemoryAssetStore(), keeps_admin=keeps_admin).ok
+            assert seen == []
 
     def test_overwrite_keeps_the_projects_owner_and_sharing(self, dev, tmp_path):
         project, store, assets = dev

@@ -184,6 +184,9 @@ def _tables(prefix: str) -> tuple[sa.MetaData, dict[str, sa.Table]]:
             sa.Column("name", sa.Text),
             sa.Column("provider", sa.String(64)),
             sa.Column("subject", _KEY),
+            # The user name the app knows them by (owner of their assets, key in
+            # the project file's permissions); their email for most providers.
+            sa.Column("login", _KEY),
             sa.Column("created_at", _TIME, nullable=False),
             sa.Column("last_seen_at", _TIME),
             sa.Column("disabled_at", _TIME),

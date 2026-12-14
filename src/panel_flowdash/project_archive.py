@@ -947,6 +947,16 @@ def access_after(plan: ImportPlan, project: Project | None) -> tuple[list[str], 
     )
 
 
+def moves_directory(plan: ImportPlan) -> bool:
+    """Whether importing *plan* may keep the user directory somewhere else.
+
+    It does when it writes the ``database`` section or the ``users`` section,
+    which say where people, invites and access settings are kept.
+    """
+    keys = {f"section:{name}" for name in _DIRECTORY_SECTIONS} | {_access_key("users", None)}
+    return any(r.key in keys and r.action in _WRITES for r in plan.rows)
+
+
 def plan_import(
     archive: Archive | bytes | t.BinaryIO | str | Path,
     project: Project | None,
@@ -1025,6 +1035,9 @@ def plan_import(
                     if _as_mapping(current).get(k) != _as_mapping(value).get(k)
                 )
                 detail = "Differs in " + ", ".join(map(str, changed)) if changed else ""
+            if name in _DIRECTORY_SECTIONS and action != "none":
+                moved = "Moves where people, invites and access settings are kept"
+                detail = f"{detail}. {moved}" if detail else moved
             rows.append(PlanRow(f"section:{name}", "section", label, status, action, detail))
             if action in ("add", "overwrite"):
                 for path in empty:
@@ -1180,7 +1193,7 @@ def apply_import(
     imported_by: str | None = None,
     audit: AuditTrail | None = None,
     on_change: Callable[[PlanRow], None] | None = None,
-    keeps_admin: Callable[[list[str], dict[str, t.Any]], bool] | None = None,
+    keeps_admin: Callable[..., bool] | None = None,
 ) -> ImportResult:
     """Carry out *plan*: write its sections, files and assets, and log the import to *audit*.
 
@@ -1189,8 +1202,10 @@ def apply_import(
     is written on its own; one that fails is reported in the result and the
     others are still written.
 
-    When the plan writes access settings, *keeps_admin* is asked first with
-    the admins and permissions the import leaves; if it says the person
+    When the plan writes access settings or moves the user directory,
+    *keeps_admin* is asked first with the admins and permissions the import
+    leaves and ``directory_moves``, whether the directory the import leaves
+    may be another one (`moves_directory`); if it says the person
     importing would no longer be an admin, nothing is written and
     `ArchiveError` is raised.
     """
@@ -1198,7 +1213,12 @@ def apply_import(
     archive = plan.archive
     rows = {r.key: r for r in plan.rows}
     writes_access = any(r.kind == "access" and r.action in _WRITES for r in plan.rows)
-    if writes_access and keeps_admin is not None and not keeps_admin(*access_after(plan, project)):
+    moves = moves_directory(plan)
+    if (
+        (writes_access or moves)
+        and keeps_admin is not None
+        and not keeps_admin(*access_after(plan, project), directory_moves=moves)
+    ):
         raise ArchiveError(
             "Importing these access settings would take away your own admin access. "
             "Add yourself to the archive's admins, or import without its access settings."
