@@ -9,7 +9,7 @@ import logging
 import math
 import typing as t
 import weakref
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 
 import narwhals as nw
 import panel as pn
@@ -295,6 +295,15 @@ class SpecView(Viewer):
 
             watcher = settings.param.watch(_follow_scheme, "color_scheme")
             weakref.finalize(self, settings.param.unwatch, watcher)
+        if editor is not None and "column_labels" in editor.param:
+            ref = weakref.ref(self)
+
+            def _relabel(*_events: t.Any) -> None:
+                if (view := ref()) is not None:
+                    view._refresh()
+
+            watcher = editor.param.watch(_relabel, "column_labels")
+            weakref.finalize(self, editor.param.unwatch, watcher)
         self._refresh()
 
     @property
@@ -319,6 +328,25 @@ class SpecView(Viewer):
         scheme = getattr(getattr(self.editor, "settings", None), "color_scheme", None)
         return scheme if isinstance(scheme, str) and scheme else None
 
+    def column_labels(self, columns: Iterable[t.Any]) -> dict[str, str]:
+        """Return the words the editor's ``column_labels`` labels *columns* with, by column.
+
+        Columns it leaves unlabelled, or labels with their own name, are left out.
+        """
+        label = getattr(self.editor, "column_labels", None)
+        if not callable(label):
+            return {}
+        found: dict[str, str] = {}
+        for column in map(str, columns):
+            try:
+                text = label(column)
+            except Exception as exc:
+                logger.debug("column_labels failed for %r: %s", column, exc)
+                continue
+            if isinstance(text, str) and text.strip() and text.strip() != column:
+                found[column] = text.strip()
+        return found
+
     def __flowdash_placeholder_hint__(self) -> PlaceholderHint:
         """Report placeholder hint pointing to this view's data input."""
         return PlaceholderHint(upstream="data", note=self._placeholder_note)
@@ -333,17 +361,32 @@ class SpecView(Viewer):
         return try_as_queryable(self.data)
 
     def __flowdash_columns__(self) -> list[str] | None:
-        """Return the columns of ``data`` without materializing lazy inputs."""
+        """Return the columns ``data`` can be filtered on, without materializing lazy inputs.
+
+        Those of its schema, or the ones an input offering ``filterable_columns()``
+        names, e.g. a query that also filters the rows it aggregates.
+        """
         q = self._input_queryable()
         if q is None:
             return None
+        declared = getattr(q, "filterable_columns", None)
+        if callable(declared):
+            columns = declared()
+            return None if columns is None else [str(c) for c in columns]
         return schema_to_columns(q.schema())
 
     def __flowdash_column_values__(self, column: str) -> t.Any:
-        """Return distinct values or numeric/temporal span for *column*."""
+        """Return distinct values or numeric/temporal span for *column*.
+
+        An input offering ``filter_values(column)`` answers for itself, e.g. for
+        a column it filters on but does not return.
+        """
         q = self._input_queryable()
         if q is None:
             return None
+        declared = getattr(q, "filter_values", None)
+        if callable(declared):
+            return declared(column)
         schema = q.schema()
         meta = schema.get(column)
         if meta is None:
@@ -355,7 +398,12 @@ class SpecView(Viewer):
     def __flowdash_apply_filters__(
         self, filters: Mapping[str, Predicate]
     ) -> Mapping[str, str] | None:
-        """Apply active global *filters* (already minus opt-outs) via Queryable push-down."""
+        """Apply active global *filters* (already minus opt-outs) via Queryable push-down.
+
+        The input's ``apply_filters`` takes every predicate, including those on
+        columns only its ``filterable_columns()`` names, and reports the ones it
+        could not apply.
+        """
         incoming = dict(filters)
         if incoming != self._global_filters:
             self._global_filters = incoming

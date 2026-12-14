@@ -14,6 +14,7 @@ from collections.abc import Collection, Mapping
 
 import narwhals as nw
 import panel as pn
+from panel.io.model import JSCode
 
 from panel_flowdash.queryable import ColumnMeta, Queryable
 from panel_flowdash.spec_settings import SpecSetting
@@ -49,6 +50,19 @@ FORMATTER_PARAMS: dict[str, tuple[str, ...]] = {
 }
 
 FORMATTERS = tuple(FORMATTER_PARAMS)
+
+# Tabulator's formatters of numbers draw a missing value, which reaches the browser as NaN, as
+# "NaN", an empty bar or no stars; each is wrapped to leave the cell empty instead.
+_EMPTY_WHEN_MISSING = {
+    name: JSCode(
+        "function(cell, params, onRendered) {"
+        " const value = cell.getValue();"
+        " if (value == null || (typeof value === 'number' && isNaN(value))) { return ''; }"
+        f" return this.lookupFormatter({name!r}).call(this, cell, params, onRendered);"
+        " }"
+    )
+    for name in ("money", "progress", "star", "traffic")
+}
 NUMBER_HINT = 'for thousands separators and decimals use {"type": "number", "decimals": 1}'
 DIRECTIONS = ("asc", "desc")
 
@@ -211,10 +225,15 @@ def check_table(spec: dict[str, t.Any] | None, columns: list[str]) -> dict[str, 
 def _tabulator_formatter(formatter: t.Any, whole: bool) -> t.Any:
     params = dict(formatter) if isinstance(formatter, dict) else {"type": formatter}
     if params["type"] == "number":
-        decimals = params.pop("decimals", 0 if whole else 2)
-        return {"type": "money", "symbol": "", "precision": decimals}
+        params = {
+            "type": "money",
+            "symbol": "",
+            "precision": params.pop("decimals", 0 if whole else 2),
+        }
     if params["type"] == "money" and "decimals" in params:
         params["precision"] = params.pop("decimals")
+    if params["type"] in _EMPTY_WHEN_MISSING:
+        return {**params, "type": _EMPTY_WHEN_MISSING[params["type"]]}
     return params if isinstance(formatter, dict) else formatter
 
 
@@ -377,6 +396,9 @@ class Table(SpecView):
     ) -> pn.widgets.Tabulator:
         whole = _whole_columns_from_frame(frame)
         opts = tabulator_options(spec, whole)
+        titles = self._titles(spec, frame)
+        if titles:
+            opts["titles"] = titles
         # Drop pruned hidden columns from Tabulator's hidden_columns list so it never warns on missing ones.
         if opts.get("hidden_columns"):
             present = set(frame.columns)
@@ -396,9 +418,24 @@ class Table(SpecView):
         hidden = set(spec.get("hidden_columns") or ())
         keep = [c for c in frame.columns if c not in hidden]
         out = frame.select(keep) if keep and len(keep) != len(frame.columns) else frame
-        titles = spec.get("titles") or {}
-        rename = {c: str(titles[c]) for c in out.columns if c in titles and str(titles[c]) != c}
+        titles = self._titles(spec, out)
+        rename = {c: titles[c] for c in out.columns if c in titles and titles[c] != c}
         return out.rename(rename) if rename else out
+
+    def _titles(self, spec: dict[str, t.Any], frame: nw.DataFrame[t.Any]) -> dict[str, str]:
+        """Return each column's header: its title in *spec*, else the editor's label for it.
+
+        A label that would repeat another column's name or header is left out.
+        """
+        titles = {str(c): str(title) for c, title in (spec.get("titles") or {}).items()}
+        columns = [str(c) for c in frame.columns]
+        labels = self.column_labels(c for c in columns if c not in titles)
+        taken = set(columns) | set(titles.values())
+        for column, label in labels.items():
+            if label not in taken:
+                titles[column] = label
+                taken.add(label)
+        return titles
 
     def _summary(self, spec: dict[str, t.Any], frame: nw.DataFrame[t.Any] | None) -> str:
         if frame is None:

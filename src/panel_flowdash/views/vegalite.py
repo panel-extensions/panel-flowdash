@@ -30,6 +30,7 @@ from panel_flowdash.views.chart_design import (
     derived_title,
     drawn as drawn_chart,
     field_column,
+    label_channels,
     vega_field,
 )
 
@@ -1089,6 +1090,7 @@ class VegaLite(SpecView):
         for_export: bool = False,
     ) -> tuple[dict[str, t.Any], str | None]:
         drawn_spec, drawn_frame = drawn_chart(spec, frame)
+        label_channels(drawn_spec, self.column_labels(drawn_frame.columns))
         full_spec = themed_spec(responsive_spec(drawn_spec), self._color_scheme())
         if "$schema" not in full_spec:
             full_spec["$schema"] = "https://vega.github.io/schema/vega-lite/v5.json"

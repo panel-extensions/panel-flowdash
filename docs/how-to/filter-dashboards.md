@@ -175,6 +175,30 @@ class SalesTable(Viewer):
         request_filters(self)
 ```
 
+FlowDash's built-in views (VegaLite, Table, Grid, DeckGL) are filter targets
+over their `data` input and push the predicates into it through its
+`Queryable.apply_filters`. An input that filters on more columns than it
+returns, for example a query summing rows it can filter before it sums them,
+tells the view so with two optional methods: `filterable_columns()` names every
+column a filter on it may use, and `filter_values(column)` returns the values a
+`select` filter offers, or the `(min, max)` a `range` filter spans. A chart of
+a total over such an input then offers its dimensions to the filter bar, and a
+filter on one of them changes the total:
+
+```python
+class SummedSales:
+    """A Queryable of total sales, filtered on the rows it sums."""
+
+    def filterable_columns(self):
+        return ["total", "region", "year"]
+
+    def filter_values(self, column):
+        return self.rows[column].drop_duplicates().sort_values().tolist()
+
+    def apply_filters(self, predicates):
+        ...  # filter the rows, then sum them
+```
+
 A `select` filter offers and keeps at most 1000 values
 (`panel_flowdash.global_filters.MAX_OPTIONS`). A larger selection is refused
 with an error: every view runs again with the whole list on each change, so

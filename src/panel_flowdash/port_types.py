@@ -299,24 +299,34 @@ def conversion(source: str | None, target: str | None) -> list[Converter] | None
     or one of them is untyped, and None when no chain of converters leads
     from one to the other. The shortest chain wins; a converter registered
     for a supertype of *source*, or to a subtype of *target*, applies too.
+    Among chains of the same length, one ending at *target* itself wins over
+    one ending at a subtype of it, so a source registering both ``DataFrame``
+    and ``Queryable`` converters hands a ``Queryable`` input the latter.
     """
     if port_types_compatible(source, target):
         return []
     start, goal = normalize_port_type(source), normalize_port_type(target)
     with _LOCK:
-        queue: deque[tuple[str, list[Converter]]] = deque([(start, [])])
+        level: list[tuple[str, list[Converter]]] = [(start, [])]
         seen = {start}
-        while queue:
-            current, chain = queue.popleft()
-            for origin in (current, *sorted(_supertypes(current))):
-                for converter in _CONVERTERS.get(origin, {}).values():
-                    step = [*chain, converter]
-                    reached = converter.target
-                    if reached == goal or goal in _supertypes(reached):
-                        return step
-                    if reached not in seen:
-                        seen.add(reached)
-                        queue.append((reached, step))
+        while level:
+            nearest: list[Converter] | None = None
+            following: list[tuple[str, list[Converter]]] = []
+            for current, chain in level:
+                for origin in (current, *sorted(_supertypes(current))):
+                    for converter in _CONVERTERS.get(origin, {}).values():
+                        step = [*chain, converter]
+                        reached = converter.target
+                        if reached == goal:
+                            return step
+                        if nearest is None and goal in _supertypes(reached):
+                            nearest = step
+                        if reached not in seen:
+                            seen.add(reached)
+                            following.append((reached, step))
+            if nearest is not None:
+                return nearest
+            level = following
     return None
 
 
