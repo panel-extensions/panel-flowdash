@@ -7,13 +7,13 @@ import time
 import typing as t
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from urllib.parse import urlsplit
 
 import panel as pn
 import panel_material_ui as pmui
 import param
 
 from panel_flowdash.auth import Permission
+from panel_flowdash.routing import route_url
 from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tokens import m
 
@@ -888,10 +888,5 @@ class SettingsDialog(param.Parameterized):
 
 
 def share_link(dashboard_path: str) -> str:
-    """Return the absolute URL of *dashboard_path* on the current page's server."""
-    location = pn.state.location
-    href = getattr(location, "href", "") if location is not None else ""
-    if not href:
-        return dashboard_path
-    parts = urlsplit(href)
-    return f"{parts.scheme}://{parts.netloc}{dashboard_path}"
+    """Return the absolute URL of the route *dashboard_path* on the current page's server."""
+    return route_url(dashboard_path, absolute=True)

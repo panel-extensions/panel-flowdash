@@ -13,7 +13,7 @@ from panel.custom import JSComponent
 # The app module imports this one; its route constants are only read at runtime.
 from panel_flowdash import app as app_module
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
-from panel_flowdash.routing import route_path
+from panel_flowdash.routing import route_path, route_url
 from panel_flowdash.sidebar import (
     BreadcrumbSegment,
     SidebarAction,
@@ -23,7 +23,6 @@ from panel_flowdash.sidebar import (
 )
 from panel_flowdash.ui.breadcrumb import Breadcrumb
 from panel_flowdash.ui.chats import CHATS_ROUTE, CHATS_SECTION_ID, own_chats
-from panel_flowdash.ui.compiled import prefixed
 from panel_flowdash.ui.dashboards import (
     DASHBOARD_ICON,
     DASHBOARDS_ROUTE,
@@ -861,7 +860,7 @@ class AppShell:
 
     def _href(self, path: str) -> str:
         """Return *path* as a link the browser can open in a new tab, under the server's prefix."""
-        return path if _is_external_url(path) else prefixed(path)
+        return path if _is_external_url(path) else route_url(path)
 
     def _top_level_items(self, current_key: str | None) -> list[dict] | None:
         """Return the top-level destinations for the first segment's menu, in rail order."""

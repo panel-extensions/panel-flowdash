@@ -98,6 +98,7 @@ from panel_flowdash.project import (
     current_section,
     register_section,
 )
+from panel_flowdash.routing import route_url
 from panel_flowdash.secret_store import (
     SecretError,
     describe_secret,
@@ -428,8 +429,7 @@ class MCPSettings(Viewer):
         prefix = session_url_prefix()
         loc = getattr(pn.state, "location", None)
         pathname = getattr(loc, "pathname", None) if loc is not None else None
-        default_next = f"{prefix}/admin/mcp"
-        next_path = safe_return_to(pathname, default_next)
+        next_path = safe_return_to(pathname, route_url("/admin/mcp"))
         return f"{prefix}/oauth/start?{urlencode({'server': server_name, 'next': next_path})}"
 
     def _oauth_connection_info(self, server: MCPServerConfig) -> OAuthConnectionInfo | None:

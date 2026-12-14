@@ -7,15 +7,20 @@ or a proxy's root path. In a server session these helpers read and write
 the URL through Panel's ``Location.path`` and ``Location.navigate``, which
 add one browser history entry per navigation; outside one (tests, a
 notebook) they fall back to the location's ``pathname``.
+
+The prefix is stripped in one place, :func:`route_path`, and added in one
+place, :func:`route_url`, which every link to a route goes through.
 """
 
 from __future__ import annotations
 
 import re
+from urllib.parse import urlsplit
 
 import panel as pn
 import param
 from panel.io.location import Location
+from panel.io.proxy import normalize_root_path
 from panel.io.server import ComponentResourceHandler
 from tornado.routing import PathMatches, Rule
 from tornado.web import HTTPError, RequestHandler
@@ -66,6 +71,46 @@ def relative_route(location, pathname: str) -> str:
         if root and (pathname == root or pathname.startswith(f"{root}/")):
             pathname = pathname[len(root) :]
     return normalize_route(pathname)
+
+
+def url_prefix() -> str:
+    """Return the path the server and any proxy serve FlowDash under, e.g. ``/w/x``, or ``''``.
+
+    It combines the server's ``--prefix`` with the root path of a proxy that
+    strips its own path (``--root-path``), as Panel does for resources.
+    """
+    base = normalize_root_path(pn.state.base_url)
+    root = normalize_root_path(pn.state._base_url)
+    if root and base != root and not base.startswith(f"{root}/"):
+        base = f"{root}{base}"
+    return base
+
+
+def route_url(route: str = "/", search: str = "", location=None, absolute: bool = False) -> str:
+    """Return the URL path a link to *route* points at, under the app's prefix.
+
+    *route* is a route of the app such as ``/asset/abc``, optionally with its
+    query (``/reports/view?id=q1``); *search* adds a query. Once a server
+    session synced its path the prefix is the root ``Location`` reports,
+    which includes the root path of a proxy the server never sees; before
+    that (the page is built before the route is synced) and outside a
+    server it is :func:`url_prefix`. With *absolute* the URL starts with
+    the scheme and host of the page, e.g. for a link to share.
+    """
+    route, _, query = (route or "/").partition("?")
+    query = "&".join(q for q in (query, (search or "").lstrip("?")) if q)
+    path = normalize_route(route)
+    location = pn.state.location if location is None else location
+    if _served(location) and getattr(location, "_path_route", None) is not None:
+        url = location.url(path, query or None)
+    else:
+        url = url_prefix() + ("" if path == "/" else path) or "/"
+        url = f"{url}?{query}" if query else url
+    href = getattr(location, "href", "") if absolute and location is not None else ""
+    if href:
+        parts = urlsplit(href)
+        url = f"{parts.scheme}://{parts.netloc}{url}"
+    return url
 
 
 def sync_route(route: Route) -> bool:

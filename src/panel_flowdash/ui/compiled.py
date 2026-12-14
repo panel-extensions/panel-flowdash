@@ -11,11 +11,12 @@ import typing as t
 from bokeh.embed.bundle import extension_dirs
 from bokeh.settings import settings as _settings
 from panel.config import config
-from panel.io.proxy import normalize_root_path
 from panel.io.resources import EXTENSION_CDN, notebook_extension_url
 from panel.io.state import state
 from panel.util import base_version
 from panel_material_ui.base import MaterialUIComponent
+
+from panel_flowdash.routing import url_prefix
 
 if t.TYPE_CHECKING:
     from bokeh.document import Document
@@ -51,12 +52,8 @@ if CDN_ENABLED:
 
 
 def prefixed(path: str) -> str:
-    """Return *path* anchored under the server's ``--prefix`` and ``--root-path``."""
-    base = normalize_root_path(state.base_url)
-    root = normalize_root_path(state._base_url)
-    if root and base != root and not base.startswith(f"{root}/"):
-        base = f"{root}{base}"
-    return f"{base}{path if path.startswith('/') else '/' + path}"
+    """Return the resource *path* anchored under the server's ``--prefix`` and ``--root-path``."""
+    return f"{url_prefix()}{path if path.startswith('/') else '/' + path}"
 
 
 class CompiledComponent(MaterialUIComponent):

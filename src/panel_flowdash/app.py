@@ -109,7 +109,9 @@ from panel_flowdash.routing import (
     navigate,
     relative_route,
     route_path,
+    route_url,
     sync_route,
+    url_prefix,
 )
 from panel_flowdash.schedules import (
     ReportScheduler,
@@ -1359,7 +1361,7 @@ class FlowDashApp(Viewer):
                 and not self._configured_admins()
             ):
                 # Served some other way than `flowdash serve`, which prints it at startup.
-                show_admin_link()
+                show_admin_link(url_prefix())
             self._token_exchange = AdminTokenExchange(
                 width=0, height=0, margin=0, styles={"display": "none"}
             )
@@ -1375,6 +1377,7 @@ class FlowDashApp(Viewer):
         page_kwargs = {
             "title": self.title,
             "site": self.title,
+            "site_url": route_url("/"),
             "leave_confirmation": self._has_unsaved_changes(),
             "theme_config": _merged(
                 {"palette": {"primary": {"main": "#0072B5"}}}, self._project_theme_config

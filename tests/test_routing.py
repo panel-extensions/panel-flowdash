@@ -6,21 +6,28 @@ import types
 import panel as pn
 import param
 import pytest
+from bokeh.document import Document
+from panel.io.document import set_curdoc
+from panel.io.location import Location
 from panel.io.server import ComponentResourceHandler
 
+from panel_flowdash import routing
 from panel_flowdash.routing import (
     _TrailingSlashRedirect,
     claim_components_endpoints,
     navigate,
     relative_route,
     route_path,
+    route_url,
     trailing_slash_redirect,
+    url_prefix,
 )
 
 
 class FakeLocation(param.Parameterized):
     pathname = param.String(default="/")
     search = param.String(default="")
+    href = param.String(default="")
 
 
 @pytest.fixture
@@ -47,6 +54,80 @@ def test_outside_a_session_navigate_writes_the_pathname_and_search(location):
     assert (location.pathname, location.search) == ("/asset/abc", "?edit=true")
     navigate("/")
     assert (location.pathname, location.search) == ("/", "")
+
+
+@pytest.fixture
+def served_under(monkeypatch):
+    """Serve the current document under a server prefix and a proxy's root path."""
+    monkeypatch.setattr(pn.state.param._base_url, "readonly", False)
+    monkeypatch.setattr(pn.state.param._base_url, "constant", False)
+    doc = Document()
+
+    def serve(prefix, root="/"):
+        monkeypatch.setattr(pn.state, "_base_url", root)
+        monkeypatch.setitem(pn.state._base_urls, doc, f"{prefix}/")
+
+    with set_curdoc(doc):
+        yield serve
+
+
+@pytest.mark.parametrize(
+    ("prefix", "root", "expected"),
+    [("", "/", ""), ("/w/x", "/", "/w/x"), ("/w/x", "/proxy", "/proxy/w/x")],
+)
+def test_the_url_prefix_joins_the_server_prefix_and_proxy_root(
+    served_under, prefix, root, expected
+):
+    served_under(prefix, root)
+    assert url_prefix() == expected
+
+
+@pytest.mark.parametrize(
+    ("route", "search", "url"),
+    [
+        ("/", "", "/w/x"),
+        ("", "", "/w/x"),
+        ("asset/abc/", "", "/w/x/asset/abc"),
+        ("/asset/abc", "?edit=true", "/w/x/asset/abc?edit=true"),
+        ("/reports/view?id=q1", "edit=true", "/w/x/reports/view?id=q1&edit=true"),
+    ],
+)
+def test_a_route_url_is_under_the_prefix(served_under, route, search, url):
+    served_under("/w/x")
+    assert route_url(route, search) == url
+
+
+def test_a_route_url_on_the_server_root_is_the_route(served_under):
+    served_under("")
+    assert route_url("/") == "/"
+    assert route_url("/admin") == "/admin"
+
+
+def test_an_absolute_route_url_has_the_pages_scheme_and_host(location, served_under):
+    served_under("/w/x")
+    location.href = "https://example.com:8443/w/x/asset/a?b=1"
+    assert (
+        route_url("/asset/abc", location=location, absolute=True)
+        == "https://example.com:8443/w/x/asset/abc"
+    )
+
+
+def test_in_a_session_the_prefix_is_stripped_and_added_back(monkeypatch, served_under):
+    served_under("/srv")
+    location = Location(pathname="/w/x/asset/abc", search="?edit=true")
+    location._loaded_pathname = "/w/x/asset/abc"
+    location._depth = 2
+    monkeypatch.setattr(routing, "_served", lambda location: True)
+
+    assert route_path(location) == "/asset/abc"
+    # Until the route is synced the root is not known yet, and the server prefix is used.
+    assert route_url("/admin", location=location) == "/srv/admin"
+    location._path_route = object()
+    assert route_url("/admin", location=location) == "/w/x/admin"
+    assert route_url(route_path(location), "edit=true", location=location) == (
+        "/w/x/asset/abc?edit=true"
+    )
+    assert route_url("/", location=location) == "/w/x"
 
 
 @pytest.mark.parametrize("prefix", ["", "/fd"])
