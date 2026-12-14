@@ -277,14 +277,16 @@ def call_locked(doc: Document | None, callback: Callable[[], t.Any]) -> None:
     In a served session the call is a next tick callback, which Bokeh runs
     under the document's lock, so it may be scheduled from an unlocked task or
     another thread and its changes still go out in order with the session's
-    own. Outside a session *callback* is called at once.
+    own. They also go out as one message: Panel sends each change a next
+    tick callback makes on its own unless the document is held. Outside a
+    session *callback* is called at once.
     """
     if not _served(doc):
         callback()
         return
 
     def locked():
-        with set_curdoc(doc):
+        with set_curdoc(doc), pn.io.hold(doc):
             callback()
 
     doc.add_next_tick_callback(locked)
@@ -406,7 +408,8 @@ def _locked_step(doc: Document, context: contextvars.Context, call: Callable, *a
     def run():
         token = pn.state._document_lock.set(lock)
         try:
-            with set_curdoc(doc):
+            # A step never waits, so holding the document across it sends its changes as one message.
+            with set_curdoc(doc), pn.io.hold(doc):
                 return call(*args)
         finally:
             pn.state._document_lock.reset(token)

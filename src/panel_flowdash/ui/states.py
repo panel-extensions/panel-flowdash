@@ -561,8 +561,10 @@ def render_in_turn(
         return
 
     def run_next():
-        while pending and not run(pending.popleft()):
-            pass
+        # One message per view: a swap changes the placeholder and the tile around it.
+        with pn.io.hold(doc):
+            while pending and not run(pending.popleft()):
+                pass
         if pending:
             doc.add_next_tick_callback(run_next)
         elif on_done is not None:

@@ -283,6 +283,7 @@ from panel_flowdash.ui.tokens import m, space
 from panel_flowdash.ui.transform_offer import TransformOffer, bridge_kind
 from panel_flowdash.ui.waiting import WaitingPlaceholder
 from panel_flowdash.util import (
+    call_locked,
     close_dialog,
     gate_view,
     is_async,
@@ -1067,7 +1068,7 @@ def _next_tick(callback: t.Callable[[], t.Any]):
     """Call *callback* once the session's current event is handled; outside a session, never."""
     doc = pn.state.curdoc
     if doc is not None and doc.session_context is not None:
-        doc.add_next_tick_callback(callback)
+        call_locked(doc, callback)
 
 
 def placement_context() -> PlacementReason | None:
@@ -6228,11 +6229,7 @@ class FlowDash(Viewer):
 
     def _refill_tiles_later(self, *_events):
         """Size the tiles again after the render in which a HoloViews pane found its plot responsive."""
-        doc = pn.state.curdoc
-        if doc is None or doc.session_context is None:
-            self._refill_tiles()
-        else:
-            doc.add_next_tick_callback(self._refill_tiles)
+        call_locked(pn.state.curdoc, self._refill_tiles)
 
     def _stored_heights(self, keyed: list[dict], band: str | None = None) -> list[dict]:
         """Return the heights of *band*'s keyed layout entries as they are saved.
@@ -8854,7 +8851,7 @@ class FlowDash(Viewer):
             # The canvas and its history change on the session's event loop only.
             with self._queued_lock:
                 self._queued_defaults.append((instance_id, config))
-            doc.add_next_tick_callback(self._apply_queued_defaults)
+            call_locked(doc, self._apply_queued_defaults)
             return True
         return self._apply_default(instance_id, config)
 
