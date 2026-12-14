@@ -5,25 +5,27 @@
 [![docs](https://img.shields.io/badge/docs-panel--extensions.github.io-1B7F5B?style=flat-square)](https://panel-extensions.github.io/panel-flowdash/)
 [![license](https://img.shields.io/badge/license-BSD--3-blue?style=flat-square)](https://github.com/panel-extensions/panel-flowdash/blob/main/LICENSE.txt)
 
-**Dashboards, reports and a chat over your data, built from plain Python components.**
+**Describe the dashboard or report you need and the assistant builds it, with every number, chart and sentence traceable to its source.**
 
-FlowDash (`panel-flowdash`) is a [Panel](https://panel.holoviz.org) framework and app.
-You write components as Python functions or classes with typed ports, wire and
-arrange them in the browser, ask questions about the data, and serve the project
-to your team.
+FlowDash (`panel-flowdash`) is a [Panel](https://panel.holoviz.org) framework
+and app for multi-page dashboards and written reports. The assistant builds and
+edits them from a request, with the model you choose, and what it makes stays
+open to inspection: the node graph, each node's spec, the requests and tool
+calls behind each change, and YAML you can review and keep in git. Components
+are plain Python, so you decide what the assistant builds with.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/1587cd16bd2738726b44558473a8d9bd6652c25c/docs/assets/images/landing/hero-dark.webp">
-  <img alt="The Global Overview dashboard of the Energy Transition Tracker example: KPIs, a world map and a ranking, with Year and Metric controls in the sidebar" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/1587cd16bd2738726b44558473a8d9bd6652c25c/docs/assets/images/landing/hero-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7dace144b0b92ebf9de48f12bba0d762781665f9/docs/assets/images/landing/hero-dark.webp">
+  <img alt="The Global Overview dashboard of the Energy Transition Tracker example: Year and Metric controls in the bar above KPIs, a world map and a ranking" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7dace144b0b92ebf9de48f12bba0d762781665f9/docs/assets/images/landing/hero-light.webp">
 </picture>
 
 ## Why FlowDash
 
-- **Build in the browser.** Place components, wire their ports on a canvas and arrange the tiles. Every dashboard also reads as a report you can export to HTML or Word.
-- **Components are plain Python.** A function or a Panel `Viewer` with `@register`. Ports are typed and checked as you wire them.
-- **Ask your data.** Ask a question about a dashboard and get a table or chart you can add to it. The assistant builds and edits dashboards from a request, with the model of your choice.
-- **Serve it for a team.** Sign-in, groups and permissions, sharing, comments, scheduled reports, model spend limits and an audit log, all set up from the admin view.
-- **Open and inspectable.** A dashboard downloads as readable YAML you can review, keep in git and load again. The code panel shows each node's spec, and each change the agent makes is kept with the request behind it.
+- **The assistant builds it.** Ask for a dashboard, a chart or a change and the assistant places the components, wires and configures them and lays out the tiles. In a report, Ask AI writes or rewrites a passage in place.
+- **Every number traces back.** The node graph shows where each value comes from and the code panel shows each node's spec. "How was this made?" on a tile shows the request that made it, and in the session that ran it, every model and tool call. Nodes can label their provenance, such as "Metric: capacity", and a warning like a row cap follows every number computed from it.
+- **Reviewable in git.** A dashboard downloads as readable YAML, including the requests that changed it, so a change is a diff you can review and keep.
+- **Dashboards are reports.** Every dashboard also reads as a report whose prose is filled from the same outputs, exported to HTML or Word.
+- **You stay in control.** Components are plain Python functions or Panel `Viewer` classes with `@register`, with typed ports checked as they are wired. Sign-in, groups and permissions, sharing, scheduled reports, model spend limits and an audit log are set up from the admin view.
 
 ## Install
 
@@ -65,12 +67,16 @@ wires it to a second component.
 
 <table>
   <tr>
-    <td width="50%"><img alt="The dataflow canvas in edit mode with the World Map node selected and its settings in the inspector" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/1587cd16bd2738726b44558473a8d9bd6652c25c/docs/assets/images/landing/build-light.webp"><br><b>Wire</b> components on the canvas and set them up in the inspector.</td>
-    <td width="50%"><img alt="Ask beside the dashboard, answering a question with a table and an Add to this dashboard button" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/1587cd16bd2738726b44558473a8d9bd6652c25c/docs/assets/images/landing/ask-light.webp"><br><b>Ask</b> about the data and add the answer to the dashboard.</td>
+    <td width="50%"><img alt="The assistant beside the dashboard in edit mode, with the line chart of world CO₂ emissions it just added highlighted" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7dace144b0b92ebf9de48f12bba0d762781665f9/docs/assets/images/landing/assistant-light.webp"><br><b>Build</b> a dashboard by describing it; the assistant adds, wires and lays out the tiles.</td>
+    <td width="50%"><img alt="How was this made? beside the dashboard: the request behind the new chart, its source, cost and every model and tool call" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7dace144b0b92ebf9de48f12bba0d762781665f9/docs/assets/images/landing/trace-light.webp"><br><b>Trace</b> a chart back to the request, the source and each tool call behind it.</td>
   </tr>
   <tr>
-    <td width="50%"><img alt="The dashboard's report view, with live numbers filled into the prose" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/1587cd16bd2738726b44558473a8d9bd6652c25c/docs/assets/images/landing/report-light.webp"><br><b>Report</b> on the same outputs, with numbers that follow the controls.</td>
-    <td width="50%"><img alt="The admin view's General settings: administrators, assets and Explore defaults" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/1587cd16bd2738726b44558473a8d9bd6652c25c/docs/assets/images/landing/admin-light.webp"><br><b>Administer</b> sign-in, models, permissions and the audit log.</td>
+    <td width="50%"><img alt="The dataflow canvas in edit mode with the World Map node selected and its settings in the inspector" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7dace144b0b92ebf9de48f12bba0d762781665f9/docs/assets/images/landing/build-light.webp"><br><b>Inspect</b> the node graph and each node's settings and spec.</td>
+    <td width="50%"><img alt="The dashboard's report view, with live numbers filled into the prose" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7dace144b0b92ebf9de48f12bba0d762781665f9/docs/assets/images/landing/report-light.webp"><br><b>Report</b> on the same outputs, with numbers that follow the controls.</td>
+  </tr>
+  <tr>
+    <td width="50%"><img alt="Ask beside the dashboard, answering a question with a five-row table" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7dace144b0b92ebf9de48f12bba0d762781665f9/docs/assets/images/landing/ask-light.webp"><br><b>Ask</b> about the data and add the answer to the dashboard.</td>
+    <td width="50%"><img alt="The admin view's General settings: administrators, assets and Explore defaults" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7dace144b0b92ebf9de48f12bba0d762781665f9/docs/assets/images/landing/admin-light.webp"><br><b>Administer</b> sign-in, models, permissions and the audit log.</td>
   </tr>
 </table>
 
