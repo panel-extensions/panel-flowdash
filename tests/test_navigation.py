@@ -1556,3 +1556,12 @@ async def test_an_app_built_again_in_a_session_takes_over_the_history_watcher(
     finally:
         pn.state._location = previous
         sys.path.remove(str(tmp_path))
+
+
+def test_the_page_links_of_the_nav_menu_are_under_the_prefix(tmp_path, served_under, monkeypatch):
+    served_under("/w/x")
+    app = FlowDashApp(project_dir=tmp_path, store=MemoryAssetStore())
+    entry = SimpleNamespace(section="Sec", title="Page", name="page", page_path="/Sec/page")
+    monkeypatch.setattr(app, "_accessible_page_entries", lambda: {"Sec/page": entry})
+    items = [i for group in app._build_nav_menu_items() for i in group.get("items", ())]
+    assert [i["href"] for i in items if i["path"] == "/Sec/page"] == ["/w/x/Sec/page"]

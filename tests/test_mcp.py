@@ -998,3 +998,15 @@ class TestStoredSecretsWithSignIn:
         saved = load_project(tmp_path / PROJECT_FILE).get("mcp")["servers"]["srv"]
         assert saved["url"] == "https://other.example.com/mcp"
         assert "token" not in saved
+
+
+def test_the_oauth_connect_url_returns_to_the_mcp_page_under_the_prefix(
+    sections, tmp_path, served_under, monkeypatch
+):
+    served_under("/w/x")
+    app = _app(tmp_path)
+    monkeypatch.setattr(pn.state.location, "pathname", "")
+    view = MCPSettings(app._settings_project(), editable=True, app=app)
+    url = view._oauth_connect_url("srv")
+    assert url.startswith("/w/x/oauth/start?")
+    assert "next=%2Fw%2Fx%2Fadmin%2Fmcp" in url

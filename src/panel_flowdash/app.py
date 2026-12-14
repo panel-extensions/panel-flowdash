@@ -5643,7 +5643,7 @@ class FlowDashApp(Viewer):
                             "icon": None,
                             "label": page_entry.title,
                             "path": page_entry.page_path,
-                            "href": page_entry.page_path,
+                            "href": route_url(page_entry.page_path),
                             "disable_link": True,
                         }
                         for page_entry in sorted(section_apps, key=lambda e: e.name)

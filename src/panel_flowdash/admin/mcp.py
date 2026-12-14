@@ -87,7 +87,6 @@ from panel_flowdash.oauth import (
     oauth_storage_blocked,
     oauth_user_key,
     safe_return_to,
-    session_url_prefix,
 )
 from panel_flowdash.project import (
     _FILE_LOCK,
@@ -98,7 +97,7 @@ from panel_flowdash.project import (
     current_section,
     register_section,
 )
-from panel_flowdash.routing import route_url
+from panel_flowdash.routing import route_url, url_prefix
 from panel_flowdash.secret_store import (
     SecretError,
     describe_secret,
@@ -426,7 +425,7 @@ class MCPSettings(Viewer):
         return oauth_storage_blocked(signed_in=self._signed_in(), is_local=is_local)
 
     def _oauth_connect_url(self, server_name: str) -> str:
-        prefix = session_url_prefix()
+        prefix = url_prefix()
         loc = getattr(pn.state, "location", None)
         pathname = getattr(loc, "pathname", None) if loc is not None else None
         next_path = safe_return_to(pathname, route_url("/admin/mcp"))
