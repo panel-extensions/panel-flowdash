@@ -325,11 +325,11 @@ async def test_undo_keeps_the_unsaved_flag_of_another_add_made_meanwhile(store, 
     gate, checks = asyncio.Event(), []
     check = ExplorationOps._check
 
-    async def slow_check(self, exploration, plan, *args):
+    async def slow_check(self, exploration, plan, node, shown=(), target=None):
         checks.append(plan)
         if len(checks) == 1:
             await gate.wait()
-        return await check(self, exploration, plan, *args)
+        return await check(self, exploration, plan, node, shown, target)
 
     monkeypatch.setattr(ExplorationOps, "_check", slow_check)
     # Both adds start in view mode, with nothing unsaved.

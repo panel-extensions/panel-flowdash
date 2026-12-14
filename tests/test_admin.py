@@ -233,9 +233,9 @@ class TestWhoIsAdmin:
 
 
 class TestSections:
-    def test_lists_general_and_theme_first(self, tmp_path, sections):
+    def test_lists_general_users_and_theme_first(self, tmp_path, sections):
         page = _admin(_app(tmp_path))
-        assert list(page.sections)[:2] == ["general", "theme"]
+        assert list(page.sections)[:3] == ["general", "users", "theme"]
         assert page.section == "general"
         assert isinstance(page.view("general"), SettingsForm)
 
@@ -278,6 +278,7 @@ class TestSections:
         page = _admin(_app(tmp_path))
         assert list(page.sections) == [
             "general",
+            "users",
             "theme",
             "ai",
             "permissions",

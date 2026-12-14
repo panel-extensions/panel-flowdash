@@ -32,6 +32,7 @@ from panel_flowdash.database import DATABASE_ENV, DatabaseConfig, database_confi
 from panel_flowdash.project import PROJECT_FILE, ProjectError, find_project, load_project
 from panel_flowdash.registry import PackageResolutionError, build_registry
 from panel_flowdash.routing import claim_components_endpoints, trailing_slash_redirect
+from panel_flowdash.users import env_admins
 
 log = logging.getLogger(__name__)
 
@@ -96,11 +97,48 @@ def _project_admins(project_file: Path | None, project_dir: Path) -> list[str]:
     """Return the admins the project file names, read without loading its other sections."""
     from panel_flowdash.admin.sections import project_admins
     from panel_flowdash.app import _unloaded_project
+    from panel_flowdash.project import file_present
 
     path = project_file or project_dir / PROJECT_FILE
-    if not path.is_file():
+    if not file_present(path):
         return []
-    return project_admins(_unloaded_project(path, {}))
+    project = _unloaded_project(path, {})
+    if project is None:
+        raise ValueError(f"The project file {path} can't be read")
+    return project_admins(project, fresh=True, strict=True)
+
+
+def _other_admins_exist() -> bool:
+    """Whether ``FLOWDASH_ADMINS`` or the user directory name admins; raises when it can't be told."""
+    from panel_flowdash.users import directory_admins, installed_gate
+
+    gate = installed_gate()
+    in_directory = bool(directory_admins(gate.directory())) if gate is not None else False
+    return bool(env_admins()) or in_directory
+
+
+def _admins_exist(
+    current_auth_config, project_file: Path | None, project_dir: Path
+) -> bool | None:
+    """Whether any admin source names an admin; None when one can't be read.
+
+    Every source is read, so one that can't be is never skipped.
+    """
+    try:
+        found = [
+            bool(_admin_groups(current_auth_config)),
+            bool(_project_admins(project_file, project_dir)),
+            _other_admins_exist(),
+        ]
+    except Exception as exc:
+        log.warning("Not printing the admin link: the admins can't all be read: %s", exc)
+        return None
+    return any(found)
+
+
+def _admins_may_exist(current_auth_config, project_file: Path | None, project_dir: Path) -> bool:
+    """Whether any admin source names an admin, or can't be read, so no default link is offered."""
+    return _admins_exist(current_auth_config, project_file, project_dir) is not False
 
 
 def _project_auth_config(
@@ -519,6 +557,7 @@ class Serve(_PanelServe):
                 registry=registry,
                 auth_config=auth_config,
                 settings_sources=sources,
+                url_prefix=url_prefix,
                 **options,
             )
         except (ComponentLibraryError, ProjectError) as exc:
@@ -549,7 +588,10 @@ class Serve(_PanelServe):
                 database_url=options.get("database_url"),
                 mcp_servers=options.get("mcp_servers"),
                 get_auth_config=current_auth_config,
-                get_project_admins=lambda: _project_admins(project_file, project_dir),
+                get_project_admins=lambda: [
+                    *_project_admins(project_file, project_dir),
+                    *env_admins(),
+                ],
                 trusted_proxies=options.get("trusted_proxies") or (),
                 url_prefix=url_prefix,
                 client_name=title or "FlowDash",
@@ -557,12 +599,13 @@ class Serve(_PanelServe):
         )
         if options.get("admin_link", True) and args.admin_link:
             allow_adding_admins()
-        if options.get("admin_link", True) and (
-            args.admin_link
-            or not (
-                _admin_groups(current_auth_config) or _project_admins(project_file, project_dir)
-            )
-        ):
+        admins = (
+            _admins_exist(current_auth_config, project_file, project_dir)
+            if options.get("admin_link", True)
+            else None
+        )
+        # --admin-link adds an admin to those there are, never past a source that can't be read.
+        if admins is not None and (args.admin_link or not admins):
             # Printed from customize_server, once the server is bound to its port.
             self._admin_link_prefix = url_prefix
 

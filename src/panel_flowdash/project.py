@@ -430,6 +430,7 @@ class Project:
                     raise ProjectError(problems)
             if target is not None:
                 _write_atomically(target, new_text)
+                note_file(target)
         for key in list(self._values):
             if key != name and new_data.get(key) != self.data.get(key):
                 del self._values[key]
@@ -827,7 +828,31 @@ def load_project(
         raise ProjectError(
             [Problem(f"The project file is not UTF-8 text: {exc.reason}", str(path))]
         ) from None
-    return parse_project(text, path, context, lazy=lazy)
+    project = parse_project(text, path, context, lazy=lazy)
+    note_file(path)
+    return project
+
+
+#: The project files this process read or wrote, by `_file_key`. Once one
+#: of them is gone, strict reads refuse rather than take it for a project
+#: with no settings: deleting it must not lift the limits it set.
+_SEEN_FILES: set[str] = set()
+
+
+def _file_key(path: str | os.PathLike) -> str:
+    # The directory resolved, the name kept: the same key whether the file is there or not.
+    absolute = os.path.abspath(os.fspath(path))
+    return os.path.join(os.path.realpath(os.path.dirname(absolute)), os.path.basename(absolute))
+
+
+def note_file(path: str | os.PathLike) -> None:
+    """Remember that the project file at *path* was read or written by this process."""
+    _SEEN_FILES.add(_file_key(path))
+
+
+def file_seen(path: str | os.PathLike) -> bool:
+    """Whether this process read or wrote a project file at *path* (see `note_file`)."""
+    return _file_key(path) in _SEEN_FILES
 
 
 def find_project(places: Iterable[Any] = (), cwd: str | os.PathLike | None = None) -> Path | None:
@@ -851,22 +876,55 @@ def find_project(places: Iterable[Any] = (), cwd: str | os.PathLike | None = Non
     )
 
 
-def current_section(project: Project, name: str) -> Any:
+def file_present(path: str | os.PathLike) -> bool:
+    """Whether a regular file is at *path*; False only when nothing is there.
+
+    Raises `OSError` when that can't be told (a directory on the way that
+    can't be read) or something other than a file is there, unlike
+    `Path.is_file`, which takes both for absence. A link to nothing, at
+    *path* or at a directory on the way to it (a mount that is gone), is
+    not absence either.
+    """
+    try:
+        mode = os.stat(path).st_mode
+    except FileNotFoundError:
+        # The nearest part of the path that is there must be a real directory.
+        for part in (Path(path), *Path(path).parents):
+            if os.path.lexists(part):
+                if part == Path(path) or not os.path.isdir(part):
+                    raise OSError(f"{part} is a link to nothing") from None
+                break
+        return False
+    if not stat.S_ISREG(mode):
+        raise OSError(f"{path} is not a regular file")
+    return True
+
+
+def current_section(project: Project, name: str, *, strict: bool = False) -> Any:
     """Return section *name* as the project file has it now, loaded by its loader.
 
     The file is read again, so what another process wrote since the project
     was loaded counts; without a file, or if it cannot be read, the loaded
-    value is returned. None when the section is not in the file.
+    value is returned, unless *strict*, which raises when the file is there
+    but can't be read or this process read or wrote it before and it is
+    gone (`file_seen`). None when the section is not in the file.
     """
     path = Path(project.path) if project.path else None
     section = sections().get(name)
-    if path is not None and path.is_file() and section is not None:
+    if path is not None and section is not None:
         try:
+            if not file_present(path):
+                if strict and file_seen(path):
+                    raise OSError(f"The project file {path} is gone")
+                return project.get(name)
             data, _ = parse_project_data(path.read_text(encoding="utf-8"), str(path))
+            note_file(path)
             if name not in data:
                 return None
             return section.loader(Section(name, data[name], project))
         except (OSError, UnicodeDecodeError, ProjectError, SectionError, TypeError, ValueError):
+            if strict:
+                raise
             logger.warning("Could not read %s again; using the loaded values.", path)
     return project.get(name)
 
