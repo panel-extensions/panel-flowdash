@@ -24,21 +24,6 @@ expect = pytest.importorskip("playwright.sync_api").expect
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
 
-# Resolves with the element's scroll position once it has held for 40 frames, after the
-# feed has finished following its latest message.
-_SETTLED = """
-(el) => new Promise((resolve) => {
-  let last = el.scrollTop, still = 0
-  const tick = () => {
-    still = el.scrollTop === last ? still + 1 : 0
-    last = el.scrollTop
-    still >= 40 ? resolve(last) : requestAnimationFrame(tick)
-  }
-  requestAnimationFrame(tick)
-})
-"""
-
-
 # Records the lowest and highest scrollTop the element has on any frame from now on.
 _WATCH_SCROLL = """
 (el) => {
@@ -50,6 +35,7 @@ _WATCH_SCROLL = """
     if (!el._fdStop) requestAnimationFrame(tick)
   }
   requestAnimationFrame(tick)
+  return el.scrollTop
 }
 """
 
@@ -157,11 +143,18 @@ def test_opening_the_trace_keeps_the_chat_where_it_was(page):
     calls.click()
     trace = page.get_by_role("button", name="Open the trace")
     log = explore.locator(".chat-feed-log").first
-    log.evaluate(_SETTLED)
-    trace.scroll_into_view_if_needed()
-    position = log.evaluate(_SETTLED)
-    assert position > 0
-    log.evaluate(_WATCH_SCROLL)
+    feed = apps[0]._editor.explore_feed.chat.feed._chat_log
+
+    def scroll_to_trace():
+        # While following the latest message the feed ignores changes to the visible range.
+        trace.scroll_into_view_if_needed()
+        position, bottom = log.evaluate("el => [el.scrollTop, el.scrollHeight - el.clientHeight]")
+        assert 0 < position < bottom
+        assert feed.scroll_position == position
+        assert feed.visible_range is not None and feed.visible_range[1] < len(feed.objects)
+
+    wait_until(scroll_to_trace, page, timeout=AGENT_RUN_TIMEOUT)
+    position = log.evaluate(_WATCH_SCROLL)
 
     trace.click()
     dialog = page.locator(".fd-answer-trace .MuiDialog-container")
