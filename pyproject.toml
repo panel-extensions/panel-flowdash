@@ -4,7 +4,7 @@ requires = [
     "hatch-vcs",
     # hatch_build.py compiles the component bundles against panel-material-ui's
     # MaterialUIComponent._esm_externals; the Panel pre-release is named, so pip picks it.
-    "panel >=1.12.0rc0",
+    "panel >=1.12.0rc2",
     "panel-material-ui >=0.18.0rc7",
     "packaging",
 ]
@@ -54,9 +54,10 @@ dependencies = [
     # 1.12.0rc0 connects each child view of a ReactComponent as soon as it is built
     # (holoviz/panel#9281, needed for DashboardCamera's bundle), redraws a Vega pane when its
     # container resizes (holoviz/panel#9283) and keeps a change made while a worker thread holds
-    # the document from echoing back as a browser change (holoviz/panel#9282). Naming the
+    # the document from echoing back as a browser change (holoviz/panel#9282); 1.12.0rc2 serves
+    # panel-material-ui's Tabulator stylesheet instead of 404ing (holoviz/panel#9304). Naming the
     # pre-release lets pip pick it.
-    "panel >=1.12.0rc0",
+    "panel >=1.12.0rc2",
     # RunState undo and redo and drop_artifact_versions, which the edit history builds on;
     # 0.1.0b8 shows a version's metadata["detail"] as the history row's tooltip; 0.1.0b9 has SpanView;
     # 0.1.0b13 fits the drawer on a phone screen and makes the single-model label keyboard accessible;

@@ -386,7 +386,8 @@ def block_height(editor, item: t.Mapping, block: t.Mapping) -> int | None:
     return None if height is None else int(height)
 
 
-def _notice_icon(name: str, severity: str) -> pn.pane.HTML:
+def notice_icon(name: str, severity: str) -> pn.pane.HTML:
+    """Return a decorative Material icon in a notice's severity colour, hidden from screen readers."""
     return _icon(
         name, f"var(--mui-palette-Alert-{severity}IconColor, var(--mui-palette-{severity}-main))"
     )
@@ -684,8 +685,51 @@ class ReportView(Viewer):
             },
             css_classes=["fd-report-title-input"],
         )
-        self._title_input.param.watch(self._on_title, "value")
         self._syncing_title = False
+        self._title_input.param.watch(self._on_title, "value")
+        self._origin_prefix = pmui.Typography(
+            "Made from the dashboard",
+            variant="caption",
+            margin=0,
+            sx={"color": "text.secondary"},
+        )
+        self._origin_link = pmui.Button(
+            label="",
+            variant="text",
+            size="small",
+            margin=0,
+            sx={
+                "minWidth": 0,
+                "p": 0,
+                "textTransform": "none",
+                "fontSize": "var(--fd-text-sm, 0.75rem)",
+                "lineHeight": "1.2",
+                "fontWeight": 500,
+            },
+            css_classes=["fd-report-origin-link"],
+        )
+        self._origin_asset_id: str | None = None
+        # The origin line's (cache key, info), so a rebuild does not query the store.
+        self._origin_cache: tuple[tuple, t.Any] | None = None
+        self._origin_link.on_click(self._on_origin_click)
+        self._origin_suffix = pmui.Typography(
+            "",
+            variant="caption",
+            margin=0,
+            sx={"color": "text.secondary"},
+        )
+        self._origin_row = pn.FlexBox(
+            self._origin_prefix,
+            self._origin_link,
+            self._origin_suffix,
+            flex_wrap="wrap",
+            align_items="center",
+            gap=px(2),
+            margin=0,
+            sizing_mode="stretch_width",
+            visible=False,
+            css_classes=["fd-report-origin"],
+        )
         self._notice_text = pmui.Typography(
             "",
             variant="body2",
@@ -695,7 +739,7 @@ class ReportView(Viewer):
         )
         self._notice = pmui.Paper(
             pn.FlexBox(
-                _notice_icon("info", "info"),
+                notice_icon("info", "info"),
                 self._notice_text,
                 flex_wrap="nowrap",
                 align_items="center",
@@ -808,7 +852,7 @@ class ReportView(Viewer):
         self._ask_dismiss_btn.on_click(lambda _event: self._dismiss_ask())
         self._ask_error_card = pmui.Paper(
             pn.FlexBox(
-                _notice_icon("error_outline", "error"),
+                notice_icon("error_outline", "error"),
                 self._ask_error_text,
                 flex_wrap="nowrap",
                 align_items="center",
@@ -867,6 +911,7 @@ class ReportView(Viewer):
             ),
             self._title,
             self._title_input,
+            self._origin_row,
             self._notice,
             margin=0,
             sizing_mode="stretch_width",
@@ -1204,6 +1249,7 @@ class ReportView(Viewer):
                 self._title_input.value = resolved.title
             finally:
                 self._syncing_title = False
+        self._sync_origin()
         self._notice.visible = resolved.derived
         hint = CUSTOMIZE_HINT if editing else "" if editor.read_only else EDIT_HINT
         self._notice_text.object = escape_markdown(f"{DERIVED_NOTICE} {hint}".strip())
@@ -1289,6 +1335,38 @@ class ReportView(Viewer):
         elif self._rendering_later:
             self._rendering_later = False
             editor.sync_loading_bar()
+
+    def _sync_origin(self):
+        """Show 'Made from the dashboard <link> on <date> · its own copy of the dataflow' under the title."""
+        info = self._origin_info()
+        if not info:
+            self._origin_asset_id = None
+            self._origin_row.visible = False
+            return
+        source_id, source_title, date_text = info
+        self._origin_asset_id = source_id
+        self._origin_link.label = source_title
+        prefix = f"on {date_text} · " if date_text else "· "
+        self._origin_suffix.object = f"{prefix}its own copy of the dataflow"
+        self._origin_row.visible = True
+
+    def _origin_info(self):
+        """Return the report's origin, cached per asset until the bar reloads its related siblings."""
+        editor = self.editor
+        provider = getattr(editor, "_report_origin", None)
+        report = editor.dashboard
+        if not editor.is_report or not callable(provider) or report is None:
+            return None
+        bar = getattr(editor, "_dashboard_bar", None)
+        key = (report.asset_id, report.source, getattr(bar, "related_generation", None))
+        if self._origin_cache is None or self._origin_cache[0] != key:
+            self._origin_cache = (key, provider(report))
+        return self._origin_cache[1]
+
+    def _on_origin_click(self, _event):
+        opener = getattr(self.editor, "_on_open_asset", None)
+        if self._origin_asset_id and callable(opener):
+            opener(self._origin_asset_id)
 
     def _shown_tile(self, instance_id: str) -> bool:
         return tile_layout.tile_entry(self.editor, instance_id).get("visible") is not False
@@ -2011,7 +2089,7 @@ class ReportView(Viewer):
         )
         return pmui.Paper(
             pn.FlexBox(
-                _notice_icon("help", "warning"),
+                notice_icon("help", "warning"),
                 text,
                 run,
                 flex_wrap="wrap",
