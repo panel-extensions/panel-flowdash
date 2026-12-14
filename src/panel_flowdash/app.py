@@ -61,6 +61,7 @@ from panel_flowdash.auth import (
     Identity,
     Permission,
     entry_authorized,
+    regroup,
     resolve_identity,
 )
 from panel_flowdash.comments import Comments, Rights as CommentRights
@@ -103,6 +104,7 @@ from panel_flowdash.project import (
     Project,
     ProjectError,
     current_section,
+    file_gone,
     file_present,
     load_project,
 )
@@ -1751,8 +1753,16 @@ class FlowDashApp(Viewer):
         Raises `PermissionsUnavailable` when the file cannot be read and no
         permissions were read from it before, so access is denied rather
         than left to the defaults; with *strict*, whenever it can't be read.
+        A file the project was read from that is gone raises too: its
+        settings are not kept in its place.
         """
         project = self._settings_project()
+        try:
+            if file_gone(project):
+                # What was read from a file that is gone no longer grants anything.
+                raise PermissionsUnavailable(f"The project file {project.path} is gone")
+        except OSError as exc:
+            raise PermissionsUnavailable(str(exc)) from None
         if project.path and pathlib.Path(project.path).exists():
             return project_permissions(project.path, strict=strict)
         try:
@@ -1991,12 +2001,15 @@ class FlowDashApp(Viewer):
         admin rights.
         """
         try:
-            groups = self._fresh_admin_groups()
+            config = self._fresh_auth_config()
             admins = self._configured_admins(fresh=True, strict=True)
         except Exception:
             logger.exception("Could not read the admins; %s is not admin", self._identity.user)
             return False
-        return is_admin(self._identity, groups, admins) or self._directory_admin()
+        # The person's groups as the same configuration gives them: one taken
+        # away since the session started no longer counts.
+        identity = regroup(self._identity, config)
+        return is_admin(identity, config.admin_groups, admins) or self._directory_admin()
 
     def _directory_admin(self, identity: Identity | None = None) -> bool:
         """Whether the user directory makes this session's verified email an active admin."""
@@ -2023,12 +2036,15 @@ class FlowDashApp(Viewer):
         Raises `PermissionsUnavailable` when the permissions can't be read: a
         grant read at startup is never kept in their place.
         """
-        config = effective_auth_config(
+        return self._fresh_auth_config().admin_groups
+
+    def _fresh_auth_config(self) -> AuthConfig:
+        """Return the `AuthConfig` as the code and the permissions, read strictly, give it now."""
+        return effective_auth_config(
             self._code_auth_config,
             self._read_permissions(strict=True),
             self._auth_code_fields(),
         )
-        return config.admin_groups
 
     def _admins_may_exist(self) -> bool:
         """Whether any admin source names an admin, or one can't be read, so no admin link is shown."""

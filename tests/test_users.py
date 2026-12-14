@@ -229,6 +229,10 @@ def test_roles_revoke_restore_and_remove(directory):
     assert directory.restore("bo@example.com")
     assert directory.person("bo@example.com").active
 
+    # Only someone revoked can be dropped from the list.
+    assert not directory.remove("bo@example.com")
+    assert directory.person("bo@example.com").active
+    directory.revoke("bo@example.com")
     assert directory.remove("bo@example.com")
     person = directory.person("bo@example.com")
     # Dropped from the list, but still refused: removing is not a way back in.
@@ -722,7 +726,12 @@ def test_revoking_withdraws_older_invites_but_a_later_invite_works(oauth, direct
 def test_removing_withdraws_pending_invites(oauth, directory):
     directory.add_member("ann@example.com")
     directory.invite(["ann@example.com"], role=ADMIN)
-    directory.remove("ann@example.com")
+    # Removing someone with access is refused and withdraws nothing.
+    assert not directory.remove("ann@example.com")
+    assert [i.email for i in directory.invites()] == ["ann@example.com"]
+    directory.revoke("ann@example.com")
+    directory.invite(["ann@example.com"], role=ADMIN)
+    assert directory.remove("ann@example.com")
     assert directory.invites() == []
     assert not _gate(directory).check(_info("ann@example.com"), "ann").allowed
 

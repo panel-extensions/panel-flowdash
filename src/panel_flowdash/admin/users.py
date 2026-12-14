@@ -439,8 +439,9 @@ class UsersAdmin(Viewer):
             return
         settings = self.settings()
         self._render_summary(settings)
-        self._change.disabled = not self.editable or settings is None
-        self._invite_button.disabled = not self.editable or settings is None
+        people = self.people() if settings is not None else None
+        # Without the people, who keeps admin rights can't be told: nothing may change.
+        self._change.disabled = self._invite_button.disabled = not self.editable or people is None
         directory = None if settings is None else self.directory()
         invites: list[users.Invite] = []
         if directory is not None:
@@ -477,7 +478,7 @@ class UsersAdmin(Viewer):
         self._invites_heading.visible = self._invites.visible = bool(invites)
         self._invites_heading[0].object = f"Pending invites · {len(invites)}"
 
-        people = (self.people() or {}) if settings is not None else {}
+        people = people or {}
         admins = self._admin_count(people)
         rows = []
         ordered = sorted(
@@ -551,8 +552,9 @@ class UsersAdmin(Viewer):
         if not self.editable:
             self._show_error("Only admins can manage users.")
             return None
-        if self.settings() is None:
-            # Who may sign in can't be read: nothing is changed until it can.
+        if self.settings() is None or self.people() is None:
+            # Who may sign in, or who has access and admin rights, can't be read:
+            # nothing is changed until it can.
             self._render()
             return None
         directory = self.directory(create=True)
@@ -661,7 +663,8 @@ class UsersAdmin(Viewer):
 
         def work(directory):
             if not directory.remove(email, by=self._actor()):
-                raise RuntimeError(f"{email} is not in the directory")
+                self._show_error(f"{email} wasn't removed: their access was restored meanwhile.")
+                return False
             self._audit("remove", email)
             return True
 
@@ -888,7 +891,7 @@ class UsersAdmin(Viewer):
         if not self._guard() or not self.editable:
             return None
         settings = self.settings()
-        if settings is None:
+        if settings is None or self.people() is None:
             self._render()
             return None
         dialog = AccessDialog(self, settings)

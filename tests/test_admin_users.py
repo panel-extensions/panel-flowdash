@@ -113,6 +113,27 @@ def test_someone_an_open_mode_let_in_can_be_made_admin_or_revoked(section):
     assert directory.person("eve@example.com").revoked_at is not None
 
 
+def test_removing_someone_restored_meanwhile_keeps_them(section, monkeypatch):
+    directory = section.directory(create=True)
+    directory.add_member("ann@example.com", users.ADMIN)
+    directory.add_member("bo@example.com", users.ADMIN)
+    directory.revoke("bo@example.com")
+    section.refresh()
+    remove = users.UserDirectory.remove
+
+    def interleaved(self, email, by=None):
+        # Bo is restored and Ann demoted, as the last admin but one, just before the write.
+        self.restore("bo@example.com")
+        self.set_role("ann@example.com", users.MEMBER, keep_admins=1)
+        return remove(self, email, by=by)
+
+    monkeypatch.setattr(users.UserDirectory, "remove", interleaved)
+    assert not section.remove("bo@example.com")
+    assert users.directory_admins(directory) == ["bo@example.com"]
+    assert "restored meanwhile" in section._alert.object
+    assert _actions(section) == []
+
+
 def test_the_last_admin_is_neither_demoted_nor_revoked(section):
     directory = section.directory(create=True)
     directory.add_member("ann@example.com", users.ADMIN)
@@ -360,6 +381,75 @@ def test_admin_groups_taken_out_of_the_file_are_not_kept(tmp_path, monkeypatch):
     assert not app._admin_now()
 
 
+def test_groups_taken_from_the_actor_stop_their_users_changes(tmp_path, monkeypatch):
+    import os
+
+    import panel as pn
+
+    path = tmp_path / PROJECT_FILE
+    granted = "permissions:\n  admin_groups: [ops]\n  people:\n    kim:\n      groups: [{}]\n"
+    path.write_text(granted.format("ops"))
+    monkeypatch.setattr(type(pn.state), "user", property(lambda s: "kim"))
+    app = _app_for(tmp_path)
+    assert app._is_admin and app._still_admin()
+    section = app._admin_view(f"{ADMIN_ROUTE}/users").view("users")
+    # The edit keeps the file's timestamp, so only a strict read sees it.
+    stamp = path.stat()
+    path.write_text(granted.format("abc"))
+    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    assert app._fresh_admin_groups() == {"ops"}
+    assert not app._still_admin()
+    assert section.invite(["eve@example.com"]) == ([], [])
+    assert section.directory(create=True).invites() == []
+    assert not _app_for(tmp_path)._is_admin
+
+
+def test_a_deleted_project_file_grants_no_admin(tmp_path, monkeypatch):
+    import panel as pn
+
+    from panel_flowdash.admin.sections import project_admins
+
+    monkeypatch.setattr(pn.config, "oauth_provider", "github")
+    path = tmp_path / PROJECT_FILE
+    path.write_text(
+        "general:\n  admins: ['auth:alice@example.com']\n"
+        "permissions:\n  admin_groups: [ops]\n  people:\n    alice@example.com:\n"
+        "      groups: [ops]\n"
+    )
+    project = load_project(path, lazy=True)
+    gate, _, _ = FlowDashApp._access_gate({"project": project}, None)
+    users.directory_for(project, create=True).set_access(mode=users.INVITED)
+    info = {"email": "alice@example.com", "email_verified": True}
+    monkeypatch.setattr(type(pn.state), "user", property(lambda s: "alice@example.com"))
+    monkeypatch.setattr(type(pn.state), "user_info", property(lambda s: info))
+    assert gate.check(info, "alice@example.com").reason == "admin"
+    app = _app_for(project)
+    assert app._is_admin
+    section = app._admin_view(f"{ADMIN_ROUTE}/users").view("users")
+    path.unlink()
+    assert gate.check(info, "alice@example.com").reason == "unavailable"
+    assert not app._still_admin()
+    assert section.invite(["eve@example.com"]) == ([], [])
+    assert not _app_for(project)._is_admin
+    # A project with no file yet has nothing to go stale.
+    unsaved = Project(str(tmp_path / "other.yaml"), {"general": {"admins": ["auth:bob"]}})
+    assert project_admins(unsaved, fresh=True, strict=True) == ["auth:bob"]
+
+
+def test_a_deleted_project_file_refuses_the_admin_link(tmp_path):
+    from panel_flowdash.admin.access import admin_token, check_token, reset_admin_token
+    from panel_flowdash.admin.sections import claim_admin
+
+    path = tmp_path / PROJECT_FILE
+    path.write_text("general:\n  admins: ['auth:alice']\n")
+    project = load_project(path, lazy=True)
+    path.unlink()
+    reset_admin_token()
+    token = admin_token()
+    assert claim_admin(project, "auth:eve", token) == "unreadable"
+    assert check_token(token)
+
+
 def test_a_dialog_opened_before_the_mode_was_limited_does_not_reopen_it(section):
     dialog = section.open_access()
     assert dialog.settings.mode == users.SIGNED_IN
@@ -388,6 +478,27 @@ def test_people_an_open_mode_let_in_can_be_invited_before_it_is_limited(section)
     info = {"email": "sam@example.com", "email_verified": True}
     assert gate.decide(info, "sam").reason == "invite"
     assert gate.check(info, "sam").reason == "member"
+
+
+@pytest.mark.parametrize("role", ["", "owner"])
+def test_access_waits_while_the_people_cant_be_read(section, role):
+    import sqlalchemy as sa
+
+    directory = section.directory(create=True)
+    directory.set_access(mode=users.INVITED)
+    directory.add_member("ann@example.com", users.ADMIN)
+    section.refresh()
+    dialog = section.open_access()
+    assert not section._change.disabled
+    members = directory._members
+    directory.db.run(lambda conn: conn.execute(sa.update(members).values(role=role)))
+    dialog.mode.value = users.SIGNED_IN
+    assert not dialog.save()
+    assert directory.access()["mode"] == users.INVITED
+    assert section._change.disabled and section._invite_button.disabled
+    assert section.open_access() is None
+    assert not section.remove_invite("missing")
+    assert _actions(section) == []
 
 
 def test_changes_wait_while_the_access_settings_cant_be_read(section):

@@ -712,10 +712,13 @@ class UserDirectory:
         return self._update_member(email, revoked_at=None, revoked_by=None, removed_at=None)
 
     def remove(self, email: str, by: str | None = None) -> bool:
-        """Drop *email* from the list of people, keeping them refused.
+        """Drop the revoked *email* from the list of people, keeping them refused.
 
         Their membership stays as a revoked one, so an open access mode does
-        not let them back in; only an invite or `restore` does.
+        not let them back in; only an invite or `restore` does. Someone whose
+        access was restored meanwhile is left alone and False returned: only
+        `revoke` takes access away, so the last admin is never removed. Their
+        pending invites are withdrawn only when the removal is made.
         """
         import sqlalchemy as sa
 
@@ -724,7 +727,6 @@ class UserDirectory:
 
         def work(conn):
             self._lock_email(conn, email)
-            self._withdraw_invites(conn, email)
             row = conn.execute(
                 sa.select(users.c.id).where(users.c.email == normalize_email(email))
             ).first()
@@ -732,14 +734,17 @@ class UserDirectory:
                 return False
             result = conn.execute(
                 sa.update(members)
-                .where(members.c.user_id == row.id, members.c.workspace == self.workspace)
-                .values(
-                    removed_at=now,
-                    revoked_at=sa.func.coalesce(members.c.revoked_at, now),
-                    revoked_by=sa.func.coalesce(members.c.revoked_by, by),
+                .where(
+                    members.c.user_id == row.id,
+                    members.c.workspace == self.workspace,
+                    members.c.revoked_at.is_not(None),
                 )
+                .values(removed_at=now)
             )
-            return result.rowcount > 0
+            if not result.rowcount:
+                return False
+            self._withdraw_invites(conn, email)
+            return True
 
         return bool(self.db.run(work))
 

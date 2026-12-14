@@ -351,6 +351,9 @@ class Project:
     context: Mapping[str, Any] = field(default_factory=dict)
     warnings: list[Problem] = field(default_factory=list)
     _values: dict[str, Any] = field(default_factory=dict, repr=False)
+    # Whether `data` came from the file at `path` (read or written), so its
+    # settings stop counting for strict reads once the file is gone.
+    from_file: bool = field(default=False, repr=False, compare=False)
 
     @property
     def directory(self) -> Path | None:
@@ -430,6 +433,7 @@ class Project:
                     raise ProjectError(problems)
             if target is not None:
                 _write_atomically(target, new_text)
+                self.from_file = True
         for key in list(self._values):
             if key != name and new_data.get(key) != self.data.get(key):
                 del self._values[key]
@@ -827,7 +831,17 @@ def load_project(
         raise ProjectError(
             [Problem(f"The project file is not UTF-8 text: {exc.reason}", str(path))]
         ) from None
-    return parse_project(text, path, context, lazy=lazy)
+    project = parse_project(text, path, context, lazy=lazy)
+    project.from_file = True
+    return project
+
+
+def file_gone(project: Project) -> bool:
+    """Whether *project* was read from or written to its file and that file is gone now.
+
+    Raises `OSError` when that can't be told, as `file_present` does.
+    """
+    return bool(project.from_file and project.path and not file_present(project.path))
 
 
 def find_project(places: Iterable[Any] = (), cwd: str | os.PathLike | None = None) -> Path | None:
@@ -888,6 +902,8 @@ def current_section(project: Project, name: str, *, strict: bool = False) -> Any
     if path is not None and section is not None:
         try:
             if not file_present(path):
+                if strict and project.from_file:
+                    raise OSError(f"The project file {path} is gone")
                 return project.get(name)
             data, _ = parse_project_data(path.read_text(encoding="utf-8"), str(path))
             if name not in data:

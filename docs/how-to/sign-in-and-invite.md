@@ -108,23 +108,42 @@ The check runs on the server in Panel's `authorize_callback`, whenever a page
 of the app, its `autoload.js` or its websocket is opened, so a link to a
 dashboard does not get around it. Any `authorize_callback` your own code sets
 must let the person in too, and an invite is only used up once it has.
-Everything the check reads (the project file, the saved settings and the
-people) is read again for every request, so a change in Admin or by another
-process applies to the next page load.
+Everything the check reads (the project file's `general`, `users` and
+`database` sections, the saved settings and the people) is read again for
+every request, so a change in Admin or by another process applies to the next
+page load.
 
-If any of it can't be read, everyone is refused until it can, except the
-admins the project file and `FLOWDASH_ADMINS` name, so an admin can still get
-in to repair it. A missing file is fine; a file that can't be read, invalid
-settings, something other than a file where the directory's file belongs (a
-folder, a link to nothing) or a database that can't be reached is not. Admin ›
-Users then shows the error rather than a mode, and nothing in it can be
-changed until the settings can be read again. The admin link is not offered or
-accepted meanwhile.
+If the `users` or `database` section, the saved settings or the directory
+can't be read, everyone is refused until they can, except the admins the
+project file and `FLOWDASH_ADMINS` name, so an admin can still get in to
+repair it. Invalid settings, something other than a file where the directory's
+file belongs (a folder, a link to nothing) or a database that can't be reached
+count as unreadable; a local store not made yet does not. Admin › Users then
+shows the error rather than a mode, and nothing in it can be changed until the
+settings can be read again. The admin link is not offered or accepted
+meanwhile.
+
+No project file is fine, but when the project file itself can't be read,
+everyone is refused, admins included, since who they are can't be told. The
+same holds for a project file the server read that has since been deleted:
+what it said no longer counts until it is back or the server restarts.
+
+A person whose saved row can't be read (an invalid stored role, say) is
+refused. Since nobody can then tell who the admins are, Users changes nothing
+and the admin link is refused too, while everyone else still gets in as the
+mode says.
+
+The `permissions` section is not part of this check. For admin rights it is
+read again, strictly, when a session starts and before each change in Users:
+an admin group or a group membership taken away there applies at once, and
+while the section can't be read nobody gets admin rights from it.
 
 An account whose sign-in comes without a verified email gets in only while
 anyone who signs in may, and not at all with Google, which always gives one.
 It is refused if the same account of that provider was seen before and its
-access revoked.
+access revoked. An admin named by sign-in name in `general.admins` or
+`FLOWDASH_ADMINS` gets in without an email, but not when the provider says
+their email is unverified.
 
 Importing a project archive never changes the `users` or `database` sections,
 since either could change who can sign in.
