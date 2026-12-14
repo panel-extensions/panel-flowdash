@@ -59,7 +59,19 @@ theme:
   title: Wind Energy Explorer
   logo: logo.svg             # a URL, or a path relative to the project file
   favicon: favicon.png       # the same; without one, it is made from the logo
+
+users:
+  access: invited            # invited, domains or signed_in (the default)
+  domains: [example.com]     # who gets in with access: domains
+  contact: Ana Ruiz <ana@example.com>   # named on the "not invited" page; defaults to the first admin
+  url: postgresql+psycopg://...         # where people and invites are kept; defaults to the database below
+  prefix: flowdash_          # starts the user directory's table names
 ```
+
+`users` sets who can sign in, see
+[Sign In with Google and Invite People](../how-to/sign-in-and-invite.md).
+Admin › Users saves the same settings to the user directory; a key set here
+wins and shows locked there.
 
 `database` names the database a deployment over several hosts keeps the
 assets, usage ledger and audit log in, see

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import html
+import logging
 import typing as t
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -50,11 +51,12 @@ from panel_flowdash.history import BURST_SECONDS, HISTORY_MAX_BYTES
 from panel_flowdash.project import (
     _FILE_LOCK,
     Project,
-    ProjectError,
     ProjectSection,
     register_section,
 )
 from panel_flowdash.ui.tokens import SURFACE_CARD
+
+logger = logging.getLogger(__name__)
 
 _MB = 2**20
 
@@ -512,17 +514,24 @@ def project_overrides(project: Project | None, in_code: Callable[[str], bool]) -
     return overrides
 
 
-def project_admins(project: Project | None, fresh: bool = False) -> list[str]:
+def project_admins(
+    project: Project | None, fresh: bool = False, strict: bool = False
+) -> list[str]:
     """Return the entries of the project file's ``general.admins`` (see `access.entry_matches`).
 
     With *fresh*, the file is read again rather than the loaded copy used.
-    A section the loader rejects names no one.
+    A section the loader rejects names no one, or raises when *strict*:
+    deciding whether admins exist must not take an unreadable file for none.
     """
     if project is None:
         return []
     try:
-        general = current_section(project, "general") if fresh else project.get("general")
-    except ProjectError:
+        general = (
+            current_section(project, "general", strict=strict) if fresh else project.get("general")
+        )
+    except Exception:
+        if strict:
+            raise
         return []
     return list((general or {}).get("admins") or [])
 
@@ -538,24 +547,41 @@ def add_admin(project: Project, user: str) -> None:
 
 
 def claim_admin(
-    project: Project, user: str | None, token: str, admin_groups: t.Iterable[str] = ()
+    project: Project,
+    user: str | None,
+    token: str,
+    admin_groups: t.Iterable[str] = (),
+    *,
+    other_admins: t.Callable[[], bool] | None = None,
 ) -> str:
     """Make *user*, a ``general.admins`` entry, an admin with the admin *token*; return how it went.
 
     ``"claimed"`` when the token was valid and *user* is now recorded (or,
     for no user, admin for the session only), ``"invalid"`` for a wrong or
-    already used token, and ``"taken"`` when the project already has admins
+    already used token, ``"taken"`` when the project already has admins
     or admin groups and the server was not started to add one
-    (``--admin-link``). Checking, using the token and recording the user
-    happen under one lock, so of two claims at once only one succeeds. A
-    write that fails raises after the token was used.
+    (``--admin-link``), and ``"unreadable"`` when an admin source can't be
+    read, the token left unused. *admin_groups* may be a callable reading
+    them, and *other_admins* tells whether admins exist outside the project
+    file (``FLOWDASH_ADMINS``, the user directory); either raising refuses
+    the claim. Checking, using the token and recording the user happen
+    under one lock, so of two claims at once only one succeeds. A write
+    that fails raises after the token was used.
     """
     with _FILE_LOCK:
         if not check_token(token):
             return "invalid"
-        if (list(admin_groups) or project_admins(project, fresh=True)) and not (
-            adding_admins_allowed()
-        ):
+        try:
+            groups = list(admin_groups() if callable(admin_groups) else admin_groups)
+            taken = bool(
+                groups
+                or project_admins(project, fresh=True, strict=True)
+                or (other_admins is not None and other_admins())
+            )
+        except Exception:
+            logger.exception("Could not read the admins; refusing the admin link")
+            return "unreadable"
+        if taken and not adding_admins_allowed():
             return "taken"
         if not consume_token(token):
             return "invalid"
@@ -994,7 +1020,7 @@ THEME = ProjectSection(
 #: The AI section, where admins set up the models.
 AI_SECTION = "ai"
 
-BUILTIN_SECTIONS = ("general", "theme", AI_SECTION, "permissions", "mcp")
+BUILTIN_SECTIONS = ("general", "users", "theme", AI_SECTION, "permissions", "mcp")
 
 for _section in (GENERAL, THEME):
     register_section(_section)

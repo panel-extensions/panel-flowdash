@@ -34,6 +34,7 @@ from panel_flowdash.component_library import ComponentLibraryError
 from panel_flowdash.database import DATABASE_ENV, DatabaseConfig, database_config, stores
 from panel_flowdash.project import PROJECT_FILE, ProjectError, find_project, load_project
 from panel_flowdash.registry import PackageResolutionError, build_registry
+from panel_flowdash.users import env_admins
 
 log = logging.getLogger(__name__)
 
@@ -136,11 +137,44 @@ def _project_admins(project_file: Path | None, project_dir: Path) -> list[str]:
     """Return the admins the project file names, read without loading its other sections."""
     from panel_flowdash.admin.sections import project_admins
     from panel_flowdash.app import _unloaded_project
+    from panel_flowdash.project import file_present
 
     path = project_file or project_dir / PROJECT_FILE
-    if not path.is_file():
+    if not file_present(path):
         return []
-    return project_admins(_unloaded_project(path, {}))
+    project = _unloaded_project(path, {})
+    if project is None:
+        raise ValueError(f"The project file {path} can't be read")
+    return project_admins(project, fresh=True, strict=True)
+
+
+def _other_admins_exist() -> bool:
+    """Whether ``FLOWDASH_ADMINS`` or the user directory name admins; True when it can't be told."""
+    from panel_flowdash.users import DirectoryUnavailable, directory_admins, installed_gate
+
+    if env_admins():
+        return True
+    gate = installed_gate()
+    if gate is None:
+        return False
+    try:
+        return bool(directory_admins(gate.directory()))
+    except DirectoryUnavailable as exc:
+        log.warning("Not printing the admin link: %s", exc)
+        return True
+
+
+def _admins_may_exist(current_auth_config, project_file: Path | None, project_dir: Path) -> bool:
+    """Whether any admin source names an admin, or can't be read, so no default link is offered."""
+    try:
+        return bool(
+            current_auth_config(strict=True).admin_groups
+            or _project_admins(project_file, project_dir)
+            or _other_admins_exist()
+        )
+    except Exception as exc:
+        log.warning("Not printing the admin link: the admins can't all be read: %s", exc)
+        return True
 
 
 def _project_auth_config(
@@ -156,19 +190,12 @@ def _project_auth_config(
 
     path = project_file or project_dir / PROJECT_FILE
 
-    def current() -> AuthConfig:
-        # Raises PermissionsUnavailable for a broken file with nothing read before; the
-        # authorize callback then denies.
-        return effective_auth_config(auth_config, project_permissions(path), in_code)
+    def current(strict: bool = False) -> AuthConfig:
+        # Raises PermissionsUnavailable for a broken file with nothing read before, or
+        # with *strict* for any broken file; the authorize callback then denies.
+        return effective_auth_config(auth_config, project_permissions(path, strict), in_code)
 
     return current
-
-
-def _admin_groups(current) -> frozenset[str]:
-    try:
-        return current().admin_groups
-    except Exception:
-        return frozenset()
 
 
 def _resolve_store(
@@ -559,6 +586,7 @@ class Serve(_PanelServe):
                 registry=registry,
                 auth_config=auth_config,
                 settings_sources=sources,
+                url_prefix=url_prefix,
                 **options,
             )
         except (ComponentLibraryError, ProjectError) as exc:
@@ -589,7 +617,10 @@ class Serve(_PanelServe):
                 database_url=options.get("database_url"),
                 mcp_servers=options.get("mcp_servers"),
                 get_auth_config=current_auth_config,
-                get_project_admins=lambda: _project_admins(project_file, project_dir),
+                get_project_admins=lambda: [
+                    *_project_admins(project_file, project_dir),
+                    *env_admins(),
+                ],
                 trusted_proxies=options.get("trusted_proxies") or (),
                 url_prefix=url_prefix,
                 client_name=title or "FlowDash",
@@ -599,9 +630,7 @@ class Serve(_PanelServe):
             allow_adding_admins()
         if options.get("admin_link", True) and (
             args.admin_link
-            or not (
-                _admin_groups(current_auth_config) or _project_admins(project_file, project_dir)
-            )
+            or not _admins_may_exist(current_auth_config, project_file, project_dir)
         ):
             # Printed from customize_server, once the server is bound to its port.
             self._admin_link_prefix = url_prefix

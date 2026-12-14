@@ -851,22 +851,46 @@ def find_project(places: Iterable[Any] = (), cwd: str | os.PathLike | None = Non
     )
 
 
-def current_section(project: Project, name: str) -> Any:
+def file_present(path: str | os.PathLike) -> bool:
+    """Whether a regular file is at *path*; False only when nothing is there.
+
+    Raises `OSError` when that can't be told (a directory on the way that
+    can't be read) or something other than a file is there, a dangling
+    link included, unlike
+    `Path.is_file`, which takes both for absence.
+    """
+    try:
+        mode = os.stat(path).st_mode
+    except FileNotFoundError:
+        if os.path.lexists(path):
+            raise OSError(f"{path} is a link to nothing") from None
+        return False
+    if not stat.S_ISREG(mode):
+        raise OSError(f"{path} is not a regular file")
+    return True
+
+
+def current_section(project: Project, name: str, *, strict: bool = False) -> Any:
     """Return section *name* as the project file has it now, loaded by its loader.
 
     The file is read again, so what another process wrote since the project
     was loaded counts; without a file, or if it cannot be read, the loaded
-    value is returned. None when the section is not in the file.
+    value is returned, unless *strict*, which raises when the file is there
+    but can't be read. None when the section is not in the file.
     """
     path = Path(project.path) if project.path else None
     section = sections().get(name)
-    if path is not None and path.is_file() and section is not None:
+    if path is not None and section is not None:
         try:
+            if not file_present(path):
+                return project.get(name)
             data, _ = parse_project_data(path.read_text(encoding="utf-8"), str(path))
             if name not in data:
                 return None
             return section.loader(Section(name, data[name], project))
         except (OSError, UnicodeDecodeError, ProjectError, SectionError, TypeError, ValueError):
+            if strict:
+                raise
             logger.warning("Could not read %s again; using the loaded values.", path)
     return project.get(name)
 
