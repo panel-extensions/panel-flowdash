@@ -14,9 +14,10 @@ local one. Each shot is written as a light and a dark WebP to
 shot's crop in CSS pixels, so a changed layout is the only reason to edit
 them.
 
-The ``ask`` shot sends a real question to the example's model and needs
-``OPENROUTER_API_KEY``; without it, or with ``--no-ask``, that shot is
-skipped and the existing images stay as they are.
+The ``ask`` and ``assistant`` shots send a real request to the example's
+model and need ``OPENROUTER_API_KEY``; without it, or with ``--no-ask``, they
+are skipped and the existing images stay as they are. ``assistant`` also
+writes the ``trace`` images: "How was this made?" on the tile it added.
 """
 
 from __future__ import annotations
@@ -48,6 +49,9 @@ ASK_ATTEMPTS = 4
 #: Pixels between the top of an answer card and its "5 rows" line, so the card title stays in view.
 ANSWER_CARD_HEADER = 110
 METRIC_HEADER = re.compile(r"CO2 per (person|capita)|co2_per_capita", re.IGNORECASE)
+REQUEST = "Add a line chart of the world's total CO2 emissions per year since 1990."
+#: The usage line under the assistant's answer, shown once the run has finished.
+USAGE = re.compile(r"^\d+ requests? · ")
 QUESTION = (
     "Which five countries had the highest CO2 per person in 2023? "
     "Show only country and CO2 per person."
@@ -59,9 +63,13 @@ CROPS: dict[str, tuple[int, int, int, int] | None] = {
     "build": None,
     "report": None,
     "ask": (80, 60, 1280, 800),
+    "assistant": None,
+    "trace": None,
     "admin": (0, 0, 1280, 745),
 }
-SHOTS = list(CROPS)
+#: The shots that ask the example's model, and the one taken along with ``assistant``.
+LIVE = ("ask", "assistant")
+SHOTS = [name for name in CROPS if name != "trace"]
 
 
 def _free_port() -> int:
@@ -198,6 +206,55 @@ def _ask(page, base):
     return _both_themes(page, "ask")
 
 
+def _assistant(page, base):
+    """Ask the assistant to add a chart, then open "How was this made?" on the tile it added."""
+    page.context.clear_cookies()
+    _open_overview(page, base)
+    page.get_by_role("button", name="Edit", exact=True).first.click()
+    page.get_by_role("button", name="Done", exact=True).first.wait_for(timeout=60_000)
+    page.get_by_role("button", name="Ask about this dashboard", exact=True).filter(
+        visible=True
+    ).first.click()
+    chat = page.get_by_placeholder(re.compile("^Ask the agent"))
+    chat.wait_for(timeout=60_000)
+    chat.fill(REQUEST)
+    chat.press("Enter")
+    page.get_by_text(USAGE).filter(visible=True).first.wait_for(timeout=300_000)
+    # The example opens edit mode with the dataflow beside the layout; the layout alone has room.
+    page.get_by_role("button", name="Show the dataflow beside").filter(visible=True).first.click()
+    page.wait_for_timeout(3000)
+    # The tile the assistant added carries the highlight until the changes are saved.
+    page.locator(".fd-agent-added").filter(visible=True).first.evaluate(
+        "element => element.scrollIntoView({block: 'end'})"
+    )
+    page.wait_for_timeout(5000)
+    written = _both_themes(page, "assistant")
+
+    page.get_by_role("button", name="Ask about this dashboard", exact=True).filter(
+        visible=True
+    ).first.click()
+    page.get_by_role("button", name="Done", exact=True).first.click()
+    page.get_by_role("button", name="Save and leave").click()
+    page.get_by_role("button", name="Edit", exact=True).first.wait_for(timeout=60_000)
+    page.wait_for_timeout(3000)
+    tiles = page.locator(".flowdash-tile").filter(visible=True)
+    for index in reversed(range(tiles.count())):
+        tile = tiles.nth(index)
+        tile.scroll_into_view_if_needed()
+        tile.hover()
+        tile.get_by_role("button", name=re.compile("^More for")).click()
+        made = page.get_by_role("menuitem", name="How was this made?")
+        if made.count():
+            made.click()
+            break
+        page.keyboard.press("Escape")
+    else:
+        raise RuntimeError("no tile offers How was this made?")
+    page.locator(".flowdash-inspect-sheet .sv-question").wait_for(timeout=30_000)
+    page.wait_for_timeout(3000)
+    return [*written, *_both_themes(page, "trace")]
+
+
 def _admin(page, base):
     page.goto(f"{base}/admin")
     page.get_by_text("Administrators").first.wait_for(timeout=60_000)
@@ -205,7 +262,14 @@ def _admin(page, base):
     return _both_themes(page, "admin")
 
 
-TAKE = {"hero": _hero, "report": _report, "build": _build, "ask": _ask, "admin": _admin}
+TAKE = {
+    "hero": _hero,
+    "report": _report,
+    "build": _build,
+    "ask": _ask,
+    "assistant": _assistant,
+    "admin": _admin,
+}
 
 
 def _serve(project: Path, tmp: Path, name: str, signed_in: bool):
@@ -266,19 +330,21 @@ def main(argv: list[str] | None = None) -> None:
     """Take the shots named in *argv*, or all of them."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("shots", nargs="*", help=f"Shots to take, one of {', '.join(SHOTS)}.")
-    parser.add_argument("--no-ask", action="store_true", help="Skip the shot that needs a model.")
+    parser.add_argument("--no-ask", action="store_true", help="Skip the shots that need a model.")
     args = parser.parse_args(argv)
     names = args.shots or SHOTS
     unknown = sorted(set(names) - set(SHOTS))
     if unknown:
         parser.error(f"unknown shots: {', '.join(unknown)}")
-    if "ask" in names and (
+    live = [name for name in names if name in LIVE]
+    if live and (
         args.no_ask
         or not os.environ.get("OPENROUTER_API_KEY")
         or importlib.util.find_spec("openai") is None
     ):
-        sys.stderr.write("skipping ask: needs OPENROUTER_API_KEY and the openai package\n")
-        names = [name for name in names if name != "ask"]
+        skipped = ", ".join(live)
+        sys.stderr.write(f"skipping {skipped}: needs OPENROUTER_API_KEY and the openai package\n")
+        names = [name for name in names if name not in LIVE]
     plain = [name for name in names if name != "admin"]
     admin = [name for name in names if name == "admin"]
 

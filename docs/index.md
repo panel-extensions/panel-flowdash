@@ -3,35 +3,76 @@ hide:
   - toc
 ---
 
-# Dataflow dashboards, reports and a chat over your data
+# Dashboards and reports the assistant builds, traceable to the source
 
-**FlowDash is a [Panel](https://panel.holoviz.org) framework and app.** You
-write components as plain Python with typed ports, build dashboards and
-reports from them in the browser, ask questions about the data and serve the
-project to your team.
+**Describe what you need and the assistant builds it.** FlowDash is a
+[Panel](https://panel.holoviz.org) framework and app for multi-page dashboards
+and written reports. The assistant places, wires and lays out the components
+from your request, and every number, chart and sentence traces back to where
+it came from: the node graph, each node's spec, the requests and tool calls
+behind each change, and YAML you can review and keep in git.
 
 [Get started](quickstart.md){ .md-button .md-button--primary }
 [Examples](examples/index.md){ .md-button }
 
-![The Global Overview dashboard of the Energy Transition Tracker example: KPIs, a world map and a ranking, with Year and Metric controls in the sidebar](assets/images/landing/hero-light.webp#only-light){ .fd-shot }
-![The Global Overview dashboard of the Energy Transition Tracker example: KPIs, a world map and a ranking, with Year and Metric controls in the sidebar](assets/images/landing/hero-dark.webp#only-dark){ .fd-shot }
+![The Global Overview dashboard of the Energy Transition Tracker example: Year and Metric controls in the bar above KPIs, a world map and a ranking](assets/images/landing/hero-light.webp#only-light){ .fd-shot }
+![The Global Overview dashboard of the Energy Transition Tracker example: Year and Metric controls in the bar above KPIs, a world map and a ranking](assets/images/landing/hero-dark.webp#only-dark){ .fd-shot }
 
 ## What you can do
 
 <div class="grid cards" markdown>
 
--   :material-graph-outline:{ .lg .middle } **Build in the browser**
+-   :material-creation-outline:{ .lg .middle } **Describe it, the assistant builds it**
+
+    ---
+
+    ![The assistant beside the dashboard in edit mode, with the line chart of world CO₂ emissions it just added highlighted](assets/images/landing/assistant-light.webp#only-light){ .fd-shot }
+    ![The assistant beside the dashboard in edit mode, with the line chart of world CO₂ emissions it just added highlighted](assets/images/landing/assistant-dark.webp#only-dark){ .fd-shot }
+
+    Ask for a dashboard, a chart or a change. The assistant adds and wires
+    the components, configures them and lays out the tiles, with the model
+    you choose. In a report, Ask AI writes or rewrites a passage in place.
+
+    [:octicons-arrow-right-24: Enable the assistant](how-to/enable-the-agent.md)
+
+-   :material-source-branch:{ .lg .middle } **Trace every number to its source**
+
+    ---
+
+    ![How was this made? beside the dashboard: the request behind the new chart, its source, cost and every model and tool call](assets/images/landing/trace-light.webp#only-light){ .fd-shot }
+    ![How was this made? beside the dashboard: the request behind the new chart, its source, cost and every model and tool call](assets/images/landing/trace-dark.webp#only-dark){ .fd-shot }
+
+    "How was this made?" shows the request behind a tile and, in the session
+    that ran it, every model and tool call. Nodes can label their provenance,
+    such as "Metric: capacity", and a dashboard downloads as YAML with the
+    requests that changed it, so a change is a diff you can review.
+
+    [:octicons-arrow-right-24: What the agent can do](how-to/enable-the-agent.md#what-the-agent-can-do)
+
+-   :material-graph-outline:{ .lg .middle } **Inspect and edit in the browser**
 
     ---
 
     ![The dataflow canvas in edit mode with the World Map node selected and its settings in the inspector](assets/images/landing/build-light.webp#only-light){ .fd-shot }
     ![The dataflow canvas in edit mode with the World Map node selected and its settings in the inspector](assets/images/landing/build-dark.webp#only-dark){ .fd-shot }
 
-    Place components, wire their ports on the canvas and arrange the tiles.
-    The inspector holds each node's settings and the code panel its spec.
-    Every dashboard also reads as a report you can export to HTML or Word.
+    The canvas shows where each value comes from, the inspector holds each
+    node's settings and the code panel its spec. Every dashboard also reads
+    as a report you can export to HTML or Word.
 
     [:octicons-arrow-right-24: Builder path](paths/builder.md)
+
+-   :material-chat-question-outline:{ .lg .middle } **Ask your data**
+
+    ---
+
+    ![Ask beside the dashboard, answering a question with a five-row table](assets/images/landing/ask-light.webp#only-light){ .fd-shot }
+    ![Ask beside the dashboard, answering a question with a five-row table](assets/images/landing/ask-dark.webp#only-dark){ .fd-shot }
+
+    Ask a question about a dashboard and add the answer to it as a table or
+    chart.
+
+    [:octicons-arrow-right-24: Analyst path](paths/analyst.md)
 
 -   :material-language-python:{ .lg .middle } **Write components in Python**
 
@@ -55,22 +96,11 @@ project to your team.
         return select
     ```
 
-    A function or a Panel `Viewer` becomes a component. Ports are typed and
-    checked as you wire them, and edges can reshape a value on the way.
+    A function or a Panel `Viewer` becomes a component, and the assistant
+    builds with the components you register. Ports are typed and checked as
+    you wire them.
 
     [:octicons-arrow-right-24: Developer path](paths/developer.md)
-
--   :material-chat-question-outline:{ .lg .middle } **Ask your data**
-
-    ---
-
-    ![Ask beside the dashboard, answering a question with a table and an Add to this dashboard button](assets/images/landing/ask-light.webp#only-light){ .fd-shot }
-    ![Ask beside the dashboard, answering a question with a table and an Add to this dashboard button](assets/images/landing/ask-dark.webp#only-dark){ .fd-shot }
-
-    Ask a question about a dashboard and add the answer to it. The assistant
-    builds and edits dashboards from a request, with the model you choose.
-
-    [:octicons-arrow-right-24: Analyst path](paths/analyst.md)
 
 -   :material-account-group-outline:{ .lg .middle } **Serve it for a team**
 

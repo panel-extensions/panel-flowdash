@@ -332,7 +332,7 @@ def test_controls_follow_the_dashboard_switcher(page, serve_example):
     serve_example("energy-overview")
     expect(shown(page, "37,048 Mt")).to_be_visible(timeout=LOAD_TIMEOUT)
 
-    # Each swap empties the sidebar and fills it again with the editor on the page.
+    # Each swap empties the controls bar and fills it again with the editor on the page.
     controls = {"Country Profile": "Country", "Global Overview": "Metric"}
     current = "Global Overview"
     for target in ["Country Profile", "Global Overview"] * 2:
@@ -342,10 +342,12 @@ def test_controls_follow_the_dashboard_switcher(page, serve_example):
         expect(page.get_by_role("button", name=target, exact=True)).to_be_visible(
             timeout=LOAD_TIMEOUT
         )
-        panel = page.locator(".fd-controls-panel")
-        expect(panel.get_by_role("combobox", name=controls[target])).to_be_visible(
+        bar = page.locator(".fd-controls-bar")
+        expect(bar.get_by_role("combobox", name=controls[target])).to_be_visible(
             timeout=LOAD_TIMEOUT
         )
+        # The controls sit above the tiles, so no panel takes width from the grid.
+        expect(page.locator(".fd-controls-panel").filter(visible=True)).to_have_count(0)
         current = target
     assert errors == []
 

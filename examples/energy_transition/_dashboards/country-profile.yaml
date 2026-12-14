@@ -1,10 +1,9 @@
 flowdash: 1
 title: Country Profile
 settings:
-  description: One country at a time, picked on the left. Its electricity mix, how CO₂ per person
+  description: One country at a time, picked above the tiles. Its electricity mix, how CO₂ per person
     changed and the rows behind it.
   refresh_period: 0.0
-  controls_position: top
   header_layout: compact
   node_previews: false
   tile_cards: true
@@ -155,7 +154,7 @@ edges:
 layout:
   tiles:
     - node: country
-      area: sidebar
+      area: top
     - node: kpi_measure
       width: 33.33
       height: 130
