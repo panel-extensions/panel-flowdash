@@ -626,9 +626,12 @@ def test_every_admin_table_fills_its_columns(sections, tmp_path):
         "  approval_rules:\n    - {tool: run_sql}\n"
     )
     app = _app(tmp_path, text, store=store)
+    users = _section(app, "users")
+    users.directory(create=True).add_member("bo@example.com")
+    users.invite(["ada@example.com"])
 
     missing = {}
-    for name in ("assets", "components", "ai", "permissions"):
+    for name in ("assets", "components", "ai", "permissions", "users"):
         view = _section(app, name)
         for attr, table in vars(view).items():
             if isinstance(table, DataTable):
@@ -638,5 +641,5 @@ def test_every_admin_table_fills_its_columns(sections, tmp_path):
                     c["key"] for c in table.columns if c["key"] not in keys
                 ]
 
-    assert len(missing) == 6
+    assert len(missing) == 8
     assert all(keys == [] for keys in missing.values()), missing

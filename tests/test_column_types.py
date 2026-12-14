@@ -271,7 +271,13 @@ def test_every_type_has_an_icon_and_a_name():
 
 def test_labels_put_the_icon_before_the_name():
     assert column_label("year", "int64") == ":material/numbers@color=fdmuted: year"
-    assert column_label("when", None) == ":material/help_outline@color=fdmuted: when"
+
+
+def test_a_column_of_unknown_type_gets_no_icon():
+    assert column_label("when", None) == "when"
+    assert column_label("blob", "BLOB") == "blob"
+    assert column_icon_html(None) == ""
+    assert column_html("<b>", "object") == "&lt;b&gt;"
 
 
 def test_html_names_the_type_and_escapes_the_column():

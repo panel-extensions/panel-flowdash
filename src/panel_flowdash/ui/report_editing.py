@@ -455,8 +455,10 @@ class TextBlockEditor(Viewer):
     ``on_commit(text)`` is called with the block's new Markdown;
     ``on_open()`` when the block starts being edited. *stylesheets* style
     the rendered prose. ``values`` lists the
-    live values the text can quote, each a dict with ``label`` and ``ref``
-    (``node.port``); picking one inserts ``{{ node.port }}``.
+    live values the text can quote, each a dict with ``label``, ``ref``
+    (``node.port``) and optionally ``secondary`` text and ``more``, which
+    puts it in a collapsed group; picking one inserts ``{{ node.port }}``.
+    ``choices()``, if given, returns them afresh each time Insert value opens.
     """
 
     values = param.List(default=[], doc="The values Insert value offers.")
@@ -470,11 +472,13 @@ class TextBlockEditor(Viewer):
         on_commit: Callable[[str], None],
         on_open: Callable[[], None] | None = None,
         stylesheets: list[str] | None = None,
+        choices: Callable[[], list[dict]] | None = None,
         **params,
     ):
         super().__init__(**params)
         self._on_commit = on_commit
         self._on_open = on_open
+        self._choices = choices
         self._updating = False
         self.editor = TextEditor(
             value=text,
@@ -489,24 +493,43 @@ class TextBlockEditor(Viewer):
             stylesheets=list(stylesheets or []),
             css_classes=["fd-md"],
         )
-        self.insert_value = pmui.MenuButton(
+        self.insert_value = pmui.Button(
             label="Insert value",
             icon="data_object",
-            items=[],
+            end_icon="arrow_drop_down",
             size="small",
             variant="text",
             margin=0,
             sx={"textTransform": "none"},
             css_classes=["fd-insert-value"],
+        )
+        self.insert_value.on_click(self._open_values)
+        self.value_list = pmui.MenuList(
+            items=[],
+            dense=True,
+            highlight=False,
+            margin=0,
+            sizing_mode="stretch_width",
+            sx={"maxHeight": "min(60vh, 420px)", "overflowY": "auto", "minWidth": "280px"},
+            css_classes=["fd-insert-value-list"],
+            on_click=self._on_value,
+        )
+        self.value_popup = pmui.Popup(
+            self.value_list,
+            anchor_origin={"horizontal": "left", "vertical": "bottom"},
+            transform_origin={"horizontal": "left", "vertical": "top"},
+            modal=False,
+            label="Insert value",
+            css_classes=["fd-insert-value-popup"],
             stylesheets=menu_stylesheets(),
         )
-        self.insert_value.on_click(self._on_value)
         self.done = pmui.Button(
             label="Done", size="small", variant="text", margin=0, css_classes=["fd-text-done"]
         )
         self.done.on_click(lambda _event: self.close())
         self.toolbar = pn.FlexBox(
             self.insert_value,
+            self.value_popup,
             pn.Spacer(height=0, margin=0, styles={"flex": "1 1 auto"}),
             self.done,
             align_items="center",
@@ -543,9 +566,29 @@ class TextBlockEditor(Viewer):
 
     @param.depends("values", watch=True)
     def _sync_values(self):
-        self.insert_value.items = [
-            {"label": value["label"], "ref": value["ref"]} for value in self.values
-        ] or [{"label": "No values to insert", "ref": None}]
+        def entry(value):
+            return {
+                "label": value["label"],
+                "secondary": value.get("secondary") or None,
+                "icon": None,
+                "ref": value["ref"],
+            }
+
+        items = [entry(value) for value in self.values if not value.get("more")]
+        more = [entry(value) for value in self.values if value.get("more")]
+        if more:
+            items.append(
+                {
+                    "label": "More",
+                    "secondary": "First rows of longer tables",
+                    "icon": "more_horiz",
+                    "ref": None,
+                    "items": more,
+                }
+            )
+        self.value_list.items = items or [
+            {"label": "No values to insert", "icon": None, "ref": None, "disabled": True}
+        ]
 
     def update(self, text: str, html: str):
         """Show the block's committed *text*, rendered as *html*."""
@@ -572,9 +615,15 @@ class TextBlockEditor(Viewer):
         if event.new != event.old and not self._updating:
             self._on_commit(event.new)
 
+    def _open_values(self, _event=None):
+        if self._choices is not None:
+            self.values = self._choices()
+        self.value_popup.open = not self.value_popup.open
+
     def _on_value(self, item):
         ref = item.get("ref") if isinstance(item, dict) else None
         if ref:
+            self.value_popup.open = False
             self.editor.insert(f"{{{{ {ref} }}}}")
 
 

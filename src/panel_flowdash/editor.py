@@ -283,6 +283,7 @@ from panel_flowdash.ui.tokens import m, space
 from panel_flowdash.ui.transform_offer import TransformOffer, bridge_kind
 from panel_flowdash.ui.waiting import WaitingPlaceholder
 from panel_flowdash.util import (
+    call_locked,
     close_dialog,
     gate_view,
     is_async,
@@ -325,10 +326,14 @@ if t.TYPE_CHECKING:
     from panel.viewable import Viewable
 
     from panel_flowdash.component_spec import ComponentSpec, InputPort, OutputPort
+    from panel_flowdash.graph_ops import RenamedNode
 
 logger = logging.getLogger("panel_flowdash")
 
 PlacementReason = t.Literal["new", "load", "restore"]
+
+#: The component class method that adjusts a copy's config to the copy's new node names.
+RENAMED_HOOK = "__flowdash_renamed__"
 
 
 def _no_editor(data, schema, *, id, type, on_patch):
@@ -1067,7 +1072,7 @@ def _next_tick(callback: t.Callable[[], t.Any]):
     """Call *callback* once the session's current event is handled; outside a session, never."""
     doc = pn.state.curdoc
     if doc is not None and doc.session_context is not None:
-        doc.add_next_tick_callback(callback)
+        call_locked(doc, callback)
 
 
 def placement_context() -> PlacementReason | None:
@@ -2026,6 +2031,18 @@ class FlowDash(Viewer):
         doc="Optional callable converting a live port value to a Panel viewable or displayable value.",
     )
 
+    column_labels = param.Callable(
+        default=None,
+        allow_None=True,
+        doc="""
+        Called with a column name to label it in words in the built-in views,
+        e.g. from a data catalog's descriptions: a table's column headers and a
+        chart's axis and legend titles where the view's spec sets none. It
+        returns None to keep the column's name. Labels apply when a view draws
+        and are never written into its spec. The explore feed's answer cards use
+        it too unless ``ExploreFeed.column_labels`` is set.""",
+    )
+
     toolbar_extra = Children(
         default=[],
         doc="""
@@ -2500,6 +2517,43 @@ class FlowDash(Viewer):
         if aliases is None:
             aliases = self._component_aliases()
         return aliases.get(component_id, component_id)
+
+    def _renamed_config(
+        self, item: AssetItem, original: str, renamed: t.Mapping[str, RenamedNode]
+    ) -> dict[str, t.Any] | None:
+        """Return the config of *item*, a copy of node *original*, under the copy's new names.
+
+        *renamed* has the :class:`~panel_flowdash.graph_ops.RenamedNode` of
+        *original* and of the nodes upstream of it that the copy put under
+        new instance ids. The component class's
+        ``__flowdash_renamed__(config, original, renamed)`` returns the
+        adjusted config, e.g. a query reading a renamed node's result table
+        by its new name, or None to keep it. A class without the hook keeps
+        its config; a hook that raises raises :class:`RenameError`, so the
+        copy is abandoned before anything changed.
+        """
+        from panel_flowdash.graph_ops import RenameError
+
+        entry = self._component_entries.get(self._resolve_component_id(item.component_id))
+        hook = getattr(entry.app if entry is not None else None, RENAMED_HOOK, None)
+        if not callable(hook):
+            return None
+        try:
+            return hook(copy.deepcopy(item.config), original, renamed)
+        except Exception as exc:
+            # The exception text may quote the config, so only its type is logged.
+            logger.error(
+                "%s.%s raised %s for the copy %s of %s",
+                getattr(entry.app, "__name__", type(entry.app).__name__),
+                RENAMED_HOOK,
+                type(exc).__name__,
+                item.instance_id,
+                original,
+            )
+            raise RenameError(
+                f"'{original}' could not be copied: its settings could not follow the new "
+                "names of the copied nodes, so nothing was changed."
+            ) from None
 
     def _unimported_ids(self, wanted: list[str]) -> list[str]:
         """Of *wanted*, the ids whose module has not been imported yet.
@@ -3811,6 +3865,19 @@ class FlowDash(Viewer):
             label = None
         return label, warning
 
+    def _keeps_provenance(self, instance_id: str) -> bool:
+        """Whether the views of a node keep the provenance they show when it has none for now.
+
+        That is while the code panel edits the node or one upstream of it:
+        each run of the draft reruns that node, e.g. a query that labels
+        nothing until its result lands, or while the draft fails, and a
+        label coming and going would move what is below it at every edit.
+        Once the panel shows another node or closes, they show what the
+        nodes report.
+        """
+        node = self.code_panel_node
+        return node is not None and instance_id in self._downstream([node])
+
     def _provenance_edge(self, edge: dict[str, t.Any]) -> dict[str, t.Any]:
         names = self.node_name
         return {
@@ -4185,7 +4252,10 @@ class FlowDash(Viewer):
                 *(_MOVE_ACTIONS if self.may_move() else ()),
             ],
         )
-        tile.set_provenance(*self._provenance_notes(instance_id))
+        label, warning = self._provenance_notes(instance_id)
+        if self._keeps_provenance(instance_id):
+            label = label or tile.provenance[0]
+        tile.set_provenance(label, warning)
         if isinstance(tile.view, FailureOverlay):
             for button in tile.view.actions:
                 button.visible = show_in_editor
@@ -6228,11 +6298,7 @@ class FlowDash(Viewer):
 
     def _refill_tiles_later(self, *_events):
         """Size the tiles again after the render in which a HoloViews pane found its plot responsive."""
-        doc = pn.state.curdoc
-        if doc is None or doc.session_context is None:
-            self._refill_tiles()
-        else:
-            doc.add_next_tick_callback(self._refill_tiles)
+        call_locked(pn.state.curdoc, self._refill_tiles)
 
     def _stored_heights(self, keyed: list[dict], band: str | None = None) -> list[dict]:
         """Return the heights of *band*'s keyed layout entries as they are saved.
@@ -6582,6 +6648,9 @@ class FlowDash(Viewer):
     def _sync_code_panel_node(self, event):
         with param.edit_constant(self):
             self.code_panel_node = event.new
+        if event.old is not None and event.old in self._component_instances:
+            # Views downstream of the node no longer edited show what they report again.
+            self.refresh_provenance([event.old])
 
     @property
     def code_panel_open(self) -> bool:
@@ -8854,7 +8923,7 @@ class FlowDash(Viewer):
             # The canvas and its history change on the session's event loop only.
             with self._queued_lock:
                 self._queued_defaults.append((instance_id, config))
-            doc.add_next_tick_callback(self._apply_queued_defaults)
+            call_locked(doc, self._apply_queued_defaults)
             return True
         return self._apply_default(instance_id, config)
 
@@ -10369,6 +10438,7 @@ class FlowDash(Viewer):
             model.version = current.version
             model.permission = current.permission
             model.revision = current.revision
+            model.created_at = current.created_at
             model.kind = current.kind
             model.source = current.source
         # Keys this editor has no parameter for stay, so saving does not erase
@@ -11058,6 +11128,7 @@ class FlowDash(Viewer):
             if stored is not None:
                 model.user_id = stored.user_id
                 model.permission = stored.permission
+                model.created_at = stored.created_at
                 if model.kind == CHAT_KIND and not self._loads_chat_graph:
                     # A chat's answers are stored by its exploration; this editor never loaded them.
                     if nodes := model.nodes():

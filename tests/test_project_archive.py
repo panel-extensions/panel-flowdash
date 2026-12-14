@@ -856,3 +856,40 @@ class TestAdminSection:
         (tmp_path / "p" / PROJECT_FILE).write_text("general:\n  admins: [someone_else]\n")
         assert not view.export()
         assert "Only admins" in view._alert.object
+
+
+def test_an_import_keeps_who_can_sign_in(sections, tmp_path):
+    pytest.importorskip("sqlalchemy")
+    import panel_flowdash.users  # noqa: F401
+
+    source = _project(
+        tmp_path / "dev",
+        "users:\n  access: signed_in\ndatabase:\n  url: sqlite:///other.db\n",
+    )
+    data = export_project(source, MemoryAssetStore())
+    prod = _project(tmp_path / "prod", "users:\n  access: invited\n")
+    plan = plan_import(data, prod, MemoryAssetStore(), policy="overwrite")
+    rows = {r.key: r for r in plan.rows}
+    for key, status in (("section:users", "changed"), ("section:database", "added")):
+        assert (rows[key].status, rows[key].action) == (status, "skip")
+        assert "who can sign in" in rows[key].detail
+    assert apply_import(plan, prod, MemoryAssetStore()).ok
+    written = load_project(tmp_path / "prod" / PROJECT_FILE)
+    assert written.raw("users") == {"access": "invited"}
+    assert "database" not in written.data
+
+    # A plan changed to write them anyway is refused when applied.
+    import dataclasses
+
+    forced = dataclasses.replace(
+        plan,
+        rows=[
+            dataclasses.replace(r, action="overwrite") if r.key.startswith("section:") else r
+            for r in plan.rows
+        ],
+    )
+    result = apply_import(forced, prod, MemoryAssetStore())
+    assert {row.key for row, _ in result.failed} >= {"section:users", "section:database"}
+    written = load_project(tmp_path / "prod" / PROJECT_FILE)
+    assert written.raw("users") == {"access": "invited"}
+    assert "database" not in written.data

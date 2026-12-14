@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import dataclasses
 import inspect
 import logging
@@ -19,11 +20,12 @@ import panel_material_ui as pmui
 import param
 from panel.viewable import Children, Viewer
 
-from panel_flowdash import freshness
+from panel_flowdash import freshness, users as user_directory
 from panel_flowdash._deprecated import warn_deprecated
 from panel_flowdash.admin.access import (
     AdminTokenExchange,
     admin_entry,
+    admin_name,
     is_admin,
     session_is_local,
     shared_password_sign_in,
@@ -39,6 +41,7 @@ from panel_flowdash.admin.sections import (
     font_href,
     project_admins,
     project_overrides,
+    resolve_image,
 )
 from panel_flowdash.admin.wizard import SETUP_SECTION, SetupWizard, project_is_new
 from panel_flowdash.ai import UsageLedger, ledger_for
@@ -99,6 +102,9 @@ from panel_flowdash.project import (
     PROJECT_FILE,
     Project,
     ProjectError,
+    current_section,
+    file_present,
+    file_seen,
     load_project,
 )
 from panel_flowdash.registry import RegistryEntry, build_registry
@@ -113,6 +119,7 @@ from panel_flowdash.session_state import build_session_state_class, check_requir
 from panel_flowdash.settings import DashboardSettings
 from panel_flowdash.sidebar import SidebarContext, SidebarSection
 from panel_flowdash.tool_node import CONTEXT_KEY as TOOLS_CONTEXT_KEY, app_tool_service
+from panel_flowdash.ui.access_page import Branding, invite_page, no_access_page
 from panel_flowdash.ui.chats import (
     CHATS_ROUTE,
     CHATS_SECTION_ID,
@@ -122,6 +129,7 @@ from panel_flowdash.ui.chats import (
 from panel_flowdash.ui.color_scheme import ColorSchemeFollower
 from panel_flowdash.ui.command_palette import CommandPaletteController
 from panel_flowdash.ui.comments import CommentsPanel
+from panel_flowdash.ui.create_copy_dialog import open_create_copy_dialog
 from panel_flowdash.ui.dashboard_bar import (
     COMPACT_BREAKPOINT,
     EDIT_COMPACT_BREAKPOINT,
@@ -162,6 +170,7 @@ from panel_flowdash.ui.lineage import (
     what_breaks_markup,
     what_breaks_pane,
 )
+from panel_flowdash.ui.navigation_progress import NavigationProgress
 from panel_flowdash.ui.reports import REPORTS_ROUTE, REPORTS_SECTION_ID, reports_section
 from panel_flowdash.ui.settings_dialog import SharingAccess, share_link
 from panel_flowdash.ui.shell import (
@@ -196,7 +205,12 @@ from panel_flowdash.ui.text import (
 from panel_flowdash.ui.tile import tile_code_loader
 from panel_flowdash.ui.tokens import BAR_CONTAINER, TOKEN_CSS, m
 from panel_flowdash.util import notify, page_dialog, panel_call, panel_viewer, watch_models
-from panel_flowdash.value_text import error_text, redact_secrets
+from panel_flowdash.value_text import (
+    RESTRICTED_ERROR_TEXT,
+    error_text,
+    is_restricted,
+    redact_secrets,
+)
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
 
 logger = logging.getLogger("panel_flowdash")
@@ -254,6 +268,16 @@ _SETTINGS_PROJECTS: dict[str, Project] = {}
 def _working_settings_dir() -> pathlib.Path:
     """Return where an app without a project directory keeps ``flowdash.yaml``."""
     return pathlib.Path.cwd()
+
+
+def _current(project: Project | None, name: str) -> t.Any:
+    """Return section *name* of *project* as its file has it now, or None."""
+    if project is None:
+        return None
+    try:
+        return current_section(project, name)
+    except (ProjectError, OSError):
+        return None
 
 
 def _unloaded_project(path: pathlib.Path, context: dict) -> Project | None:
@@ -347,20 +371,6 @@ AGENT_EXTRA_MISSING = (
     "pip install 'panel-flowdash[agent]', plus the client of your model provider, "
     "e.g. 'pydantic-ai-slim[openai]'"
 )
-
-
-# Covers the page on its way out while the next one loads. `pointer-events`
-# would not do: each Bokeh component resets it on its host.
-_NAVIGATING_SX = {
-    "& .main-content": {"position": "relative"},
-    "& .main-content::after": {
-        "content": '""',
-        "position": "absolute",
-        "inset": 0,
-        "zIndex": 1000,
-        "cursor": "progress",
-    },
-}
 
 
 class FlowDashApp(Viewer):
@@ -1135,12 +1145,14 @@ class FlowDashApp(Viewer):
     # touching the page, so a slow load cannot overwrite a newer navigation.
     _nav_generation: int = 0
 
-    # Counts in-app navigations; the latest one's number until its page has
-    # loaded, else 0. The URL, breadcrumb and rail move at once, the page a tick
-    # later; until then the outgoing page is covered, as a click on it would be
-    # lost when it is replaced.
+    # Counts in-app navigations; `_loading_navigation` is the latest one's number
+    # until its page has loaded, else 0. The URL, breadcrumb and rail move at
+    # once, the page a tick later; until then the outgoing page is hidden behind
+    # the navigation progress, as a click on it would be lost when it is replaced.
     _navigation_requests: int = 0
-    _pending_navigation: int = 0
+    _loading_navigation: int = 0
+    # Where the loading navigation goes, as ``(pathname, search)``.
+    _loading_destination: tuple[str, str] | None = None
 
     # A dashboard just created from a template, and the template's id, which opens with
     # Ask on once loaded.
@@ -1200,13 +1212,7 @@ class FlowDashApp(Viewer):
         # Components log the queries they run on sources with `audit.record_data_access`.
         bind_session(pn.state.curdoc, lambda **fields: self._audit("data_access", **fields))
         self._is_admin = (
-            self._admin_possible
-            and self._permissions_error is None
-            and is_admin(
-                self._identity,
-                self._admin_groups(),
-                self._configured_admins(),
-            )
+            self._admin_possible and self._permissions_error is None and self._admin_now()
         )
         self._admin_page: AdminPage | None = None
         self._content_wrapper: pmui.Column | None = None
@@ -1251,11 +1257,19 @@ class FlowDashApp(Viewer):
         self._editor._dashboard_bar.on_mode = self._on_dashboard_bar_mode
         bar = self._editor._dashboard_bar
         if self._kind_on(REPORT_KIND):
-            bar.on_standalone_report = self._make_standalone_report
-        bar.may_make_standalone_report = self._can_copy_dashboard
+            bar.on_create_report = self._open_create_report_dialog
+        if self._kind_on(DASHBOARD_KIND):
+            bar.on_create_dashboard = self._open_create_dashboard_dialog
+        bar.on_duplicate = self._duplicate_current_asset
+        bar.on_embedded_report = self._open_embedded_report
+        bar.may_copy = self._can_copy_dashboard
+        bar.related_assets = self._related_assets
+        bar.on_open_asset = self._open_related_asset
         bar.report_source = self._report_source_title
         bar.lineage = self._asset_lineage
         bar.on_open_source = self._open_report_source
+        self._editor._report_origin = self._report_origin_info
+        self._editor._on_open_asset = self._open_related_asset
         self._share_button.param.watch(self._sync_share_entry, "visible")
         self._editor.show_in_editor = self._show_in_editor
         self._editor.explore_feed.page_actions = {
@@ -1304,6 +1318,8 @@ class FlowDashApp(Viewer):
         self._chats_launcher: Launcher | None = None
         # Whether the open dashboard is a chat, which opens on the Explore view.
         self._chat_opened = False
+        # Optional (asset_id, mode) to apply when opening a newly created asset in edit mode.
+        self._pending_edit_mode: tuple[str, str] | None = None
         # The asset id last refused, missing or not shared, which the breadcrumb names.
         self._refused_asset: str | None = None
         self._header_trail = False
@@ -1342,6 +1358,9 @@ class FlowDashApp(Viewer):
             href=font_href(self._project_font), width=0, height=0, margin=0, visible=False
         )
         self._page_dialogs.append(self._font_loader)
+        self._navigation_progress = NavigationProgress(on_retry=self._retry_navigation)
+        self._navigation_progress.param.watch(self._on_navigation_started, "requests")
+        self._page_dialogs.append(self._navigation_progress)
         # In the first page, so a dashboard loading can show its tiles before it has loaded.
         self._tile_code = tile_code_loader()
         self._page_dialogs.append(self._tile_code)
@@ -1350,8 +1369,7 @@ class FlowDashApp(Viewer):
             if (
                 doc is not None
                 and doc.session_context is not None
-                and not self._admin_groups()
-                and not self._configured_admins()
+                and not self._admins_may_exist()
             ):
                 # Served some other way than `flowdash serve`, which prints it at startup.
                 show_admin_link()
@@ -1360,6 +1378,11 @@ class FlowDashApp(Viewer):
             )
             self._token_exchange.param.watch(self._on_admin_token, "token")
             self._page_dialogs.append(self._token_exchange)
+        from panel_agents.components import Snackbar
+
+        self._snackbar = Snackbar(bottom=24)
+        self._editor.explore_feed.use_snackbar(self._snackbar)
+        self._page_dialogs.append(self._snackbar)
         self._editor.param.watch(
             self._sync_leave_page_guard, ["dashboard", "dirty", "code_drafts"]
         )
@@ -1641,7 +1664,11 @@ class FlowDashApp(Viewer):
             return
         editor.asset_kinds = [kind for kind in KINDS if kind in kinds]
         bar = editor._dashboard_bar
-        bar.on_standalone_report = self._make_standalone_report if REPORT_KIND in kinds else None
+        bar.on_create_report = self._open_create_report_dialog if REPORT_KIND in kinds else None
+        bar.on_create_dashboard = (
+            self._open_create_dashboard_dialog if DASHBOARD_KIND in kinds else None
+        )
+        bar.refresh_related()
         self._set_sections(self.sections)
         if getattr(self, "_menu_list", None) is not None:
             self._refresh_sidebar_dashboards()
@@ -1944,11 +1971,123 @@ class FlowDashApp(Viewer):
         except OSError as exc:
             logger.warning("Could not note the visit of %s: %s", self._identity.user, exc)
 
-    def _configured_admins(self) -> list[str]:
+    def _configured_admins(self, fresh: bool = False, strict: bool = False) -> list[str]:
+        """Return the admins the project file (``general.admins``) and the server (``FLOWDASH_ADMINS``) name.
+
+        With *strict*, a project file that can't be read raises rather than naming no one.
+        """
         try:
-            return project_admins(self._settings_project())
+            admins = project_admins(self._settings_project(), fresh=fresh, strict=strict)
         except (ProjectError, OSError):
-            return []
+            if strict:
+                raise
+            admins = []
+        return [*admins, *user_directory.env_admins()]
+
+    def _admin_now(self) -> bool:
+        """Whether this session's person is an admin, by every admin source as it is now.
+
+        The admins named in the project file are read again, strictly: one
+        removed since startup, or a file that can't be read, gives no admin
+        rights. Admin groups apply as the permissions give them now.
+        """
+        try:
+            permissions = self._read_permissions()
+            admins = self._configured_admins(fresh=True, strict=True)
+        except Exception:
+            logger.exception("Could not read the admins; %s is not admin", self._identity.user)
+            return False
+        config = effective_auth_config(
+            self._code_auth_config, permissions, self._auth_code_fields()
+        )
+        return is_admin(self._identity, config.admin_groups, admins) or self._directory_admin()
+
+    def _manages_users(self) -> bool:
+        """Whether this session may change who has access, by the admins named as they are now.
+
+        Only ``general.admins``, ``FLOWDASH_ADMINS``, the user directory's
+        admins and whoever used the admin link count: admin groups don't.
+        """
+        if not (self._is_admin and self._admin_possible):
+            return False
+        if self._admin_by_token:
+            return True
+        try:
+            admins = self._configured_admins(fresh=True, strict=True)
+        except Exception:
+            logger.exception(
+                "Could not read the admins; %s can't manage users", self._identity.user
+            )
+            return False
+        return is_admin(self._identity, (), admins) or self._directory_admin()
+
+    def _directory_admin(self, identity: Identity | None = None) -> bool:
+        """Whether the user directory makes this session's verified email an active admin."""
+        identity = identity or self._identity
+        if identity.oauth_user is None or not pn.config.oauth_provider:
+            return False
+        info = identity.user_info or {}
+        if user_directory.email_unverified(info):
+            return False
+        email = user_directory.signed_in_email(info, identity.oauth_user, pn.config.oauth_provider)
+        if not email:
+            return False
+        try:
+            directory = self._user_directory()
+            person = directory.person(email) if directory is not None else None
+        except Exception:
+            logger.exception("Could not read whether %s is an admin in the user directory", email)
+            return False
+        return person is not None and person.active and person.role == user_directory.ADMIN
+
+    def _admins_may_exist(self) -> bool:
+        """Whether any admin source names an admin, or one can't be read, so no admin link is shown."""
+        try:
+            in_file = project_admins(self._settings_project(), fresh=True, strict=True)
+            return (
+                bool(self._admin_groups()) | bool(in_file) | self._other_admins_exist(strict=True)
+            )
+        except Exception:
+            logger.exception("Not showing the admin link: the admins can't all be read")
+            return True
+
+    def _other_admins_exist(self, strict: bool = False) -> bool:
+        """Whether admins exist outside the project file.
+
+        When it can't be told, True (failing closed), or with *strict* the error.
+        """
+        try:
+            # Every source is read, so one that can't be is never skipped.
+            found = [
+                bool(user_directory.env_admins()),
+                bool(user_directory.directory_admins(self._user_directory())),
+            ]
+            return any(found)
+        except Exception:
+            if strict:
+                raise
+            logger.exception("Could not tell whether admins exist")
+            return True
+
+    def _user_directory(self, create: bool = False) -> user_directory.UserDirectory | None:
+        """Return the people, invites and access settings of the project (see `panel_flowdash.users`).
+
+        Without *create*, a project keeping them in its own file has none until
+        something is written. Raises `~panel_flowdash.users.DirectoryUnavailable`
+        when one is configured but can't be opened.
+        """
+        try:
+            project = self._settings_project()
+        except (ProjectError, OSError) as exc:
+            raise user_directory.DirectoryUnavailable(
+                f"The project file can't be read: {exc}"
+            ) from exc
+        return user_directory.directory_for(
+            project,
+            database_url=self.database_url or None,
+            project_dir=self.project_dir,
+            create=create,
+        )
 
     def _on_admin_token(self, event):
         """Make whoever opened the admin link an admin, now and on every later start."""
@@ -1980,7 +2119,13 @@ class FlowDashApp(Viewer):
         project = self._settings_project()
         new_project = project_is_new(project)
         try:
-            outcome = claim_admin(project, entry, token, self._admin_groups())
+            outcome = claim_admin(
+                project,
+                entry,
+                token,
+                self._admin_groups(),
+                other_admins=lambda: self._other_admins_exist(strict=True),
+            )
         except (ProjectError, OSError) as exc:
             logger.warning("Could not record %s as an admin: %s", user, exc)
             self._notify("warning", f"You're admin until the server restarts: {error_text(exc)}")
@@ -1988,6 +2133,13 @@ class FlowDashApp(Viewer):
             if outcome == "invalid":
                 logger.warning("Refused an admin link with a wrong or used token.")
                 self._notify("error", "This admin link is not valid or was already used.")
+                return
+            if outcome == "unreadable":
+                self._notify(
+                    "error",
+                    "The admins can't all be read, so the admin link can't be used yet. "
+                    "See the server log.",
+                )
                 return
             if outcome == "taken":
                 logger.warning("Refused an admin link: the project already has admins.")
@@ -2132,18 +2284,7 @@ class FlowDashApp(Viewer):
             return False
         if self._admin_by_token:
             return True
-        try:
-            permissions = self._read_permissions()
-        except PermissionsUnavailable:
-            return False
-        config = effective_auth_config(
-            self._code_auth_config, permissions, self._auth_code_fields()
-        )
-        try:
-            admins = project_admins(self._settings_project(), fresh=True)
-        except OSError:
-            admins = []
-        return is_admin(self._identity, config.admin_groups, admins)
+        return self._admin_now()
 
     def _on_admin_saved(self, section: str):
         if section == "theme":
@@ -2492,11 +2633,10 @@ class FlowDashApp(Viewer):
             "view": DASHBOARD_HEADER_SX,
             "edit": DASHBOARD_EDIT_HEADER_SX,
         }
-        inert = _NAVIGATING_SX if self._pending_navigation else {}
         base = self._page_sx
         if self._header_trail:
             base = _merged(base, TRAIL_HEADER_SX)
-        return {**base, **header_sx[self._dashboard_header], **inert}
+        return {**base, **header_sx[self._dashboard_header]}
 
     def _set_header_trail(self, trail: bool):
         """Let the breadcrumb take the logo's place on a phone while it shows a trail."""
@@ -3684,7 +3824,13 @@ class FlowDashApp(Viewer):
         # could not restore.
         self._editor.read_only = not self._can_edit_dashboard(asset_id)
         self._editor.load_model(dashboard)
-        if edit:
+        opening_layout = (
+            edit
+            and self._pending_edit_mode is not None
+            and self._pending_edit_mode[0] == asset_id
+            and self._pending_edit_mode[1] == "dashboard"
+        )
+        if edit and not opening_layout:
             # Edit mode opens on the canvas, so the grid is not what the page opens in.
             self._editor.take_views_later("grid")
         return asset_id, dashboard, edit
@@ -3699,14 +3845,24 @@ class FlowDashApp(Viewer):
         location = pn.state.location
         search = location.search if location is not None else ""
         kiosk = not edit and _is_kiosk(search)
+        pending_mode, self._pending_edit_mode = self._pending_edit_mode, None
         if edit:
             self._show_edit_mode()
+            if pending_mode is not None and pending_mode[0] == asset_id:
+                self._editor.mode = pending_mode[1]
         else:
             self._show_view_mode()
         if dashboard.kind == CHAT_KIND:
             self._editor.explore = True
-        elif self._chat_opened:
-            self._editor.explore = False
+        elif dashboard.kind == REPORT_KIND:
+            if self._chat_opened:
+                self._editor.explore = False
+            self._editor.surface = "report"
+        else:
+            if self._chat_opened:
+                self._editor.explore = False
+            if self._editor.surface != "workspace":
+                self._editor.surface = "workspace"
         self._chat_opened = dashboard.kind == CHAT_KIND
         if kiosk:
             # View mode clears the query; the link's other parameters are kept.
@@ -3816,12 +3972,183 @@ class FlowDashApp(Viewer):
         self._edit_dashboard(report.asset_id)
         return True
 
-    def _make_standalone_report(self) -> AssetModel | None:
-        """Make the open dashboard's report a report of its own, open it and return it.
+    def _validate_copy_title(self, title: str, kind: str) -> str | None:
+        title = title.strip()
+        if not title:
+            return "Title cannot be empty."
+        if self.store.title_exists(self._user_id, title, kind=kind):
+            return f"A {kind} with this name already exists."
+        return None
 
-        The new report clones only the nodes the report uses and those
-        upstream of them (see :mod:`panel_flowdash.standalone_report`), is
-        owned by the current user and links back to the dashboard.
+    def _open_create_report_dialog(self):
+        """Open the 'Create a report' dialog for the open dashboard."""
+        current = self._current_dashboard
+        if current is None or current.kind != DASHBOARD_KIND or not self._kind_on(REPORT_KIND):
+            return None
+        if self._copyable_dashboard(current.asset_id) is None:
+            return None
+
+        def _open():
+            cur = self._current_dashboard
+            if cur is None or cur.kind != DASHBOARD_KIND or not self._kind_on(REPORT_KIND):
+                return None
+            source = self._copyable_dashboard(cur.asset_id)
+            if source is None:
+                return None
+            default_title = unique_title(
+                self.store, self._user_id, f"{source.title} report", REPORT_KIND
+            )
+            return open_create_copy_dialog(
+                source,
+                REPORT_KIND,
+                default_title=default_title,
+                validate_title=lambda title: self._validate_copy_title(title, REPORT_KIND),
+                on_create=lambda title, empty: self._make_standalone_report(
+                    title=title, empty=empty
+                ),
+            )
+
+        return self._confirm_unsaved(_open, discard_on_leave=True)
+
+    def _open_create_dashboard_dialog(self):
+        """Open the 'Create a dashboard' dialog for the open report."""
+        current = self._current_dashboard
+        if current is None or current.kind != REPORT_KIND or not self._kind_on(DASHBOARD_KIND):
+            return None
+        if self._copyable_dashboard(current.asset_id) is None:
+            return None
+
+        def _open():
+            cur = self._current_dashboard
+            if cur is None or cur.kind != REPORT_KIND or not self._kind_on(DASHBOARD_KIND):
+                return None
+            source = self._copyable_dashboard(cur.asset_id)
+            if source is None:
+                return None
+            default_title = unique_title(
+                self.store, self._user_id, f"{source.title} dashboard", DASHBOARD_KIND
+            )
+            return open_create_copy_dialog(
+                source,
+                DASHBOARD_KIND,
+                default_title=default_title,
+                validate_title=lambda title: self._validate_copy_title(title, DASHBOARD_KIND),
+                on_create=lambda title, empty: self._create_dashboard_from_report(
+                    title=title, empty=empty
+                ),
+            )
+
+        return self._confirm_unsaved(_open, discard_on_leave=True)
+
+    def _undo_created_copy(
+        self,
+        created_id: str,
+        created_owner: str,
+        created_title: str,
+        source_id: str,
+        *,
+        restored_report: dict | None = None,
+    ) -> None:
+        """Delete a newly copied asset and return to its source asset."""
+        try:
+            if restored_report is not None:
+                source = self.store.load_for_access(
+                    self._identity, source_id, default_allow=self._default_allow()
+                )
+                if source is None:
+                    self._notify(
+                        "error",
+                        "Could not restore the report because the source dashboard is gone "
+                        "or you can no longer open it.",
+                    )
+                    return
+                if not self._can_edit_dashboard(source):
+                    self._notify(
+                        "error",
+                        "You no longer have edit access to the source dashboard, so undo was cancelled.",
+                    )
+                    return
+                source.report = copy.deepcopy(restored_report)
+                self.store.save_asset(source)
+            self.store.delete_asset(created_owner, created_id)
+        except Exception as exc:
+            self._notify_store_failure("undo", exc)
+            return
+        if self._current_dashboard is not None and self._current_dashboard.asset_id == created_id:
+            self._editor.dirty = False
+        self._refresh_sidebar_dashboards()
+        self._editor._dashboard_bar.refresh_related()
+        self._navigate_to(f"{ASSET_ROUTE_PREFIX}{source_id}")
+        self._snackbar.show(f'Undid creating "{created_title}".')
+
+    def _finish_created_copy(
+        self,
+        source: AssetModel,
+        title: str,
+        kind: str,
+        build_model: t.Callable[[AssetModel], AssetModel],
+        *,
+        pending_edit_mode: str | None = None,
+        after_save: t.Callable[[AssetModel], None] | None = None,
+        restored_report: dict | None = None,
+        owner: str | None = None,
+    ) -> AssetModel | None:
+        """Create, persist, navigate to and offer Undo for a newly copied asset.
+
+        The new asset belongs to *owner*, or to the current user when None.
+        """
+        try:
+            created = self.store.create_asset(owner or self._user_id, title, kind=kind)
+            model = build_model(created)
+            model.revision = created.revision
+            try:
+                self.store.save_asset(model)
+            except Exception:
+                self.store.delete_asset(created.user_id, created.asset_id)
+                raise
+            if after_save is not None:
+                try:
+                    after_save(model)
+                except Exception:
+                    self.store.delete_asset(created.user_id, created.asset_id)
+                    raise
+        except Exception as exc:
+            self._notify_store_failure("create", exc)
+            return None
+        self._refresh_sidebar_dashboards()
+        self._editor._dashboard_bar.refresh_related()
+        if pending_edit_mode is not None:
+            self._pending_edit_mode = (model.asset_id, pending_edit_mode)
+        self._request_navigation(f"{ASSET_ROUTE_PREFIX}{model.asset_id}", search="?edit=true")
+        self._snackbar.show(
+            f'Created "{model.title}" from {source.title}',
+            actions=[
+                (
+                    "Undo",
+                    partial(
+                        self._undo_created_copy,
+                        model.asset_id,
+                        model.user_id,
+                        model.title,
+                        source.asset_id,
+                        restored_report=restored_report,
+                    ),
+                )
+            ],
+        )
+        return model
+
+    def _make_standalone_report(
+        self, *, title: str | None = None, empty: bool = False
+    ) -> AssetModel | None:
+        """Create a report asset from the open dashboard by copying its whole graph.
+
+        Copies every node, edge, group, parameter, filter and provenance turn
+        through :func:`~panel_flowdash.graph_ops.copy_nodes` (via
+        :func:`~panel_flowdash.standalone_report.standalone_report`), seeds the
+        blocks from :func:`~panel_flowdash.report.report_blocks` (or starts
+        empty when *empty* is True), opens the new report in edit mode and
+        offers Undo in a snackbar.
         """
         from panel_flowdash.report import report_blocks
         from panel_flowdash.standalone_report import standalone_report
@@ -3833,29 +4160,200 @@ class FlowDashApp(Viewer):
         if source is None:
             return None
         resolved = report_blocks(self._editor)
-        title = unique_title(self.store, self._user_id, resolved.title, REPORT_KIND)
-        try:
-            created = self.store.create_asset(self._user_id, title, kind=REPORT_KIND)
-            model = standalone_report(
+        blocks = [] if empty else resolved.blocks
+        chosen = (
+            title.strip()
+            if isinstance(title, str) and title.strip()
+            else unique_title(self.store, self._user_id, f"{source.title} report", REPORT_KIND)
+        )
+        return self._finish_created_copy(
+            source,
+            chosen,
+            REPORT_KIND,
+            lambda created: standalone_report(
                 source,
-                resolved.blocks,
+                blocks,
                 asset_id=created.asset_id,
                 user_id=created.user_id,
                 title=created.title,
-            )
-            model.revision = created.revision
-            try:
-                self.store.save_asset(model)
-            except Exception:
-                self.store.delete_asset(created.user_id, created.asset_id)
-                raise
-        except Exception as exc:
-            self._notify_store_failure("create", exc)
+            ),
+        )
+
+    def _create_dashboard_from_report(
+        self, *, title: str | None = None, empty: bool = False
+    ) -> AssetModel | None:
+        """Create a dashboard asset from the open report by copying its whole graph."""
+        from panel_flowdash.standalone_report import dashboard_from_report
+
+        current = self._current_dashboard
+        if current is None or current.kind != REPORT_KIND or not self._kind_on(DASHBOARD_KIND):
             return None
-        self._refresh_sidebar_dashboards()
-        self._notify("success", f'Created the report "{model.title}".', duration=3000)
-        self._request_navigation(f"{ASSET_ROUTE_PREFIX}{model.asset_id}")
-        return model
+        source = self._copyable_dashboard(current.asset_id)
+        if source is None:
+            return None
+        chosen = (
+            title.strip()
+            if isinstance(title, str) and title.strip()
+            else unique_title(
+                self.store, self._user_id, f"{source.title} dashboard", DASHBOARD_KIND
+            )
+        )
+        tile_boxes = {
+            item["instance_id"]: self._editor._tile_box(item) for item in self._editor._tile_items
+        }
+        ref_width = int(self._editor._tile_bands()[0])
+        return self._finish_created_copy(
+            source,
+            chosen,
+            DASHBOARD_KIND,
+            lambda created: dashboard_from_report(
+                source,
+                asset_id=created.asset_id,
+                user_id=created.user_id,
+                title=created.title,
+                tile_boxes=tile_boxes,
+                empty=empty,
+                reference_width=ref_width,
+            ),
+            pending_edit_mode="dashboard",
+        )
+
+    def _open_embedded_report(self) -> AssetModel | None:
+        """Open a legacy embedded report carried by the open dashboard.
+
+        Editors promote it into a separate report asset and clear ``report``
+        from the dashboard in one undoable edit; viewers see the embedded
+        report read-only until an editor promotes it.
+        """
+        current = self._current_dashboard
+        if current is None or current.kind != DASHBOARD_KIND or current.report is None:
+            return None
+        if self._can_edit_dashboard(current) and self._kind_on(REPORT_KIND):
+            return self._confirm_unsaved(self._promote_embedded_report, discard_on_leave=True)
+        self._editor.surface = "report"
+        return None
+
+    def _promote_embedded_report(self) -> AssetModel | None:
+        """Promote the open dashboard's authored embedded report into a report asset."""
+        from panel_flowdash.standalone_report import standalone_report
+
+        current = self._current_dashboard
+        if (
+            current is None
+            or current.kind != DASHBOARD_KIND
+            or current.report is None
+            or not self._kind_on(REPORT_KIND)
+            or not self._can_edit_dashboard(current)
+        ):
+            return None
+        source = self._copyable_dashboard(current.asset_id)
+        if source is None or source.report is None:
+            return None
+        original_report = copy.deepcopy(source.report)
+        raw_title = (original_report.get("title") or "").strip()
+        base_title = raw_title or f"{source.title} report"
+        # Promotion moves shared content out of the dashboard, so the report stays
+        # with the dashboard's owner and audience rather than becoming private to
+        # whichever editor happened to open it first.
+        owner = source.user_id or self._user_id
+        chosen = unique_title(self.store, owner, base_title, REPORT_KIND)
+
+        def _clear_embedded(model: AssetModel) -> None:
+            prev_report = copy.deepcopy(self._editor.report)
+            prev_dirty = self._editor.dirty
+            report_cleared = False
+            try:
+                self._editor.set_report(
+                    None,
+                    label=f'Moved report to "{model.title}"',
+                    coalesce=False,
+                )
+                report_cleared = True
+                self._editor.save()
+            except Exception:
+                if report_cleared:
+                    undone = False
+                    try:
+                        undone = self._editor.undo(whole_runs=False)
+                    except Exception:
+                        undone = False
+                    if not undone or self._editor.report != prev_report:
+                        self._editor._report = prev_report
+                    self._editor.dirty = prev_dirty
+                    self._editor._dashboard_bar.sync()
+                raise
+
+        return self._finish_created_copy(
+            source,
+            chosen,
+            REPORT_KIND,
+            lambda created: standalone_report(
+                source,
+                original_report.get("blocks") or [],
+                asset_id=created.asset_id,
+                user_id=created.user_id,
+                title=created.title,
+                permission=source.permission,
+            ),
+            after_save=_clear_embedded,
+            restored_report=original_report,
+            owner=owner,
+        )
+
+    def _duplicate_current_asset(self) -> AssetModel | None:
+        """Duplicate the open dashboard or report from its overflow menu."""
+        current = self._current_dashboard
+        if current is None or not self._kind_on(current.kind):
+            return None
+        return self._duplicate_dashboard(current.asset_id)
+
+    def _related_assets(
+        self,
+        model: AssetModel,
+        *,
+        prefetched: t.Mapping[str, list[AssetModel]] | None = None,
+    ) -> list:
+        """Return accessible dashboards and reports linked to *model* by source/copied_from."""
+        from panel_flowdash.standalone_report import related_assets
+
+        if model is None or model.kind not in (DASHBOARD_KIND, REPORT_KIND):
+            return []
+        candidates: list[AssetModel] = []
+        default_allow = self._default_allow()
+        for kind in (DASHBOARD_KIND, REPORT_KIND):
+            if not self._kind_on(kind):
+                continue
+            if prefetched is not None and kind in prefetched:
+                candidates.extend(prefetched[kind])
+            else:
+                candidates.extend(
+                    self.store.list_accessible(
+                        self._identity, default_allow=default_allow, kind=kind
+                    )
+                )
+        return related_assets(model, candidates, allowed_kinds=self._asset_kinds)
+
+    def _report_origin_info(self, report: AssetModel) -> tuple[str, str, str] | None:
+        """Return ``(source_id, source_title, short_date)`` for *report*'s origin line, or None."""
+        from panel_flowdash.standalone_report import format_short_date
+
+        if (
+            report is None
+            or report.kind != REPORT_KIND
+            or report.source is None
+            or not self._kind_on(DASHBOARD_KIND)
+        ):
+            return None
+        source = self.store.load_for_access(
+            self._identity, report.source, default_allow=self._default_allow()
+        )
+        if source is None or source.kind != DASHBOARD_KIND:
+            return None
+        return (source.asset_id, source.title, format_short_date(report.created_at))
+
+    def _open_related_asset(self, asset_id: str):
+        if asset_id:
+            self._request_navigation(f"{ASSET_ROUTE_PREFIX}{asset_id}")
 
     def _asset_lineage(self, model: AssetModel) -> str:
         """Return the markup of what *model* reads and what uses it, for its info popup."""
@@ -5382,11 +5880,13 @@ class FlowDashApp(Viewer):
         # The (path, search) the pending action navigates to, if it navigates.
         self._pending_navigation: tuple[str, str] | None = None
         self._pending_action: t.Callable[[], object] | None = None
+        self._pending_discard: bool = False
 
         def _take_pending():
             pending = self._pending_action
             self._pending_action = None
             self._pending_navigation = None
+            self._pending_discard = False
             return pending
 
         def _on_leave():
@@ -5396,8 +5896,11 @@ class FlowDashApp(Viewer):
                 if pending:
                     pending()
                 return
+            discard = self._pending_discard
             self._dirty = False
             self._editor.drop_code_drafts()
+            if discard:
+                self._editor._dashboard_bar.discard()
             pending = _take_pending()
             if pending:
                 pending()
@@ -5452,28 +5955,112 @@ class FlowDashApp(Viewer):
         if pn.state.location is None:
             return
         self._navigation_requests += 1
-        self._pending_navigation = self._navigation_requests
-        self._sync_page_sx()
-        pn.state.location.param.update(pathname=path, search=search)
-        self._sync_menu_active(path, search)
+        self._loading_navigation = request = self._navigation_requests
+        self._loading_destination = (path, search)
+        self._navigation_progress.loading_page = request
+        try:
+            pn.state.location.param.update(pathname=path, search=search)
+            self._sync_menu_active(path, search)
+            self._after_pending_events(partial(self._load_navigated_page, request))
+        except Exception as exc:
+            if self._loading_navigation != request:
+                raise
+            self._fail_navigation(request, exc)
+
+    @staticmethod
+    def _after_pending_events(callback):
+        """Run *callback* once the changes made so far went out and the events received were handled."""
         doc = pn.state.curdoc
         if doc is not None and doc.session_context is not None:
             # Started right away, loading could send the new page before the
             # changes above (URL, breadcrumb) leave, and the browser rejects it:
             # "reference ... isn't known". A next-tick callback runs once they went out.
-            load = partial(self._load_navigated_page, self._pending_navigation)
-            doc.add_next_tick_callback(partial(pn.state.execute, load))
+            doc.add_next_tick_callback(partial(pn.state.execute, callback))
         else:
-            pn.state.execute(partial(self._load_navigated_page, self._pending_navigation))
+            pn.state.execute(callback)
 
     async def _load_navigated_page(self, request: int):
-        """Load the page navigated to, uncovering the page once the latest navigation's has loaded."""
+        """Load the page navigated to, ending the loading state once the latest navigation's page shows.
+
+        A page that fails to load shows an error, not the page that was left.
+        """
         try:
             await self._load_page_layout()
+        except Exception as exc:
+            if self._loading_navigation != request:
+                raise
+            self._fail_navigation(request, exc)
         finally:
-            if self._pending_navigation == request:
-                self._pending_navigation = 0
-                self._sync_page_sx()
+            self._end_navigation(request)
+
+    def _end_navigation(self, request: int):
+        if self._loading_navigation == request:
+            self._loading_navigation = 0
+            self._loading_destination = None
+            self._navigation_progress.loading_page = 0
+
+    def _fail_navigation(self, request: int, exc: Exception):
+        """Show that the latest navigation failed, in place of the page that was left, and end it.
+
+        The page says no more than that it was refused or failed: the error can
+        name what the viewer may not see, or the server's internals. The log
+        keeps it, with any credentials masked.
+        """
+        path = pn.state.location.pathname if pn.state.location is not None else None
+        logger.error(
+            "Error loading %r: %s\n%s",
+            path,
+            error_text(exc),
+            redact_secrets("".join(traceback.format_exception(exc))),
+        )
+        try:
+            self._leave_dashboard()
+            self._reset_canvas()
+        except Exception:
+            logger.exception("Error clearing the page left for %r", path)
+        if is_restricted(exc):
+            message = f"**Access is denied.** {RESTRICTED_ERROR_TEXT}"
+        else:
+            message = (
+                "**This page could not be loaded.** Try again, or ask an administrator "
+                "to check the server log."
+            )
+        self._content_wrapper = self._shown_page = None
+        self._page.main = [
+            self._nav_content(alert_pane(message, alert_type="danger")),
+            self._dialog,
+            self._unsaved_dialog,
+            *self._page_dialogs,
+            self._overlay,
+            self._share_dialog,
+        ]
+        self._end_navigation(request)
+
+    def _on_navigation_started(self, event):
+        """Confirm a navigation the browser started, once the event behind it was handled.
+
+        If that event navigated, the loading state now follows the page's
+        load; if it did not, e.g. a click on the page already shown or one
+        that asks about unsaved changes first, the browser ends it.
+        """
+        request = event.new
+
+        def acknowledge():
+            if self._navigation_progress.acknowledged < request:
+                self._navigation_progress.acknowledged = request
+
+        self._after_pending_events(acknowledge)
+
+    def _retry_navigation(self, navigation: int):
+        """Load the page of *navigation* again, superseding its stalled load.
+
+        Only the latest navigation, while its page is still loading: a retry that arrives after it ended, or for a click
+        that was held back (e.g. to ask about unsaved changes), does nothing.
+        """
+        destination = self._loading_destination
+        if destination is None or navigation != self._loading_navigation:
+            return
+        self._navigate_to(*destination)
 
     def _open_external_url(self, url: str) -> None:
         """Open an external ``http(s)://`` URL in the browser."""
@@ -5514,21 +6101,28 @@ class FlowDashApp(Viewer):
         self._menu_list.active = None
 
     def _confirm_unsaved(
-        self, action: t.Callable[[], object], navigation: tuple[str, str] | None = None
+        self,
+        action: t.Callable[[], object],
+        navigation: tuple[str, str] | None = None,
+        *,
+        discard_on_leave: bool = False,
     ):
         """Run *action*, after the unsaved-changes dialog if the dashboard has unsaved changes.
 
         Every navigation or mode change that would discard edits goes through
         here. "Leave without saving" and "Save and leave" run *action*;
         "Keep editing" drops it. *navigation* is the ``(path, search)`` that
-        *action* navigates to, if it navigates.
+        *action* navigates to, if it navigates. When *discard_on_leave* is True,
+        "Leave without saving" reloads the saved model into the editor before
+        running *action*.
         """
         if not self._has_unsaved_changes():
-            action()
-            return
+            return action()
         self._pending_action = action
         self._pending_navigation = navigation
+        self._pending_discard = discard_on_leave
         self._unsaved_view.show(self._unsaved_changes())
+        return None
 
     def _request_navigation(self, path: str, search: str = ""):
         self._confirm_unsaved(partial(self._navigate_to, path, search), (path, search))
@@ -5851,8 +6445,28 @@ class FlowDashApp(Viewer):
             section_list.append(reports_section())
         cls._validate_section_routes(section_list, page_entries)
 
+        # A routing option for the sign-in gate, not a parameter of the app.
+        url_prefix = str(params.pop("url_prefix", None) or "")
+
+        gate, branding, contact = cls._access_gate(params, project_dir, url_prefix)
+
         def factory():
             return cls(registry=registry, **params)
+
+        def no_access():
+            return no_access_page(gate, branding(), contact=contact(), url_prefix=gate.url_prefix)
+
+        def invite():
+            request = pn.state.curdoc.session_context.request if pn.state.curdoc else None
+            path = getattr(request, "path", "") or ""
+            invite_id = path.rstrip("/").rpartition(f"{user_directory.INVITE_ROUTE}/")[2]
+            return invite_page(
+                gate,
+                branding(),
+                invite_id if "/" not in invite_id and invite_id != path else None,
+                contact=contact(),
+                url_prefix=gate.url_prefix,
+            )
 
         routes: dict[str, t.Any] = {
             "/": factory,
@@ -5875,7 +6489,150 @@ class FlowDashApp(Viewer):
         for app_id, v in registry.items():
             if v.metadata.page:
                 routes[f"/{app_id}"] = factory
+        reserved = {
+            user_directory.NO_ACCESS_ROUTE.strip("/"),
+            user_directory.INVITE_ROUTE.strip("/"),
+        }
+        for route in routes:
+            top = route.strip("/").split("/", 1)[0]
+            if top in reserved:
+                raise ValueError(
+                    f"The route {route!r} is reserved for the sign-in pages "
+                    f"({', '.join(sorted('/' + r for r in reserved))})."
+                )
+        user_directory.install_gate(gate)
+        routes[user_directory.NO_ACCESS_ROUTE] = no_access
+        routes[user_directory.INVITE_ROUTE] = invite
+        routes[f"{user_directory.INVITE_ROUTE}/[^/]+"] = invite
         return routes
+
+    @classmethod
+    def _access_gate(
+        cls,
+        params: dict[str, t.Any],
+        project_dir: str | pathlib.Path | None,
+        url_prefix: str = "",
+    ) -> tuple[user_directory.AccessGate, t.Callable[[], Branding], t.Callable[[], str | None]]:
+        """Return the sign-in gate of the app *params* describe, its branding and its contact.
+
+        The gate reads the project file, the user directory and the admins
+        on every request, so changes made in Admin apply to the next one.
+        """
+        fixed = params.get("project") if isinstance(params.get("project"), Project) else None
+        base = params.get("project_dir", project_dir)
+        path = (
+            pathlib.Path(base) if base is not None else _working_settings_dir()
+        ).resolve() / PROJECT_FILE
+
+        def current_project(strict: bool = False) -> Project | None:
+            # The same file the admin view writes (`_settings_project`), read
+            # again on every request: it may be made or replaced after startup.
+            # *strict* raises when the file exists but can't be read, so the
+            # gate refuses rather than taking it for a project with no settings.
+            if fixed is not None:
+                return fixed
+            known = _SETTINGS_PROJECTS.get(str(path))
+            if known is not None:
+                return known
+            try:
+                present = file_present(path)
+                if not present and strict and file_seen(path):
+                    # Deleting the file doesn't lift the limits it set.
+                    raise OSError(f"The project file {path} is gone")
+            except OSError:
+                if strict:
+                    raise
+                return None
+            if not present:
+                return None
+            if strict:
+                return load_project(path, {}, lazy=True)
+            return _unloaded_project(path, {})
+
+        if fixed is not None:
+            file_dir = (
+                pathlib.Path(fixed.path).parent
+                if fixed.path
+                else (pathlib.Path(base) if base is not None else None)
+            )
+        else:
+            file_dir = path.parent
+        database_url = params.get("database_url") or None
+
+        def admins(strict: bool = False) -> list[str]:
+            project = current_project(strict=strict)
+            return [
+                *project_admins(project, fresh=True, strict=strict),
+                *user_directory.env_admins(),
+            ]
+
+        def is_admin_now() -> bool:
+            # The admins named by the project file, read as it is now (raising when
+            # it can't be), and by FLOWDASH_ADMINS; admin groups don't let anyone in.
+            user = pn.state.user
+            identity = Identity(user=user, oauth_user=user)
+            return bool(user) and is_admin(identity, (), admins(strict=True))
+
+        def directory(create: bool = False):
+            return user_directory.directory_for(
+                current_project(strict=True),
+                database_url=database_url,
+                project_dir=file_dir,
+                create=create,
+            )
+
+        def audit() -> AuditTrail:
+            # As `_audit_trail` finds it.
+            if params.get("audit_sink") is not None:
+                return trail_for(None, params["audit_sink"])
+            project = current_project()
+            config = database_config(database_url, project)
+            if config is not None:
+                return stores(config)[2]
+            if fixed is None and base is None and not path.is_file():
+                return trail_for(None)
+            return trail_for(file_dir)
+
+        def branding() -> Branding:
+            project = current_project()
+            theme = dict(_current(project, "theme") or {})
+            general = dict(_current(project, "general") or {})
+            title = (
+                params.get("title")
+                or theme.get("title")
+                or general.get("title")
+                or cls.param.title.default
+            )
+            logo = theme.get("logo")
+            if logo and file_dir is not None:
+                logo = resolve_image(logo, file_dir)
+            primary = theme.get("primary_color")
+            return Branding(title=title, logo=logo or None, primary=primary or None)
+
+        def contact() -> str | None:
+            for entry in admins():
+                name = admin_name(entry)
+                if user_directory.is_email(name):
+                    return name
+            return None
+
+        gate = user_directory.AccessGate(
+            directory=directory,
+            settings_section=lambda: user_directory.users_section(
+                current_project(strict=True), strict=True
+            ),
+            is_admin=is_admin_now,
+            audit=audit,
+            url_prefix=url_prefix,
+            provider=None,
+            # Everything the decision reads: the project file (or the project given
+            # in code, its own app however many there are) and the database.
+            key=(
+                f"{(fixed.path or f'project-{id(fixed)}') if fixed is not None else path}"
+                f"|{database_url or ''}|{url_prefix}"
+            ),
+        )
+        return gate, branding, contact
 
     @classmethod
     def oauth_patterns(

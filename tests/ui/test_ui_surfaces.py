@@ -11,7 +11,7 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.registry import build_registry
 
-from .util import brightness, serve_component
+from .util import brightness, in_session, serve_component
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -101,18 +101,24 @@ def serve_dark(page, tmp_path, monkeypatch):
     store.save_asset(empty)
     registry = build_registry(EXAMPLE)
 
-    def serve(asset_id=None):
+    apps = []
+
+    def serve(asset_id=None, **params):
         def app():
-            return FlowDashApp(
+            instance = FlowDashApp(
                 registry=registry,
                 store=store,
                 home_dashboard=asset_id or empty.asset_id,
                 notifications=False,
                 editor_options=project.editor_options,
                 page_options={**project.page_options, "dark_theme": True},
+                **params,
             )
+            apps.append(instance)
+            return instance
 
         serve_component(page, app)
+        return apps[-1]
 
     yield serve
     for name in list(sys.modules):
@@ -130,7 +136,8 @@ def _edit(page):
 
 
 def test_the_controls_sidebar_and_the_report_notice_in_dark_mode(page, serve_dark):
-    serve_dark("clean-electricity")
+    # The example keeps its controls in the top bar; these surfaces are the left panel's.
+    app = serve_dark("clean-electricity", controls_position="left")
 
     sidebar = _surface(page.locator(".fd-controls-panel .MuiPaper-root").first)
     assert sidebar["page"] != "rgb(255, 255, 255)"
@@ -138,7 +145,7 @@ def test_the_controls_sidebar_and_the_report_notice_in_dark_mode(page, serve_dar
     assert sidebar["shown"] == sidebar["page"]
     assert sidebar["right"] == ["1px", sidebar["divider"]]
 
-    page.get_by_role("button", name="Report", exact=True).filter(visible=True).first.click()
+    in_session(page, app._editor, lambda: setattr(app._editor, "surface", "report"))
     notice = _surface(page.locator(".fd-report-derived .MuiPaper-root").first)
     assert notice["own"] == notice["info"]
     assert notice["shadow"] == "none"
@@ -148,7 +155,7 @@ def test_the_controls_sidebar_and_the_report_notice_in_dark_mode(page, serve_dar
 
 def test_the_phone_sidebar_is_a_raised_surface_in_dark_mode(page, serve_dark):
     page.set_viewport_size({"width": 390, "height": 844})
-    serve_dark("clean-electricity")
+    serve_dark("clean-electricity", controls_position="left")
 
     page.get_by_role("button", name="Show sidebar").filter(visible=True).first.click()
     panel = page.locator(".fd-controls-panel").first
@@ -194,14 +201,14 @@ def test_the_start_card_in_dark_mode(page, serve_dark):
 
 
 def test_framed_tiles_and_the_report_sheet_are_raised_off_the_page_in_dark_mode(page, serve_dark):
-    serve_dark("clean-electricity")
+    app = serve_dark("clean-electricity")
 
     # A raised surface is lighter than the page in dark mode, never darker.
     tile = _surface(page.locator(".flowdash-tile-framed").first)
     assert tile["own"] == tile["card"]
     assert brightness(tile["card"]) > brightness(tile["page"]) + 5
 
-    page.get_by_role("button", name="Report", exact=True).filter(visible=True).first.click()
+    in_session(page, app._editor, lambda: setattr(app._editor, "surface", "report"))
     sheet = _surface(page.locator(".fd-report-article .MuiPaper-root").first)
     assert sheet["own"] == sheet["card"]
     # A framed block is a line around content on the sheet, not a darker well in it.
@@ -211,10 +218,10 @@ def test_framed_tiles_and_the_report_sheet_are_raised_off_the_page_in_dark_mode(
 
 
 def test_the_report_editor_draws_no_darker_wells_on_the_sheet_in_dark_mode(page, serve_dark):
-    serve_dark("clean-electricity")
+    app = serve_dark("clean-electricity")
     _edit(page)
 
-    page.get_by_role("button", name="Report", exact=True).filter(visible=True).first.click()
+    in_session(page, app._editor, lambda: setattr(app._editor, "surface", "report"))
     report = page.locator(".flowdash-report").filter(visible=True).first
     customize = report.get_by_role("button", name="Customize")
     start = report.get_by_role("button", name="Insert a block at the start")
@@ -227,6 +234,9 @@ def test_the_report_editor_draws_no_darker_wells_on_the_sheet_in_dark_mode(page,
     assert bar["shown"] == bar["card"]
 
     report.locator(".fd-report-insert-bar").get_by_role("button", name="Text").click()
-    area = _surface(report.locator(".fd-md-area").first)
+    area = _surface(report.locator(".fd-md .CodeMirror").first)
     assert area["own"] == TRANSPARENT
     assert area["shown"] == area["card"]
+    toolbar = _surface(report.locator(".fd-md .editor-toolbar").first)
+    assert toolbar["own"] == TRANSPARENT
+    assert toolbar["shown"] == toolbar["card"]

@@ -18,6 +18,7 @@ it is open:
 
 from __future__ import annotations
 
+import panel as pn
 import param
 
 # Below this window width the assistant's drawer and the sidecar share one slot.
@@ -69,6 +70,7 @@ class SidecarFold(param.Parameterized):
     # Inputs
     # ------------------------------------------------------------------
 
+    @pn.io.hold()
     def user_toggle(self, open_: bool):
         """Record the person opening or folding the sidecar, and apply it."""
         self.user_open = open_

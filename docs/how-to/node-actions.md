@@ -4,7 +4,7 @@ A component library can add entries to a node's ⋮ menu and say where a
 node's numbers come from. The first is a **node action**: an entry in the
 menu of the sidecar's header (the node menu once a node is selected on the
 canvas) and of the node's tile. The second is a **provenance label**: a chip
-such as "Metric: capacity" or "Ad hoc" on every view that reads the node.
+such as "Metric: capacity" or "Custom query" on every view that reads the node.
 
 ---
 
@@ -116,6 +116,11 @@ unless the editor's `provenance_labels` is on or the label is a warning
 (see below). A node that returns None passes the question on to its own
 inputs, so return None where your label would be noise, e.g. on rows a
 chart reads rather than a single number.
+
+While the code panel edits a node, the views of it and of the nodes
+downstream keep the label they show when the hook returns None for a
+while, e.g. as a query reruns or a draft fails, so the page does not move
+at each run. They drop it once the panel shows another node or closes.
 
 ### Warnings
 
