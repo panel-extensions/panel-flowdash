@@ -129,7 +129,29 @@ def _follow_renames(config, original, renamed):
 
 _named.__flowdash_renamed__ = _follow_renames
 
+
+def _refuse_dist_2(config, inputs):
+    if "dist_2" in config.get("sql", ""):
+        return "dist_2 is not allowed"
+
+
+@register(
+    page=False,
+    component=True,
+    title="Checked result",
+    config_schema=_NamedConfig,
+    requires=[{"key": "value", "type": "int", "required": False}],
+    provides=[{"key": "out", "type": "int"}],
+    check_config=_refuse_dist_2,
+)
+def _checked(config):
+    return "checked"
+
+
+_checked.__flowdash_renamed__ = _follow_renames
+
 _COMPONENTS = {
+    "G/checked": _checked,
     "G/num": _num,
     "G/doubler": _doubler,
     "G/restricted": _restricted,
@@ -1496,6 +1518,98 @@ class TestCopyPathsProvenance:
         finally:
             editor.dispose()
 
+    @pytest.mark.parametrize("abort", [False, True], ids=["kept", "taken-back"])
+    def test_readers_of_readers_follow_the_renamed_copy(self, monkeypatch, abort):
+        pytest.importorskip("pydantic_ai")
+        from panel_flowdash.agent.exploration import ExplorationOps
+        from panel_flowdash.agent.ops import DashboardOps
+        from panel_flowdash.turns import agent_edits
+
+        store = MemoryAssetStore()
+        chat = self._earlier_chat(
+            store,
+            [
+                AssetItem("data", "G/num", config={"amount": 2}),
+                AssetItem("dist", "G/named", config={"table": "dist"}),
+            ],
+            [AssetEdge("data", "value", "dist", "value")],
+        )
+        editor = FlowDash(
+            components=_COMPONENTS,
+            include_builtin_components=False,
+            store=store,
+            user="alice",
+            notifications=False,
+        )
+        try:
+            editor.load(chat.asset_id)
+            ops = ExplorationOps(DashboardOps(editor))
+            exploration = ops.exploration(chat.asset_id)
+            monkeypatch.setattr("panel_agents.current_run_id", lambda: "run-2")
+            with agent_edits("run-2", "Chain"):
+                ops.add_node("G/named", {"table": "mid", "sql": "FROM dist"}, name="mid")
+                ops.connect("dist.out", "mid.value")
+                ops.add_node("G/named", {"table": "end", "sql": "FROM mid JOIN dist"}, name="end")
+                ops.connect("mid.out", "end.value")
+                ops.begin_call()
+                assert ops._copy_earlier("dist") == "dist_2"
+            model = exploration.editor.to_model()
+            configs = {i.instance_id: i.config for i in model.items}
+            edges = {(e.source, e.target) for e in model.all_edges()}
+            assert configs["mid"]["sql"] == "FROM dist_2"
+            assert configs["end"]["sql"] == "FROM mid JOIN dist_2"
+            assert ("dist_2", "mid") in edges and ("mid", "end") in edges
+            if abort:
+                ops.abort_call()
+                configs = {i.instance_id: i.config for i in exploration.editor.to_model().items}
+                assert configs["mid"]["sql"] == "FROM dist"
+                assert configs["end"]["sql"] == "FROM mid JOIN dist"
+            ops.dispose()
+        finally:
+            editor.dispose()
+
+    def test_a_reader_whose_rename_fails_leaves_the_copy_unmade_and_is_retryable(
+        self, monkeypatch
+    ):
+        pytest.importorskip("pydantic_ai")
+        from panel_flowdash.agent.exploration import ExplorationOps
+        from panel_flowdash.agent.ops import DashboardOps, OperationError
+        from panel_flowdash.turns import agent_edits
+
+        store = MemoryAssetStore()
+        chat = self._earlier_chat(
+            store,
+            [
+                AssetItem("data", "G/num", config={"amount": 2}),
+                AssetItem("dist", "G/named", config={"table": "dist"}),
+            ],
+            [AssetEdge("data", "value", "dist", "value")],
+        )
+        editor = FlowDash(
+            components=_COMPONENTS,
+            include_builtin_components=False,
+            store=store,
+            user="alice",
+            notifications=False,
+        )
+        try:
+            editor.load(chat.asset_id)
+            ops = ExplorationOps(DashboardOps(editor))
+            exploration = ops.exploration(chat.asset_id)
+            monkeypatch.setattr("panel_agents.current_run_id", lambda: "run-2")
+            with agent_edits("run-2", "Peak"):
+                ops.add_node("G/named", {"table": "peak", "sql": "FROM dist boom"}, name="peak")
+                ops.connect("dist.out", "peak.value")
+                ops.begin_call()
+                with pytest.raises(OperationError, match="could not be copied"):
+                    ops._copy_earlier("dist")
+            model = exploration.editor.to_model()
+            assert {i.instance_id for i in model.items} == {"data", "dist", "peak"}
+            assert {(e.source, e.target) for e in model.all_edges()} >= {("dist", "peak")}
+            ops.dispose()
+        finally:
+            editor.dispose()
+
     async def test_adding_an_answer_under_a_taken_name_saves_the_renamed_config(self):
         pytest.importorskip("pydantic_ai")
         from panel_flowdash.agent.exploration import ExplorationOps
@@ -1537,6 +1651,50 @@ class TestCopyPathsProvenance:
             assert configs["peak"]["sql"] == "FROM dist_2"
             edges = {(e.source, e.target) for e in stored.all_edges()}
             assert ("dist_2", "peak") in edges
+            ops.dispose()
+        finally:
+            editor.dispose()
+
+    async def test_adding_an_answer_checks_the_config_it_writes_under_the_renamed_names(self):
+        pytest.importorskip("pydantic_ai")
+        from panel_flowdash.agent import OperationError
+        from panel_flowdash.agent.exploration import ExplorationOps
+        from panel_flowdash.agent.ops import DashboardOps
+
+        store = MemoryAssetStore()
+        target = store.create_asset("alice", "Target")
+        target.items = [AssetItem("dist", "G/named", config={"table": "dist", "sql": "x"})]
+        store.save_asset(target)
+        chat = self._earlier_chat(
+            store,
+            [
+                AssetItem("data", "G/num", config={"amount": 2}),
+                AssetItem("dist", "G/named", config={"table": "dist"}),
+                AssetItem("peak", "G/checked", config={"table": "peak", "sql": "FROM dist"}),
+            ],
+            [
+                AssetEdge("data", "value", "dist", "value"),
+                AssetEdge("dist", "out", "peak", "value"),
+            ],
+        )
+        editor = FlowDash(
+            components=_COMPONENTS,
+            include_builtin_components=False,
+            store=store,
+            user="alice",
+            notifications=False,
+        )
+        try:
+            editor.load(chat.asset_id)
+            ops = ExplorationOps(DashboardOps(editor))
+            ops.exploration(chat.asset_id)
+            answer = ops._chat_answer(chat, "run-1", "peak")
+            with pytest.raises(OperationError, match="dist_2 is not allowed"):
+                await ops._copy_onto(chat, [answer], target.asset_id, "Target")
+            stored = store.get_asset(target.asset_id)
+            assert [(i.instance_id, i.config) for i in stored.items] == [
+                ("dist", {"table": "dist", "sql": "x"})
+            ]
             ops.dispose()
         finally:
             editor.dispose()
