@@ -18,12 +18,10 @@ from panel_flowdash.ui.answer_card import (
     format_value,
     frame_text,
     humanize,
-    is_table_view,
     sql_html,
     table_html,
-    table_view_labels,
-    table_view_rows,
 )
+from panel_flowdash.views.table import shows_rows, table_frame, table_labels
 
 pytest.importorskip("pydantic_ai")
 
@@ -34,7 +32,14 @@ from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
 
 from ._docs import LockedDoc
-from .answer_components import CHART_CALLS, COMPONENTS, SQL, TABLE_CALLS, TABLE_VIEW_CALLS
+from .answer_components import (
+    CHART_CALLS,
+    COMPONENTS,
+    SQL,
+    TABLE_CALLS,
+    TABLE_VIEW_CALLS,
+    TOP_TABLE_CALLS,
+)
 from .test_agent_tools import _app, scripted
 
 
@@ -163,48 +168,67 @@ def test_an_answers_kind():
     assert answer_kind("Doubler", "T/doubler", "transform", False) == "number"
 
 
-def test_a_table_views_answer_is_its_data():
-    assert answer_kind("Table", "Views/Table", "view", False, ["view", "table"]) == "data"
-    assert answer_kind("Lumen Tabulator view", "Lumen/table_view", "view", False, ["Table"]) == (
-        "data"
+def test_a_view_that_shows_its_rows_has_them_as_its_answer():
+    rows = ["view", "table", "rows"]
+    assert answer_kind("Table", "Views/Table", "view", False, rows, has_rows=True) == "data"
+    # Without its rows the view still shows itself.
+    assert answer_kind("Table", "Views/Table", "view", False, rows) == "chart"
+    # A table view that reshapes its rows keeps its own tab.
+    assert answer_kind(
+        "Models", "Views/Models", "view", False, ["view", "table"], has_rows=True
+    ) == ("chart")
+    assert (
+        answer_kind("KPI", "Test/kpi", "view", False, ["view", "kpi"], has_rows=True) == "number"
     )
-    # Without its rows (no tags passed) a table view still shows itself.
-    assert answer_kind("Table", "Views/Table", "view", False) == "chart"
-    # A KPI or a map tagged otherwise keeps its kind.
-    assert answer_kind("KPI", "Test/kpi", "view", False, ["view", "kpi"]) == "number"
-    assert answer_kind("Map", "Views/DeckGL", "view", False, ["view", "map"]) == "chart"
-    # The table tag only counts on a view: a query's rows are data anyway.
-    assert answer_kind("Doubler", "T/doubler", "transform", False, ["table"]) == "number"
+    assert answer_kind("Map", "Views/DeckGL", "view", False, ["view", "map"], has_rows=True) == (
+        "chart"
+    )
+    # The tag only counts on a view: a query's rows are data anyway.
+    assert answer_kind("Doubler", "T/doubler", "transform", False, ["rows"]) == "number"
 
 
-def test_the_built_in_table_view_is_tagged_as_a_table():
+def test_only_the_built_in_table_view_is_tagged_as_showing_its_rows():
     from panel_flowdash import FlowDash
     from panel_flowdash.views.table import TABLE_ID
 
     editor = FlowDash({}, notifications=False)
-    assert is_table_view(editor._component_entries[TABLE_ID].metadata.tags)
+    assert shows_rows(editor._component_entries[TABLE_ID].metadata.tags)
     assert editor._node_role(TABLE_ID) == "view"
+    assert not shows_rows(["view", "table"])
 
 
 def test_a_table_views_rows_are_sorted_without_hidden_columns():
     frame = pd.DataFrame({"year": [2010, 2012, 2011], "mw": [1.0, 3.0, 2.0], "note": list("abc")})
     spec = {"sorters": [{"field": "year", "dir": "desc"}, {"field": "gone"}],
             "hidden_columns": ["note", "gone"]}  # fmt: skip
-    rows = table_view_rows(frame, spec)
+    rows = table_frame(frame, spec)
     assert list(rows.columns) == ["year", "mw"] and list(rows["year"]) == [2012, 2011, 2010]
     assert list(frame.columns) == ["year", "mw", "note"]
-    assert table_view_rows(frame, None) is frame and table_view_rows(frame, {}) is frame
-    assert table_view_rows("rows", spec) == "rows"
+    assert table_frame(frame, None) is frame and table_frame(frame, {}) is frame
+    assert table_frame("rows", spec) == "rows"
     mixed = pd.DataFrame({"a": [1, "x", None]})
-    assert list(table_view_rows(mixed, {"sorters": [{"field": "a"}]})["a"]) == [1, "x", None]
+    assert list(table_frame(mixed, {"sorters": [{"field": "a"}]})["a"]) == [1, "x", None]
+
+
+def test_a_table_views_string_sort_ignores_case_and_survives_incomparable_values():
+    names = pd.DataFrame({"n": ["Zebra", "apple", "Mango"]})
+    assert list(table_frame(names, {"sorters": [{"field": "n"}]})["n"]) == [
+        "apple",
+        "Mango",
+        "Zebra",
+    ]
+    when = pd.DataFrame(
+        {"t": [pd.Timestamp("2020-01-02", tz="UTC"), pd.Timestamp("2020-01-01")]}, dtype=object
+    )
+    assert len(table_frame(when, {"sorters": [{"field": "t"}]})) == 2
 
 
 def test_a_table_views_titles_label_its_columns():
-    labels = table_view_labels({"titles": {"mw": "Added (MW)", "blank": " "}}, str.upper)
+    labels = table_labels({"titles": {"mw": "Added (MW)", "blank": " "}}, str.upper)
     assert labels("mw") == "Added (MW)" and labels("blank") == "BLANK" and labels("x") == "X"
-    assert table_view_labels({"titles": {"mw": "MW"}}, None)("year") is None
-    assert table_view_labels({}, str.upper) is str.upper
-    assert table_view_labels(None, None) is None
+    assert table_labels({"titles": {"mw": "MW"}}, None)("year") is None
+    assert table_labels({}, str.upper) is str.upper
+    assert table_labels(None, None) is None
 
 
 @pytest.fixture(autouse=True)
@@ -279,6 +303,14 @@ async def test_a_table_view_answer_shows_only_its_data_and_sql(store, monkeypatc
     # Newest first, as the table sorts them: the first ten rows run from 2022 down to 2013.
     assert card._data_html.index(">2022<") < card._data_html.index(">2013<")
     assert ">2010<" not in card._data_html
+
+
+async def test_an_answer_from_a_table_view_that_reshapes_its_rows_keeps_its_view(
+    store, monkeypatch
+):
+    _app, _feed, card, _run = await _asked(store, monkeypatch, TOP_TABLE_CALLS)
+    assert card.kind == "chart" and card.tabs == ["chart", "data", "sql"]
+    assert card.object is not None
 
 
 async def test_adding_from_a_chat_remembers_the_pick_and_undo_takes_it_back(store, monkeypatch):

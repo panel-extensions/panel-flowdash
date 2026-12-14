@@ -102,7 +102,22 @@ def kpi(config):
     return pn.pane.Markdown(pn.bind(number, config.param.data), styles={"font-size": "40px"})
 
 
+@register(
+    page=False,
+    component=True,
+    title="Top table",
+    tags=["view", "table"],
+    requires=[{"key": "data", "type": "DataFrame", "required": True}],
+)
+def top_table(config):
+    def top(data):
+        return "No data" if data is None else data.nlargest(3, data.columns[1]).to_html()
+
+    return pn.pane.HTML(pn.bind(top, config.param.data))
+
+
 COMPONENTS = {
+    "Test/top_table": top_table,
     "Test/table": table,
     "Test/sql": query,
     "Test/line": line_chart,
@@ -194,3 +209,11 @@ def by_question(runs):
                 }
 
     return FunctionModel(model, stream_function=stream)
+
+
+#: The calls of an answer drawn by a table view that keeps only the top rows of its input.
+TOP_TABLE_CALLS = (
+    *TABLE_CALLS,
+    ("add_node", {"component": "Test/top_table", "name": "top_years"}),
+    ("connect", {"source": "capacity_by_year.result", "target": "top_years.data"}),
+)

@@ -43,15 +43,13 @@ from panel_flowdash.ui.controls_bar import STICKY_CLASS
 from panel_flowdash.ui.tokens import TINT
 from panel_flowdash.util import run_locked
 from panel_flowdash.value_text import is_plain, safe_frame, safe_str
+from panel_flowdash.views.table import shows_rows
 
 #: The tabs a card may have, by key, with their labels and icons.
 TABS = {key: ANSWER_TABS[key] for key in ("chart", "number", "data", "sql")}
 
 #: Words in a component's title or id that mark a single number, a KPI, rather than a chart.
 _NUMBER_WORDS = ("kpi", "number", "indicator", "metric", "big value")
-
-#: The tag of a view that draws its rows as a table, e.g. FlowDash's and Lumen's Table views.
-TABLE_TAG = "table"
 
 #: Energy column name suffixes registered on panel-agents' column humanizer.
 _ENERGY_UNITS = {
@@ -174,77 +172,28 @@ def answer_title(
     return name[:1].upper() + name[1:] if name else None
 
 
-def is_table_view(tags: t.Iterable[t.Any]) -> bool:
-    """Whether a view's component *tags* mark it as one that draws its rows as a table."""
-    return any(str(tag).strip().lower() == TABLE_TAG for tag in tags)
-
-
 def answer_kind(
     title: str,
     component_id: str,
     role: str | None,
     tabular: bool,
     tags: t.Iterable[t.Any] = (),
+    *,
+    has_rows: bool = False,
 ) -> str:
     """Return the tab an answer shows itself on: ``"chart"``, ``"number"`` or ``"data"``.
 
-    A table view (its component is tagged ``"table"``) is shown on the Data
-    tab, which formats its rows better than the table tile does, so pass its
-    *tags* only when the card has its rows.
+    A view that shows its input rows as they are (its component's *tags* say
+    so, see :func:`~panel_flowdash.views.table.shows_rows`) is shown on the
+    Data tab when the card *has_rows*: the tab formats them better than the
+    view does.
     """
     if role == "view":
-        if is_table_view(tags):
+        if has_rows and shows_rows(tags):
             return "data"
         words = f"{title} {component_id}".lower()
         return "number" if any(w in words for w in _NUMBER_WORDS) else "chart"
     return "data" if tabular else "number"
-
-
-def table_view_rows(frame: t.Any, spec: t.Mapping[str, t.Any] | None) -> t.Any:
-    """Return a pandas *frame* as a table view with *spec* shows it: sorted, without its hidden columns.
-
-    The spec is a Table view's Tabulator options, FlowDash's or Lumen's.
-    """
-    try:
-        import pandas as pd
-    except ImportError:
-        return frame
-    if not spec or not isinstance(frame, pd.DataFrame):
-        return frame
-    columns = {str(c): c for c in frame.columns}
-    sorters = [
-        s
-        for s in spec.get("sorters") or ()
-        if isinstance(s, t.Mapping) and s.get("field") in columns
-    ]
-    if sorters:
-        try:
-            frame = frame.sort_values(
-                [columns[s["field"]] for s in sorters],
-                ascending=[s.get("dir", "asc") != "desc" for s in sorters],
-                kind="stable",
-            )
-        except TypeError:
-            pass
-    hidden = [columns[c] for c in spec.get("hidden_columns") or () if c in columns]
-    return frame.drop(columns=hidden) if hidden else frame
-
-
-def table_view_labels(
-    spec: t.Mapping[str, t.Any] | None, labels: t.Callable[[str], str | None] | None
-) -> t.Callable[[str], str | None] | None:
-    """Return the column labels of a table view: its spec's ``titles``, else *labels*."""
-    titles = (spec or {}).get("titles")
-    if not isinstance(titles, t.Mapping) or not titles:
-        return labels
-
-    def label(name: str) -> str | None:
-        title = titles.get(name)
-        if isinstance(title, str) and title.strip():
-            return title
-        return labels(name) if labels is not None else None
-
-    return label
 
 
 def find_sql(editor, nodes: t.Iterable[str]) -> tuple[str, str] | None:
@@ -651,10 +600,7 @@ __all__ = [
     "format_value",
     "frame_text",
     "humanize",
-    "is_table_view",
     "shown_title",
     "sql_html",
     "table_html",
-    "table_view_labels",
-    "table_view_rows",
 ]
