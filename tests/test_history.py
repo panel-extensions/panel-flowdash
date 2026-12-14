@@ -8,6 +8,8 @@ from contextlib import closing
 
 import pytest
 import yaml
+from bokeh.document import Document
+from panel.io.state import set_curdoc
 from panel_agents.context import _scope
 from panel_agents.events import RunFinished, RunStarted
 
@@ -341,6 +343,19 @@ def test_undo_and_redo_step_through_a_persons_edits(editor):
     assert editor.redo() and _names(editor) == ["base", "double"]
     assert editor.redo() and len(editor.graph.edges) == 1
     assert not editor.can_redo and editor.redo() is False
+
+
+def test_undo_and_redo_restore_the_canvas_holding_the_document(editor, monkeypatch):
+    # The canvas, the title, provenance and the report change together, in one message.
+    base, double = _two_nodes(editor)
+    editor.connect(base, "value", double, "value")
+    doc, held = Document(), []
+    monkeypatch.setattr(
+        editor, "refresh_provenance", lambda: held.append(bool(doc.callbacks.hold_value))
+    )
+    with set_curdoc(doc):
+        assert editor.undo() and editor.redo()
+    assert held == [True, True]
 
 
 def test_a_new_edit_ends_redo(editor):
