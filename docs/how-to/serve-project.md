@@ -202,8 +202,7 @@ A chat reads as one document: a column 960 pixels wide, centred, with the
 composer pinned at its foot. Above it, the chat's own bar has its title
 (the pencil renames it), how many answers it has and when it was last asked,
 **Make a dashboard** and a menu with Rename, what was made from the chat and
-Delete chat. A chat has none of a dashboard's chrome: no Dashboard | Report
-switch, Edit, Refresh or full screen. On a phone the bar is a back button,
+Delete chat. A chat has none of a dashboard's chrome: no Edit, Refresh or full screen. On a phone the bar is a back button,
 the title and the menu, which then also offers Make a dashboard.
 
 Each question is a bubble with its time, and follow-ups stack below it as
@@ -512,7 +511,7 @@ Turning a kind off hides it everywhere for pages opened afterwards, and at
 once for the admin who saved it: its rail destination, its chip on Browse,
 its entry in New menus and the breadcrumb's menus, and the assistant's ways
 of making one, such as the chat's Dashboard or Report choice, **New
-report** under an answer's Add to, **Make a standalone report** and the
+report** under an answer's Add to, **Create report from this dashboard** and the
 template tools. Without chats Home has nothing to ask with, so it shows
 Browse without the Ask | Browse switch. A link to the kind's page, such as
 `/reports`, or to one of its assets goes to Home, which says the kind is
@@ -627,10 +626,11 @@ With the default `header_layout="compact"` the top bar is the dashboard's
 header too, so there is a single row above the tiles. Next to the title it shows an info button holding the
 dashboard's description and a health chip ("9/9 up to date", or the number of
 failed and waiting tiles), which opens the pipeline and a Show issues action.
-On the right it has the Dashboard/Report switch, Ask, Edit, Refresh with the
+Next to those sits a chip linking to the report made from the dashboard, if
+there is one. On the right it has Ask, Edit, Refresh with the
 auto-refresh period (its tooltip says when the dashboard was last refreshed),
 Full screen and a menu of further actions. In edit mode the same row holds
-the save state, the Dashboard/Report switch, the Dataflow/Layout/Split tabs, Ask,
+the save state, the Dataflow/Layout/Split tabs, Ask,
 Settings, Share (for admins), Discard, Save and Done. The search field
 shrinks to an icon button on a dashboard unless the window is very wide.
 

@@ -92,9 +92,9 @@ See [From a chat to dashboards and reports](../how-to/serve-project.md#from-a-ch
 
 ## 8. Read the report
 
-The **Dashboard | Report** switch shows a dashboard as a document: headings,
-prose with live numbers, the dashboard's views and the questions asked about
-it. Standalone reports, listed under Reports, read the same way. Reports
+A report reads like a document: headings, prose with live numbers, views
+and the questions asked about them. Reports are listed under Reports, and a
+dashboard that has one links to it from the chip next to its title. Reports
 export as HTML, Markdown, Word, a notebook or PDF, depending on what the
 server has installed.
 
