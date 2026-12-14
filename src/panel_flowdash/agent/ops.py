@@ -1946,6 +1946,8 @@ class DashboardOps:
         spec = specs[component_id]
         return spec, self._check_config(spec, config or {})
 
+    # The node, its card and its tile reach the page in one message.
+    @pn.io.hold()
     def _place_node(
         self,
         spec,

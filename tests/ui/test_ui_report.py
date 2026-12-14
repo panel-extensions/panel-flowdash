@@ -1,5 +1,6 @@
 """UI tests of the Report view: the dashboard read as a document over the live graph."""
 
+import param
 import pytest
 from panel.tests.util import wait_until
 
@@ -454,6 +455,14 @@ def _pick(page, index, label, menu=None):
     wait_until(picked, page, timeout=15000)
 
 
+def _insert_value(page, text, label):
+    """Open Insert value on the text block *text* and pick the value labelled *label*."""
+    text.get_by_role("button", name="Insert value").click()
+    values = page.locator(".fd-insert-value-list")
+    values.get_by_text(label, exact=True).click()
+    expect(values).to_have_count(0)
+
+
 def test_editing_a_derived_report_customizes_implicitly_without_a_customize_step(page):
     editor = _author(report=False)
     editor.editable = False
@@ -689,7 +698,7 @@ def test_edit_prose_and_insert_a_value(page):
     expect(text.locator("button.bold")).to_be_visible()
     page.keyboard.press("ControlOrMeta+a")
     page.keyboard.type("Output is ")
-    _pick(page, None, "Level, selected", text.get_by_role("button", name="Insert value"))
+    _insert_value(page, text, "level")
     expected = "Output is {{ level.selected }}"
     wait_until(lambda: editor.report["blocks"][1]["text"] == expected, page)
     expect(text.locator(".CodeMirror-focused")).to_be_visible()
@@ -1186,3 +1195,119 @@ def test_report_text_keeps_its_size_when_the_editor_opens(page):
 
     wait_until(lambda: measured() == pytest.approx(rendered, abs=0.5), page)
     assert px(body_line, "lineHeight") == pytest.approx(rendered_line, abs=1.5)
+
+
+SQL_DOC = """\
+flowdash: 1
+title: Plant
+nodes:
+  level: {component: Widgets/Slider, config: {label: Level, default_value: 40}, position: [0, 0]}
+  plant: {component: Test/Source, position: [0, 200]}
+  total_mw:
+    component: Test/SQL
+    config: {query: 'SELECT SUM(mw) AS mw FROM plant'}
+    position: [300, 200]
+  by_month:
+    component: Test/SQL
+    config: {query: 'SELECT month, mw FROM plant ORDER BY mw DESC', title: Output by month}
+    position: [300, 400]
+  output:
+    component: Widgets/KPI
+    config: {label: Output, format: ',.0f', suffix: ' MW'}
+    position: [600, 200]
+edges:
+- {from: plant.source, to: total_mw.source}
+- {from: plant.source, to: by_month.source}
+- {from: total_mw.result, to: output.data}
+layout:
+  tiles:
+  - {node: level}
+  - {node: output}
+  - {node: by_month}
+report:
+  title: Plant review
+  blocks:
+  - text: The plant runs at {{ level.selected }} today.
+  - node: output
+  - node: by_month
+    show: table
+"""
+
+
+class _Plant:
+    """A database handle, which no text can quote."""
+
+
+def _sql_components():
+    import sqlite3
+
+    import pandas as pd
+
+    from panel_flowdash import register
+
+    @register(
+        page=False,
+        component=True,
+        title="Source",
+        provides=[{"key": "source", "type": "any"}],
+    )
+    def source(config):
+        config.source = _Plant()
+        return "source"
+
+    class SQLConfig(param.Parameterized):
+        query = param.String(default="")
+
+    @register(
+        page=False,
+        component=True,
+        title="SQL",
+        config_schema=SQLConfig,
+        requires=[{"key": "source", "type": "any", "required": False}],
+        provides=[{"key": "result", "type": "DataFrame"}],
+    )
+    def sql(config, instance_config):
+        db = sqlite3.connect(":memory:")
+        pd.DataFrame({"month": ["Jan", "Feb", "Mar"], "mw": [1200.0, 900.0, 1500.0]}).to_sql(
+            "plant", db, index=False
+        )
+        config.result = pd.read_sql(instance_config.query, db)
+        db.close()
+        return "sql"
+
+    return {"Test/Source": source, "Test/SQL": sql}
+
+
+def test_insert_value_names_previews_and_orders_the_values(page):
+    editor = FlowDash(
+        components=_sql_components(), notifications=False, editable=True, history_coalesce=0
+    )
+    editor.import_dashboard(SQL_DOC)
+    editor.read_only = False
+    editor.surface = "report"
+    serve_component(page, editor)
+    _open_report(page)
+    text = _report(page).locator(".fd-report-block-text")
+    text.locator(".fd-text-view").click()
+    text.get_by_role("button", name="Insert value").click()
+    values = page.locator(".fd-insert-value-list")
+    expect(values).to_be_visible()
+    # The value the text quotes, then what the report's KPI reads, then More; no source.
+    items = values.locator(":scope .MuiListItemText-root")
+    expect(items).to_have_count(3)
+    expect(items.nth(0)).to_have_text("levelLevel · 40")
+    expect(items.nth(1)).to_have_text("total_mw · mw3,600")
+    expect(items.nth(2)).to_contain_text("More")
+    expect(values.get_by_text("plant", exact=True)).to_have_count(0)
+    items.nth(2).click()
+    expect(values.get_by_text("by_month · month", exact=True)).to_be_visible()
+    expect(values.get_by_text("Output by month · Mar · first of 3 rows")).to_be_visible()
+    values.get_by_text("total_mw · mw", exact=True).click()
+    expect(values).to_have_count(0)
+    expected = "The plant runs at {{ level.selected }} today.{{ total_mw.result.mw }}"
+    page.keyboard.press("ControlOrMeta+Enter")
+    wait_until(
+        lambda: editor.report["blocks"][0]["text"].replace(" ", "") == expected.replace(" ", ""),
+        page,
+    )
+    expect(text.locator(".fd-report-value").nth(1)).to_have_text("3,600")

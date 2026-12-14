@@ -18,7 +18,13 @@ from panel_flowdash.auth import resolve_identity
 from panel_flowdash.registry import build_registry
 from panel_flowdash.ui.tile_layout import TILE_GUTTER
 
-from .util import goto_served, past_right_edge, serve_module_app, wait_for_stylesheets
+from .util import (
+    PatchRecorder,
+    goto_served,
+    past_right_edge,
+    serve_module_app,
+    wait_for_stylesheets,
+)
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -347,6 +353,68 @@ def test_controls_follow_the_dashboard_switcher(page, serve_example):
         )
         current = target
     assert errors == []
+
+
+def test_a_tile_shows_its_view_and_its_padding_in_one_message(page, serve_example):
+    recorder = PatchRecorder(page)
+    serve_example("energy-overview")
+    expect(shown(page, "37,048 Mt")).to_be_visible(timeout=LOAD_TIMEOUT)
+    recorder.settle()
+
+    # A chart's tile shows a placeholder until its view replaces it, one tile per
+    # message; the tile's padding for the view changes in that same message.
+    padded = [events for events in recorder.since(0) if _changes(events, "body_margin")]
+    assert padded
+    for events in padded:
+        assert _changes(events, "children"), [e.get("attr") for e in events]
+
+
+def _changes(events, attr):
+    return [e for e in events if e.get("attr") == attr]
+
+
+# The models holding the breadcrumb's state and the trail it shows.
+_BREADCRUMB = """() => {
+  const found = {}
+  for (const view of Object.values(window.Bokeh.index)) {
+    for (const model of view.model.document.all_models) {
+      if ('current_opens_menu' in model.properties && 'active' in model.properties) {
+        found[model.id] = model.active
+      }
+    }
+  }
+  return found
+}"""
+
+
+def test_switching_dashboards_never_puts_the_old_trail_back(page, serve_example):
+    page.set_viewport_size({"width": 1400, "height": 900})
+    recorder = PatchRecorder(page)
+    serve_example("energy-overview")
+    expect(shown(page, "37,048 Mt")).to_be_visible(timeout=LOAD_TIMEOUT)
+    recorder.settle()
+    breadcrumb = page.evaluate(_BREADCRUMB)
+    old = {tuple(active) for active in breadcrumb.values() if active}
+    assert len(old) == 1, breadcrumb
+    mark = recorder.mark()
+
+    page.get_by_role("button", name="Global Overview", exact=True).click()
+    page.get_by_role("menuitem", name="Country Profile").click()
+    panel = page.locator(".fd-controls-panel")
+    expect(panel.get_by_role("combobox", name="Country")).to_be_visible(timeout=LOAD_TIMEOUT)
+    recorder.settle()
+
+    # The browser shows the new trail as the menu closes. Until the server rebuilds the
+    # trail for the dashboard opened, a trail it sends can only be the old one.
+    sent = []
+    for events in recorder.since(mark):
+        crumbs = [e for e in events if (e.get("model") or {}).get("id") in breadcrumb]
+        if any(e.get("attr") == "items" for e in crumbs):
+            break
+        sent += [
+            tuple(e["new"]) for e in crumbs if e.get("attr") in ("active", "path") and e.get("new")
+        ]
+    assert not old & set(sent), sent
 
 
 # The boxes of the shown tiles and of the grid they sit in.

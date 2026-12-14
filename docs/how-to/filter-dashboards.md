@@ -134,6 +134,13 @@ class SalesTable(Viewer):
         return pn.widgets.Tabulator(self._rows)
 ```
 
+`__flowdash_columns__()` may also return a mapping of each column to its type,
+e.g. `{"region": "string", "year": "integer", "product": None}`, so the Add
+filter menu and the filters show each column's type icon. A type is anything
+FlowDash reads a column type from: a dtype, a type name such as `"number"`,
+`"float64"` or `"VARCHAR"`, or None where the component does not know it,
+which shows the name without an icon.
+
 Only the filters on a column the component declares reach it, and none it
 opted out of. `__flowdash_apply_filters__` is called again whenever that set
 changes, including with an empty mapping when the last one goes. A predicate
