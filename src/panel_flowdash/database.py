@@ -28,7 +28,13 @@ import typing as t
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from panel_flowdash.project import Project, SectionError, expand_env, register_section
+from panel_flowdash.project import (
+    Project,
+    SectionError,
+    current_section,
+    expand_env,
+    register_section,
+)
 
 if t.TYPE_CHECKING:
     from panel_flowdash.sql_store import (
@@ -105,17 +111,25 @@ def database_config(
     url: str | None = None,
     project: Project | None = None,
     environ: Mapping[str, str] | None = None,
+    *,
+    fresh: bool = False,
 ) -> DatabaseConfig | None:
     """Return the database to use: *url* if given, else the environment's, else *project*'s.
 
     None keeps the assets, ledger and audit log in files. Raises
     ``ValueError`` when the project file's URL names an environment
-    variable that is not set.
+    variable that is not set. With *fresh*, *project*'s section is read
+    from its file as it is now, raising when it can't be read.
     """
     env = os.environ if environ is None else environ
     section: dict[str, t.Any] = {}
     if project is not None:
-        section = dict(project.get(DATABASE_SECTION) or {})
+        value = (
+            current_section(project, DATABASE_SECTION, strict=True)
+            if fresh
+            else project.get(DATABASE_SECTION)
+        )
+        section = dict(value or {})
     prefix = section.get("prefix") or "flowdash_"
     if url:
         return DatabaseConfig(url, prefix)

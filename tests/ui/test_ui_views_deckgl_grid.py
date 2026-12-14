@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import panel as pn
+import panel_material_ui as pmui
 import param
 import polars as pl
 import pytest
@@ -119,7 +120,7 @@ def test_deckgl_and_grid_views_render_with_queryable_filters(page):
     page.on("pageerror", lambda err: page_errors.append(str(err)))
     themed_inst = editor._component_instances[ops._instance("themed_map")]
     editor.mode = "dashboard"
-    serve_component(page, editor)
+    serve_component(page, pmui.Page(main=[editor], theme_toggle=True, dark_theme=False))
 
     # Grid view renders Bokeh canvas and DeckGL mounts without error alert or page errors
     expect(page.locator(".bk-Canvas").first).to_be_visible(timeout=20000)
@@ -133,7 +134,7 @@ def test_deckgl_and_grid_views_render_with_queryable_filters(page):
     )
     assert len(map_inst._pane.object["layers"][0]["data"]) == 1
     wait_until(lambda: themed_inst._pane.object["mapStyle"] == BASEMAPS["light"], page)
-    themed_inst._rendered.dark_theme = True
+    page.get_by_role("button", name="Toggle theme").filter(visible=True).first.click()
     wait_until(lambda: themed_inst._pane.object["mapStyle"] == BASEMAPS["dark"], page)
     assert page.locator(".alert-danger").count() == 0
     assert not page_errors, f"Unexpected page errors: {page_errors}"

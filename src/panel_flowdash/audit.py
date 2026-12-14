@@ -74,6 +74,7 @@ KINDS = {
     "schedule": "Schedule",
     "delivery": "Delivery",
     "comment": "Comment",
+    "access": "Access",
 }
 
 #: The columns of an exported log, in order.
@@ -187,9 +188,15 @@ class AuditTrail:
         *,
         person: str | None,
         asset: Mapping[str, t.Any] | None = None,
+        strict: bool = False,
         **fields: t.Any,
     ) -> dict[str, t.Any]:
-        """Append an entry of *kind* by *person* on *asset* (its ``id``, ``title`` and ``kind``)."""
+        """Append an entry of *kind* by *person* on *asset* (its ``id``, ``title`` and ``kind``).
+
+        An entry that can't be written is logged and kept in memory; with
+        *strict*, `OSError` is raised then too, for a caller that tells the
+        person.
+        """
         asset = asset or {}
         entry = {
             "time": fields.pop("time", None) or _now(),
@@ -202,13 +209,16 @@ class AuditTrail:
         }
         with self._lock:
             self._memory.append(entry)
-            self._write(entry)
+            written = self._write(entry)
+        if strict and written is False:
+            raise OSError("The audit entry couldn't be written")
         return entry
 
-    def _write(self, entry: dict[str, t.Any]):
+    def _write(self, entry: dict[str, t.Any]) -> bool:
+        """Write *entry* to the sink; False when that failed, which is logged."""
         sink = self.sink
         if sink is None:
-            return
+            return True
         try:
             if self.path is not None:
                 line = (json.dumps(entry, default=str) + "\n").encode("utf-8")
@@ -228,6 +238,8 @@ class AuditTrail:
         except Exception:
             # Logging must never end an agent run or a query.
             logger.exception("Could not write an audit entry")
+            return False
+        return True
 
     def entries(self, limit: int | None = None) -> list[dict[str, t.Any]]:
         """Return the entries, oldest first: the file's, or those kept in memory.

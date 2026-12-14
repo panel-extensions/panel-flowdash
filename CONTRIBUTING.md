@@ -15,7 +15,36 @@ pixi run compile
 ```
 
 The `test` and `test-ui` tasks run it first, and the tests stop at once when
-a bundle is missing.
+a bundle is missing. `pixi install`, or `pip install -e .` with esbuild and npm
+on the PATH, sets the bundles up. A clone from before the bundles left git
+loses them on its next pull, so run `pixi run compile` (or reinstall) once
+after that.
+
+An sdist ships the bundles, so building from it needs no esbuild or npm, and
+`PANEL_FLOWDASH_SKIP_COMPILE=1` skips the compile step there, e.g. in a conda
+recipe; a build that would package no bundles fails instead.
+
+## Docs screenshots
+
+The examples gallery in the docs shows a thumbnail of each project in
+`examples/`. After an example changes how it looks, take its thumbnail again
+with `pixi run -e test-ui docs-thumbnails <example>`, which serves it with
+`flowdash serve` and screenshots it; without arguments it takes all of them.
+
+The README and the docs landing page use the light and dark screenshots in
+`docs/assets/images/landing/`, taken at twice the pixel density from the
+Energy Transition Tracker example. After the example or the UI changes how
+they look, take them again with `pixi run -e test-ui docs-landing [shot ...]`.
+It serves a copy of the example, the admin shot from a second server behind
+basic auth, and crops each shot as `CROPS` in `scripts/landing_screenshots.py`
+says. The `ask` and `assistant` shots (the latter also writes `trace`) send real
+requests to the example's model, so they need `OPENROUTER_API_KEY` and the `openai` package in the environment, and
+are skipped without the key, without `openai` or with `--no-ask`.
+
+The README links the images by commit, so it renders on PyPI too. Put new
+images in a commit of their own and point the README's links at it. Branch
+commits stay reachable only through the pull request after a squash merge,
+so repoint the links at a commit on `main` once the images have merged.
 
 ## Release notes
 

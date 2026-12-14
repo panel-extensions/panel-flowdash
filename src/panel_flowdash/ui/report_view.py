@@ -50,6 +50,7 @@ from panel_flowdash.report import (
     shows_table,
     turn_outputs,
     update_block,
+    value_choices,
 )
 from panel_flowdash.ui import tile_layout
 from panel_flowdash.ui.controls_bar import (
@@ -1772,6 +1773,7 @@ class ReportView(Viewer):
             return pn.Column(view, margin=0, sizing_mode="stretch_width"), kind
         height = block_height(editor, item, block)
         if kind in ("chart", "table", "data"):
+            # Taller content scrolls inside the block rather than over the caption below.
             height = int(height or BLOCK_HEIGHT)
             column = pn.Column(
                 view,
@@ -1779,10 +1781,20 @@ class ReportView(Viewer):
                 margin=0,
                 sizing_mode="stretch_width",
                 css_classes=[SIZED_CLASS],
+                scroll="y-auto",
             )
             return self._shown_later(column), kind
         if block.get("height"):
-            return pn.Column(view, height=int(height), margin=0, sizing_mode="stretch_width"), kind
+            return (
+                pn.Column(
+                    view,
+                    height=int(height),
+                    margin=0,
+                    sizing_mode="stretch_width",
+                    scroll="y-auto",
+                ),
+                kind,
+            )
         # KPIs and text take the height of their content.
         return (
             pn.Column(
@@ -2416,6 +2428,7 @@ class ReportView(Viewer):
                 on_commit=lambda text, item=item: self._on_text(item, text),
                 on_open=lambda item=item: self._on_text_opened(item),
                 stylesheets=[_PROSE_CSS],
+                choices=lambda: value_choices(self.editor),
             )
             row = pn.FlexBox(
                 pn.Column(
@@ -2526,7 +2539,6 @@ class ReportView(Viewer):
                 text = block["text"]
                 self._watch_text(text)
                 item.text.update(text, render_report_text(editor, text, VALUE_CLASS))
-                item.text.values = self._value_choices()
                 self._editors.append((item.text, text))
                 return
             name = item.extras["name"]
@@ -2880,27 +2892,6 @@ class ReportView(Viewer):
                 "Edited a caption",
                 coalesce=True,
             )
-
-    def _value_choices(self) -> list[dict]:
-        """Return the outputs a text can quote, as Insert value lists them."""
-        from panel_flowdash.agent.yaml_format import node_names
-
-        editor = self.editor
-        names = node_names(editor._tile_items)
-        choices = []
-        for item in editor._tile_items:
-            iid = item["instance_id"]
-            if "placeholder" in item or editor._node_restricted(iid):
-                continue
-            spec = editor._component_specs.get(item["component_id"])
-            if spec is None:
-                continue
-            title = self._node_title(item)
-            for port in spec.outputs:
-                choices.append(
-                    {"label": f"{title}, {port.name}", "ref": f"{names[iid]}.{port.name}"}
-                )
-        return choices
 
     # The insert bar
 

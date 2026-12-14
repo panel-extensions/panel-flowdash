@@ -5,7 +5,7 @@ general:
   agent_palette: true
   provenance: true
   tile_cards: true
-  controls_position: left
+  controls_position: top
   history: true
   history_coalesce: 3
 

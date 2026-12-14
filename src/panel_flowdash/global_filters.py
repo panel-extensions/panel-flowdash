@@ -41,7 +41,9 @@ component sees ``{column: predicate}``. There are two ways to take part:
 - Implement the protocol of :class:`FilterTarget`, e.g. to push the
   predicates into a SQL query instead of filtering rows in memory:
   ``__flowdash_columns__()`` returns the columns the component can filter on
-  (None while it does not know yet), and ``__flowdash_apply_filters__(filters)``
+  (None while it does not know yet), as names or as a mapping of each name to
+  its type (a dtype, a type name such as ``"number"`` or ``"VARCHAR"``, or None
+  where it does not know) for the filter bar's type icons, and ``__flowdash_apply_filters__(filters)``
   receives the predicates that apply to it, by column, whenever they change
   (an empty mapping clears them). Its inputs are then left as they are. An
   optional ``__flowdash_column_values__(column)`` returns the values a
@@ -113,8 +115,11 @@ class FilterError(ValueError):
 class FilterTarget(t.Protocol):
     """A component that applies global filters itself, e.g. by pushing them into a query."""
 
-    def __flowdash_columns__(self) -> Iterable[str] | None:
-        """Return the columns the component can filter on, or None while it does not know."""
+    def __flowdash_columns__(self) -> Iterable[str] | Mapping[str, t.Any] | None:
+        """Return the columns the component can filter on, or None while it does not know.
+
+        A mapping gives each column's type too, e.g. ``{"region": "string", "mw": "number"}``.
+        """
 
     def __flowdash_apply_filters__(
         self, filters: Mapping[str, Predicate]
