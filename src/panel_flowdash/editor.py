@@ -3865,6 +3865,19 @@ class FlowDash(Viewer):
             label = None
         return label, warning
 
+    def _keeps_provenance(self, instance_id: str) -> bool:
+        """Whether the views of a node keep the provenance they show when it has none for now.
+
+        That is while the code panel edits the node or one upstream of it:
+        each run of the draft reruns that node, e.g. a query that labels
+        nothing until its result lands, or while the draft fails, and a
+        label coming and going would move what is below it at every edit.
+        Once the panel shows another node or closes, they show what the
+        nodes report.
+        """
+        node = self.code_panel_node
+        return node is not None and instance_id in self._downstream([node])
+
     def _provenance_edge(self, edge: dict[str, t.Any]) -> dict[str, t.Any]:
         names = self.node_name
         return {
@@ -4239,7 +4252,10 @@ class FlowDash(Viewer):
                 *(_MOVE_ACTIONS if self.may_move() else ()),
             ],
         )
-        tile.set_provenance(*self._provenance_notes(instance_id))
+        label, warning = self._provenance_notes(instance_id)
+        if self._keeps_provenance(instance_id):
+            label = label or tile.provenance[0]
+        tile.set_provenance(label, warning)
         if isinstance(tile.view, FailureOverlay):
             for button in tile.view.actions:
                 button.visible = show_in_editor
@@ -6632,6 +6648,9 @@ class FlowDash(Viewer):
     def _sync_code_panel_node(self, event):
         with param.edit_constant(self):
             self.code_panel_node = event.new
+        if event.old is not None and event.old in self._component_instances:
+            # Views downstream of the node no longer edited show what they report again.
+            self.refresh_provenance([event.old])
 
     @property
     def code_panel_open(self) -> bool:
