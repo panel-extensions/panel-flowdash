@@ -187,13 +187,7 @@ def test_frozen_columns_in_a_framed_tile_take_the_tiles_surface_in_dark_mode(pag
 @pytest.fixture(
     params=[
         "material",
-        pytest.param(
-            "panel.ui",
-            marks=pytest.mark.xfail(
-                reason="panel.ui resolves panel-material-ui's Tabulator stylesheet against itself (holoviz/panel#9304)",
-                strict=True,
-            ),
-        ),
+        "panel.ui",
     ]
 )
 def design(request):
