@@ -2,6 +2,7 @@
 
 import panel as pn
 import panel_material_ui as pmui
+from bokeh.document import Document
 from panel.io.state import set_curdoc
 
 from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND, AssetItem, AssetModel
@@ -73,19 +74,20 @@ def test_a_view_placeholder_is_recognised():
     assert not is_view_loading(pn.pane.Markdown("view"))
 
 
-class _SessionDoc:
+class _SessionDoc(Document):
     """A served session's document as far as `render_in_turn` uses it."""
 
     session_context = object()
 
     def __init__(self):
-        self.callbacks = []
+        super().__init__()
+        self.ticks = []
 
     def add_next_tick_callback(self, callback):
-        self.callbacks.append(callback)
+        self.ticks.append(callback)
 
     def tick(self):
-        callback = self.callbacks.pop(0)
+        callback = self.ticks.pop(0)
         callback()
 
 
@@ -110,7 +112,23 @@ def test_views_replace_their_placeholders_one_per_tick():
     assert done == ["a", "gone", "b"]
     doc.tick()
     assert done == ["a", "gone", "b", "c"]
-    assert doc.callbacks == []
+    assert doc.ticks == []
+
+
+def test_each_view_replaces_its_placeholder_in_one_message():
+    # A swap changes the placeholder and the tile around it, which would
+    # otherwise reach the browser one change at a time.
+    doc, held = _SessionDoc(), []
+
+    def swap():
+        held.append(bool(doc.callbacks.hold_value))
+        return True
+
+    with set_curdoc(doc):
+        render_in_turn([swap, swap])
+    doc.tick()
+    doc.tick()
+    assert held == [True, True]
 
 
 def test_outside_a_session_views_replace_their_placeholders_at_once():

@@ -1500,10 +1500,13 @@ class DashboardBar(Viewer):
     # Actions
     # ------------------------------------------------------------------
 
+    # Ask opens the drawer or the feed and moves the panels beside it in one message.
+    @pn.io.hold()
     def _on_ask_toggled(self, event):
         if not self._syncing and self.editor.ask != event.new:
             self.editor.ask = event.new
 
+    @pn.io.hold()
     def _on_split_toggled(self, event):
         if not self._syncing and self.editor.split != event.new:
             self.editor.split = event.new

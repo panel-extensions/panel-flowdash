@@ -1398,6 +1398,7 @@ class CodePanel(Viewer):
         self.collapse_button.visible = foldable and not self.collapsed
         self.expand_button.visible = self.collapsed
 
+    @pn.io.hold()
     def _sync_run_button(self, *_events):
         editing = self.field is not None
         self.run_button.param.update(
@@ -1443,6 +1444,7 @@ class CodePanel(Viewer):
         """Whether the spec's text holds an edit the form and the draft do not have yet."""
         return self.spec_editor.unsent or self.spec_editor.error is not None
 
+    @pn.io.hold()
     def _sync_dirty(self):
         self.dirty = (
             bool(self._patch())
@@ -1483,6 +1485,7 @@ class CodePanel(Viewer):
 
         param.parameterized.async_executor(later)
 
+    @pn.io.hold()
     def _show_stale_state(self, state: str | None):
         if state == "running":
             text = f'<span class="fd-cp-warn">{_icon("hourglass_top")}<span>Running…</span></span>'
@@ -1540,6 +1543,7 @@ class CodePanel(Viewer):
         self._sync_dirty()
         self._show_status()
 
+    @pn.io.hold()
     def _sync_json_error(self):
         """Say in the Form view why the form is disabled while the text does not parse."""
         error = self.spec_editor.error if self._kind() == "spec" else None
@@ -1598,6 +1602,7 @@ class CodePanel(Viewer):
             self._syncing = False
         self._sync_dirty()
 
+    @pn.io.hold()
     def run(self, text: str | None = None):
         """Apply the draft to the node, after its check passes if the component has one.
 
@@ -1644,6 +1649,7 @@ class CodePanel(Viewer):
             return
         instance_id = self.instance_id
 
+        @pn.io.hold()
         def finish(applies: bool):
             # The run always finishes, so a failing apply does not leave it running.
             result = CheckResult()
@@ -1755,6 +1761,7 @@ class CodePanel(Viewer):
         except RuntimeError:
             self._ran(result)
 
+    @pn.io.hold()
     def _ran(self, result: CheckResult):
         took = time.perf_counter() - self._started if self._started is not None else None
         self._started = None
