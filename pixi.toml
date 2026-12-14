@@ -104,9 +104,6 @@ geopandas = "*"
 
 [feature.test.pypi-dependencies]
 pytest-asyncio = ">=0.23"
-# The prompt-cache test reads the request body an OpenRouter model sends.
-httpx = "*"
-openai = "*"
 
 [feature.test.tasks]
 test = { cmd = "pytest", depends-on = ["compile"] }
@@ -119,6 +116,9 @@ panel-agents = { version = ">=0.2.0rc1", extras = ["mcp", "pydantic-ai"] }
 pydantic-ai-slim = { version = "*", extras = ["mcp"] }
 # Tests spin up in-process, HTTP and stdio FastMCP servers.
 fastmcp-slim = { version = ">=3.3.0", extras = ["server"] }
+# The prompt-cache test reads the request body an OpenRouter model sends.
+httpx = "*"
+openai = "*"
 
 [feature.build.dependencies]
 python-build = "*"

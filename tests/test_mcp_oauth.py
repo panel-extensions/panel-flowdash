@@ -495,6 +495,7 @@ class TestStoredGrant:
 class TestDiscovery:
     async def test_discovery_refuses_loopback_pivots_and_foreign_resources(self, monkeypatch):
         httpx2 = pytest.importorskip("httpx2")
+        pytest.importorskip("mcp.client.auth")
         from panel_flowdash import oauth_client
 
         documents: dict[str, dict] = {}
