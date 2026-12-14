@@ -13,7 +13,7 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 
-from .util import serve_component
+from .util import patch_events, serve_component
 
 pytest.importorskip("playwright")
 
@@ -49,16 +49,6 @@ COMPONENTS = {"T/amount": Amount, "T/viewer": ViewerTile, "T/function": function
 CONSUMERS = ["T/viewer", "T/viewer", "T/viewer", "T/function", "T/function"]
 
 
-def _content(payload):
-    """The events of a server message's content frame, or None for any other frame."""
-    if not isinstance(payload, str) or '"events"' not in payload:
-        return None
-    try:
-        return json.loads(payload).get("events")
-    except ValueError:
-        return None
-
-
 def test_a_fanned_out_change_arrives_as_one_patch(page):
     store = MemoryAssetStore()
     model = store.create_asset(resolve_identity().user, "Fan-out")
@@ -76,7 +66,9 @@ def test_a_fanned_out_change_arrives_as_one_patch(page):
         "websocket",
         lambda ws: ws.on(
             "framereceived",
-            lambda payload: (events := _content(payload)) is not None and patches.append(events),
+            lambda payload: (
+                (events := patch_events(payload)) is not None and patches.append(events)
+            ),
         ),
     )
 

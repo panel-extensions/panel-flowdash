@@ -64,7 +64,7 @@ from panel_flowdash.ui.node_preview import (
     holoviews_pane,
     run_off_loop,
 )
-from panel_flowdash.ui.provenance import provenance_chip
+from panel_flowdash.ui.provenance import provenance_chip, update_provenance_chip
 from panel_flowdash.ui.sidecar import (
     FOLDED_WIDTH,
     SIDECAR_MAX_WIDTH,
@@ -322,9 +322,9 @@ _SHEET_TARGET_SX = {"width": "44px", "height": "44px", "minWidth": "44px"}
 
 _SECTION_SX = {"color": "text.secondary", "fontWeight": 500}
 
-# The code panel in the Spec tab takes the sidecar's height below its header and tabs.
+# The code panel in the Spec tab fills the tab; below 360px the tab scrolls instead of squeezing the editor.
 _SPEC_TAB_CSS = """
-:host { height: max(420px, calc(100dvh - 178px)); }
+:host { min-height: 360px; }
 :host(.fd-in-sheet) { height: max(320px, calc(85dvh - 120px)); }
 .fd-code-panel { min-width: 0 !important; }
 """
@@ -935,16 +935,19 @@ class Inspector(Viewer):
         self.expand_button.stylesheets = [_BADGE_CSS]
         self.collapse_button.on_click(lambda _event: self.fold(True))
         self.expand_button.on_click(lambda _event: self.fold(False))
-        # A Material UI column follows its contents' height as a form grows, e.g. by
-        # a row of thresholds, so what follows the tabs moves down with it.
-        self._body = pmui.Column(sizing_mode="stretch_width", margin=(0, 16, 16, 16))
+        # Beside the canvas the column fills the panel's height: a component's
+        # header and tabs stay put while its tab scrolls, and any other view scrolls
+        # here. In the sheet it follows its contents' height instead, so what follows
+        # the tabs moves down as a form grows.
+        self._body = pmui.Column(
+            sizing_mode="stretch_both", scroll="y-auto", margin=(0, 16, 16, 16)
+        )
         self._panel = pmui.Column(
             self.collapse_button,
             self._body,
             self.expand_button,
             width=self.width,
             sizing_mode="stretch_height",
-            scroll="y-auto",
             margin=0,
             sx=_PANEL_SX,
         )
@@ -1136,7 +1139,7 @@ class Inspector(Viewer):
         else:
             self._history_column = self._new_history_column()
             self._tab_labels.append(HISTORY)
-            tabs.append((HISTORY, self._history_column))
+            tabs.append((HISTORY, self._tab_page(self._history_column)))
 
     def refresh_summary(self):
         """Rebuild the dashboard summary if it is shown, e.g. after the issues changed."""
@@ -1476,7 +1479,7 @@ class Inspector(Viewer):
 
     def _duplicate_component(self, instance_id: str):
         """Place a copy of a component with its config, input values and tile size."""
-        from panel_flowdash.graph_ops import copy_nodes
+        from panel_flowdash.graph_ops import RenameError, copy_nodes
 
         editor = self.editor
         item = self._item(instance_id)
@@ -1484,15 +1487,22 @@ class Inspector(Viewer):
             return
         model = editor.to_model()
         copy_name = self._copy_name(instance_id)
-        copied = copy_nodes(
-            model,
-            [instance_id],
-            model,
-            include_upstream=False,
-            preferred_names={instance_id: copy_name} if copy_name is not None else None,
-            source_asset_id=editor.dashboard.asset_id if editor.dashboard is not None else None,
-            record_provenance=editor.dashboard is not None,
-        )
+        try:
+            copied = copy_nodes(
+                model,
+                [instance_id],
+                model,
+                include_upstream=False,
+                preferred_names={instance_id: copy_name} if copy_name is not None else None,
+                source_asset_id=editor.dashboard.asset_id
+                if editor.dashboard is not None
+                else None,
+                record_provenance=editor.dashboard is not None,
+                renamed_config=editor._renamed_config,
+            )
+        except RenameError as exc:
+            editor._notify("error", str(exc))
+            return
         new_item = copied.items[0]
         node = next((n for n in self._flow.nodes if n["id"] == instance_id), None)
         pos = node.get("position") if node else None
@@ -1785,7 +1795,7 @@ class Inspector(Viewer):
         if self._has_spec_tab(instance_id, spec):
             self._spec_column = pn.Column(
                 margin=0,
-                sizing_mode="stretch_width",
+                sizing_mode="stretch_width" if self.sheet else "stretch_both",
                 css_classes=["fd-spec-tab", "fd-in-sheet"] if self.sheet else ["fd-spec-tab"],
                 stylesheets=[_SPEC_TAB_CSS],
             )
@@ -1805,10 +1815,10 @@ class Inspector(Viewer):
         if tab not in self._tab_labels:
             tab = SETTINGS
         tabs = pmui.Tabs(
-            *pages,
+            *((label, self._tab_page(page)) for label, page in pages),
             active=self._tab_labels.index(tab),
             dynamic=True,
-            sizing_mode="stretch_width",
+            sizing_mode="stretch_width" if self.sheet else "stretch_both",
             margin=0,
             sx=_TABS_SX,
             css_classes=["fd-sidecar-tabs"],
@@ -1839,14 +1849,29 @@ class Inspector(Viewer):
 
         watcher = tabs.param.watch(on_tab, "active")
         self._releases.append(partial(tabs.param.unwatch, watcher))
-        provenance = pn.Row(margin=m(0, 5, 3), css_classes=["fd-inspector-provenance"])
+        provenance = pn.Row(
+            margin=m(0, 5, 3), visible=False, css_classes=["fd-inspector-provenance"]
+        )
+
+        shown: list[t.Any] = [None]
 
         def show_provenance(*_events):
             if (owner := inspector()) is None or owner._node_tabs is not tabs:
                 return
             found = editor.node_provenance(instance_id)
-            provenance[:] = [] if found is None else [provenance_chip(found[0])]
-            provenance.visible = found is not None
+            kept = shown[0] is not None and not shown[0].warning
+            if found is None and kept and editor._keeps_provenance(instance_id):
+                return
+            label = None if found is None else found[0]
+            if label == shown[0]:
+                return
+            shown[0] = label
+            if label is not None and len(provenance):
+                # In place, as a new chip would leave the row empty until it renders.
+                update_provenance_chip(provenance[0], label)
+            elif label is not None:
+                provenance[:] = [provenance_chip(label)]
+            provenance.visible = label is not None
 
         def refreshed(only):
             if only is None or instance_id in only:
@@ -1862,6 +1887,21 @@ class Inspector(Viewer):
         if tab == HISTORY:
             self._fill_history()
         return [header, description_field, provenance, tabs]
+
+    def _tab_page(self, page: Viewable) -> Viewable:
+        """Hold a tab's content, scrolling on its own beside the canvas.
+
+        In a sheet the sheet scrolls as a whole instead.
+        """
+        if self.sheet:
+            return page
+        return pn.Column(
+            page,
+            margin=0,
+            sizing_mode="stretch_both",
+            scroll="y-auto",
+            css_classes=["fd-tab-page"],
+        )
 
     def _description_field(self, instance_id: str) -> Viewable:
         """Small one-line text input under the header for editing the node's description."""
@@ -2775,9 +2815,11 @@ class Inspector(Viewer):
             self._panel.param.update(
                 width=None, sizing_mode="stretch_width", sx={"bgcolor": "background.paper"}
             )
+            self._body.param.update(sizing_mode="stretch_width", scroll=False)
             self._frame.sizing_mode = "stretch_width"
         else:
             self._panel.param.update(sizing_mode="stretch_height", sx=_PANEL_SX)
+            self._body.param.update(sizing_mode="stretch_both", scroll="y-auto")
             self._frame.sizing_mode = "stretch_height"
         self._sync_collapsed()
         # The header's buttons follow the sheet's touch target size.

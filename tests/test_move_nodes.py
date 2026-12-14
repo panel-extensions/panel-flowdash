@@ -400,7 +400,23 @@ def _mv_doubler(config):
     return f"doubled={config.doubled}"
 
 
-_COMPONENTS = {"M/num": _mv_num, "M/doubler": _mv_doubler}
+@register(
+    page=False,
+    component=True,
+    title="Fragile",
+    requires=[{"key": "value", "type": "int", "required": True}],
+)
+def _mv_fragile(config):
+    return "fragile"
+
+
+def _fail_rename(config, original, renamed):
+    raise RuntimeError(f"secret {config}")
+
+
+_mv_fragile.__flowdash_renamed__ = _fail_rename
+
+_COMPONENTS = {"M/num": _mv_num, "M/doubler": _mv_doubler, "M/fragile": _mv_fragile}
 
 
 @pytest.fixture(params=["sqlite", "json", "sql", "memory"])
@@ -455,6 +471,26 @@ def test_move_to_a_new_dashboard_saves_both_with_history(editor, store):
         r.get("metadata", {}).get("label") == "Moved 1 node from Sales" for r in target_history
     )
     assert editor._history.undo_label == "Moved 1 node to Doubles"
+
+
+def test_a_failed_rename_moves_nothing(editor, store, caplog):
+    from panel_flowdash.graph_ops import RenameError
+
+    editor.add_component("M/fragile", instance_id="fragile")
+    editor.connect("src", "value", "fragile", "value")
+    editor.save()
+    source_id = editor.dashboard.asset_id
+    target = store.create_asset("alice", "Existing")
+    target.items = [AssetItem("src", "M/num", config={"amount": 5})]
+    store.save_asset(target)
+    before = (_stored_ids(store, source_id), _stored_ids(store, target.asset_id))
+
+    with pytest.raises(RenameError, match="'fragile' could not be copied"):
+        editor.move_to(["fragile"], target.asset_id)
+
+    assert (_stored_ids(store, source_id), _stored_ids(store, target.asset_id)) == before
+    assert "fragile" in {item.instance_id for item in editor.to_model().nodes()}
+    assert "secret" not in caplog.text
 
 
 def test_undo_takes_the_nodes_back_out_of_the_target(editor, store):
@@ -839,6 +875,27 @@ def test_copy_into_always_adds_the_selection_even_when_the_target_has_its_equal(
     assert [item.instance_id for item in result.items] == ["chart_2"]
     assert sorted(_ids(target)) == ["chart", "chart_2", "orders"]
     assert [entry["instance_id"] for entry in target.tile_layout] == ["chart_2"]
+
+
+@pytest.mark.parametrize("transfer", ["copy", "move"])
+def test_a_renamed_node_tells_the_copies_their_new_names(transfer):
+    target = _target(items=[_item("sql", "other")])
+    seen = []
+
+    def renamed_config(item, original, renamed):
+        seen.append((item.instance_id, original, {k: v.name for k, v in renamed.items()}))
+        return {**item.config, "table": item.instance_id} if original == "sql" else None
+
+    if transfer == "copy":
+        result = copy_into(_source(), ["chart"], target, renamed_config=renamed_config)
+    else:
+        result = move_nodes(_source(), ["chart"], target, renamed_config=renamed_config)
+
+    assert seen == [("sql_2", "sql", {"sql": "sql_2"}), ("chart", "chart", {"sql": "sql_2"})]
+    assert {item.instance_id: item.config for item in result.items}["sql_2"] == {
+        "query": "select 1",
+        "table": "sql_2",
+    }
 
 
 def test_a_node_kept_by_a_copy_downstream_keeps_its_tile_block_and_group():

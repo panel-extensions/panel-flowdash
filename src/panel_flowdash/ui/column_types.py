@@ -8,7 +8,8 @@ of a few column types, each with a Material icon and a name for its tooltip.
 
 Selects and menus show the icon through panel-material-ui's
 ``:material/<icon>:`` tokens in an option's label (:func:`column_label`);
-elsewhere :func:`column_icon_html` renders it as HTML with a tooltip.
+elsewhere :func:`column_icon_html` renders it as HTML with a tooltip. A column
+whose type is unknown gets no icon: a question mark says nothing about it.
 """
 
 from __future__ import annotations
@@ -297,15 +298,20 @@ def icon_token(kind: ColumnType) -> str:
 def column_label(name: t.Any, dtype: t.Any) -> str:
     """Return the label of the column *name*, its type's icon before it, for a select or menu.
 
-    A widget showing it needs :data:`COLUMN_ICON_CSS` among its stylesheets
-    to mute the icon.
+    Without a known type the label is the name alone. A widget showing it
+    needs :data:`COLUMN_ICON_CSS` among its stylesheets to mute the icon.
     """
-    return f"{icon_token(column_type(dtype))} {name}"
+    kind = column_type(dtype)
+    if kind == "unknown":
+        return str(name)
+    return f"{icon_token(kind)} {name}"
 
 
 def column_icon_html(dtype: t.Any) -> str:
-    """Return the icon of a column's type as HTML, named and titled by the type."""
+    """Return the icon of a column's type as HTML, named and titled by the type, "" if unknown."""
     kind = column_type(dtype)
+    if kind == "unknown":
+        return ""
     label = html.escape(type_name(kind))
     return (
         f'<span class="fd-column-icon" role="img" '

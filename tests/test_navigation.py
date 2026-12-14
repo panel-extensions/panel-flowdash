@@ -6,6 +6,7 @@ and driving the registered callbacks the way the frontend would.
 """
 
 import asyncio
+import logging
 import sys
 from contextlib import asynccontextmanager
 from functools import partial
@@ -18,7 +19,7 @@ import pytest
 from bokeh.document import Document
 from panel.io.state import set_curdoc
 
-from panel_flowdash.app import ASSET_ROUTE_PREFIX, LAUNCHER_ROUTE, FlowDashApp
+from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, LAUNCHER_ROUTE, FlowDashApp
 from panel_flowdash.asset_store import AssetItem, AssetStore, MemoryAssetStore
 from panel_flowdash.ui.home import HOME_BROWSE_URL
 
@@ -1363,7 +1364,7 @@ class TestOverlay:
 
 
 def _covered(app):
-    return "& .main-content::after" in app._page.sx
+    return app._navigation_progress.loading_page > 0
 
 
 async def _until_uncovered(app):
@@ -1399,17 +1400,173 @@ class TestNavigationCover:
         gate.release.set()
         assert not _covered(app)
 
-    async def test_a_failed_load_still_uncovers_the_page(self, app, monkeypatch):
+    async def test_a_failed_load_shows_a_generic_error_without_its_details(
+        self, app, monkeypatch, caplog
+    ):
+        async def fail():
+            raise RuntimeError("boom in /srv/private.db password=hunter2")
+
+        monkeypatch.setattr(app, "_load_page_layout", fail)
+        app._navigation_requests = app._loading_navigation = 1
+        app._navigation_progress.loading_page = 1
+        with caplog.at_level(logging.ERROR, logger="panel_flowdash"):
+            await app._load_navigated_page(1)
+        assert not _covered(app)
+        shown = app._page.main[0].object
+        assert "could not be loaded" in shown
+        for leak in ("boom", "private.db", "hunter2", "RuntimeError", "Traceback", "<pre>"):
+            assert leak not in shown
+        assert app._navigation_progress in list(app._page.main)
+        # The log keeps the error, with the credentials masked.
+        assert "boom in /srv/private.db" in caplog.text
+        assert "hunter2" not in caplog.text
+
+    async def test_a_refused_load_says_so_without_naming_what_was_refused(self, app, monkeypatch):
+        async def fail():
+            try:
+                raise PermissionError("secret-resource-marker")
+            except PermissionError as exc:
+                raise RuntimeError("wrapped secret-resource-marker") from exc
+
+        monkeypatch.setattr(app, "_load_page_layout", fail)
+        app._navigation_requests = app._loading_navigation = 1
+        app._navigation_progress.loading_page = 1
+        await app._load_navigated_page(1)
+        shown = app._page.main[0].object
+        assert "Access is denied" in shown
+        assert "secret-resource-marker" not in shown
+        assert "Traceback" not in shown
+
+    async def test_a_failed_switch_between_dashboards_leaves_the_first_one(self, app, monkeypatch):
+        plant = _dashboard(app, "Plant", "Analytics/selector")
+        depot = _dashboard(app, "Depot", "Analytics/selector")
+        app._navigate_to(f"{ASSET_ROUTE_PREFIX}{plant.asset_id}")
+        await _until_uncovered(app)
+        app._editor.editable = True
+        assert app._current_dashboard.asset_id == plant.asset_id
+        assert app._editor._tile_items
+
+        def refuse(*args, **kwargs):
+            raise PermissionError("depot-marker")
+
+        monkeypatch.setattr(app.store, "load_for_access", refuse)
+        app._navigate_to(f"{ASSET_ROUTE_PREFIX}{depot.asset_id}")
+        await _until_uncovered(app)
+        assert "Access is denied" in app._page.main[0].object
+        assert app._current_dashboard is None
+        assert not app._editor.editable
+        assert not app._editor._tile_items
+
+    async def test_a_navigation_failing_before_its_page_loads_ends_and_shows_an_error(
+        self, app, monkeypatch
+    ):
+        def fail(*args, **kwargs):
+            raise RuntimeError("breadcrumb boom")
+
+        monkeypatch.setattr(app, "_sync_menu_active", fail)
+        app._navigate_to(LAUNCHER_ROUTE)
+        assert not _covered(app)
+        assert "could not be loaded" in app._page.main[0].object
+
+        monkeypatch.undo()
+        app._navigate_to(COMPONENTS_ROUTE)
+        await _until_uncovered(app)
+        assert "could not be loaded" not in str(app._page.main[0])
+        assert pn.state.location.pathname == COMPONENTS_ROUTE
+
+    async def test_a_stale_navigation_failing_leaves_the_latest_one_loading(
+        self, app, monkeypatch
+    ):
         async def fail():
             raise RuntimeError("boom")
 
         monkeypatch.setattr(app, "_load_page_layout", fail)
-        app._navigation_requests = app._pending_navigation = 1
-        app._sync_page_sx()
-        assert _covered(app)
+        app._navigation_requests = app._loading_navigation = 2
+        app._navigation_progress.loading_page = 2
         with pytest.raises(RuntimeError):
             await app._load_navigated_page(1)
+        assert _covered(app)
+
+    async def test_the_browser_starting_a_navigation_is_confirmed(self, app):
+        progress = app._navigation_progress
+        progress.requests = 1
+        assert progress.acknowledged == 1
         assert not _covered(app)
+
+    async def test_the_unsaved_changes_question_ends_a_navigation_the_browser_started(
+        self, app, monkeypatch
+    ):
+        monkeypatch.setattr(app, "_has_unsaved_changes", lambda: True)
+        monkeypatch.setattr(app._unsaved_view, "show", lambda changes: None)
+        progress = app._navigation_progress
+        app._request_navigation(LAUNCHER_ROUTE)
+        progress.requests = 1
+        assert app._pending_navigation == (LAUNCHER_ROUTE, "")
+        assert progress.acknowledged == 1
+        assert not _covered(app)
+
+    async def test_retry_loads_the_page_of_the_stalled_navigation_again(self, app):
+        slow = _dashboard(app, "Slow", "Analytics/selector")
+        gate = _GatedLoads(app, "Analytics/selector")
+        app._navigate_to(f"{ASSET_ROUTE_PREFIX}{slow.asset_id}")
+        await gate.started.wait()
+        gate.started.clear()
+        progress = app._navigation_progress
+        stalled = progress.loading_page
+
+        progress._handle_msg({"type": "retry", "navigation": stalled})
+        assert progress.loading_page > stalled
+        await gate.started.wait()
+        assert _covered(app)
+        gate.release.set()
+        await _until_uncovered(app)
+        assert app._current_dashboard.asset_id == slow.asset_id
+
+    async def test_retry_still_loads_after_the_load_rewrote_the_url(self, app):
+        slow = _dashboard(app, "Slow", "Analytics/selector")
+        gate = _GatedLoads(app, "Analytics/selector")
+        app._navigate_to(f"{ASSET_ROUTE_PREFIX}{slow.asset_id}")
+        await gate.started.wait()
+        gate.started.clear()
+        progress = app._navigation_progress
+        stalled = progress.loading_page
+        pn.state.location.pathname = LAUNCHER_ROUTE
+
+        progress._handle_msg({"type": "retry", "navigation": stalled})
+        assert progress.loading_page > stalled
+        gate.release.set()
+        await _until_uncovered(app)
+
+    @pytest.mark.parametrize("navigation", [None, 0, "1", True, 7])
+    async def test_retry_ignores_a_navigation_that_is_not_loading(self, app, navigation):
+        reloads = []
+        app._navigate_to = lambda *args: reloads.append(args)
+        app._navigation_progress._handle_msg({"type": "retry", "navigation": navigation})
+        assert reloads == []
+
+    async def test_retry_does_nothing_once_the_navigation_has_loaded(self, app):
+        app._navigate_to(COMPONENTS_ROUTE)
+        await _until_uncovered(app)
+        reloads = []
+        app._navigate_to = lambda *args: reloads.append(args)
+        app._navigation_progress._handle_msg({"type": "retry", "navigation": 1})
+        assert reloads == []
+
+    async def test_retry_does_nothing_for_a_click_held_back_by_unsaved_changes(
+        self, app, monkeypatch
+    ):
+        app._navigate_to(COMPONENTS_ROUTE)
+        await _until_uncovered(app)
+        monkeypatch.setattr(app, "_has_unsaved_changes", lambda: True)
+        monkeypatch.setattr(app._unsaved_view, "show", lambda changes: None)
+        reloads = []
+        monkeypatch.setattr(app, "_navigate_to", lambda *args: reloads.append(args))
+        app._request_navigation(LAUNCHER_ROUTE)
+        app._navigation_progress._handle_msg(
+            {"type": "retry", "navigation": app._navigation_requests}
+        )
+        assert reloads == []
+        assert app._pending_navigation == (LAUNCHER_ROUTE, "")
 
 
 @pytest.fixture(params=["rail", "left", "right"])
