@@ -291,6 +291,16 @@ _PERSISTENT_SERVERS: set[str] = set()
 
 
 @pytest.fixture(autouse=True)
+def authorize_callback_restored():
+    """Put back Panel's authorize callback, which `FlowDashApp.build_routes` gives the sign-in gate."""
+    import panel as pn
+
+    before = pn.config.authorize_callback
+    yield
+    pn.config.authorize_callback = before
+
+
+@pytest.fixture(autouse=True)
 def server_cleanup():
     """Clean up server state after each test."""
     try:

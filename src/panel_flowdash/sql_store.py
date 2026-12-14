@@ -173,7 +173,79 @@ def _tables(prefix: str) -> tuple[sa.MetaData, dict[str, sa.Table]]:
             sa.Column("data_json", _LONG_TEXT, nullable=False),
             sa.Column("expires_at", _TIME),
         ),
+        # The user directory (see panel_flowdash.users). People are global; their
+        # memberships, invites and the access settings are per workspace, "default"
+        # while a server serves one project.
+        "users": sa.Table(
+            f"{prefix}users",
+            metadata,
+            sa.Column("id", sa.String(36), primary_key=True),
+            sa.Column("email", _KEY, nullable=False, unique=True),
+            sa.Column("name", sa.Text),
+            sa.Column("provider", sa.String(64)),
+            sa.Column("subject", _KEY),
+            # The user name the app knows them by (owner of their assets, key in
+            # the project file's permissions); their email for most providers.
+            sa.Column("login", _KEY),
+            sa.Column("created_at", _TIME, nullable=False),
+            sa.Column("last_seen_at", _TIME),
+            sa.Column("disabled_at", _TIME),
+        ),
+        "memberships": sa.Table(
+            f"{prefix}memberships",
+            metadata,
+            sa.Column("user_id", sa.String(36), primary_key=True),
+            sa.Column("workspace", _KEY, primary_key=True),
+            sa.Column("role", sa.String(16), nullable=False),
+            sa.Column("groups_json", sa.Text, nullable=False),
+            sa.Column("invited_by", _KEY),
+            sa.Column("created_at", _TIME, nullable=False),
+            sa.Column("revoked_at", _TIME),
+            sa.Column("revoked_by", _KEY),
+            # Dropped from Admin's list; the revocation stays in force.
+            sa.Column("removed_at", _TIME),
+        ),
+        "invites": sa.Table(
+            f"{prefix}invites",
+            metadata,
+            sa.Column("id", sa.String(64), primary_key=True),
+            sa.Column("email", _KEY, nullable=False, index=True),
+            sa.Column("workspace", _KEY, nullable=False),
+            sa.Column("role", sa.String(16), nullable=False),
+            sa.Column("groups_json", sa.Text, nullable=False),
+            sa.Column("note", sa.Text),
+            sa.Column("invited_by", _KEY),
+            sa.Column("created_at", _TIME, nullable=False),
+            sa.Column("consumed_at", _TIME),
+            sa.Column("consumed_by", sa.String(36)),
+        ),
+        # One row per refused account and day, so every process logs a refusal once.
+        "refusals": sa.Table(
+            f"{prefix}refusals",
+            metadata,
+            sa.Column("workspace", _KEY, primary_key=True),
+            sa.Column("account", _KEY, primary_key=True),
+            sa.Column("day", sa.String(10), primary_key=True),
+        ),
+        "access": sa.Table(
+            f"{prefix}access",
+            metadata,
+            sa.Column("workspace", _KEY, primary_key=True),
+            sa.Column("data_json", sa.Text, nullable=False),
+            sa.Column("updated_by", _KEY),
+            sa.Column("updated_at", _TIME, nullable=False),
+        ),
     }
+    invites = tables["invites"]
+    # At most one pending invite per address and workspace, also across hosts.
+    sa.Index(
+        f"{prefix}invites_pending",
+        invites.c.email,
+        invites.c.workspace,
+        unique=True,
+        postgresql_where=invites.c.consumed_at.is_(None),
+        sqlite_where=invites.c.consumed_at.is_(None),
+    )
     return metadata, tables
 
 
@@ -1025,12 +1097,14 @@ class SQLAuditTrail(AuditTrail):
             "entry_json": json.dumps(entry, default=str),
         }
 
-    def _write(self, entry: dict[str, t.Any]):
+    def _write(self, entry: dict[str, t.Any]) -> bool:
         try:
             self.db.run(lambda conn: conn.execute(sa.insert(self._table).values(self._row(entry))))
         except Exception:
             # Logging must never end an agent run or a query.
             logger.exception("Could not write an audit entry")
+            return False
+        return True
 
     def entries(self, limit: int | None = None) -> list[dict[str, t.Any]]:
         c = self._table.c

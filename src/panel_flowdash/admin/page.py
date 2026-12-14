@@ -187,6 +187,8 @@ class AdminPage(Viewer):
             css_classes=["flowdash-admin-wizard-button"],
         )
         self._wizard_button.on_click(lambda _event: self.select(SETUP_SECTION))
+        # Actions a section view offers in the header, e.g. Users' "Invite people".
+        self._section_actions = pn.Row(margin=0, styles={"gap": "8px"})
         self._discard_button.on_click(lambda _event: self.discard())
         self._save_button.on_click(lambda _event: self.save())
         header = pn.Row(
@@ -199,6 +201,7 @@ class AdminPage(Viewer):
                 styles={"min-width": "0", "flex": "1 1 240px"},
             ),
             pn.Row(
+                self._section_actions,
                 self._wizard_button,
                 self._status,
                 self._discard_button,
@@ -404,6 +407,7 @@ class AdminPage(Viewer):
             self._description.object = section.description
             self._description.visible = bool(section.description)
             self._body[:] = [view]
+            self._section_actions[:] = list(getattr(view, "header_actions", None) or [])
             # Forms read as a column; tables and the other views get the wide one.
             self._content.styles = self._content_styles(
                 "reading" if isinstance(view, SettingsForm) else "wide"
