@@ -103,7 +103,7 @@ def serve_dark(page, tmp_path, monkeypatch):
 
     apps = []
 
-    def serve(asset_id=None):
+    def serve(asset_id=None, **params):
         def app():
             instance = FlowDashApp(
                 registry=registry,
@@ -112,6 +112,7 @@ def serve_dark(page, tmp_path, monkeypatch):
                 notifications=False,
                 editor_options=project.editor_options,
                 page_options={**project.page_options, "dark_theme": True},
+                **params,
             )
             apps.append(instance)
             return instance
@@ -135,7 +136,8 @@ def _edit(page):
 
 
 def test_the_controls_sidebar_and_the_report_notice_in_dark_mode(page, serve_dark):
-    app = serve_dark("clean-electricity")
+    # The example keeps its controls in the top bar; these surfaces are the left panel's.
+    app = serve_dark("clean-electricity", controls_position="left")
 
     sidebar = _surface(page.locator(".fd-controls-panel .MuiPaper-root").first)
     assert sidebar["page"] != "rgb(255, 255, 255)"
@@ -153,7 +155,7 @@ def test_the_controls_sidebar_and_the_report_notice_in_dark_mode(page, serve_dar
 
 def test_the_phone_sidebar_is_a_raised_surface_in_dark_mode(page, serve_dark):
     page.set_viewport_size({"width": 390, "height": 844})
-    serve_dark("clean-electricity")
+    serve_dark("clean-electricity", controls_position="left")
 
     page.get_by_role("button", name="Show sidebar").filter(visible=True).first.click()
     panel = page.locator(".fd-controls-panel").first
