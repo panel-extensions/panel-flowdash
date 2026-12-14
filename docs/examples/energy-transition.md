@@ -22,7 +22,7 @@ The launcher lists three dashboards, imported into the project's store on first
 start:
 
 - **Global Overview**: four KPIs with the change from the year before, a world map
-  and a ranking for the year and metric picked in the sidebar, and the largest CO₂
+  and a ranking for the year and metric picked in the bar above the tiles, and the largest CO₂
   cuts since 2010. Clicking countries on the map narrows the trend chart, clicking
   bars in the ranking narrows the electricity mix, and a Continent filter above the
   tiles filters every view. Its report fills its prose from the tables.

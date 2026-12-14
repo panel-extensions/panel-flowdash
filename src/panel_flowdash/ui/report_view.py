@@ -1773,6 +1773,7 @@ class ReportView(Viewer):
             return pn.Column(view, margin=0, sizing_mode="stretch_width"), kind
         height = block_height(editor, item, block)
         if kind in ("chart", "table", "data"):
+            # Taller content scrolls inside the block rather than over the caption below.
             height = int(height or BLOCK_HEIGHT)
             column = pn.Column(
                 view,
@@ -1780,10 +1781,20 @@ class ReportView(Viewer):
                 margin=0,
                 sizing_mode="stretch_width",
                 css_classes=[SIZED_CLASS],
+                scroll="y-auto",
             )
             return self._shown_later(column), kind
         if block.get("height"):
-            return pn.Column(view, height=int(height), margin=0, sizing_mode="stretch_width"), kind
+            return (
+                pn.Column(
+                    view,
+                    height=int(height),
+                    margin=0,
+                    sizing_mode="stretch_width",
+                    scroll="y-auto",
+                ),
+                kind,
+            )
         # KPIs and text take the height of their content.
         return (
             pn.Column(
