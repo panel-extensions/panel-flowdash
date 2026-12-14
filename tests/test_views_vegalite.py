@@ -607,7 +607,7 @@ class TestKPIAndMarkdownQueryable:
         # Markdown component wired to Polars LazyFrame + global filter push-down
         pl_lf = pl.from_pandas(_sample_pandas()).lazy()
         md = Markdown(text="State: {{ table.state }}", table=pl_lf)
-        assert "TX" in md._pane.object
+        assert "TX" in md._editor.html
         assert md.__export__(ExportContext()).markdown == "State: TX"
 
 

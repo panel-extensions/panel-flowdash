@@ -81,8 +81,10 @@ from panel_flowdash.ui.chat_page import (
     answers_meta,
 )
 from panel_flowdash.ui.chat_steps import AnswerChat
+from panel_flowdash.ui.dialogs import make_dialog
+from panel_flowdash.ui.menus import menu_stylesheets
 from panel_flowdash.ui.text import escape_markdown, text_typography
-from panel_flowdash.ui.tokens import BREAKPOINTS, m
+from panel_flowdash.ui.tokens import BREAKPOINTS, SURFACE_CARD, m
 from panel_flowdash.util import is_failure
 
 if t.TYPE_CHECKING:
@@ -136,6 +138,17 @@ NARROW_BREAKPOINT = BREAKPOINTS["sm"]
 
 #: How many entries around the visible ones the chat feed renders; more than the pages shown hold.
 FEED_LOAD_BUFFER = 100_000
+
+# The chat's feed is the page itself, not a raised card around the answers: at
+# elevation 0 MUI paints no lighter overlay on it in dark mode.
+_FEED_PARAMS = {"card_params": {"elevation": 0}, "sx": {"bgcolor": "transparent"}}
+
+# An answer's cell is a card on the page; panel-agents paints it MUI's paper,
+# which in dark mode is the page's own colour.
+_CELL_CSS = f":host {{ background: {SURFACE_CARD}; }}"
+
+#: The composer is a card on the page too, not a hole cut into it.
+COMPOSER_CSS = f".MuiOutlinedInput-root {{ background-color: {SURFACE_CARD}; }}"
 
 #: The height of a card showing a component's view, when its size hints give none.
 CARD_HEIGHT = 320
@@ -284,9 +297,11 @@ class _FeedChat(AnswerChat):
 
     def _make_cell(self, artifact):
         cell = super()._make_cell(artifact)
+        layout = cell.__panel__()
+        layout.stylesheets = [*layout.stylesheets, _CELL_CSS]
         if _answer_value(artifact.value):
             # panel-agents has no option to hide a cell's header, so it is found by its class.
-            for row in cell.__panel__().objects:
+            for row in layout.objects:
                 if "artifact-cell-header" in row.css_classes:
                     row.visible = False
         return cell
@@ -339,7 +354,9 @@ class ExploreFeed(Viewer):
         default=None,
         doc="""
         Called with a column name to label it in words on a card's Data tab,
-        returning None to keep the default, e.g. from a table's descriptions.""",
+        returning None to keep the default, e.g. from a table's descriptions.
+        Without it the editor's ``column_labels`` labels the card; this one
+        overrides it.""",
     )
 
     #: The chat showing the feed: an ``AgentChat`` whose runs say what they did in plain words.
@@ -353,6 +370,7 @@ class ExploreFeed(Viewer):
         self._refreshing = False
         self._last_target: AddTarget | None | object = _UNSET
         self.snackbar = Snackbar()
+        self._mount_snackbar = True
         # The dashed slot shown below the tiles while an answer's Add to this dashboard is hovered.
         self._slot: DropSlot | None = None
         self._dock_bar: pmui.Row | None = None
@@ -464,11 +482,12 @@ class ExploreFeed(Viewer):
             self._chat_column, self.outline, margin=0, sizing_mode="stretch_both"
         )
         self._trace_body = pn.Column(margin=0, sizing_mode="stretch_width")
-        self._trace = pmui.Dialog(
+        self._trace = make_dialog(
             self._trace_body,
             title="The trace of this answer",
+            size="large",
+            focus=False,
             close_on_click=True,
-            width=900,
             css_classes=["fd-answer-trace"],
         )
         editor.param.watch(self._on_dashboard, "dashboard")
@@ -599,7 +618,7 @@ class ExploreFeed(Viewer):
             # The feed renders every entry it holds, at most a few pages: a window of
             # rendered entries that shifts as one is added re-renders the feed and
             # loses the reader's place.
-            feed_params={"load_buffer": FEED_LOAD_BUFFER},
+            feed_params={"load_buffer": FEED_LOAD_BUFFER, **_FEED_PARAMS},
             avatars={EARLIER_AGENT: "📊"},
             inline_artifacts=lambda artifact: (
                 artifact.kind in NODE_KINDS.values() or artifact.kind == EARLIER_KIND
@@ -637,6 +656,8 @@ class ExploreFeed(Viewer):
         )
         if composer:
             self._follow_model(chat)
+            widget = chat.feed.active_widget
+            widget.stylesheets = [*widget.stylesheets, COMPOSER_CSS]
         return chat
 
     def model_options(self) -> tuple[list, str | None, t.Any]:
@@ -1174,10 +1195,23 @@ class ExploreFeed(Viewer):
             ]
         if self.docked and not self._in_chat():
             content = [self._dock_header(), *content]
-        content.extend([self._trace, self.snackbar])
+        content.append(self._trace)
+        if self._mount_snackbar:
+            content.append(self.snackbar)
         if list(self._layout.objects) != content:
             self._layout.objects = content
         self.refresh()
+
+    def use_snackbar(self, snackbar: Snackbar) -> None:
+        """Share a host-mounted *snackbar* instead of mounting a second one inside the feed."""
+        self.snackbar = snackbar
+        self._mount_snackbar = False
+        if self._layout is not None and any(
+            isinstance(obj, Snackbar) for obj in self._layout.objects
+        ):
+            self._layout.objects = [
+                obj for obj in self._layout.objects if not isinstance(obj, Snackbar)
+            ]
 
     def _key(self, event: ev.Event):
         """Return what must match for an applied event to stand; a projected change list may grow."""
@@ -1382,7 +1416,7 @@ class ExploreFeed(Viewer):
             may_comment=self._may_comment,
             phone=lambda: bool(getattr(self.editor, "_phone", False)),
             compact=self.docked,
-            labels=self.column_labels,
+            labels=self.column_labels or getattr(self.editor, "column_labels", None),
             filename=_file_slug(title),
             key=_card_key(answer),
         )
@@ -2233,7 +2267,10 @@ class ExploreFeed(Viewer):
             items += [None, {"label": "Delete chat", "icon": "delete", "action": "delete"}]
         while items and items[0] is None:
             items.pop(0)
-        bar.menu.param.update(items=items, visible=bool(items))
+        deletes = bool(items) and items[-1].get("action") == "delete"
+        bar.menu.param.update(
+            items=items, visible=bool(items), stylesheets=menu_stylesheets(danger_last=deletes)
+        )
         self.outline.items = [
             {"label": title, "icon": _ANSWER_ICONS.get(kind, "insights"), "key": aid}
             for aid, title, kind in answers

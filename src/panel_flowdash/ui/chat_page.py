@@ -1,7 +1,7 @@
 """The chat page's chrome: the chat bar, the "In this chat" outline and the composer's scope chip.
 
 A chat is read, not edited like a dashboard, so it has none of a dashboard's
-chrome (Dashboard | Report, Edit, Refresh, full screen). Its bar holds the
+chrome (Edit, Refresh, full screen). Its bar holds the
 editable title, how many answers it has and when it was last asked, Make a
 dashboard and an overflow menu; on a phone it is a back button, the title and
 the menu. The outline lists the chat's answers to the right of the reading
@@ -22,6 +22,7 @@ from panel.viewable import Viewer
 from panel_flowdash.home import DataChip
 from panel_flowdash.ui.chips import chip_sx
 from panel_flowdash.ui.dashboard_bar import PHONE_BREAKPOINT
+from panel_flowdash.ui.menus import menu_stylesheets
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.tokens import BREAKPOINTS, WIDTH, at_least, px
 
@@ -172,6 +173,7 @@ class ChatBar(Viewer):
             sx=_OVERFLOW_SX,
             description="More chat actions",
             css_classes=["fd-chat-menu"],
+            stylesheets=menu_stylesheets(),
         )
         if on_menu is not None:
             self.menu.on_click(on_menu)
@@ -309,6 +311,7 @@ class ScopeChip(Viewer):
             size="small",
             margin=0,
             css_classes=["fd-chat-scope"],
+            stylesheets=menu_stylesheets(),
         )
         self.button.on_click(self._picked)
         self._sync()

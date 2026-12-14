@@ -44,7 +44,14 @@ from panel_flowdash.ui.chats import own_chats
 from panel_flowdash.ui.chips import MODEL_PILL_CSS, chip as role_chip, style_chip
 from panel_flowdash.ui.launcher import relative_time
 from panel_flowdash.ui.source_chip import SourceChip
-from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, m, page_column, px
+from panel_flowdash.ui.tokens import (
+    PAGE_COLUMN_CLASS,
+    SURFACE_CARD,
+    SURFACE_OVERLAY,
+    m,
+    page_column,
+    px,
+)
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -91,7 +98,8 @@ _SWITCH_SX = {
         "color": "text.secondary",
     },
     "& .MuiToggleButton-root.Mui-selected, & .MuiToggleButton-root.Mui-selected:hover": {
-        "bgcolor": "var(--mui-palette-background-paper) !important",
+        # Raised off the tinted track: lighter than it in dark mode too.
+        "bgcolor": f"{SURFACE_OVERLAY} !important",
         "color": "var(--mui-palette-primary-main) !important",
         "boxShadow": 1,
     },
@@ -164,6 +172,8 @@ textarea ~ div { margin-bottom: 0 !important; }
   border-radius: var(--fd-radius-lg, 12px) !important;
 }
 """
+# The composer is a card on the page.
+_FOOTER_CSS += f".MuiOutlinedInput-root {{ background-color: {SURFACE_CARD}; }}\n"
 
 # Suggestions as outlined cards, two to a row from tablet width, the columns below each in mono.
 _SUGGESTIONS_SX = {
@@ -175,6 +185,7 @@ _SUGGESTIONS_SX = {
         "border": 1,
         "borderColor": "divider",
         "borderRadius": 3,
+        "bgcolor": SURFACE_CARD,
         "alignItems": "flex-start",
         "py": 1.5,
         "px": 2,
@@ -195,7 +206,12 @@ _CHATS_SX = {
 }
 
 # A host's "Your data" card, left out on a phone to keep Ask short.
-_DATA_SX = {"display": {"xs": "none", "sm": "block"}, "p": 2, "borderRadius": 3}
+_DATA_SX = {
+    "display": {"xs": "none", "sm": "block"},
+    "p": 2,
+    "borderRadius": 3,
+    "bgcolor": SURFACE_CARD,
+}
 
 _HEADING = "What do you want to know?"
 _SUBHEADING = "Ask in plain words. Each answer shows the query behind it and is kept as a chat."
@@ -860,7 +876,7 @@ def setup_model_card(app: FlowDashApp) -> pmui.Paper:
         ),
         button,
         variant="outlined",
-        sx={"p": 3, "borderRadius": 3},
+        sx={"p": 3, "borderRadius": 3, "bgcolor": SURFACE_CARD},
         max_width=520,
         align="center",
         margin=(16, 0, 24, 0),

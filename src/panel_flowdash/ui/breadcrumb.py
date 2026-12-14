@@ -16,6 +16,8 @@ import panel as pn
 import panel_material_ui as pmui
 import param
 
+from panel_flowdash.ui.menus import menu_stylesheets
+
 from .tokens import BREAKPOINTS
 
 # Menus longer than this open with a search field, matching NestedBreadcrumbs.
@@ -34,6 +36,9 @@ _STRETCH = ":host { flex: 1 1 0 !important; min-width: 0 !important; }"
 _BREADCRUMB_SX: dict[str, t.Any] = {
     "fontSize": "var(--fd-text-lg, 0.875rem)",
     "lineHeight": 1.2,
+    # 2 px of top padding moves the centred trail down 1 px, onto the app name's
+    # baseline (see shell.HEADER_SX).
+    "paddingTop": "2px",
     "& .MuiBreadcrumbs-ol": {"alignItems": "center"},
     "& .MuiBreadcrumbs-separator": {"color": "text.secondary", "mx": 0},
     "& .nb-segment": {
@@ -234,7 +239,7 @@ class Breadcrumb(pn.viewable.Viewer):
             min_width=0,
             align="center",
             sx=_BREADCRUMB_SX,
-            stylesheets=[_STRETCH if self.stretch else _SHRINK],
+            stylesheets=[_STRETCH if self.stretch else _SHRINK, *menu_stylesheets()],
             visible=False,
         )
         self._widget.on_click(self._on_click)
@@ -279,7 +284,7 @@ class Breadcrumb(pn.viewable.Viewer):
             self._syncing_widget = False
 
     def _sync_options(self, *_events):
-        sheet = [_STRETCH if self.stretch else _SHRINK]
+        sheet = [_STRETCH if self.stretch else _SHRINK, *menu_stylesheets()]
         visible = self.visible and bool(self._widget.items)
         with pn.io.hold():
             updates: dict[str, t.Any] = {

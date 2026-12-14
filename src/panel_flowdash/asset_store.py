@@ -447,6 +447,9 @@ class AssetModel:
     filters: list[dict[str, Any]] = field(default_factory=list)
     # Bumped by the store on every save; None saves without a conflict check.
     revision: int | None = None
+    # When the store first created the dashboard (UTC), filled in by the store
+    # on load. Not part of the dashboard's content, so not serialized or compared.
+    created_at: datetime | None = field(default=None, compare=False)
     # When the store last wrote the dashboard (UTC), filled in by the store on
     # load. Not part of the dashboard's content, so not serialized or compared.
     updated_at: datetime | None = field(default=None, compare=False)
@@ -849,6 +852,26 @@ class BaseAssetStore(ABC):
     def delete_asset(self, user_id: str, asset_id: str) -> bool:
         """Delete a dashboard owned by *user_id*. Returns whether one was removed."""
 
+    def delete_asset_unless_discussed(
+        self, user_id: str, asset_id: str, expected_revision: int | None = None
+    ) -> bool:
+        """Delete a dashboard owned by *user_id* unless it has comment threads.
+
+        With *expected_revision*, a dashboard saved since is kept. Returns
+        whether one was removed. Stores that can check and delete
+        in one transaction override this, so a comment written meanwhile is
+        never deleted unseen.
+        """
+        with _memory_comments_lock:
+            document = self.load_comments(asset_id) or {}
+            if any(not c.get("thread") for c in document.get("comments") or []):
+                return False
+            if expected_revision is not None:
+                model = self._load_any(asset_id)
+                if model is None or model.revision != expected_revision:
+                    return False
+            return self.delete_asset(user_id, asset_id)
+
     @abstractmethod
     def rename_asset(self, user_id: str, asset_id: str, new_title: str) -> bool:
         """Retitle a dashboard owned by *user_id*. Returns whether one was updated."""
@@ -1200,17 +1223,24 @@ class MemoryAssetStore(BaseAssetStore):
             for item in saved.items:
                 if not item.uid:
                     item.uid = default_node_uid(saved.asset_id, item.instance_id)
+            now = datetime.now(UTC)
             self._dashboards[dashboard.asset_id] = saved
             self._dashboards[dashboard.asset_id].revision = revision
             if stored is not None:
-                # Like the SQLite store, saving keeps the owner; only set_owner changes it.
+                # Like the SQLite store, saving keeps the owner and creation time.
                 self._dashboards[dashboard.asset_id].user_id = stored.user_id
-            self._dashboards[dashboard.asset_id].updated_at = datetime.now(UTC)
+                self._dashboards[dashboard.asset_id].created_at = stored.created_at
+            elif self._dashboards[dashboard.asset_id].created_at is None:
+                self._dashboards[dashboard.asset_id].created_at = now
+            self._dashboards[dashboard.asset_id].updated_at = now
             # Re-inserting moves the dashboard to the front of the recency order.
             if dashboard.asset_id in self._order:
                 self._order.remove(dashboard.asset_id)
             self._order.insert(0, dashboard.asset_id)
+            created_at = self._dashboards[dashboard.asset_id].created_at
         dashboard.revision = revision
+        if dashboard.created_at is None:
+            dashboard.created_at = created_at
 
     def _load_any(self, asset_id: str) -> AssetModel | None:
         model = self._dashboards.get(asset_id)
@@ -1881,6 +1911,29 @@ class AssetStore(BaseAssetStore):
             self._invalidate_cache(asset_id)
         return cursor.rowcount > 0
 
+    def delete_asset_unless_discussed(
+        self, user_id: str, asset_id: str, expected_revision: int | None = None
+    ) -> bool:
+        with self._get_conn() as conn:
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT document_json FROM asset_comments WHERE asset_id = ?", (asset_id,)
+            ).fetchone()
+            document = _decode_comments(row["document_json"] if row else None)
+            if any(not c.get("thread") for c in document.get("comments") or []):
+                return False
+            query = "DELETE FROM assets WHERE asset_id = ? AND user_id = ?"
+            params: tuple = (asset_id, user_id)
+            if expected_revision is not None:
+                query += " AND revision = ?"
+                params += (expected_revision,)
+            cursor = conn.execute(query, params)
+            if cursor.rowcount > 0:
+                conn.execute("DELETE FROM asset_history WHERE asset_id = ?", (asset_id,))
+                conn.execute("DELETE FROM asset_comments WHERE asset_id = ?", (asset_id,))
+        return cursor.rowcount > 0
+
     def set_owner(self, asset_id: str, owner: str) -> bool:
         with self._get_conn() as conn:
             cursor = conn.execute(
@@ -1992,6 +2045,7 @@ class AssetStore(BaseAssetStore):
             report=self._row_report(row) if "report_json" in keys else None,
             filters=self._row_filters(row) if "filters_json" in keys else [],
             revision=row["revision"] if "revision" in keys else 0,
+            created_at=_parse_sqlite_time(row["created_at"]) if "created_at" in keys else None,
             updated_at=_parse_sqlite_time(row["updated_at"]),
             kind=decode_kind(row["kind"]) if "kind" in keys else DASHBOARD_KIND,
             source=self._row_source(row) if "source_json" in keys else None,

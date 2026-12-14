@@ -25,7 +25,7 @@ import yaml
 
 from panel_flowdash import auto_layout
 from panel_flowdash._deprecated import warn_deprecated
-from panel_flowdash.asset_store import DASHBOARD_KIND, AssetModel
+from panel_flowdash.asset_store import DASHBOARD_KIND, AssetModel, AssetStoreError
 from panel_flowdash.config_check import (
     CHECK_TIMEOUT,
     CheckResult,
@@ -1971,6 +1971,86 @@ class DashboardOps:
         except (KeyError, ValueError) as exc:
             raise OperationError(str(exc).strip("'\"")) from exc
         return self._names()[instance_id]
+
+    def plan_move(
+        self,
+        names: t.Sequence[str],
+        mode: str = "move",
+        *,
+        target: str | None = None,
+        new: str | None = None,
+        title: str | None = None,
+        downstream: str | None = None,
+    ) -> dict[str, t.Any]:
+        """Check a proposed move or copy of nodes to another asset and return it resolved.
+
+        *target* is a dashboard or report by id or title, *new*
+        ``"dashboard"`` or ``"report"`` for a new one titled *title*. The
+        result holds the nodes' ``ids``, the ``target`` id or None,
+        ``kind``, ``title``, ``mode`` and ``downstream``, as
+        :meth:`FlowDash.move_to` takes them.
+        """
+        from panel_flowdash import move
+        from panel_flowdash.graph_ops import DEFAULT_DOWNSTREAM, DOWNSTREAM_CHOICES
+
+        self._require_edit()
+        editor = self.editor
+        if not editor.may_move():
+            raise OperationError("Only a saved dashboard or report can send nodes elsewhere.")
+        if mode not in move.MODES:
+            raise OperationError(f"mode must be one of {', '.join(move.MODES)}.")
+        if downstream is not None and downstream not in DOWNSTREAM_CHOICES:
+            raise OperationError(f"downstream must be one of {', '.join(DOWNSTREAM_CHOICES)}.")
+        ids = [self._instance(name) for name in names]
+        if not ids:
+            raise OperationError("Name at least one node.")
+        if bool(target) == bool(new):
+            raise OperationError("Give either a target dashboard or report, or new.")
+        kind, target_id = DASHBOARD_KIND, None
+        if target:
+            found = move.targets(editor)
+            match = next((m for m in found if m.asset_id == target), None) or next(
+                (m for m in found if m.title.casefold() == target.casefold()), None
+            )
+            if match is None:
+                raise OperationError(
+                    f"No dashboard or report you may edit is called {target!r}. "
+                    "Use list_dashboards, or new to make one."
+                )
+            kind, target_id = match.kind, match.asset_id
+        elif new not in move.target_kinds(editor):
+            kinds = " or ".join(repr(kind) for kind in move.target_kinds(editor))
+            raise OperationError(f"new must be {kinds or 'one of the kinds this app offers'}.")
+        else:
+            kind = new
+        return {
+            "ids": ids,
+            "target": target_id,
+            "kind": kind,
+            "title": title or "",
+            "mode": mode,
+            "downstream": downstream or DEFAULT_DOWNSTREAM,
+        }
+
+    def move_nodes(self, names: t.Sequence[str], mode: str = "move", **proposal) -> str:
+        """Move or copy nodes to another asset as :meth:`plan_move` resolves them; return what happened."""
+        planned = self.plan_move(names, mode, **proposal)
+        try:
+            done = self.editor.move_to(
+                planned["ids"],
+                planned["target"],
+                kind=planned["kind"],
+                title=planned["title"],
+                mode=planned["mode"],
+                downstream=planned["downstream"],
+            )
+        except _ReadOnlyEditorError as exc:
+            raise PermissionError(str(exc)) from exc
+        except KeyError as exc:
+            raise OperationError(str(exc.args[0] if exc.args else exc)) from exc
+        except (ValueError, AssetStoreError) as exc:
+            raise OperationError(str(exc)) from exc
+        return f"{done.label}."
 
     def remove_node(self, name: str) -> None:
         """Remove a node, its edges and its tile."""

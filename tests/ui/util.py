@@ -342,3 +342,42 @@ def past_right_edge(page, scrolls=()):
     *scrolls* are the CSS classes of containers meant to scroll sideways, e.g. a wide table.
     """
     return page.evaluate(_PAST_RIGHT_EDGE, list(scrolls))
+
+
+# The colour an element shows: its own background or, where that is transparent,
+# the first one behind it, across shadow roots. A canvas turns whatever form the
+# colour computes to (rgb, color(srgb), oklab from a color-mix) into rgb.
+_SHOWN_BACKGROUND = """el => {
+  const rgb = (color) => {
+    const ctx = document.createElement("canvas").getContext("2d")
+    ctx.fillStyle = color
+    ctx.fillRect(0, 0, 1, 1)
+    const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data
+    return `rgb(${r}, ${g}, ${b})`
+  }
+  let node = el
+  while (node) {
+    if (node.nodeType === 1) {
+      const bg = getComputedStyle(node).backgroundColor
+      if (bg !== "rgba(0, 0, 0, 0)") return rgb(bg)
+    }
+    node = node.parentNode ?? node.host
+  }
+  return null
+}"""
+
+
+def shown_background(locator) -> str:
+    """Return the background colour *locator*'s element shows, its own or the one behind it."""
+    return locator.evaluate(_SHOWN_BACKGROUND)
+
+
+def brightness(color: str) -> float:
+    """Return the mean of a computed colour's red, green and blue, from 0 to 255.
+
+    Takes ``rgb()``/``rgba()`` and the ``color(srgb ...)`` form a ``color-mix()`` computes to.
+    """
+    values = [float(v) for v in re.findall(r"[\d.]+", color)[:3]]
+    if color.startswith("color("):
+        values = [255 * v for v in values]
+    return sum(values) / 3

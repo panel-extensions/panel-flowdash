@@ -21,6 +21,7 @@ from panel_flowdash.templates import (
     slot_choices,
     template_model,
 )
+from panel_flowdash.ui.column_types import COLUMN_ICON_CSS, column_label
 from panel_flowdash.ui.launcher import _CARD_CSS, control_ids, thumbnail_html
 
 logger = logging.getLogger(__name__)
@@ -227,6 +228,7 @@ class TemplatePicker(Viewer):
                     sizing_mode="stretch_width",
                     disabled=True,
                     helper_text=f"Choose {template.slots[slot.of].label} first.",
+                    stylesheets=[COLUMN_ICON_CSS],
                 )
             else:
                 widget = pmui.TextInput(
@@ -299,7 +301,10 @@ class TemplatePicker(Viewer):
                 continue
             fitting = [c for c, dtype in columns.items() if column_fits(dtype, slot.type, c)]
             widget.param.update(
-                options={NOT_CHOSEN: "", **{column: column for column in fitting}},
+                options={
+                    NOT_CHOSEN: "",
+                    **{column_label(column, columns[column]): column for column in fitting},
+                },
                 value="",
                 disabled=not fitting,
                 helper_text="" if fitting else f"It has no {slot.type} column.",

@@ -4,12 +4,14 @@ import pytest
 from panel_tiles import TileGrid
 
 from panel_flowdash.editor import FlowDash
+from panel_flowdash.ui.layout_panel import BAND_EDGES_MARKER, band_edges_css
 from panel_flowdash.ui.tile_bands import (
     AUTOMATIC,
     BASE,
     CUSTOM,
     band_for_width,
     band_labels,
+    band_max_width,
     band_names,
     band_sources,
     band_summary,
@@ -36,6 +38,13 @@ def _custom_layout(n):
 
 
 class TestBandMapping:
+    def test_band_max_width(self):
+        assert band_max_width([1200, 768], "xs") == 768
+        assert band_max_width([1200, 768], "sm") == 1200
+        assert band_max_width([1200, 768], "md") is None
+        assert band_max_width([1200, 768], None) is None
+        assert band_max_width([], "xs") is None
+
     @pytest.mark.parametrize(
         "breakpoints", [[], [768], [768, 1200], [600, 900, 1400], [1, 2, 3, 4, 5, 6]]
     )
@@ -156,15 +165,41 @@ class TestSwitcher:
         editor.editable = True
         assert editor._tile_grid.preview_band == "xs"
 
-    async def test_only_narrower_bands_are_framed(self, editor):
+    async def test_only_narrower_bands_mark_their_edges(self, editor):
+        def edges():
+            return [
+                s
+                for s in editor._tile_grid.stylesheets
+                if isinstance(s, str) and s.startswith(BAND_EDGES_MARKER)
+            ]
+
         _layout_tab(editor)
-        assert "fd-unframed-band" in editor._tile_grid.css_classes
+        assert edges() == []
         editor._layout_panel.band_select.value = "sm"
-        assert "fd-unframed-band" not in editor._tile_grid.css_classes
-        # The Split tab previews no band, so TileGrid draws no frame there.
+        assert len(edges()) == 1
+        assert "(width > 1200px)" in edges()[0]
+        editor._layout_panel.band_select.value = "xs"
+        assert len(edges()) == 1
+        assert "(width > 768px)" in edges()[0]
+        # The Split tab previews no band, so it has no edges to mark.
         editor.mode = "split"
         assert editor._tile_grid.preview_band is None
-        assert "fd-unframed-band" not in editor._tile_grid.css_classes
+        assert edges() == []
+
+    def test_band_edges_take_only_a_positive_number(self):
+        assert "(width > 768px)" in band_edges_css(768)
+        assert "(width > 767.5px)" in band_edges_css(767.5)
+        for width in (
+            None,
+            "768px) {} :host { background: red; } @container (width > 1",
+            "768",
+            True,
+            0,
+            -10,
+            float("nan"),
+            float("inf"),
+        ):
+            assert band_edges_css(width) == ""
 
 
 class TestCustomArrangements:

@@ -688,7 +688,7 @@ class TestAuthoringView:
         slots = [o for o in view._edit_blocks.objects if "fd-report-insert" in o.css_classes]
         assert len(slots) == len(_blocks(author)) + 1
         node = view._edit_items[2]
-        labels = [entry["label"] for entry in node.menu.items]
+        labels = [entry["label"] for entry in node.menu.items if entry]
         assert labels == [
             "Show as chart",
             "Remove caption",
@@ -729,10 +729,10 @@ class TestAuthoringView:
         view._open_insert(0)
         view._insert({"text": ""})
         text = view._edit_items[0].text
-        assert text.area.active
-        text.area.value = "Total is {{ m.total }}"
+        assert text.editor.active
+        text.editor.value = "Total is {{ m.total }}"
         assert _blocks(author)[0] == {"text": "Total is {{ m.total }}"}
-        assert "1,234,567.891" in text.area.html
+        assert "1,234,567.891" in text.editor.html
 
         view._on_menu(view._edit_items[0], {"action": "remove"})
         assert _blocks(author)[0] == {"heading": "Summary", "level": 1}
@@ -832,7 +832,7 @@ class TestAuthoringView:
 
         view._on_menu(solo, {"action": "reset_height"})
         assert "height" not in _blocks(author)[2]
-        assert "Reset height" not in [entry["label"] for entry in solo.menu.items]
+        assert "Reset height" not in [entry["label"] for entry in solo.menu.items if entry]
         assert "default height" in solo.resize.description
         assert author.undo(whole_runs=False)
         assert _blocks(author)[2]["height"] == MIN_BLOCK_HEIGHT
@@ -954,7 +954,7 @@ class TestAuthoringView:
         view = author.report_view
         view.sync()
         item = view._edit_items[0]
-        labels = [entry["label"] for entry in item.menu.items]
+        labels = [entry["label"] for entry in item.menu.items if entry]
         assert "How was this made?" in labels
         assert "Show the question" in labels
         view._on_menu(item, {"action": "how_made"})
@@ -965,7 +965,7 @@ class TestAuthoringView:
         # Block shifted to index 1; its menu now offers Hide the question.
         view.sync()
         shifted = view._edit_items[1]
-        assert "Hide the question" in [entry["label"] for entry in shifted.menu.items]
+        assert "Hide the question" in [entry["label"] for entry in shifted.menu.items if entry]
         view._on_menu(shifted, {"action": "hide_question"})
         assert author.report["blocks"][0]["text"] == "Metrics are steady."
 
@@ -989,7 +989,7 @@ class TestAuthoringView:
         }
         view.sync()
         shifted = view._edit_items[1]
-        assert "Hide the question" in [entry["label"] for entry in shifted.menu.items]
+        assert "Hide the question" in [entry["label"] for entry in shifted.menu.items if entry]
         view._on_menu(shifted, {"action": "hide_question"})
         assert author.report["blocks"][0]["text"] == "Metrics are steady."
 
@@ -1007,7 +1007,7 @@ class TestAuthoringView:
         author.provenance = False
         view = author.report_view
         view.sync()
-        labels = [entry["label"] for entry in view._edit_items[0].menu.items]
+        labels = [entry["label"] for entry in view._edit_items[0].menu.items if entry]
         assert "How was this made?" not in labels
         assert "Show the question" not in labels
         author.show_turn_how_made(turn_id, title="Drop happened in Q3.")
@@ -1076,7 +1076,7 @@ class TestAuthoringView:
         author.authorize_component = lambda entry: entry.app_id != "R/chart"
         view = author.report_view
         view.sync()
-        labels = [entry["label"] for entry in view._edit_items[0].menu.items]
+        labels = [entry["label"] for entry in view._edit_items[0].menu.items if entry]
         assert "How was this made?" in labels
         assert "Show the question" not in labels
         # Calling show_question directly is also refused when redacted.
@@ -1133,7 +1133,7 @@ class TestAuthoringView:
         view.sync()
         text_item = next(item for item in view._edit_items if item.kind == "text")
         text_item.text.open()
-        assert text_item.text.area.active
+        assert text_item.text.editor.active
 
         view._open_insert(1)
         view._ask("Summarize the revenue")
@@ -1144,7 +1144,7 @@ class TestAuthoringView:
         assert all(btn.disabled for _slot, btn in view._slots)
         assert all(item.handle.disabled and item.menu.disabled for item in view._edit_items)
         assert text_item.text.disabled
-        assert not text_item.text.area.active
+        assert not text_item.text.editor.active
 
         # Editing actions are ignored while running.
         before = author.report

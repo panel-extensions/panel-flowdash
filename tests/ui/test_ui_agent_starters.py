@@ -92,7 +92,7 @@ def _create(page, title="Fresh"):
     page.get_by_role("menuitem", name="Dashboard", exact=True).click()
     dialog = page.get_by_role("dialog")
     dialog.get_by_label("Name", exact=True).fill(title)
-    dialog.get_by_role("button", name="Create", exact=True).click()
+    dialog.get_by_role("button", name="Create dashboard", exact=True).click()
     # On a phone the assistant's drawer, which opens next, is a dialog too.
     expect(page.get_by_role("dialog").filter(has_text="Create dashboard")).to_have_count(
         0, timeout=DASHBOARD_LOAD_TIMEOUT

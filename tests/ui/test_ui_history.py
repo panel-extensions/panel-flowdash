@@ -272,8 +272,8 @@ def test_reverting_a_large_dashboard_ends_quickly(page, wind_app, monkeypatch):
     assert editor.settings.description == ""
 
 
-def test_escape_does_not_dismiss_the_overwrite_question(page):
-    """Escape cannot leave the agent's apply waiting on a question nobody can answer."""
+def test_escape_answers_the_overwrite_question_with_keep(page):
+    """Escape cancels the question, so the agent's apply ends and the user's edits stay."""
     store, (dash,) = _store_with("Plant")
     agent = Agent(
         scripted(("add_node", {"component": "Test/note"})),
@@ -307,10 +307,6 @@ def test_escape_does_not_dismiss_the_overwrite_question(page):
     dialog = page.get_by_role("dialog")
     expect(dialog.get_by_text("Apply version 1?")).to_be_visible()
     page.keyboard.press("Escape")
-    page.wait_for_timeout(500)
-    expect(dialog.get_by_text("Apply version 1?")).to_be_visible()
-
-    dialog.get_by_role("button", name="Keep my changes").click()
     expect(page.get_by_role("dialog")).to_have_count(0)
     # The apply is answered, so its button stops spinning and the canvas keeps the edit.
     expect(page.locator(".MuiButton-loading")).to_have_count(0)

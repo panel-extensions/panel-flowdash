@@ -428,6 +428,7 @@ class SQLAssetStore(BaseAssetStore):
                 self._warned.add(key)
                 logger.warning("Skipping malformed asset row %r (%r)", row.asset_id, exc)
             return None
+        model.created_at = _utc(row.created_at)
         model.updated_at = _utc(row.updated_at)
         return model
 

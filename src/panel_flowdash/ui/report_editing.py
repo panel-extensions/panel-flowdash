@@ -20,6 +20,8 @@ import param
 from panel.custom import JSComponent
 from panel.viewable import Viewer
 
+from panel_flowdash.ui.menus import menu_stylesheets
+from panel_flowdash.ui.text_editor import TextEditor
 from panel_flowdash.ui.tokens import m
 
 if t.TYPE_CHECKING:
@@ -444,76 +446,6 @@ class BlockResize(JSComponent):
         self._on_resize(index, height, bool(msg.get("key")))
 
 
-class MarkdownArea(JSComponent):
-    """A text block edited in place: its rendered prose, which a click turns into its Markdown source.
-
-    ``value`` is the Markdown, synced when the text area loses focus and
-    after each :meth:`apply`; ``html`` is what the block shows while not
-    ``active``. :meth:`apply` formats the selection, or inserts text at it,
-    and returns the focus to the text area, so a toolbar button does not
-    end the editing.
-    """
-
-    value = param.String(default="", doc="The block's Markdown.")
-
-    html = param.String(default="", doc="The rendered block, shown while not active.")
-
-    active = param.Boolean(default=False, doc="Whether the Markdown source is being edited.")
-
-    disabled = param.Boolean(default=False, doc="Whether editing is temporarily disabled.")
-
-    placeholder = param.String(default="Write something…")
-
-    _esm = "report_editing_markdown_area.js"
-
-    _stylesheets: t.ClassVar[list[str]] = [
-        """
-    :host { display: block; width: 100%; }
-    .fd-md-preview {
-      position: relative; cursor: text; border-radius: var(--fd-radius-sm, 4px);
-      margin: -4px -8px; padding: 4px 8px; min-height: 1.7em;
-      outline: 1px solid transparent;
-      transition: background-color 120ms, outline-color 120ms;
-    }
-    .fd-md-preview:hover {
-      background: var(--mui-palette-action-hover, rgba(0, 0, 0, 0.04));
-      outline: 1px dashed var(--mui-palette-primary-main, #0072b5);
-    }
-    .fd-md-preview:focus-visible {
-      background: var(--mui-palette-action-hover, rgba(0, 0, 0, 0.04));
-      outline: 2px solid var(--mui-palette-primary-main, #0072b5);
-    }
-    .fd-md-preview::after {
-      content: "Click to edit";
-      position: absolute; top: 4px; right: 8px; padding: 0 4px;
-      border-radius: var(--fd-radius-sm, 4px);
-      font-family: var(--mui-typography-fontFamily, Roboto, sans-serif);
-      font-size: var(--fd-text-xs, 0.6875rem); line-height: 1.6;
-      color: var(--mui-palette-text-secondary, #666);
-      background: var(--mui-palette-background-paper, #fff);
-      opacity: 0; pointer-events: none; transition: opacity 120ms;
-    }
-    .fd-md-preview:hover::after, .fd-md-preview:focus-visible::after { opacity: 1; }
-    .fd-md-preview[aria-disabled="true"] { pointer-events: none; cursor: default; }
-    .fd-md-preview[aria-disabled="true"]::after { opacity: 0; }
-    .fd-md-empty { color: var(--mui-palette-text-secondary, #666); font-style: italic; }
-    .fd-md-area {
-      display: block; box-sizing: border-box; width: 100%; resize: none; overflow: hidden;
-      font: 400 var(--fd-text-lg, 0.875rem)/1.6 "Roboto Mono", monospace; padding: 8px 12px; border-radius: var(--fd-radius-sm, 4px);
-      color: var(--mui-palette-text-primary, #212121);
-      background: var(--mui-palette-background-paper, #fff);
-      border: 1px solid var(--mui-palette-primary-main, #0072b5);
-    }
-    .fd-md-area:focus { outline: 1px solid var(--mui-palette-primary-main, #0072b5); }
-    [hidden] { display: none !important; }
-    """
-    ]
-
-    def apply(self, action: str, text: str | None = None):
-        """Format the selection (``bold``, ``italic``, ``link``, ``list``) or ``insert`` *text* at it."""
-        self._send_msg({"action": action, "text": text})
-
-
 _TOOL_SX = {"width": "32px", "height": "32px"}
 
 
@@ -544,26 +476,19 @@ class TextBlockEditor(Viewer):
         self._on_commit = on_commit
         self._on_open = on_open
         self._updating = False
-        self.area = MarkdownArea(
+        self.editor = TextEditor(
             value=text,
             html=html,
-            margin=0,
-            sizing_mode="stretch_width",
-            css_classes=["fd-md"],
+            inline=True,
+            font_size="1rem",
+            line_height="1.7",
+            toolbar=["bold", "italic", "link", "list"],
+            placeholder="Write something…",
+            min_rows=3,
+            max_rows=None,
             stylesheets=list(stylesheets or []),
+            css_classes=["fd-md"],
         )
-        buttons = []
-        for action, icon, label in (
-            ("bold", "format_bold", "Bold"),
-            ("italic", "format_italic", "Italic"),
-            ("link", "link", "Link"),
-            ("list", "format_list_bulleted", "Bulleted list"),
-        ):
-            button = pmui.IconButton(
-                icon=icon, size="small", description=label, margin=0, sx=_TOOL_SX
-            )
-            button.on_click(lambda _event, action=action: self.area.apply(action))
-            buttons.append(button)
         self.insert_value = pmui.MenuButton(
             label="Insert value",
             icon="data_object",
@@ -573,6 +498,7 @@ class TextBlockEditor(Viewer):
             margin=0,
             sx={"textTransform": "none"},
             css_classes=["fd-insert-value"],
+            stylesheets=menu_stylesheets(),
         )
         self.insert_value.on_click(self._on_value)
         self.done = pmui.Button(
@@ -580,8 +506,6 @@ class TextBlockEditor(Viewer):
         )
         self.done.on_click(lambda _event: self.close())
         self.toolbar = pn.FlexBox(
-            *buttons,
-            pmui.Divider(orientation="vertical", height=20, margin=(0, 4), align="center"),
             self.insert_value,
             pn.Spacer(height=0, margin=0, styles={"flex": "1 1 auto"}),
             self.done,
@@ -599,13 +523,13 @@ class TextBlockEditor(Viewer):
         )
         self._layout = pn.Column(
             self.toolbar,
-            self.area,
+            self.editor,
             margin=0,
             sizing_mode="stretch_width",
             css_classes=["fd-report-text-editor"],
         )
-        self.area.param.watch(self._on_value_synced, "value")
-        self.area.param.watch(self._on_active, "active")
+        self.editor.param.watch(self._on_value_synced, "value")
+        self.editor.param.watch(self._on_active, "active")
         self._sync_values()
         self._sync_disabled()
 
@@ -615,9 +539,7 @@ class TextBlockEditor(Viewer):
 
     @param.depends("disabled", watch=True)
     def _sync_disabled(self):
-        if self.disabled:
-            self.area.active = False
-        self.area.disabled = self.disabled
+        self.editor.disabled = self.disabled
 
     @param.depends("values", watch=True)
     def _sync_values(self):
@@ -629,17 +551,17 @@ class TextBlockEditor(Viewer):
         """Show the block's committed *text*, rendered as *html*."""
         self._updating = True
         try:
-            self.area.param.update(value=text, html=html)
+            self.editor.param.update(value=text, html=html)
         finally:
             self._updating = False
 
     def open(self):
         """Start editing the block."""
-        self.area.active = True
+        self.editor.open()
 
     def close(self):
         """Stop editing the block, showing its prose."""
-        self.area.active = False
+        self.editor.close()
 
     def _on_active(self, event):
         self.toolbar.visible = event.new
@@ -653,7 +575,7 @@ class TextBlockEditor(Viewer):
     def _on_value(self, item):
         ref = item.get("ref") if isinstance(item, dict) else None
         if ref:
-            self.area.apply("insert", f"{{{{ {ref} }}}}")
+            self.editor.insert(f"{{{{ {ref} }}}}")
 
 
 class AskPromptKeys(JSComponent):
@@ -855,7 +777,13 @@ class InsertBar(Viewer):
             variant="outlined",
             margin=0,
             sizing_mode="stretch_width",
-            sx={"p": 1.5, "gap": "8px", "borderColor": "primary.main", "borderStyle": "dashed"},
+            sx={
+                "p": 1.5,
+                "gap": "8px",
+                "borderColor": "primary.main",
+                "borderStyle": "dashed",
+                "bgcolor": "transparent",
+            },
             css_classes=["fd-report-insert-bar"],
         )
         self._sync_ask_enabled()
@@ -974,11 +902,4 @@ class InsertBar(Viewer):
             self._on_ask(text, self.selected_model_id)
 
 
-__all__ = [
-    "AskPromptKeys",
-    "BlockDrag",
-    "BlockResize",
-    "InsertBar",
-    "MarkdownArea",
-    "TextBlockEditor",
-]
+__all__ = ["AskPromptKeys", "BlockDrag", "BlockResize", "InsertBar", "TextBlockEditor"]

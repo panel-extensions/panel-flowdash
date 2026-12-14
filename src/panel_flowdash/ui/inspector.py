@@ -37,11 +37,13 @@ from panel_flowdash.input_literals import takes_literal
 from panel_flowdash.transforms import parse_transform, summarize_transform
 from panel_flowdash.ui.choice_widgets import form_widgets, setting_choices, widgets_key
 from panel_flowdash.ui.code_field import CodeField
+from panel_flowdash.ui.column_types import column_icon_html
 from panel_flowdash.ui.config_draft import ConfigDraft
 from panel_flowdash.ui.dashboard_bar import PHONE_TOUCH_CSS
 from panel_flowdash.ui.dock_handle import DockHandle
 from panel_flowdash.ui.input_editor import LiteralEditor
 from panel_flowdash.ui.input_rows import InputRows, IssueList
+from panel_flowdash.ui.menus import menu_stylesheets, with_danger_last
 from panel_flowdash.ui.node_card import (
     STATUS_TEXT,
     component_icon,
@@ -95,7 +97,6 @@ if t.TYPE_CHECKING:
     from panel_flowdash.component_spec import ComponentSpec
 
 INSPECTOR_WIDTH = SIDECAR_WIDTH
-HANDLE_WIDTH = 7
 
 SETTINGS, SPEC, DATA, TILE, HISTORY = "Settings", "Spec", "Data", "Tile", "History"
 
@@ -318,17 +319,6 @@ _PANEL_SX = {"borderLeft": 1, "borderColor": "divider", "bgcolor": "background.p
 # In a bottom sheet on a touch screen the header's buttons are 44 px touch targets.
 _SHEET_TARGET_SX = {"width": "44px", "height": "44px", "minWidth": "44px"}
 
-# MenuButton items take no colour, so the destructive last entry is styled by position.
-_DANGER_LAST_ITEM = """
-li.MuiMenuItem-root:last-of-type {
-  color: var(--mui-palette-error-main);
-}
-li.MuiMenuItem-root:last-of-type:not(:first-of-type) {
-  border-top: 1px solid var(--mui-palette-divider);
-  margin-top: 4px;
-  padding-top: 8px;
-}
-"""
 
 _SECTION_SX = {"color": "text.secondary", "fontWeight": 500}
 
@@ -666,14 +656,22 @@ def _is_raw_repr(text: str) -> bool:
     return stripped.startswith("<") and stripped.endswith(">")
 
 
-def _table_summary_html(rows: int | None, cols: t.Sequence[str]) -> str:
+def _table_summary_html(
+    rows: int | None, cols: t.Sequence[str], types: t.Sequence[t.Any] | None = None
+) -> str:
+    """Summarise a table: its size and its first columns, each after its type's icon."""
     parts: list[str] = []
     if rows is not None:
         parts.append(f"{rows:,} rows \u00d7 {len(cols)}")
     else:
         parts.append(f"{len(cols):,} {'column' if len(cols) == 1 else 'columns'}")
     if cols:
-        parts.append(_code_list(cols))
+        types = list(types) if types is not None else [None] * len(cols)
+        shown = [
+            f"{column_icon_html(kind)}<code>{_esc(str(name))}</code>"
+            for name, kind in zip(cols[:_MAX_SUMMARY_ITEMS], types, strict=False)
+        ]
+        parts.append(", ".join(shown) + (" …" if len(cols) > _MAX_SUMMARY_ITEMS else ""))
     body = " · ".join(parts)
     return (
         '<div class="fd-inp-data">'
@@ -719,7 +717,9 @@ def summarize_input_html(value: t.Any, port_type: str | None = None) -> str:
         )
     if _is_table(value):
         cols = [safe_str(c) for c in value.columns]
-        return _table_summary_html(int(value.shape[0]), cols)
+        dtypes = getattr(value, "dtypes", None)
+        types = list(dtypes) if dtypes is not None else None
+        return _table_summary_html(int(value.shape[0]), cols, types)
 
     try:
         cols_info = columns_of(value, port_type)
@@ -727,13 +727,14 @@ def summarize_input_html(value: t.Any, port_type: str | None = None) -> str:
         cols_info = None
     if cols_info:
         cols = [name for name, _ in cols_info]
+        types = [kind for _, kind in cols_info]
         shape = getattr(value, "shape", None)
         rows = (
             int(shape[0])
             if isinstance(shape, tuple) and len(shape) == 2 and isinstance(shape[0], int)
             else None
         )
-        return _table_summary_html(rows, cols)
+        return _table_summary_html(rows, cols, types)
 
     tables = held_table_names(value)
     if tables:
@@ -947,15 +948,13 @@ class Inspector(Viewer):
             margin=0,
             sx=_PANEL_SX,
         )
-        # It resizes the frame holding it and the panel, so its sizes count itself.
         self.handle = DockHandle(
             orientation="vertical",
-            min_size=SIDECAR_MIN_WIDTH + HANDLE_WIDTH,
-            max_size=SIDECAR_MAX_WIDTH + HANDLE_WIDTH,
+            min_size=SIDECAR_MIN_WIDTH,
+            max_size=SIDECAR_MAX_WIDTH,
             max_ratio=0.5,
             label="Resize the side panel",
             sizing_mode="stretch_height",
-            width=HANDLE_WIDTH,
             margin=0,
         )
         self.handle.param.watch(self._on_resized, "size")
@@ -1004,7 +1003,7 @@ class Inspector(Viewer):
 
     def _on_resized(self, event):
         if event.new:
-            width = int(event.new) - HANDLE_WIDTH
+            width = int(event.new)
             self.width = max(SIDECAR_MIN_WIDTH, min(SIDECAR_MAX_WIDTH, width))
 
     @property
@@ -1012,7 +1011,7 @@ class Inspector(Viewer):
         """The width the panel takes beside the canvas: open, folded or 0 when hidden."""
         if not self.visible:
             return 0
-        return FOLDED_WIDTH if self.collapsed else self.width + HANDLE_WIDTH
+        return FOLDED_WIDTH if self.collapsed else self.width
 
     def open_tab(self, instance_id: str, tab: str, turn_id: str | None = None):
         """Show *tab* of the component *instance_id*, now if it is shown or else once selected.
@@ -1369,14 +1368,14 @@ class Inspector(Viewer):
                 icon="more_vert",
                 icon_size="18px",
                 description="More actions",
-                items=menu_items,
+                items=with_danger_last(menu_items),
                 size="small",
                 variant="text",
                 color="default",
                 margin=0,
                 align="center",
                 sx={**_OVERFLOW_SX, **_SHEET_TARGET_SX} if self.sheet else _OVERFLOW_SX,
-                stylesheets=[_DANGER_LAST_ITEM],
+                stylesheets=menu_stylesheets(danger_last=True),
                 css_classes=["fd-inspector-menu"],
             )
             if on_menu is not None:
@@ -1538,6 +1537,8 @@ class Inspector(Viewer):
         action = item.get("action") if isinstance(item, dict) else None
         if action == "duplicate":
             self._duplicate_component(instance_id)
+        elif action in ("move", "copy"):
+            self.editor.offer_move([instance_id], action)
         elif action == "remove":
             self.editor.remove_component(instance_id)
         elif isinstance(action, str) and action.startswith("node:"):
@@ -1574,6 +1575,26 @@ class Inspector(Viewer):
         )
         button.on_click(lambda _event: self._group(instance_ids))
         objects.append(button)
+        if editor.may_move():
+            move_button = pmui.Button(
+                label="Move to…",
+                icon="drive_file_move",
+                variant="outlined",
+                margin=(8, 8, 0, 0),
+                sx={"textTransform": "none"},
+                css_classes=["fd-selection-move"],
+            )
+            copy_button = pmui.Button(
+                label="Copy to…",
+                icon="file_copy",
+                variant="outlined",
+                margin=(8, 0, 0, 0),
+                sx={"textTransform": "none"},
+                css_classes=["fd-selection-copy"],
+            )
+            move_button.on_click(lambda _event: editor.offer_move(instance_ids, "move"))
+            copy_button.on_click(lambda _event: editor.offer_move(instance_ids, "copy"))
+            objects.append(pn.Row(move_button, copy_button, margin=0))
         objects.append(
             _caption(
                 f"{len(grouped)} of them already belong to a group. Ungroup them first."
@@ -1679,6 +1700,13 @@ class Inspector(Viewer):
         menu_items: list[dict] = [
             {"label": "Duplicate", "icon": "content_copy", "action": "duplicate"}
         ]
+        if editor.may_move():
+            menu_items.extend(
+                [
+                    {"label": "Move to…", "icon": "drive_file_move", "action": "move"},
+                    {"label": "Copy to…", "icon": "file_copy", "action": "copy"},
+                ]
+            )
         menu_items.extend(
             {"label": action.label, "icon": action.icon, "action": f"node:{action.key}"}
             for action in editor.node_actions(instance_id)
@@ -2716,7 +2744,7 @@ class Inspector(Viewer):
         self.expand_button.visible = collapsed
         self.handle.visible = not collapsed
         self._panel.width = FOLDED_WIDTH if collapsed else self.width
-        width = FOLDED_WIDTH if collapsed else self.width + HANDLE_WIDTH
+        width = FOLDED_WIDTH if collapsed else self.width
         self._frame.styles = {"flex": "none", "width": f"{width}px", "min-width": f"{width}px"}
         self._sync_badge()
 

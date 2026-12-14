@@ -63,6 +63,7 @@ from panel_flowdash.secret_store import (
     storage_blocked,
 )
 from panel_flowdash.ui.data_table import DataTable
+from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
@@ -148,6 +149,8 @@ class ScheduleDialog(Viewer):
             options={"Send the report": "report", "Alert on a value": "alert"},
             value="report",
             margin=0,
+            sizing_mode="stretch_width",
+            sx={"& .MuiToggleButton-root": {"flex": 1, "whiteSpace": "nowrap"}},
             css_classes=["flowdash-schedule-kind"],
         )
         self._frequency = pmui.Select(
@@ -234,18 +237,13 @@ class ScheduleDialog(Viewer):
             margin=0,
             css_classes=["flowdash-schedule-message"],
         )
-        cancel = pmui.Button(label="Cancel", variant="text", color="default", margin=0)
+        cancel = cancel_button()
         cancel.on_click(lambda _event: self.close())
-        self._save = pmui.Button(
-            label="Save",
-            variant="contained",
-            margin=0,
-            css_classes=["flowdash-schedule-save"],
-        )
+        self._save = primary_button("Save schedule", css_classes=["flowdash-schedule-save"])
         self._save.on_click(lambda _event: self.save())
         self._kind.param.watch(lambda *_e: self._sync(), "value")
         self._frequency.param.watch(lambda *_e: self._sync(), "value")
-        self._dialog = pmui.Dialog(
+        self._dialog = make_dialog(
             pn.Column(
                 self._report,
                 self._kind,
@@ -272,13 +270,9 @@ class ScheduleDialog(Viewer):
                 styles={"gap": "16px"},
                 css_classes=["flowdash-schedule-dialog"],
             ),
-            actions=[pn.layout.HSpacer(), cancel, self._save],
             title="New schedule",
-            title_variant="h5",
-            show_close_button=True,
-            open=False,
-            width_option="sm",
-            sizing_mode="stretch_width",
+            primary=self._save,
+            cancel=cancel,
         )
         self._sync()
 
@@ -438,14 +432,12 @@ class EmailSettingsDialog(Viewer):
         self._message = pmui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
-        cancel = pmui.Button(label="Cancel", variant="text", color="default", margin=0)
+        cancel = cancel_button()
         cancel.on_click(lambda _event: self.close())
-        save = pmui.Button(
-            label="Save", variant="contained", margin=0, css_classes=["flowdash-smtp-save"]
-        )
+        save = primary_button("Save settings", css_classes=["flowdash-smtp-save"])
         save.on_click(lambda _event: self.save())
         self._stored_password: t.Any = None
-        self._dialog = pmui.Dialog(
+        self._dialog = make_dialog(
             pn.Column(
                 pn.Row(self._host, self._port, self._security, margin=0, styles={"gap": "8px"}),
                 pn.Row(self._username, self._password, margin=0, styles={"gap": "8px"}),
@@ -457,13 +449,9 @@ class EmailSettingsDialog(Viewer):
                 styles={"gap": "16px"},
                 css_classes=["flowdash-smtp-dialog"],
             ),
-            actions=[pn.layout.HSpacer(), cancel, save],
             title="Email settings",
-            title_variant="h5",
-            show_close_button=True,
-            open=False,
-            width_option="sm",
-            sizing_mode="stretch_width",
+            primary=save,
+            cancel=cancel,
         )
 
     def open(self):

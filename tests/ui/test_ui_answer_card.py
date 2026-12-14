@@ -20,7 +20,14 @@ from panel_flowdash.component_library import normalize_components
 
 from ..answer_components import CHART_CALLS, COMPONENTS, FOLLOW_UP_CALLS, TABLE_CALLS, by_question
 from ..test_agent_tools import scripted
-from .util import AGENT_RUN_TIMEOUT, DASHBOARD_LOAD_TIMEOUT, ask_button, serve_component
+from .util import (
+    AGENT_RUN_TIMEOUT,
+    DASHBOARD_LOAD_TIMEOUT,
+    ask_button,
+    brightness,
+    serve_component,
+    shown_background,
+)
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -130,6 +137,33 @@ def test_a_chart_answer_has_a_title_caption_and_chart_data_sql_tabs(page, scheme
     ((run, node),) = list(feed._cards)
     feed.answer_card(run, node).show_tab("chart")
     expect(tabs.get_by_role("button", name="Chart")).to_have_attribute("aria-pressed", "true")
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_an_answer_card_is_raised_off_the_page_and_its_content_sits_on_it(page, scheme):
+    store = MemoryAssetStore()
+    chat = _chat(store)
+    apps = []
+    page.emulate_media(color_scheme=scheme)
+    page.set_viewport_size({"width": 1440, "height": 900})
+    _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True,
+           page_options={"dark_theme": scheme == "dark"})  # fmt: skip
+    card = _ask(page, apps)
+
+    page_bg = shown_background(page.locator("body"))
+    cell = shown_background(page.locator(".artifact-cell", has=card).last)
+    # The feed is the page, not a lighter column between the page and its cards:
+    # no background of its own and no dark-mode elevation overlay.
+    assert shown_background(page.locator(".fd-chat-column")) == page_bg
+    feed_card = page.locator(".fd-chat-column .MuiCard-root").first
+    assert feed_card.evaluate("el => getComputedStyle(el).backgroundImage") == "none"
+    # The chart and the composer sit on the card's surface, not in darker wells.
+    assert shown_background(card.locator(".pa-answer-card-body")) == cell
+    assert shown_background(page.locator(".fd-chat-column .MuiOutlinedInput-root")) == cell
+    if scheme == "dark":
+        assert brightness(cell) > brightness(page_bg) + 5
+    else:
+        assert brightness(cell) == brightness(page_bg) == 255
 
 
 def test_add_to_opens_a_menu_upwards_then_adds_and_undoes_from_the_snackbar(page):
