@@ -167,6 +167,10 @@ const NAV_LIST_CLASS = __NAV_LIST_CLASS__
 const SECTION_NAV_CLASS = __SECTION_NAV_CLASS__
 
 // The section a path belongs to: its first segment, as sections own `/<route>/...`.
+// Stands for the destination of a click on another section's rail item, whose
+// path the browser cannot tell but which is in no section shown.
+const LEAVING = "\0"
+
 const sectionOf = (path) => (path ?? "").split("/").filter(Boolean)[0] ?? ""
 
 // The elements under *node* with *className*, looking into shadow roots.
@@ -289,22 +293,27 @@ export function render({ model, el }) {
   }
 
   // Where the latest navigation goes: the server names it once it handles it.
-  const target = () => model.loading_page > 0 ? model.loading_path : destination
+  // A click the server has not acknowledged yet is newer than the path it names.
+  const target = () => {
+    if (destination !== null && model.requests > model.acknowledged) { return destination }
+    return model.loading_page > 0 ? model.loading_path : destination
+  }
 
-  // A section's own navigation stays in view while another of its pages loads,
-  // so only the page beside it is hidden.
   const restore = (el) => {
     const [opacity, visibility] = hiddenBeside.get(el)
+    el.style.transition = "opacity 150ms ease-out"
     el.style.opacity = opacity
     el.style.visibility = visibility
     hiddenBeside.delete(el)
   }
 
+  // A section's own navigation stays in view while another of its pages loads,
+  // so only the page beside it is hidden.
   const keepSectionNav = () => {
     const next = target()
     const content = root?.querySelector(".main-content")
-    const navs = next !== null && content != null && sectionOf(next) === sectionOf(shownPath)
-      ? findAll(content, SECTION_NAV_CLASS) : []
+    const within = next !== null && content != null && sectionOf(next) === sectionOf(shownPath)
+    const navs = !within ? [] : keptNav.length && keptNav.every((nav) => nav.isConnected) ? keptNav : findAll(content, SECTION_NAV_CLASS)
     const hide = navs.length ? besides(navs, content) : []
     keptNav = hide.length ? navs : []
     for (const el of [...hiddenBeside.keys()]) {
@@ -442,6 +451,7 @@ export function render({ model, el }) {
   const destinationOf = (target) => {
     if (target.tagName === "A") { return new URL(target.href, window.location.href).pathname }
     if (target.matches('.pmui-rail-item:is([aria-current="page"], .Mui-selected)')) { return shownPath }
+    if (target.matches(".pmui-rail-item:not([aria-haspopup])")) { return LEAVING }
     return null
   }
 

@@ -571,3 +571,34 @@ def test_a_sections_navigation_hides_with_its_page_when_leaving_it(
     expect(page.locator(".fd-nav-bar")).to_be_visible()
     expect(page.locator(spec["nav"])).to_be_hidden()
     expect(page.locator(".fd-nav-progress")).to_be_hidden(timeout=HOLD * 5000)
+
+
+@pytest.mark.parametrize("section", list(_SECTIONS))
+def test_a_click_leaving_the_section_overrides_a_pending_move_within_it(
+    page, tmp_path, slow_pages, section
+):
+    spec = _SECTIONS[section]
+    _serve_sections(page, tmp_path, spec["start"])
+    expect(page.locator(spec["nav"])).to_be_visible()
+    slow_pages()
+
+    spec["next"](page)
+    expect(page.locator(".fd-nav-bar")).to_be_visible()
+    expect(page.locator(spec["nav"])).to_be_visible()
+    # Shortly after the click, before the server can answer it.
+    page.evaluate(
+        f"""() => {{
+            const find = {_FIND};
+            const host = find(".fd-nav-progress").getRootNode().host;
+            document.addEventListener("click", () => {{
+                setTimeout(() => {{
+                    window.__kept = host.hasAttribute("data-fd-keep-section-nav");
+                }}, 20);
+            }}, {{once: true}});
+        }}"""
+    )
+    page.locator(".pmui-rail-item").get_by_text("Home", exact=True).click()
+    page.wait_for_function("window.__kept !== undefined")
+    assert page.evaluate("window.__kept") is False
+    expect(page.locator(spec["nav"])).to_be_hidden()
+    expect(page.locator(".fd-nav-progress")).to_be_hidden(timeout=HOLD * 10000)
