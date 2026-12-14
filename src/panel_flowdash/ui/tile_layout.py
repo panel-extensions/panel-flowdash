@@ -28,6 +28,15 @@ GRID_CONTENT_CSS = """
   height: auto !important;
   min-height: 100% !important;
 }
+.muuri-no-handles .muuri-grid-item:has(> .fd-packed) {
+  overflow: visible;
+  pointer-events: none;
+}
+.muuri-no-handles .fd-packed > .flowdash-tile {
+  pointer-events: auto;
+  max-width: var(--fd-row-limit) !important;
+  translate: var(--fd-row-shift);
+}
 """
 
 HIDDEN = "hidden"

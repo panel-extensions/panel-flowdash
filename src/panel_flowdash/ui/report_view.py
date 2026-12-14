@@ -34,6 +34,7 @@ import param
 from panel.custom import JSComponent
 from panel.viewable import Viewable, Viewer
 
+from panel_flowdash.auto_layout import KPI_MAX_WIDTH
 from panel_flowdash.global_filters import filter_label
 from panel_flowdash.report import (
     block_kind,
@@ -983,6 +984,7 @@ class ReportView(Viewer):
             ["ask_report", "ask_report_models", "read_only"],
         )
         self._sync_ask_controls()
+        editor.settings.param.watch(self.schedule, "compact_rows")
         editor._flow.param.watch(self._on_canvas_selection, "selection")
         # A node's provenance can come to warn about its numbers after a run, which its caption
         # says. The view lives as long as the editor, so the listener is never removed.
@@ -1859,8 +1861,10 @@ class ReportView(Viewer):
             if isinstance(obj, pn.FlexBox) and "fd-report-kpis" in obj.css_classes
         }
 
+        compact = self.editor.settings.compact_rows
+
         def flush():
-            if len(run) > 1:
+            if len(run) > 1 or (run and compact):
                 for obj in run:
                     if obj.styles.get("flex") != "1 1 140px" or obj.styles.get("min-width") != "0":
                         obj.styles = {**obj.styles, "flex": "1 1 140px", "min-width": "0"}
@@ -1876,6 +1880,12 @@ class ReportView(Viewer):
                         sizing_mode="stretch_width",
                         css_classes=["fd-report-kpis"],
                     )
+                row.justify_content = "center" if compact else "flex-start"
+                row.stylesheets = (
+                    [f".fd-report-kpi {{ max-width: {KPI_MAX_WIDTH}px !important; }}"]
+                    if compact
+                    else []
+                )
                 rows.append(row)
             else:
                 rows.extend(run)

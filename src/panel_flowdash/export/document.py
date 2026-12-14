@@ -149,6 +149,7 @@ class ExportDocument:
     title: str
     provenance: Provenance
     blocks: list[Block] = field(default_factory=list)
+    compact_rows: bool = False
 
     def walk(self) -> t.Iterator[Block]:
         """Yield every block, those in sections included, in document order."""
@@ -165,6 +166,7 @@ class ExportDocument:
         """Return the document as JSON-serializable data, bytes as base64 and each block with its ``type``."""
         return {
             "title": self.title,
+            **({"compact_rows": True} if self.compact_rows else {}),
             "provenance": {
                 **asdict(self.provenance),
                 "generated_at": self.provenance.generated_at.isoformat(),

@@ -6,6 +6,7 @@ import base64
 import html
 from string import Template
 
+from panel_flowdash.auto_layout import KPI_MAX_WIDTH
 from panel_flowdash.export.document import (
     KPI,
     Block,
@@ -244,12 +245,18 @@ def provenance_html(document: ExportDocument) -> str:
 def write_html(document: ExportDocument) -> str:
     """Return *document* as one self-contained HTML page, with a print stylesheet."""
     body = _blocks(document.blocks, 1)
+    styles = STYLESHEET
+    if document.compact_rows:
+        styles += (
+            "@media screen { .fd-kpis { justify-content: center; } "
+            f".fd-kpi {{ max-width: {KPI_MAX_WIDTH}px; }} }}"
+        )
     return (
         "<!doctype html>\n"
         '<html lang="en">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f'<meta name="generator" content="{_e(document.provenance.generator)}">\n'
-        f"<title>{_e(document.title)}</title>\n<style>{STYLESHEET}</style>\n</head>\n"
+        f"<title>{_e(document.title)}</title>\n<style>{styles}</style>\n</head>\n"
         f'<body>\n<main>\n<h1 class="fd-title">{_e(document.title)}</h1>\n'
         f"{provenance_html(document)}\n{body}\n</main>\n</body>\n</html>\n"
     )

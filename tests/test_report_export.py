@@ -645,6 +645,12 @@ class TestWriters:
         assert '<div class="fd-kpi-value">$1,234.60</div>' in page
         assert "Generated " in page and "<script" not in page
 
+    def test_compact_kpi_rows_in_static_html(self, editor):
+        editor.settings.compact_rows = True
+        page = export_report(editor, "html").data.decode()
+        assert ".fd-kpis { justify-content: center; }" in page
+        assert ".fd-kpi { max-width: 320px; }" in page
+
     def test_markdown(self, editor):
         text = export_report(editor, "md", include_pending=True).data.decode()
         assert text.startswith("# Sales review\n")

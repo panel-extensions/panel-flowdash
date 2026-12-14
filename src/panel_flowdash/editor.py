@@ -1599,6 +1599,13 @@ class FlowDash(Viewer):
         leave them out of your layout while `fullscreen` is on.""",
     )
 
+    compact_rows = param.Boolean(
+        default=False,
+        doc="""
+        Whether to compact rows of KPIs by default for dashboards and reports
+        that do not store a ``compact_rows`` setting.""",
+    )
+
     controls_position = param.Selector(
         default="top",
         objects=["top", "left"],
@@ -4398,6 +4405,7 @@ class FlowDash(Viewer):
             tile = self._inspect_tiles[instance_id] = self._make_tile(
                 item, spec, view, bounds, tile=loading
             )
+        tile.row_limit = self._row_limit(tile)
         tile.set_chrome(not self._tile_grid.editable)
         tile.set_style(framed=self._tile_framed(item), titled=self._tile_titled(item))
         tile.set_stale(self._code_stale(instance_id))
@@ -4439,6 +4447,7 @@ class FlowDash(Viewer):
         )
 
     @param.depends(
+        "compact_rows",
         "controls_position",
         "header_layout",
         "node_previews",
@@ -4458,6 +4467,7 @@ class FlowDash(Viewer):
 
     def _layout_defaults(self) -> dict[str, t.Any]:
         return {
+            "compact_rows": self.compact_rows,
             "controls_position": self.controls_position,
             "header_layout": self.header_layout,
             "node_previews": self.node_previews,
@@ -4501,12 +4511,20 @@ class FlowDash(Viewer):
                 if isinstance(card := node.get("view"), NodeCard):
                     card.show_preview = shown
 
-    @param.depends("settings.tile_cards", "settings.tile_titles", watch=True)
+    def _row_limit(self, tile: Tile) -> int | None:
+        if not (tile.compact and self.settings.compact_rows):
+            return None
+        return max(auto_layout.KPI_MAX_WIDTH, (tile.min_width or 0) - auto_layout.TILE_GUTTER)
+
+    @param.depends(
+        "settings.compact_rows", "settings.tile_cards", "settings.tile_titles", watch=True
+    )
     def _sync_tile_style(self):
         # Also fires while the editor is being constructed, before there are tiles.
         tiles = getattr(self, "_inspect_tiles", {})
         for item in getattr(self, "_tile_items", []):
             if (tile := tiles.get(item["instance_id"])) is not None:
+                tile.row_limit = self._row_limit(tile)
                 tile.set_style(framed=self._tile_framed(item), titled=self._tile_titled(item))
 
     def _can_inspect(self) -> bool:

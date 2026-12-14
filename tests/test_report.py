@@ -521,6 +521,26 @@ class TestOps:
 
 
 class TestReportView:
+    @pytest.mark.parametrize("count", [1, 2, 4])
+    def test_compact_rows_group_only_consecutive_kpis(self, editor, count):
+        view = editor.report_view
+        kpis = [pn.Spacer(tags=["kpi"]) for _ in range(count)]
+        chart = pn.Spacer(tags=["chart"])
+        editor.settings.compact_rows = True
+        row, other = view._row_kpis([*kpis, chart])
+        assert row.objects == kpis
+        assert row.justify_content == "center"
+        assert other is chart
+
+        editor.settings.compact_rows = False
+        ordinary, _ = view._row_kpis([*kpis, chart], [row, chart])
+        if count == 1:
+            assert ordinary is kpis[0]
+        else:
+            assert ordinary is row
+            assert ordinary.justify_content == "flex-start"
+            assert not ordinary.stylesheets
+
     def test_values_are_marked_as_chips_and_stay_literal(self, editor):
         html = render_report_text(editor, "In {{ m.label }} x", value_class="v")
         assert html == '<p>In <span class="v">&lt;b&gt;EMEA&lt;/b&gt;</span> x</p>\n'

@@ -910,7 +910,10 @@ class _Builder:
                 add(self.turn(turn, turn_outputs))
         close()
         return ExportDocument(
-            title=resolved.title, provenance=self.provenance(filters), blocks=top
+            title=resolved.title,
+            provenance=self.provenance(filters),
+            blocks=top,
+            compact_rows=editor.settings.compact_rows,
         )
 
     def turn(self, turn, turn_outputs) -> list[Block]:

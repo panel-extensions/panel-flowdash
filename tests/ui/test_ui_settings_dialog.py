@@ -177,12 +177,16 @@ def test_tile_switches_change_the_tile_settings(page, tmp_path):
     expect(titles).to_be_enabled()
     dialog.get_by_role("switch", name="Frame tiles").click()
     expect(titles).to_be_disabled()
+    compact = dialog.get_by_role("switch", name="Compact rows")
+    expect(compact).not_to_be_checked()
+    compact.click()
     dialog.get_by_role("button", name="Save settings").click()
 
     wait_until(
         lambda: store._load_any(dashboard.asset_id).settings.get("tile_cards") is False,
         page,
     )
+    assert store._load_any(dashboard.asset_id).settings["compact_rows"] is True
 
 
 def test_refresh_presets_set_the_period_and_save_it(page, tmp_path):

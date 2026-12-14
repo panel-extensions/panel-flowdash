@@ -66,6 +66,14 @@ class DashboardSettings(param.Parameterized):
         value in one line. Defaults to the editor's ``node_previews``.""",
     )
 
+    compact_rows = param.Boolean(
+        default=False,
+        label="Compact rows",
+        doc="""
+        Centre rows of KPIs and limit each card to 320 pixels while viewing
+        a dashboard or report. Mixed rows keep their grid widths.""",
+    )
+
     tile_cards = param.Boolean(
         default=True,
         label="Show tiles as cards",

@@ -4197,6 +4197,7 @@ class TestDashboardSettings:
     async def test_unknown_keys_survive_a_save(self, editor):
         editor.load_model(_dashboard({"refresh_period": 3, "retired": True}))
         assert editor.save().settings == {
+            "compact_rows": False,
             "controls_position": "top",
             "description": "",
             "header_layout": "compact",
@@ -4237,6 +4238,7 @@ class TestDashboardSettings:
         editor.settings.param.update(refresh_period=45, accent="red")
         saved = editor.save()
         assert saved.settings == {
+            "compact_rows": False,
             "controls_position": "top",
             "description": "",
             "header_layout": "compact",
@@ -4272,6 +4274,7 @@ class TestDashboardSettings:
         editor.load_model(_dashboard({"refresh_period": 15}))
         data = editor.export_dashboard()
         assert data["settings"] == {
+            "compact_rows": False,
             "controls_position": "top",
             "description": "",
             "header_layout": "compact",
@@ -4311,6 +4314,7 @@ class TestSettingsForm:
         editor = FlowDash(COMPONENTS, notifications=False, settings_class=BrandSettings)
         form = editor._settings_view._extra_form
         assert set(form._widgets) == {
+            "compact_rows",
             "controls_position",
             "header_layout",
             "node_previews",

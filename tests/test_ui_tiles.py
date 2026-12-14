@@ -227,6 +227,40 @@ class TestTileFrame:
     def test_setting_is_offered_in_the_settings_form(self, editor):
         assert {"tile_cards", "tile_titles"} <= set(editor._settings_view._extra_form._widgets)
 
+    def test_compact_rows_is_a_dashboard_setting(self):
+        editor = FlowDash(notifications=False)
+        editor.add_component("Widgets/KPI")
+        (tile,) = _view_tiles(editor).values()
+        assert tile.row_limit is None
+        assert "compact_rows" in editor._settings_view._extra_form._widgets
+        editor.settings.compact_rows = True
+        assert tile.row_limit == 320
+        assert not tile.titled
+        other = FlowDash(notifications=False)
+        other.load_model(editor.to_model())
+        assert other.settings.compact_rows
+        other.load_model(AssetModel(asset_id="b", user_id="u", title="B"))
+        assert not other.settings.compact_rows
+
+    @pytest.mark.parametrize("minimum, limit", [(150, 320), (400, 400)])
+    def test_compact_limit_respects_a_kpis_minimum_without_counting_the_gutter(
+        self, minimum, limit
+    ):
+        @register(page=False, component=True, tags=["indicator"], min_size={"width": minimum})
+        def indicator(config):
+            return pn.pane.Markdown("42")
+
+        editor = FlowDash(
+            {"Test/indicator": indicator, "Test/chart": Chart},
+            notifications=False,
+            compact_rows=True,
+        )
+        kpi = editor.add_component("Test/indicator")
+        chart = editor.add_component("Test/chart")
+        editor.mode = "dashboard"
+        assert editor._inspect_tiles[kpi].row_limit == limit
+        assert editor._inspect_tiles[chart].row_limit is None
+
     def test_arranging_leaves_the_frame_to_the_grid(self, editor):
         instance_id = editor.add_component("Test/source")
         editor.mode = "dashboard"

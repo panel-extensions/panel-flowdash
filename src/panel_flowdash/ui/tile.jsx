@@ -144,12 +144,83 @@ function MoreMenu({items, label, onAction}) {
   )
 }
 
+// Muuri owns the slots, including responsive wrapping and stacks. Move just
+// the frames inside them, so freeing space never pulls another row up.
+const compactGrids = new WeakMap()
+
+function packFrames(grid, limits) {
+  const boxes = [...grid.querySelectorAll(":scope > .muuri-grid-item:not(.muuri-item-hidden)")]
+    .map(item => ({item, rect: item.getBoundingClientRect()}))
+    .filter(({rect}) => rect.width && rect.height)
+    .sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left)
+  for (const {slot} of limits.values()) { slot.classList.remove("fd-packed") }
+  for (let i = 0; i < boxes.length;) {
+    const first = boxes[i].rect
+    let bottom = first.bottom
+    const row = []
+    while (i < boxes.length && boxes[i].rect.top < bottom) {
+      const {item, rect} = boxes[i++]
+      bottom = Math.max(bottom, rect.bottom)
+      row.push({...limits.get(item), rect})
+    }
+    if (row.some(({limit, rect}) => !limit || rect.top !== first.top)) { continue }
+    const spare = row.map(({limit, rect}) => Math.max(0, rect.width - limit))
+    let shift = spare.reduce((sum, width) => sum + width, 0) / 2
+    if (!shift) { continue }
+    for (const [j, {slot, limit}] of row.entries()) {
+      slot.style.setProperty("--fd-row-shift", `${shift}px`)
+      slot.style.setProperty("--fd-row-limit", `${limit}px`)
+      slot.classList.add("fd-packed")
+      shift -= spare[j]
+    }
+  }
+}
+
+function compactRow(el, limit) {
+  const item = el.closest(".muuri-grid-item")
+  if (!item) { return }
+  const grid = item.parentElement
+  if (!compactGrids.has(grid)) {
+    const limits = new Map()
+    let frame
+    const schedule = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => packFrames(grid, limits))
+    }
+    const resize = new ResizeObserver(schedule)
+    resize.observe(grid)
+    const moves = new MutationObserver(records => {
+      if (records.some(({target}) => target === grid || target.parentElement === grid)) { schedule() }
+    })
+    moves.observe(grid, {subtree: true, childList: true, attributeFilter: ["class", "style"]})
+    compactGrids.set(grid, {limits, schedule, dispose() {
+      resize.disconnect()
+      moves.disconnect()
+      cancelAnimationFrame(frame)
+    }})
+  }
+  const {limits, schedule, dispose} = compactGrids.get(grid)
+  const slot = el.parentElement
+  limits.set(item, {limit, slot})
+  schedule()
+  return () => {
+    slot.classList.remove("fd-packed")
+    limits.delete(item)
+    if (limits.size) { schedule() }
+    else {
+      dispose()
+      compactGrids.delete(grid)
+    }
+  }
+}
+
 export function render({model, view}) {
   const [title] = model.useState("title")
   const [subtitle] = model.useState("subtitle")
   const [label] = model.useState("label")
   const [titled] = model.useState("titled")
   const [chrome] = model.useState("chrome")
+  const [limit] = model.useState("row_limit")
   const [status] = model.useState("status_color")
   const [statusLabel] = model.useState("status_label")
   const [stale] = model.useState("stale")
@@ -163,6 +234,10 @@ export function render({model, view}) {
   const object = model.get_child("object")
   const warning = model.get_child("warning")
   const dialog = model.get_child("dialog")
+
+  useEffect(() => {
+    if (chrome && limit) { return compactRow(view.el, limit) }
+  }, [chrome, limit])
 
   useEffect(() => {
     const handler = () => fill(view.get_child_view(model.object))
