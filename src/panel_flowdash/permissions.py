@@ -33,7 +33,6 @@ import dataclasses
 import fnmatch
 import logging
 import os
-import stat
 import threading
 import typing as t
 from collections.abc import Mapping
@@ -415,32 +414,26 @@ _LAST_GOOD: dict[str, tuple[int, dict[str, t.Any]]] = {}
 _LAST_GOOD_LOCK = threading.Lock()
 
 
-def project_permissions(path: str | os.PathLike, strict: bool = False) -> dict[str, t.Any]:
+def project_permissions(path: str | os.PathLike) -> dict[str, t.Any]:
     """Return the ``permissions`` section of the project file at *path*, read again when it changes.
 
     A file that cannot be read or parsed, or whose section is invalid, does
     not loosen anything: the permissions last read from it stay in force,
     logged as an error, and with none read before `PermissionsUnavailable`
     is raised, so callers deny access rather than fall back to defaults.
-    With *strict* it is raised whenever the file can't be read now, for
-    decisions such as handing out the first admin that must see the file
-    as it is. No file at all sets nothing.
+    No file at all sets nothing.
     """
     file = Path(path)
     key = str(file.resolve())
     try:
-        info = file.stat()
-        if not stat.S_ISREG(info.st_mode):
-            raise OSError(f"{file} is not a regular file")
-        stamp = info.st_mtime_ns
+        stamp = file.stat().st_mtime_ns
     except FileNotFoundError:
         return {}
     except OSError as exc:
-        return _last_good(key, exc, strict)
+        return _last_good(key, exc)
     with _LAST_GOOD_LOCK:
         cached = _LAST_GOOD.get(key)
-    # A strict read sees the file as it is: an edit may keep the timestamp.
-    if not strict and cached is not None and cached[0] == stamp:
+    if cached is not None and cached[0] == stamp:
         return cached[1]
     try:
         data, positions = _parse(file.read_text(encoding="utf-8"), key)
@@ -452,17 +445,15 @@ def project_permissions(path: str | os.PathLike, strict: bool = False) -> dict[s
             else {}
         )
     except (ProjectError, SectionError, OSError, UnicodeDecodeError, TypeError, ValueError) as exc:
-        return _last_good(key, exc, strict)
+        return _last_good(key, exc)
     with _LAST_GOOD_LOCK:
         _LAST_GOOD[key] = (stamp, value)
     return value
 
 
-def _last_good(key: str, exc: Exception, strict: bool = False) -> dict[str, t.Any]:
+def _last_good(key: str, exc: Exception) -> dict[str, t.Any]:
     with _LAST_GOOD_LOCK:
         cached = _LAST_GOOD.get(key)
-    if strict:
-        raise PermissionsUnavailable(f"The permissions in the project file cannot be read: {exc}")
     if cached is None:
         logger.error("Denying access: the permissions in %s cannot be read: %s", key, exc)
         raise PermissionsUnavailable(

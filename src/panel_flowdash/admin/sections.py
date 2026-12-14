@@ -561,10 +561,9 @@ def claim_admin(
     already used token, ``"taken"`` when the project already has admins
     or admin groups and the server was not started to add one
     (``--admin-link``), and ``"unreadable"`` when an admin source can't be
-    read, the token left unused. *admin_groups* may be a callable reading
-    them, and *other_admins* tells whether admins exist outside the project
-    file (``FLOWDASH_ADMINS``, the user directory); either raising refuses
-    the claim. Checking, using the token and recording the user happen
+    read, the token left unused. *other_admins* tells whether admins exist
+    outside the project file (``FLOWDASH_ADMINS``, the user directory);
+    raising refuses the claim. Checking, using the token and recording the user happen
     under one lock, so of two claims at once only one succeeds. A write
     that fails raises after the token was used.
     """
@@ -575,7 +574,7 @@ def claim_admin(
             # Every source is read before deciding, so one that can't be is never skipped,
             # and --admin-link (`adding_admins_allowed`) overrides admins, not unreadability.
             found = [
-                bool(list(admin_groups() if callable(admin_groups) else admin_groups)),
+                bool(list(admin_groups)),
                 bool(project_admins(project, fresh=True, strict=True)),
                 other_admins is not None and bool(other_admins()),
             ]

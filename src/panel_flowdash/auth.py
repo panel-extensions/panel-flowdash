@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
-import dataclasses
 import functools
 import getpass
 import hashlib
@@ -266,12 +265,6 @@ class Identity:
     system_user: str | None = None
     groups: frozenset[str] = field(default_factory=frozenset)
     user_info: dict[str, Any] = field(default_factory=dict)
-    # What `resolve_identity` built `groups` from, so `regroup` can build
-    # them again from another `AuthConfig`: the provider's groups before
-    # `group_map`, and those the `resolve_groups` callback added. None for
-    # an identity made otherwise.
-    provider_groups: frozenset[str] | None = field(default=None, repr=False, compare=False)
-    callback_groups: frozenset[str] = field(default_factory=frozenset, repr=False, compare=False)
 
     @property
     def user_names(self) -> frozenset[str]:
@@ -1389,7 +1382,6 @@ def resolve_identity(
         system_user=system_user,
         groups=frozenset(groups),
         user_info=user_info,
-        provider_groups=frozenset(raw_idp_groups),
     )
 
     if auth_config.resolve_groups is not None:
@@ -1400,30 +1392,15 @@ def resolve_identity(
             extra = None
         if extra:
             groups |= set(extra)
-            identity = dataclasses.replace(
-                identity, groups=frozenset(groups), callback_groups=frozenset(extra)
+            identity = Identity(
+                user=user,
+                oauth_user=oauth_user,
+                system_user=system_user,
+                groups=frozenset(groups),
+                user_info=user_info,
             )
 
     return identity
-
-
-def regroup(identity: Identity, auth_config: AuthConfig) -> Identity:
-    """Return *identity* with its groups built again as *auth_config* gives them.
-
-    The provider's groups are mapped by its ``group_map`` and joined with
-    its ``user_groups`` entry, so a membership taken away since the
-    identity was resolved no longer counts. The ``resolve_groups``
-    callback is not called again: what it added is kept. An identity
-    `resolve_identity` did not make keeps the groups it was given.
-    """
-    if identity.provider_groups is None:
-        return identity
-    groups = _map_groups(
-        identity.provider_groups, auth_config.group_map, auth_config.unmapped_groups
-    )
-    groups |= set(auth_config.user_groups.get(identity.user, ()))
-    groups |= identity.callback_groups
-    return dataclasses.replace(identity, groups=frozenset(groups))
 
 
 def is_authorized(

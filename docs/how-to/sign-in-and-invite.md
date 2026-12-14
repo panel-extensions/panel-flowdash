@@ -67,19 +67,21 @@ Admins named either way show a lock in Admin › Users, on the person who signs
 in as that name: they can't be demoted or revoked there. Admins made in Admin ›
 Users are kept in the user directory and can be changed there. Who is admin is
 read again when a page opens and before every change in Admin › Users, so
-taking someone out of `general.admins`, `FLOWDASH_ADMINS`, the admin groups or
-the directory applies to their next page and their next change.
+taking someone out of `general.admins`, `FLOWDASH_ADMINS` or the directory
+applies to their next page and their next change.
 
 Without any admin, `flowdash serve` prints a one-time admin link instead: the
 first person who opens it while signed in becomes the admin, recorded in
 `general.admins`. The link is only offered, and only accepted, when every
-place an admin could be named (the project file, its admin groups,
-`FLOWDASH_ADMINS` and the user directory) can be read and names no one.
+place an admin could be named (the project file, `FLOWDASH_ADMINS` and the
+user directory) can be read and names no one.
 `flowdash serve --admin-link` offers it even when admins exist, but still not
 while one of those places can't be read.
-Admin groups (`permissions.admin_groups`, or `admin_groups` in code) make the
-people in them admins once they are in, but don't let anyone in by
-themselves: with invites on, invite them or name them as above.
+Admin groups (`permissions.admin_groups`, or `admin_groups` in code) work as
+before: they make the people in them admins once they are in, but they don't
+let anyone in, and they don't let anyone change Admin › Users. With invites
+on, invite them or name them as above. Admin groups also stop the admin link
+from being offered, as before.
 
 ## Choose who can sign in
 
@@ -108,6 +110,9 @@ The check runs on the server in Panel's `authorize_callback`, whenever a page
 of the app, its `autoload.js` or its websocket is opened, so a link to a
 dashboard does not get around it. Any `authorize_callback` your own code sets
 must let the person in too, and an invite is only used up once it has.
+Someone given access another way before their first sign-in (restored, or
+made admin in Users) keeps that access: the invite is used up without
+changing their role.
 Everything the check reads (the project file's `general`, `users` and
 `database` sections, the saved settings and the people) is read again for
 every request, so a change in Admin or by another process applies to the next
@@ -125,18 +130,17 @@ meanwhile.
 
 No project file is fine, but when the project file itself can't be read,
 everyone is refused, admins included, since who they are can't be told. The
-same holds for a project file the server read that has since been deleted:
-what it said no longer counts until it is back or the server restarts.
+same holds for a project file the server has read or written, including one
+it found in the project directory or one made after it started, that has
+since been deleted: it counts as unreadable until it is back or the server
+restarts, so deleting it doesn't lift the limits it set.
 
 A person whose saved row can't be read (an invalid stored role, say) is
 refused. Since nobody can then tell who the admins are, Users changes nothing
 and the admin link is refused too, while everyone else still gets in as the
 mode says.
 
-The `permissions` section is not part of this check. For admin rights it is
-read again, strictly, when a session starts and before each change in Users:
-an admin group or a group membership taken away there applies at once, and
-while the section can't be read nobody gets admin rights from it.
+The `permissions` section is not part of this check.
 
 An account whose sign-in comes without a verified email gets in only while
 anyone who signs in may, and not at all with Google, which always gives one.

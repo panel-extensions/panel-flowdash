@@ -291,7 +291,6 @@ class Person:
     last_seen: dt.datetime | None = None
     disabled_at: dt.datetime | None = None
     role: str | None = None
-    groups: tuple[str, ...] = ()
     invited_by: str | None = None
     created_at: dt.datetime | None = None
     revoked_at: dt.datetime | None = None
@@ -307,13 +306,12 @@ class Person:
 
 @dataclass(frozen=True)
 class Invite:
-    """An invite of an email address to the workspace, with the role and groups it gives."""
+    """An invite of an email address to the workspace, with the role it gives."""
 
     id: str
     email: str
     workspace: str = WORKSPACE
     role: str = MEMBER
-    groups: tuple[str, ...] = ()
     note: str | None = None
     invited_by: str | None = None
     created_at: dt.datetime | None = None
@@ -333,12 +331,6 @@ class AccessSettings:
     domains: tuple[str, ...] = ()
     contact: str = ""
     locked: frozenset[str] = field(default_factory=frozenset)
-
-
-def _groups(value: t.Any) -> tuple[str, ...]:
-    if isinstance(value, str):
-        value = json.loads(value or "[]")
-    return tuple(sorted(dict.fromkeys(str(g).strip() for g in (value or ()) if str(g).strip())))
 
 
 class UserDirectory:
@@ -372,7 +364,6 @@ class UserDirectory:
             last_seen=_utc(row.last_seen_at),
             disabled_at=_utc(row.disabled_at),
             role=row.role,
-            groups=_groups(row.groups_json) if row.role is not None else (),
             invited_by=row.invited_by,
             created_at=_utc(row.member_since),
             revoked_at=_utc(row.revoked_at),
@@ -397,7 +388,6 @@ class UserDirectory:
             users.c.disabled_at,
             users.c.login,
             members.c.role,
-            members.c.groups_json,
             members.c.invited_by,
             members.c.created_at.label("member_since"),
             members.c.revoked_at,
@@ -510,7 +500,6 @@ class UserDirectory:
         self,
         email: str,
         role: str = MEMBER,
-        groups: Iterable[str] = (),
         *,
         invited_by: str | None = None,
         name: str | None = None,
@@ -521,6 +510,7 @@ class UserDirectory:
         members = self._members
 
         def work(conn):
+            self._lock_email(conn, email)
             user_id = self._user_id(conn, email, name=name)
             exists = conn.execute(
                 sa.select(members.c.user_id).where(
@@ -533,7 +523,7 @@ class UserDirectory:
                         user_id=user_id,
                         workspace=self.workspace,
                         role=_role(role),
-                        groups_json=json.dumps(list(_groups(groups))),
+                        groups_json="[]",
                         invited_by=invited_by,
                         created_at=_now(),
                     )
@@ -547,6 +537,7 @@ class UserDirectory:
         users, members = self._users, self._members
 
         def work(conn):
+            self._lock_email(conn, email)
             row = conn.execute(
                 sa.select(users.c.id).where(users.c.email == normalize_email(email))
             ).first()
@@ -575,6 +566,7 @@ class UserDirectory:
         def work(conn):
             if keep_admins and role != ADMIN:
                 self._keep_admins(conn, email, keep_admins)
+            self._lock_email(conn, email)
             row = conn.execute(
                 sa.select(users.c.id).where(users.c.email == normalize_email(email))
             ).first()
@@ -629,8 +621,9 @@ class UserDirectory:
     def _lock_email(self, conn, email: str) -> None:
         """Hold *email*'s access in this workspace until the transaction *conn* ends.
 
-        Invite, revoke, remove, withdraw and consume take it before they read
-        or write invites, so they run one after the other per address, even
+        Invite, revoke, remove, withdraw, consume, role changes and restore
+        take it before they read or write the address's invites or
+        membership, so they run one after the other per address, even
         when the invite rows they would lock come and go meanwhile. SQLite
         holds the whole database for a write transaction already.
         """
@@ -708,7 +701,7 @@ class UserDirectory:
         return bool(self.db.run(work))
 
     def restore(self, email: str) -> bool:
-        """Give the member *email* their access back, with the role and groups they had."""
+        """Give the member *email* their access back, with the role they had."""
         return self._update_member(email, revoked_at=None, revoked_by=None, removed_at=None)
 
     def remove(self, email: str, by: str | None = None) -> bool:
@@ -759,7 +752,6 @@ class UserDirectory:
             email=row.email,
             workspace=row.workspace,
             role=row.role,
-            groups=_groups(row.groups_json),
             note=row.note,
             invited_by=row.invited_by,
             created_at=_utc(row.created_at),
@@ -771,12 +763,11 @@ class UserDirectory:
         self,
         emails: Iterable[str],
         role: str = MEMBER,
-        groups: Iterable[str] = (),
         *,
         note: str | None = None,
         invited_by: str | None = None,
     ) -> list[Invite]:
-        """Invite each of *emails* with *role* and *groups*, replacing an open invite of theirs.
+        """Invite each of *emails* with *role*, replacing an open invite of theirs.
 
         Returns the invites made. Addresses are compared ignoring case.
         """
@@ -784,7 +775,6 @@ class UserDirectory:
 
         invites = self._invites
         role = _role(role)
-        groups_json = json.dumps(list(_groups(groups)))
         addresses = list(dict.fromkeys(normalize_email(e) for e in emails if is_email(e)))
 
         def work(conn):
@@ -798,7 +788,7 @@ class UserDirectory:
                     "email": email,
                     "workspace": self.workspace,
                     "role": role,
-                    "groups_json": groups_json,
+                    "groups_json": "[]",
                     "note": note or None,
                     "invited_by": invited_by,
                     "created_at": _now(),
@@ -814,7 +804,6 @@ class UserDirectory:
                 email=row["email"],
                 workspace=row["workspace"],
                 role=row["role"],
-                groups=_groups(row["groups_json"]),
                 note=row["note"],
                 invited_by=row["invited_by"],
                 created_at=row["created_at"],
@@ -889,11 +878,13 @@ class UserDirectory:
         return self.db.run(work)
 
     def consume(self, email: str, *, name: str | None = None) -> Invite | None:
-        """Use up the open invite of *email*: make them a member with its role and groups.
+        """Use up the open invite of *email*: make them a member with its role.
 
-        A revoked member invited again gets their access back with the
-        invite's role and groups. Returns the invite, or None if *email* has
-        none. Of two sign-ins at once, only one uses it.
+        A revoked or removed member invited again gets their access back
+        with the invite's role. Someone whose membership became active since
+        the invite was made (made admin or restored meanwhile) keeps it: the
+        invite is retired unused and None returned, as when *email* has no
+        open invite. Of two sign-ins at once, only one uses it.
         """
         import sqlalchemy as sa
 
@@ -901,6 +892,8 @@ class UserDirectory:
         email = normalize_email(email)
 
         def work(conn):
+            # Role changes, restores and revocations of *email* take the same lock,
+            # so the membership read here is the one written below replaces.
             self._lock_email(conn, email)
             row = conn.execute(
                 self.db.lock(
@@ -921,20 +914,33 @@ class UserDirectory:
             )
             if not done.rowcount:
                 return None
+            member = conn.execute(
+                sa.select(members.c.role, members.c.revoked_at, members.c.removed_at).where(
+                    members.c.user_id == user_id, members.c.workspace == self.workspace
+                )
+            ).first()
+            if (
+                member is not None
+                and member.role is not None
+                and member.revoked_at is None
+                and member.removed_at is None
+            ):
+                return None
             values = {
                 "role": row.role,
-                "groups_json": row.groups_json,
+                "groups_json": "[]",
                 "invited_by": row.invited_by,
                 "revoked_at": None,
                 "revoked_by": None,
                 "removed_at": None,
             }
-            updated = conn.execute(
-                sa.update(members)
-                .where(members.c.user_id == user_id, members.c.workspace == self.workspace)
-                .values(**values)
-            )
-            if not updated.rowcount:
+            if member is not None:
+                conn.execute(
+                    sa.update(members)
+                    .where(members.c.user_id == user_id, members.c.workspace == self.workspace)
+                    .values(**values)
+                )
+            else:
                 conn.execute(
                     sa.insert(members).values(
                         user_id=user_id, workspace=self.workspace, created_at=now, **values

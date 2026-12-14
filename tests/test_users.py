@@ -178,7 +178,7 @@ def test_the_users_section_is_checked(tmp_path):
 
 def test_an_invite_matches_ignoring_case_and_the_first_sign_in_uses_it(directory):
     (invite,) = directory.invite(
-        ["Ada@Example.com"], ADMIN, ["analysts"], note="Hi", invited_by="philipp@example.com"
+        ["Ada@Example.com"], ADMIN, note="Hi", invited_by="philipp@example.com"
     )
     assert invite.email == "ada@example.com"
     assert [i.id for i in directory.invites()] == [invite.id]
@@ -192,12 +192,7 @@ def test_an_invite_matches_ignoring_case_and_the_first_sign_in_uses_it(directory
     assert directory.get_invite(invite.id).consumed_at is not None
 
     person = directory.person("ada@example.com")
-    assert (person.role, person.groups, person.name, person.active) == (
-        ADMIN,
-        ("analysts",),
-        "Ada",
-        True,
-    )
+    assert (person.role, person.name, person.active) == (ADMIN, "Ada", True)
     assert person.invited_by == "philipp@example.com"
     assert [p.email for p in directory.people()] == ["ada@example.com"]
 
@@ -247,10 +242,10 @@ def test_roles_revoke_restore_and_remove(directory):
 def test_a_revoked_member_invited_again_gets_access_back(directory):
     directory.add_member("cy@example.com")
     directory.revoke("cy@example.com")
-    directory.invite(["cy@example.com"], ADMIN, ["ops"])
+    directory.invite(["cy@example.com"], ADMIN)
     directory.consume("cy@example.com")
     person = directory.person("cy@example.com")
-    assert (person.active, person.role, person.groups) == (True, ADMIN, ("ops",))
+    assert (person.active, person.role) == (True, ADMIN)
 
 
 def test_the_access_settings_saved_from_admin(directory):
@@ -830,62 +825,14 @@ def test_the_admin_link_is_refused_while_an_admin_source_is_unreadable(tmp_path)
     token = admin_token()
     path.write_text("general:\n  admins: []\n")
     assert claim_admin(project, "auth:eve", token, other_admins=unreadable) == "unreadable"
-    assert claim_admin(project, "auth:eve", token, lambda: unreadable()) == "unreadable"
     assert check_token(token)
 
 
-def test_a_warm_permissions_cache_does_not_let_an_admin_be_claimed(tmp_path):
-    import os
-
-    from panel_flowdash.admin.access import admin_token, check_token, reset_admin_token
-    from panel_flowdash.admin.sections import claim_admin
-    from panel_flowdash.app import FlowDashApp
-    from panel_flowdash.asset_store import MemoryAssetStore
+def test_serve_withholds_the_admin_link_when_the_admins_cannot_be_read(tmp_path):
     from panel_flowdash.auth import AuthConfig
     from panel_flowdash.command.serve import _admins_may_exist, _project_auth_config
 
     path = tmp_path / "flowdash.yaml"
-    path.write_text("general:\n  admins: []\npermissions: {}\n")
-    current = _project_auth_config(AuthConfig(), {}, path, tmp_path)
-    assert current().admin_groups == frozenset()
-    app = FlowDashApp(
-        registry={},
-        project_dir=tmp_path,
-        store=MemoryAssetStore(),
-        auth_config=AuthConfig(),
-        notifications=False,
-        include_builtin_components=False,
-    )
-    assert app._fresh_admin_groups() == frozenset()
-    path.write_text("general:\n  admins: []\npermissions:\n  admin_groups: 5\n")
-    stat = path.stat()
-    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10**9))
-    # The last good permissions still serve requests, but not a first-admin claim.
-    assert current().admin_groups == frozenset()
-    assert _admins_may_exist(current, path, tmp_path) is True
-    assert app._admins_may_exist() is True
-    reset_admin_token()
-    token = admin_token()
-    outcome = claim_admin(
-        app._settings_project(),
-        "auth:eve@example.com",
-        token,
-        lambda: app._fresh_admin_groups(),
-        other_admins=lambda: app._other_admins_exist(strict=True),
-    )
-    assert outcome == "unreadable"
-    assert check_token(token)
-    assert "eve" not in path.read_text()
-
-
-def test_serve_withholds_the_admin_link_when_admin_groups_cannot_be_read(tmp_path):
-    from panel_flowdash.auth import AuthConfig
-    from panel_flowdash.command.serve import _admins_may_exist, _project_auth_config
-
-    path = tmp_path / "flowdash.yaml"
-    path.write_text("permissions:\n  admin_groups: {broken: [}\n")
-    current = _project_auth_config(AuthConfig(), {}, path, tmp_path)
-    assert _admins_may_exist(current, path, tmp_path) is True
     path.write_text("general:\n  admins: 5\n")
     current = _project_auth_config(AuthConfig(), {}, path, tmp_path)
     assert _admins_may_exist(current, path, tmp_path) is True
@@ -1039,7 +986,7 @@ def test_an_edit_keeping_the_timestamp_still_stops_an_admin_claim(tmp_path):
     from panel_flowdash.auth import AuthConfig
 
     path = tmp_path / "flowdash.yaml"
-    path.write_text("general:\n  admins: []\npermissions:\n  admin_groups: []\n")
+    path.write_text("general:\n  admins: []\n")
     app = FlowDashApp(
         registry={},
         project_dir=tmp_path,
@@ -1048,18 +995,18 @@ def test_an_edit_keeping_the_timestamp_still_stops_an_admin_claim(tmp_path):
         notifications=False,
         include_builtin_components=False,
     )
-    assert app._fresh_admin_groups() == frozenset()
+    assert app._admins_may_exist() is False
     stat = path.stat()
-    path.write_text("general:\n  admins: []\npermissions:\n  admin_groups: [owner]\n")
+    path.write_text("general:\n  admins: [own]\n")
     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-    assert app._fresh_admin_groups() == frozenset({"owner"})
+    assert app._admins_may_exist() is True
     reset_admin_token()
     token = admin_token()
     outcome = claim_admin(
         app._settings_project(),
         "auth:eve@example.com",
         token,
-        lambda: app._fresh_admin_groups(),
+        app._admin_groups(),
         other_admins=lambda: app._other_admins_exist(strict=True),
     )
     assert outcome == "taken"
@@ -1178,7 +1125,7 @@ def test_saved_settings_that_are_not_valid_withhold_and_refuse_the_admin_link(tm
         app._settings_project(),
         "auth:eve@example.com",
         token,
-        lambda: app._fresh_admin_groups(),
+        app._admin_groups(),
         other_admins=lambda: app._other_admins_exist(strict=True),
     )
     assert outcome == "unreadable"
@@ -1433,3 +1380,66 @@ def test_two_demotions_at_once_keep_an_admin(pg_directories):
     assert first_outcome.get("value") is True
     assert isinstance(second_outcome.get("error"), users.LastAdmin)
     assert users.directory_admins(first) == ["bo@example.com"]
+
+
+def test_an_invite_in_flight_does_not_demote_the_admin_it_became(oauth, directory):
+    directory.add_member("kim@example.com", ADMIN)
+    directory.see("bo@example.com")
+    directory.invite(["bo@example.com"], MEMBER)
+    gate = _gate(directory)
+    decision = gate.check(_info("bo@example.com"), "bo")
+    assert decision.reason == "invite"
+    # Meanwhile, in Users: Bo is made admin and Kim a member, so Bo is the only admin.
+    directory.add_member("bo@example.com", MEMBER)
+    directory.set_role("bo@example.com", ADMIN, keep_admins=1)
+    directory.set_role("kim@example.com", MEMBER, keep_admins=1)
+    admitted = gate.admit(decision, _info("bo@example.com"), "bo")
+    assert (admitted.allowed, admitted.role) == (True, ADMIN)
+    assert users.directory_admins(directory) == ["bo@example.com"]
+    # The invite is used up, not left to apply later.
+    assert directory.invites() == []
+
+
+def test_a_sign_in_during_a_restore_keeps_the_restored_admin(oauth, pg_directories):
+    import threading
+
+    signing_in, admin = pg_directories
+    admin.add_member("kim@example.com", ADMIN)
+    admin.add_member("bo@example.com", ADMIN)
+    admin.revoke("bo@example.com")
+    admin.invite(["bo@example.com"], MEMBER)
+    decision = _gate(signing_in).check(_info("bo@example.com"), "bo")
+    assert decision.reason == "invite"
+    inside = threading.Event()
+    # Bo is restored as admin while their first sign-in uses the older member invite.
+    _hold(admin, "_lock_email", inside)
+    thread, outcome = _run(lambda: admin.restore("bo@example.com"))
+    assert inside.wait(5)
+    admitted = _gate(signing_in).admit(decision, _info("bo@example.com"), "bo")
+    thread.join(5)
+    assert outcome.get("value") is True
+    assert (admitted.allowed, admitted.role) == (True, ADMIN)
+    assert admin.set_role("kim@example.com", MEMBER, keep_admins=1)
+    assert users.directory_admins(admin) == ["bo@example.com"]
+    assert admin.invites() == []
+
+
+@pytest.mark.parametrize("created_later", [False, True])
+def test_deleting_a_discovered_project_file_keeps_sign_in_limited(
+    oauth, tmp_path, monkeypatch, created_later
+):
+    from panel_flowdash.app import FlowDashApp
+
+    monkeypatch.setattr(pn.config, "authorize_callback", None)
+    path = tmp_path / "flowdash.yaml"
+    if not created_later:
+        path.write_text("users:\n  access: invited\n")
+    FlowDashApp.build_routes(registry={}, project_dir=tmp_path)
+    callback = pn.config.authorize_callback
+    if created_later:
+        assert callback(_info("eve@example.com"), "/") is True
+        path.write_text("users:\n  access: invited\n")
+    assert callback(_info("eve@example.com"), "/") == users.NO_ACCESS_ROUTE
+    path.unlink()
+    assert callback(_info("eve@example.com"), "/") == users.NO_ACCESS_ROUTE
+    assert installed_gate().check(_info("eve@example.com"), "eve").reason == "unavailable"

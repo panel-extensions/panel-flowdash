@@ -238,7 +238,7 @@ class UsersAdmin(Viewer):
     # ------------------------------------------------------------------
 
     def _allowed(self) -> bool:
-        return self._app is not None and self._app._still_admin()
+        return self._app is not None and self._app._manages_users()
 
     def _actor(self) -> str | None:
         return self._app._identity.user if self._app is not None else None

@@ -527,21 +527,3 @@ class TestInAppPendingPermissions:
                 view = await app._render_page((section, "broken"))
                 assert view.title.startswith("You don't have access")
         assert [c.args[0] for c in spy.call_args_list] == [f"{section}.broken"]
-
-
-def test_regroup_builds_the_groups_again_from_another_config():
-    from panel_flowdash.auth import regroup
-
-    config = AuthConfig(
-        group_map={"idp-ops": frozenset({"ops"})},
-        user_groups={"kim": frozenset({"editors"})},
-        resolve_groups=lambda identity: {"extra"},
-    )
-    with panel_session("kim", {"groups": ["idp-ops"]}):
-        identity = resolve_identity(config)
-    assert identity.groups == {"ops", "editors", "extra"}
-    # The membership given in the config is gone, and the provider's group maps elsewhere.
-    fresh = AuthConfig(group_map={"idp-ops": frozenset({"viewers"})})
-    assert regroup(identity, fresh).groups == {"viewers", "extra"}
-    given = Identity(user="kim", groups=frozenset({"ops"}))
-    assert regroup(given, fresh) is given

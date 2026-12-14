@@ -351,9 +351,6 @@ class Project:
     context: Mapping[str, Any] = field(default_factory=dict)
     warnings: list[Problem] = field(default_factory=list)
     _values: dict[str, Any] = field(default_factory=dict, repr=False)
-    # Whether `data` came from the file at `path` (read or written), so its
-    # settings stop counting for strict reads once the file is gone.
-    from_file: bool = field(default=False, repr=False, compare=False)
 
     @property
     def directory(self) -> Path | None:
@@ -433,7 +430,7 @@ class Project:
                     raise ProjectError(problems)
             if target is not None:
                 _write_atomically(target, new_text)
-                self.from_file = True
+                note_file(target)
         for key in list(self._values):
             if key != name and new_data.get(key) != self.data.get(key):
                 del self._values[key]
@@ -832,16 +829,30 @@ def load_project(
             [Problem(f"The project file is not UTF-8 text: {exc.reason}", str(path))]
         ) from None
     project = parse_project(text, path, context, lazy=lazy)
-    project.from_file = True
+    note_file(path)
     return project
 
 
-def file_gone(project: Project) -> bool:
-    """Whether *project* was read from or written to its file and that file is gone now.
+#: The project files this process read or wrote, by `_file_key`. Once one
+#: of them is gone, strict reads refuse rather than take it for a project
+#: with no settings: deleting it must not lift the limits it set.
+_SEEN_FILES: set[str] = set()
 
-    Raises `OSError` when that can't be told, as `file_present` does.
-    """
-    return bool(project.from_file and project.path and not file_present(project.path))
+
+def _file_key(path: str | os.PathLike) -> str:
+    # The directory resolved, the name kept: the same key whether the file is there or not.
+    absolute = os.path.abspath(os.fspath(path))
+    return os.path.join(os.path.realpath(os.path.dirname(absolute)), os.path.basename(absolute))
+
+
+def note_file(path: str | os.PathLike) -> None:
+    """Remember that the project file at *path* was read or written by this process."""
+    _SEEN_FILES.add(_file_key(path))
+
+
+def file_seen(path: str | os.PathLike) -> bool:
+    """Whether this process read or wrote a project file at *path* (see `note_file`)."""
+    return _file_key(path) in _SEEN_FILES
 
 
 def find_project(places: Iterable[Any] = (), cwd: str | os.PathLike | None = None) -> Path | None:
@@ -895,17 +906,19 @@ def current_section(project: Project, name: str, *, strict: bool = False) -> Any
     The file is read again, so what another process wrote since the project
     was loaded counts; without a file, or if it cannot be read, the loaded
     value is returned, unless *strict*, which raises when the file is there
-    but can't be read. None when the section is not in the file.
+    but can't be read or this process read or wrote it before and it is
+    gone (`file_seen`). None when the section is not in the file.
     """
     path = Path(project.path) if project.path else None
     section = sections().get(name)
     if path is not None and section is not None:
         try:
             if not file_present(path):
-                if strict and project.from_file:
+                if strict and file_seen(path):
                     raise OSError(f"The project file {path} is gone")
                 return project.get(name)
             data, _ = parse_project_data(path.read_text(encoding="utf-8"), str(path))
+            note_file(path)
             if name not in data:
                 return None
             return section.loader(Section(name, data[name], project))

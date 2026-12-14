@@ -61,7 +61,6 @@ from panel_flowdash.auth import (
     Identity,
     Permission,
     entry_authorized,
-    regroup,
     resolve_identity,
 )
 from panel_flowdash.comments import Comments, Rights as CommentRights
@@ -104,8 +103,8 @@ from panel_flowdash.project import (
     Project,
     ProjectError,
     current_section,
-    file_gone,
     file_present,
+    file_seen,
     load_project,
 )
 from panel_flowdash.registry import RegistryEntry, build_registry
@@ -1747,24 +1746,16 @@ class FlowDashApp(Viewer):
             self._code_auth_config, self.settings_sources, "auth_config" in self._explicit
         )
 
-    def _read_permissions(self, strict: bool = False) -> dict[str, t.Any]:
+    def _read_permissions(self) -> dict[str, t.Any]:
         """Return the project file's permissions as they are now.
 
         Raises `PermissionsUnavailable` when the file cannot be read and no
         permissions were read from it before, so access is denied rather
-        than left to the defaults; with *strict*, whenever it can't be read.
-        A file the project was read from that is gone raises too: its
-        settings are not kept in its place.
+        than left to the defaults.
         """
         project = self._settings_project()
-        try:
-            if file_gone(project):
-                # What was read from a file that is gone no longer grants anything.
-                raise PermissionsUnavailable(f"The project file {project.path} is gone")
-        except OSError as exc:
-            raise PermissionsUnavailable(str(exc)) from None
         if project.path and pathlib.Path(project.path).exists():
-            return project_permissions(project.path, strict=strict)
+            return project_permissions(project.path)
         try:
             return dict(project.get("permissions") or {})
         except ProjectError as exc:
@@ -1996,20 +1987,39 @@ class FlowDashApp(Viewer):
     def _admin_now(self) -> bool:
         """Whether this session's person is an admin, by every admin source as it is now.
 
-        The permissions and the project file are read again, strictly: a
-        grant removed since startup, or a file that can't be read, gives no
-        admin rights.
+        The admins named in the project file are read again, strictly: one
+        removed since startup, or a file that can't be read, gives no admin
+        rights. Admin groups apply as the permissions give them now.
         """
         try:
-            config = self._fresh_auth_config()
+            permissions = self._read_permissions()
             admins = self._configured_admins(fresh=True, strict=True)
         except Exception:
             logger.exception("Could not read the admins; %s is not admin", self._identity.user)
             return False
-        # The person's groups as the same configuration gives them: one taken
-        # away since the session started no longer counts.
-        identity = regroup(self._identity, config)
-        return is_admin(identity, config.admin_groups, admins) or self._directory_admin()
+        config = effective_auth_config(
+            self._code_auth_config, permissions, self._auth_code_fields()
+        )
+        return is_admin(self._identity, config.admin_groups, admins) or self._directory_admin()
+
+    def _manages_users(self) -> bool:
+        """Whether this session may change who has access, by the admins named as they are now.
+
+        Only ``general.admins``, ``FLOWDASH_ADMINS``, the user directory's
+        admins and whoever used the admin link count: admin groups don't.
+        """
+        if not (self._is_admin and self._admin_possible):
+            return False
+        if self._admin_by_token:
+            return True
+        try:
+            admins = self._configured_admins(fresh=True, strict=True)
+        except Exception:
+            logger.exception(
+                "Could not read the admins; %s can't manage users", self._identity.user
+            )
+            return False
+        return is_admin(self._identity, (), admins) or self._directory_admin()
 
     def _directory_admin(self, identity: Identity | None = None) -> bool:
         """Whether the user directory makes this session's verified email an active admin."""
@@ -2030,27 +2040,13 @@ class FlowDashApp(Viewer):
             return False
         return person is not None and person.active and person.role == user_directory.ADMIN
 
-    def _fresh_admin_groups(self) -> frozenset[str]:
-        """Return the admin groups as the code and the permissions have them now.
-
-        Raises `PermissionsUnavailable` when the permissions can't be read: a
-        grant read at startup is never kept in their place.
-        """
-        return self._fresh_auth_config().admin_groups
-
-    def _fresh_auth_config(self) -> AuthConfig:
-        """Return the `AuthConfig` as the code and the permissions, read strictly, give it now."""
-        return effective_auth_config(
-            self._code_auth_config,
-            self._read_permissions(strict=True),
-            self._auth_code_fields(),
-        )
-
     def _admins_may_exist(self) -> bool:
         """Whether any admin source names an admin, or one can't be read, so no admin link is shown."""
         try:
             in_file = project_admins(self._settings_project(), fresh=True, strict=True)
-            return bool(in_file) | self._other_admins_exist(strict=True)
+            return (
+                bool(self._admin_groups()) | bool(in_file) | self._other_admins_exist(strict=True)
+            )
         except Exception:
             logger.exception("Not showing the admin link: the admins can't all be read")
             return True
@@ -2064,7 +2060,6 @@ class FlowDashApp(Viewer):
             # Every source is read, so one that can't be is never skipped.
             found = [
                 bool(user_directory.env_admins()),
-                bool(self._fresh_admin_groups()),
                 bool(user_directory.directory_admins(self._user_directory())),
             ]
             return any(found)
@@ -2128,7 +2123,7 @@ class FlowDashApp(Viewer):
                 project,
                 entry,
                 token,
-                lambda: self._fresh_admin_groups(),
+                self._admin_groups(),
                 other_admins=lambda: self._other_admins_exist(strict=True),
             )
         except (ProjectError, OSError) as exc:
@@ -6541,6 +6536,9 @@ class FlowDashApp(Viewer):
                 return known
             try:
                 present = file_present(path)
+                if not present and strict and file_seen(path):
+                    # Deleting the file doesn't lift the limits it set.
+                    raise OSError(f"The project file {path} is gone")
             except OSError:
                 if strict:
                     raise

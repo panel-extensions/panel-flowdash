@@ -166,7 +166,7 @@ def _admins_exist(
     """
     try:
         found = [
-            bool(current_auth_config(strict=True).admin_groups),
+            bool(_admin_groups(current_auth_config)),
             bool(_project_admins(project_file, project_dir)),
             _other_admins_exist(),
         ]
@@ -194,12 +194,19 @@ def _project_auth_config(
 
     path = project_file or project_dir / PROJECT_FILE
 
-    def current(strict: bool = False) -> AuthConfig:
-        # Raises PermissionsUnavailable for a broken file with nothing read before, or
-        # with *strict* for any broken file; the authorize callback then denies.
-        return effective_auth_config(auth_config, project_permissions(path, strict), in_code)
+    def current() -> AuthConfig:
+        # Raises PermissionsUnavailable for a broken file with nothing read before; the
+        # authorize callback then denies.
+        return effective_auth_config(auth_config, project_permissions(path), in_code)
 
     return current
+
+
+def _admin_groups(current) -> frozenset[str]:
+    try:
+        return current().admin_groups
+    except Exception:
+        return frozenset()
 
 
 def _resolve_store(

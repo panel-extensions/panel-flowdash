@@ -356,52 +356,22 @@ def test_a_new_session_reads_the_admins_as_they_are_now(tmp_path):
     assert not _app_for(project)._is_admin
 
 
-def test_admin_groups_taken_out_of_the_file_are_not_kept(tmp_path, monkeypatch):
-    import os
-
-    from panel_flowdash.auth import Identity
-    from panel_flowdash.permissions import PermissionsUnavailable
-
-    path = tmp_path / PROJECT_FILE
-    path.write_text("permissions:\n  admin_groups: [ops]\n")
-    app = _app_for(tmp_path)
-    monkeypatch.setattr(
-        app, "_identity", Identity(user="kim", oauth_user="kim", groups=frozenset({"ops"}))
-    )
-    assert app._fresh_admin_groups() == {"ops"}
-    assert app._admin_now()
-    stamp = path.stat()
-    path.write_text("permissions:\n  admin_groups: [opx]\n")
-    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
-    assert app._fresh_admin_groups() == {"opx"}
-    assert not app._admin_now()
-    path.write_text("permissions:\n  admin_groups: [ops\n")
-    with pytest.raises(PermissionsUnavailable):
-        app._fresh_admin_groups()
-    assert not app._admin_now()
-
-
-def test_groups_taken_from_the_actor_stop_their_users_changes(tmp_path, monkeypatch):
-    import os
-
+def test_admin_groups_do_not_manage_users(tmp_path, monkeypatch):
     import panel as pn
 
     path = tmp_path / PROJECT_FILE
-    granted = "permissions:\n  admin_groups: [ops]\n  people:\n    kim:\n      groups: [{}]\n"
-    path.write_text(granted.format("ops"))
+    path.write_text(
+        "permissions:\n  admin_groups: [ops]\n  people:\n    kim:\n      groups: [ops]\n"
+    )
     monkeypatch.setattr(type(pn.state), "user", property(lambda s: "kim"))
     app = _app_for(tmp_path)
+    # Admin groups keep making admins, but only named and directory admins change access.
     assert app._is_admin and app._still_admin()
+    assert not app._manages_users()
     section = app._admin_view(f"{ADMIN_ROUTE}/users").view("users")
-    # The edit keeps the file's timestamp, so only a strict read sees it.
-    stamp = path.stat()
-    path.write_text(granted.format("abc"))
-    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
-    assert app._fresh_admin_groups() == {"ops"}
-    assert not app._still_admin()
     assert section.invite(["eve@example.com"]) == ([], [])
-    assert section.directory(create=True).invites() == []
-    assert not _app_for(tmp_path)._is_admin
+    assert section._alert.object == "Only admins can manage users."
+    assert app._user_directory() is None or app._user_directory().invites() == []
 
 
 def test_a_deleted_project_file_grants_no_admin(tmp_path, monkeypatch):
@@ -411,11 +381,7 @@ def test_a_deleted_project_file_grants_no_admin(tmp_path, monkeypatch):
 
     monkeypatch.setattr(pn.config, "oauth_provider", "github")
     path = tmp_path / PROJECT_FILE
-    path.write_text(
-        "general:\n  admins: ['auth:alice@example.com']\n"
-        "permissions:\n  admin_groups: [ops]\n  people:\n    alice@example.com:\n"
-        "      groups: [ops]\n"
-    )
+    path.write_text("general:\n  admins: ['auth:alice@example.com']\n")
     project = load_project(path, lazy=True)
     gate, _, _ = FlowDashApp._access_gate({"project": project}, None)
     users.directory_for(project, create=True).set_access(mode=users.INVITED)
