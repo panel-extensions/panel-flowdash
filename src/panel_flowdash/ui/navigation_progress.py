@@ -319,7 +319,19 @@ export function render({ model, el }) {
     document.removeEventListener("keydown", onKey, true)
     window.removeEventListener("popstate", onPopState)
   })
-  sync()
+  // Set up as soon as the page is in the document, so the first navigation
+  // finds the styles and overlay in place.
+  let attempts = 0
+  const attach = () => {
+    const target = pageRoot()
+    if (target !== null) {
+      build(target)
+      sync()
+    } else if (attempts++ < 100) {
+      requestAnimationFrame(attach)
+    }
+  }
+  attach()
 }
 """.replace("__CSS__", json.dumps(_CSS))
 

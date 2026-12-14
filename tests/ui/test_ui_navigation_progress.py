@@ -68,16 +68,20 @@ def store():
     return store
 
 
-@pytest.fixture
-def slow_chats(monkeypatch):
-    """Hold the server for two seconds while it builds /chats."""
+def _hold_chats(monkeypatch, seconds):
+    """Hold the server for *seconds* while it builds /chats."""
     chats_page = FlowDashApp._chats_page
 
     def slow_chats_page(self, *args, **kwargs):
-        time.sleep(HOLD)
+        time.sleep(seconds)
         return chats_page(self, *args, **kwargs)
 
     monkeypatch.setattr(FlowDashApp, "_chats_page", slow_chats_page)
+
+
+@pytest.fixture
+def slow_chats(monkeypatch):
+    _hold_chats(monkeypatch, HOLD)
 
 
 def _serve(page, store):
@@ -92,6 +96,7 @@ def _serve(page, store):
     )
     page.set_viewport_size({"width": 1280, "height": 800})
     serve_component(page, routes)
+    page.locator(".fd-nav-progress").wait_for(state="attached")
 
 
 def _browse_card(page):
@@ -174,19 +179,20 @@ def test_back_starts_the_loading_state_without_waiting_for_the_server(page, stor
     expect(page.locator(".fd-nav-progress")).to_be_hidden(timeout=10000)
 
 
-def test_a_stalled_navigation_says_so_and_retries(page, store, slow_chats, monkeypatch):
+def test_a_stalled_navigation_says_so_and_retries(page, store, monkeypatch):
+    _hold_chats(monkeypatch, 2 * HOLD)
     monkeypatch.setattr(NavigationProgress.param.slow_after, "default", 1000)
     _serve(page, store)
     _chats_rail_item(page).click()
 
     slow = page.get_by_text("Still loading. The server is slow to respond.")
-    expect(slow).to_be_visible(timeout=HOLD * 1000)
+    expect(slow).to_be_visible(timeout=2 * HOLD * 1000)
     page.locator(".fd-nav-progress").get_by_role("button", name="Retry").click()
     expect(slow).to_be_hidden()
 
     chat_card = page.locator(".flowdash-chat-card .title").get_by_text(
         "Which manufacturers built the most?"
     )
-    expect(chat_card).to_be_visible(timeout=HOLD * 3000)
+    expect(chat_card).to_be_visible(timeout=6 * HOLD * 1000)
     expect(page.locator(".fd-nav-progress")).to_be_hidden()
     assert urlparse(page.url).path == "/chats"
