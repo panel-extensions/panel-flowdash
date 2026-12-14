@@ -5547,18 +5547,11 @@ class FlowDashApp(Viewer):
     def _retry_navigation(self, navigation: int):
         """Load the page of *navigation* again, superseding its stalled load.
 
-        Only the latest navigation, while its page is still loading and the URL
-        still points at it: a retry that arrives after it ended, or for a click
+        Only the latest navigation, while its page is still loading: a retry that arrives after it ended, or for a click
         that was held back (e.g. to ask about unsaved changes), does nothing.
         """
-        location = pn.state.location
         destination = self._loading_destination
-        if (
-            location is None
-            or destination is None
-            or navigation != self._loading_navigation
-            or (location.pathname, location.search or "") != destination
-        ):
+        if destination is None or navigation != self._loading_navigation:
             return
         self._navigate_to(*destination)
 

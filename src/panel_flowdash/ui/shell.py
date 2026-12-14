@@ -775,6 +775,29 @@ class AppShell:
         nav_active = self._nav_list_active(active)
         if self._nav_list.active != nav_active:
             self._nav_list.active = nav_active
+        self._publish_idle_paths(rail_active, nav_active)
+
+    def _publish_idle_paths(self, rail_active, nav_active):
+        """Tell the browser which selected destinations a click leaves where it is."""
+        progress = getattr(self._app, "_navigation_progress", None)
+        if progress is None:
+            return
+        paths: list[str] = []
+        for items, active in ((self.rail.items, rail_active), (self._nav_list.items, nav_active)):
+            if active is None:
+                continue
+            index = (active,) if isinstance(active, int) else tuple(active)
+            try:
+                item = items[index[0]]
+                if len(index) > 1:
+                    item = item["items"][index[1]]
+            except (IndexError, KeyError, TypeError):
+                continue
+            path = item.get("path") if isinstance(item, dict) else None
+            if isinstance(path, str) and "?" not in path and path not in paths:
+                paths.append(path)
+        if progress.idle_paths != paths:
+            progress.idle_paths = paths
 
     def _drawer_items(self, rail_items: list[dict]) -> list[dict]:
         """Return the rail as a list for the narrow-screen drawer, menus expanded inline."""

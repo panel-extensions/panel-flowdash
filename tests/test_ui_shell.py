@@ -2058,3 +2058,10 @@ class TestBreadcrumbSpec:
         assert BreadcrumbSegment("A", items=[BreadcrumbItem("B", "/b")]).items == (
             BreadcrumbItem("B", "/b"),
         )
+
+
+class TestIdleNavigationPaths:
+    def test_the_selected_destinations_are_published_for_the_browser(self, app):
+        app._shell.refresh("home")
+        progress = app._navigation_progress
+        assert "/" in progress.idle_paths

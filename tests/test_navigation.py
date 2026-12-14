@@ -1459,6 +1459,21 @@ class TestNavigationCover:
         await _until_uncovered(app)
         assert app._current_dashboard.asset_id == slow.asset_id
 
+    async def test_retry_still_loads_after_the_load_rewrote_the_url(self, app):
+        slow = _dashboard(app, "Slow", "Analytics/selector")
+        gate = _GatedLoads(app, "Analytics/selector")
+        app._navigate_to(f"{ASSET_ROUTE_PREFIX}{slow.asset_id}")
+        await gate.started.wait()
+        gate.started.clear()
+        progress = app._navigation_progress
+        stalled = progress.loading_page
+        pn.state.location.pathname = LAUNCHER_ROUTE
+
+        progress._handle_msg({"type": "retry", "navigation": stalled})
+        assert progress.loading_page > stalled
+        gate.release.set()
+        await _until_uncovered(app)
+
     @pytest.mark.parametrize("navigation", [None, 0, "1", True, 7])
     async def test_retry_ignores_a_navigation_that_is_not_loading(self, app, navigation):
         reloads = []

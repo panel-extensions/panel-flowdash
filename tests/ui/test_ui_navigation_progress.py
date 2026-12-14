@@ -329,3 +329,29 @@ def test_opening_a_menu_does_not_start_loading(page, store, opener):
     page.wait_for_timeout(300)
     expect(page.locator(".fd-nav-progress")).to_be_hidden()
     socket.release()
+
+
+def _selected_rail_item(page):
+    return _chats_rail_item(page)
+
+
+def _selected_drawer_row(page):
+    _open_drawer(page)
+    return page.locator(".flowdash-nav-list").get_by_text("Chats", exact=True)
+
+
+@pytest.mark.parametrize("destination", [_selected_rail_item, _selected_drawer_row])
+def test_clicking_the_page_already_shown_does_not_start_loading(page, store, destination):
+    socket = HeldSocket(page)
+    _serve(page, store)
+    _chats_rail_item(page).click()
+    wait_until(lambda: urlparse(page.url).path == "/chats", page)
+    expect(page.locator(".fd-nav-progress")).to_be_hidden(timeout=10000)
+
+    target = destination(page)
+    expect(target).to_be_visible()
+    socket.hold("server")
+    target.click()
+    page.wait_for_timeout(400)
+    expect(page.locator(".fd-nav-progress")).to_be_hidden()
+    expect(page.locator(".main-content")).to_be_visible()

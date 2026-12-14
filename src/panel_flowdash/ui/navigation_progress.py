@@ -288,6 +288,12 @@ export function render({ model, el }) {
   // Elements inside a target that act on their own, such as a card's menu button.
   const CONTROLS = "[aria-haspopup], [aria-expanded], input, textarea, select, [role=checkbox], [role=switch], [role=tab]"
 
+  // The selected destination opens nothing when the URL is already its path, but
+  // does from a deeper route of its section (an open chat -> Chats) or with a query.
+  const leavesPageAsIs = (target) =>
+    target.matches('[aria-current="page"], .Mui-selected') &&
+    window.location.search === "" && model.idle_paths.includes(window.location.pathname)
+
   const navigates = (target, ancestors) => {
     if (target.matches('[aria-haspopup], [aria-expanded], [disabled], [aria-disabled="true"]')) {
       return false
@@ -309,11 +315,9 @@ export function render({ model, el }) {
     if (target.matches(".MuiListItemButton-root")) {
       // Only the drawer's rows, and not a group's, which expands it.
       return ancestors.some((node) => node instanceof Element && node.classList.contains(NAV_LIST_CLASS)) &&
-        !target.querySelector(":scope > .MuiIconButton-root")
+        !target.querySelector(":scope > .MuiIconButton-root") && !leavesPageAsIs(target)
     }
-    // The server opens the route again when it is the one shown, e.g. the rail's
-    // destination for the section shown.
-    return true
+    return !leavesPageAsIs(target)
   }
 
   const targetOf = (event) => {
@@ -409,6 +413,14 @@ class NavigationProgress(JSComponent):
         constant=True,
         doc="""
         CSS selector of the elements whose click navigates.""",
+    )
+
+    idle_paths = param.List(
+        default=[],
+        item_type=str,
+        doc="""
+        Paths of the selected rail and drawer destinations: clicking one while
+        the URL is exactly that path, without a query, opens nothing.""",
     )
 
     spinner_delay = param.Integer(
