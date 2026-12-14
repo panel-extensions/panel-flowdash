@@ -325,18 +325,25 @@ class UsersAdmin(Viewer):
             return None
 
     def _file_section(self) -> dict[str, t.Any]:
-        return users.users_section(self.project)
+        return users.users_section(self.project, strict=True)
 
     def settings(self) -> users.AccessSettings:
-        """Return the access settings in force."""
-        directory = self.directory()
-        saved = {}
-        if directory is not None:
-            try:
-                saved = directory.access()
-            except Exception:
-                saved = {}
-        return users.access_settings(self._file_section(), saved)
+        """Return the access settings in force.
+
+        When they can't be read, the error is shown and invited-only is
+        shown rather than an open default, matching what the gate enforces.
+        """
+        try:
+            directory = self.directory()
+            saved = directory.access() if directory is not None else {}
+            return users.access_settings(self._file_section(), saved)
+        except Exception:
+            logger.exception("The access settings can't be read")
+            self._unreachable = True
+            self._show_error(
+                "The access settings can't be read, so who can sign in is not shown. See the server log."
+            )
+            return users.AccessSettings(mode=users.INVITED)
 
     def _signed_in(self) -> bool:
         return bool(pn.config.oauth_provider)
@@ -388,9 +395,11 @@ class UsersAdmin(Viewer):
         app = self._app
         directory = self.directory()
         members = {}
+        gone: set[str] = set()
         if directory is not None:
             try:
                 members = {p.email: p for p in directory.people()}
+                gone = directory.removed()
             except Exception:
                 logger.exception("The user directory can't be read")
                 self._show_error("The user directory can't be read. See the server log.")
@@ -414,7 +423,9 @@ class UsersAdmin(Viewer):
             admin_groups = set(app._admin_groups())
         locked = self._locked_admins()
         file_people = self._file_people()
-        names = dict.fromkeys([*members, *seen, *locked, *file_people])
+        names = dict.fromkeys(
+            [*members, *(n for n in seen if n not in gone), *locked, *file_people]
+        )
         names.pop("anonymous", None)
         result = {}
         for name in names:
@@ -424,10 +435,7 @@ class UsersAdmin(Viewer):
             fixed = code_groups.get(name, set())
             mine = set(member.groups) if member is not None else set()
             where = locked.get(name)
-            if (
-                where is None
-                and (fixed | file_groups | set(visit.get("groups") or ())) & admin_groups
-            ):
+            if where is None and (fixed | file_groups | mine) & admin_groups:
                 where = "an admin group"
             if where is not None:
                 role = users.ADMIN
@@ -761,7 +769,13 @@ class UsersAdmin(Viewer):
 
         def work(directory):
             if directory_groups != in_directory:
-                self._member(directory, user)
+                member = directory.person(user)
+                if member is None or member.role is None:
+                    self._show_error(
+                        "Groups can only be set for people who have access. Invite them or "
+                        "give them a role first."
+                    )
+                    return False
                 directory.set_groups(user, sorted(directory_groups))
             if file_groups != in_file:
                 self._update_file_person(user, groups=sorted(file_groups) or None)
@@ -825,8 +839,9 @@ class UsersAdmin(Viewer):
             return False
 
         def work(directory):
-            self._member(directory, email)
-            directory.revoke(email, by=self._actor())
+            if not directory.revoke(email, by=self._actor()):
+                self._show_error(SAVE_FAILED)
+                return False
             kept = "kept ownership"
             if take_ownership:
                 kept = f"moved {self._take_over(email)} to {self._actor()}"
@@ -1441,7 +1456,7 @@ class RevokeDialog:
         self.dialog = make_dialog(
             cell(
                 f"<p>{html.escape(email)} won't be able to sign in to {title}.</p>"
-                f'<p>Open sessions end on {first}\'s next click; they see the "no access" page. '
+                f'<p>Open sessions end at {first}\'s next navigation or change they make, or within about 15 seconds when idle; they see the "no access" page. '
                 "Unsaved edits in open tabs are lost.</p>"
                 f"<p>{first} owns <strong>{dashboards} dashboard{'' if dashboards == 1 else 's'} "
                 f"and reports</strong> and <strong>{chats} chat{'' if chats == 1 else 's'}</strong>. "

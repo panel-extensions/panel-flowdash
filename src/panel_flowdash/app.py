@@ -9,7 +9,6 @@ import inspect
 import logging
 import os
 import pathlib
-import time
 import traceback
 import typing as t
 from contextlib import asynccontextmanager, nullcontext
@@ -2009,9 +2008,25 @@ class FlowDashApp(Viewer):
             return False
         return person is not None and person.active and person.role == user_directory.ADMIN
 
+    def _fresh_admin_groups(self) -> frozenset[str]:
+        """Return the admin groups as the permissions have them now, adding those of startup."""
+        try:
+            config = effective_auth_config(
+                self._code_auth_config, self._read_permissions(), self._auth_code_fields()
+            )
+        except Exception:
+            logger.exception("Could not read the admin groups again")
+            return self._admin_groups()
+        return config.admin_groups | self._admin_groups()
+
     def _other_admins_exist(self) -> bool:
         """Whether admins exist outside the project file, failing closed when it can't be told."""
-        if user_directory.env_admins():
+        if user_directory.env_admins() or self._fresh_admin_groups():
+            return True
+        try:
+            project_admins(self._settings_project(), fresh=True)
+        except Exception:
+            logger.exception("Could not tell whether the project file names admins")
             return True
         try:
             return bool(user_directory.directory_admins(self._user_directory()))
@@ -2070,7 +2085,11 @@ class FlowDashApp(Viewer):
         new_project = project_is_new(project)
         try:
             outcome = claim_admin(
-                project, entry, token, self._admin_groups(), other_admins=self._other_admins_exist
+                project,
+                entry,
+                token,
+                self._fresh_admin_groups(),
+                other_admins=self._other_admins_exist,
             )
         except (ProjectError, OSError) as exc:
             logger.warning("Could not record %s as an admin: %s", user, exc)
@@ -2266,15 +2285,23 @@ class FlowDashApp(Viewer):
         gate = self._access_gate_now()
         if gate is None or self._identity.oauth_user is None or not pn.config.oauth_provider:
             return True
-        now = time.monotonic()
-        checked, allowed = getattr(self, "_access_checked", (None, True))
-        if checked is not None and now - checked < self._ACCESS_RECHECK:
-            return allowed
         decision = gate.check(self._identity.user_info, self._identity.oauth_user)
         if not decision.allowed:
             gate.refuse(decision, self._identity.oauth_user)
-        self._access_checked = (now, decision.allowed)
         return decision.allowed
+
+    def _on_document_change(self, event):
+        """Check access before a change the browser sent counts, ending the session when refused."""
+        if getattr(event, "setter", None) is None or getattr(self, "_access_ended", False):
+            return
+        if getattr(self, "_access_checking", False):
+            return
+        self._access_checking = True
+        try:
+            if not self._still_let_in():
+                self._end_session()
+        finally:
+            self._access_checking = False
 
     def _access_gate_now(self) -> user_directory.AccessGate | None:
         gate = getattr(self, "_access_gate_cached", None)
@@ -2296,6 +2323,12 @@ class FlowDashApp(Viewer):
         callback = getattr(self, "_access_callback", None)
         if callback is not None:
             callback.stop()
+        doc = pn.state.curdoc
+        if doc is not None:
+            try:
+                doc.remove_on_change(self._on_document_change)
+            except Exception:
+                logger.debug("Could not remove the access hook", exc_info=True)
         gate = self._access_gate_now()
         target = f"{gate.url_prefix if gate is not None else ''}{user_directory.NO_ACCESS_ROUTE}"
         try:
@@ -2321,6 +2354,7 @@ class FlowDashApp(Viewer):
         self._access_callback = pn.state.add_periodic_callback(
             self._check_access, period=self._ACCESS_RECHECK * 3 * 1000
         )
+        doc.on_change(self._on_document_change)
 
     def _on_admin_saved(self, section: str):
         if section == "theme":

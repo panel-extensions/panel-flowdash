@@ -141,7 +141,10 @@ def _project_admins(project_file: Path | None, project_dir: Path) -> list[str]:
     path = project_file or project_dir / PROJECT_FILE
     if not path.is_file():
         return []
-    return project_admins(_unloaded_project(path, {}))
+    project = _unloaded_project(path, {})
+    if project is None:
+        raise ValueError(f"The project file {path} can't be read")
+    return project_admins(project)
 
 
 def _other_admins_exist() -> bool:
@@ -157,6 +160,19 @@ def _other_admins_exist() -> bool:
         return bool(directory_admins(gate.directory()))
     except DirectoryUnavailable as exc:
         log.warning("Not printing the admin link: %s", exc)
+        return True
+
+
+def _admins_may_exist(current_auth_config, project_file: Path | None, project_dir: Path) -> bool:
+    """Whether any admin source names an admin, or can't be read, so no default link is offered."""
+    try:
+        return bool(
+            _admin_groups(current_auth_config)
+            or _project_admins(project_file, project_dir)
+            or _other_admins_exist()
+        )
+    except Exception as exc:
+        log.warning("Not printing the admin link: the admins can't all be read: %s", exc)
         return True
 
 
@@ -625,11 +641,7 @@ class Serve(_PanelServe):
             allow_adding_admins()
         if options.get("admin_link", True) and (
             args.admin_link
-            or not (
-                _admin_groups(current_auth_config)
-                or _project_admins(project_file, project_dir)
-                or _other_admins_exist()
-            )
+            or not _admins_may_exist(current_auth_config, project_file, project_dir)
         ):
             # Printed from customize_server, once the server is bound to its port.
             self._admin_link_prefix = url_prefix

@@ -206,7 +206,10 @@ def no_access_page(
         settings = users.AccessSettings()
     else:
         decision = gate.decide(info, pn.state.user, consume=False)
-        settings = gate.settings(gate.directory())
+        try:
+            settings = gate.settings(gate.directory())
+        except Exception:
+            settings = users.AccessSettings(mode=users.INVITED)
     prefix = url_prefix.rstrip("/")
     if decision.allowed:
         body = (
@@ -243,14 +246,16 @@ def invite_page(
 ) -> pn.viewable.Viewable:
     """Build the page an invite link opens.
 
-    The gate used the invite up already when the person signed in with its
-    address; this page greets them and opens the app, or explains that the
-    invite is for another address.
+    The page changes nothing: the invite is used up when the person opens
+    the app, once the gate and the host's own check let them in.
     """
     info = pn.state.user_info or {}
     email = users.signed_in_email(info, pn.state.user)
     prefix = url_prefix.rstrip("/")
-    directory = gate.directory() if gate is not None else None
+    try:
+        directory = gate.directory() if gate is not None else None
+    except Exception:
+        directory = None
     invite = None
     if directory is not None and invite_id:
         try:
@@ -260,7 +265,7 @@ def invite_page(
     if gate is None or not pn.config.oauth_provider:
         decision = users.Decision(True, "signed_in")
     else:
-        decision = gate.decide(info, pn.state.user, consume=True)
+        decision = gate.decide(info, pn.state.user, consume=False)
     title = html.escape(branding.title)
     if invite is not None and email and invite.email != email:
         body = (

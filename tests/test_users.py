@@ -603,7 +603,67 @@ def test_the_admin_link_is_taken_when_admins_exist_elsewhere(tmp_path):
     )
 
 
-def test_an_import_keeps_the_destinations_sign_in_settings(tmp_path):
-    from panel_flowdash.project_archive import ACCESS
+def test_revoking_a_nonmember_leaves_a_revoked_membership_in_one_step(directory):
+    directory.see("sam@example.com")
+    assert directory.revoke("sam@example.com", by="ann")
+    person = directory.person("sam@example.com")
+    assert person.revoked_at is not None and not person.active
 
-    assert ("users", None) in ACCESS
+
+def test_a_failed_revoke_leaves_no_membership(directory, monkeypatch):
+    directory.see("sam@example.com")
+    monkeypatch.setattr(directory.db, "run", lambda *a, **k: (_ for _ in ()).throw(OSError("x")))
+    with pytest.raises(OSError):
+        directory.revoke("sam@example.com")
+    monkeypatch.undo()
+    assert directory.person("sam@example.com").role is None
+
+
+def test_a_read_failure_of_the_users_section_is_not_open_access(tmp_path, monkeypatch):
+    from panel_flowdash.project import load_project
+
+    path = tmp_path / "flowdash.yaml"
+    path.write_text("users:\n  access: invited\n")
+    project = load_project(path, {}, lazy=True)
+    original = type(path).read_text
+
+    def fail(self, *args, **kwargs):
+        if self == path:
+            raise OSError("denied")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(type(path), "read_text", fail)
+    with pytest.raises(users.DirectoryUnavailable):
+        users.users_section(project, strict=True)
+
+
+def test_an_unknown_saved_mode_is_not_open_access():
+    with pytest.raises(users.DirectoryUnavailable):
+        users.access_settings({}, {"mode": "everyone"})
+
+
+def test_opening_an_invite_page_changes_nothing(oauth, directory, monkeypatch):
+    from panel_flowdash.ui.access_page import Branding, invite_page
+
+    directory.invite(["ann@example.com"])
+    gate = _gate(directory)
+    monkeypatch.setattr(type(pn.state), "user_info", property(lambda s: _info("ann@example.com")))
+    monkeypatch.setattr(type(pn.state), "user", property(lambda s: "ann"))
+    invite_page(gate, Branding(title="App"), None)
+    assert len(directory.invites()) == 1
+    assert directory.person("ann@example.com") is None
+
+
+def test_the_invite_is_used_only_when_the_host_allows_it(oauth, directory):
+    directory.invite(["ann@example.com"])
+    gate = _gate(directory)
+    assert gate.authorize(_info("ann@example.com"), "/", lambda: False) is False
+    assert len(directory.invites()) == 1
+    assert gate.authorize(_info("ann@example.com"), "/", lambda: True) is True
+    assert directory.invites() == []
+
+
+def test_an_import_without_access_keeps_the_database_that_holds_the_directory():
+    from panel_flowdash import project_archive
+
+    assert "database" in project_archive._DIRECTORY_SECTIONS

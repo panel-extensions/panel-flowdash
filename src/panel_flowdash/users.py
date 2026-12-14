@@ -389,6 +389,12 @@ class UserDirectory:
         rows = self.db.run(lambda conn: conn.execute(query).all(), write=False)
         return [self._person(row) for row in rows]
 
+    def removed(self) -> set[str]:
+        """Return the emails dropped from the list of people, who stay refused."""
+        query = self._people_query().where(self._members.c.removed_at.is_not(None))
+        rows = self.db.run(lambda conn: conn.execute(query).all(), write=False)
+        return {row.email for row in rows}
+
     def person(self, email: str) -> Person | None:
         """Return the person signed in as *email*, with their membership if any, or None."""
         query = self._people_query().where(self._users.c.email == normalize_email(email))
@@ -502,8 +508,39 @@ class UserDirectory:
         return self._update_member(email, groups_json=json.dumps(list(_groups(groups))))
 
     def revoke(self, email: str, by: str | None = None) -> bool:
-        """Revoke the access of the member *email*; their sessions end on their next request."""
-        return self._update_member(email, revoked_at=_now(), revoked_by=by)
+        """Revoke the access of *email*; their sessions end on their next request.
+
+        Someone with no membership yet gets a revoked one in the same
+        transaction, so the revocation holds even in an open mode. Raises when
+        it can't be saved; True once it is.
+        """
+        import sqlalchemy as sa
+
+        members = self._members
+
+        def work(conn):
+            user_id = self._user_id(conn, email)
+            now = _now()
+            done = conn.execute(
+                sa.update(members)
+                .where(members.c.user_id == user_id, members.c.workspace == self.workspace)
+                .values(revoked_at=now, revoked_by=by)
+            )
+            if not done.rowcount:
+                conn.execute(
+                    sa.insert(members).values(
+                        user_id=user_id,
+                        workspace=self.workspace,
+                        role=MEMBER,
+                        groups_json="[]",
+                        revoked_at=now,
+                        revoked_by=by,
+                        created_at=now,
+                    )
+                )
+            return True
+
+        return bool(self.db.run(work))
 
     def restore(self, email: str) -> bool:
         """Give the member *email* their access back, with the role and groups they had."""
@@ -825,7 +862,7 @@ def users_section(project: t.Any, *, strict: bool = False) -> dict[str, t.Any]:
     if project is None:
         return {}
     try:
-        return dict(current_section(project, USERS_SECTION) or {})
+        return dict(current_section(project, USERS_SECTION, strict=strict) or {})
     except (ProjectError, OSError, ValueError) as exc:
         if strict:
             raise DirectoryUnavailable(
@@ -836,6 +873,17 @@ def users_section(project: t.Any, *, strict: bool = False) -> dict[str, t.Any]:
 
 
 _NO_SQL_WARNED = False
+
+
+def _configured(project: t.Any, database: t.Any, database_url: str | None) -> bool:
+    """Whether a database or users URL was set for the directory, so there is one to read."""
+    section = users_section(project) if project is not None else {}
+    return bool(
+        database is not None
+        or database_url
+        or section.get("url")
+        or os.environ.get(USERS_DATABASE_ENV)
+    )
 
 
 def directory_for(
@@ -869,6 +917,10 @@ def directory_for(
     try:
         import sqlalchemy  # noqa: F401
     except ImportError:
+        if _configured(project, database, database_url):
+            raise DirectoryUnavailable(
+                "The user directory needs SQLAlchemy: pip install 'panel-flowdash[sql]'."
+            ) from None
         if not _NO_SQL_WARNED:
             _NO_SQL_WARNED = True
             logger.warning(
@@ -912,7 +964,7 @@ def access_settings(
     )
     mode = section.get("access") or saved.get("mode") or SIGNED_IN
     if mode not in MODES:
-        mode = SIGNED_IN
+        raise DirectoryUnavailable(f"The access mode {mode!r} is not one of {', '.join(MODES)}.")
     domains = section.get("domains") if "domains" in section else saved.get("domains")
     contact = section.get("contact") if "contact" in section else saved.get("contact")
     return AccessSettings(
@@ -1212,7 +1264,7 @@ class AccessGate:
         info = user_info or {}
         name = info.get("name")
         try:
-            directory = self.directory()
+            directory = self.directory(create=True)
             if directory is None:
                 return decision
             if decision.reason == "invite":
@@ -1230,6 +1282,7 @@ class AccessGate:
                     person = directory.person(email)
                     if person is None or not person.active:
                         return Decision(False, "not_invited", email=email)
+                    decision = Decision(True, "member", person.role, email=email)
             directory.see(email, name=name, provider=self.oauth_provider(), subject=_subject(info))
         except Exception:
             logger.exception("Could not update the user directory for %s", email)
@@ -1242,7 +1295,7 @@ class AccessGate:
         account = decision.email or str(user or "").strip() or "unknown"
         workspace = WORKSPACE
         try:
-            directory = self.directory()
+            directory = self.directory(create=True)
             if directory is not None:
                 workspace = directory.workspace
                 first = directory.note_refusal(account, _now().date().isoformat())
@@ -1345,8 +1398,20 @@ def _gate_for(gates: t.Sequence[AccessGate], path: str | None) -> AccessGate | N
         for gate in reversed(gates):
             if gate.serves(path):
                 return gate
-    # A route no app claims gets the strictest answer available: the latest gate's.
     return gates[-1]
+
+
+def _gates_for(gates: t.Sequence[AccessGate], path: str | None) -> list[AccessGate]:
+    """Return the gates that must all let *path* through: its app's, or every one for a route no app claims."""
+    if path:
+        for gate in reversed(gates):
+            if gate.serves(path):
+                return [gate]
+    return list(gates)
+
+
+def _literal_routes(gate: AccessGate) -> set[str]:
+    return {f"{gate.url_prefix}{route}" for route in gate.routes}
 
 
 def install_gate(gate: AccessGate) -> None:
@@ -1365,14 +1430,25 @@ def install_gate(gate: AccessGate) -> None:
         for g in getattr(current, _GATES_ATTR, ())
         if (g.routes, g.url_prefix) != (gate.routes, gate.url_prefix)
     ]
+    for other in gates:
+        if _literal_routes(other) & _literal_routes(gate):
+            raise ValueError(
+                "Two apps in this process serve the same route with different access "
+                "settings; give each its own URL prefix so every request has one gate."
+            )
     gates.append(gate)
 
     def authorize(user_info, path=""):
         host = None if inner is None else (lambda: _call_host(inner, user_info, path))
-        chosen = _gate_for(gates, path)
-        if chosen is None:
+        chosen = _gates_for(gates, path)
+        if not chosen:
             return True if host is None else host()
-        return chosen.authorize(user_info, path, host)
+        result: bool | str = True
+        for one in chosen:
+            result = one.authorize(user_info, path, host)
+            if result is not True:
+                return result
+        return result
 
     setattr(authorize, _GATES_ATTR, tuple(gates))
     authorize._flowdash_inner = inner  # type: ignore[attr-defined]

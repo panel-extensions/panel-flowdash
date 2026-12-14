@@ -94,6 +94,17 @@ def test_a_failed_revoke_moves_no_dashboards(section, store, monkeypatch):
     assert SECRET not in section._alert.object and "hunter2" not in section._alert.object
 
 
+def test_a_failed_revoke_of_an_observed_nonmember_grants_nothing(section, store, monkeypatch):
+    directory = section.directory(create=True)
+    directory.see("sam@example.com")
+    store.create_asset("sam@example.com", "Fleet")
+    monkeypatch.setattr(users.UserDirectory, "revoke", lambda *a, **k: False)
+    assert not section.revoke("sam@example.com", take_ownership=True)
+    assert directory.person("sam@example.com").role is None
+    assert _owners(store) == ["sam@example.com"]
+    assert _actions(section) == []
+
+
 def test_a_revoke_moves_and_counts_the_dashboards(section, store):
     section.directory(create=True).add_member("tom@example.com")
     store.create_asset("tom@example.com", "Fleet")
@@ -137,6 +148,9 @@ def test_file_groups_are_editable_and_code_groups_stay_fixed(section, app):
 
 def test_groups_of_an_email_account_go_to_the_directory(section):
     section._update_file_person("ada@example.com", groups=["ops"])
+    assert not section.set_groups("ada@example.com", ["ops", "dev"])
+    assert section.directory().person("ada@example.com") is None
+    section.directory(create=True).add_member("ada@example.com")
     assert section.set_groups("ada@example.com", ["ops", "dev"])
     assert section.directory().person("ada@example.com").groups == ("dev",)
     assert _file_people(section)["ada@example.com"]["groups"] == ["ops"]
@@ -238,3 +252,15 @@ def test_an_unreachable_directory_is_shown_not_hidden(section, app, monkeypatch)
     assert section._alert.visible
     assert not section.set_role("tom@example.com", users.ADMIN)
     assert "can't be reached" in section._alert.object
+
+
+def test_a_removed_person_stays_off_the_list_despite_a_ledger_visit(section, app, monkeypatch):
+    directory = section.directory(create=True)
+    directory.add_member("tom@example.com")
+    directory.revoke("tom@example.com")
+    assert section.remove("tom@example.com")
+    ledger = app._usage_ledger()
+    monkeypatch.setattr(
+        ledger, "people", lambda: {"tom@example.com": {"groups": [], "last_seen": None}}
+    )
+    assert "tom@example.com" not in section.people()

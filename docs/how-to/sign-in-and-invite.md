@@ -111,8 +111,9 @@ buttons to copy the link again or remove it.
 ## Change roles and revoke access
 
 Each person's row has a menu to make them admin or member, open their activity
-in Audit and revoke access. Revoking ends their open sessions within about
-15 seconds, or at once when they navigate, and, if you choose, makes you the owner of their dashboards and reports.
+in Audit and revoke access. Revoking ends their open sessions at their next navigation or change
+they make in the page, or within about 15 seconds for an idle tab, and, if you
+choose, makes you the owner of their dashboards and reports.
 Their private chats stay private. A revoked person stays in the list, with
 **Restore access** to let them back in. **Remove from list** hides them but
 keeps them refused, whatever the mode; only a new invite or a restore lets them
@@ -124,8 +125,8 @@ the same group names grant sharing, components and models as in
 [Manage Permissions](manage-permissions.md).
 
 Every change goes to the Audit section as an **Access** entry, one per invited
-address, and so does a refused sign-in, once per account per day across all
-processes sharing the directory.
+address, and so does a refused sign-in, once per account per day across the
+processes that share the directory (a process without one counts its own).
 
 ## Where people and invites are kept
 

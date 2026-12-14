@@ -134,6 +134,7 @@ MAX_ENTRY_BYTES = 256 * 1024 * 1024
 ACCESS = (("general", "admins"), ("permissions", None), ("users", None))
 _ACCESS_KEYS = {name: key for name, key in ACCESS if key is not None}
 _ACCESS_SECTIONS = {name for name, key in ACCESS if key is None}
+_DIRECTORY_SECTIONS = {"database"}
 _ACCESS_LABELS = {"general": "Admins", "permissions": "Permissions", "users": "Users"}
 
 _REFERENCE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}$")
@@ -999,6 +1000,9 @@ def plan_import(
     if include_sections:
         for name in sorted(archive.sections):
             if name in _ACCESS_SECTIONS:
+                continue
+            if name in _DIRECTORY_SECTIONS and not include_access:
+                # It decides where the user directory is kept when ``users`` sets no URL.
                 continue
             key = _ACCESS_KEYS.get(name)
             if key is not None and set(_as_mapping(archive.sections[name])) <= {key}:

@@ -851,12 +851,13 @@ def find_project(places: Iterable[Any] = (), cwd: str | os.PathLike | None = Non
     )
 
 
-def current_section(project: Project, name: str) -> Any:
+def current_section(project: Project, name: str, *, strict: bool = False) -> Any:
     """Return section *name* as the project file has it now, loaded by its loader.
 
     The file is read again, so what another process wrote since the project
     was loaded counts; without a file, or if it cannot be read, the loaded
-    value is returned. None when the section is not in the file.
+    value is returned, unless *strict*, which raises when the file is there
+    but can't be read. None when the section is not in the file.
     """
     path = Path(project.path) if project.path else None
     section = sections().get(name)
@@ -867,6 +868,8 @@ def current_section(project: Project, name: str) -> Any:
                 return None
             return section.loader(Section(name, data[name], project))
         except (OSError, UnicodeDecodeError, ProjectError, SectionError, TypeError, ValueError):
+            if strict:
+                raise
             logger.warning("Could not read %s again; using the loaded values.", path)
     return project.get(name)
 

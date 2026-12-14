@@ -126,8 +126,11 @@ def _resolve_request_identity(
             with set_curdoc(t.cast(t.Any, _RequestDocument(handler.request))):
                 decision = gate.check(identity.user_info, identity.oauth_user)
             if not decision.allowed:
+                with set_curdoc(t.cast(t.Any, _RequestDocument(handler.request))):
+                    gate.refuse(decision, identity.oauth_user)
                 return None, False, False, False
-            admin = admin or decision.role == ADMIN
+            # A pending invite is not admission yet, so it grants no role here.
+            admin = admin or (decision.reason in ("admin", "member") and decision.role == ADMIN)
     return identity, signed_in, is_local, admin
 
 
