@@ -4201,7 +4201,6 @@ class FlowDash(Viewer):
         label, warning = self._provenance_notes(instance_id)
         if self._keeps_provenance(instance_id):
             label = label or tile.provenance[0]
-            warning = warning or tile.provenance[1]
         tile.set_provenance(label, warning)
         if isinstance(tile.view, FailureOverlay):
             for button in tile.view.actions:
@@ -6600,7 +6599,7 @@ class FlowDash(Viewer):
         with param.edit_constant(self):
             self.code_panel_node = event.new
         if event.old is not None and event.old in self._component_instances:
-            # The views downstream of the node no longer edited show what they report, see `_keeps_provenance`.
+            # Views downstream of the node no longer edited show what they report again.
             self.refresh_provenance([event.old])
 
     @property

@@ -151,27 +151,26 @@ def provenance_classes(provenance: Provenance) -> list[str]:
     return classes
 
 
+def provenance_chip_params(provenance: Provenance) -> dict[str, t.Any]:
+    """Return the label, icon, description and CSS classes a provenance's chip shows."""
+    return {
+        "label": provenance.label,
+        "icon": provenance.icon or ("functions" if provenance.kind == "metric" else "calculate"),
+        "description": provenance.detail or None,
+        "css_classes": provenance_classes(provenance),
+    }
+
+
 def provenance_chip(provenance: Provenance, **params: t.Any) -> pmui.Chip:
     """Return a quiet chip with a node's provenance label, e.g. "Metric: capacity", and its detail on hover."""
-    icon = provenance.icon or ("functions" if provenance.kind == "metric" else "calculate")
     params.setdefault("margin", 0)
-    classes = provenance_classes(provenance)
-    return role_chip(
-        provenance.label,
-        "value",
-        icon=icon,
-        description=provenance.detail or None,
-        css_classes=classes,
-        **params,
-    )
+    chip = provenance_chip_params(provenance)
+    return role_chip(chip.pop("label"), "value", **chip, **params)
 
 
 def update_provenance_chip(chip: pmui.Chip, provenance: Provenance) -> None:
     """Show *provenance* on a chip from :func:`provenance_chip` in place, so the page does not lay it out anew."""
-    fresh = provenance_chip(provenance)
-    chip.param.update(
-        {name: getattr(fresh, name) for name in ("label", "icon", "description", "css_classes")}
-    )
+    chip.param.update(provenance_chip_params(provenance))
 
 
 #: The quiet look of a warning's chip outside tiles: its icon in the warning color, its label as text.

@@ -21,6 +21,8 @@ class Measured(Viewer):
 
     label = param.String(default="Metric: capacity")
 
+    kind = param.String(default="metric")
+
     icon = param.String(default=None, allow_None=True)
 
     level = param.String(default=None, allow_None=True)
@@ -35,7 +37,7 @@ class Measured(Viewer):
         return {
             "label": self.label,
             "detail": "Installed capacity",
-            "kind": "metric",
+            "kind": self.kind,
             "icon": self.icon,
             "level": self.level,
         }
@@ -737,16 +739,31 @@ def test_views_keep_their_provenance_while_the_code_panel_reruns_the_node(editor
     assert row.visible and row[0] is chip and chip.label == "Metric: capacity"
     assert _chip_labels(editor._inspect_tiles["card"]) == ["Metric: capacity"]
     # A new label shows on the same chip, so the row keeps its height.
-    source.label = "Metric: other"
+    source.label, source.kind = "Custom query", "ad hoc"
     editor.refresh_provenance(["source"])
-    assert row[0] is chip and chip.label == "Metric: other"
-    assert _chip_labels(editor._inspect_tiles["card"]) == ["Metric: other"]
+    assert row[0] is chip and chip.label == "Custom query"
+    assert chip.icon == "calculate" and "flowdash-provenance-ad-hoc" in chip.css_classes
+    assert _chip_labels(editor._inspect_tiles["card"]) == ["Custom query"]
     source.label = ""
     editor.refresh_provenance(["source"])
     assert row.visible
     editor.close_code_panel()
     assert not row.visible
     assert _chip_labels(editor._inspect_tiles["card"]) == []
+
+
+def test_a_warning_cleared_while_the_code_panel_is_open_disappears_at_once(editor):
+    editor.editable = True
+    editor._rebuild_tile_grid()
+    source = editor._component_instances["source"]
+    source.level, source.label = "warning", "Row limit cut the numbers"
+    editor.refresh_provenance(["source"])
+    card = editor._inspect_tiles["card"]
+    assert card.provenance[1] is not None
+    assert editor.edit_spec("source")
+    source.level, source.label = None, ""
+    editor.refresh_provenance(["source"])
+    assert card.provenance[1] is None
 
 
 def test_a_node_not_edited_shows_that_its_provenance_is_gone_at_once(editor):
