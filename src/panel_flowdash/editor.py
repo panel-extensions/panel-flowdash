@@ -2027,6 +2027,18 @@ class FlowDash(Viewer):
         doc="Optional callable converting a live port value to a Panel viewable or displayable value.",
     )
 
+    column_labels = param.Callable(
+        default=None,
+        allow_None=True,
+        doc="""
+        Called with a column name to label it in words in the built-in views,
+        e.g. from a data catalog's descriptions: a table's column headers and a
+        chart's axis and legend titles where the view's spec sets none. It
+        returns None to keep the column's name. Labels apply when a view draws
+        and are never written into its spec. The explore feed's answer cards use
+        it too unless ``ExploreFeed.column_labels`` is set.""",
+    )
+
     toolbar_extra = Children(
         default=[],
         doc="""

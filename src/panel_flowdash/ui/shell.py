@@ -169,11 +169,20 @@ HEADER_SX = {
     # what is laid out below it, e.g. the inspect sheet.
     "--fd-header-height": "61px",
     "& .header .MuiToolbar-root": {"gap": "4px"},
-    "& .header .site": {"fontSize": "1.25rem", "fontWeight": 600},
+    # Centred in the bar, the 20 px name's baseline sits about 2 px below the
+    # 14 px breadcrumb's. The name rises 1 px here and the trail drops 1 px
+    # (breadcrumb._BREADCRUMB_SX), so they share a baseline while both stay
+    # within a pixel of the bar's centre line, which the buttons sit on.
+    "& .header .site": {"fontSize": "1.25rem", "fontWeight": 600, "paddingBottom": "2px"},
     # The header items may get narrower than their content, so the breadcrumb
-    # can truncate, while the brand keeps its width.
+    # can truncate.
     "& .header .MuiToolbar-root > .MuiBox-root": {"minWidth": 0},
-    "& .header .MuiToolbar-root > .MuiBox-root:has(.site)": {"flexShrink": 0},
+    # The brand keeps its width and some room before the trail, also where the
+    # name is hidden and the trail starts over the rail.
+    "& .header .MuiToolbar-root > .MuiBox-root:has(.site)": {
+        "flexShrink": 0,
+        "marginRight": "8px",
+    },
     f"@media (max-width: {NARROW_BREAKPOINT - 0.05}px)": {"& .header .site": {"display": "none"}},
 }
 

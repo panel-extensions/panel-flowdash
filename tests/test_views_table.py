@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import duckdb
 import narwhals as nw
 import pandas as pd
@@ -47,6 +49,12 @@ def _sample_df() -> pd.DataFrame:
     )
 
 
+def _unwrapped(formatter):
+    """Return a formatter Tabulator gets wrapped to leave missing values empty, by the name it wraps."""
+    name = re.search(r"lookupFormatter\('(\w+)'\)", formatter["type"].js_code).group(1)
+    return {**formatter, "type": name}
+
+
 class TestTableValidationAndOptions:
     def test_check_table_validates_formatters_titles_widths_and_sorters(self):
         spec = {
@@ -72,8 +80,28 @@ class TestTableValidationAndOptions:
 
         opts = tabulator_options(checked, whole_columns=("turbines",))
         assert opts["pagination"] == "remote"
-        assert opts["formatters"]["turbines"] == {"type": "money", "symbol": "", "precision": 0}
-        assert opts["formatters"]["capacity"] == {"type": "money", "symbol": "$", "precision": 1}
+        assert _unwrapped(opts["formatters"]["turbines"]) == {
+            "type": "money",
+            "symbol": "",
+            "precision": 0,
+        }
+        assert _unwrapped(opts["formatters"]["capacity"]) == {
+            "type": "money",
+            "symbol": "$",
+            "precision": 1,
+        }
+        assert opts["formatters"]["active"] == {"type": "tickCross", "allowEmpty": True}
+
+    @pytest.mark.parametrize("name", ["number", "money", "progress", "star", "traffic"])
+    def test_formatters_of_numbers_leave_a_missing_value_empty(self, name):
+        formatter = tabulator_options({"formatters": {"a": name}})["formatters"]["a"]
+        code = formatter["type"].js_code
+        assert "isNaN(value))) { return ''; }" in code
+        assert _unwrapped(formatter)["type"] == ("money" if name == "number" else name)
+
+    @pytest.mark.parametrize("name", ["plaintext", "textarea", "tickCross", "color"])
+    def test_other_formatters_are_handed_to_tabulator_as_they_are(self, name):
+        assert tabulator_options({"formatters": {"a": name}})["formatters"]["a"] == name
 
     def test_check_table_refuses_unsafe_formatters_and_html(self):
         with pytest.raises(ValueError, match="Unknown table option"):
@@ -130,12 +158,12 @@ class TestTableView:
         assert ("to_frame", 3) in spy.log
         assert len(view._rendered.value) == 2
         assert "secret_col" not in view._rendered.value.columns
-        assert view._rendered.formatters["turbines"] == {
+        assert _unwrapped(view._rendered.formatters["turbines"]) == {
             "type": "money",
             "symbol": "",
             "precision": 0,
         }
-        assert view._rendered.formatters["capacity"] == {
+        assert _unwrapped(view._rendered.formatters["capacity"]) == {
             "type": "money",
             "symbol": "",
             "precision": 2,
