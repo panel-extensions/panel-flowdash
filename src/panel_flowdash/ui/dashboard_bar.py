@@ -278,6 +278,15 @@ _SPLIT_SX = {
     },
 }
 
+_SAVE_STATE_SX = {
+    "color": "text.secondary",
+    "whiteSpace": "nowrap",
+    # The padding drops the caption onto the bar's centre line, which the
+    # breadcrumb beside it shares.
+    "display": "block",
+    "pt": "2px",
+}
+
 _DIRTY_DOT_SX = {
     "display": "inline-flex",
     "alignItems": "center",
@@ -501,7 +510,7 @@ class DashboardBar(Viewer):
         )
         self.save_state = pmui.Typography(
             variant="caption",
-            sx={"color": "text.secondary", "whiteSpace": "nowrap"},
+            sx=_SAVE_STATE_SX,
             margin=0,
             stylesheets=[_SAVE_STATE_DOT_ONLY],
         )
@@ -1110,11 +1119,7 @@ class DashboardBar(Viewer):
         state, dirty = self._save_state_text()
         self.save_state.param.update(
             object=state,
-            sx={
-                "color": "text.secondary",
-                "whiteSpace": "nowrap",
-                **(_DIRTY_DOT_SX if dirty else {}),
-            },
+            sx={**_SAVE_STATE_SX, **(_DIRTY_DOT_SX if dirty else {})},
         )
         self._update_view_meta()
         self.health_popover.sync()
