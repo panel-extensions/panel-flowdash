@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 from panel_flowdash.groups import GroupError, check_group_id
 from panel_flowdash.port_types import conversion, convert_value, table_conversion
 from panel_flowdash.text_fill import (
+    _KEY,
     UNAVAILABLE,
     Filled,
     Missing,
@@ -925,10 +926,8 @@ def placeholder_refs(text: str) -> Iterable[tuple[str, str]]:
 
 
 # Columns of one table Insert value offers at most, and characters of a value's preview.
-MAX_VALUE_COLUMNS = 8
+_MAX_VALUE_COLUMNS = 8
 _PREVIEW_LENGTH = 40
-# A key a placeholder can name after a dot.
-_KEY = re.compile(r"[\w-]+")
 
 
 def _own_title(item: Mapping) -> str | None:
@@ -992,42 +991,53 @@ def _report_order(editor: FlowDash) -> list[str]:
     return list(order)
 
 
-def _table_cells(value: t.Any) -> tuple[list[str], int | None, dict[str, t.Any]] | None:
-    """Return a table's columns, its row count (None if unknown) and its first row, None if it is no table.
+def _quotable(column: t.Any) -> bool:
+    """Return whether a placeholder can name a column: only a text name of word characters and dashes."""
+    return isinstance(column, str) and _KEY.fullmatch(column) is not None
+
+
+def _table_cells(
+    value: t.Any, lazy: bool = True
+) -> tuple[list[str], int | None, dict[str, t.Any]] | None:
+    """Return a table's quotable columns, its row count (None if unknown) and its first row, None if it is no table.
 
     A lazy table is asked for two rows only, so its count is known only when
-    it has fewer.
+    it has fewer; with ``lazy`` false it is not queried and offers nothing.
     """
     from panel_flowdash.queryable import queryable_frame
 
     if _frame(value) or _nw_frame(value):
-        columns = [str(c) for c in value.columns]
+        names = [c for c in value.columns if _quotable(c)]
         rows = len(value)
         if not rows:
-            return columns, rows, {}
+            return names, rows, {}
         if _frame(value):
-            return (
-                columns,
-                rows,
-                {c: _cell(v) for c, v in zip(columns, value.iloc[0], strict=False)},
-            )
-        return columns, rows, {str(c): _cell(value[c][0]) for c in value.columns}
+            row = dict(zip(value.columns, value.iloc[0], strict=False))
+            return names, rows, {c: _cell(row[c]) for c in names}
+        return names, rows, {c: _cell(value[c][0]) for c in names}
     q = _queryable(value)
     if q is None:
         return None
-    columns = [str(c) for c in q.schema()]
-    df = queryable_frame(q, columns=columns[:MAX_VALUE_COLUMNS], limit=2)
+    if not lazy:
+        return [], None, {}
+    names = [c for c in q.schema() if _quotable(c)]
+    df = queryable_frame(q, columns=names[:_MAX_VALUE_COLUMNS], limit=2)
     shape = getattr(value, "shape", None)
     if isinstance(shape, tuple) and len(shape) == 2 and isinstance(shape[0], int):
         rows = shape[0]
     else:
         rows = len(df) if len(df) < 2 else None
     first = {str(c): _cell(df[c][0]) for c in df.columns} if len(df) else {}
-    return columns, rows, first
+    return names, rows, first
 
 
 def _choices_of(
-    editor: FlowDash, item: dict, name: str, ids: t.Mapping[str, str], formats: Mapping
+    editor: FlowDash,
+    item: dict,
+    name: str,
+    ids: t.Mapping[str, str],
+    formats: Mapping,
+    lazy: bool = True,
 ) -> list[dict[str, t.Any]]:
     """Return what Insert value offers for one node, before it is labelled."""
     spec = editor._component_specs.get(item["component_id"])
@@ -1039,7 +1049,7 @@ def _choices_of(
             value = output_value(editor, name, port.name, ids, UNAVAILABLE)
             if value is None or isinstance(value, Unavailable):
                 continue
-            table = _table_cells(value)
+            table = _table_cells(value, lazy)
         except Exception:
             logger.debug("Insert value could not read %s.%s", name, port.name, exc_info=True)
             continue
@@ -1048,7 +1058,7 @@ def _choices_of(
             if not first:
                 continue
             where = "first row" if rows is None else f"first of {_plural(rows, 'row')}"
-            for column, cell in list(first.items())[:MAX_VALUE_COLUMNS]:
+            for column, cell in list(first.items())[:_MAX_VALUE_COLUMNS]:
                 if cell is None or not _plain(cell):
                     continue
                 text = placeholder_text(cell)
@@ -1067,7 +1077,7 @@ def _choices_of(
             continue
         if type(value) is dict:
             # A record, e.g. a selection by field: each of its single values reads well alone.
-            for key, field_value in list(value.items())[:MAX_VALUE_COLUMNS]:
+            for key, field_value in list(value.items())[:_MAX_VALUE_COLUMNS]:
                 field_value = _unwrap(field_value)
                 if not isinstance(key, str) or not _KEY.fullmatch(key) or field_value is None:
                     continue
@@ -1111,6 +1121,8 @@ def value_choices(editor: FlowDash) -> list[dict[str, t.Any]]:
     is left out.
     Nodes the report shows or quotes, and the nodes feeding them, come first,
     in the report's order; the number a KPI shows is quoted in its format.
+    Lazy tables are queried only for those nodes, so opening the menu costs
+    no query per node of a large dashboard.
     """
     from panel_flowdash.agent.yaml_format import node_names
 
@@ -1118,7 +1130,9 @@ def value_choices(editor: FlowDash) -> list[dict[str, t.Any]]:
     ids = {name: iid for iid, name in names.items()}
     items = {item["instance_id"]: item for item in editor._tile_items}
     formats = _kpi_formats(editor)
-    order = list(dict.fromkeys([*_report_order(editor), *items]))
+    shown = _report_order(editor)
+    order = list(dict.fromkeys([*shown, *items]))
+    queried = set(shown)
     main: list[dict[str, t.Any]] = []
     more: list[dict[str, t.Any]] = []
     seen: set[str] = set()
@@ -1126,7 +1140,7 @@ def value_choices(editor: FlowDash) -> list[dict[str, t.Any]]:
         item = items.get(iid)
         if item is None or "placeholder" in item or editor._node_restricted(iid):
             continue
-        found = _choices_of(editor, item, names[iid], ids, formats)
+        found = _choices_of(editor, item, names[iid], ids, formats, iid in queried)
         ports = {entry["port"] for entry in found}
         title = _own_title(item)
         for entry in found:

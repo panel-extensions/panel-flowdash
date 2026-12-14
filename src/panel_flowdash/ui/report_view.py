@@ -2417,7 +2417,7 @@ class ReportView(Viewer):
                 on_commit=lambda text, item=item: self._on_text(item, text),
                 on_open=lambda item=item: self._on_text_opened(item),
                 stylesheets=[_PROSE_CSS],
-                choices=self._value_choices,
+                choices=lambda: value_choices(self.editor),
             )
             row = pn.FlexBox(
                 pn.Column(
@@ -2881,10 +2881,6 @@ class ReportView(Viewer):
                 "Edited a caption",
                 coalesce=True,
             )
-
-    def _value_choices(self) -> list[dict]:
-        """Return the values a text can quote, as Insert value lists them."""
-        return value_choices(self.editor)
 
     # The insert bar
 

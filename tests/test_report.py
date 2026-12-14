@@ -890,7 +890,9 @@ class TestAuthoringView:
         assert not {"solo", "east", "west"} & set(nodes)
         assert nodes["pick"]["on_dashboard"] and not nodes["m"]["on_dashboard"]
         assert view._insert_bar.groups == []
-        refs = [value["ref"] for value in view._value_choices()]
+        from panel_flowdash.report import value_choices
+
+        refs = [value["ref"] for value in value_choices(view.editor)]
         assert "m.total" in refs
         # Without an assistant Ask AI is disabled; wiring ask_report enables and invokes it.
         assert not view._insert_bar.ask_enabled
@@ -1345,6 +1347,27 @@ def sales(config):
     return "sales"
 
 
+@register(
+    page=False,
+    component=True,
+    title="Lazy",
+    provides=[
+        {"key": "one", "type": "any"},
+        {"key": "many", "type": "any"},
+        {"key": "odd", "type": "DataFrame"},
+    ],
+)
+def lazy(config):
+    import pandas as pd
+
+    from panel_flowdash import as_queryable
+
+    config.one = as_queryable(pd.DataFrame({"mw": [12.5], "site": ["north"]}))
+    config.many = as_queryable(pd.DataFrame({"mw": [1.5, 2.5, 3.5], "site": list("abc")}))
+    config.odd = pd.DataFrame({"Total MW": [3.0], "avg.mw": [1.0], 0: [7], "ok": [5]})
+    return "lazy"
+
+
 VALUES_DOC = """\
 flowdash: 1
 title: Values
@@ -1454,6 +1477,49 @@ class TestValueChoices:
             assert ">40.0<" in render_report_text(editor, f"{{{{ {choice['ref']} }}}}", "v")
         finally:
             editor.dispose()
+
+    @pytest.fixture
+    def lazy_editor(self):
+        editor = FlowDash(
+            components={"R/lazy": lazy},
+            include_builtin_components=False,
+            notifications=False,
+            user="alice",
+        )
+        editor.new_dashboard("Lazy")
+        editor.import_dashboard(
+            "flowdash: 1\ntitle: Lazy\nnodes:\n"
+            "  shown: {component: R/lazy, position: [0, 0]}\n"
+            "  hidden: {component: R/lazy, position: [300, 0]}\n"
+            "layout:\n  tiles:\n  - {node: shown}\n  - {node: hidden}\n"
+            "report:\n  blocks:\n  - text: '{{ shown.one.mw }}'\n"
+        )
+        yield editor
+        editor.dispose()
+
+    def test_columns_a_placeholder_cannot_name_are_not_offered(self, lazy_editor):
+        from panel_flowdash.report import render_report_text, value_choices
+
+        odd = [c for c in value_choices(lazy_editor) if c["ref"].startswith("shown.odd.")]
+        assert [c["ref"] for c in odd] == ["shown.odd.ok"]
+        for choice in value_choices(lazy_editor):
+            text = render_report_text(lazy_editor, f"{{{{ {choice['ref']} }}}}", "v")
+            preview = choice["secondary"].split(" · ")[-1] if not choice["more"] else None
+            if preview and "first" not in preview:
+                assert preview in text, choice
+
+    def test_lazy_tables_are_previewed_for_the_reports_nodes_only(self, lazy_editor):
+        from panel_flowdash.report import render_report_text, value_choices
+
+        choices = {c["ref"]: c for c in value_choices(lazy_editor)}
+        one = choices["shown.one.mw"]
+        assert not one["more"] and one["secondary"] == "12.5"
+        many = choices["shown.many.mw"]
+        assert many["more"] and many["secondary"] == "1.5 · first row"
+        assert ">12.5<" in render_report_text(lazy_editor, "{{ shown.one.mw }}", "v")
+        assert ">1.5<" in render_report_text(lazy_editor, "{{ shown.many.mw }}", "v")
+        assert not [r for r in choices if r.startswith(("hidden.one", "hidden.many"))]
+        assert "hidden.odd.ok" in choices
 
     def test_the_text_editor_lists_values_with_a_more_group(self):
         from panel_flowdash.ui.report_editing import TextBlockEditor
