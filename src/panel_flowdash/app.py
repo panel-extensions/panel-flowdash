@@ -164,6 +164,7 @@ from panel_flowdash.ui.lineage import (
     what_breaks_markup,
     what_breaks_pane,
 )
+from panel_flowdash.ui.navigation_progress import NavigationProgress
 from panel_flowdash.ui.reports import REPORTS_ROUTE, REPORTS_SECTION_ID, reports_section
 from panel_flowdash.ui.settings_dialog import SharingAccess, share_link
 from panel_flowdash.ui.shell import (
@@ -198,7 +199,12 @@ from panel_flowdash.ui.text import (
 from panel_flowdash.ui.tile import tile_code_loader
 from panel_flowdash.ui.tokens import BAR_CONTAINER, TOKEN_CSS, m
 from panel_flowdash.util import notify, page_dialog, panel_call, panel_viewer, watch_models
-from panel_flowdash.value_text import error_text, redact_secrets
+from panel_flowdash.value_text import (
+    RESTRICTED_ERROR_TEXT,
+    error_text,
+    is_restricted,
+    redact_secrets,
+)
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
 
 logger = logging.getLogger("panel_flowdash")
@@ -349,20 +355,6 @@ AGENT_EXTRA_MISSING = (
     "pip install 'panel-flowdash[agent]', plus the client of your model provider, "
     "e.g. 'pydantic-ai-slim[openai]'"
 )
-
-
-# Covers the page on its way out while the next one loads. `pointer-events`
-# would not do: each Bokeh component resets it on its host.
-_NAVIGATING_SX = {
-    "& .main-content": {"position": "relative"},
-    "& .main-content::after": {
-        "content": '""',
-        "position": "absolute",
-        "inset": 0,
-        "zIndex": 1000,
-        "cursor": "progress",
-    },
-}
 
 
 class FlowDashApp(Viewer):
@@ -1137,12 +1129,14 @@ class FlowDashApp(Viewer):
     # touching the page, so a slow load cannot overwrite a newer navigation.
     _nav_generation: int = 0
 
-    # Counts in-app navigations; the latest one's number until its page has
-    # loaded, else 0. The URL, breadcrumb and rail move at once, the page a tick
-    # later; until then the outgoing page is covered, as a click on it would be
-    # lost when it is replaced.
+    # Counts in-app navigations; `_loading_navigation` is the latest one's number
+    # until its page has loaded, else 0. The URL, breadcrumb and rail move at
+    # once, the page a tick later; until then the outgoing page is hidden behind
+    # the navigation progress, as a click on it would be lost when it is replaced.
     _navigation_requests: int = 0
-    _pending_navigation: int = 0
+    _loading_navigation: int = 0
+    # Where the loading navigation goes, as ``(pathname, search)``.
+    _loading_destination: tuple[str, str] | None = None
 
     # A dashboard just created from a template, and the template's id, which opens with
     # Ask on once loaded.
@@ -1354,6 +1348,9 @@ class FlowDashApp(Viewer):
             href=font_href(self._project_font), width=0, height=0, margin=0, visible=False
         )
         self._page_dialogs.append(self._font_loader)
+        self._navigation_progress = NavigationProgress(on_retry=self._retry_navigation)
+        self._navigation_progress.param.watch(self._on_navigation_started, "requests")
+        self._page_dialogs.append(self._navigation_progress)
         # In the first page, so a dashboard loading can show its tiles before it has loaded.
         self._tile_code = tile_code_loader()
         self._page_dialogs.append(self._tile_code)
@@ -2513,11 +2510,10 @@ class FlowDashApp(Viewer):
             "view": DASHBOARD_HEADER_SX,
             "edit": DASHBOARD_EDIT_HEADER_SX,
         }
-        inert = _NAVIGATING_SX if self._pending_navigation else {}
         base = self._page_sx
         if self._header_trail:
             base = _merged(base, TRAIL_HEADER_SX)
-        return {**base, **header_sx[self._dashboard_header], **inert}
+        return {**base, **header_sx[self._dashboard_header]}
 
     def _set_header_trail(self, trail: bool):
         """Let the breadcrumb take the logo's place on a phone while it shows a trail."""
@@ -5836,28 +5832,112 @@ class FlowDashApp(Viewer):
         if pn.state.location is None:
             return
         self._navigation_requests += 1
-        self._pending_navigation = self._navigation_requests
-        self._sync_page_sx()
-        pn.state.location.param.update(pathname=path, search=search)
-        self._sync_menu_active(path, search)
+        self._loading_navigation = request = self._navigation_requests
+        self._loading_destination = (path, search)
+        self._navigation_progress.loading_page = request
+        try:
+            pn.state.location.param.update(pathname=path, search=search)
+            self._sync_menu_active(path, search)
+            self._after_pending_events(partial(self._load_navigated_page, request))
+        except Exception as exc:
+            if self._loading_navigation != request:
+                raise
+            self._fail_navigation(request, exc)
+
+    @staticmethod
+    def _after_pending_events(callback):
+        """Run *callback* once the changes made so far went out and the events received were handled."""
         doc = pn.state.curdoc
         if doc is not None and doc.session_context is not None:
             # Started right away, loading could send the new page before the
             # changes above (URL, breadcrumb) leave, and the browser rejects it:
             # "reference ... isn't known". A next-tick callback runs once they went out.
-            load = partial(self._load_navigated_page, self._pending_navigation)
-            doc.add_next_tick_callback(partial(pn.state.execute, load))
+            doc.add_next_tick_callback(partial(pn.state.execute, callback))
         else:
-            pn.state.execute(partial(self._load_navigated_page, self._pending_navigation))
+            pn.state.execute(callback)
 
     async def _load_navigated_page(self, request: int):
-        """Load the page navigated to, uncovering the page once the latest navigation's has loaded."""
+        """Load the page navigated to, ending the loading state once the latest navigation's page shows.
+
+        A page that fails to load shows an error, not the page that was left.
+        """
         try:
             await self._load_page_layout()
+        except Exception as exc:
+            if self._loading_navigation != request:
+                raise
+            self._fail_navigation(request, exc)
         finally:
-            if self._pending_navigation == request:
-                self._pending_navigation = 0
-                self._sync_page_sx()
+            self._end_navigation(request)
+
+    def _end_navigation(self, request: int):
+        if self._loading_navigation == request:
+            self._loading_navigation = 0
+            self._loading_destination = None
+            self._navigation_progress.loading_page = 0
+
+    def _fail_navigation(self, request: int, exc: Exception):
+        """Show that the latest navigation failed, in place of the page that was left, and end it.
+
+        The page says no more than that it was refused or failed: the error can
+        name what the viewer may not see, or the server's internals. The log
+        keeps it, with any credentials masked.
+        """
+        path = pn.state.location.pathname if pn.state.location is not None else None
+        logger.error(
+            "Error loading %r: %s\n%s",
+            path,
+            error_text(exc),
+            redact_secrets("".join(traceback.format_exception(exc))),
+        )
+        try:
+            self._leave_dashboard()
+            self._reset_canvas()
+        except Exception:
+            logger.exception("Error clearing the page left for %r", path)
+        if is_restricted(exc):
+            message = f"**Access is denied.** {RESTRICTED_ERROR_TEXT}"
+        else:
+            message = (
+                "**This page could not be loaded.** Try again, or ask an administrator "
+                "to check the server log."
+            )
+        self._content_wrapper = self._shown_page = None
+        self._page.main = [
+            self._nav_content(alert_pane(message, alert_type="danger")),
+            self._dialog,
+            self._unsaved_dialog,
+            *self._page_dialogs,
+            self._overlay,
+            self._share_dialog,
+        ]
+        self._end_navigation(request)
+
+    def _on_navigation_started(self, event):
+        """Confirm a navigation the browser started, once the event behind it was handled.
+
+        If that event navigated, the loading state now follows the page's
+        load; if it did not, e.g. a click on the page already shown or one
+        that asks about unsaved changes first, the browser ends it.
+        """
+        request = event.new
+
+        def acknowledge():
+            if self._navigation_progress.acknowledged < request:
+                self._navigation_progress.acknowledged = request
+
+        self._after_pending_events(acknowledge)
+
+    def _retry_navigation(self, navigation: int):
+        """Load the page of *navigation* again, superseding its stalled load.
+
+        Only the latest navigation, while its page is still loading: a retry that arrives after it ended, or for a click
+        that was held back (e.g. to ask about unsaved changes), does nothing.
+        """
+        destination = self._loading_destination
+        if destination is None or navigation != self._loading_navigation:
+            return
+        self._navigate_to(*destination)
 
     def _open_external_url(self, url: str) -> None:
         """Open an external ``http(s)://`` URL in the browser."""
