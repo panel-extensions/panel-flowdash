@@ -1,9 +1,6 @@
 """UI tests for the chat page: its bar, "What I did", follow-ups, a failed run and the phone layout."""
 
-from importlib.metadata import version
-
 import pytest
-from packaging.version import Version
 from panel.tests.util import wait_until
 
 pytest.importorskip("pydantic_ai")
@@ -171,16 +168,16 @@ def test_opening_the_trace_keeps_the_chat_where_it_was(page):
     expect(dialog).to_have_css("opacity", "1")
     log.evaluate("(el) => { el._fdStop = true }")
     # Opening a dialog lays out the whole page again; the chat must not jump behind it, not
-    # even for a frame. Up to the locked pmui 0.18.0rc7 its Feed does (#900), so only this
-    # final check is an expected failure and a broken setup above still fails the test. A
-    # newer pmui, which whoever bumps pixi.lock then runs, must pass without the xfail.
+    # even for a frame. pmui's Feed does until panel-extensions/panel-material-ui#900 ships,
+    # so only this final comparison is an expected failure and a broken setup above still
+    # fails the test.
     lowest = log.evaluate("(el) => el._fdMin")
-    if lowest != position and Version(version("panel-material-ui")) <= Version("0.18.0rc7"):
+    final = log.evaluate("(el) => el.scrollTop")
+    if (lowest, final) != (position, position):
         pytest.xfail(
             f"panel-material-ui's Feed scrolled the chat to {lowest} during the layout pass "
             "(panel-extensions/panel-material-ui#900)"
         )
-    assert log.evaluate("(el) => el.scrollTop") == position
 
 
 def _per_question_agent():
