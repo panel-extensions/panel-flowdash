@@ -1,5 +1,6 @@
 """Report exports: the document built from a report, and the HTML, Markdown, Word, notebook and PDF writers."""
 
+import ast
 import io
 import json
 import re
@@ -854,8 +855,10 @@ class TestSafety:
     def test_dashboard_literal_is_the_text(self, text):
         from panel_flowdash.export.notebook import _string_literal
 
+        literal = _string_literal(text)
+        assert isinstance(ast.parse(literal, mode="eval").body, ast.Constant)
         namespace = {}
-        exec(f"DASHBOARD = {_string_literal(text)}\n", namespace)
+        exec(f"DASHBOARD = {literal}\n", namespace)
         assert namespace["DASHBOARD"] == text
 
     def test_notebook_embeds_the_dashboard_as_one_block(self, editor):
