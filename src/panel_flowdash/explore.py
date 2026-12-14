@@ -354,7 +354,9 @@ class ExploreFeed(Viewer):
         default=None,
         doc="""
         Called with a column name to label it in words on a card's Data tab,
-        returning None to keep the default, e.g. from a table's descriptions.""",
+        returning None to keep the default, e.g. from a table's descriptions.
+        Without it the editor's ``column_labels`` labels the card; this one
+        overrides it.""",
     )
 
     #: The chat showing the feed: an ``AgentChat`` whose runs say what they did in plain words.
@@ -368,6 +370,7 @@ class ExploreFeed(Viewer):
         self._refreshing = False
         self._last_target: AddTarget | None | object = _UNSET
         self.snackbar = Snackbar()
+        self._mount_snackbar = True
         # The dashed slot shown below the tiles while an answer's Add to this dashboard is hovered.
         self._slot: DropSlot | None = None
         self._dock_bar: pmui.Row | None = None
@@ -1192,10 +1195,23 @@ class ExploreFeed(Viewer):
             ]
         if self.docked and not self._in_chat():
             content = [self._dock_header(), *content]
-        content.extend([self._trace, self.snackbar])
+        content.append(self._trace)
+        if self._mount_snackbar:
+            content.append(self.snackbar)
         if list(self._layout.objects) != content:
             self._layout.objects = content
         self.refresh()
+
+    def use_snackbar(self, snackbar: Snackbar) -> None:
+        """Share a host-mounted *snackbar* instead of mounting a second one inside the feed."""
+        self.snackbar = snackbar
+        self._mount_snackbar = False
+        if self._layout is not None and any(
+            isinstance(obj, Snackbar) for obj in self._layout.objects
+        ):
+            self._layout.objects = [
+                obj for obj in self._layout.objects if not isinstance(obj, Snackbar)
+            ]
 
     def _key(self, event: ev.Event):
         """Return what must match for an applied event to stand; a projected change list may grow."""
@@ -1400,7 +1416,7 @@ class ExploreFeed(Viewer):
             may_comment=self._may_comment,
             phone=lambda: bool(getattr(self.editor, "_phone", False)),
             compact=self.docked,
-            labels=self.column_labels,
+            labels=self.column_labels or getattr(self.editor, "column_labels", None),
             filename=_file_slug(title),
             key=_card_key(answer),
         )
