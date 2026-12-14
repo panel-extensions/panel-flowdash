@@ -77,6 +77,7 @@ def test_the_components_page_keeps_its_endpoints(prefix):
         resource = f"{prefix}/components/panel_flowdash/Mod/_stylesheets/a.css"
         assert handler(resource) is ComponentResourceHandler
         assert handler(f"{prefix}/asset/abc/ws").__name__ == "WSHandler"
+        assert handler(f"{prefix}/components/") is _TrailingSlashRedirect
         claimed = [
             rule
             for rule in tornado_app.wildcard_router.rules
@@ -104,7 +105,7 @@ def test_the_trailing_slash_redirect_stays_on_the_site(prefix):
         threaded=True,
         show=False,
         prefix=prefix,
-        extra_patterns=[trailing_slash_redirect(prefix)],
+        extra_patterns=[trailing_slash_redirect()],
     )
 
     def get(path):
@@ -151,7 +152,7 @@ def test_the_served_app_takes_every_subpath_and_trailing_slashes_redirect():
         start=False,
         show=False,
         prefix=prefix,
-        extra_patterns=[trailing_slash_redirect(prefix)],
+        extra_patterns=[trailing_slash_redirect()],
     )
     tornado_app = server._tornado
 

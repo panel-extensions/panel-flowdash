@@ -600,9 +600,8 @@ class Serve(_PanelServe):
         self._ssl = bool(kwargs.get("ssl_certfile"))
         if self._oauth_patterns:
             kwargs["extra_patterns"].extend(self._oauth_patterns)
-        prefix = getattr(args, "prefix", None) or ""
         kwargs["extra_patterns"] = [
             *(kwargs.get("extra_patterns") or []),
-            trailing_slash_redirect(prefix),
+            trailing_slash_redirect(),
         ]
         return kwargs

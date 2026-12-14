@@ -33,7 +33,7 @@ def _serve(page, suffix="/", prefix=""):
         routes,
         suffix=prefix + suffix.format(dash=dash),
         prefix=prefix,
-        extra_patterns=[trailing_slash_redirect(prefix)],
+        extra_patterns=[trailing_slash_redirect()],
     )
     return dash, port, responses
 

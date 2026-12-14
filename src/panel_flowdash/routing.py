@@ -29,7 +29,11 @@ _PAGE_ENDPOINTS = ("ws$", "metadata$", "autoload.js$")
 
 
 class Route(param.Parameterized):
-    """The route a session shows, synced with the URL path by ``Location.sync_path``."""
+    """The route a session shows, which ``Location.navigate`` writes to the URL path.
+
+    It is synced with ``Location.sync_path`` only so that Panel checks the
+    subpaths setup and rejects ``.`` and ``..`` segments; see ``_follow_url``.
+    """
 
     path = param.String(default="", doc="The route without its leading slash, e.g. ``asset/abc``.")
 
@@ -99,8 +103,9 @@ def claim_components_endpoints(tornado_app) -> None:
 
     Panel serves component resources on ``/components/...`` and matches that
     route before an app served on its subpaths, so the page at ``/components``
-    would lose its websocket, ``/components/ws``, to it. Copies of the app's
-    endpoint routes restricted to that page go first. Calling it again does
+    would lose its websocket, ``/components/ws``, to it, and
+    ``/components/`` would answer 400. Copies of the app's endpoint routes
+    restricted to that page, and the trailing-slash redirect for it, go first. Calling it again does
     nothing.
 
     TODO: drop this once Panel serves ``/components/ws`` to the app on that
@@ -116,11 +121,20 @@ def claim_components_endpoints(tornado_app) -> None:
     if resources is None:
         return
     claimed = []
+    redirected = set()
     for rule in rules:
         pattern = getattr(rule.matcher, "regex", None)
         pattern = pattern.pattern if pattern is not None else ""
         if not pattern.endswith(_PAGE_ENDPOINTS) or not _SUBPATH_GROUP.search(pattern):
             continue
+        root = pattern[: _SUBPATH_GROUP.search(pattern).start()]
+        if root not in redirected:
+            # Component resource paths never end in a slash, so ``/components/``
+            # is the page itself and gets the same redirect as other pages.
+            redirected.add(root)
+            claimed.append(
+                Rule(PathMatches(rf"{root}/{COMPONENTS_PAGE}/+"), _TrailingSlashRedirect)
+            )
         page = _SUBPATH_GROUP.sub(rf"/(?P<\g<name>>{COMPONENTS_PAGE})", pattern, count=1)
         claimed.append(Rule(PathMatches(page), rule.target, rule.target_kwargs, rule.name))
     rules[resources:resources] = claimed
@@ -153,7 +167,7 @@ class _TrailingSlashRedirect(RequestHandler):
     head = get
 
 
-def trailing_slash_redirect(prefix: str = "") -> tuple:
+def trailing_slash_redirect() -> tuple:
     """Return the ``extra_patterns`` entry redirecting ``/path/`` to ``/path``.
 
     Panel resolves an app's resources relative to the page it is served on
@@ -161,8 +175,7 @@ def trailing_slash_redirect(prefix: str = "") -> tuple:
     stylesheets and bundles from ``/asset/static/...`` and render blank.
     Pass the entry to ``pn.serve(..., subpaths=True, extra_patterns=[...])``;
     ``flowdash serve`` adds it itself. The redirect is temporary and the query
-    string is kept. *prefix* is accepted for compatibility: the request path
-    already includes the server's prefix.
+    string is kept.
 
     TODO: drop this once Panel counts a trailing slash in the resource prefix
     (tracked in the hub as a follow-up to holoviz/panel#9209).

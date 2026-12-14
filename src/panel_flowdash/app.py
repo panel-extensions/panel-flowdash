@@ -5885,7 +5885,7 @@ class FlowDashApp(Viewer):
             pn.serve(
                 FlowDashApp.build_routes(...),
                 subpaths=True,
-                extra_patterns=[trailing_slash_redirect(prefix)],
+                extra_patterns=[trailing_slash_redirect()],
             )
 
         The extra pattern redirects ``/asset/<id>/`` to ``/asset/<id>``: Panel
