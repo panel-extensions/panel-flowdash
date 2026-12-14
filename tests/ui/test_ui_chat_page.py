@@ -121,11 +121,20 @@ _SETTLED = """
 """
 
 
-@pytest.mark.xfail(
-    reason="panel-material-ui's Feed loses its scroll position in a layout pass until "
-    "panel-extensions/panel-material-ui#900 is released",
-    strict=False,
-)
+# Records the lowest scrollTop the element has on any frame from now on.
+_WATCH_SCROLL = """
+(el) => {
+  window._fdMin = el.scrollTop
+  window._fdStop = false
+  const tick = () => {
+    window._fdMin = Math.min(window._fdMin, el.scrollTop)
+    if (!window._fdStop) requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+}
+"""
+
+
 def test_opening_the_trace_keeps_the_chat_where_it_was(page):
     # Ten steps make the answer taller than the chat, so the chat scrolls.
     agent = Agent(
@@ -150,13 +159,23 @@ def test_opening_the_trace_keeps_the_chat_where_it_was(page):
     trace.scroll_into_view_if_needed()
     position = log.evaluate(_SETTLED)
     assert position > 0
+    log.evaluate(_WATCH_SCROLL)
 
     trace.click()
     dialog = page.locator(".fd-answer-trace .MuiDialog-container")
     expect(dialog.get_by_text("The trace of this answer")).to_be_visible()
     expect(dialog.locator(".sv-question")).to_have_text("Write me notes")
     expect(dialog).to_have_css("opacity", "1")
-    # Opening a dialog lays out the whole page again; the chat must not jump behind it.
+    page.evaluate("window._fdStop = true")
+    # Opening a dialog lays out the whole page again; the chat must not jump behind it, not
+    # even for a frame. Until panel-material-ui#900 is released its Feed does, so only this
+    # final check is an expected failure and a broken setup above still fails the test.
+    lowest = page.evaluate("window._fdMin")
+    if lowest != position:
+        pytest.xfail(
+            f"panel-material-ui's Feed scrolled the chat to {lowest} during the layout pass "
+            "(panel-extensions/panel-material-ui#900)"
+        )
     assert log.evaluate("(el) => el.scrollTop") == position
 
 
