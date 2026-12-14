@@ -48,6 +48,11 @@ component sees ``{column: predicate}``. There are two ways to take part:
   ``select`` filter offers, or the ``(min, max)`` a ``range`` filter spans,
   for data FlowDash never sees in memory.
 
+FlowDash's built-in views implement :class:`FilterTarget` over their ``data``
+input. A :class:`~panel_flowdash.queryable.Queryable` arriving there can offer
+filters on columns beyond its schema, e.g. those a metric aggregates over,
+with ``filterable_columns()`` and ``filter_values(column)``.
+
 ``__flowdash_apply_filters__`` may return the filters it could not apply, as
 ``{column: reason}``, e.g. a column its query has but whose type the filter
 does not suit; the tile then says "Not filtered by ..." with the reason, as

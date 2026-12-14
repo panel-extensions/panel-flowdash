@@ -149,6 +149,8 @@ class ScheduleDialog(Viewer):
             options={"Send the report": "report", "Alert on a value": "alert"},
             value="report",
             margin=0,
+            sizing_mode="stretch_width",
+            sx={"& .MuiToggleButton-root": {"flex": 1, "whiteSpace": "nowrap"}},
             css_classes=["flowdash-schedule-kind"],
         )
         self._frequency = pmui.Select(

@@ -59,6 +59,19 @@ register_converter(
 )
 register_converter("test.Raw", "test.Lazy", Lazy)
 
+# A query result that reads as rows (DataFrame, a Queryable subtype) or as the query itself.
+register_port_type("test.Query")
+register_port_type("test.Staged")
+register_port_type("test.Rows")
+register_converter("test.Query", "DataFrame", lambda query: ("rows", query))
+register_converter("test.Query", "Queryable", lambda query: ("query", query))
+# Two hops either way: through test.Rows to a DataFrame, or through test.Staged to a Queryable.
+register_port_type("test.Plan")
+register_converter("test.Plan", "test.Rows", lambda plan: plan)
+register_converter("test.Plan", "test.Staged", lambda plan: plan)
+register_converter("test.Rows", "DataFrame", lambda rows: rows)
+register_converter("test.Staged", "Queryable", lambda staged: staged)
+
 
 def make_spec(component_id, inputs=None, outputs=None):
     return ComponentSpec(
@@ -101,6 +114,32 @@ class TestConversion:
     def test_a_plain_table_does_not_convert_to_a_number(self):
         assert conversion("DataFrame", "Number") is None
         assert conversion_targets("DataFrame") == []
+
+    def test_an_exact_target_wins_over_a_subtype_registered_first(self):
+        chain = conversion("test.Query", "Queryable")
+        assert [(c.source, c.target) for c in chain] == [("test.query", "queryable")]
+        assert chain[0]("q") == ("query", "q")
+
+    def test_a_subtype_target_still_serves_when_no_exact_one_is_registered(self):
+        chain = conversion("test.Lazy", "Queryable")
+        assert [(c.source, c.target) for c in chain] == [("test.lazy", "dataframe")]
+
+    def test_an_exact_target_wins_within_each_level_of_the_search(self):
+        chain = conversion("test.Plan", "Queryable")
+        assert [(c.source, c.target) for c in chain] == [
+            ("test.plan", "test.staged"),
+            ("test.staged", "queryable"),
+        ]
+
+    def test_a_shorter_chain_to_a_subtype_wins_over_a_longer_exact_one(self):
+        register_port_type("test.Mixed")
+        register_converter("test.Mixed", "test.Staged", lambda value: value)
+        register_converter("test.Mixed", "DataFrame", lambda value: value)
+        try:
+            chain = conversion("test.Mixed", "Queryable")
+            assert [(c.source, c.target) for c in chain] == [("test.mixed", "dataframe")]
+        finally:
+            _CONVERTERS.pop("test.mixed", None)
 
     def test_no_chain_is_none(self):
         assert conversion("test.Source", "Number") is None

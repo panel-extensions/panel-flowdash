@@ -134,7 +134,6 @@ def test_the_top_bar_fits_a_phone_screen(page, edit):
             False,
             [
                 "Ask",
-                "Report",
                 "Edit",
                 "Refresh now",
                 "Comments",
@@ -142,7 +141,7 @@ def test_the_top_bar_fits_a_phone_screen(page, edit):
                 "About this dashboard",
             ],
         ),
-        (True, ["Ask", "Report", "Layout", "Assistant", "Settings", "Share", "Done editing"]),
+        (True, ["Ask", "Layout", "Assistant", "Settings", "Share", "Done editing"]),
     ],
     ids=["view", "edit"],
 )
