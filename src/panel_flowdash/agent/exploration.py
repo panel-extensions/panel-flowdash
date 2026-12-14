@@ -43,7 +43,7 @@ import param
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
 from panel_flowdash.auth import can_edit
 from panel_flowdash.config_check import CheckResult
-from panel_flowdash.graph_ops import copy_nodes
+from panel_flowdash.graph_ops import RenamedNode, RenameError, copy_nodes
 from panel_flowdash.home import ADD_TARGET_SETTING, MADE_SETTING, note_on_chat
 from panel_flowdash.turns import agent_edits
 from panel_flowdash.ui import tile_layout
@@ -780,24 +780,66 @@ class ExplorationOps(DashboardOps):
         source_model = editor.to_model()
         for item in source_model.nodes():
             item.inputs = copy.deepcopy(editor.graph.literals(item.instance_id))
+        # The earlier nodes the copy reads are copied with it, except data sources: a
+        # second node for the same data would be a second source of the same tables.
         reuse = {
             **copies,
-            **{iid: iid for iid in items if not self._earlier(iid) and iid not in copies},
+            **{
+                iid: iid
+                for iid, item in items.items()
+                if iid not in copies
+                and (
+                    not self._earlier(iid)
+                    or (
+                        iid != instance_id
+                        and editor._node_role(editor._resolve_component_id(item["component_id"]))
+                        == "source"
+                    )
+                )
+            },
         }
         preferred = {node: re.sub(r"_\d+$", "", names.get(node, node)) for node in items}
-        copied = copy_nodes(
-            source_model,
-            [instance_id],
-            source_model,
-            reuse=reuse,
-            taken_names=taken,
-            preferred_names=preferred,
-            source_asset_id=exploration.asset_id,
-            record_provenance=exploration.chat and bool(exploration.asset_id),
-        )
+        try:
+            copied = copy_nodes(
+                source_model,
+                [instance_id],
+                source_model,
+                reuse=reuse,
+                resolve_component=editor._resolve_component_id,
+                taken_names=taken,
+                preferred_names=preferred,
+                source_asset_id=exploration.asset_id,
+                record_provenance=exploration.chat and bool(exploration.asset_id),
+                renamed_config=editor._renamed_config,
+            )
+        except RenameError as exc:
+            raise OperationError(str(exc)) from None
         created_ids = {item.instance_id for item in copied.items}
         dst_to_src = {dst: src for src, dst in copied.id_map.items() if dst in created_ids}
         chain = list(dst_to_src.values())
+        # The configs of this request's readers are worked out before anything is placed, so
+        # a hook that raises leaves nothing to take back.
+        new_names = {src: dst for dst, src in dst_to_src.items()}
+        readers = self._readers(exploration, chain, run)
+        models = {item.instance_id: item for item in source_model.nodes()}
+        renamed = {
+            src: RenamedNode(
+                new_names[src],
+                editor._resolve_component_id(models[src].component_id),
+                copy.deepcopy(models[src].config),
+                None,
+            )
+            for src in chain
+        }
+        reader_configs = {}
+        try:
+            for target in readers:
+                upstream = set(exploration.upstream(target))
+                reader_configs[target] = editor._renamed_config(
+                    models[target], target, {k: v for k, v in renamed.items() if k in upstream}
+                )
+        except RenameError as exc:
+            raise OperationError(str(exc)) from None
         made = []
         for new_item in copied.items:
             node = dst_to_src[new_item.instance_id]
@@ -826,17 +868,19 @@ class ExplorationOps(DashboardOps):
             if new_item.inputs:
                 editor._set_inputs(new_item.instance_id, new_item.inputs)
         # This request's own nodes that read an original read its copy now: within a
-        # request, an edit applies to the answer being built. Earlier answers keep theirs.
-        rewired = []
+        # request, an edit applies to the answer being built. Earlier answers keep theirs,
+        # and so do the copies just made, which already read the copies. Nodes that read
+        # one of those through another only follow its new name.
+        direct: dict[str, list[dict]] = {}
         for edge in list(editor.graph.edges):
-            target = edge["target"]
-            if (
-                edge["source"] in chain
-                and target not in copies.values()
-                and not exploration.is_mirror(target)
-                and exploration.run_of(target) == run
-            ):
-                self._rewire(edge, copies[edge["source"]])
+            if edge["source"] in chain and edge["target"] in readers:
+                direct.setdefault(edge["target"], []).append(edge)
+        rewired = []
+        for target in readers:
+            edges = direct.get(target, [])
+            config = reader_configs[target]
+            if edges or config is not None:
+                self._rewire(target, edges, copies, config)
                 rewired.append(names.get(target, target))
         listed = ", ".join(f"'{old}' as '{new}'" for old, new in made)
         note = (
@@ -849,17 +893,62 @@ class ExplorationOps(DashboardOps):
         self._notes.append(note)
         return copies[instance_id]
 
-    def _rewire(self, edge: dict, source: str):
-        """Feed *edge*'s target from *source* instead of the edge's own source, undoably."""
+    def _readers(self, exploration: Exploration, chain: list[str], run: str | None) -> list[str]:
+        """Return this request's nodes that read any of *chain*, directly or through each other.
+
+        An earlier answer's node ends the search, as it stays as it is.
+        """
         editor = self.editor
-        key = (edge["source"], edge["source_port"], edge["target"], edge["target_port"])
-        transform = edge.get("transform") or None
-        editor.disconnect(*key)
-        editor.connect(source, key[1], key[2], key[3], transform)
+        found: list[str] = []
+        queue = list(chain)
+        while queue:
+            node = queue.pop(0)
+            for edge in editor.graph.edges:
+                target = edge["target"]
+                if (
+                    edge["source"] == node
+                    and target not in found
+                    and target not in chain
+                    and not exploration.is_mirror(target)
+                    and exploration.run_of(target) == run
+                ):
+                    found.append(target)
+                    queue.append(target)
+        return found
+
+    def _rewire(
+        self,
+        target: str,
+        edges: list[dict],
+        copies: t.Mapping[str, str],
+        config: dict[str, t.Any] | None,
+    ):
+        """Feed *target* from the copies of the sources of *edges*, with *config* if given, undoably."""
+        editor = self.editor
+        item = next(i for i in editor._tile_items if i["instance_id"] == target)
+        before = copy.deepcopy(item.get("config") or {})
+        keys = [
+            (
+                e["source"],
+                copies[e["source"]],
+                e["source_port"],
+                e["target_port"],
+                e.get("transform") or None,
+            )
+            for e in edges
+        ]
+        for src, new, out, port, transform in keys:
+            editor.disconnect(src, out, target, port)
+            editor.connect(new, out, target, port, transform)
+        if config is not None:
+            editor._set_config(target, config)
 
         def undo():
-            editor.disconnect(source, key[1], key[2], key[3])
-            editor.connect(*key, transform)
+            if config is not None:
+                editor._set_config(target, before)
+            for src, new, out, port, transform in keys:
+                editor.disconnect(new, out, target, port)
+                editor.connect(src, out, target, port, transform)
 
         self._undo.append(undo)
 
@@ -1102,7 +1191,7 @@ class ExplorationOps(DashboardOps):
                 leaf = plan.on_dashboard[node]
                 answer.added, answer.already = names[leaf], True
                 return names[leaf]
-            await self._check(exploration, plan)
+            await self._check(exploration, plan, node, group)
             if _open_id(editor) != asset_id:
                 raise OperationError(
                     "Another dashboard was opened while the answer was being checked, so it "
@@ -1185,6 +1274,7 @@ class ExplorationOps(DashboardOps):
             exclude_target_ids=placeholders,
             source_asset_id=exploration.asset_id,
             record_provenance=exploration.chat and bool(exploration.asset_id),
+            renamed_config=target.editor._renamed_config,
         )
         created_ids = {item.instance_id for item in copied.items}
         dst_to_src = {dst: src for src, dst in copied.id_map.items() if dst in created_ids}
@@ -1211,24 +1301,93 @@ class ExplorationOps(DashboardOps):
                 incoming[edge["target"]].append(edge)
         return _Plan(create, incoming, copied.id_map, copied_by_source)
 
-    async def _check(self, exploration: Exploration, plan: _Plan):
+    async def _check(
+        self,
+        exploration: Exploration,
+        plan: _Plan,
+        node: str,
+        shown: t.Sequence[str] = (),
+        target: DashboardOps | None = None,
+    ):
         """Run the config checks of the nodes *plan* creates, off the event loop, before any write.
 
-        Each is checked in the exploration, with the inputs it has there,
-        which are those it gets on the dashboard. A node its check refuses
-        refuses the whole answer, before anything is written.
+        A node its check refuses refuses the whole answer, before anything
+        is written. A node is checked in the exploration, with the inputs it
+        has there, which are those it gets on the dashboard. When the
+        dashboard names a node it reads differently, its written config
+        differs from the one the exploration can check, so the plan is
+        staged in a scratch copy of the dashboard and its nodes are checked
+        there, as they will be written. *node*, *shown* and *target* are as
+        for :meth:`_write` and :meth:`_plan`.
         """
         from panel_flowdash.config_check import check_node
 
         from .ops import _refuse_config
 
+        target = target or self.dashboard
+        if any(
+            plan.copied.get(iid) is not None and not self._same_names(exploration, plan, iid)
+            for iid, _ in plan.create
+        ):
+            await self._check_staged(exploration, plan, node, shown, target)
+            return
         source = exploration.editor
         results = await asyncio.gather(
             *(
-                check_node(source, iid, timeout=self.dashboard.check_timeout)
+                check_node(
+                    source,
+                    iid,
+                    copy.deepcopy(plan.copied[iid].config) if iid in plan.copied else None,
+                    timeout=self.dashboard.check_timeout,
+                )
                 for iid, _ in plan.create
             )
         )
+        for (_, name), problems in zip(plan.create, results, strict=True):
+            _refuse_config(f"'{name}' was not added", problems)
+
+    @staticmethod
+    def _same_names(exploration: Exploration, plan: _Plan, iid: str) -> bool:
+        """Whether every node *iid* reads keeps its name on the dashboard."""
+        return all(plan.on_dashboard.get(up, up) == up for up in exploration.upstream(iid))
+
+    async def _check_staged(
+        self,
+        exploration: Exploration,
+        plan: _Plan,
+        node: str,
+        shown: t.Sequence[str],
+        target: DashboardOps,
+    ):
+        """Write *plan* into a scratch copy of the dashboard and check what it created there."""
+        from panel_flowdash.config_check import check_node
+
+        from .ops import _refuse_config
+
+        live = target.editor
+        model = live.to_model()
+        placeholders = {i["instance_id"] for i in live._tile_items if "placeholder" in i}
+        for item in model.nodes():
+            if item.instance_id not in placeholders:
+                item.inputs = copy.deepcopy(live._dataflow_graph.literals(item.instance_id))
+        scratch = self.dashboard._scratch_editor()
+        scratch.store = live.store
+        try:
+            await scratch.load_model_async(model)
+            staged = DashboardOps(scratch)
+            self._write(exploration, plan, node, _open_id(scratch), staged, shown=shown)
+            results = await asyncio.gather(
+                *(
+                    check_node(
+                        scratch,
+                        plan.on_dashboard[iid],
+                        timeout=self.dashboard.check_timeout,
+                    )
+                    for iid, _ in plan.create
+                )
+            )
+        finally:
+            scratch.dispose()
         for (_, name), problems in zip(plan.create, results, strict=True):
             _refuse_config(f"'{name}' was not added", problems)
 
@@ -1267,10 +1426,13 @@ class ExplorationOps(DashboardOps):
         try:
             for iid, name in plan.create:
                 item = ours[iid]
-                config = copy.deepcopy(item.get("config") or {})
+                copied_item = plan.copied.get(iid)
+                # The copy's config, which follows the names the copy gives its nodes.
+                config = copy.deepcopy(
+                    copied_item.config if copied_item is not None else item.get("config") or {}
+                )
                 pinned()
                 spec, _ = target._new_node(item["component_id"], config)
-                copied_item = plan.copied.get(iid)
                 added = target._place_node(
                     spec,
                     config,
@@ -1685,7 +1847,7 @@ class ExplorationOps(DashboardOps):
                     continue
                 group = exploration.linked(answer.run, answer.node)
                 plan = self._plan(exploration, group, target)
-                await self._check(exploration, plan)
+                await self._check(exploration, plan, answer.node, group, target)
                 with agent_edits(answer.run, answer.question):
                     names.append(
                         self._write(
