@@ -121,13 +121,14 @@ _SETTLED = """
 """
 
 
-# Records the lowest scrollTop the element has on any frame from now on.
+# Records the lowest and highest scrollTop the element has on any frame from now on.
 _WATCH_SCROLL = """
 (el) => {
-  el._fdMin = el.scrollTop
+  el._fdMin = el._fdMax = el.scrollTop
   el._fdStop = false
   const tick = () => {
     el._fdMin = Math.min(el._fdMin, el.scrollTop)
+    el._fdMax = Math.max(el._fdMax, el.scrollTop)
     if (!el._fdStop) requestAnimationFrame(tick)
   }
   requestAnimationFrame(tick)
@@ -170,13 +171,13 @@ def test_opening_the_trace_keeps_the_chat_where_it_was(page):
     # Opening a dialog lays out the whole page again; the chat must not jump behind it, not
     # even for a frame. pmui's Feed does until panel-extensions/panel-material-ui#900 ships,
     # so only this final comparison is an expected failure and a broken setup above still
-    # fails the test.
-    lowest = log.evaluate("(el) => el._fdMin")
-    final = log.evaluate("(el) => el.scrollTop")
-    if (lowest, final) != (position, position):
+    # fails the test. T644 tracks deleting this branch once pmui releases #900.
+    lowest, highest, final = log.evaluate("(el) => [el._fdMin, el._fdMax, el.scrollTop]")
+    if (lowest, highest, final) != (position, position, position):
         pytest.xfail(
-            f"panel-material-ui's Feed scrolled the chat to {lowest} during the layout pass "
-            "(panel-extensions/panel-material-ui#900)"
+            f"panel-material-ui's Feed moved the chat from {position} (lowest {lowest}, "
+            f"highest {highest}, ending at {final}) during the layout pass "
+            "(panel-extensions/panel-material-ui#900, T644)"
         )
 
 
