@@ -10,7 +10,7 @@ from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
 from tests.test_code_panel import make_editor
 from tests.ui.test_ui_provenance import _serve_report_app
-from tests.ui.util import DASHBOARD_LOAD_TIMEOUT, in_session, serve_component
+from tests.ui.util import DASHBOARD_LOAD_TIMEOUT, in_session, serve_component, stable_boxes
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -71,9 +71,11 @@ def _select(page, editor, node):
 
 def _resize_sidecar(page, presses):
     handle = page.get_by_role("separator", name="Resize the side panel")
+    width = int(handle.get_attribute("aria-valuenow"))
     handle.focus()
     for _ in range(presses):
         page.keyboard.press("ArrowLeft")
+    expect(handle).to_have_attribute("aria-valuenow", str(width + 24 * presses), timeout=TIMEOUT)
 
 
 @pytest.mark.parametrize(
@@ -91,7 +93,7 @@ def test_a_tab_scrolls_inside_itself_under_the_header_and_tabs(page, width, wide
     title = sidecar.get_by_text(editor.node_name(node), exact=True).first
     tab_bar = sidecar.get_by_role("tablist")
     expect(title).to_be_visible(timeout=TIMEOUT)
-    title_box, bar_box = title.bounding_box(), tab_bar.bounding_box()
+    title_box, bar_box = stable_boxes([title, tab_bar], page)
 
     moved = []
     for name in ("Settings", "Data", "Tile"):
@@ -166,5 +168,5 @@ def test_a_history_tab_added_later_scrolls_inside_itself(page):
     _wheel_under_the_tabs(page)
     assert question.bounding_box()["y"] < top
     assert tab_bar.bounding_box() == bar_box
-    # It scrolls in the same kind of page as the tabs built with the view.
+    # Like the tabs built with the view, it scrolls in its own page, so its scroll position is kept per tab.
     expect(sidecar.locator(".fd-tab-page")).to_have_count(1)
