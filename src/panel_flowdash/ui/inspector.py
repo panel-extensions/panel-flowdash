@@ -322,7 +322,7 @@ _SHEET_TARGET_SX = {"width": "44px", "height": "44px", "minWidth": "44px"}
 
 _SECTION_SX = {"color": "text.secondary", "fontWeight": 500}
 
-# The code panel in the Spec tab fills its page below the tabs; a short page scrolls to it.
+# The code panel in the Spec tab fills the tab; below 360px the tab scrolls instead of squeezing the editor.
 _SPEC_TAB_CSS = """
 :host { min-height: 360px; }
 :host(.fd-in-sheet) { height: max(320px, calc(85dvh - 120px)); }
@@ -935,10 +935,10 @@ class Inspector(Viewer):
         self.expand_button.stylesheets = [_BADGE_CSS]
         self.collapse_button.on_click(lambda _event: self.fold(True))
         self.expand_button.on_click(lambda _event: self.fold(False))
-        # A Material UI column follows its contents' height as a form grows, e.g. by
-        # a row of thresholds, so what follows the tabs moves down with it. Beside
-        # the canvas it fills the panel's height: a component's header and tabs stay
-        # put while its tab scrolls, and any other view scrolls here.
+        # Beside the canvas the column fills the panel's height: a component's
+        # header and tabs stay put while its tab scrolls, and any other view scrolls
+        # here. In the sheet it follows its contents' height instead, so what follows
+        # the tabs moves down as a form grows.
         self._body = pmui.Column(
             sizing_mode="stretch_both", scroll="y-auto", margin=(0, 16, 16, 16)
         )
@@ -1139,7 +1139,7 @@ class Inspector(Viewer):
         else:
             self._history_column = self._new_history_column()
             self._tab_labels.append(HISTORY)
-            tabs.append((HISTORY, self._history_column))
+            tabs.append((HISTORY, self._tab_page(self._history_column)))
 
     def refresh_summary(self):
         """Rebuild the dashboard summary if it is shown, e.g. after the issues changed."""

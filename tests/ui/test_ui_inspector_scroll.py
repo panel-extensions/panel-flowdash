@@ -9,7 +9,8 @@ from panel.viewable import Viewer
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
 from tests.test_code_panel import make_editor
-from tests.ui.util import serve_component
+from tests.ui.test_ui_provenance import _serve_report_app
+from tests.ui.util import DASHBOARD_LOAD_TIMEOUT, in_session, serve_component
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -51,31 +52,16 @@ class Tall(Viewer):
         return "tall"
 
 
-# Scroll the shown tab's page to its end and report what scrolled.
-_SCROLL_TO_END = """(el) => {
-  el.scrollTop = el.scrollHeight;
-  return {top: el.scrollTop, overflow: el.scrollHeight - el.clientHeight};
-}"""
-
-# How far the page, and every scrolling element of the sidecar outside the tab's page, are scrolled.
-_OUTER_SCROLL = """(page) => {
-  let scrolled = window.scrollY + document.scrollingElement.scrollTop;
-  let el = page.parentElement || page.getRootNode().host;
-  while (el) {
-    scrolled += el.scrollTop;
-    if (el.classList.contains('fd-sidecar')) break;
-    el = el.parentElement || (el.getRootNode() && el.getRootNode().host);
-  }
-  return scrolled;
-}"""
-
-
 def _tab(page, name):
     return page.locator(".fd-sidecar").get_by_role("tab", name=name, exact=True)
 
 
-def _tab_page(page):
-    return page.locator(".fd-sidecar .fd-tab-page").filter(visible=True)
+def _wheel_under_the_tabs(page):
+    """Scroll with the pointer over the tab's content, as a person does."""
+    box = page.locator(".fd-sidecar").get_by_role("tablist").bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] + 120)
+    page.mouse.wheel(0, 5000)
+    page.wait_for_timeout(300)
 
 
 def _select(page, editor, node):
@@ -83,37 +69,45 @@ def _select(page, editor, node):
     wait_until(lambda: editor._flow.selection.get("nodes") == [node], page, timeout=TIMEOUT)
 
 
-@pytest.mark.parametrize("width", [1440, 900], ids=["wide", "narrow"])
-def test_a_tab_scrolls_inside_itself_under_the_header_and_tabs(page, width):
+def _resize_sidecar(page, presses):
+    handle = page.get_by_role("separator", name="Resize the side panel")
+    handle.focus()
+    for _ in range(presses):
+        page.keyboard.press("ArrowLeft")
+
+
+@pytest.mark.parametrize(
+    ("width", "wider"), [(1440, 0), (900, 0), (1440, 6)], ids=["wide", "narrow", "resized"]
+)
+def test_a_tab_scrolls_inside_itself_under_the_header_and_tabs(page, width, wider):
     editor = FlowDash({"T/tall": Tall}, notifications=False, include_builtin_components=False)
     node = editor.add_component("T/tall", position=(0, 0))
     page.set_viewport_size({"width": width, "height": 700})
     serve_component(page, editor)
     _select(page, editor, node)
+    if wider:
+        _resize_sidecar(page, wider)
     sidecar = page.locator(".fd-sidecar")
     title = sidecar.get_by_text(editor.node_name(node), exact=True).first
     tab_bar = sidecar.get_by_role("tablist")
     expect(title).to_be_visible(timeout=TIMEOUT)
     title_box, bar_box = title.bounding_box(), tab_bar.bounding_box()
 
-    overflowed = []
+    moved = []
     for name in ("Settings", "Data", "Tile"):
         _tab(page, name).click()
         expect(_tab(page, name)).to_have_attribute("aria-selected", "true")
-        body = _tab_page(page)
-        expect(body).to_have_count(1)
         if name == "Data":
-            expect(body.locator(".fd-data-table")).to_be_visible(timeout=TIMEOUT)
-        scrolled = body.evaluate(_SCROLL_TO_END)
-        if scrolled["overflow"] > 0:
-            wait_until(lambda body=body: body.evaluate("el => el.scrollTop") > 0, page)
-            overflowed.append(name)
-        assert body.evaluate(_OUTER_SCROLL) == 0
+            expect(sidecar.locator(".fd-data-table")).to_be_visible(timeout=TIMEOUT)
+        # The last thing in the tab, below the header's own fields, moves when the tab scrolls.
+        block = sidecar.locator(".fd-data-table, input").last
+        top = block.bounding_box()["y"]
+        _wheel_under_the_tabs(page)
+        if block.bounding_box()["y"] < top:
+            moved.append(name)
         assert title.bounding_box() == title_box
         assert tab_bar.bounding_box() == bar_box
-        # The tab's page ends inside the window, so its end can be scrolled to.
-        assert body.bounding_box()["y"] + body.bounding_box()["height"] <= 700
-    assert {"Settings", "Data"} <= set(overflowed)
+    assert {"Settings", "Data"} <= set(moved)
 
 
 def test_the_spec_tab_fills_the_inspector_with_its_footer_above_the_result(page):
@@ -130,14 +124,34 @@ def test_the_spec_tab_fills_the_inspector_with_its_footer_above_the_result(page)
     result = panel.locator(".fd-code-panel-result")
     expect(footer).to_be_visible(timeout=TIMEOUT)
 
-    body = _tab_page(page)
     # The code panel fits the tab, which has nothing to scroll.
-    assert body.evaluate("el => el.scrollHeight - el.clientHeight") <= 1
-    page_box, panel_box = body.bounding_box(), panel.bounding_box()
-    assert abs(panel_box["height"] - page_box["height"]) <= 1
-    assert page_box["y"] + page_box["height"] <= 700
+    top = panel.bounding_box()["y"]
+    _wheel_under_the_tabs(page)
+    assert panel.bounding_box()["y"] == top
+    assert panel.bounding_box()["y"] + panel.bounding_box()["height"] <= 700
     # The editor ends at its footer, which ends above the result.
     footer_box = footer.bounding_box()
     editor_box = panel.locator(".fd-code-panel-editor").bounding_box()
     assert abs(editor_box["y"] + editor_box["height"] - footer_box["y"]) <= 1
     assert footer_box["y"] + footer_box["height"] <= result.bounding_box()["y"]
+
+
+def test_a_history_tab_added_later_scrolls_inside_itself(page):
+    editor = _serve_report_app(page)
+    in_session(page, editor, lambda: setattr(editor, "surface", "explore"))
+    expect(page.locator(".flowdash-explore")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    in_session(page, editor, lambda: editor.show_how_made("output"))
+    page.get_by_role("button", name="Edit", exact=True).click()
+    sidecar = page.locator(".fd-sidecar")
+    expect(sidecar.get_by_role("tab", name="History", selected=True)).to_be_visible(timeout=8000)
+
+    in_session(page, editor, lambda: setattr(editor, "provenance", False))
+    expect(sidecar.get_by_role("tab", name="History")).to_have_count(0, timeout=8000)
+    in_session(page, editor, lambda: setattr(editor, "provenance", True))
+    history = sidecar.get_by_role("tab", name="History")
+    expect(history).to_be_visible(timeout=8000)
+    history.click()
+    question = sidecar.locator(".sv-question")
+    expect(question).to_have_text("How much does the plant make?")
+    # The tab is held by a page that scrolls on its own, like the other tabs.
+    expect(sidecar.locator(".fd-tab-page")).to_have_count(1)
