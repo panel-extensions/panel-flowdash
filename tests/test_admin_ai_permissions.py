@@ -961,9 +961,6 @@ class TestPermissions:
         before = copy.deepcopy(form._extra)
         (rule,) = [row["id"] for row in form._rules.object if row["id"].startswith("file-")]
 
-        form._people._handle_msg({"type": "action", "row": "bo", "action": "remove"})
-        form._people._handle_msg({"type": "edit", "row": "bo", "key": "groups", "value": []})
-        form._people._handle_msg({"type": "edit", "row": "bo", "key": "assistant", "value": False})
         form._sensitive._handle_msg({"type": "action", "row": "Sources/*", "action": "remove"})
         form._rules._handle_msg({"type": "edit", "row": rule, "key": "on", "value": False})
         form._rules._handle_msg({"type": "action", "row": rule, "action": "remove"})
@@ -972,12 +969,14 @@ class TestPermissions:
 
     def test_the_assistant_switch_ignores_the_browser_when_code_decides(self, sections, tmp_path):
         text = "permissions:\n  people:\n    bo:\n      groups: [ops]\n"
-        form = _section(_app(tmp_path, text, agent_authorize=lambda identity: True), "permissions")
+        app = _app(tmp_path, text, agent_authorize=lambda identity: True)
+        view = _section(app, "users")
 
-        form._people._handle_msg({"type": "edit", "row": "bo", "key": "assistant", "value": False})
-        assert not form.dirty
-        form._people._handle_msg({"type": "edit", "row": "bo", "key": "groups", "value": []})
-        assert form.dirty
+        view._people._handle_msg({"type": "edit", "row": "bo", "key": "assistant", "value": False})
+        assert (
+            "assistant"
+            not in load_project(tmp_path / PROJECT_FILE).get("permissions")["people"]["bo"]
+        )
 
     def test_a_rule_without_a_tool_is_refused(self, sections, tmp_path):
         form = _section(_app(tmp_path), "permissions")

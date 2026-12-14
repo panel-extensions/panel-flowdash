@@ -9,6 +9,7 @@ import inspect
 import logging
 import os
 import pathlib
+import time
 import traceback
 import typing as t
 from contextlib import asynccontextmanager, nullcontext
@@ -20,11 +21,12 @@ import panel_material_ui as pmui
 import param
 from panel.viewable import Children, Viewer
 
-from panel_flowdash import freshness
+from panel_flowdash import freshness, users as user_directory
 from panel_flowdash._deprecated import warn_deprecated
 from panel_flowdash.admin.access import (
     AdminTokenExchange,
     admin_entry,
+    admin_name,
     is_admin,
     session_is_local,
     shared_password_sign_in,
@@ -40,6 +42,7 @@ from panel_flowdash.admin.sections import (
     font_href,
     project_admins,
     project_overrides,
+    resolve_image,
 )
 from panel_flowdash.admin.wizard import SETUP_SECTION, SetupWizard, project_is_new
 from panel_flowdash.ai import UsageLedger, ledger_for
@@ -100,6 +103,7 @@ from panel_flowdash.project import (
     PROJECT_FILE,
     Project,
     ProjectError,
+    current_section,
     load_project,
 )
 from panel_flowdash.registry import RegistryEntry, build_registry
@@ -114,6 +118,7 @@ from panel_flowdash.session_state import build_session_state_class, check_requir
 from panel_flowdash.settings import DashboardSettings
 from panel_flowdash.sidebar import SidebarContext, SidebarSection
 from panel_flowdash.tool_node import CONTEXT_KEY as TOOLS_CONTEXT_KEY, app_tool_service
+from panel_flowdash.ui.access_page import Branding, invite_page, no_access_page
 from panel_flowdash.ui.chats import (
     CHATS_ROUTE,
     CHATS_SECTION_ID,
@@ -256,6 +261,16 @@ _SETTINGS_PROJECTS: dict[str, Project] = {}
 def _working_settings_dir() -> pathlib.Path:
     """Return where an app without a project directory keeps ``flowdash.yaml``."""
     return pathlib.Path.cwd()
+
+
+def _current(project: Project | None, name: str) -> t.Any:
+    """Return section *name* of *project* as its file has it now, or None."""
+    if project is None:
+        return None
+    try:
+        return current_section(project, name)
+    except (ProjectError, OSError):
+        return None
 
 
 def _unloaded_project(path: pathlib.Path, context: dict) -> Project | None:
@@ -1771,6 +1786,28 @@ class FlowDashApp(Viewer):
             self.auth_config = effective_auth_config(
                 self.auth_config, self._permissions, self._auth_code_fields()
             )
+        self._add_member_groups()
+
+    def _add_member_groups(self):
+        """Give the signed-in person the groups their membership in the user directory has."""
+        user = pn.state.user
+        if not user or user == "anonymous" or not pn.config.oauth_provider:
+            return
+        email = user_directory.signed_in_email(pn.state.user_info, user)
+        directory = self._user_directory() if email else None
+        if directory is None:
+            return
+        try:
+            person = directory.person(email)
+        except Exception:
+            logger.exception("Could not read %s's groups from the user directory", email)
+            return
+        if person is None or not person.active or not person.groups:
+            return
+        config = self.auth_config or AuthConfig()
+        user_groups = dict(config.user_groups)
+        user_groups[user] = frozenset(user_groups.get(user, ())) | frozenset(person.groups)
+        self.auth_config = dataclasses.replace(config, user_groups=user_groups)
 
     def _assistant_still_allowed(self) -> bool:
         """Whether the person still gets the assistant, with the permissions read again.
@@ -1965,11 +2002,37 @@ class FlowDashApp(Viewer):
         except OSError as exc:
             logger.warning("Could not note the visit of %s: %s", self._identity.user, exc)
 
-    def _configured_admins(self) -> list[str]:
+    def _configured_admins(self, fresh: bool = False) -> list[str]:
+        """Return the admins: the project file's, the server's (``FLOWDASH_ADMINS``) and the directory's."""
         try:
-            return project_admins(self._settings_project())
+            admins = project_admins(self._settings_project(), fresh=fresh)
         except (ProjectError, OSError):
-            return []
+            admins = []
+        return [
+            *admins,
+            *user_directory.env_admins(),
+            *user_directory.directory_admins(self._user_directory()),
+        ]
+
+    def _user_directory(self, create: bool = False) -> user_directory.UserDirectory | None:
+        """Return the people, invites and access settings of the project (see `panel_flowdash.users`).
+
+        Without *create*, a project keeping them in its own file has none until something is written.
+        """
+        try:
+            project = self._settings_project()
+        except (ProjectError, OSError):
+            project = None
+        try:
+            return user_directory.directory_for(
+                project,
+                database_url=self.database_url or None,
+                project_dir=self.project_dir,
+                create=create,
+            )
+        except Exception:
+            logger.exception("Could not open the user directory")
+            return None
 
     def _on_admin_token(self, event):
         """Make whoever opened the admin link an admin, now and on every later start."""
@@ -2160,11 +2223,7 @@ class FlowDashApp(Viewer):
         config = effective_auth_config(
             self._code_auth_config, permissions, self._auth_code_fields()
         )
-        try:
-            admins = project_admins(self._settings_project(), fresh=True)
-        except OSError:
-            admins = []
-        return is_admin(self._identity, config.admin_groups, admins)
+        return is_admin(self._identity, config.admin_groups, self._configured_admins(fresh=True))
 
     def _on_admin_saved(self, section: str):
         if section == "theme":
@@ -4592,7 +4651,31 @@ class FlowDashApp(Viewer):
     # models it does not know, so the page swap never shows. Browser events
     # wait for the navigation to finish meanwhile.
     @pn.io.with_lock
+    def _still_let_in(self) -> bool:
+        """Whether the sign-in gate still lets this session's person in, asked at most every few seconds.
+
+        Revoking someone's access ends their open sessions on their next click.
+        """
+        gate = user_directory.installed_gate()
+        if gate is None or self._identity.oauth_user is None or not pn.config.oauth_provider:
+            return True
+        now = time.monotonic()
+        if now - getattr(self, "_let_in_checked", -10.0) < 5:
+            return True
+        self._let_in_checked = now
+        try:
+            decision = gate.decide(self._identity.user_info, self._identity.oauth_user)
+        except Exception:
+            logger.exception("Could not check whether %s may still sign in", self._identity.user)
+            return True
+        return decision.allowed
+
     async def _load_page_layout(self):
+        if not self._still_let_in():
+            gate = user_directory.installed_gate()
+            if pn.state.location is not None and gate is not None:
+                pn.state.location.href = f"{gate.url_prefix}{user_directory.NO_ACCESS_ROUTE}"
+            return
         try:
             await self._show_route()
             shown = self._shown_page
@@ -6245,8 +6328,29 @@ class FlowDashApp(Viewer):
         def factory():
             return cls(registry=registry, **params)
 
+        gate, branding, contact = cls._access_gate(params, project_dir)
+        user_directory.install_gate(gate)
+
+        def no_access():
+            return no_access_page(gate, branding(), contact=contact(), url_prefix=gate.url_prefix)
+
+        def invite():
+            request = pn.state.curdoc.session_context.request if pn.state.curdoc else None
+            path = getattr(request, "path", "") or ""
+            invite_id = path.rstrip("/").rpartition(f"{user_directory.INVITE_ROUTE}/")[2]
+            return invite_page(
+                gate,
+                branding(),
+                invite_id if "/" not in invite_id and invite_id != path else None,
+                contact=contact(),
+                url_prefix=gate.url_prefix,
+            )
+
         routes: dict[str, t.Any] = {
             "/": factory,
+            user_directory.NO_ACCESS_ROUTE: no_access,
+            user_directory.INVITE_ROUTE: invite,
+            f"{user_directory.INVITE_ROUTE}/[^/]+": invite,
             ACCESS_DENIED_ROUTE: factory,
             COMPONENTS_ROUTE: factory,
             **dict.fromkeys(LAUNCHER_ROUTES, factory),
@@ -6267,6 +6371,95 @@ class FlowDashApp(Viewer):
             if v.metadata.page:
                 routes[f"/{app_id}"] = factory
         return routes
+
+    @classmethod
+    def _access_gate(
+        cls, params: dict[str, t.Any], project_dir: str | pathlib.Path | None
+    ) -> tuple[user_directory.AccessGate, t.Callable[[], Branding], t.Callable[[], str | None]]:
+        """Return the sign-in gate of the app *params* describe, its branding and its contact.
+
+        The gate reads the project file, the user directory and the admins
+        on every request, so changes made in Admin apply to the next one.
+        """
+        project = params.get("project")
+        if not isinstance(project, Project):
+            directory = pathlib.Path(project_dir) if project_dir is not None else None
+            path = (directory or _working_settings_dir()).resolve() / PROJECT_FILE
+            project = _unloaded_project(path, {}) if path.is_file() else None
+        file_dir = (
+            pathlib.Path(project.path).parent
+            if project is not None and project.path
+            else (pathlib.Path(project_dir) if project_dir is not None else None)
+        )
+        code_auth = params.get("auth_config") or AuthConfig()
+        in_code = auth_code_fields(
+            code_auth, params.get("settings_sources") or {}, "auth_config" in params
+        )
+        proxies = tuple(params.get("trusted_proxies") or ())
+        database_url = params.get("database_url") or None
+        url_prefix = str(params.get("url_prefix") or "")
+
+        def auth() -> AuthConfig:
+            if project is None or not project.path:
+                return code_auth
+            return effective_auth_config(code_auth, project_permissions(project.path), in_code)
+
+        def admins() -> list[str]:
+            return [*project_admins(project, fresh=True), *user_directory.env_admins()]
+
+        def is_admin_now() -> bool:
+            config = auth()
+            identity = (
+                resolve_identity(config, trusted_proxies=proxies)
+                if config.group_header
+                else resolve_identity(config)
+            )
+            return is_admin(identity, config.admin_groups, admins())
+
+        def directory():
+            return user_directory.directory_for(
+                project, database_url=database_url, project_dir=file_dir
+            )
+
+        def audit() -> AuditTrail:
+            if params.get("audit_sink") is not None:
+                return trail_for(None, params["audit_sink"])
+            config = database_config(database_url, project)
+            if config is not None:
+                return stores(config)[2]
+            return trail_for(file_dir)
+
+        def branding() -> Branding:
+            theme = dict(_current(project, "theme") or {})
+            general = dict(_current(project, "general") or {})
+            title = (
+                params.get("title")
+                or theme.get("title")
+                or general.get("title")
+                or cls.param.title.default
+            )
+            logo = theme.get("logo")
+            if logo and file_dir is not None:
+                logo = resolve_image(logo, file_dir)
+            primary = theme.get("primary_color")
+            return Branding(title=title, logo=logo or None, primary=primary or None)
+
+        def contact() -> str | None:
+            for entry in admins():
+                name = admin_name(entry)
+                if user_directory.is_email(name):
+                    return name
+            return None
+
+        gate = user_directory.AccessGate(
+            directory=directory,
+            settings_section=lambda: user_directory.users_section(project),
+            is_admin=is_admin_now,
+            audit=audit,
+            url_prefix=url_prefix,
+            provider=None,
+        )
+        return gate, branding, contact
 
     @classmethod
     def oauth_patterns(

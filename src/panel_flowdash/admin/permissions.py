@@ -1,4 +1,4 @@
-"""The Permissions section of the admin view: people and groups, and what the agent may do.
+"""The Permissions section of the admin view: the access policy, and what the agent may do.
 
 It edits the project file's ``permissions`` section (see
 `panel_flowdash.permissions`) with the page's Save and Discard. Settings
@@ -10,7 +10,6 @@ listed with the built-in ones, which cannot be removed.
 from __future__ import annotations
 
 import copy
-import datetime as dt
 import fnmatch
 import typing as t
 
@@ -86,16 +85,6 @@ BUILT_IN_RULES = (
 
 _AVATAR_COLORS = ("#00796b", "#5e35b1", "#c2185b", "#ef6c00", "#1565c0", "#6d4c41", "#2e7d32")
 
-PEOPLE_COLUMNS = [
-    {"key": "person", "label": "Person", "width": "2fr", "kind": "person"},
-    {"key": "groups", "label": "Groups", "width": "2.4fr", "kind": "tags"},
-    {"key": "role", "label": "Role", "width": "0.8fr", "kind": "chip"},
-    {"key": "owns", "label": "Owns", "width": "56px", "kind": "number", "align": "left"},
-    {"key": "seen", "label": "Last seen", "width": "1fr", "kind": "date"},
-    {"key": "assistant", "label": "Assistant", "width": "88px", "kind": "switch"},
-    {"key": "remove", "label": "", "width": "40px", "kind": "button"},
-]
-
 SENSITIVE_COLUMNS = [
     {"key": "pattern", "label": "Component", "width": "1.3fr"},
     {"key": "matches", "label": "Matches", "width": "1.5fr"},
@@ -114,25 +103,6 @@ RULE_COLUMNS = [
 
 def _remove(title: str, disabled: bool = False) -> dict[str, t.Any]:
     return {"icon": "delete_outline", "action": "remove", "title": title, "disabled": disabled}
-
-
-def _seen(value: str | None) -> str:
-    if not value:
-        return "never"
-    try:
-        when = dt.datetime.fromisoformat(value)
-    except ValueError:
-        return value
-    seconds = (dt.datetime.now(dt.UTC) - when).total_seconds()
-    if seconds < 120:
-        return "now"
-    if seconds < 3600:
-        return f"{int(seconds // 60)} min ago"
-    if seconds < 86400:
-        return f"{int(seconds // 3600)} h ago"
-    if seconds < 2 * 86400:
-        return "yesterday"
-    return f"{int(seconds // 86400)} days ago"
 
 
 def _clean(value: dict[str, t.Any]) -> dict[str, t.Any]:
@@ -223,8 +193,7 @@ class PermissionsForm(SettingsForm):
         self._load_extra()
         self._render()
         if hasattr(self, "_tabs"):
-            for table in (self._people, self._rules):
-                table.reset_edits()
+            self._rules.reset_edits()
         self._sync_dirty()
 
     def _changed(self):
@@ -238,36 +207,25 @@ class PermissionsForm(SettingsForm):
         self._app = current_app()
         self._load_extra()
         policy = super()._build(None)
-        self._people = DataTable(
-            columns=PEOPLE_COLUMNS,
-            row_class="flowdash-admin-row",
-            footer=caption(
-                "Roles are derived: Admin from the admin groups and Admins under General, Editor "
-                "from owning a dashboard or an edit rule on one.",
-                margin=(12, 12),
-            ),
-            empty="No one has opened the app yet.",
-            css_classes=["flowdash-admin-table", "flowdash-admin-people"],
-        )
-        self._people.on_edit(self._on_person_edit)
-        self._people.on_action(lambda user, _action: self.remove_person(user))
-        self._new_person = pmui.TextInput(
-            placeholder="User name, then Enter", size="small", margin=0, **field_size(220)
-        )
-        self._new_person.param.watch(lambda _event: self.add_person(), "enter_pressed")
-        add_person = pmui.Button(
-            label="Add person",
-            icon="person_add",
+        users_link = pmui.Button(
+            label="Open Users",
+            icon="group",
             variant="text",
             size="small",
             margin=(0, -EDGE_INSET, 0, 0),
             sx=EDGE_BUTTON_SX,
+            css_classes=["flowdash-permissions-open-users"],
         )
-        add_person.on_click(lambda _event: self.add_person())
+        users_link.on_click(lambda _event: self._open_users())
         people_tab = pn.Column(
             policy,
-            heading("People", self._new_person, add_person),
-            self._people,
+            heading("People", users_link),
+            caption(
+                "Everyone who signed in, their role, groups and the assistant are listed in "
+                "Users, with the invites. Roles are derived: Admin from the admin groups, Admins "
+                "under General and Users; Editor from owning a dashboard or an edit rule on one.",
+                margin=(0, 0, 8, 0),
+            ),
             margin=0,
             sizing_mode="stretch_width",
         )
@@ -446,44 +404,16 @@ class PermissionsForm(SettingsForm):
             return None
         return self._app._code_setting_source("agent_authorize") or "agent_authorize set in code"
 
+    def _open_users(self):
+        app = self._app
+        if app is not None:
+            app._show_admin_section("users")
+
     def _render(self):
         if not hasattr(self, "_tabs"):
             return
         groups = self._known_groups()
         locked = not self.editable
-        assistant_locked = locked or bool(self._assistant_lock())
-        rows = []
-        for index, (user, person) in enumerate(self.people().items()):
-            role_tone = {"Admin": "primary", "Editor": "", "Viewer": "outlined"}[person["role"]]
-            seen = person["last_seen"]
-            rows.append(
-                {
-                    "id": user,
-                    "person": {
-                        "name": user,
-                        "color": _AVATAR_COLORS[index % len(_AVATAR_COLORS)],
-                    },
-                    "groups": {
-                        "fixed": person["fixed_groups"],
-                        "value": list(person["groups"]),
-                        "options": sorted(set(groups) | set(person["groups"])),
-                        "placeholder": "Add groups",
-                        "disabled": locked,
-                    },
-                    "role": {"label": person["role"], "tone": role_tone},
-                    "owns": person["owns"],
-                    "seen": {"value": seen, "text": _seen(seen), "muted": True},
-                    "assistant": {
-                        "value": bool(person["assistant"]),
-                        "disabled": assistant_locked,
-                        "label": f"Assistant for {user}",
-                    },
-                    "remove": _remove(f"Remove {user}'s settings", locked)
-                    if person["in_file"]
-                    else None,
-                }
-            )
-        self._people.object = rows
         # Who gets the assistant.
         where = self._assistant_lock()
         description = (
@@ -587,12 +517,6 @@ class PermissionsForm(SettingsForm):
             )
         self._rules.object = rows
 
-    def _on_person_edit(self, user: str, key: str, value: t.Any):
-        if key == "groups":
-            self.set_groups(user, value)
-        elif key == "assistant":
-            self.set_assistant(user, bool(value))
-
     @staticmethod
     def _rule_index(row: str) -> int | None:
         kind, _, rest = row.partition("-")
@@ -643,13 +567,12 @@ class PermissionsForm(SettingsForm):
         self._prune(user)
         self._changed()
 
-    def add_person(self, user: str | None = None):
-        """List *user* (or the name typed) so their groups and assistant can be set."""
-        user = (user or self._new_person.value_input or self._new_person.value or "").strip()
+    def add_person(self, user: str):
+        """List *user* so their groups and assistant can be set in the project file."""
+        user = (user or "").strip()
         if not user:
             return
         self._extra["people"].setdefault(user, {})
-        clear_text(self._new_person)
         self._render()
         self._changed()
 

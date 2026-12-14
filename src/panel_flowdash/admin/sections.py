@@ -994,7 +994,7 @@ THEME = ProjectSection(
 #: The AI section, where admins set up the models.
 AI_SECTION = "ai"
 
-BUILTIN_SECTIONS = ("general", "theme", AI_SECTION, "permissions", "mcp")
+BUILTIN_SECTIONS = ("general", "users", "theme", AI_SECTION, "permissions", "mcp")
 
 for _section in (GENERAL, THEME):
     register_section(_section)

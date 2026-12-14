@@ -1,0 +1,1325 @@
+"""The Users section of the admin view: who may sign in, their roles and groups, and invites.
+
+It shows the access mode with a Change button, the pending invites and
+everyone who signed in, and saves each change at once to the user
+directory (see :mod:`panel_flowdash.users`), logged in the audit log. The
+admins the project file or ``FLOWDASH_ADMINS`` names show locked: they can't
+be demoted or revoked here. Admin here is the same as everywhere: a member
+made admin opens Admin and edits every dashboard.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import html
+import json
+import typing as t
+from dataclasses import replace
+
+import panel as pn
+import panel_material_ui as pmui
+import param
+from panel.viewable import Viewer
+
+from panel_flowdash import users
+from panel_flowdash.admin.access import admin_names
+from panel_flowdash.admin.form import current_app
+from panel_flowdash.admin.kit import caption, cell, esc, heading, toolbar
+from panel_flowdash.admin.sections import project_admins
+from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
+from panel_flowdash.project import Project, current_section, register_section, sections
+from panel_flowdash.ui.data_table import DataTable
+from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
+
+if t.TYPE_CHECKING:
+    from panel_flowdash.app import FlowDashApp
+
+_AVATAR_COLORS = ("#00796b", "#5e35b1", "#c2185b", "#ef6c00", "#1565c0", "#6d4c41", "#2e7d32")
+
+ROLE_FILTER = {"All roles": "", "Admins": users.ADMIN, "Members": users.MEMBER}
+STATUS_FILTER = {"Active and pending": "active", "Revoked": "revoked", "All": "all"}
+
+INVITE_COLUMNS = [
+    {"key": "person", "label": "Invite", "width": "2.4fr", "kind": "person"},
+    {"key": "role", "label": "Role", "width": "0.8fr", "kind": "chip"},
+    {"key": "groups", "label": "Groups", "width": "1.6fr", "kind": "chip"},
+    {"key": "resend", "label": "", "width": "40px", "kind": "button", "sortable": False},
+    {"key": "link", "label": "", "width": "40px", "kind": "button", "sortable": False},
+    {"key": "remove", "label": "", "width": "40px", "kind": "button", "sortable": False},
+]
+
+PEOPLE_COLUMNS = [
+    {"key": "person", "label": "Person", "width": "2.2fr", "kind": "person"},
+    {"key": "role", "label": "Role", "width": "1fr", "kind": "chip"},
+    {"key": "groups", "label": "Groups", "width": "2fr", "kind": "tags"},
+    {"key": "owns", "label": "Owns", "width": "56px", "kind": "number", "align": "left"},
+    {"key": "seen", "label": "Last seen", "width": "1fr", "kind": "date"},
+    {"key": "assistant", "label": "Assistant", "width": "88px", "kind": "switch"},
+    {"key": "menu", "label": "", "width": "48px", "kind": "actions", "sortable": False},
+]
+
+_SUMMARY_CSS = """
+.k { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 4px;
+  border: 1px solid var(--mui-palette-divider); background: rgba(var(--mui-palette-text-primaryChannel) / 0.03); }
+.k svg { width: 24px; height: 24px; flex: none; fill: var(--mui-palette-primary-main); }
+.k .mode { font-weight: 500; }
+.k .sep { color: var(--mui-palette-text-disabled); }
+"""
+
+_LOCK_ICON = (
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6'
+    "c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2m-6 9c-1.1 0-2-.9-2-2s.9-2 "
+    '2-2 2 .9 2 2-.9 2-2 2m3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1s3.1 1.39 3.1 3.1z"/></svg>'
+)
+
+_MODE_SUMMARY = {
+    users.INVITED: ("Invited people only.", 'Other accounts see a "not invited" page.'),
+    users.DOMAINS: ("Anyone at {domains}.", "Plus anyone you invite."),
+    users.SIGNED_IN: (
+        "Anyone who signs in.",
+        "Any account the sign-in accepts gets in as a member.",
+    ),
+}
+
+_MODE_HELP = {
+    users.INVITED: "People you invite in Users. Recommended for a shared demo or a team.",
+    users.DOMAINS: "Plus anyone you invite from elsewhere.",
+    users.SIGNED_IN: "Any account gets in as a member.",
+}
+
+
+def age(when: dt.datetime | None) -> str:
+    """Say how long ago *when* was, e.g. "5 hours ago"."""
+    if when is None:
+        return ""
+    seconds = (dt.datetime.now(dt.UTC) - when).total_seconds()
+    if seconds < 120:
+        return "just now"
+    if seconds < 3600:
+        return f"{int(seconds // 60)} minutes ago"
+    if seconds < 2 * 3600:
+        return "an hour ago"
+    if seconds < 86400:
+        return f"{int(seconds // 3600)} hours ago"
+    if seconds < 2 * 86400:
+        return "yesterday"
+    return f"{int(seconds // 86400)} days ago"
+
+
+def _seen(when: dt.datetime | str | None) -> dict[str, t.Any]:
+    if isinstance(when, str):
+        try:
+            when = dt.datetime.fromisoformat(when)
+        except ValueError:
+            return {"value": when, "text": when, "muted": True}
+        when = when if when.tzinfo else when.replace(tzinfo=dt.UTC)
+    if when is None:
+        return {"value": None, "text": "never", "muted": True}
+    text = age(when)
+    return {
+        "value": when.isoformat(),
+        "text": "now" if text == "just now" else text,
+        "muted": True,
+    }
+
+
+def _chips(groups: t.Iterable[str]) -> list[dict[str, t.Any]] | dict[str, str]:
+    groups = list(groups)
+    return [{"label": g} for g in groups] if groups else {"text": "No groups"}
+
+
+def _role_chip(role: str | None, locked: str | None = None) -> t.Any:
+    if role is None:
+        return {"label": "Revoked", "tone": "outlined"}
+    chip = {"label": "Admin" if role == users.ADMIN else "Member"}
+    if role == users.ADMIN:
+        chip["tone"] = "primary"
+    if locked:
+        return [{**chip, "title": locked}, {"lock": "", "title": locked}]
+    return chip
+
+
+def invite_url(invite_id: str | None = None, prefix: str = "") -> str:
+    """Return the address of an invite link, or of the shared invite page without *invite_id*."""
+    location = pn.state.location
+    origin = ""
+    if location is not None and location.hostname:
+        port = f":{location.port}" if location.port else ""
+        origin = f"{location.protocol or 'https:'}//{location.hostname}{port}"
+    path = f"{prefix.rstrip('/')}{users.INVITE_ROUTE}"
+    return f"{origin}{path}/{invite_id}" if invite_id else f"{origin}{path}"
+
+
+def invite_message(
+    inviter: str, title: str, url: str, note: str | None = None, personal: bool = False
+) -> str:
+    """Return the text of an invite: who invites whom where, and how to get in."""
+    how = (
+        "sign in with Google using this address"
+        if personal
+        else "sign in with Google using the address this was sent to"
+    )
+    text = f"{inviter} invited you to {title}. Open {url} and {how}."
+    if note:
+        text += f"\n\n{note}"
+    return text
+
+
+def _copy_button(text: str, label: str = "Copy link", **params) -> pmui.Button:
+    button = pmui.Button(label=label, icon="content_copy", variant="text", margin=0, **params)
+    button.js_on_click(code=f"navigator.clipboard?.writeText({json.dumps(text)})")
+    return button
+
+
+class UsersAdmin(Viewer):
+    """The admin view's Users section."""
+
+    search = param.String(default="", doc="Only people and invites whose name or email has this.")
+
+    role = param.String(default="", doc="Only people with this role; empty for every role.")
+
+    status = param.String(default="active", doc="``active``, ``revoked`` or ``all``.")
+
+    def __init__(self, project: Project, editable: bool = True, **params):
+        super().__init__(**params)
+        self.project = project
+        self.editable = editable
+        self._app: FlowDashApp | None = current_app()
+        self._alert = pmui.Alert(
+            object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
+        )
+        self._invite_button = pmui.Button(
+            label="Invite people",
+            icon="person_add",
+            variant="contained",
+            margin=0,
+            css_classes=["flowdash-users-invite"],
+            on_click=lambda _e: self.open_invite(),
+        )
+        #: Shown in the admin page's header, at the right of the section's title.
+        self.header_actions = [self._invite_button]
+        self._summary = cell("", stylesheets=[_SUMMARY_CSS], css_classes=["flowdash-users-mode"])
+        self._change = pmui.Button(
+            label="Change",
+            variant="text",
+            margin=0,
+            css_classes=["flowdash-users-change-mode"],
+            on_click=lambda _e: self.open_access(),
+        )
+        self._search = pmui.TextInput(
+            placeholder="Search name or email",
+            margin=0,
+            width=320,
+            css_classes=["flowdash-users-search"],
+        )
+        self._search.param.watch(lambda e: setattr(self, "search", e.new or ""), "value_input")
+        self._role = pmui.Select(label="Role", options=ROLE_FILTER, value="", width=170, margin=0)
+        self._role.link(self, value="role", bidirectional=True)
+        self._status = pmui.Select(
+            label="Status", options=STATUS_FILTER, value="active", width=200, margin=0
+        )
+        self._status.link(self, value="status", bidirectional=True)
+        self._invites_heading = heading("Pending invites")
+        self._invites = DataTable(
+            columns=INVITE_COLUMNS,
+            row_class="flowdash-admin-row",
+            empty="No pending invites.",
+            css_classes=["flowdash-admin-table", "flowdash-users-invites"],
+        )
+        self._invites.on_action(self._on_invite_action)
+        self._people_heading = heading("People")
+        self._people = DataTable(
+            columns=PEOPLE_COLUMNS,
+            row_class="flowdash-admin-row",
+            label_key="name",
+            empty="No one has signed in yet.",
+            css_classes=["flowdash-admin-table", "flowdash-users-people"],
+        )
+        self._people.on_action(self._on_person_action)
+        self._people.on_edit(self._on_person_edit)
+        self._dialog_slot = pn.Column(margin=0, sizing_mode="stretch_width")
+        self._layout = pn.Column(
+            self._alert,
+            toolbar(
+                self._summary,
+                self._change,
+                margin=(0, 0, 16, 0),
+                styles={"gap": "8px", "flex-wrap": "nowrap"},
+            ),
+            toolbar(self._search, self._role, self._status, styles={"gap": "12px"}),
+            self._invites_heading,
+            self._invites,
+            self._people_heading,
+            self._people,
+            caption(
+                "Admins named in the project file (general.admins), in FLOWDASH_ADMINS or in an "
+                "admin group show a lock: they can't be demoted or revoked here.",
+                margin=(12, 0, 0, 0),
+            ),
+            self._dialog_slot,
+            margin=0,
+            sizing_mode="stretch_width",
+            css_classes=["flowdash-admin-users-section"],
+        )
+        self.param.watch(lambda *_: self._render(), ["search", "role", "status"])
+        self.refresh()
+
+    # ------------------------------------------------------------------
+    # Reading
+    # ------------------------------------------------------------------
+
+    def _allowed(self) -> bool:
+        return self._app is not None and self._app._still_admin()
+
+    def _actor(self) -> str | None:
+        return self._app._identity.user if self._app is not None else None
+
+    def _actor_name(self) -> str:
+        if self._app is None:
+            return "An admin"
+        info = self._app._identity.user_info or {}
+        return str(info.get("name") or self._app._identity.user)
+
+    def directory(self, create: bool = False) -> users.UserDirectory | None:
+        """Return the user directory, made on the first write when *create*."""
+        if self._app is None:
+            return None
+        return self._app._user_directory(create=create)
+
+    def _file_section(self) -> dict[str, t.Any]:
+        return users.users_section(self.project)
+
+    def settings(self) -> users.AccessSettings:
+        """Return the access settings in force."""
+        directory = self.directory()
+        saved = {}
+        if directory is not None:
+            try:
+                saved = directory.access()
+            except Exception:
+                saved = {}
+        return users.access_settings(self._file_section(), saved)
+
+    def _signed_in(self) -> bool:
+        return bool(pn.config.oauth_provider)
+
+    def _locked_admins(self) -> dict[str, str]:
+        """Return the people named admin outside the directory, each with where."""
+        locked: dict[str, str] = {}
+        try:
+            file_admins = project_admins(self.project, fresh=True)
+        except Exception:
+            file_admins = []
+        for name in admin_names(file_admins, True):
+            locked[name.lower() if users.is_email(name) else name] = (
+                "general.admins in the project file"
+            )
+        for name in admin_names(users.env_admins(), True):
+            locked.setdefault(name.lower() if users.is_email(name) else name, "FLOWDASH_ADMINS")
+        if not self._signed_in():
+            for name in admin_names(file_admins, False):
+                locked.setdefault(name, "general.admins in the project file")
+        return locked
+
+    def _file_people(self) -> dict[str, dict[str, t.Any]]:
+        try:
+            permissions = current_section(self.project, "permissions") or {}
+        except Exception:
+            permissions = {}
+        return dict(permissions.get("people") or {})
+
+    def _known_groups(self) -> list[str]:
+        groups: set[str] = set()
+        if self._app is not None:
+            groups |= set(self._app._known_groups())
+        for person in self._file_people().values():
+            groups |= set(person.get("groups") or ())
+        directory = self.directory()
+        if directory is not None:
+            try:
+                for person in directory.people():
+                    groups |= set(person.groups)
+                for invite in directory.invites():
+                    groups |= set(invite.groups)
+            except Exception:
+                pass
+        return sorted(groups)
+
+    def people(self) -> dict[str, dict[str, t.Any]]:
+        """Return everyone the app knows of, keyed by user name (their email when signed in)."""
+        app = self._app
+        directory = self.directory()
+        members = {}
+        if directory is not None:
+            try:
+                members = {p.email: p for p in directory.people()}
+            except Exception as exc:
+                self._show_error(f"The user directory can't be read: {exc}")
+        seen: dict[str, dict[str, t.Any]] = {}
+        owned: dict[str, int] = {}
+        code_groups: dict[str, set[str]] = {}
+        admin_groups: set[str] = set()
+        if app is not None:
+            try:
+                seen = app._usage_ledger().people()
+            except Exception:
+                seen = {}
+            try:
+                for model in app.store.all_assets(DASHBOARD_KIND):
+                    owned[model.owner] = owned.get(model.owner, 0) + 1
+            except Exception:
+                pass
+            config = app._code_auth_config
+            for user, groups in (config.user_groups if config else {}).items():
+                code_groups[user] = set(groups)
+            admin_groups = set(app._admin_groups())
+        locked = self._locked_admins()
+        file_people = self._file_people()
+        names = dict.fromkeys([*members, *seen, *locked, *file_people])
+        names.pop("anonymous", None)
+        result = {}
+        for name in names:
+            member = members.get(name)
+            visit = seen.get(name) or {}
+            fixed = (
+                code_groups.get(name, set())
+                | set(visit.get("groups") or ())
+                | set((file_people.get(name) or {}).get("groups") or ())
+            )
+            mine = set(member.groups) if member is not None else set()
+            where = locked.get(name)
+            if where is None and fixed & admin_groups:
+                where = "an admin group"
+            if where is not None:
+                role = users.ADMIN
+            elif member is not None and member.role is not None:
+                role = member.role if member.revoked_at is None else None
+            else:
+                role = users.MEMBER
+            last = (
+                member.last_seen
+                if member is not None and member.last_seen
+                else visit.get("last_seen")
+            )
+            result[name] = {
+                "email": name if users.is_email(name) else None,
+                "name": (member.name if member is not None else None) or name,
+                "role": role,
+                "locked": where,
+                "member": member is not None and member.role is not None,
+                "groups": sorted(mine),
+                "fixed_groups": sorted(fixed - mine),
+                "owns": owned.get(name, 0),
+                "last_seen": last,
+                "assistant": (file_people.get(name) or {}).get("assistant", True),
+            }
+        return result
+
+    def _admin_count(self, people: dict[str, dict[str, t.Any]]) -> int:
+        return sum(1 for p in people.values() if p["role"] == users.ADMIN)
+
+    # ------------------------------------------------------------------
+    # Showing
+    # ------------------------------------------------------------------
+
+    def _show_error(self, message: str):
+        self._alert.param.update(object=message, visible=True)
+
+    def refresh(self):
+        """Read the directory again and show it."""
+        if not self._allowed():
+            self._show_error("Only admins can manage users.")
+            self._invites.object = []
+            self._people.object = []
+            self._invite_button.disabled = self._change.disabled = True
+            return
+        self._alert.visible = False
+        self._invite_button.disabled = not self.editable
+        self._change.disabled = not self.editable
+        self._render()
+
+    def _matches(self, *texts: t.Any) -> bool:
+        query = self.search.strip().lower()
+        return not query or any(query in str(text or "").lower() for text in texts)
+
+    def _render_summary(self, settings: users.AccessSettings):
+        mode, rest = _MODE_SUMMARY[settings.mode]
+        mode = mode.format(domains=", ".join(settings.domains) or "no domains yet")
+        email = (
+            "Invites are sent by email"
+            if self._smtp()
+            else "Invites are links you copy (email isn't set up)"
+        )
+        sign_in = (
+            ""
+            if self._signed_in()
+            else '<span class="sep">·</span> Sign-in isn\'t set up, so this applies once it is'
+        )
+        self._summary.object = (
+            f'<div class="k">{_LOCK_ICON}<div><span class="mode">{esc(mode)}</span> {esc(rest)} '
+            f'<span class="sep">·</span> {esc(email)} {sign_in}</div></div>'
+        )
+
+    def _render(self):
+        if not hasattr(self, "_people"):
+            return
+        settings = self.settings()
+        self._render_summary(settings)
+        directory = self.directory()
+        invites = []
+        if directory is not None:
+            try:
+                invites = directory.invites()
+            except Exception as exc:
+                self._show_error(f"The invites can't be read: {exc}")
+        smtp = self._smtp()
+        locked = not self.editable
+        invite_rows = []
+        for invite in invites:
+            if self.status == "revoked" or (self.role and invite.role != self.role):
+                continue
+            if not self._matches(invite.email):
+                continue
+            by = invite.invited_by or "an admin"
+            invite_rows.append(
+                {
+                    "id": invite.id,
+                    "person": {
+                        "name": invite.email,
+                        "secondary": f"Invited by {by} · {age(invite.created_at)}",
+                        "color": "#90a4ae",
+                    },
+                    "role": _role_chip(invite.role),
+                    "groups": _chips(invite.groups),
+                    "resend": {
+                        "icon": "send",
+                        "action": "resend",
+                        "title": f"Send {invite.email} the invite again",
+                        "disabled": locked,
+                    }
+                    if smtp
+                    else None,
+                    "link": {
+                        "icon": "link",
+                        "action": "link",
+                        "title": f"Copy {invite.email}'s invite link",
+                    },
+                    "remove": {
+                        "icon": "close",
+                        "action": "remove",
+                        "title": f"Remove {invite.email}'s invite",
+                        "disabled": locked,
+                    },
+                }
+            )
+        self._invites.object = invite_rows
+        shown_invites = bool(invites) and self.status != "revoked"
+        self._invites_heading.visible = self._invites.visible = shown_invites
+        self._invites_heading[0].object = f"Pending invites · {len(invite_rows)}"
+
+        people = self.people()
+        admins = self._admin_count(people)
+        groups = self._known_groups()
+        assistant_locked = locked or bool(
+            self._app is not None and self._app.agent_authorize is not None
+        )
+        rows = []
+        ordered = sorted(
+            people.items(), key=lambda item: (item[1]["role"] is None, item[1]["name"].lower())
+        )
+        for index, (user, person) in enumerate(ordered):
+            revoked = person["role"] is None
+            if (self.status == "active" and revoked) or (self.status == "revoked" and not revoked):
+                continue
+            if self.role and person["role"] != self.role:
+                continue
+            if not self._matches(user, person["name"]):
+                continue
+            rows.append(
+                {
+                    "id": user,
+                    "name": person["name"],
+                    "person": {
+                        "name": person["name"],
+                        "secondary": user if person["name"] != user else None,
+                        "color": "#bdbdbd"
+                        if revoked
+                        else _AVATAR_COLORS[index % len(_AVATAR_COLORS)],
+                    },
+                    "role": _role_chip(person["role"], person["locked"]),
+                    "groups": {
+                        "fixed": person["fixed_groups"],
+                        "value": person["groups"],
+                        "options": sorted(set(groups) | set(person["groups"])),
+                        "placeholder": "+ Group",
+                        "disabled": locked or revoked or not person["email"],
+                    },
+                    "owns": person["owns"],
+                    "seen": _seen(person["last_seen"]),
+                    "assistant": {
+                        "value": bool(person["assistant"]),
+                        "disabled": assistant_locked or revoked,
+                        "label": f"Assistant for {user}",
+                    },
+                    "menu": self._menu(user, person, admins, locked),
+                }
+            )
+        self._people.object = rows
+        self._people_heading[0].object = f"People · {len(rows)}"
+
+    def _menu(self, user: str, person: dict[str, t.Any], admins: int, locked: bool) -> list:
+        audit = {"label": "Activity in Audit", "icon": "manage_search", "action": "audit"}
+        if locked or person["locked"] or not person["email"]:
+            return [audit]
+        if person["role"] is None:
+            return [
+                {
+                    "label": "Restore access",
+                    "icon": "settings_backup_restore",
+                    "action": "restore",
+                },
+                {"label": "Remove from list", "icon": "delete_outline", "action": "remove"},
+                audit,
+            ]
+        items = []
+        if person["role"] == users.ADMIN:
+            if admins > 1:
+                items.append({"label": "Make member", "icon": "person", "action": "member"})
+        else:
+            items.append(
+                {"label": "Make admin", "icon": "admin_panel_settings", "action": "admin"}
+            )
+        items.append(audit)
+        if not (person["role"] == users.ADMIN and admins <= 1):
+            items.append({"label": "Revoke access…", "icon": "person_remove", "action": "revoke"})
+        return items
+
+    # ------------------------------------------------------------------
+    # Changes
+    # ------------------------------------------------------------------
+
+    def _audit(self, action: str, target: str | None, details: str | None = None):
+        if self._app is None:
+            return
+        directory = self.directory()
+        users.record(
+            self._app._audit_trail(),
+            action,
+            person=self._actor(),
+            target=target,
+            details=details,
+            workspace=directory.workspace if directory is not None else users.WORKSPACE,
+        )
+
+    def _write(self, work: t.Callable[[users.UserDirectory], t.Any]) -> t.Any:
+        """Run *work* on the directory if this session is still an admin; refresh either way."""
+        if not self.editable or not self._allowed():
+            self._show_error("Only admins can manage users.")
+            return None
+        directory = self.directory(create=True)
+        if directory is None:
+            self._show_error(
+                "There is nowhere to keep users: give the app a project directory or a database "
+                "(and install panel-flowdash[sql])."
+            )
+            return None
+        try:
+            return work(directory)
+        except Exception as exc:
+            self._show_error(f"The change wasn't saved: {exc}")
+            return None
+        finally:
+            self._render()
+
+    def _member(self, directory: users.UserDirectory, email: str):
+        """Make sure *email* has a membership to change, as someone an open mode let in may not."""
+        person = directory.person(email)
+        if person is None or person.role is None:
+            directory.add_member(email, users.MEMBER)
+
+    def set_role(self, email: str, role: str) -> bool:
+        """Make *email* a member or an admin."""
+        people = self.people()
+        person = people.get(email)
+        if person is None or person["locked"]:
+            return False
+        if (
+            person["role"] == users.ADMIN
+            and role != users.ADMIN
+            and self._admin_count(people) <= 1
+        ):
+            self._show_error("The last admin can't be made a member.")
+            return False
+        before = person["role"] or users.MEMBER
+
+        def work(directory):
+            self._member(directory, email)
+            directory.set_role(email, role)
+            self._audit("role", email, f"{before} → {role}")
+            return True
+
+        return bool(self._write(work))
+
+    def set_groups(self, email: str, groups: t.Iterable[str]) -> bool:
+        """Give *email* *groups* in the directory, on top of those from sign-in, code and the file."""
+        groups = sorted(dict.fromkeys(str(g).strip() for g in groups if str(g).strip()))
+        person = self.people().get(email) or {}
+        before = set(person.get("groups") or ())
+
+        def work(directory):
+            self._member(directory, email)
+            directory.set_groups(email, groups)
+            added = [f"+ {g}" for g in groups if g not in before]
+            removed = [f"- {g}" for g in sorted(before) if g not in groups]
+            self._audit("groups", email, " ".join(added + removed) or "unchanged")
+            return True
+
+        return bool(self._write(work))
+
+    def set_assistant(self, user: str, allowed: bool) -> bool:
+        """Give *user* the assistant or keep it from them, in the project file's permissions."""
+        if not self.editable or not self._allowed():
+            return False
+        try:
+            permissions = dict(current_section(self.project, "permissions") or {})
+            people = {k: dict(v) for k, v in (permissions.get("people") or {}).items()}
+            person = people.setdefault(user, {})
+            if allowed:
+                person.pop("assistant", None)
+            else:
+                person["assistant"] = False
+            if not person:
+                people.pop(user)
+            if people:
+                permissions["people"] = people
+            else:
+                permissions.pop("people", None)
+            self.project.set("permissions", permissions or None)
+        except Exception as exc:
+            self._show_error(f"The change wasn't saved: {exc}")
+            return False
+        self._audit("assistant", user, "assistant on" if allowed else "assistant off")
+        self._render()
+        return True
+
+    def revoke(self, email: str, take_ownership: bool = False) -> bool:
+        """Revoke *email*'s access, keeping or taking over their dashboards and reports."""
+        person = self.people().get(email)
+        if person is None or person["locked"]:
+            return False
+        moved = 0
+        if take_ownership and self._app is not None:
+            me = self._actor()
+            for kind in (DASHBOARD_KIND, REPORT_KIND):
+                try:
+                    for model in self._app.store.all_assets(kind):
+                        if (
+                            model.owner == email
+                            and me
+                            and self._app.store.set_owner(model.asset_id, me)
+                        ):
+                            moved += 1
+                except Exception as exc:
+                    self._show_error(f"Their dashboards couldn't all be moved: {exc}")
+
+        def work(directory):
+            self._member(directory, email)
+            directory.revoke(email, by=self._actor())
+            kept = f"moved {moved} to {self._actor()}" if take_ownership else "kept ownership"
+            self._audit("revoke", email, kept)
+            return True
+
+        return bool(self._write(work))
+
+    def restore(self, email: str) -> bool:
+        """Give *email* their access back."""
+
+        def work(directory):
+            directory.restore(email)
+            self._audit("restore", email)
+            return True
+
+        return bool(self._write(work))
+
+    def remove(self, email: str) -> bool:
+        """Drop the revoked *email* from the list."""
+
+        def work(directory):
+            directory.remove(email)
+            self._audit("remove", email)
+            return True
+
+        return bool(self._write(work))
+
+    def invite(
+        self,
+        emails: t.Iterable[str],
+        role: str = users.MEMBER,
+        groups: t.Iterable[str] = (),
+        note: str | None = None,
+    ) -> tuple[list[users.Invite], list[str]]:
+        """Invite *emails*; return the invites made and the addresses skipped as having access."""
+        people = self.people()
+        skipped = []
+        wanted = []
+        for email in emails:
+            email = users.normalize_email(email)
+            if not users.is_email(email):
+                continue
+            person = people.get(email)
+            if (
+                person is not None
+                and person["role"] is not None
+                and (person["member"] or person["locked"])
+            ):
+                skipped.append(email)
+            else:
+                wanted.append(email)
+        groups = list(groups)
+
+        def work(directory):
+            made = directory.invite(wanted, role, groups, note=note, invited_by=self._actor_name())
+            if made:
+                shown = ", ".join(i.email for i in made[:2])
+                if len(made) > 2:
+                    shown += f" +{len(made) - 2}"
+                details = " · ".join(p for p in (shown, role, ", ".join(groups)) if p)
+                self._audit("invite", made[0].email if len(made) == 1 else None, details)
+            return made
+
+        made = self._write(work) if wanted else []
+        made = made or []
+        if made and self._smtp():
+            self._send(made)
+        return made, skipped
+
+    def remove_invite(self, invite_id: str) -> bool:
+        """Remove a pending invite."""
+
+        def work(directory):
+            invite = directory.remove_invite(invite_id)
+            if invite is not None:
+                self._audit("remove invite", invite.email)
+            return invite is not None
+
+        return bool(self._write(work))
+
+    def save_access(self, mode: str, domains: t.Iterable[str] = (), contact: str = "") -> bool:
+        """Save the access mode, domains and contact; those the project file sets stay as it says."""
+        before = self.settings()
+        values: dict[str, t.Any] = {}
+        if "mode" not in before.locked and mode in users.MODES:
+            values["mode"] = mode
+        if "domains" not in before.locked:
+            values["domains"] = [users.normalize_domain(d) for d in domains if users.is_domain(d)]
+        if "contact" not in before.locked:
+            values["contact"] = contact.strip()
+
+        def work(directory):
+            directory.set_access(by=self._actor(), **values)
+            if values.get("mode") and values["mode"] != before.mode:
+                self._audit(
+                    "mode",
+                    None,
+                    f"{users.MODES[before.mode].lower()} → {users.MODES[values['mode']].lower()}",
+                )
+            elif (
+                values.get("domains", list(before.domains)) != list(before.domains)
+                or values.get("contact", before.contact) != before.contact
+            ):
+                self._audit("mode", None, "domains or contact changed")
+            return True
+
+        return bool(self._write(work))
+
+    # ------------------------------------------------------------------
+    # Email
+    # ------------------------------------------------------------------
+
+    def _smtp(self):
+        from panel_flowdash.delivery import delivery_settings
+
+        try:
+            return delivery_settings(self.project).smtp
+        except Exception:
+            return None
+
+    def _title(self) -> str:
+        if self._app is None:
+            return "FlowDash"
+        return str(getattr(self._app, "title", None) or "FlowDash")
+
+    def _prefix(self) -> str:
+        gate = users.installed_gate()
+        return gate.url_prefix if gate is not None else ""
+
+    def _send(self, invites: list[users.Invite]):
+        from panel_flowdash.delivery import DeliveryMessage, Recipient, SMTPDelivery
+
+        smtp = self._smtp()
+        if smtp is None:
+            return
+        failed = []
+        for invite in invites:
+            url = invite_url(invite.id, self._prefix())
+            message = DeliveryMessage(
+                schedule_id="invite",
+                asset={},
+                subject=f"{self._actor_name()} invited you to {self._title()}",
+                text=invite_message(self._actor_name(), self._title(), url, invite.note, True),
+                html=None,
+                recipients=[Recipient(user=invite.email, email=invite.email)],
+                reason="invite",
+                url=url,
+            )
+            try:
+                SMTPDelivery(smtp)(message)
+            except Exception as exc:
+                failed.append(f"{invite.email}: {exc}")
+        if failed:
+            self._show_error("Some invites weren't sent: " + "; ".join(failed))
+
+    # ------------------------------------------------------------------
+    # Table actions
+    # ------------------------------------------------------------------
+
+    def _on_invite_action(self, invite_id: str, action: str):
+        directory = self.directory()
+        invite = directory.get_invite(invite_id) if directory is not None else None
+        if invite is None:
+            self._render()
+            return
+        if action == "remove":
+            self.remove_invite(invite_id)
+        elif action == "link":
+            self.open_links([invite])
+        elif action == "resend" and self._allowed():
+            self._send([invite])
+            self._audit("resend invite", invite.email)
+
+    def _on_person_action(self, user: str, action: str):
+        if action in (users.ADMIN, users.MEMBER):
+            self.set_role(user, action)
+        elif action == "revoke":
+            self.open_revoke(user)
+        elif action == "restore":
+            self.restore(user)
+        elif action == "remove":
+            self.remove(user)
+        elif action == "audit":
+            self._show_activity(user)
+
+    def _on_person_edit(self, user: str, key: str, value: t.Any):
+        if key == "groups":
+            self.set_groups(user, value)
+        elif key == "assistant":
+            self.set_assistant(user, bool(value))
+
+    def _show_activity(self, user: str):
+        app = self._app
+        if app is None:
+            return
+        page = getattr(app, "_admin_page", None)
+        if page is not None:
+            try:
+                page.view("audit").person = user
+            except Exception:
+                pass
+        app._show_admin_section("audit")
+
+    # ------------------------------------------------------------------
+    # Dialogs
+    # ------------------------------------------------------------------
+
+    def _open(self, dialog: pmui.Dialog):
+        self._dialog_slot[:] = [dialog]
+        dialog.open = True
+
+    def _close(self):
+        for dialog in self._dialog_slot:
+            dialog.open = False
+
+    def open_invite(self) -> InviteDialog:
+        """Open the Invite people dialog."""
+        dialog = InviteDialog(self)
+        self._open(dialog.dialog)
+        return dialog
+
+    def open_links(self, invites: list[users.Invite], note: str | None = None) -> pmui.Dialog:
+        """Open the dialog listing *invites*' links to copy."""
+        prefix = self._prefix()
+        rows = []
+        for invite in invites:
+            rows.append(
+                pn.Row(
+                    pmui.Typography(invite.email, margin=0, sx={"flex": "1 1 auto"}),
+                    pn.pane.HTML(
+                        f'<span class="chip">{"Admin" if invite.role == users.ADMIN else "Member"}</span>',
+                        margin=0,
+                    ),
+                    _copy_button(invite_url(invite.id, prefix)),
+                    margin=0,
+                    sizing_mode="stretch_width",
+                    styles={
+                        "align-items": "center",
+                        "gap": "16px",
+                        "padding": "8px 0",
+                        "border-bottom": "1px solid var(--mui-palette-divider)",
+                    },
+                    css_classes=["flowdash-users-link-row"],
+                )
+            )
+        message = invite_message(self._actor_name(), self._title(), invite_url(None, prefix), note)
+        text = pmui.TextAreaInput(
+            label="Or copy one message for everyone",
+            value=message,
+            disabled=True,
+            rows=4,
+            sizing_mode="stretch_width",
+        )
+        done = primary_button("Done", on_click=lambda _e: self._close())
+        count = len(invites)
+        dialog = make_dialog(
+            pmui.Typography(
+                "Send each person their link. The link explains who invited them and opens the "
+                "sign-in; it isn't a password, so forwarding it lets no one else in.",
+                variant="body2",
+                sx={"color": "text.secondary"},
+                margin=0,
+            ),
+            *rows,
+            text,
+            caption("You can copy any link again from Pending invites."),
+            title=f"{count} invite{'' if count == 1 else 's'} ready",
+            primary=done,
+            extra=[_copy_button(message, label="Copy message", variant="outlined")],
+            focus=False,
+            css_classes=["flowdash-users-links-dialog"],
+        )
+        self._open(dialog)
+        return dialog
+
+    def open_access(self) -> AccessDialog:
+        """Open the Who can sign in dialog."""
+        dialog = AccessDialog(self)
+        self._open(dialog.dialog)
+        return dialog
+
+    def open_revoke(self, email: str) -> RevokeDialog:
+        """Open the confirmation for revoking *email*'s access."""
+        dialog = RevokeDialog(self, email)
+        self._open(dialog.dialog)
+        return dialog
+
+    def __panel__(self):
+        """Render the section."""
+        return self._layout
+
+
+def _email_chips(emails: list[str], has_access: set[str]) -> str:
+    chips = []
+    for email in emails:
+        if not users.is_email(email):
+            chips.append(
+                f'<span class="chip error" title="Not an email address">{esc(email)}</span>'
+            )
+        elif email in has_access:
+            chips.append(
+                f'<span class="chip warning" title="Already has access">{esc(email)} · has access</span>'
+            )
+        else:
+            chips.append(f'<span class="chip">{esc(email)}</span>')
+    return " ".join(chips)
+
+
+class InviteDialog:
+    """The Invite people dialog: addresses, role, groups and an optional note."""
+
+    def __init__(self, section: UsersAdmin):
+        self.section = section
+        people = section.people()
+        self._has_access = {
+            name
+            for name, p in people.items()
+            if p["role"] is not None and (p["member"] or p["locked"])
+        }
+        self.emails = pmui.TextAreaInput(
+            label="Email addresses",
+            placeholder="ada@example.com, grace@example.org",
+            rows=3,
+            sizing_mode="stretch_width",
+            css_classes=["flowdash-users-emails"],
+        )
+        self.preview = cell("", css_classes=["flowdash-users-email-chips"])
+        self.role = pmui.RadioButtonGroup(
+            options={"Member": users.MEMBER, "Admin": users.ADMIN},
+            value=users.MEMBER,
+            margin=0,
+            css_classes=["flowdash-users-role"],
+        )
+        self.groups = pmui.MultiChoice(
+            label="Groups",
+            options=section._known_groups(),
+            value=[],
+            placeholder="Add a group",
+            sizing_mode="stretch_width",
+            margin=0,
+        )
+        self.note = pmui.TextAreaInput(
+            label="Note (optional)", rows=2, sizing_mode="stretch_width"
+        )
+        smtp = section._smtp() is not None
+        info = pmui.Alert(
+            object=(
+                "Email isn't set up for this app, so you'll get a link per person to send "
+                "yourself. Set up email under Admin → Schedules."
+            ),
+            severity="info",
+            visible=not smtp,
+            sizing_mode="stretch_width",
+            margin=0,
+        )
+        self.submit = primary_button(
+            "Create invites and copy links", disabled=True, css_classes=["flowdash-users-create"]
+        )
+        self.submit.on_click(lambda _e: self.create())
+        self._smtp = smtp
+        self.emails.param.watch(self._update, "value_input")
+        self.emails.param.watch(self._update, "value")
+        self.dialog = make_dialog(
+            pmui.Typography(
+                "They sign in with Google as that address. The first sign-in uses up the invite.",
+                variant="body2",
+                sx={"color": "text.secondary"},
+                margin=0,
+            ),
+            self.emails,
+            self.preview,
+            caption("Paste a list: commas, spaces and new lines split it. Matching ignores case."),
+            pn.Row(
+                pn.Column(pmui.Typography("Role", variant="body2", margin=0), self.role, margin=0),
+                self.groups,
+                margin=0,
+                sizing_mode="stretch_width",
+                styles={"gap": "24px", "align-items": "flex-end"},
+            ),
+            caption(
+                "Members open what's shared with them and ask questions. Admins also open Admin. "
+                "Groups are the ones used in Permissions and AI."
+            ),
+            self.note,
+            info,
+            title="Invite people",
+            primary=self.submit,
+            cancel=cancel_button(on_click=lambda _e: section._close()),
+            submit=False,
+            gap=12,
+            css_classes=["flowdash-users-invite-dialog"],
+        )
+
+    def addresses(self) -> list[str]:
+        """Return the addresses typed or pasted, as `users.split_emails` reads them."""
+        return users.split_emails(self.emails.value_input or self.emails.value or "")
+
+    def _update(self, _event=None):
+        addresses = self.addresses()
+        self.preview.object = _email_chips(addresses, self._has_access)
+        count = sum(1 for a in addresses if users.is_email(a) and a not in self._has_access)
+        noun = f"{count} invite{'' if count == 1 else 's'}"
+        self.submit.label = f"Send {noun}" if self._smtp else f"Create {noun} and copy links"
+        self.submit.disabled = count == 0
+
+    def create(self) -> list[users.Invite]:
+        """Make the invites and show their links (or send them, with email set up)."""
+        made, _skipped = self.section.invite(
+            [a for a in self.addresses() if users.is_email(a)],
+            self.role.value,
+            self.groups.value,
+            self.note.value or None,
+        )
+        if not made:
+            return []
+        if self._smtp:
+            self.section._close()
+        else:
+            self.section.open_links(made, self.note.value or None)
+        return made
+
+
+class AccessDialog:
+    """The Who can sign in dialog: the access mode, its domains and the contact for the refused."""
+
+    def __init__(self, section: UsersAdmin):
+        self.section = section
+        settings = section.settings()
+        locked = settings.locked
+        where = "Set in the project file"
+        self.mode = pmui.RadioBoxGroup(
+            options={label: mode for mode, label in users.MODES.items()},
+            value=settings.mode,
+            inline=False,
+            disabled="mode" in locked,
+            margin=0,
+            css_classes=["flowdash-users-mode-choice"],
+        )
+        self.help = caption("")
+        self.domains = pmui.TextInput(
+            label="Domains",
+            placeholder="example.com, example.org",
+            value=", ".join(settings.domains),
+            disabled="domains" in locked,
+            sizing_mode="stretch_width",
+            css_classes=["flowdash-users-domains"],
+        )
+        self.warning = pmui.Alert(
+            object=(
+                "Anyone with an account will get in and see every dashboard, report and data "
+                'source shared with everyone. Check Permissions → "Without sharing rules" '
+                "before you save."
+            ),
+            severity="warning",
+            sizing_mode="stretch_width",
+            margin=0,
+        )
+        self.contact = pmui.TextInput(
+            label="Contact for people who are refused",
+            placeholder="Ada Lovelace <ada@example.com>",
+            value=settings.contact,
+            disabled="contact" in locked,
+            sizing_mode="stretch_width",
+        )
+        notes = []
+        if locked:
+            notes.append(caption(f"{where}: {', '.join(sorted(locked))}."))
+        if not section._signed_in():
+            notes.append(
+                pmui.Alert(
+                    object=(
+                        "Sign-in isn't set up for this server, so everyone is the same account. "
+                        "These settings apply once it is (see the docs: Sign in with Google)."
+                    ),
+                    severity="info",
+                    sizing_mode="stretch_width",
+                    margin=0,
+                )
+            )
+        save = primary_button("Save", css_classes=["flowdash-users-save-mode"])
+        save.on_click(lambda _e: self.save())
+        self.mode.param.watch(self._update, "value")
+        self._update()
+        self.dialog = make_dialog(
+            pmui.Typography(
+                "Everyone signs in first; this decides who gets in. Admins always do.",
+                variant="body2",
+                sx={"color": "text.secondary"},
+                margin=0,
+            ),
+            self.mode,
+            self.help,
+            self.domains,
+            self.warning,
+            self.contact,
+            caption('Shown on the "not invited" page. Defaults to the first admin.'),
+            *notes,
+            title="Who can sign in",
+            primary=save,
+            cancel=cancel_button(on_click=lambda _e: section._close()),
+            gap=12,
+            css_classes=["flowdash-users-access-dialog"],
+        )
+
+    def _update(self, _event=None):
+        mode = self.mode.value
+        self.help.object = _MODE_HELP.get(mode, "")
+        self.domains.visible = mode == users.DOMAINS
+        self.warning.visible = mode == users.SIGNED_IN
+
+    def save(self) -> bool:
+        """Save the choices and close."""
+        domains = [
+            d
+            for d in (
+                p.strip()
+                for p in (self.domains.value_input or self.domains.value or "")
+                .replace(";", ",")
+                .split(",")
+            )
+            if d
+        ]
+        bad = [d for d in domains if not users.is_domain(d)]
+        if bad and self.mode.value == users.DOMAINS:
+            self.domains.param.update(error_state=True)
+            return False
+        saved = self.section.save_access(
+            self.mode.value, domains, self.contact.value_input or self.contact.value or ""
+        )
+        if saved:
+            self.section._close()
+        return saved
+
+
+class RevokeDialog:
+    """The confirmation of revoking someone's access, with what happens to their dashboards."""
+
+    def __init__(self, section: UsersAdmin, email: str):
+        self.section = section
+        self.email = email
+        person = section.people().get(email) or {}
+        name = person.get("name") or email
+        owned = {DASHBOARD_KIND: 0, REPORT_KIND: 0, CHAT_KIND: 0}
+        app = section._app
+        if app is not None:
+            for kind in owned:
+                try:
+                    owned[kind] = sum(1 for m in app.store.all_assets(kind) if m.owner == email)
+                except Exception:
+                    pass
+        first = html.escape(str(name).split(" ")[0])
+        title = html.escape(section._title())
+        dashboards = owned[DASHBOARD_KIND] + owned[REPORT_KIND]
+        chats = owned[CHAT_KIND]
+        self.ownership = pmui.RadioBoxGroup(
+            options={f"Keep them under {name}'s name": "keep", "Make me the owner": "take"},
+            value="keep",
+            inline=False,
+            margin=0,
+            css_classes=["flowdash-users-ownership"],
+        )
+        revoke = primary_button(
+            "Revoke access", destructive=True, css_classes=["flowdash-users-revoke"]
+        )
+        revoke.on_click(lambda _e: self.confirm())
+        self.dialog = make_dialog(
+            cell(
+                f"<p>{html.escape(email)} won't be able to sign in to {title}.</p>"
+                f'<p>Open sessions end on {first}\'s next click; they see the "no access" page. '
+                "Unsaved edits in open tabs are lost.</p>"
+                f"<p>{first} owns <strong>{dashboards} dashboard{'' if dashboards == 1 else 's'} "
+                f"and reports</strong> and <strong>{chats} chat{'' if chats == 1 else 's'}</strong>. "
+                "Nothing is deleted. Dashboards shared with others keep working; private chats "
+                "stay private.</p>"
+            ),
+            pmui.Typography("Their dashboards and reports", variant="body2", margin=0),
+            self.ownership,
+            caption("Logged in Audit. You can restore access later."),
+            title=f"Revoke access for {name}?",
+            primary=revoke,
+            cancel=cancel_button(on_click=lambda _e: section._close()),
+            focus=False,
+            css_classes=["flowdash-users-revoke-dialog"],
+        )
+
+    def confirm(self) -> bool:
+        """Revoke the access and close."""
+        done = self.section.revoke(self.email, take_ownership=self.ownership.value == "take")
+        self.section._close()
+        return done
+
+
+def users_admin(project: Project, editable: bool) -> UsersAdmin:
+    """Build the Users section of the admin view."""
+    return UsersAdmin(project, editable)
+
+
+USERS_SECTION = replace(sections()[users.USERS_SECTION], settings_view=users_admin)
+register_section(USERS_SECTION)

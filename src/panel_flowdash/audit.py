@@ -74,6 +74,7 @@ KINDS = {
     "schedule": "Schedule",
     "delivery": "Delivery",
     "comment": "Comment",
+    "access": "Access",
 }
 
 #: The columns of an exported log, in order.

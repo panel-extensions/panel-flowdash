@@ -173,6 +173,55 @@ def _tables(prefix: str) -> tuple[sa.MetaData, dict[str, sa.Table]]:
             sa.Column("data_json", _LONG_TEXT, nullable=False),
             sa.Column("expires_at", _TIME),
         ),
+        # The user directory (see panel_flowdash.users). People are global; their
+        # memberships, invites and the access settings are per workspace, "default"
+        # while a server serves one project.
+        "users": sa.Table(
+            f"{prefix}users",
+            metadata,
+            sa.Column("id", sa.String(36), primary_key=True),
+            sa.Column("email", _KEY, nullable=False, unique=True),
+            sa.Column("name", sa.Text),
+            sa.Column("provider", sa.String(64)),
+            sa.Column("subject", _KEY),
+            sa.Column("created_at", _TIME, nullable=False),
+            sa.Column("last_seen_at", _TIME),
+            sa.Column("disabled_at", _TIME),
+        ),
+        "memberships": sa.Table(
+            f"{prefix}memberships",
+            metadata,
+            sa.Column("user_id", sa.String(36), primary_key=True),
+            sa.Column("workspace", _KEY, primary_key=True),
+            sa.Column("role", sa.String(16), nullable=False),
+            sa.Column("groups_json", sa.Text, nullable=False),
+            sa.Column("invited_by", _KEY),
+            sa.Column("created_at", _TIME, nullable=False),
+            sa.Column("revoked_at", _TIME),
+            sa.Column("revoked_by", _KEY),
+        ),
+        "invites": sa.Table(
+            f"{prefix}invites",
+            metadata,
+            sa.Column("id", sa.String(64), primary_key=True),
+            sa.Column("email", _KEY, nullable=False, index=True),
+            sa.Column("workspace", _KEY, nullable=False),
+            sa.Column("role", sa.String(16), nullable=False),
+            sa.Column("groups_json", sa.Text, nullable=False),
+            sa.Column("note", sa.Text),
+            sa.Column("invited_by", _KEY),
+            sa.Column("created_at", _TIME, nullable=False),
+            sa.Column("consumed_at", _TIME),
+            sa.Column("consumed_by", sa.String(36)),
+        ),
+        "access": sa.Table(
+            f"{prefix}access",
+            metadata,
+            sa.Column("workspace", _KEY, primary_key=True),
+            sa.Column("data_json", sa.Text, nullable=False),
+            sa.Column("updated_by", _KEY),
+            sa.Column("updated_at", _TIME, nullable=False),
+        ),
     }
     return metadata, tables
 

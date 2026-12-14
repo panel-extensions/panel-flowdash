@@ -7,7 +7,8 @@ from panel_flowdash.admin.ai import MODEL_COLUMNS
 from panel_flowdash.admin.assets import ASSET_COLUMNS
 from panel_flowdash.admin.audit import AUDIT_COLUMNS
 from panel_flowdash.admin.components import COMPONENT_COLUMNS
-from panel_flowdash.admin.permissions import PEOPLE_COLUMNS, RULE_COLUMNS, SENSITIVE_COLUMNS
+from panel_flowdash.admin.permissions import RULE_COLUMNS, SENSITIVE_COLUMNS
+from panel_flowdash.admin.users import INVITE_COLUMNS, PEOPLE_COLUMNS
 from panel_flowdash.ui.data_table import KINDS, DataTable
 
 
@@ -118,6 +119,7 @@ def test_it_stretches_and_has_no_margin_by_default():
         ASSET_COLUMNS,
         AUDIT_COLUMNS,
         COMPONENT_COLUMNS,
+        INVITE_COLUMNS,
         MODEL_COLUMNS,
         PEOPLE_COLUMNS,
         RULE_COLUMNS,

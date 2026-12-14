@@ -565,6 +565,12 @@ class Serve(_PanelServe):
             print(f"ERROR: {exc}", file=sys.stderr)  # noqa: T201
             raise SystemExit(1) from None
 
+        from panel_flowdash.users import installed_gate
+
+        gate = installed_gate()
+        if gate is not None:
+            # Refused sign-ins are sent to the "not invited" page under the prefix.
+            gate.url_prefix = url_prefix
         log.info(f"Serving FlowDash from '{project_dir}' on port {args.port}")
         log.info(f"Dashboard store: {store_description}")
 
