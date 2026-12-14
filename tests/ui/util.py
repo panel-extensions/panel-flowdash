@@ -372,7 +372,15 @@ def brightness(color: str) -> float:
 
 def model_ids(*objects) -> set[str]:
     """The ids of the Bokeh models rendered for Panel *objects* on the page."""
-    return {model.id for obj in objects for model, _parent in list(obj._models.values())}
+    ids = set()
+    for obj in objects:
+        for model, _parent in list(obj._models.values()):
+            ids.add(model.id)
+            # A custom component's parameters change on its data model.
+            data = getattr(model, "data", None)
+            if data is not None and hasattr(data, "id"):
+                ids.add(data.id)
+    return ids
 
 
 def patch_events(payload) -> list[dict] | None:

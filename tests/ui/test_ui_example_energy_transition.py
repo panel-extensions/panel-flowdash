@@ -355,6 +355,24 @@ def test_controls_follow_the_dashboard_switcher(page, serve_example):
     assert errors == []
 
 
+def test_a_tile_shows_its_view_and_its_padding_in_one_message(page, serve_example):
+    recorder = PatchRecorder(page)
+    serve_example("energy-overview")
+    expect(shown(page, "37,048 Mt")).to_be_visible(timeout=LOAD_TIMEOUT)
+    recorder.settle()
+
+    # A chart's tile shows a placeholder until its view replaces it, one tile per
+    # message; the tile's padding for the view changes in that same message.
+    padded = [events for events in recorder.since(0) if _changes(events, "body_margin")]
+    assert padded
+    for events in padded:
+        assert _changes(events, "children"), [e.get("attr") for e in events]
+
+
+def _changes(events, attr):
+    return [e for e in events if e.get("attr") == attr]
+
+
 # The models holding the breadcrumb's state and the trail it shows.
 _BREADCRUMB = """() => {
   const found = {}
