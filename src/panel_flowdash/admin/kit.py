@@ -12,6 +12,8 @@ from panel.util import edit_readonly
 
 from panel_flowdash.ui.tokens import MUI_SPACING_UNIT, SURFACE_CARD, m
 
+AVATAR_COLORS = ("#00796b", "#5e35b1", "#c2185b", "#ef6c00", "#1565c0", "#6d4c41", "#2e7d32")
+
 KIT_CSS = """
 :host { min-width: 0; }
 .k { font-family: inherit; font-size: 0.875rem; line-height: 1.43; letter-spacing: 0.15px;

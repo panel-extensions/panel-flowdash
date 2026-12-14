@@ -5,8 +5,12 @@ mode then decides who gets in: anyone who signs in (the default), only people
 an admin invited, or anyone whose email is at one of your domains. Admins
 invite people, change their role and revoke access in Admin › Users.
 
-This guide uses Google. Any OAuth provider Panel supports works the same way,
-as long as it gives FlowDash a verified email address.
+This guide uses Google. Any OAuth provider Panel supports works the same way
+for invites and domains as long as it vouches for the email address: with an
+`email_verified` claim (Google and most OpenID Connect providers), or GitHub
+and GitLab, which only hand out verified addresses. An account whose provider
+says its address is not verified is refused. Accounts without a verified
+address can still sign in while the mode is "Anyone who signs in".
 
 ## Create a Google OAuth client
 
@@ -83,8 +87,10 @@ users:
   contact: Ana Ruiz <ana@example.com>   # named on the "not invited" page
 ```
 
-The check runs on the server for every page and websocket, so a link to a
-dashboard does not get around it.
+The check runs on the server for every page of the app and its websocket, and
+for the MCP sign-in handlers, so a link to a dashboard does not get around it.
+If the user directory or the project file can't be read, everyone except the
+admins named in the project file or `FLOWDASH_ADMINS` is refused until it can.
 
 ## Invite people
 
@@ -105,17 +111,21 @@ buttons to copy the link again or remove it.
 ## Change roles and revoke access
 
 Each person's row has a menu to make them admin or member, open their activity
-in Audit and revoke access. Revoking ends their open sessions on their next
-click and, if you choose, makes you the owner of their dashboards and reports.
+in Audit and revoke access. Revoking ends their open sessions within about
+15 seconds, or at once when they navigate, and, if you choose, makes you the owner of their dashboards and reports.
 Their private chats stay private. A revoked person stays in the list, with
-**Restore access** to let them back in.
+**Restore access** to let them back in. **Remove from list** hides them but
+keeps them refused, whatever the mode; only a new invite or a restore lets them
+back in. Someone an open mode let in is not a member: when you limit the mode
+later they need an invite like anyone else.
 
 Groups picked for a person add to the groups their identity provider sends, so
 the same group names grant sharing, components and models as in
 [Manage Permissions](manage-permissions.md).
 
-Every change goes to the Audit section as an **Access** entry, and so does a
-refused sign-in, once per account per day.
+Every change goes to the Audit section as an **Access** entry, one per invited
+address, and so does a refused sign-in, once per account per day across all
+processes sharing the directory.
 
 ## Where people and invites are kept
 
@@ -123,6 +133,10 @@ FlowDash keeps people, invites, roles and the access mode in the project's
 database (`database.url` or `FLOWDASH_DATABASE_URL`, SQLite or Postgres), so
 all processes and hosts share them. Without one it makes
 `.flowdash/users.db` beside the project file the first time someone signs in.
-To keep one directory for several projects, point them at the same database
-with `FLOWDASH_USERS_DATABASE_URL` or `users.url` in the project file. The user
+Projects pointed at the same database and table prefix (with
+`FLOWDASH_USERS_DATABASE_URL` or `users.url` in the project file) share the
+whole directory for now: people, roles, invites and the access mode alike,
+since all of them use the `default` workspace. Give each project its own
+`users.prefix` to keep them apart. A configured database that can't be opened
+is an error; FlowDash never falls back to `.flowdash/users.db` instead. The user
 directory needs the `sql` extra (`pip install "panel-flowdash[sql]"`).

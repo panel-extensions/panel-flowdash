@@ -13,8 +13,10 @@ from __future__ import annotations
 import datetime as dt
 import html
 import json
+import logging
 import typing as t
 from dataclasses import replace
+from functools import partial
 
 import panel as pn
 import panel_material_ui as pmui
@@ -24,17 +26,32 @@ from panel.viewable import Viewer
 from panel_flowdash import users
 from panel_flowdash.admin.access import admin_names
 from panel_flowdash.admin.form import current_app
-from panel_flowdash.admin.kit import caption, cell, chip, esc, heading, toolbar
+from panel_flowdash.admin.kit import AVATAR_COLORS, caption, cell, chip, esc, heading, toolbar
 from panel_flowdash.admin.sections import project_admins
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
 from panel_flowdash.project import Project, current_section, register_section, sections
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
+from panel_flowdash.util import call_locked
+from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
 
-_AVATAR_COLORS = ("#00796b", "#5e35b1", "#c2185b", "#ef6c00", "#1565c0", "#6d4c41", "#2e7d32")
+logger = logging.getLogger(__name__)
+
+_UNAVAILABLE = getattr(users, "DirectoryUnavailable", ())
+
+SAVE_FAILED = "The change wasn't saved. See the server log."
+
+_PROVIDER_LABELS = {
+    "google": "Google",
+    "github": "GitHub",
+    "gitlab": "GitLab",
+    "azure": "Microsoft",
+    "okta": "Okta",
+    "auth0": "Auth0",
+}
 
 ROLE_FILTER = {"All roles": "", "Admins": users.ADMIN, "Members": users.MEMBER}
 STATUS_FILTER = {"Active and pending": "active", "Revoked": "revoked", "All": "all"}
@@ -150,14 +167,23 @@ def invite_url(invite_id: str | None = None, prefix: str = "") -> str:
     return f"{origin}{path}/{invite_id}" if invite_id else f"{origin}{path}"
 
 
+def sign_in_with() -> str:
+    """Say how people sign in, e.g. "sign in with Google", from the configured provider."""
+    provider = pn.config.oauth_provider
+    if not provider:
+        return "sign in"
+    label = _PROVIDER_LABELS.get(str(provider).lower(), "your organization's sign-in")
+    return f"sign in with {label}"
+
+
 def invite_message(
     inviter: str, title: str, url: str, note: str | None = None, personal: bool = False
 ) -> str:
     """Return the text of an invite: who invites whom where, and how to get in."""
     how = (
-        "sign in with Google using this address"
+        f"{sign_in_with()} using this address"
         if personal
-        else "sign in with Google using the address this was sent to"
+        else f"{sign_in_with()} using the address this was sent to"
     )
     text = f"{inviter} invited you to {title}. Open {url} and {how}."
     if note:
@@ -186,6 +212,7 @@ class UsersAdmin(Viewer):
         self.project = project
         self.editable = editable
         self._app: FlowDashApp | None = current_app()
+        self._unreachable = False
         self._alert = pmui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
@@ -285,7 +312,17 @@ class UsersAdmin(Viewer):
         """Return the user directory, made on the first write when *create*."""
         if self._app is None:
             return None
-        return self._app._user_directory(create=create)
+        self._unreachable = False
+        try:
+            return self._app._user_directory(create=create)
+        except _UNAVAILABLE:
+            self._unreachable = True
+            logger.exception("The user directory can't be reached")
+            self._show_error(
+                "The user directory can't be reached, so access can't be changed. "
+                "See the server log."
+            )
+            return None
 
     def _file_section(self) -> dict[str, t.Any]:
         return users.users_section(self.project)
@@ -354,8 +391,9 @@ class UsersAdmin(Viewer):
         if directory is not None:
             try:
                 members = {p.email: p for p in directory.people()}
-            except Exception as exc:
-                self._show_error(f"The user directory can't be read: {exc}")
+            except Exception:
+                logger.exception("The user directory can't be read")
+                self._show_error("The user directory can't be read. See the server log.")
         seen: dict[str, dict[str, t.Any]] = {}
         owned: dict[str, int] = {}
         code_groups: dict[str, set[str]] = {}
@@ -382,14 +420,14 @@ class UsersAdmin(Viewer):
         for name in names:
             member = members.get(name)
             visit = seen.get(name) or {}
-            fixed = (
-                code_groups.get(name, set())
-                | set(visit.get("groups") or ())
-                | set((file_people.get(name) or {}).get("groups") or ())
-            )
+            file_groups = set((file_people.get(name) or {}).get("groups") or ())
+            fixed = code_groups.get(name, set())
             mine = set(member.groups) if member is not None else set()
             where = locked.get(name)
-            if where is None and fixed & admin_groups:
+            if (
+                where is None
+                and (fixed | file_groups | set(visit.get("groups") or ())) & admin_groups
+            ):
                 where = "an admin group"
             if where is not None:
                 role = users.ADMIN
@@ -408,8 +446,11 @@ class UsersAdmin(Viewer):
                 "role": role,
                 "locked": where,
                 "member": member is not None and member.role is not None,
-                "groups": sorted(mine),
-                "fixed_groups": sorted(fixed - mine),
+                "groups": sorted(mine | file_groups),
+                "directory_groups": sorted(mine),
+                "file_groups": sorted(file_groups),
+                "fixed_groups": sorted(fixed - mine - file_groups),
+                "in_file": name in file_people,
                 "owns": owned.get(name, 0),
                 "last_seen": last,
                 "assistant": (file_people.get(name) or {}).get("assistant", True),
@@ -426,13 +467,27 @@ class UsersAdmin(Viewer):
     def _show_error(self, message: str):
         self._alert.param.update(object=message, visible=True)
 
+    def _deny(self):
+        """Show that this session isn't an admin (any more): empty the views and close the dialogs."""
+        self._show_error("Only admins can manage users.")
+        self._summary.object = ""
+        self._invites.object = []
+        self._people.object = []
+        self._invites_heading.visible = self._invites.visible = False
+        self._invite_button.disabled = self._change.disabled = True
+        self._close()
+        self._dialog_slot[:] = []
+
+    def _guard(self) -> bool:
+        """Return whether this session is still an admin, denying it if not."""
+        if self._allowed():
+            return True
+        self._deny()
+        return False
+
     def refresh(self):
         """Read the directory again and show it."""
-        if not self._allowed():
-            self._show_error("Only admins can manage users.")
-            self._invites.object = []
-            self._people.object = []
-            self._invite_button.disabled = self._change.disabled = True
+        if not self._guard():
             return
         self._alert.visible = False
         self._invite_button.disabled = not self.editable
@@ -462,7 +517,7 @@ class UsersAdmin(Viewer):
         )
 
     def _render(self):
-        if not hasattr(self, "_people"):
+        if not hasattr(self, "_people") or not self._guard():
             return
         settings = self.settings()
         self._render_summary(settings)
@@ -471,8 +526,9 @@ class UsersAdmin(Viewer):
         if directory is not None:
             try:
                 invites = directory.invites()
-            except Exception as exc:
-                self._show_error(f"The invites can't be read: {exc}")
+            except Exception:
+                logger.exception("The invites can't be read")
+                self._show_error("The invites can't be read. See the server log.")
         smtp = self._smtp()
         locked = not self.editable
         invite_rows = []
@@ -545,7 +601,7 @@ class UsersAdmin(Viewer):
                         "secondary": user if person["name"] != user else None,
                         "color": "#bdbdbd"
                         if revoked
-                        else _AVATAR_COLORS[index % len(_AVATAR_COLORS)],
+                        else AVATAR_COLORS[index % len(AVATAR_COLORS)],
                     },
                     "role": _role_chip(person["role"], person["locked"]),
                     "groups": {
@@ -553,7 +609,7 @@ class UsersAdmin(Viewer):
                         "value": person["groups"],
                         "options": sorted(set(groups) | set(person["groups"])),
                         "placeholder": "+ Group",
-                        "disabled": locked or revoked or not person["email"],
+                        "disabled": locked or revoked,
                     },
                     "owns": person["owns"],
                     "seen": _seen(person["last_seen"]),
@@ -570,7 +626,18 @@ class UsersAdmin(Viewer):
 
     def _menu(self, user: str, person: dict[str, t.Any], admins: int, locked: bool) -> list:
         audit = {"label": "Activity in Audit", "icon": "manage_search", "action": "audit"}
-        if locked or person["locked"] or not person["email"]:
+        if locked or person["locked"]:
+            return [audit]
+        if person["in_file"] and not person["member"]:
+            return [
+                audit,
+                {
+                    "label": "Remove from project file",
+                    "icon": "delete_outline",
+                    "action": "remove",
+                },
+            ]
+        if not person["email"]:
             return [audit]
         if person["role"] is None:
             return [
@@ -612,13 +679,21 @@ class UsersAdmin(Viewer):
             workspace=directory.workspace if directory is not None else users.WORKSPACE,
         )
 
-    def _write(self, work: t.Callable[[users.UserDirectory], t.Any]) -> t.Any:
-        """Run *work* on the directory if this session is still an admin; refresh either way."""
-        if not self.editable or not self._allowed():
+    def _write(self, work: t.Callable[[t.Any], t.Any], directory_needed: bool = True) -> t.Any:
+        """Run *work* on the directory if this session is still an admin; refresh either way.
+
+        Without *directory_needed*, *work* is also run with no directory, for changes the
+        project file takes alone.
+        """
+        if not self._guard():
+            return None
+        if not self.editable:
             self._show_error("Only admins can manage users.")
             return None
-        directory = self.directory(create=True)
-        if directory is None:
+        directory = self.directory(create=directory_needed)
+        if directory is None and directory_needed:
+            if self._unreachable:
+                return None
             self._show_error(
                 "There is nowhere to keep users: give the app a project directory or a database "
                 "(and install panel-flowdash[sql])."
@@ -626,8 +701,9 @@ class UsersAdmin(Viewer):
             return None
         try:
             return work(directory)
-        except Exception as exc:
-            self._show_error(f"The change wasn't saved: {exc}")
+        except Exception:
+            logger.exception("A change to users wasn't saved")
+            self._show_error(SAVE_FAILED)
             return None
         finally:
             self._render()
@@ -640,6 +716,8 @@ class UsersAdmin(Viewer):
 
     def set_role(self, email: str, role: str) -> bool:
         """Make *email* a member or an admin."""
+        if not self._guard():
+            return False
         people = self.people()
         person = people.get(email)
         if person is None or person["locked"]:
@@ -661,72 +739,97 @@ class UsersAdmin(Viewer):
 
         return bool(self._write(work))
 
-    def set_groups(self, email: str, groups: t.Iterable[str]) -> bool:
-        """Give *email* *groups* in the directory, on top of those from sign-in, code and the file."""
+    def set_groups(self, user: str, groups: t.Iterable[str]) -> bool:
+        """Give *user* *groups*: in the directory for an email account, else in the project file.
+
+        Groups that the project file gave are kept there or dropped from it; groups from code
+        and sign-in aren't changed here.
+        """
+        if not self._guard():
+            return False
         groups = sorted(dict.fromkeys(str(g).strip() for g in groups if str(g).strip()))
-        person = self.people().get(email) or {}
-        before = set(person.get("groups") or ())
+        person = self.people().get(user)
+        if person is None:
+            return False
+        wanted = set(groups)
+        in_directory = set(person["directory_groups"])
+        in_file = set(person["file_groups"])
+        added = wanted - in_directory - in_file
+        file_groups = (in_file & wanted) | (set() if person["email"] else added)
+        directory_groups = (in_directory & wanted) | (added if person["email"] else set())
+        before = in_directory | in_file
 
         def work(directory):
-            self._member(directory, email)
-            directory.set_groups(email, groups)
-            added = [f"+ {g}" for g in groups if g not in before]
-            removed = [f"- {g}" for g in sorted(before) if g not in groups]
-            self._audit("groups", email, " ".join(added + removed) or "unchanged")
+            if directory_groups != in_directory:
+                self._member(directory, user)
+                directory.set_groups(user, sorted(directory_groups))
+            if file_groups != in_file:
+                self._update_file_person(user, groups=sorted(file_groups) or None)
+            plus = [f"+ {g}" for g in groups if g not in before]
+            minus = [f"- {g}" for g in sorted(before) if g not in wanted]
+            self._audit("groups", user, " ".join(plus + minus) or "unchanged")
             return True
 
-        return bool(self._write(work))
+        return bool(self._write(work, directory_needed=person["email"] is not None))
+
+    def _update_file_person(self, user: str, **changes: t.Any):
+        """Set *changes* on *user*'s entry in the file's permissions, dropping what's empty."""
+        permissions = dict(current_section(self.project, "permissions") or {})
+        people = {k: dict(v) for k, v in (permissions.get("people") or {}).items()}
+        person = people.setdefault(user, {})
+        for key, value in changes.items():
+            if value is None:
+                person.pop(key, None)
+            else:
+                person[key] = value
+        if not person:
+            people.pop(user)
+        if people:
+            permissions["people"] = people
+        else:
+            permissions.pop("people", None)
+        self.project.set("permissions", permissions or None)
 
     def set_assistant(self, user: str, allowed: bool) -> bool:
         """Give *user* the assistant or keep it from them, in the project file's permissions."""
-        if not self.editable or not self._allowed():
-            return False
-        try:
-            permissions = dict(current_section(self.project, "permissions") or {})
-            people = {k: dict(v) for k, v in (permissions.get("people") or {}).items()}
-            person = people.setdefault(user, {})
-            if allowed:
-                person.pop("assistant", None)
-            else:
-                person["assistant"] = False
-            if not person:
-                people.pop(user)
-            if people:
-                permissions["people"] = people
-            else:
-                permissions.pop("people", None)
-            self.project.set("permissions", permissions or None)
-        except Exception as exc:
-            self._show_error(f"The change wasn't saved: {exc}")
-            return False
-        self._audit("assistant", user, "assistant on" if allowed else "assistant off")
-        self._render()
-        return True
+
+        def work(_directory):
+            self._update_file_person(user, assistant=None if allowed else False)
+            self._audit("assistant", user, "assistant on" if allowed else "assistant off")
+            return True
+
+        return bool(self._write(work, directory_needed=False))
+
+    def _take_over(self, email: str) -> int:
+        """Make the actor the owner of *email*'s dashboards and reports; return how many moved."""
+        me = self._actor()
+        if self._app is None or not me:
+            return 0
+        moved = 0
+        for kind in (DASHBOARD_KIND, REPORT_KIND):
+            try:
+                for model in self._app.store.all_assets(kind):
+                    if model.owner == email and self._app.store.set_owner(model.asset_id, me):
+                        moved += 1
+            except Exception:
+                logger.exception("Dashboards of %s couldn't all be moved", email)
+                self._show_error("Their dashboards couldn't all be moved. See the server log.")
+        return moved
 
     def revoke(self, email: str, take_ownership: bool = False) -> bool:
         """Revoke *email*'s access, keeping or taking over their dashboards and reports."""
+        if not self._guard():
+            return False
         person = self.people().get(email)
         if person is None or person["locked"]:
             return False
-        moved = 0
-        if take_ownership and self._app is not None:
-            me = self._actor()
-            for kind in (DASHBOARD_KIND, REPORT_KIND):
-                try:
-                    for model in self._app.store.all_assets(kind):
-                        if (
-                            model.owner == email
-                            and me
-                            and self._app.store.set_owner(model.asset_id, me)
-                        ):
-                            moved += 1
-                except Exception as exc:
-                    self._show_error(f"Their dashboards couldn't all be moved: {exc}")
 
         def work(directory):
             self._member(directory, email)
             directory.revoke(email, by=self._actor())
-            kept = f"moved {moved} to {self._actor()}" if take_ownership else "kept ownership"
+            kept = "kept ownership"
+            if take_ownership:
+                kept = f"moved {self._take_over(email)} to {self._actor()}"
             self._audit("revoke", email, kept)
             return True
 
@@ -743,7 +846,18 @@ class UsersAdmin(Viewer):
         return bool(self._write(work))
 
     def remove(self, email: str) -> bool:
-        """Drop the revoked *email* from the list."""
+        """Drop the revoked *email* from the list, or a person only the project file names from it."""
+        if not self._guard():
+            return False
+        person = self.people().get(email)
+        if person is not None and person["in_file"] and not person["member"]:
+
+            def work(_directory):
+                self._update_file_person(email, groups=None, assistant=None)
+                self._audit("remove", email, "removed from the project file")
+                return True
+
+            return bool(self._write(work, directory_needed=False))
 
         def work(directory):
             directory.remove(email)
@@ -760,6 +874,8 @@ class UsersAdmin(Viewer):
         note: str | None = None,
     ) -> tuple[list[users.Invite], list[str]]:
         """Invite *emails*; return the invites made and the addresses skipped as having access."""
+        if not self._guard():
+            return [], []
         people = self.people()
         skipped = []
         wanted = []
@@ -780,12 +896,9 @@ class UsersAdmin(Viewer):
 
         def work(directory):
             made = directory.invite(wanted, role, groups, note=note, invited_by=self._actor_name())
-            if made:
-                shown = ", ".join(i.email for i in made[:2])
-                if len(made) > 2:
-                    shown += f" +{len(made) - 2}"
-                details = " · ".join(p for p in (shown, role, ", ".join(groups)) if p)
-                self._audit("invite", made[0].email if len(made) == 1 else None, details)
+            details = " · ".join(p for p in (role, ", ".join(groups)) if p)
+            for invite in made:
+                self._audit("invite", invite.email, details)
             return made
 
         made = self._write(work) if wanted else []
@@ -854,37 +967,58 @@ class UsersAdmin(Viewer):
         gate = users.installed_gate()
         return gate.url_prefix if gate is not None else ""
 
-    def _send(self, invites: list[users.Invite]):
-        from panel_flowdash.delivery import DeliveryMessage, Recipient, SMTPDelivery
+    def _send(self, invites: list[users.Invite]) -> None:
+        """Email *invites* in the background; failed addresses are shown when it's done."""
+        from panel_flowdash.delivery import DeliveryMessage, Recipient
 
-        smtp = self._smtp()
-        if smtp is None:
+        if self._smtp() is None:
             return
-        failed = []
+        sender, title = self._actor_name(), self._title()
+        messages = []
         for invite in invites:
             url = invite_url(invite.id, self._prefix())
-            message = DeliveryMessage(
-                schedule_id="invite",
-                asset={},
-                subject=f"{self._actor_name()} invited you to {self._title()}",
-                text=invite_message(self._actor_name(), self._title(), url, invite.note, True),
-                html=None,
-                recipients=[Recipient(user=invite.email, email=invite.email)],
-                reason="invite",
-                url=url,
+            messages.append(
+                (
+                    invite.email,
+                    DeliveryMessage(
+                        schedule_id="invite",
+                        asset={},
+                        subject=f"{sender} invited you to {title}",
+                        text=invite_message(sender, title, url, invite.note, True),
+                        html=None,
+                        recipients=[Recipient(user=invite.email, email=invite.email)],
+                        reason="invite",
+                        url=url,
+                    ),
+                )
             )
+        pn.state.execute(partial(self._deliver, messages, pn.state.curdoc))
+
+    async def _deliver(self, messages: list[tuple[str, t.Any]], doc: t.Any = None) -> list[str]:
+        from panel_flowdash.delivery import SMTPDelivery, send as deliver
+
+        hook = SMTPDelivery(self._smtp())
+        failed = []
+        for email, message in messages:
             try:
-                SMTPDelivery(smtp)(message)
+                await deliver(hook, message)
             except Exception as exc:
-                failed.append(f"{invite.email}: {exc}")
+                logger.error("Invite to %s wasn't sent: %s", email, error_text(exc))
+                failed.append(email)
         if failed:
-            self._show_error("Some invites weren't sent: " + "; ".join(failed))
+            call_locked(
+                doc,
+                partial(self._show_error, "Some invites weren't sent to: " + ", ".join(failed)),
+            )
+        return failed
 
     # ------------------------------------------------------------------
     # Table actions
     # ------------------------------------------------------------------
 
     def _on_invite_action(self, invite_id: str, action: str):
+        if not self._guard():
+            return
         directory = self.directory()
         invite = directory.get_invite(invite_id) if directory is not None else None
         if invite is None:
@@ -894,11 +1028,13 @@ class UsersAdmin(Viewer):
             self.remove_invite(invite_id)
         elif action == "link":
             self.open_links([invite])
-        elif action == "resend" and self._allowed():
+        elif action == "resend":
             self._send([invite])
             self._audit("resend invite", invite.email)
 
     def _on_person_action(self, user: str, action: str):
+        if not self._guard():
+            return
         if action in (users.ADMIN, users.MEMBER):
             self.set_role(user, action)
         elif action == "revoke":
@@ -911,6 +1047,8 @@ class UsersAdmin(Viewer):
             self._show_activity(user)
 
     def _on_person_edit(self, user: str, key: str, value: t.Any):
+        if not self._guard():
+            return
         if key == "groups":
             self.set_groups(user, value)
         elif key == "assistant":
@@ -940,14 +1078,20 @@ class UsersAdmin(Viewer):
         for dialog in self._dialog_slot:
             dialog.open = False
 
-    def open_invite(self) -> InviteDialog:
+    def open_invite(self) -> InviteDialog | None:
         """Open the Invite people dialog."""
+        if not self._guard():
+            return None
         dialog = InviteDialog(self)
         self._open(dialog.dialog)
         return dialog
 
-    def open_links(self, invites: list[users.Invite], note: str | None = None) -> pmui.Dialog:
+    def open_links(
+        self, invites: list[users.Invite], note: str | None = None
+    ) -> pmui.Dialog | None:
         """Open the dialog listing *invites*' links to copy."""
+        if not self._guard():
+            return None
         prefix = self._prefix()
         rows = []
         for invite in invites:
@@ -1000,14 +1144,18 @@ class UsersAdmin(Viewer):
         self._open(dialog)
         return dialog
 
-    def open_access(self) -> AccessDialog:
+    def open_access(self) -> AccessDialog | None:
         """Open the Who can sign in dialog."""
+        if not self._guard():
+            return None
         dialog = AccessDialog(self)
         self._open(dialog.dialog)
         return dialog
 
-    def open_revoke(self, email: str) -> RevokeDialog:
+    def open_revoke(self, email: str) -> RevokeDialog | None:
         """Open the confirmation for revoking *email*'s access."""
+        if not self._guard():
+            return None
         dialog = RevokeDialog(self, email)
         self._open(dialog.dialog)
         return dialog
@@ -1089,7 +1237,7 @@ class InviteDialog:
         self.emails.param.watch(self._update, "value")
         self.dialog = make_dialog(
             pmui.Typography(
-                "They sign in with Google as that address. The first sign-in uses up the invite.",
+                f"They {sign_in_with()} as that address. The first sign-in uses up the invite.",
                 variant="body2",
                 sx={"color": "text.secondary"},
                 margin=0,
@@ -1197,7 +1345,7 @@ class AccessDialog:
                 pmui.Alert(
                     object=(
                         "Sign-in isn't set up for this server, so everyone is the same account. "
-                        "These settings apply once it is (see the docs: Sign in with Google)."
+                        "These settings apply once it is (see the docs on signing in)."
                     ),
                     severity="info",
                     sizing_mode="stretch_width",

@@ -92,6 +92,18 @@ AUDIT_KIND = "access"
 #: How often a person's last visit is written, at most, in seconds.
 SEEN_INTERVAL = 60
 
+#: Providers that only hand out email addresses they verified, without an
+#: ``email_verified`` claim. Any other provider's address counts only with one.
+EMAIL_VERIFIED_PROVIDERS = frozenset({"github", "gitlab"})
+
+#: The user names Panel gives someone who did not sign in.
+_NO_USER = frozenset({"", "anonymous", "guest"})
+
+
+class DirectoryUnavailable(RuntimeError):
+    """The user directory is configured but could not be opened or read."""
+
+
 _EMAIL = re.compile(r"^[^@\s,;<>()\"']+@[^@\s,;<>()\"']+\.[^@\s,;<>()\"'.]{2,}$")
 _ANGLE = re.compile(r"<([^<>]+)>")
 _DOMAIN = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)+$")
@@ -265,6 +277,7 @@ class Person:
     created_at: dt.datetime | None = None
     revoked_at: dt.datetime | None = None
     revoked_by: str | None = None
+    removed_at: dt.datetime | None = None
 
     @property
     def active(self) -> bool:
@@ -322,6 +335,7 @@ class UserDirectory:
         self._members = db.tables["memberships"]
         self._invites = db.tables["invites"]
         self._access = db.tables["access"]
+        self._refusals = db.tables["refusals"]
 
     def __repr__(self) -> str:  # noqa: D105
         return f"UserDirectory({self.db}, workspace={self.workspace!r})"
@@ -341,6 +355,7 @@ class UserDirectory:
             created_at=_utc(row.member_since),
             revoked_at=_utc(row.revoked_at),
             revoked_by=row.revoked_by,
+            removed_at=_utc(row.removed_at),
         )
 
     def _people_query(self):
@@ -363,11 +378,14 @@ class UserDirectory:
             members.c.created_at.label("member_since"),
             members.c.revoked_at,
             members.c.revoked_by,
+            members.c.removed_at,
         ).select_from(join)
 
     def people(self) -> list[Person]:
-        """Return the workspace's members, revoked ones included."""
-        query = self._people_query().where(self._members.c.role.is_not(None))
+        """Return the workspace's members, revoked ones included unless removed from the list."""
+        query = self._people_query().where(
+            self._members.c.role.is_not(None), self._members.c.removed_at.is_(None)
+        )
         rows = self.db.run(lambda conn: conn.execute(query).all(), write=False)
         return [self._person(row) for row in rows]
 
@@ -489,28 +507,24 @@ class UserDirectory:
 
     def restore(self, email: str) -> bool:
         """Give the member *email* their access back, with the role and groups they had."""
-        return self._update_member(email, revoked_at=None, revoked_by=None)
+        return self._update_member(email, revoked_at=None, revoked_by=None, removed_at=None)
 
-    def remove(self, email: str) -> bool:
-        """Drop *email*'s membership; the person stays in the directory, as people are global."""
+    def remove(self, email: str, by: str | None = None) -> bool:
+        """Drop *email* from the list of people, keeping them refused.
+
+        Their membership stays as a revoked one, so an open access mode does
+        not let them back in; only an invite or `restore` does.
+        """
         import sqlalchemy as sa
 
-        users, members = self._users, self._members
-
-        def work(conn):
-            row = conn.execute(
-                sa.select(users.c.id).where(users.c.email == normalize_email(email))
-            ).first()
-            if row is None:
-                return False
-            result = conn.execute(
-                sa.delete(members).where(
-                    members.c.user_id == row.id, members.c.workspace == self.workspace
-                )
-            )
-            return result.rowcount > 0
-
-        return bool(self.db.run(work))
+        members = self._members
+        now = _now()
+        return self._update_member(
+            email,
+            removed_at=now,
+            revoked_at=sa.func.coalesce(members.c.revoked_at, now),
+            revoked_by=sa.func.coalesce(members.c.revoked_by, by),
+        )
 
     # -- invites -----------------------------------------------------------
 
@@ -633,8 +647,11 @@ class UserDirectory:
             ).first()
             if row is None:
                 return None
-            conn.execute(sa.delete(invites).where(invites.c.id == row.id))
-            return self._invite(row)
+            # Only while still pending: a sign-in using it meanwhile wins.
+            done = conn.execute(
+                sa.delete(invites).where(invites.c.id == row.id, invites.c.consumed_at.is_(None))
+            )
+            return self._invite(row) if done.rowcount else None
 
         return self.db.run(work)
 
@@ -676,6 +693,7 @@ class UserDirectory:
                 "invited_by": row.invited_by,
                 "revoked_at": None,
                 "revoked_by": None,
+                "removed_at": None,
             }
             updated = conn.execute(
                 sa.update(members)
@@ -691,6 +709,28 @@ class UserDirectory:
             return self._invite(row)
 
         return self.db.run(work)
+
+    def note_refusal(self, account: str, day: str) -> bool:
+        """Note that *account* was refused on *day*; False if a process noted it already."""
+        import sqlalchemy as sa
+        from sqlalchemy.exc import IntegrityError
+
+        refusals = self._refusals
+        key = {"workspace": self.workspace, "account": normalize_email(account), "day": day}
+
+        def work(conn):
+            found = conn.execute(
+                sa.select(refusals.c.day).where(*(refusals.c[k] == v for k, v in key.items()))
+            ).first()
+            if found is not None:
+                return False
+            conn.execute(sa.insert(refusals).values(**key))
+            return True
+
+        try:
+            return bool(self.db.run(work))
+        except IntegrityError:
+            return False
 
     # -- access settings ---------------------------------------------------
 
@@ -775,8 +815,11 @@ def directory_url(
     return None
 
 
-def users_section(project: t.Any) -> dict[str, t.Any]:
-    """Return the project file's ``users`` section as it is now, or nothing if it can't be read."""
+def users_section(project: t.Any, *, strict: bool = False) -> dict[str, t.Any]:
+    """Return the project file's ``users`` section as it is now.
+
+    One that can't be read is empty, or raises `DirectoryUnavailable` when *strict*.
+    """
     from panel_flowdash.project import ProjectError, current_section
 
     if project is None:
@@ -784,6 +827,10 @@ def users_section(project: t.Any) -> dict[str, t.Any]:
     try:
         return dict(current_section(project, USERS_SECTION) or {})
     except (ProjectError, OSError, ValueError) as exc:
+        if strict:
+            raise DirectoryUnavailable(
+                f"The project file's users section can't be read: {exc}"
+            ) from exc
         logger.warning("Not reading the project file's users section: %s", exc)
         return {}
 
@@ -802,6 +849,8 @@ def directory_for(
 
     None when there is nowhere to keep it, or SQLAlchemy is not installed.
     Without *create*, None too when the project's own file is not made yet.
+    A database or ``users`` section that is configured but can't be read
+    raises `DirectoryUnavailable` rather than falling back to another store.
     """
     global _NO_SQL_WARNED
     from panel_flowdash.database import database_config
@@ -811,9 +860,10 @@ def directory_for(
     try:
         database = database_config(database_url, project)
     except ValueError as exc:
-        logger.warning("Not using the project's database for the user directory: %s", exc)
-        database = None
-    where = directory_url(users_section(project), database, project_dir, create=create)
+        raise DirectoryUnavailable(f"The project's database setting is invalid: {exc}") from exc
+    where = directory_url(
+        users_section(project, strict=True), database, project_dir, create=create
+    )
     if where is None:
         return None
     try:
@@ -826,19 +876,27 @@ def directory_for(
                 "Until then only admins can sign in when access is limited."
             )
         return None
-    return open_directory(*where)
+    try:
+        return open_directory(*where)
+    except Exception as exc:
+        raise DirectoryUnavailable(f"The user directory can't be opened: {exc}") from exc
 
 
 def directory_admins(directory: UserDirectory | None) -> list[str]:
-    """Return the members *directory* makes admin, as ``general.admins`` entries (``auth:<email>``)."""
+    """Return the emails of the members *directory* makes admin.
+
+    Raises `DirectoryUnavailable` when it can't be read, so a caller can
+    fail closed.
+    """
     if directory is None:
         return []
     try:
         people = directory.people()
-    except Exception:
-        logger.exception("Could not read the admins in the user directory")
-        return []
-    return [f"auth:{p.email}" for p in people if p.active and p.role == ADMIN]
+    except Exception as exc:
+        raise DirectoryUnavailable(
+            f"The admins in the user directory can't be read: {exc}"
+        ) from exc
+    return [p.email for p in people if p.active and p.role == ADMIN]
 
 
 def access_settings(
@@ -876,13 +934,15 @@ class Decision:
 
     *reason* is ``admin``, ``member``, ``invite``, ``signed_in`` or ``domain``
     when they do, and ``not_invited``, ``revoked``, ``disabled``, ``no_email``
-    or ``unavailable`` when they don't.
+    or ``unavailable`` when they don't. *email* is the verified address the
+    decision used, if any.
     """
 
     allowed: bool
     reason: str
     role: str | None = None
     invite: Invite | None = None
+    email: str | None = None
 
 
 def decide(
@@ -892,47 +952,72 @@ def decide(
     admin: bool = False,
     person: Person | None = None,
     invite: Invite | None = None,
+    user: str | None = None,
 ) -> Decision:
     """Decide whether the account *email* gets in.
 
     *admin* is whether the project or server names them admin (always in),
     *person* their entry in the directory and *invite* their open invite.
+    Someone signed in as *user* without a verified email gets in only while
+    anyone who signs in may; nothing in the directory can name them.
     """
     if admin:
-        return Decision(True, "admin", ADMIN)
+        return Decision(True, "admin", ADMIN, email=email)
     if not email:
+        if settings.mode == SIGNED_IN and str(user or "").strip().lower() not in _NO_USER:
+            return Decision(True, "signed_in", MEMBER)
         return Decision(False, "no_email")
     if person is not None and person.disabled_at is not None:
-        return Decision(False, "disabled")
+        return Decision(False, "disabled", email=email)
     if person is not None and person.active:
-        return Decision(True, "member", person.role)
+        return Decision(True, "member", person.role, email=email)
     if invite is not None:
-        return Decision(True, "invite", invite.role, invite)
+        return Decision(True, "invite", invite.role, invite, email=email)
     if person is not None and person.revoked_at is not None:
-        return Decision(False, "revoked")
+        return Decision(False, "revoked", email=email)
     if settings.mode == SIGNED_IN:
-        return Decision(True, "signed_in", MEMBER)
+        return Decision(True, "signed_in", MEMBER, email=email)
     if settings.mode == DOMAINS and email_domain(email) in settings.domains:
-        return Decision(True, "domain", MEMBER)
-    return Decision(False, "not_invited")
+        return Decision(True, "domain", MEMBER, email=email)
+    return Decision(False, "not_invited", email=email)
 
 
-def signed_in_email(user_info: Mapping[str, t.Any] | None, user: str | None = None) -> str | None:
+def _verified_flag(info: Mapping[str, t.Any]) -> bool | None:
+    flag = info.get("email_verified")
+    if isinstance(flag, str):
+        return {"true": True, "false": False}.get(flag.strip().lower())
+    return flag if isinstance(flag, bool) else None
+
+
+def email_unverified(user_info: Mapping[str, t.Any] | None) -> bool:
+    """Whether the provider says the account's email is not verified."""
+    return _verified_flag(user_info or {}) is False
+
+
+def signed_in_email(
+    user_info: Mapping[str, t.Any] | None, user: str | None = None, provider: str | None = None
+) -> str | None:
     """Return the verified email of the signed-in account, or None.
 
-    It is the provider's ``email`` claim, unless the provider says it is
-    not verified; without one, the user name when it is an address.
+    It is the provider's ``email`` claim when the provider vouches for it:
+    with ``email_verified`` true, or without that claim for the providers in
+    `EMAIL_VERIFIED_PROVIDERS`. The user name is never taken for an email.
     """
     info = user_info or {}
     email = info.get("email")
-    if email:
-        if (
-            info.get("email_verified") is False
-            or str(info.get("email_verified")).lower() == "false"
-        ):
-            return None
-        return normalize_email(email)
-    return normalize_email(user) if is_email(user) else None
+    if not email or not is_email(email):
+        return None
+    flag = _verified_flag(info)
+    if flag is None:
+        flag = str(provider or "").strip().lower() in EMAIL_VERIFIED_PROVIDERS
+    return normalize_email(email) if flag else None
+
+
+def _subject(info: Mapping[str, t.Any]) -> str | None:
+    for key in ("sub", "oid", "id"):
+        if info.get(key) not in (None, ""):
+            return str(info[key])
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -945,12 +1030,17 @@ NO_ACCESS_ROUTE = "/no-access"
 #: The page an invite link opens.
 INVITE_ROUTE = "/invite"
 
+#: The routes the gate lets anyone signed in open: its own pages.
+RESERVED_ROUTES = (NO_ACCESS_ROUTE, INVITE_ROUTE, f"{INVITE_ROUTE}/[^/]+")
+
+_EXEMPT = re.compile(rf"(?:{NO_ACCESS_ROUTE}|{INVITE_ROUTE}(?:/[^/]+)?)/?")
+
 _REFUSED: dict[tuple[str, str], dt.date] = {}
 _REFUSED_LOCK = threading.Lock()
 
 
 def _refused_today(workspace: str, email: str) -> bool:
-    """Whether a refusal of *email* was logged today already; notes this one if not."""
+    """Whether this process logged a refusal of *email* today; notes this one if not."""
     today = _now().date()
     with _REFUSED_LOCK:
         if _REFUSED.get((workspace, email)) == today:
@@ -991,22 +1081,26 @@ def record(
 class AccessGate:
     """Lets the signed-in people the access settings allow in, and sends the rest away.
 
-    *directory* returns the `UserDirectory` (or None without one),
-    *settings_section* the project file's ``users`` section, *is_admin*
-    whether the current request's person is an admin the project or the
-    server names, and *audit* the audit log. Each is called on every
-    request, so changes apply to the next one.
+    *directory* returns the `UserDirectory` (None when nowhere is configured;
+    it takes ``create``), *settings_section* the project file's ``users``
+    section, *is_admin* whether the current request's person is an admin the
+    project or the server names, and *audit* the audit log. Each is called
+    on every request, so changes apply to the next one. Any of them failing
+    refuses everyone but those admins (``unavailable``). *routes* are the
+    patterns of the app's routes, without the prefix, so that a process
+    serving several apps asks the right gate.
     """
 
     def __init__(
         self,
         *,
-        directory: Callable[[], UserDirectory | None],
+        directory: Callable[..., UserDirectory | None],
         settings_section: Callable[[], Mapping[str, t.Any] | None] = dict,
         is_admin: Callable[[], bool] = lambda: False,
         audit: Callable[[], AuditTrail | None] = lambda: None,
         url_prefix: str = "",
         provider: str | None = None,
+        routes: Iterable[str] = (),
     ):
         self._directory = directory
         self._section = settings_section
@@ -1014,109 +1108,217 @@ class AccessGate:
         self._audit = audit
         self.url_prefix = url_prefix.rstrip("/")
         self.provider = provider
+        self.routes = tuple(routes)
 
-    def directory(self) -> UserDirectory | None:
+    def directory(self, create: bool = False) -> UserDirectory | None:
+        """Return the user directory; raises `DirectoryUnavailable` when it can't be opened."""
         try:
-            return self._directory()
-        except Exception:
-            logger.exception("Could not open the user directory")
-            return None
+            try:
+                return self._directory(create=create)
+            except TypeError:
+                return self._directory()
+        except DirectoryUnavailable:
+            raise
+        except Exception as exc:
+            raise DirectoryUnavailable(f"The user directory can't be opened: {exc}") from exc
+
+    def oauth_provider(self) -> str | None:
+        """Return the sign-in provider, e.g. ``google``."""
+        if self.provider:
+            return self.provider
+        import panel as pn
+
+        return pn.config.oauth_provider or None
+
+    def route(self, path: str) -> str:
+        """Return *path* without the URL prefix."""
+        route = path or "/"
+        if self.url_prefix and route.startswith(self.url_prefix):
+            route = route[len(self.url_prefix) :] or "/"
+        return route
+
+    def serves(self, path: str) -> bool:
+        """Whether *path* is one of this gate's app's routes, or the gate's own pages."""
+        route = self.route(path)
+        if self.url_prefix and not (path or "/").startswith(self.url_prefix):
+            return False
+        return bool(_EXEMPT.fullmatch(route)) or any(re.fullmatch(p, route) for p in self.routes)
 
     def settings(self, directory: UserDirectory | None = None) -> AccessSettings:
-        """Return the access settings in force."""
-        try:
-            section = self._section() or {}
-        except Exception:
-            logger.exception("Could not read the project file's users section")
-            section = {}
+        """Return the access settings in force; raises `DirectoryUnavailable` when they can't be read."""
+        section = users_section_or_raise(self._section)
         saved: Mapping[str, t.Any] = {}
         if directory is not None:
             try:
                 saved = directory.access()
-            except Exception:
-                logger.exception("Could not read the access settings")
+            except Exception as exc:
+                raise DirectoryUnavailable(f"The access settings can't be read: {exc}") from exc
         return access_settings(section, saved)
 
-    def decide(
-        self, user_info: Mapping[str, t.Any] | None, user: str | None, *, consume: bool = True
-    ) -> Decision:
-        """Decide whether the person signed in as *user* gets in, using up an invite if they have one.
+    def groups_for(
+        self, user_info: Mapping[str, t.Any] | None, user: str | None
+    ) -> frozenset[str]:
+        """Return the groups the directory gives the signed-in account, for every permission check."""
+        email = signed_in_email(user_info, user, self.oauth_provider())
+        if not email:
+            return frozenset()
+        try:
+            directory = self.directory()
+            person = directory.person(email) if directory is not None else None
+        except Exception:
+            logger.exception("Could not read %s's groups from the user directory", email)
+            return frozenset()
+        return frozenset(person.groups) if person is not None and person.active else frozenset()
 
-        Someone let in is noted in the directory (their last visit, and a
-        membership when an open mode let them in); someone refused is
-        logged in the audit log once a day.
-        """
-        email = signed_in_email(user_info, user)
-        directory = self.directory()
-        settings = self.settings(directory)
+    def check(self, user_info: Mapping[str, t.Any] | None, user: str | None) -> Decision:
+        """Decide whether the person signed in as *user* gets in, changing nothing."""
+        info = user_info or {}
+        if email_unverified(info):
+            return Decision(False, "no_email")
+        email = signed_in_email(info, user, self.oauth_provider())
         try:
             admin = bool(self._is_admin())
         except Exception:
             logger.exception("Could not tell whether %s is an admin", user)
             admin = False
-        person = invite = None
-        if directory is not None and email:
-            try:
+        if admin:
+            return Decision(True, "admin", ADMIN, email=email)
+        try:
+            directory = self.directory()
+            settings = self.settings(directory)
+            person = invite = None
+            if directory is not None and email:
                 person = directory.person(email)
                 if person is None or not person.active:
                     invite = directory.invite_for(email)
-            except Exception:
-                logger.exception("Could not read the user directory")
-                directory = None
-        if directory is None and not admin and settings.mode != SIGNED_IN:
-            return Decision(False, "unavailable")
-        decision = decide(email, settings, admin=admin, person=person, invite=invite)
-        if directory is None or not email:
+        except Exception:
+            logger.exception("Could not read who may sign in; refusing %s", user)
+            return Decision(False, "unavailable", email=email)
+        if directory is None and settings.mode != SIGNED_IN:
+            return Decision(False, "unavailable", email=email)
+        return decide(email, settings, person=person, invite=invite, user=user)
+
+    def admit(
+        self, decision: Decision, user_info: Mapping[str, t.Any] | None, user: str | None
+    ) -> Decision:
+        """Record that *decision* let someone in: use up their invite and note the visit.
+
+        Returns the decision, or a refusal when the invite was withdrawn or
+        used up meanwhile and they have no access otherwise.
+        """
+        email = decision.email
+        if not decision.allowed or not email:
             return decision
-        name = (user_info or {}).get("name")
-        workspace = directory.workspace
+        info = user_info or {}
+        name = info.get("name")
         try:
-            if decision.allowed:
-                if decision.reason == "invite" and consume:
-                    used = directory.consume(email, name=name)
-                    if used is not None:
-                        record(
-                            self._audit(),
-                            "invite used",
-                            person=email,
-                            target=email,
-                            details=f"First sign-in, invited by {used.invited_by or 'an admin'}",
-                            workspace=workspace,
-                        )
-                elif decision.reason in ("signed_in", "domain"):
-                    directory.add_member(email, MEMBER, name=name)
-                directory.see(email, name=name, provider=self.provider)
-            elif not _refused_today(workspace, email):
-                record(
-                    self._audit(),
-                    "sign-in refused",
-                    person=email,
-                    target=email,
-                    details=_REFUSALS.get(decision.reason, decision.reason).format(
-                        mode=MODES[settings.mode].lower()
-                    ),
-                    workspace=workspace,
-                )
+            directory = self.directory()
+            if directory is None:
+                return decision
+            if decision.reason == "invite":
+                used = directory.consume(email, name=name)
+                if used is not None:
+                    record(
+                        self._audit(),
+                        "invite used",
+                        person=email,
+                        target=email,
+                        details=f"First sign-in, invited by {used.invited_by or 'an admin'}",
+                        workspace=directory.workspace,
+                    )
+                else:
+                    person = directory.person(email)
+                    if person is None or not person.active:
+                        return Decision(False, "not_invited", email=email)
+            directory.see(email, name=name, provider=self.oauth_provider(), subject=_subject(info))
         except Exception:
             logger.exception("Could not update the user directory for %s", email)
+            if decision.reason == "invite":
+                return Decision(False, "unavailable", email=email)
         return decision
 
-    def authorize(self, user_info: Mapping[str, t.Any] | None, path: str = "") -> bool | str:
-        """Panel's ``authorize_callback``: True to let the request in, else where to send it."""
+    def refuse(self, decision: Decision, user: str | None) -> None:
+        """Log *decision*'s refusal in the audit log, once a day per account across processes."""
+        account = decision.email or str(user or "").strip() or "unknown"
+        workspace = WORKSPACE
+        try:
+            directory = self.directory()
+            if directory is not None:
+                workspace = directory.workspace
+                first = directory.note_refusal(account, _now().date().isoformat())
+            else:
+                first = not _refused_today(workspace, account)
+        except Exception:
+            first = not _refused_today(workspace, account)
+        if not first:
+            return
+        try:
+            mode = MODES[self.settings().mode].lower()
+        except Exception:
+            mode = "unknown"
+        record(
+            self._audit(),
+            "sign-in refused",
+            person=account,
+            target=account,
+            details=_REFUSALS.get(decision.reason, decision.reason).format(mode=mode),
+            workspace=workspace,
+        )
+
+    def decide(
+        self, user_info: Mapping[str, t.Any] | None, user: str | None, *, consume: bool = True
+    ) -> Decision:
+        """Decide whether *user* gets in; with *consume*, admit them or log the refusal."""
+        decision = self.check(user_info, user)
+        if not consume:
+            return decision
+        if decision.allowed:
+            decision = self.admit(decision, user_info, user)
+        if not decision.allowed:
+            self.refuse(decision, user)
+        return decision
+
+    def authorize(
+        self,
+        user_info: Mapping[str, t.Any] | None,
+        path: str = "",
+        host: Callable[[], t.Any] | None = None,
+    ) -> bool | str:
+        """Panel's ``authorize_callback``: True to let the request in, else where to send it.
+
+        *host* runs the host's own callback; someone is admitted (their
+        invite used up) only once both let them in.
+        """
         import panel as pn
 
         if not pn.config.oauth_provider:
+            return True if host is None else host()
+        if _EXEMPT.fullmatch(self.route(path)):
+            # The gate's own pages; the invite page explains a mismatch itself.
             return True
-        route = path or "/"
-        if self.url_prefix and route.startswith(self.url_prefix):
-            route = route[len(self.url_prefix) :] or "/"
-        if route.rstrip("/") == NO_ACCESS_ROUTE:
-            return True
-        decision = self.decide(user_info, pn.state.user)
-        if decision.allowed or route == INVITE_ROUTE or route.startswith(f"{INVITE_ROUTE}/"):
-            # The invite page explains a mismatch itself.
-            return True
-        return f"{self.url_prefix}{NO_ACCESS_ROUTE}"
+        refused = f"{self.url_prefix}{NO_ACCESS_ROUTE}"
+        decision = self.check(user_info, pn.state.user)
+        if decision.allowed and host is not None:
+            result = host()
+            if result is not True:
+                return result
+        if decision.allowed:
+            decision = self.admit(decision, user_info, pn.state.user)
+        if not decision.allowed:
+            self.refuse(decision, pn.state.user)
+            return refused
+        return True
+
+
+def users_section_or_raise(section: Callable[[], Mapping[str, t.Any] | None]) -> dict[str, t.Any]:
+    try:
+        return dict(section() or {})
+    except DirectoryUnavailable:
+        raise
+    except Exception as exc:
+        raise DirectoryUnavailable(
+            f"The project file's users section can't be read: {exc}"
+        ) from exc
 
 
 _REFUSALS = {
@@ -1128,36 +1330,67 @@ _REFUSALS = {
 }
 
 
-_GATE_ATTR = "_flowdash_access_gate"
+_GATES_ATTR = "_flowdash_access_gates"
+
+
+def _call_host(inner: Callable, user_info: t.Any, path: str) -> t.Any:
+    arity = len(inspect.signature(inner).parameters)
+    return inner(user_info) if arity == 1 else inner(user_info, path)
+
+
+def _gate_for(gates: t.Sequence[AccessGate], path: str | None) -> AccessGate | None:
+    if not gates:
+        return None
+    if path:
+        for gate in reversed(gates):
+            if gate.serves(path):
+                return gate
+    # A route no app claims gets the strictest answer available: the latest gate's.
+    return gates[-1]
 
 
 def install_gate(gate: AccessGate) -> None:
     """Make *gate* part of Panel's ``authorize_callback``, before any callback the host set.
 
-    Installing again replaces the gate and keeps the host's callback.
+    Each app's gate answers for its own routes, so building the routes of a
+    second app does not change the first one's. Installing a gate for the
+    same routes again replaces it and keeps the host's callback.
     """
     import panel as pn
 
     current = pn.config.authorize_callback
     inner = getattr(current, "_flowdash_inner", current)
+    gates = [
+        g
+        for g in getattr(current, _GATES_ATTR, ())
+        if (g.routes, g.url_prefix) != (gate.routes, gate.url_prefix)
+    ]
+    gates.append(gate)
 
     def authorize(user_info, path=""):
-        result = gate.authorize(user_info, path)
-        if result is not True or inner is None:
-            return result
-        arity = len(inspect.signature(inner).parameters)
-        return inner(user_info) if arity == 1 else inner(user_info, path)
+        host = None if inner is None else (lambda: _call_host(inner, user_info, path))
+        chosen = _gate_for(gates, path)
+        if chosen is None:
+            return True if host is None else host()
+        return chosen.authorize(user_info, path, host)
 
-    setattr(authorize, _GATE_ATTR, gate)
+    setattr(authorize, _GATES_ATTR, tuple(gates))
     authorize._flowdash_inner = inner  # type: ignore[attr-defined]
     pn.config.authorize_callback = authorize
 
 
-def installed_gate() -> AccessGate | None:
-    """Return the gate `install_gate` made part of Panel's ``authorize_callback``, if any."""
+def installed_gate(path: str | None = None) -> AccessGate | None:
+    """Return the gate `install_gate` installed for *path*, by default the current request's."""
     import panel as pn
 
-    return getattr(pn.config.authorize_callback, _GATE_ATTR, None)
+    gates = getattr(pn.config.authorize_callback, _GATES_ATTR, ())
+    if not gates:
+        return None
+    if path is None:
+        doc = pn.state.curdoc
+        request = getattr(getattr(doc, "session_context", None), "request", None)
+        path = getattr(request, "path", None)
+    return _gate_for(gates, path)
 
 
 __all__ = [
@@ -1176,12 +1409,14 @@ __all__ = [
     "AccessGate",
     "AccessSettings",
     "Decision",
+    "DirectoryUnavailable",
     "Invite",
     "Person",
     "UserDirectory",
     "access_settings",
     "decide",
     "directory_url",
+    "email_unverified",
     "env_admins",
     "install_gate",
     "installed_gate",

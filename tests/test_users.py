@@ -94,10 +94,20 @@ def test_domain_mode_refuses_other_domains_and_admins_always_pass():
 
 
 def test_the_signed_in_email_must_be_verified():
-    assert signed_in_email({"email": "Ada@Example.com"}) == "ada@example.com"
+    assert (
+        signed_in_email({"email": "Ada@Example.com", "email_verified": True}) == "ada@example.com"
+    )
+    assert (
+        signed_in_email({"email": "ada@example.com", "email_verified": "true"})
+        == "ada@example.com"
+    )
+    # Without the claim only providers that hand out verified addresses only are trusted.
+    assert signed_in_email({"email": "ada@example.com"}, provider="google") is None
+    assert signed_in_email({"email": "ada@example.com"}, provider="github") == "ada@example.com"
+    # A user name shaped like an address is not a verified email.
+    assert signed_in_email({}, "ada@example.com", provider="github") is None
     assert signed_in_email({"email": "ada@example.com", "email_verified": False}) is None
     assert signed_in_email({"email": "ada@example.com", "email_verified": "false"}) is None
-    assert signed_in_email({}, "Ada@Example.com") == "ada@example.com"
     assert signed_in_email({}, "ada") is None
 
 
@@ -220,7 +230,9 @@ def test_roles_groups_revoke_restore_and_remove(directory):
 
     assert directory.remove("bo@example.com")
     person = directory.person("bo@example.com")
-    assert person is not None and person.role is None
+    # Dropped from the list, but still refused: removing is not a way back in.
+    assert person is not None and person.removed_at is not None and not person.active
+    assert person.revoked_at is not None
     assert directory.people() == []
     assert not directory.set_role("nobody@example.com", ADMIN)
     with pytest.raises(ValueError):
@@ -272,6 +284,10 @@ def oauth(monkeypatch):
     users._REFUSED.clear()
 
 
+def _info(email, **fields):
+    return {"email": email, "email_verified": True, **fields}
+
+
 def _gate(directory, section=None, admin=False, trail=None):
     return AccessGate(
         directory=lambda: directory,
@@ -284,7 +300,7 @@ def _gate(directory, section=None, admin=False, trail=None):
 def test_the_gate_sends_the_uninvited_to_the_no_access_page(oauth, directory):
     trail = AuditTrail()
     gate = _gate(directory, {"access": INVITED}, trail=trail)
-    info = {"email": "eve@example.com"}
+    info = _info("eve@example.com")
     assert gate.authorize(info, "/") == users.NO_ACCESS_ROUTE
     assert gate.authorize(info, "/dash/abc") == users.NO_ACCESS_ROUTE
     assert gate.authorize(info, users.NO_ACCESS_ROUTE) is True
@@ -301,39 +317,40 @@ def test_the_gate_lets_an_invited_person_in_and_uses_up_the_invite(oauth, direct
     trail = AuditTrail()
     gate = _gate(directory, {"access": INVITED}, trail=trail)
     directory.invite(["ada@example.com"], invited_by="philipp@example.com")
-    assert gate.authorize({"email": "ADA@example.com", "name": "Ada"}, "/") is True
+    assert gate.authorize(_info("ADA@example.com", name="Ada"), "/") is True
     assert directory.invites() == []
     assert directory.person("ada@example.com").active
     assert [e["action"] for e in trail.entries()] == ["invite used"]
     # Revoked: the next request is refused.
     directory.revoke("ada@example.com")
-    assert gate.authorize({"email": "ada@example.com"}, "/") == users.NO_ACCESS_ROUTE
+    assert gate.authorize(_info("ada@example.com"), "/") == users.NO_ACCESS_ROUTE
 
 
 def test_the_gate_lets_admins_in_with_an_empty_directory(oauth, directory):
     gate = _gate(directory, {"access": INVITED}, admin=True)
-    assert gate.authorize({"email": "philipp@example.com"}, "/") is True
+    assert gate.authorize(_info("philipp@example.com"), "/") is True
 
 
 def test_the_gate_uses_the_mode_saved_from_admin(oauth, directory):
     gate = _gate(directory)
-    assert gate.authorize({"email": "eve@example.com"}, "/") is True
-    # Someone an open mode let in becomes a member, so revoking them works.
-    assert directory.person("eve@example.com").role == MEMBER
+    assert gate.authorize(_info("eve@example.com"), "/") is True
+    # Someone an open mode let in is seen, not made a member.
+    person = directory.person("eve@example.com")
+    assert person.last_seen is not None and person.role is None
     directory.set_access(mode=DOMAINS, domains=["example.org"])
-    assert gate.authorize({"email": "fay@example.com"}, "/") == users.NO_ACCESS_ROUTE
-    assert gate.authorize({"email": "gus@example.org"}, "/") is True
+    assert gate.authorize(_info("fay@example.com"), "/") == users.NO_ACCESS_ROUTE
+    assert gate.authorize(_info("gus@example.org"), "/") is True
 
 
 def test_the_gate_fails_closed_without_a_directory(oauth):
     gate = AccessGate(directory=lambda: None, settings_section=lambda: {"access": INVITED})
-    assert gate.authorize({"email": "ada@example.com"}, "/") == users.NO_ACCESS_ROUTE
+    assert gate.authorize(_info("ada@example.com"), "/") == users.NO_ACCESS_ROUTE
     admin = AccessGate(
         directory=lambda: None,
         settings_section=lambda: {"access": INVITED},
         is_admin=lambda: True,
     )
-    assert admin.authorize({"email": "ada@example.com"}, "/") is True
+    assert admin.authorize(_info("ada@example.com"), "/") is True
 
 
 def test_the_gate_does_nothing_without_sign_in(directory):
@@ -354,14 +371,239 @@ def test_the_gate_keeps_the_hosts_authorize_callback(oauth, directory, monkeypat
     install_gate(gate)
     callback = pn.config.authorize_callback
     assert installed_gate() is gate
-    assert callback({"email": "ada@example.com"}, "/") is True
-    assert callback({"email": "eve@example.org"}, "/") is False
+    assert callback(_info("ada@example.com"), "/") is True
+    assert callback(_info("eve@example.org"), "/") is False
     assert seen == ["ada@example.com", "eve@example.org"]
     # Installing again replaces the gate, not the host's callback.
     again = _gate(directory, {"access": INVITED})
     install_gate(again)
     assert installed_gate() is again
-    assert pn.config.authorize_callback({"email": "eve@example.com"}, "/") == (
-        users.NO_ACCESS_ROUTE
-    )
+    assert pn.config.authorize_callback(_info("eve@example.com"), "/") == (users.NO_ACCESS_ROUTE)
     assert seen == ["ada@example.com", "eve@example.org"]
+
+
+# ---------------------------------------------------------------------------
+# Failing closed, transient access and admission
+# ---------------------------------------------------------------------------
+
+
+class _Broken:
+    def __init__(self, directory, broken):
+        self._directory, self._broken = directory, broken
+
+    def __getattr__(self, name):
+        if name == self._broken:
+            raise RuntimeError("database is down")
+        return getattr(self._directory, name)
+
+
+@pytest.mark.parametrize("broken", ["open", "access", "person", "invite_for", "section"])
+def test_a_failing_read_refuses_everyone_but_admins(oauth, directory, broken):
+    directory.set_access(mode=INVITED)
+    directory.add_member("bo@example.com")
+    directory.revoke("bo@example.com")
+
+    def opened():
+        if broken == "open":
+            raise RuntimeError("database is down")
+        return _Broken(directory, broken)
+
+    def section():
+        if broken == "section":
+            raise OSError("project file unreadable")
+        return {}
+
+    gate = AccessGate(directory=opened, settings_section=section)
+    for email in ("eve@example.com", "bo@example.com"):
+        assert gate.check(_info(email), email).reason == "unavailable"
+        assert gate.authorize(_info(email), "/") == users.NO_ACCESS_ROUTE
+    admin = AccessGate(directory=opened, settings_section=section, is_admin=lambda: True)
+    assert admin.authorize(_info("philipp@example.com"), "/") is True
+
+
+def test_an_invalid_database_setting_does_not_fall_back_to_another_store(tmp_path, monkeypatch):
+    from panel_flowdash import database
+
+    def invalid(*args, **kwargs):
+        raise ValueError("bad url")
+
+    monkeypatch.setattr(database, "database_config", invalid)
+    with pytest.raises(users.DirectoryUnavailable):
+        users.directory_for(None, project_dir=tmp_path)
+
+
+def test_open_mode_access_ends_when_the_mode_is_limited(oauth, directory):
+    gate = _gate(directory)
+    assert gate.authorize(_info("eve@example.com"), "/") is True
+    directory.set_access(mode=INVITED)
+    assert gate.check(_info("eve@example.com"), "eve").reason == "not_invited"
+    directory.set_access(mode=DOMAINS, domains=["example.com"])
+    assert gate.check(_info("eve@example.com"), "eve").allowed
+    directory.set_access(mode=DOMAINS, domains=["example.org"])
+    assert not gate.check(_info("eve@example.com"), "eve").allowed
+
+
+def test_a_host_refusal_leaves_the_invite_and_membership_alone(oauth, directory):
+    directory.set_access(mode=INVITED)
+    directory.invite(["ada@example.com"])
+    gate = _gate(directory)
+    assert gate.authorize(_info("ada@example.com"), "/", host=lambda: False) is False
+    assert directory.invite_for("ada@example.com") is not None
+    person = directory.person("ada@example.com")
+    assert person is None or person.role is None
+    assert gate.authorize(_info("ada@example.com"), "/", host=lambda: True) is True
+    assert directory.person("ada@example.com").active
+
+
+def test_an_invite_removed_before_it_is_used_admits_no_one(oauth, directory):
+    directory.set_access(mode=INVITED)
+    (invite,) = directory.invite(["ada@example.com"])
+    gate = _gate(directory)
+    decision = gate.check(_info("ada@example.com"), "ada")
+    assert decision.reason == "invite"
+    assert directory.remove_invite(invite.id) is not None
+    assert not gate.admit(decision, _info("ada@example.com"), "ada").allowed
+    # Used first: removing it then reports nothing removed.
+    (again,) = directory.invite(["bo@example.com"])
+    assert gate.authorize(_info("bo@example.com"), "/") is True
+    assert directory.remove_invite(again.id) is None
+
+
+def test_one_pending_invite_per_address(directory):
+    import sqlalchemy as sa
+    from sqlalchemy.exc import IntegrityError
+
+    directory.invite(["ada@example.com"])
+    row = {
+        "email": "ada@example.com",
+        "workspace": users.WORKSPACE,
+        "role": MEMBER,
+        "groups_json": "[]",
+        "created_at": users._now(),
+    }
+    with pytest.raises(IntegrityError):
+        directory.db.run(
+            lambda conn: conn.execute(sa.insert(directory._invites).values(id="x", **row)),
+        )
+
+
+def test_a_removed_person_stays_refused_until_invited_again(oauth, directory):
+    gate = _gate(directory)
+    directory.add_member("bo@example.com")
+    directory.revoke("bo@example.com")
+    directory.remove("bo@example.com")
+    assert gate.check(_info("bo@example.com"), "bo").reason == "revoked"
+    directory.invite(["bo@example.com"])
+    assert gate.authorize(_info("bo@example.com"), "/") is True
+    assert directory.person("bo@example.com").active
+
+
+def test_unverified_and_login_only_accounts(oauth, directory):
+    gate = _gate(directory, admin=True)
+    # An admin entry matched on an unverified address is not trusted.
+    unverified = {"email": "philipp@example.com", "email_verified": False}
+    assert gate.check(unverified, "philipp@example.com").reason == "no_email"
+    open_gate = _gate(directory)
+    # Login-only accounts keep working while anyone who signs in may.
+    assert open_gate.check({"login": "octocat"}, "octocat").allowed
+    assert not open_gate.check({}, "anonymous").allowed
+    directory.set_access(mode=INVITED)
+    assert open_gate.check({"login": "octocat"}, "octocat").reason == "no_email"
+
+
+def test_refusals_are_logged_once_a_day_across_processes(oauth, directory):
+    trail = AuditTrail()
+    first = _gate(directory, {"access": INVITED}, trail=trail)
+    second = _gate(directory, {"access": INVITED}, trail=trail)
+    assert first.authorize(_info("eve@example.com"), "/") == users.NO_ACCESS_ROUTE
+    users._REFUSED.clear()
+    assert second.authorize(_info("eve@example.com"), "/") == users.NO_ACCESS_ROUTE
+    assert first.authorize({}, "/") == users.NO_ACCESS_ROUTE
+    refused = [e["target"] for e in trail.entries() if e["action"] == "sign-in refused"]
+    assert refused == ["eve@example.com", "unknown"]
+
+
+def test_the_visit_keeps_the_provider_and_subject(oauth, directory):
+    import sqlalchemy as sa
+
+    gate = _gate(directory)
+    assert gate.authorize(_info("ada@example.com", sub="1234"), "/") is True
+    users_table = directory._users
+    row = directory.db.run(
+        lambda conn: conn.execute(sa.select(users_table.c.provider, users_table.c.subject)).first()
+    )
+    assert (row.provider, row.subject) == ("google", "1234")
+
+
+def test_each_app_keeps_its_own_gate(oauth, directory, monkeypatch):
+    monkeypatch.setattr(pn.config, "authorize_callback", None)
+    open_gate = AccessGate(directory=lambda: directory, routes=("/", "/sales"))
+    closed = AccessGate(
+        directory=lambda: directory,
+        settings_section=lambda: {"access": INVITED},
+        routes=("/", "/ops"),
+        url_prefix="/internal",
+    )
+    install_gate(open_gate)
+    install_gate(closed)
+    callback = pn.config.authorize_callback
+    assert callback(_info("eve@example.com"), "/sales") is True
+    assert callback(_info("eve@example.com"), "/internal/ops") == "/internal/no-access"
+    assert installed_gate("/sales") is open_gate
+    # Only the gate's own pages are exempt, not what is below them.
+    assert closed.authorize(_info("eve@example.com"), "/internal/invite/abc") is True
+    assert closed.authorize(_info("eve@example.com"), "/internal/invite/abc/x") != True
+    assert closed.authorize(_info("eve@example.com"), "/internal/no-access/x") != True
+
+
+def test_build_routes_reserves_the_sign_in_pages(oauth, tmp_path, monkeypatch):
+    from panel_flowdash.app import FlowDashApp
+    from panel_flowdash.sidebar import SidebarSection
+
+    monkeypatch.setattr(pn.config, "authorize_callback", None)
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValueError, match="reserved"):
+        FlowDashApp.build_routes(
+            registry={},
+            sections=[
+                SidebarSection(
+                    id="inv", label="Inv", icon="x", route="invite", view=lambda c, p: "x"
+                )
+            ],
+        )
+
+
+def test_the_gate_of_a_registry_only_app_uses_the_store_admin_writes(oauth, tmp_path, monkeypatch):
+    from panel_flowdash import app as app_module
+    from panel_flowdash.app import FlowDashApp
+    from panel_flowdash.project import Project
+
+    monkeypatch.setattr(pn.config, "authorize_callback", None)
+    monkeypatch.setattr(app_module, "_working_settings_dir", lambda: tmp_path)
+    routes = FlowDashApp.build_routes(registry={})
+    assert users.INVITE_ROUTE in routes
+    callback = pn.config.authorize_callback
+    assert callback(_info("eve@example.com"), "/") is True
+    # Admin, with no project file yet, writes the directory beside the file it would make.
+    project = Project(str(tmp_path / "flowdash.yaml"))
+    users.directory_for(project, create=True).set_access(mode=INVITED)
+    assert callback(_info("eve@example.com"), "/") == users.NO_ACCESS_ROUTE
+
+
+def test_the_admin_link_is_taken_when_admins_exist_elsewhere(tmp_path):
+    from panel_flowdash.admin.access import admin_token, reset_admin_token
+    from panel_flowdash.admin.sections import claim_admin
+    from panel_flowdash.project import Project
+
+    project = Project(str(tmp_path / "flowdash.yaml"))
+    reset_admin_token()
+    token = admin_token()
+    assert (
+        claim_admin(project, "auth:eve@example.com", token, other_admins=lambda: True) == "taken"
+    )
+
+
+def test_an_import_keeps_the_destinations_sign_in_settings(tmp_path):
+    from panel_flowdash.project_archive import ACCESS
+
+    assert ("users", None) in ACCESS

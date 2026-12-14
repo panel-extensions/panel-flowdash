@@ -34,6 +34,7 @@ from panel_flowdash.component_library import ComponentLibraryError
 from panel_flowdash.database import DATABASE_ENV, DatabaseConfig, database_config, stores
 from panel_flowdash.project import PROJECT_FILE, ProjectError, find_project, load_project
 from panel_flowdash.registry import PackageResolutionError, build_registry
+from panel_flowdash.users import env_admins
 
 log = logging.getLogger(__name__)
 
@@ -141,6 +142,22 @@ def _project_admins(project_file: Path | None, project_dir: Path) -> list[str]:
     if not path.is_file():
         return []
     return project_admins(_unloaded_project(path, {}))
+
+
+def _other_admins_exist() -> bool:
+    """Whether ``FLOWDASH_ADMINS`` or the user directory name admins; True when it can't be told."""
+    from panel_flowdash.users import DirectoryUnavailable, directory_admins, installed_gate
+
+    if env_admins():
+        return True
+    gate = installed_gate()
+    if gate is None:
+        return False
+    try:
+        return bool(directory_admins(gate.directory()))
+    except DirectoryUnavailable as exc:
+        log.warning("Not printing the admin link: %s", exc)
+        return True
 
 
 def _project_auth_config(
@@ -595,7 +612,10 @@ class Serve(_PanelServe):
                 database_url=options.get("database_url"),
                 mcp_servers=options.get("mcp_servers"),
                 get_auth_config=current_auth_config,
-                get_project_admins=lambda: _project_admins(project_file, project_dir),
+                get_project_admins=lambda: [
+                    *_project_admins(project_file, project_dir),
+                    *env_admins(),
+                ],
                 trusted_proxies=options.get("trusted_proxies") or (),
                 url_prefix=url_prefix,
                 client_name=title or "FlowDash",
@@ -606,7 +626,9 @@ class Serve(_PanelServe):
         if options.get("admin_link", True) and (
             args.admin_link
             or not (
-                _admin_groups(current_auth_config) or _project_admins(project_file, project_dir)
+                _admin_groups(current_auth_config)
+                or _project_admins(project_file, project_dir)
+                or _other_admins_exist()
             )
         ):
             # Printed from customize_server, once the server is bound to its port.

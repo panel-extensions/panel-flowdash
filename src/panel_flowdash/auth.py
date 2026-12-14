@@ -1400,6 +1400,22 @@ def resolve_identity(
                 user_info=user_info,
             )
 
+    if oauth_user is not None and pn.config.oauth_provider:
+        # The groups admins give in Admin → Users count at every boundary:
+        # page routes, the app and the OAuth handlers alike.
+        from panel_flowdash.users import installed_gate
+
+        gate = installed_gate()
+        extra = gate.groups_for(user_info, oauth_user) if gate is not None else frozenset()
+        if extra - identity.groups:
+            identity = Identity(
+                user=user,
+                oauth_user=oauth_user,
+                system_user=system_user,
+                groups=identity.groups | extra,
+                user_info=user_info,
+            )
+
     return identity
 
 

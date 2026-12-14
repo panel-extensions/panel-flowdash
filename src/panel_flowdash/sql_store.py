@@ -199,6 +199,8 @@ def _tables(prefix: str) -> tuple[sa.MetaData, dict[str, sa.Table]]:
             sa.Column("created_at", _TIME, nullable=False),
             sa.Column("revoked_at", _TIME),
             sa.Column("revoked_by", _KEY),
+            # Dropped from Admin's list; the revocation stays in force.
+            sa.Column("removed_at", _TIME),
         ),
         "invites": sa.Table(
             f"{prefix}invites",
@@ -214,6 +216,14 @@ def _tables(prefix: str) -> tuple[sa.MetaData, dict[str, sa.Table]]:
             sa.Column("consumed_at", _TIME),
             sa.Column("consumed_by", sa.String(36)),
         ),
+        # One row per refused account and day, so every process logs a refusal once.
+        "refusals": sa.Table(
+            f"{prefix}refusals",
+            metadata,
+            sa.Column("workspace", _KEY, primary_key=True),
+            sa.Column("account", _KEY, primary_key=True),
+            sa.Column("day", sa.String(10), primary_key=True),
+        ),
         "access": sa.Table(
             f"{prefix}access",
             metadata,
@@ -223,6 +233,16 @@ def _tables(prefix: str) -> tuple[sa.MetaData, dict[str, sa.Table]]:
             sa.Column("updated_at", _TIME, nullable=False),
         ),
     }
+    invites = tables["invites"]
+    # At most one pending invite per address and workspace, also across hosts.
+    sa.Index(
+        f"{prefix}invites_pending",
+        invites.c.email,
+        invites.c.workspace,
+        unique=True,
+        postgresql_where=invites.c.consumed_at.is_(None),
+        sqlite_where=invites.c.consumed_at.is_(None),
+    )
     return metadata, tables
 
 

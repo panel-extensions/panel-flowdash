@@ -83,7 +83,6 @@ BUILT_IN_RULES = (
     ("mcp_*", "Always, unless allowed on the MCP server"),
 )
 
-_AVATAR_COLORS = ("#00796b", "#5e35b1", "#c2185b", "#ef6c00", "#1565c0", "#6d4c41", "#2e7d32")
 
 SENSITIVE_COLUMNS = [
     {"key": "pattern", "label": "Component", "width": "1.3fr"},
@@ -222,8 +221,8 @@ class PermissionsForm(SettingsForm):
             heading("People", users_link),
             caption(
                 "Everyone who signed in, their role, groups and the assistant are listed in "
-                "Users, with the invites. Roles are derived: Admin from the admin groups, Admins "
-                "under General and Users; Editor from owning a dashboard or an edit rule on one.",
+                "Users, with the invites. A person is an Admin through the admin groups, Admins "
+                "under General or Users; anyone else is a Member.",
                 margin=(0, 0, 8, 0),
             ),
             margin=0,

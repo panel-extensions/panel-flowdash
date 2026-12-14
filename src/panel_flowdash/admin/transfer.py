@@ -127,7 +127,7 @@ class ProjectTransfer(Viewer):
         )
         self._policy.param.watch(lambda _event: self.replan(), "value")
         self._include_access = pmui.Checkbox(
-            label="Include access settings (admins and permissions)",
+            label="Include access settings (admins, sign-in access and permissions)",
             value=False,
             margin=0,
             css_classes=["flowdash-import-access"],

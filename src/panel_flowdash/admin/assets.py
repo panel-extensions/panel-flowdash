@@ -26,8 +26,15 @@ from panel.viewable import Viewer
 
 from panel_flowdash.admin.access import admin_name
 from panel_flowdash.admin.form import current_app, current_section
-from panel_flowdash.admin.kit import caption, cell, clear_text, esc, heading, toolbar
-from panel_flowdash.admin.permissions import _AVATAR_COLORS
+from panel_flowdash.admin.kit import (
+    AVATAR_COLORS,
+    caption,
+    cell,
+    clear_text,
+    esc,
+    heading,
+    toolbar,
+)
 from panel_flowdash.asset_store import (
     CHAT_KIND,
     DASHBOARD_KIND,
@@ -455,7 +462,7 @@ class AssetsAdmin(Viewer):
             },
             "owner": {
                 "name": owner,
-                "color": _AVATAR_COLORS[sum(map(ord, owner)) % len(_AVATAR_COLORS)],
+                "color": AVATAR_COLORS[sum(map(ord, owner)) % len(AVATAR_COLORS)],
             },
             "edited": {
                 "value": updated.isoformat() if updated else None,

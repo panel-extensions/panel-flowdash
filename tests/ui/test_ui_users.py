@@ -8,7 +8,7 @@ from panel.tests.util import wait_until
 from panel_flowdash import MemoryAssetStore, users
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.audit import trail_for
-from panel_flowdash.project import PROJECT_FILE
+from panel_flowdash.project import PROJECT_FILE, load_project
 from panel_flowdash.ui.access_page import Branding, no_access_page
 
 from .util import serve_component
@@ -25,8 +25,8 @@ def _directory(tmp_path):
     return users.open_directory(url, prefix)
 
 
-def _serve(page, tmp_path, suffix="/admin/users", **params):
-    (tmp_path / PROJECT_FILE).write_text(f"general:\n  admins: [{getpass.getuser()}]\n")
+def _serve(page, tmp_path, suffix="/admin/users", project="", **params):
+    (tmp_path / PROJECT_FILE).write_text(f"general:\n  admins: [{getpass.getuser()}]\n{project}")
 
     def factory():
         return FlowDashApp(
@@ -69,7 +69,7 @@ def test_inviting_people_shows_their_links_and_lists_them_as_pending(page, tmp_p
         page,
     )
     actions = [e["action"] for e in trail_for(tmp_path).entries() if e["kind"] == "access"]
-    assert actions == ["invite"]
+    assert actions == ["invite", "invite"]
 
     # Removing an invite takes it off the list.
     anna = invites.locator(".flowdash-admin-row", has_text="anna.berg@karolinska.se")
@@ -101,6 +101,72 @@ def test_changing_a_role_and_revoking_access(page, tmp_path):
     wait_until(lambda: not directory.person("tom.ellis@example.com").active, page)
     actions = [e["action"] for e in trail_for(tmp_path).entries() if e["kind"] == "access"]
     assert actions == ["role", "revoke"]
+
+
+def _people(tmp_path):
+    return (load_project(tmp_path / PROJECT_FILE).get("permissions") or {}).get("people")
+
+
+def _row(page, name):
+    return page.locator(".flowdash-users-people .flowdash-admin-row", has_text=name)
+
+
+def test_editing_groups_and_toggling_the_assistant(page, tmp_path):
+    directory = _directory(tmp_path)
+    directory.add_member("tom.ellis@example.com", name="Tom Ellis")
+    _serve(page, tmp_path)
+
+    row = _row(page, "Tom Ellis")
+    groups = row.locator(".fd-cell-groups")
+    groups.locator("input").fill("analysts")
+    groups.locator("input").press("Enter")
+    expect(groups).to_contain_text("analysts")
+    wait_until(lambda: directory.person("tom.ellis@example.com").groups == ("analysts",), page)
+
+    groups.locator(".MuiChip-deleteIcon").first.click()
+    expect(groups).not_to_contain_text("analysts")
+    wait_until(lambda: directory.person("tom.ellis@example.com").groups == (), page)
+
+    row.get_by_label("Assistant for tom.ellis@example.com").click()
+    expect(row.get_by_label("Assistant for tom.ellis@example.com")).not_to_be_checked()
+    wait_until(lambda: _people(tmp_path) == {"tom.ellis@example.com": {"assistant": False}}, page)
+    wait_until(
+        lambda: (
+            [e["action"] for e in trail_for(tmp_path).entries() if e["kind"] == "access"]
+            == ["groups", "groups", "assistant"]
+        ),
+        page,
+    )
+
+
+def test_a_person_only_the_project_file_names_gets_groups_and_can_be_removed(page, tmp_path):
+    _serve(page, tmp_path, project="permissions:\n  people:\n    dana:\n      groups: [ops]\n")
+
+    row = _row(page, "dana")
+    groups = row.locator(".fd-cell-groups")
+    expect(groups).to_contain_text("ops")
+    groups.locator("input").fill("analysts")
+    groups.locator("input").press("Enter")
+    wait_until(lambda: _people(tmp_path) == {"dana": {"groups": ["analysts", "ops"]}}, page)
+
+    row.locator(".fd-table-menu").click()
+    page.locator(".fd-table-menu-item-remove").click()
+    expect(row).to_have_count(0)
+    wait_until(lambda: _people(tmp_path) is None, page)
+
+
+def test_removing_a_revoked_person(page, tmp_path):
+    directory = _directory(tmp_path)
+    directory.add_member("tom.ellis@example.com", name="Tom Ellis")
+    directory.revoke("tom.ellis@example.com")
+    _serve(page, tmp_path)
+    page.get_by_label("Status").click()
+    page.get_by_role("option", name="Revoked").click()
+    row = _row(page, "Tom Ellis")
+    row.locator(".fd-table-menu").click()
+    page.locator(".fd-table-menu-item-remove").click()
+    expect(row).to_have_count(0)
+    wait_until(lambda: "tom.ellis@example.com" not in [p.email for p in directory.people()], page)
 
 
 def test_the_access_mode_is_saved_from_the_dialog(page, tmp_path):

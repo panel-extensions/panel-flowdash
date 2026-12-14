@@ -128,13 +128,13 @@ MAX_FILE_BYTES = 5 * 1024 * 1024
 #: The largest asset or edit history an archive may hold, uncompressed.
 MAX_ENTRY_BYTES = 256 * 1024 * 1024
 
-#: The access settings, as (section, key): who administers the project and who may see
-#: and do what. ``None`` is the whole section. An import keeps the project's own unless
+#: The access settings, as (section, key): who administers the project, who may sign in
+#: (and where the user directory is kept) and who may see and do what. ``None`` is the whole section. An import keeps the project's own unless
 #: asked to include them.
-ACCESS = (("general", "admins"), ("permissions", None))
+ACCESS = (("general", "admins"), ("permissions", None), ("users", None))
 _ACCESS_KEYS = {name: key for name, key in ACCESS if key is not None}
 _ACCESS_SECTIONS = {name for name, key in ACCESS if key is None}
-_ACCESS_LABELS = {"general": "Admins", "permissions": "Permissions"}
+_ACCESS_LABELS = {"general": "Admins", "permissions": "Permissions", "users": "Users"}
 
 _REFERENCE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}$")
 _REMOVED = object()

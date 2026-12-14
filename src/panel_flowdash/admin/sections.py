@@ -538,7 +538,12 @@ def add_admin(project: Project, user: str) -> None:
 
 
 def claim_admin(
-    project: Project, user: str | None, token: str, admin_groups: t.Iterable[str] = ()
+    project: Project,
+    user: str | None,
+    token: str,
+    admin_groups: t.Iterable[str] = (),
+    *,
+    other_admins: t.Callable[[], bool] | None = None,
 ) -> str:
     """Make *user*, a ``general.admins`` entry, an admin with the admin *token*; return how it went.
 
@@ -546,16 +551,19 @@ def claim_admin(
     for no user, admin for the session only), ``"invalid"`` for a wrong or
     already used token, and ``"taken"`` when the project already has admins
     or admin groups and the server was not started to add one
-    (``--admin-link``). Checking, using the token and recording the user
+    (``--admin-link``). *other_admins* tells whether admins exist outside the
+    project file (``FLOWDASH_ADMINS``, the user directory). Checking, using the token and recording the user
     happen under one lock, so of two claims at once only one succeeds. A
     write that fails raises after the token was used.
     """
     with _FILE_LOCK:
         if not check_token(token):
             return "invalid"
-        if (list(admin_groups) or project_admins(project, fresh=True)) and not (
-            adding_admins_allowed()
-        ):
+        if (
+            list(admin_groups)
+            or project_admins(project, fresh=True)
+            or (other_admins is not None and other_admins())
+        ) and not adding_admins_allowed():
             return "taken"
         if not consume_token(token):
             return "invalid"

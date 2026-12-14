@@ -116,6 +116,18 @@ def _resolve_request_identity(
     if not signed_in and not is_local:
         return None, False, False, False
     admin = check_is_admin(identity, auth_config.admin_groups, ctx.get_project_admins())
+    if signed_in and identity.oauth_user is not None:
+        # The same sign-in gate as the app's pages: someone it refuses (not
+        # invited, revoked) can't use these handlers, and a directory admin is one here too.
+        from panel_flowdash.users import ADMIN, installed_gate
+
+        gate = installed_gate(handler.request.path)
+        if gate is not None:
+            with set_curdoc(t.cast(t.Any, _RequestDocument(handler.request))):
+                decision = gate.check(identity.user_info, identity.oauth_user)
+            if not decision.allowed:
+                return None, False, False, False
+            admin = admin or decision.role == ADMIN
     return identity, signed_in, is_local, admin
 
 
