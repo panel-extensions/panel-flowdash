@@ -1174,11 +1174,15 @@ def test_report_text_keeps_its_size_when_the_editor_opens(page):
 
     view.click()
     expect(text.locator(".CodeMirror-focused")).to_be_visible()
-    editing = [
-        px(text.locator(".CodeMirror-line").nth(6)),
-        *(px(text.locator(f".cm-header-{n}")) for n in (1, 2, 3)),
-    ]
-    assert editing == pytest.approx(rendered, abs=0.5)
-    assert px(text.locator(".CodeMirror-line").nth(6), "lineHeight") == pytest.approx(
-        rendered_line, abs=1.5
-    )
+    body_line = text.locator(".CodeMirror-line").nth(6)
+    expect(body_line).to_have_text("Body")
+    expect(text.locator(".cm-header-3:not(.cm-formatting)")).to_be_visible()
+
+    def measured():
+        return [
+            px(body_line),
+            *(px(text.locator(f".cm-header-{n}:not(.cm-formatting)")) for n in (1, 2, 3)),
+        ]
+
+    wait_until(lambda: measured() == pytest.approx(rendered, abs=0.5), page)
+    assert px(body_line, "lineHeight") == pytest.approx(rendered_line, abs=1.5)
