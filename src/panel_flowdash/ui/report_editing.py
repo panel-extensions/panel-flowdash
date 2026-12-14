@@ -570,6 +570,7 @@ class TextBlockEditor(Viewer):
             return {
                 "label": value["label"],
                 "secondary": value.get("secondary") or None,
+                "icon": None,
                 "ref": value["ref"],
             }
 
@@ -579,14 +580,14 @@ class TextBlockEditor(Viewer):
             items.append(
                 {
                     "label": "More",
-                    "secondary": "First rows of tables and other values",
+                    "secondary": "First rows of longer tables",
                     "icon": "more_horiz",
                     "ref": None,
                     "items": more,
                 }
             )
         self.value_list.items = items or [
-            {"label": "No values to insert", "ref": None, "disabled": True}
+            {"label": "No values to insert", "icon": None, "ref": None, "disabled": True}
         ]
 
     def update(self, text: str, html: str):
