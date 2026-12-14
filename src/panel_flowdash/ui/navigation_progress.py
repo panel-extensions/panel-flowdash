@@ -166,11 +166,12 @@ const THEME = [
 const NAV_LIST_CLASS = __NAV_LIST_CLASS__
 const SECTION_NAV_CLASS = __SECTION_NAV_CLASS__
 
-// The section a path belongs to: its first segment, as sections own `/<route>/...`.
-// Stands for the destination of a click on another section's rail item, whose
-// path the browser cannot tell but which is in no section shown.
+// Stands for the destination of a click on another section's rail item, menu
+// item or drawer row, whose path the browser cannot tell but which is in no
+// section shown.
 const LEAVING = "\0"
 
+// The section a path belongs to: its first segment, as sections own `/<route>/...`.
 const sectionOf = (path) => (path ?? "").split("/").filter(Boolean)[0] ?? ""
 
 // The elements under *node* with *className*, looking into shadow roots.
@@ -300,11 +301,22 @@ export function render({ model, el }) {
   }
 
   const restore = (el) => {
-    const [opacity, visibility] = hiddenBeside.get(el)
+    const [opacity, visibility, transition] = hiddenBeside.get(el)
     el.style.transition = "opacity 150ms ease-out"
     el.style.opacity = opacity
     el.style.visibility = visibility
     hiddenBeside.delete(el)
+    setTimeout(() => {
+      if (!hiddenBeside.has(el)) { el.style.transition = transition }
+    }, 150)
+  }
+
+  // Whether the section shown has been searched for a navigation, so a section
+  // without one is not searched on every sync.
+  let navSearched = false
+  const search = (content) => {
+    navSearched = true
+    return findAll(content, SECTION_NAV_CLASS)
   }
 
   // A section's own navigation stays in view while another of its pages loads,
@@ -313,7 +325,7 @@ export function render({ model, el }) {
     const next = target()
     const content = root?.querySelector(".main-content")
     const within = next !== null && content != null && sectionOf(next) === sectionOf(shownPath)
-    const navs = !within ? [] : keptNav.length && keptNav.every((nav) => nav.isConnected) ? keptNav : findAll(content, SECTION_NAV_CLASS)
+    const navs = !within ? [] : keptNav.length && keptNav.every((nav) => nav.isConnected) ? keptNav : navSearched ? [] : search(content)
     const hide = navs.length ? besides(navs, content) : []
     keptNav = hide.length ? navs : []
     for (const el of [...hiddenBeside.keys()]) {
@@ -321,7 +333,7 @@ export function render({ model, el }) {
     }
     for (const el of hide) {
       if (hiddenBeside.has(el)) { continue }
-      hiddenBeside.set(el, [el.style.opacity, el.style.visibility])
+      hiddenBeside.set(el, [el.style.opacity, el.style.visibility, el.style.transition])
       el.style.opacity = "0"
       el.style.visibility = "hidden"
     }
@@ -382,6 +394,7 @@ export function render({ model, el }) {
     window.removeEventListener("resize", place)
     for (const el of [...hiddenBeside.keys()]) { restore(el) }
     keptNav = []
+    navSearched = false
     destination = null
     shownPath = window.location.pathname
     root?.host.removeAttribute("data-fd-navigating")
@@ -452,6 +465,10 @@ export function render({ model, el }) {
     if (target.tagName === "A") { return new URL(target.href, window.location.href).pathname }
     if (target.matches('.pmui-rail-item:is([aria-current="page"], .Mui-selected)')) { return shownPath }
     if (target.matches(".pmui-rail-item:not([aria-haspopup])")) { return LEAVING }
+    if (target.matches("[role=menuitem], .MuiListItemButton-root")) {
+      const row = target.matches("[role=menuitem]") ? railMenu : target
+      return row?.matches('[aria-current="page"], .Mui-selected') ? shownPath : LEAVING
+    }
     return null
   }
 
