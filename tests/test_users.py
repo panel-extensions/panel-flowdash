@@ -473,6 +473,40 @@ def test_an_invite_removed_before_it_is_used_admits_no_one(oauth, directory):
     assert directory.remove_invite(again.id) is None
 
 
+@pytest.mark.parametrize("how", ["promote", "restore"])
+def test_access_given_before_sign_in_retires_the_pending_invite(oauth, directory, how):
+    directory.set_access(mode=INVITED)
+    gate = _gate(directory)
+    if how == "promote":
+        directory.invite(["bo@example.com"])
+        gate.authorize(_info("bo@example.com"), "/")
+        directory.invite(["bo@example.com"])
+        directory.set_role("bo@example.com", ADMIN)
+    else:
+        directory.add_member("bo@example.com", role=ADMIN)
+        directory.revoke("bo@example.com")
+        directory.invite(["bo@example.com"])
+        directory.restore("bo@example.com")
+    assert directory.invites()
+    assert gate.authorize(_info("bo@example.com"), "/") is True
+    assert directory.person("bo@example.com").role == ADMIN
+    assert directory.invites() == []
+
+
+def test_admit_returns_the_role_and_invite_it_consumed(oauth, directory):
+    directory.set_access(mode=INVITED)
+    directory.invite(["ada@example.com"], role=ADMIN)
+    gate = _gate(directory)
+    decision = gate.check(_info("ada@example.com"), "ada")
+    assert decision.role == ADMIN
+    (replacement,) = directory.invite(["ada@example.com"], role=MEMBER)
+    admitted = gate.admit(decision, _info("ada@example.com"), "ada")
+    assert admitted.allowed
+    assert admitted.role == MEMBER == directory.person("ada@example.com").role
+    assert admitted.invite.id == replacement.id
+    assert directory.get_invite(replacement.id).consumed_at is not None
+
+
 def test_one_pending_invite_per_address(directory):
     import sqlalchemy as sa
     from sqlalchemy.exc import IntegrityError

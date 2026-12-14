@@ -950,6 +950,46 @@ class UserDirectory:
 
         return self.db.run(work)
 
+    def retire_invites(self, email: str) -> int:
+        """Use up the open invites of *email* if their membership is active; return how many.
+
+        An invite made before someone was given access another way (made admin
+        or restored in Users) has nothing left to give, so it stops showing as
+        pending. Their role is left as it is.
+        """
+        import sqlalchemy as sa
+
+        invites, members = self._invites, self._members
+        email = normalize_email(email)
+
+        def work(conn):
+            self._lock_email(conn, email)
+            user_id = self._user_id(conn, email)
+            member = conn.execute(
+                sa.select(members.c.role, members.c.revoked_at, members.c.removed_at).where(
+                    members.c.user_id == user_id, members.c.workspace == self.workspace
+                )
+            ).first()
+            if (
+                member is None
+                or member.role is None
+                or member.revoked_at is not None
+                or member.removed_at is not None
+            ):
+                return 0
+            done = conn.execute(
+                sa.update(invites)
+                .where(
+                    invites.c.email == email,
+                    invites.c.workspace == self.workspace,
+                    invites.c.consumed_at.is_(None),
+                )
+                .values(consumed_at=_now(), consumed_by=user_id)
+            )
+            return done.rowcount
+
+        return self.db.run(work)
+
     def note_refusal(self, account: str, day: str) -> bool:
         """Note that *account* was refused on *day*; False if a process noted it already."""
         import sqlalchemy as sa
@@ -1582,6 +1622,8 @@ class AccessGate:
                     decision = Decision(
                         True, "member", person.role, email=email, mode=decision.mode
                     )
+                else:
+                    decision = dataclasses.replace(decision, role=used.role, invite=used)
             except Exception:
                 logger.exception("Could not use the invite of %s", email)
                 return unavailable
@@ -1594,6 +1636,11 @@ class AccessGate:
                     details=f"First sign-in, invited by {used.invited_by or 'an admin'}",
                     workspace=directory.workspace,
                 )
+        elif decision.reason == "member" and directory is not None:
+            try:
+                directory.retire_invites(email)
+            except Exception:
+                logger.exception("Could not retire the invites of %s", email)
         # Noting the visit is best effort: it decides nothing.
         try:
             if directory is None:

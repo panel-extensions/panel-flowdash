@@ -111,8 +111,8 @@ of the app, its `autoload.js` or its websocket is opened, so a link to a
 dashboard does not get around it. Any `authorize_callback` your own code sets
 must let the person in too, and an invite is only used up once it has.
 Someone given access another way before their first sign-in (restored, or
-made admin in Users) keeps that access: the invite is used up without
-changing their role.
+made admin in Users) keeps that access: the invite is used up at their
+first sign-in without changing their role.
 Everything the check reads (the project file's `general`, `users` and
 `database` sections, the saved settings and the people) is read again for
 every request, so a change in Admin or by another process applies to the next
