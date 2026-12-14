@@ -402,8 +402,8 @@ def test_switching_dashboards_never_puts_the_old_trail_back(page, serve_example)
 
     page.get_by_role("button", name="Global Overview", exact=True).click()
     page.get_by_role("menuitem", name="Country Profile").click()
-    panel = page.locator(".fd-controls-panel")
-    expect(panel.get_by_role("combobox", name="Country")).to_be_visible(timeout=LOAD_TIMEOUT)
+    bar = page.locator(".fd-controls-bar")
+    expect(bar.get_by_role("combobox", name="Country")).to_be_visible(timeout=LOAD_TIMEOUT)
     recorder.settle()
 
     # The browser shows the new trail as the menu closes. Until the server rebuilds the
