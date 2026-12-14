@@ -1849,7 +1849,8 @@ class Inspector(Viewer):
             if (owner := inspector()) is None or owner._node_tabs is not tabs:
                 return
             found = editor.node_provenance(instance_id)
-            if found is None and editor._keeps_provenance(instance_id):
+            kept = shown[0] is not None and not shown[0].warning
+            if found is None and kept and editor._keeps_provenance(instance_id):
                 return
             label = None if found is None else found[0]
             if label == shown[0]:

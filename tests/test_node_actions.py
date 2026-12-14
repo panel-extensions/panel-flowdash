@@ -755,15 +755,22 @@ def test_views_keep_their_provenance_while_the_code_panel_reruns_the_node(editor
 def test_a_warning_cleared_while_the_code_panel_is_open_disappears_at_once(editor):
     editor.editable = True
     editor._rebuild_tile_grid()
+    inspector = editor._inspector
+    inspector.visible = True
+    editor._flow.selection = {"nodes": ["card"], "edges": []}
     source = editor._component_instances["source"]
     source.level, source.label = "warning", "Row limit cut the numbers"
     editor.refresh_provenance(["source"])
+    inspector.refresh()
+    row = next(o for o in inspector._body if "fd-inspector-provenance" in o.css_classes)
     card = editor._inspect_tiles["card"]
     assert card.provenance[1] is not None
+    assert row.visible
     assert editor.edit_spec("source")
     source.level, source.label = None, ""
     editor.refresh_provenance(["source"])
     assert card.provenance[1] is None
+    assert not row.visible
 
 
 def test_a_node_not_edited_shows_that_its_provenance_is_gone_at_once(editor):
@@ -784,8 +791,12 @@ class LabelledFilter(Viewer):
 
     label = param.String(default="Metric: states")
 
+    level = param.String(default=None, allow_None=True)
+
     def __flowdash_provenance__(self):
-        return {"label": self.label} if self.label else None
+        if not self.label:
+            return None
+        return {"label": self.label, "level": self.level} if self.level else {"label": self.label}
 
     def __panel__(self):
         return "filter"
@@ -804,6 +815,22 @@ def test_a_control_keeps_its_provenance_while_the_code_panel_reruns_it():
     editor.refresh_provenance([control])
     assert note.visible and [c.label for c in note] == ["Metric: states"]
     editor.close_code_panel()
+    assert not note.visible
+
+
+def test_a_control_warning_cleared_while_the_code_panel_is_open_disappears_at_once():
+    editor = FlowDash({"T/filter": LabelledFilter}, notifications=False)
+    control = editor.add_component("T/filter")
+    editor.editable = True
+    editor.mode = "split"
+    instance = editor._component_instances[control]
+    instance.level, instance.label = "warning", "Row limit cut the numbers"
+    editor.refresh_provenance([control])
+    note = editor._view_controls._provenance[control][1]
+    assert note.visible and [c.label for c in note] == ["Row limit cut the numbers"]
+    assert editor.edit_spec(control)
+    instance.level, instance.label = None, ""
+    editor.refresh_provenance([control])
     assert not note.visible
 
 
