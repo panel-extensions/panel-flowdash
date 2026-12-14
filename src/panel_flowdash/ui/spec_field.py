@@ -495,6 +495,7 @@ class SpecEditor(CompositeWidget):
         self._notes.object = " ".join(notes)
         self._notes.visible = bool(notes)
 
+    @pn.io.hold()
     def _control_changed(self, setting: SpecSetting, event):
         if self._syncing or self.error is not None:
             return
@@ -685,6 +686,7 @@ class SpecEditor(CompositeWidget):
             return parse_spec_yaml(text)
         return parse_spec(text), None
 
+    @pn.io.hold()
     def _apply_text(self, text: str) -> bool:
         """Take the spec *text* holds, keeping the text as typed, or say why it is not a spec."""
         try:

@@ -79,7 +79,7 @@ class Provenance:
     """Where a node's numbers come from, e.g. a named metric or a query of its own."""
 
     label: str
-    """A short label, e.g. "Metric: capacity" or "Ad hoc"."""
+    """A short label, e.g. "Metric: capacity" or "Custom query"."""
     detail: str = ""
     """A sentence shown on hover, e.g. the metric's description or how the number was computed."""
     kind: str = ""

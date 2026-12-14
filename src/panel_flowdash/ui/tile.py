@@ -538,6 +538,11 @@ class Tile(CompiledComponent):
             update["css_classes"] = classes
         self.param.update(update)
 
+    @property
+    def provenance(self) -> tuple[t.Any, t.Any]:
+        """The provenance label and the warning the tile shows, as :meth:`set_provenance` set them."""
+        return self._provenance
+
     def set_provenance(self, provenance: t.Any, warning: t.Any = None):
         """Show where the view's numbers come from as a quiet chip, and a warning about them, before its filter notes.
 
@@ -552,15 +557,15 @@ class Tile(CompiledComponent):
         if provenance is None:
             self._provenance_note = None
         else:
-            from panel_flowdash.ui.provenance import provenance_classes
+            from panel_flowdash.ui.provenance import provenance_chip_params
 
+            params = provenance_chip_params(provenance)
             self._provenance_note = {
                 "kind": "provenance",
-                "label": provenance.label,
-                "icon": provenance.icon
-                or ("functions" if provenance.kind == "metric" else "calculate"),
-                "description": provenance.detail or "",
-                "classes": provenance_classes(provenance),
+                "label": params["label"],
+                "icon": params["icon"],
+                "description": params["description"] or "",
+                "classes": params["css_classes"],
             }
         if warning is None:
             note = None

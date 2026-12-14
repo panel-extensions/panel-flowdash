@@ -632,13 +632,15 @@ class ControlsBar(Viewer):
         if note is None:
             return
         editor = self.editor
-        provenance = editor._provenance_notes(instance_id)
+        label, warning = editor._provenance_notes(instance_id)
+        if label is None and shown[0] is not None and editor._keeps_provenance(instance_id):
+            label = shown[0][0]
+        provenance = (label, warning)
         filters = editor._global_filters.shown_notes(instance_id)
         notes = (provenance, filters)
         if notes == shown:
             return
         self._provenance[instance_id] = (notes, note)
-        label, warning = provenance
         chips = [] if label is None else [provenance_chip(label)]
         if warning is not None:
             chips.append(warning_chip(warning))

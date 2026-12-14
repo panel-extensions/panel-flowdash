@@ -661,6 +661,24 @@ async def test_call_locked_calls_on_the_next_tick_under_the_lock_or_at_once_outs
     assert seen[-1] == "now"
 
 
+async def test_call_locked_and_run_locked_steps_hold_the_document():
+    # Panel sends each change of a next tick callback in a message of its own
+    # unless the document is held, so the browser would draw the steps between.
+    doc = LockedDoc()
+    seen = []
+    call_locked(doc, lambda: seen.append(bool(doc.callbacks.hold_value)))
+    await async_wait_until(lambda: seen == [True])
+
+    async def work():
+        seen.append(bool(doc.callbacks.hold_value))
+        await asyncio.sleep(0)
+        seen.append(bool(doc.callbacks.hold_value))
+
+    await run_locked(doc, work())
+    assert seen == [True, True, True]
+    assert not doc.callbacks.hold_value
+
+
 _VAR = contextvars.ContextVar("_VAR", default=None)
 
 

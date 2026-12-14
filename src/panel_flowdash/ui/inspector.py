@@ -64,7 +64,7 @@ from panel_flowdash.ui.node_preview import (
     holoviews_pane,
     run_off_loop,
 )
-from panel_flowdash.ui.provenance import provenance_chip
+from panel_flowdash.ui.provenance import provenance_chip, update_provenance_chip
 from panel_flowdash.ui.sidecar import (
     FOLDED_WIDTH,
     SIDECAR_MAX_WIDTH,
@@ -1476,7 +1476,7 @@ class Inspector(Viewer):
 
     def _duplicate_component(self, instance_id: str):
         """Place a copy of a component with its config, input values and tile size."""
-        from panel_flowdash.graph_ops import copy_nodes
+        from panel_flowdash.graph_ops import RenameError, copy_nodes
 
         editor = self.editor
         item = self._item(instance_id)
@@ -1484,15 +1484,22 @@ class Inspector(Viewer):
             return
         model = editor.to_model()
         copy_name = self._copy_name(instance_id)
-        copied = copy_nodes(
-            model,
-            [instance_id],
-            model,
-            include_upstream=False,
-            preferred_names={instance_id: copy_name} if copy_name is not None else None,
-            source_asset_id=editor.dashboard.asset_id if editor.dashboard is not None else None,
-            record_provenance=editor.dashboard is not None,
-        )
+        try:
+            copied = copy_nodes(
+                model,
+                [instance_id],
+                model,
+                include_upstream=False,
+                preferred_names={instance_id: copy_name} if copy_name is not None else None,
+                source_asset_id=editor.dashboard.asset_id
+                if editor.dashboard is not None
+                else None,
+                record_provenance=editor.dashboard is not None,
+                renamed_config=editor._renamed_config,
+            )
+        except RenameError as exc:
+            editor._notify("error", str(exc))
+            return
         new_item = copied.items[0]
         node = next((n for n in self._flow.nodes if n["id"] == instance_id), None)
         pos = node.get("position") if node else None
@@ -1839,14 +1846,29 @@ class Inspector(Viewer):
 
         watcher = tabs.param.watch(on_tab, "active")
         self._releases.append(partial(tabs.param.unwatch, watcher))
-        provenance = pn.Row(margin=m(0, 5, 3), css_classes=["fd-inspector-provenance"])
+        provenance = pn.Row(
+            margin=m(0, 5, 3), visible=False, css_classes=["fd-inspector-provenance"]
+        )
+
+        shown: list[t.Any] = [None]
 
         def show_provenance(*_events):
             if (owner := inspector()) is None or owner._node_tabs is not tabs:
                 return
             found = editor.node_provenance(instance_id)
-            provenance[:] = [] if found is None else [provenance_chip(found[0])]
-            provenance.visible = found is not None
+            kept = shown[0] is not None and not shown[0].warning
+            if found is None and kept and editor._keeps_provenance(instance_id):
+                return
+            label = None if found is None else found[0]
+            if label == shown[0]:
+                return
+            shown[0] = label
+            if label is not None and len(provenance):
+                # In place, as a new chip would leave the row empty until it renders.
+                update_provenance_chip(provenance[0], label)
+            elif label is not None:
+                provenance[:] = [provenance_chip(label)]
+            provenance.visible = label is not None
 
         def refreshed(only):
             if only is None or instance_id in only:

@@ -6,6 +6,7 @@ import logging
 
 import param
 import pytest
+from bokeh.document import Document
 
 pytest.importorskip("pydantic_ai")
 
@@ -646,12 +647,13 @@ async def test_a_new_dashboard_asks_about_scanned_presets_once_they_load(scanned
     ]
 
 
-class _Doc:
+class _Doc(Document):
     """A session's document whose next-tick callbacks wait until `tick`."""
 
     session_context = object()
 
     def __init__(self):
+        super().__init__()
         self.ticks = []
 
     def on_session_destroyed(self, callback):

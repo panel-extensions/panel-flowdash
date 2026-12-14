@@ -40,10 +40,11 @@ MAX_EXPANDED = 100_000
 _MAX_COLUMNS = 50
 
 # What may follow the name a placeholder starts with: names and row numbers.
-_PATH = r"(?:\.[\w-]+|\[\s*-?\d{1,9}\s*\])*"
-_SEGMENT = re.compile(r"\.([\w-]+)|\[\s*(-?\d{1,9})\s*\]")
+_KEY = re.compile(r"[\w-]+")
+_PATH = rf"(?:\.{_KEY.pattern}|\[\s*-?\d{{1,9}}\s*\])*"
+_SEGMENT = re.compile(rf"\.({_KEY.pattern})|\[\s*(-?\d{{1,9}})\s*\]")
 # A name after a dot inside a block: the current row, or a name in it.
-_RELATIVE = r"\.(?:[\w-]+)?"
+_RELATIVE = rf"\.(?:{_KEY.pattern})?"
 _HEAD = re.compile(r"\{\{\s*#each\b([^{}]*)\}\}")
 _CLOSE = re.compile(r"\{\{\s*/each\s*\}\}")
 _BODY_REF = re.compile(r"\{\{(\s*)\.((?:[\w-]+)?)(?=[\s:.\[}])")
