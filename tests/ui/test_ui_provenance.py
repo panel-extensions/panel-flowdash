@@ -14,7 +14,7 @@ from panel_agents import RunState, events as ev
 from pydantic_ai import Agent
 
 from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
-from panel_flowdash.asset_store import REPORT_KIND, MemoryAssetStore
+from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND, MemoryAssetStore
 from panel_flowdash.turns import agent_edits
 
 from ..test_agent_ops import _editor
@@ -249,13 +249,13 @@ def _report_editor():
     return editor
 
 
-def _serve_report_app(page):
+def _serve_report_app(page, kind=REPORT_KIND):
     from panel_flowdash.auth import resolve_identity
 
     source = _report_editor()
     store = MemoryAssetStore()
     model = source.to_model()
-    model.kind = REPORT_KIND
+    model.kind = kind
     model.user_id = resolve_identity().user
     store.save_asset(model)
     source.dispose()
@@ -263,8 +263,8 @@ def _serve_report_app(page):
     apps = []
     page.set_viewport_size({"width": 1280, "height": 900})
     _serve_app(page, store, f"/asset/{model.asset_id}", apps)
-    report = page.locator(".flowdash-report")
-    expect(report.get_by_text("40 MW")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    shown = page.locator(".flowdash-report") if kind == REPORT_KIND else page
+    expect(shown.get_by_text("40 MW")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     editor = apps[0]._editor
     in_session(page, editor, lambda: setattr(editor, "agent_state", _report_run_state()))
     return editor
@@ -318,7 +318,7 @@ def test_how_was_this_made_opens_the_sheet_in_report_view(page):
 
 
 def test_editing_from_explore_hands_the_open_sheet_to_the_history_tab(page):
-    editor = _serve_report_app(page)
+    editor = _serve_report_app(page, kind=DASHBOARD_KIND)
     in_session(page, editor, lambda: setattr(editor, "surface", "explore"))
     expect(page.locator(".flowdash-explore")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     in_session(page, editor, lambda: editor.show_how_made("output"))
@@ -337,8 +337,27 @@ def test_editing_from_explore_hands_the_open_sheet_to_the_history_tab(page):
     expect(sidecar.locator(".sv-question")).to_have_text("How much does the plant make?")
 
 
-def test_turning_provenance_off_removes_the_history_tab_in_place(page):
+def test_editing_a_report_from_explore_keeps_the_open_sheet(page):
     editor = _serve_report_app(page)
+    in_session(page, editor, lambda: setattr(editor, "surface", "explore"))
+    expect(page.locator(".flowdash-explore")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    in_session(page, editor, lambda: editor.show_how_made("output"))
+    paper = page.locator(".flowdash-inspect-sheet .MuiDrawer-paper")
+    expect(paper.locator(".sv-question")).to_have_text("How much does the plant make?")
+
+    # A report is edited in the Report view, which has no sidecar, so the sheet stays open.
+    page.get_by_role("button", name="Edit", exact=True).click()
+    report = page.locator(".flowdash-report")
+    expect(report.locator(".fd-report-block-turn").first).to_be_visible(
+        timeout=DASHBOARD_LOAD_TIMEOUT
+    )
+    assert editor.surface == "report" and editor.editable
+    expect(paper.locator(".sv-question")).to_have_text("How much does the plant make?")
+    expect(page.locator(".fd-sidecar")).to_be_hidden()
+
+
+def test_turning_provenance_off_removes_the_history_tab_in_place(page):
+    editor = _serve_report_app(page, kind=DASHBOARD_KIND)
     in_session(page, editor, lambda: setattr(editor, "surface", "explore"))
     expect(page.locator(".flowdash-explore")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     in_session(page, editor, lambda: editor.show_how_made("output"))

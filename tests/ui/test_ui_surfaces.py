@@ -232,6 +232,6 @@ def test_the_report_editor_draws_no_darker_wells_on_the_sheet_in_dark_mode(page,
     assert bar["shown"] == bar["card"]
 
     report.locator(".fd-report-insert-bar").get_by_role("button", name="Text").click()
-    area = _surface(report.locator(".fd-md-area").first)
+    area = _surface(report.locator(".fd-md .CodeMirror").first)
     assert area["own"] == TRANSPARENT
     assert area["shown"] == area["card"]
