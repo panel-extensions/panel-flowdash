@@ -97,12 +97,21 @@ def describe(entry: t.Mapping[str, t.Any]) -> str:
         if entry.get("error"):
             text += f": {entry['error']}"
         return text
+    if kind == "access":
+        return " · ".join(str(p) for p in (entry.get("target"), entry.get("details")) if p)
     if kind == "source":
         text = f"{entry.get('action') or 'changed'} {entry.get('source') or ''}".strip()
         if entry.get("status") == "failed":
             text += " · failed"
         return text
     return ""
+
+
+def _tool(entry: t.Mapping[str, t.Any]) -> str:
+    """Return the tool an entry is about, or what was done for a sign-in or user management entry."""
+    if entry.get("kind") == "access":
+        return str(entry.get("action") or "")
+    return str(entry.get("tool") or "")
 
 
 AUDIT_COLUMNS = [
@@ -246,16 +255,18 @@ class AuditAdmin(Viewer):
     def _update_options(self):
         values: dict[str, dict[str, str]] = {name: {} for name in self._selects}
         for entry in self._entries:
-            if entry.get("person"):
-                values["person"][str(entry["person"])] = str(entry["person"])
+            # `filtered` matches a person as actor or target, so both can be picked.
+            for key in ("person", "target"):
+                if entry.get(key):
+                    values["person"][str(entry[key])] = str(entry[key])
             if entry.get("asset"):
                 values["asset"][str(entry.get("asset_title") or entry["asset"])] = str(
                     entry["asset"]
                 )
             if entry.get("kind"):
                 values["kind"][KINDS.get(entry["kind"], entry["kind"])] = str(entry["kind"])
-            if entry.get("tool"):
-                values["tool"][str(entry["tool"])] = str(entry["tool"])
+            if _tool(entry):
+                values["tool"][_tool(entry)] = _tool(entry)
         for name, widget in self._selects.items():
             options = {
                 "All": ALL,
@@ -271,13 +282,14 @@ class AuditAdmin(Viewer):
         since = dt.datetime.now(dt.UTC) - dt.timedelta(hours=self.since) if self.since else None
         kept = []
         for entry in reversed(self._entries if entries is None else entries):
-            if self.person and entry.get("person") != self.person:
+            # A sign-in or user management entry is about its target as much as its actor.
+            if self.person and self.person not in (entry.get("person"), entry.get("target")):
                 continue
             if self.asset and entry.get("asset") != self.asset:
                 continue
             if self.kind and entry.get("kind") != self.kind:
                 continue
-            if self.tool and entry.get("tool") != self.tool:
+            if self.tool and _tool(entry) != self.tool:
                 continue
             if since is not None:
                 when = _parse(entry.get("time"))
@@ -302,7 +314,7 @@ class AuditAdmin(Viewer):
                         "secondary": entry.get("asset_kind") if asset else None,
                     },
                     "kind": {"label": KINDS.get(kind, str(kind))},
-                    "tool": {"text": entry.get("tool") or "", "code": True},
+                    "tool": {"text": _tool(entry), "code": kind != "access"},
                     "details": {"text": describe(entry), "title": describe(entry)},
                 }
             )

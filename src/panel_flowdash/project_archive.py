@@ -136,6 +136,11 @@ _ACCESS_KEYS = {name: key for name, key in ACCESS if key is not None}
 _ACCESS_SECTIONS = {name for name, key in ACCESS if key is None}
 _ACCESS_LABELS = {"general": "Admins", "permissions": "Permissions"}
 
+#: Sections an import never changes: who may sign in (``users``), and the database,
+#: which holds the user directory unless one is named apart from it.
+KEPT_SECTIONS = ("users", "database")
+_KEPT_DETAIL = "Kept: it decides who can sign in, which an import doesn't change"
+
 _REFERENCE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}$")
 _REMOVED = object()
 _ASSET_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
@@ -974,7 +979,8 @@ def plan_import(
     The access settings (`ACCESS`: ``general.admins`` and the
     ``permissions`` section) are rows of their own, naming the people and
     groups they would add and remove, and keep the project's values unless
-    *include_access* is true.
+    *include_access* is true. The ``users`` and ``database`` sections
+    (`KEPT_SECTIONS`) are always kept: they decide who can sign in.
     """
     if policy not in POLICIES:
         raise ArchiveError(
@@ -1021,6 +1027,8 @@ def plan_import(
                     if _as_mapping(current).get(k) != _as_mapping(value).get(k)
                 )
                 detail = "Differs in " + ", ".join(map(str, changed)) if changed else ""
+            if name in KEPT_SECTIONS and status != UNCHANGED:
+                action, detail = "skip", _KEPT_DETAIL
             rows.append(PlanRow(f"section:{name}", "section", label, status, action, detail))
             if action in ("add", "overwrite"):
                 for path in empty:
@@ -1204,6 +1212,9 @@ def apply_import(
         if row.kind != "section" or row.action not in ("add", "overwrite", "merge"):
             continue
         name = row.key.split(":", 1)[1]
+        if name in KEPT_SECTIONS:
+            result.failed.append((row, _KEPT_DETAIL + "."))
+            continue
         if project is None:
             result.failed.append((row, "No project file to write to."))
             continue
