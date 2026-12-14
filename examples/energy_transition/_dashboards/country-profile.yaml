@@ -39,7 +39,7 @@ nodes:
     component: Widgets/KPI
     group: profile
     config:
-      label: Low-carbon electricity
+      label: Low-carbon power
       format: .1f
       suffix: '%'
       delta: absolute

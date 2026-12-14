@@ -49,7 +49,7 @@ ASK_ATTEMPTS = 4
 #: Pixels between the top of an answer card and its "5 rows" line, so the card title stays in view.
 ANSWER_CARD_HEADER = 110
 METRIC_HEADER = re.compile(r"CO2 per (person|capita)|co2_per_capita", re.IGNORECASE)
-REQUEST = "Add a line chart of the world's total CO2 emissions per year since 1990."
+REQUEST = "Add a line chart of the world's total CO2 emissions per year since 2000, with the years as the x axis labels."
 #: The usage line under the assistant's answer, shown once the run has finished.
 USAGE = re.compile(r"^\d+ requests? · ")
 QUESTION = (
@@ -147,8 +147,16 @@ def _hero(page, base):
 
 def _report(page, base):
     _open_overview(page, base)
-    page.get_by_role("button", name="Report").first.click()
-    page.get_by_text("The state of the energy transition").first.wait_for(timeout=30_000)
+    page.get_by_role("button", name="More actions").first.click()
+    page.get_by_role("menuitem", name="Create report from this dashboard").click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_role("button", name="Create report").click()
+    # A new report opens in edit mode; Done leaves the read view.
+    done = page.get_by_role("button", name="Done", exact=True).first
+    done.wait_for(timeout=60_000)
+    done.click()
+    page.get_by_text("Made from the dashboard").first.wait_for(timeout=60_000)
+    page.wait_for_timeout(3000)
     return _both_themes(page, "report")
 
 
@@ -192,17 +200,15 @@ def _ask(page, base):
             break
     else:
         raise RuntimeError(f"no attempt answered {QUESTION!r} with a five-row table")
-    page.mouse.move(555, 432)
-    page.mouse.down()
-    page.mouse.move(700, 432, steps=10)
-    page.mouse.move(760, 432, steps=5)
-    page.mouse.up()
-    page.wait_for_timeout(2500)
     rows = page.get_by_text("5 rows", exact=True).filter(visible=True).first
     rows.evaluate("element => element.scrollIntoView({block: 'start'})")
     page.mouse.move(300, 400)
     page.mouse.wheel(0, -ANSWER_CARD_HEADER)
     page.wait_for_timeout(1000)
+    # The floating scroll-to-bottom button would cover the next question's title.
+    page.get_by_role("button", name=re.compile("scroll", re.IGNORECASE)).evaluate_all(
+        "elements => elements.forEach(element => { element.style.visibility = 'hidden' })"
+    )
     return _both_themes(page, "ask")
 
 
@@ -220,6 +226,10 @@ def _assistant(page, base):
     chat.fill(REQUEST)
     chat.press("Enter")
     page.get_by_text(USAGE).filter(visible=True).first.wait_for(timeout=300_000)
+    if page.get_by_text(re.compile(r"(updated|changed|widened) the source", re.I)).count():
+        raise RuntimeError(
+            "the assistant changed the shared source; the shot would show its side effects"
+        )
     # The example opens edit mode with the dataflow beside the layout; the layout alone has room.
     page.get_by_role("button", name="Show the dataflow beside").filter(visible=True).first.click()
     page.wait_for_timeout(3000)
@@ -345,7 +355,8 @@ def main(argv: list[str] | None = None) -> None:
         skipped = ", ".join(live)
         sys.stderr.write(f"skipping {skipped}: needs OPENROUTER_API_KEY and the openai package\n")
         names = [name for name in names if name not in LIVE]
-    plain = [name for name in names if name != "admin"]
+    # The report shot creates a report, which adds a chip to the dashboard's title in later shots.
+    plain = sorted((name for name in names if name != "admin"), key=lambda name: name == "report")
     admin = [name for name in names if name == "admin"]
 
     from playwright.sync_api import sync_playwright

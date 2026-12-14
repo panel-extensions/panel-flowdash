@@ -57,8 +57,8 @@ behind each change, and YAML you can review and keep in git.
     ![The dataflow canvas in edit mode with the World Map node selected and its settings in the inspector](assets/images/landing/build-dark.webp#only-dark){ .fd-shot }
 
     The canvas shows where each value comes from, the inspector holds each
-    node's settings and the code panel its spec. Every dashboard also reads
-    as a report you can export to HTML or Word.
+    node's settings and the code panel its spec. A report created from a
+    dashboard fills its prose from the same outputs and exports to HTML or Word.
 
     [:octicons-arrow-right-24: Builder path](paths/builder.md)
 

@@ -24,7 +24,7 @@ are plain Python, so you decide what the assistant builds with.
 - **The assistant builds it.** Ask for a dashboard, a chart or a change and the assistant places the components, wires and configures them and lays out the tiles. In a report, Ask AI writes or rewrites a passage in place.
 - **Every number traces back.** The node graph shows where each value comes from and the code panel shows each node's spec. "How was this made?" on a tile shows the request that made it, and in the session that ran it, every model and tool call. Nodes can label their provenance, such as "Metric: capacity", and a warning like a row cap follows every number computed from it.
 - **Reviewable in git.** A dashboard downloads as readable YAML, including the requests that changed it, so a change is a diff you can review and keep.
-- **Dashboards are reports.** Every dashboard also reads as a report whose prose is filled from the same outputs, exported to HTML or Word.
+- **Reports from the same graph.** Create a report from a dashboard and its prose is filled from the same outputs, exported to HTML or Word.
 - **You stay in control.** Components are plain Python functions or Panel `Viewer` classes with `@register`, with typed ports checked as they are wired. Sign-in, groups and permissions, sharing, scheduled reports, model spend limits and an audit log are set up from the admin view.
 
 ## Install
@@ -72,7 +72,7 @@ wires it to a second component.
   </tr>
   <tr>
     <td width="50%"><img alt="The dataflow canvas in edit mode with the World Map node selected and its settings in the inspector" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7dace144b0b92ebf9de48f12bba0d762781665f9/docs/assets/images/landing/build-light.webp"><br><b>Inspect</b> the node graph and each node's settings and spec.</td>
-    <td width="50%"><img alt="The dashboard's report view, with live numbers filled into the prose" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7dace144b0b92ebf9de48f12bba0d762781665f9/docs/assets/images/landing/report-light.webp"><br><b>Report</b> on the same outputs, with numbers that follow the controls.</td>
+    <td width="50%"><img alt="A report created from the dashboard, with live numbers filled into the prose" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7dace144b0b92ebf9de48f12bba0d762781665f9/docs/assets/images/landing/report-light.webp"><br><b>Report</b> on the same outputs, with numbers that follow the controls.</td>
   </tr>
   <tr>
     <td width="50%"><img alt="Ask beside the dashboard, answering a question with a five-row table" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7dace144b0b92ebf9de48f12bba0d762781665f9/docs/assets/images/landing/ask-light.webp"><br><b>Ask</b> about the data and add the answer to the dashboard.</td>
@@ -100,6 +100,6 @@ cd panel-flowdash
 pixi run test
 ```
 
-[CONTRIBUTING.md](CONTRIBUTING.md) covers the compiled component bundles, the
+[CONTRIBUTING.md](https://github.com/panel-extensions/panel-flowdash/blob/main/CONTRIBUTING.md) covers the compiled component bundles, the
 docs screenshots and how to write release notes. FlowDash is BSD-3 licensed
 and part of the [HoloViz](https://holoviz.org) ecosystem.
