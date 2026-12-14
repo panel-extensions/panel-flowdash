@@ -197,7 +197,12 @@ from panel_flowdash.ui.text import (
 from panel_flowdash.ui.tile import tile_code_loader
 from panel_flowdash.ui.tokens import BAR_CONTAINER, TOKEN_CSS, m
 from panel_flowdash.util import notify, page_dialog, panel_call, panel_viewer, watch_models
-from panel_flowdash.value_text import error_text, redact_secrets
+from panel_flowdash.value_text import (
+    RESTRICTED_ERROR_TEXT,
+    error_text,
+    is_restricted,
+    redact_secrets,
+)
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
 
 logger = logging.getLogger("panel_flowdash")
@@ -1128,6 +1133,8 @@ class FlowDashApp(Viewer):
     # the navigation progress, as a click on it would be lost when it is replaced.
     _navigation_requests: int = 0
     _loading_navigation: int = 0
+    # Where the loading navigation goes, as ``(pathname, search)``.
+    _loading_destination: tuple[str, str] | None = None
 
     # A dashboard just created from a template, and the template's id, which opens with
     # Ask on once loaded.
@@ -5442,10 +5449,16 @@ class FlowDashApp(Viewer):
             return
         self._navigation_requests += 1
         self._loading_navigation = request = self._navigation_requests
-        self._navigation_progress.page_loading = True
-        pn.state.location.param.update(pathname=path, search=search)
-        self._sync_menu_active(path, search)
-        self._after_pending_events(partial(self._load_navigated_page, request))
+        self._loading_destination = (path, search)
+        self._navigation_progress.loading_page = request
+        try:
+            pn.state.location.param.update(pathname=path, search=search)
+            self._sync_menu_active(path, search)
+            self._after_pending_events(partial(self._load_navigated_page, request))
+        except Exception as exc:
+            if self._loading_navigation != request:
+                raise
+            self._fail_navigation(request, exc)
 
     @staticmethod
     def _after_pending_events(callback):
@@ -5462,30 +5475,59 @@ class FlowDashApp(Viewer):
     async def _load_navigated_page(self, request: int):
         """Load the page navigated to, ending the loading state once the latest navigation's page shows.
 
-        A page that fails to load shows its error, not the page that was left.
+        A page that fails to load shows an error, not the page that was left.
         """
         try:
             await self._load_page_layout()
         except Exception as exc:
             if self._loading_navigation != request:
                 raise
-            logger.exception("Error loading %r", pn.state.location and pn.state.location.pathname)
-            self._show_error_page(exc)
+            self._fail_navigation(request, exc)
         finally:
-            if self._loading_navigation == request:
-                self._loading_navigation = 0
-                self._navigation_progress.page_loading = False
+            self._end_navigation(request)
 
-    def _show_error_page(self, exc: Exception):
+    def _end_navigation(self, request: int):
+        if self._loading_navigation == request:
+            self._loading_navigation = 0
+            self._loading_destination = None
+            self._navigation_progress.loading_page = 0
+
+    def _fail_navigation(self, request: int, exc: Exception):
+        """Show that the latest navigation failed, in place of the page that was left, and end it.
+
+        The page says no more than that it was refused or failed: the error can
+        name what the viewer may not see, or the server's internals. The log
+        keeps it, with any credentials masked.
+        """
+        path = pn.state.location.pathname if pn.state.location is not None else None
+        logger.error(
+            "Error loading %r: %s\n%s",
+            path,
+            error_text(exc),
+            redact_secrets("".join(traceback.format_exception(exc))),
+        )
+        try:
+            self._leave_dashboard()
+            self._reset_canvas()
+        except Exception:
+            logger.exception("Error clearing the page left for %r", path)
+        if is_restricted(exc):
+            message = f"**Access is denied.** {RESTRICTED_ERROR_TEXT}"
+        else:
+            message = (
+                "**This page could not be loaded.** Try again, or ask an administrator "
+                "to check the server log."
+            )
         self._content_wrapper = self._shown_page = None
         self._page.main = [
-            self._nav_content(self._render_error_pane(exc)),
+            self._nav_content(alert_pane(message, alert_type="danger")),
             self._dialog,
             self._unsaved_dialog,
             *self._page_dialogs,
             self._overlay,
             self._share_dialog,
         ]
+        self._end_navigation(request)
 
     def _on_navigation_started(self, event):
         """Confirm a navigation the browser started, once the event behind it was handled.
@@ -5502,14 +5544,23 @@ class FlowDashApp(Viewer):
 
         self._after_pending_events(acknowledge)
 
-    def _retry_navigation(self):
-        """Load the page navigated to again, superseding a load that stalled."""
+    def _retry_navigation(self, navigation: int):
+        """Load the page of *navigation* again, superseding its stalled load.
+
+        Only the latest navigation, while its page is still loading and the URL
+        still points at it: a retry that arrives after it ended, or for a click
+        that was held back (e.g. to ask about unsaved changes), does nothing.
+        """
         location = pn.state.location
-        if location is None:
+        destination = self._loading_destination
+        if (
+            location is None
+            or destination is None
+            or navigation != self._loading_navigation
+            or (location.pathname, location.search or "") != destination
+        ):
             return
-        progress = self._navigation_progress
-        progress.acknowledged = max(progress.acknowledged, progress.requests)
-        self._navigate_to(location.pathname, location.search or "")
+        self._navigate_to(*destination)
 
     def _open_external_url(self, url: str) -> None:
         """Open an external ``http(s)://`` URL in the browser."""

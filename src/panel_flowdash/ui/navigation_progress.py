@@ -8,16 +8,24 @@ import typing as t
 import param
 from panel.custom import JSComponent
 
-# What starts a navigation when clicked: in-app links (the breadcrumb's
-# segments and links in content), the rail's items and the asset cards of
-# Browse and the asset pages.
+# What starts a navigation when activated: in-app links (the breadcrumb's
+# segments and menus, links in content), the rail's destinations and the items
+# of its menus, the rows of the narrow-screen drawer, and the asset and page
+# cards of Browse and the asset pages. `navigates` in the script below tells
+# destinations from the menu and group openers among them.
 NAVIGATION_TARGETS = ", ".join(
     (
         "a[href]",
         ".pmui-rail-item",
+        "[role=menuitem]",
+        ".MuiListItemButton-root",
         ".flowdash-dashboard-card > [role=button]",
+        ".flowdash-page-card",
     )
 )
+
+# The class of the drawer's list, whose rows are destinations.
+NAV_LIST_CLASS = "flowdash-nav-list"
 
 _CSS = """
 .main-content {
@@ -149,6 +157,8 @@ const THEME = [
   ["--fd-nav-text", "--mui-palette-text-secondary"],
 ]
 
+const NAV_LIST_CLASS = __NAV_LIST_CLASS__
+
 export function render({ model, el }) {
   let root = null
   let overlay = null
@@ -255,14 +265,16 @@ export function render({ model, el }) {
     overlay?.classList.remove("active", "waiting", "slow")
   }
 
-  const navigating = () => model.page_loading || model.requests > model.acknowledged
+  const navigating = () => model.loading_page > 0 || model.requests > model.acknowledged
   const sync = () => navigating() ? show() : hide()
 
+  // Names the load it retries, so the server only repeats that one while it is
+  // still the latest and pending, never a load that ended or a click it held back.
   function retry() {
     overlay.classList.remove("slow")
     startTimers()
     overlay.classList.add("waiting")
-    model.send_msg({type: "retry"})
+    model.send_msg({type: "retry", navigation: model.loading_page})
   }
 
   const begin = () => {
@@ -270,47 +282,84 @@ export function render({ model, el }) {
     sync()
   }
 
-  const navigates = (target) => {
-    if (target.matches('[aria-current="page"], .Mui-selected, [aria-haspopup], [aria-expanded], [disabled], [aria-disabled="true"]')) {
+  // The rail item whose menu was opened last: that menu's items are its destinations.
+  let railMenu = null
+
+  // Elements inside a target that act on their own, such as a card's menu button.
+  const CONTROLS = "[aria-haspopup], [aria-expanded], input, textarea, select, [role=checkbox], [role=switch], [role=tab]"
+
+  const navigates = (target, ancestors) => {
+    if (target.matches('[aria-haspopup], [aria-expanded], [disabled], [aria-disabled="true"]')) {
       return false
     }
-    if (target.tagName !== "A") { return true }
-    const href = target.getAttribute("href")
-    if (!href || href.startsWith("#") || target.hasAttribute("download")) { return false }
-    if (target.target && target.target !== "_self") { return false }
-    const url = new URL(target.href, window.location.href)
-    if (url.origin !== window.location.origin) { return false }
-    return url.pathname !== window.location.pathname || url.search !== window.location.search
+    if (target.tagName === "A") {
+      const href = target.getAttribute("href")
+      if (!href || href.startsWith("#") || target.hasAttribute("download")) { return false }
+      if (target.target && target.target !== "_self") { return false }
+      const url = new URL(target.href, window.location.href)
+      if (url.origin !== window.location.origin) { return false }
+      return url.pathname !== window.location.pathname || url.search !== window.location.search
+    }
+    if (target.matches("[role=menuitem]")) {
+      const menu = target.closest("[role=menu]")
+      return menu !== null && railMenu !== null && railMenu.isConnected &&
+        railMenu.getAttribute("aria-expanded") === "true" &&
+        railMenu.getAttribute("aria-controls") === menu.id
+    }
+    if (target.matches(".MuiListItemButton-root")) {
+      // Only the drawer's rows, and not a group's, which expands it.
+      return ancestors.some((node) => node instanceof Element && node.classList.contains(NAV_LIST_CLASS)) &&
+        !target.querySelector(":scope > .MuiIconButton-root")
+    }
+    // The server opens the route again when it is the one shown, e.g. the rail's
+    // destination for the section shown.
+    return true
   }
 
   const targetOf = (event) => {
-    for (const node of event.composedPath()) {
+    const path = event.composedPath()
+    for (let i = 0; i < path.length; i++) {
+      const node = path[i]
       if (node === overlay) { return null }
-      if (node instanceof Element && node.matches(model.targets)) {
-        return navigates(node) ? node : null
+      if (!(node instanceof Element)) { continue }
+      if (node.matches(model.targets)) {
+        return navigates(node, path.slice(i + 1)) ? node : null
       }
+      if (node.matches(CONTROLS)) { return null }
     }
     return null
+  }
+
+  const noteRailMenu = (event) => {
+    const opener = event.composedPath().find(
+      (node) => node instanceof Element && node.matches(".pmui-rail-item[aria-haspopup]")
+    )
+    if (opener !== undefined) { railMenu = opener }
   }
 
   // Captured, so a handler stopping the event cannot hide it, and started after
   // the event's own handlers: the click reaches the server before the request.
   const onClick = (event) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) { return }
-    if (targetOf(event) !== null) { setTimeout(begin) }
+    const target = targetOf(event)
+    noteRailMenu(event)
+    if (target !== null) { setTimeout(begin) }
   }
   const onKey = (event) => {
-    if (event.key !== "Enter" || event.repeat) { return }
+    if ((event.key !== "Enter" && event.key !== " ") || event.repeat) { return }
     const target = targetOf(event)
-    // Links and buttons turn Enter into a click; the cards handle the key.
-    if (target !== null && !["A", "BUTTON"].includes(target.tagName)) { setTimeout(begin) }
+    noteRailMenu(event)
+    // Focused links and buttons turn the key into a click; cards, menu items
+    // and the drawer's rows act on it themselves.
+    const focused = event.composedPath()[0]
+    if (target !== null && !["A", "BUTTON"].includes(focused?.tagName)) { setTimeout(begin) }
   }
   const onPopState = () => setTimeout(begin)
 
   document.addEventListener("click", onClick, true)
   document.addEventListener("keydown", onKey, true)
   window.addEventListener("popstate", onPopState)
-  model.on(["page_loading", "acknowledged", "requests"], sync)
+  model.on(["loading_page", "acknowledged", "requests"], sync)
   model.on("remove", () => {
     hide()
     overlay?.remove()
@@ -333,7 +382,7 @@ export function render({ model, el }) {
   }
   attach()
 }
-""".replace("__CSS__", json.dumps(_CSS))
+""".replace("__CSS__", json.dumps(_CSS)).replace("__NAV_LIST_CLASS__", json.dumps(NAV_LIST_CLASS))
 
 
 class NavigationProgress(JSComponent):
@@ -342,17 +391,17 @@ class NavigationProgress(JSComponent):
     The browser starts it at once when a click, a key or the browser's back
     and forward lead somewhere else in the app, and counts each start in
     ``requests``. The server confirms each start once it has handled the event
-    behind it, in ``acknowledged``, and holds ``page_loading`` while a navigation's
-    page builds, so it ends when the latest page has shown, or at once when an
-    event did not navigate after all.
+    behind it, in ``acknowledged``, and names the navigation whose page it builds
+    in ``loading_page``, so it ends when the latest page has shown, or at once when an
+    event did not navigate after all. Retry asks to load that navigation's page again.
     """
 
     requests = param.Integer(default=0, doc="Navigations started in the browser.")
 
     acknowledged = param.Integer(default=0, doc="The last of ``requests`` the server handled.")
 
-    page_loading = param.Boolean(
-        default=False, doc="Whether the server is building the next page."
+    loading_page = param.Integer(
+        default=0, doc="The navigation whose page the server is building, 0 when none."
     )
 
     targets = param.String(
@@ -376,10 +425,13 @@ class NavigationProgress(JSComponent):
 
     _esm = _ESM
 
-    def __init__(self, on_retry: t.Callable[[], object] | None = None, **params):
+    def __init__(self, on_retry: t.Callable[[int], object] | None = None, **params):
         super().__init__(width=0, height=0, margin=0, styles={"display": "none"}, **params)
         self._on_retry = on_retry
 
     def _handle_msg(self, msg) -> None:
-        if isinstance(msg, dict) and msg.get("type") == "retry" and self._on_retry is not None:
-            self._on_retry()
+        if not isinstance(msg, dict) or msg.get("type") != "retry" or self._on_retry is None:
+            return
+        navigation = msg.get("navigation")
+        if isinstance(navigation, int) and not isinstance(navigation, bool) and navigation > 0:
+            self._on_retry(navigation)

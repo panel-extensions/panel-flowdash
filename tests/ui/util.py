@@ -366,3 +366,46 @@ def brightness(color: str) -> float:
     if color.startswith("color("):
         values = [255 * v for v in values]
     return sum(values) / 3
+
+
+class HeldSocket:
+    """Hold back the messages of the page's Bokeh WebSocket, as a slow connection would.
+
+    Route it before the page loads. ``hold("server")`` keeps the server's
+    messages from the browser, ``hold("page")`` the browser's from the
+    server; ``release()`` delivers what was held, in order.
+    """
+
+    def __init__(self, page):
+        self._held = {"server": [], "page": []}
+        self._holding = set()
+        self._page_side = self._server_side = None
+        page.route_web_socket(re.compile(r"/ws(\?|$)"), self._route)
+
+    def _route(self, ws):
+        self._page_side = ws
+        self._server_side = ws.connect_to_server()
+        ws.on_message(lambda message: self._pass("page", message))
+        self._server_side.on_message(lambda message: self._pass("server", message))
+
+    def _target(self, source):
+        return self._server_side if source == "page" else self._page_side
+
+    def _pass(self, source, message):
+        if source in self._holding:
+            self._held[source].append(message)
+        else:
+            self._target(source).send(message)
+
+    def hold(self, source):
+        self._holding.add(source)
+
+    def held(self, source) -> int:
+        return len(self._held[source])
+
+    def release(self):
+        for source in ("page", "server"):
+            self._holding.discard(source)
+            held, self._held[source] = self._held[source], []
+            for message in held:
+                self._target(source).send(message)

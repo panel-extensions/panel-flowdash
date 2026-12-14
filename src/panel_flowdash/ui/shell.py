@@ -29,6 +29,7 @@ from panel_flowdash.ui.dashboards import (
     DASHBOARDS_SECTION_ID,
 )
 from panel_flowdash.ui.home import HOME_BROWSE, HOME_BROWSE_URL, home_view
+from panel_flowdash.ui.navigation_progress import NAV_LIST_CLASS
 from panel_flowdash.ui.reports import (
     REPORT_ICON,
     REPORTS_ROUTE,
@@ -274,6 +275,8 @@ class AppShell:
             dense=False,
             sizing_mode="stretch_width",
             stylesheets=[_DRAWER_ALIGN_CSS],
+            # Marks its rows as destinations for the navigation progress.
+            css_classes=[NAV_LIST_CLASS],
             on_click=self._on_nav_list_click,
         )
         self._nav_list.param.watch(self._on_nav_list_expanded, "expanded")

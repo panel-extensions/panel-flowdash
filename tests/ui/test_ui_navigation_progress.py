@@ -1,5 +1,8 @@
 """UI tests for the loading state a navigation shows from the click on, while the server builds the next page."""
 
+import asyncio
+import re
+import threading
 import time
 from urllib.parse import urlparse
 
@@ -11,9 +14,10 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
+from panel_flowdash.ui.chats import CHATS_SECTION_ID
 from panel_flowdash.ui.navigation_progress import NavigationProgress
 
-from .util import serve_component
+from .util import HeldSocket, serve_component
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -28,34 +32,41 @@ def note(config):
     return "note tile"
 
 
+# Finds an element in the page, looking into shadow roots.
+_FIND = """(selector, root = document) => {
+    const hit = root.querySelector(selector);
+    if (hit) return hit;
+    for (const el of root.querySelectorAll("*")) {
+        const inner = el.shadowRoot && find(selector, el.shadowRoot);
+        if (inner) return inner;
+    }
+    return null;
+}"""
+
 # Records, in the browser, how long after the next click the page being left
 # was hidden with the progress bar showing in its place.
-_TIME_THE_NEXT_CLICK = """() => {
-    const find = (selector, root = document) => {
-        const hit = root.querySelector(selector);
-        if (hit) return hit;
-        for (const el of root.querySelectorAll("*")) {
-            const inner = el.shadowRoot && find(selector, el.shadowRoot);
-            if (inner) return inner;
-        }
-        return null;
-    };
+_TIME_THE_NEXT_CLICK = f"""() => {{
+    const find = {_FIND};
     const content = find(".main-content");
-    window.__navigation = {};
-    document.addEventListener("click", () => {
+    const bar = find(".fd-nav-bar");
+    window.__navigation = {{}};
+    document.addEventListener("click", () => {{
         const start = performance.now();
-        const tick = () => {
-            const bar = find(".fd-nav-progress.active .fd-nav-bar");
-            if (getComputedStyle(content).visibility === "hidden" && bar && bar.offsetHeight > 0) {
+        const tick = () => {{
+            if (getComputedStyle(content).visibility === "hidden" && bar.offsetHeight > 0) {{
                 window.__navigation.hidden = performance.now() - start;
-                return;
-            }
-            if (performance.now() - start < 1000) requestAnimationFrame(tick);
-        };
+            }} else if (performance.now() - start < 1000) {{
+                requestAnimationFrame(tick);
+            }}
+        }};
         tick();
-        requestAnimationFrame(tick);
-    }, {capture: true, once: true});
-}"""
+    }}, {{capture: true, once: true}});
+}}"""
+
+
+@register(page=True, title="About the data")
+def about_the_data():
+    return "Where the turbine data comes from"
 
 
 @pytest.fixture
@@ -86,7 +97,7 @@ def slow_chats(monkeypatch):
 
 def _serve(page, store):
     routes = FlowDashApp.build_routes(
-        registry=normalize_components({"Test/note": note}),
+        registry=normalize_components({"Test/note": note, "Docs/about": about_the_data}),
         store=store,
         notifications=False,
         home="explore",
@@ -134,28 +145,20 @@ def test_the_page_being_left_hides_at_once_and_the_next_one_shows_loading(page, 
 
 
 # Records how long after the next popstate the loading state started.
-_TIME_THE_NEXT_POPSTATE = """() => {
-    const find = (selector, root = document) => {
-        const hit = root.querySelector(selector);
-        if (hit) return hit;
-        for (const el of root.querySelectorAll("*")) {
-            const inner = el.shadowRoot && find(selector, el.shadowRoot);
-            if (inner) return inner;
-        }
-        return null;
-    };
+_TIME_THE_NEXT_POPSTATE = f"""() => {{
+    const find = {_FIND};
     const progress = find(".fd-nav-progress");
-    window.__navigation = {};
-    window.addEventListener("popstate", () => {
+    window.__navigation = {{}};
+    window.addEventListener("popstate", () => {{
         const start = performance.now();
-        new MutationObserver((_records, observer) => {
-            if (progress.classList.contains("active")) {
+        new MutationObserver((_records, observer) => {{
+            if (progress.classList.contains("active")) {{
                 window.__navigation.started = performance.now() - start;
                 observer.disconnect();
-            }
-        }).observe(progress, {attributes: true, attributeFilter: ["class"]});
-    }, {once: true});
-}"""
+            }}
+        }}).observe(progress, {{attributes: true, attributeFilter: ["class"]}});
+    }}, {{once: true}});
+}}"""
 
 
 def test_back_starts_the_loading_state_without_waiting_for_the_server(page, store):
@@ -179,20 +182,150 @@ def test_back_starts_the_loading_state_without_waiting_for_the_server(page, stor
     expect(page.locator(".fd-nav-progress")).to_be_hidden(timeout=10000)
 
 
-def test_a_stalled_navigation_says_so_and_retries(page, store, monkeypatch):
-    _hold_chats(monkeypatch, 2 * HOLD)
+def test_a_stalled_navigation_says_so_and_retry_loads_its_page_again(page, store, monkeypatch):
+    builds = []
+    release = threading.Event()
+    call_section_view = FlowDashApp._call_section_view
+
+    async def held_section_view(self, section, *args, **kwargs):
+        if section.id == CHATS_SECTION_ID:
+            builds.append(time.monotonic())
+            # The first build stalls until released; Retry's goes through.
+            while len(builds) == 1 and not release.is_set():
+                await asyncio.sleep(0.05)
+        return await call_section_view(self, section, *args, **kwargs)
+
+    monkeypatch.setattr(FlowDashApp, "_call_section_view", held_section_view)
     monkeypatch.setattr(NavigationProgress.param.slow_after, "default", 1000)
     _serve(page, store)
     _chats_rail_item(page).click()
 
     slow = page.get_by_text("Still loading. The server is slow to respond.")
-    expect(slow).to_be_visible(timeout=2 * HOLD * 1000)
+    expect(slow).to_be_visible(timeout=5000)
+    assert len(builds) == 1
     page.locator(".fd-nav-progress").get_by_role("button", name="Retry").click()
     expect(slow).to_be_hidden()
 
-    chat_card = page.locator(".flowdash-chat-card .title").get_by_text(
+    # The page shows from Retry's build while the stalled one still waits.
+    expect(_chat_card(page)).to_be_visible(timeout=10000)
+    expect(page.locator(".fd-nav-progress")).to_be_hidden()
+    assert len(builds) == 2
+    assert not release.is_set()
+    assert urlparse(page.url).path == "/chats"
+
+    release.set()
+    page.wait_for_timeout(500)
+    expect(_chat_card(page)).to_be_visible()
+    expect(page.locator(".fd-nav-progress")).to_be_hidden()
+    assert len(builds) == 2
+
+
+def _chat_card(page):
+    return page.locator(".flowdash-chat-card .title").get_by_text(
         "Which manufacturers built the most?"
     )
-    expect(chat_card).to_be_visible(timeout=6 * HOLD * 1000)
+
+
+def _open_chat(page):
+    _chats_rail_item(page).click()
+    expect(_chat_card(page)).to_be_visible(timeout=10000)
+    _chat_card(page).click()
+    wait_until(lambda: urlparse(page.url).path.startswith("/asset/"), page, timeout=10000)
+    expect(page.locator(".fd-nav-progress")).to_be_hidden(timeout=10000)
+
+
+def _show_browse(page):
+    expect(_browse_card(page)).to_be_visible(timeout=10000)
+
+
+def _open_drawer(page):
+    page.set_viewport_size({"width": 500, "height": 800})
+    page.get_by_role("button", name="Open drawer").click()
+    expect(page.locator(".flowdash-nav-list").get_by_text("Chats", exact=True)).to_be_visible()
+
+
+def _activate_page_card(page):
+    page.locator(".flowdash-page-card").get_by_text("About the data").click()
+
+
+def _activate_page_card_by_key(page):
+    page.locator(".flowdash-page-card").get_by_role("button").focus()
+    page.keyboard.press("Enter")
+
+
+def _activate_asset_card_by_space(page):
+    page.get_by_role("button", name="Open Fleet overview").focus()
+    page.keyboard.press(" ")
+
+
+def _activate_section_of_open_chat(page):
+    _chats_rail_item(page).click()
+
+
+def _activate_rail_menu_item(page):
+    page.locator(".pmui-rail-item").get_by_text("Pages", exact=True).click()
+    page.get_by_role("menuitem", name="About the data").click()
+
+
+def _activate_drawer_row(page):
+    page.locator(".flowdash-nav-list").get_by_text("Chats", exact=True).click()
+
+
+DESTINATIONS = {
+    "page card": (_show_browse, _activate_page_card),
+    "page card, Enter": (_show_browse, _activate_page_card_by_key),
+    "asset card, Space": (_show_browse, _activate_asset_card_by_space),
+    "rail section of the asset shown": (_open_chat, _activate_section_of_open_chat),
+    "rail menu item": (None, _activate_rail_menu_item),
+    "drawer row": (_open_drawer, _activate_drawer_row),
+}
+
+
+@pytest.mark.parametrize("destination", DESTINATIONS)
+def test_every_kind_of_destination_starts_loading_without_the_server(page, store, destination):
+    socket = HeldSocket(page)
+    _serve(page, store)
+    prepare, activate = DESTINATIONS[destination]
+    if prepare is not None:
+        prepare(page)
+    path = urlparse(page.url).path
+
+    socket.hold("server")
+    activate(page)
+    progress = page.locator(".fd-nav-progress")
+    expect(progress).to_have_class(re.compile(r"\bactive\b"), timeout=1000)
+
+    socket.release()
+    wait_until(lambda: urlparse(page.url).path != path, page)
+    expect(progress).to_be_hidden(timeout=10000)
+
+
+OPENERS = {
+    "rail menu": (
+        None,
+        lambda page: page.locator(".pmui-rail-item").get_by_text("Pages", exact=True).click(),
+    ),
+    "drawer group": (
+        _open_drawer,
+        lambda page: page.locator(".flowdash-nav-list").get_by_text("Pages", exact=True).click(),
+    ),
+    "card menu": (
+        _show_browse,
+        lambda page: page.get_by_role("button", name="More actions for Fleet overview").click(),
+    ),
+}
+
+
+@pytest.mark.parametrize("opener", OPENERS)
+def test_opening_a_menu_does_not_start_loading(page, store, opener):
+    socket = HeldSocket(page)
+    _serve(page, store)
+    prepare, activate = OPENERS[opener]
+    if prepare is not None:
+        prepare(page)
+
+    socket.hold("server")
+    activate(page)
+    page.wait_for_timeout(300)
     expect(page.locator(".fd-nav-progress")).to_be_hidden()
-    assert urlparse(page.url).path == "/chats"
+    socket.release()
