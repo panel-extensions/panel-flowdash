@@ -26,6 +26,9 @@ _SEARCH_ABOVE = 8
 # Middle segments shorten to this many characters on the collapse ladder's first step.
 _SHORT_CHARS = 8
 
+# How long a trail the browser changed waits for the click that changed it, in ms.
+_RECONCILE_AFTER_MS = 300
+
 # On dashboard routes the dashboard lead sits right beside the trail, so the
 # breadcrumb shrinks without growing past its text; on other routes it fills
 # the free room so NestedBreadcrumbs' ResizeObserver sees siblings shrinking
@@ -304,7 +307,14 @@ class Breadcrumb(pn.viewable.Viewer):
     def _on_widget_state(self, *_events):
         if self._syncing_widget:
             return
-        self._reconcile()
+        # The click that changed them follows in a message of its own and may
+        # navigate there, which sets the trail the widget already shows.
+        # Putting back the old trail first would show it for a moment.
+        doc = pn.state.curdoc
+        if doc is not None and doc.session_context is not None:
+            doc.add_timeout_callback(self._reconcile, _RECONCILE_AFTER_MS)
+        else:
+            self._reconcile()
 
     def _reconcile(self):
         expected = self._expected_active

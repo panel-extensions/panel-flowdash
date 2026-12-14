@@ -4,6 +4,7 @@ import asyncio
 import re
 import sys
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import panel as pn
 import pytest
@@ -1905,6 +1906,28 @@ class TestBreadcrumbTrail:
         widget.param.update(active=(3,), path=(3,))
         assert widget.active == (3, 0)
         assert widget.path == (3, 0)
+
+    async def test_a_trail_the_browser_changed_is_not_put_back_before_its_click(
+        self, app, monkeypatch
+    ):
+        # The click that changed it follows and may navigate there; putting the
+        # old trail back first would show it for a moment.
+        pn.state.location.pathname = "/Analytics/page"
+        app._shell.sync("/Analytics/page")
+        breadcrumb = app._shell.breadcrumb
+        later = []
+        doc = SimpleNamespace(
+            session_context=object(),
+            add_timeout_callback=lambda callback, ms: later.append(callback),
+        )
+        monkeypatch.setattr(type(pn.state), "curdoc", property(lambda _self: doc))
+        breadcrumb.widget.active = (0,)
+        assert breadcrumb.widget.active == (0,)
+        monkeypatch.undo()
+        # Nothing navigated, so the trail goes back once the click had its turn.
+        (reconcile,) = later
+        reconcile()
+        assert breadcrumb.widget.active == (3, 0)
 
     async def test_top_level_menu_matches_rail_order_and_omits_home_and_help(self, app):
         app.add_section(

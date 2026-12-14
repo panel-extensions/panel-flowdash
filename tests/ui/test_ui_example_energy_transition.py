@@ -18,7 +18,13 @@ from panel_flowdash.auth import resolve_identity
 from panel_flowdash.registry import build_registry
 from panel_flowdash.ui.tile_layout import TILE_GUTTER
 
-from .util import goto_served, past_right_edge, serve_module_app, wait_for_stylesheets
+from .util import (
+    PatchRecorder,
+    goto_served,
+    past_right_edge,
+    serve_module_app,
+    wait_for_stylesheets,
+)
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -347,6 +353,31 @@ def test_controls_follow_the_dashboard_switcher(page, serve_example):
         )
         current = target
     assert errors == []
+
+
+def test_switching_dashboards_never_puts_the_old_trail_back(page, serve_example):
+    page.set_viewport_size({"width": 1400, "height": 900})
+    recorder = PatchRecorder(page)
+    serve_example("energy-overview")
+    expect(shown(page, "37,048 Mt")).to_be_visible(timeout=LOAD_TIMEOUT)
+    recorder.settle()
+    mark = recorder.mark()
+
+    page.get_by_role("button", name="Global Overview", exact=True).click()
+    page.get_by_role("menuitem", name="Country Profile").click()
+    panel = page.locator(".fd-controls-panel")
+    expect(panel.get_by_role("combobox", name="Country")).to_be_visible(timeout=LOAD_TIMEOUT)
+    recorder.settle()
+
+    # The browser shows the new trail as the menu closes. Until the server rebuilds the
+    # trail for the dashboard opened, a trail sent back can only be the old one.
+    trail = []
+    for events in recorder.since(mark):
+        crumbs = [e for e in events if e.get("attr") in ("active", "path", "items")]
+        if any(e["attr"] == "items" for e in crumbs):
+            break
+        trail += [tuple(e["new"]) for e in crumbs if e["attr"] == "active" and e["new"]]
+    assert len(set(trail)) <= 1, trail
 
 
 # The boxes of the shown tiles and of the grid they sit in.
