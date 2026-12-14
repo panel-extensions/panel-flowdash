@@ -18,6 +18,7 @@ import param
 from panel.io.location import Location
 from panel.io.server import ComponentResourceHandler
 from tornado.routing import PathMatches, Rule
+from tornado.web import RedirectHandler
 
 # The component gallery's page, whose path Panel's component resources share.
 COMPONENTS_PAGE = "components"
@@ -101,6 +102,10 @@ def claim_components_endpoints(tornado_app) -> None:
     would lose its websocket, ``/components/ws``, to it. Copies of the app's
     endpoint routes restricted to that page go first. Calling it again does
     nothing.
+
+    TODO: drop this once Panel serves ``/components/ws`` to the app on that
+    page; it relies on ``pn.state._servers``, the wildcard router's rules and
+    the regex Panel compiles for ``{subpath:path}``.
     """
     rules = tornado_app.wildcard_router.rules
     if getattr(tornado_app, "_flowdash_components_endpoints", False):
@@ -128,3 +133,18 @@ def claim_served_components_endpoints() -> None:
         tornado_app = getattr(server, "_tornado", None)
         if tornado_app is not None:
             claim_components_endpoints(tornado_app)
+
+
+def trailing_slash_redirect(prefix: str = "") -> tuple:
+    """Return the ``extra_patterns`` entry redirecting ``/path/`` to ``/path`` below *prefix*.
+
+    Panel resolves an app's resources relative to the page it is served on
+    without counting a trailing slash, so ``/asset/abc/`` would request its
+    stylesheets and bundles from ``/asset/static/...`` and render blank.
+    Pass the entry to ``pn.serve(..., subpaths=True, extra_patterns=[...])``;
+    ``flowdash serve`` adds it itself. *prefix* is the server's ``prefix``, as
+    Bokeh puts it in front of the pattern but not of the redirect target.
+    The query string is kept.
+    """
+    prefix = "/" + prefix.strip("/") if prefix.strip("/") else ""
+    return (r"/(.*[^/])/+", RedirectHandler, {"url": f"{prefix}/{{0}}"})

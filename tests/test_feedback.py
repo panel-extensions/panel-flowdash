@@ -459,7 +459,7 @@ def test_admin_feedback_opens_only_the_admins_own_chats():
     assert row["open"]["action"] == "open"
     navigated = []
     monkey = navigated.append
-    app._navigate_to = lambda path, *args: monkey(path)
+    app._navigate_to = lambda path, *args, **kw: monkey(path)
     section._on_action(row["id"], "open")
     assert navigated == [f"/asset/{mine.asset_id}"]
 

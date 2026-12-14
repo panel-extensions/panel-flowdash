@@ -10,6 +10,7 @@ expect = pytest.importorskip("playwright.sync_api").expect
 
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.component_library import normalize_components
+from panel_flowdash.routing import trailing_slash_redirect
 
 from .test_ui_header_overflow import _store
 from .test_ui_view_header import COMPONENTS
@@ -28,7 +29,11 @@ def _serve(page, suffix="/", prefix=""):
     responses = []
     page.on("response", lambda response: responses.append(response))
     _, port = serve_component(
-        page, routes, suffix=prefix + suffix.format(dash=dash), prefix=prefix
+        page,
+        routes,
+        suffix=prefix + suffix.format(dash=dash),
+        prefix=prefix,
+        extra_patterns=[trailing_slash_redirect(prefix)],
     )
     return dash, port, responses
 
@@ -163,3 +168,26 @@ def test_a_prefix_is_kept_in_every_path(page):
     wait_for_page(page)
     _expect_home(page)
     assert _resources(responses, prefix="/fd")
+
+
+@pytest.mark.parametrize("prefix", ["", "/fd"])
+def test_a_deep_link_with_a_trailing_slash_renders_its_page(page, prefix):
+    dash, _, responses = _serve(page, "/asset/{dash}/", prefix=prefix)
+
+    _expect_dashboard(page)
+    assert _path(page) == f"{prefix}/asset/{dash}"
+    assert _resources(responses, prefix=prefix)
+
+
+def test_back_to_a_path_with_a_trailing_slash_keeps_forward(page):
+    dash, _, _ = _serve(page, "/", prefix="/fd")
+    _expect_home(page)
+    _open_from_home(page, dash, prefix="/fd")
+    entries = page.evaluate("history.length")
+
+    page.go_back()
+    _expect_home(page)
+    assert page.evaluate("history.length") == entries
+    page.go_forward()
+    wait_until(lambda: _path(page) == f"/fd/asset/{dash}", page)
+    _expect_dashboard(page)

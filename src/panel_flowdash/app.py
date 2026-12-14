@@ -1452,22 +1452,32 @@ class FlowDashApp(Viewer):
         pn.state.onload(self._load_page_layout)
 
     def _follow_url(self):
-        """Sync the route with the URL path, follow Back and Forward, and answer unknown paths with 404.
+        """Follow Back and Forward, and answer unknown paths with 404.
 
-        The app is served on every path below its root, so it sets the status
-        of a path no page serves itself; the page still renders "not found".
+        ``Location.sync_path`` makes Panel check that the app is served with
+        subpaths and reject ``.`` and ``..`` segments; pages are read through
+        ``route_path`` and written through ``navigate``. The app is served on
+        every path below its root, so it sets the status of a path no page
+        serves itself; the page still renders "not found".
         """
         self._route = Route()
         if not sync_route(self._route):
             return
         # Before the page loads and opens its websocket.
         claim_served_components_endpoints()
-        pn.state.location.param.watch(self._on_history, ["pathname", "search"])
+        location = pn.state.location
+        # An app built again in the same session takes over from the previous one.
+        if (previous := getattr(location, "_flowdash_history", None)) is not None:
+            location.param.unwatch(previous)
+        location._flowdash_history = location.param.watch(self._on_history, ["pathname", "search"])
         if not self._is_route(route_path()):
             pn.state.set_response_status(404)
 
     def _is_route(self, path: str) -> bool:
-        """Whether a page of the app serves the route *path*."""
+        """Whether a page of the app serves the route *path*.
+
+        Mirrors the routing of ``_show_route``, which decides what is shown.
+        """
         if path in ("/", ACCESS_DENIED_ROUTE, COMPONENTS_ROUTE, ADMIN_ROUTE, *LAUNCHER_ROUTES):
             return True
         for prefix in (ASSET_ROUTE_PREFIX, DASH_ROUTE_PREFIX, f"{ADMIN_ROUTE}/"):
@@ -1507,7 +1517,8 @@ class FlowDashApp(Viewer):
             else:
                 self._show_view_mode()
             return
-        self._navigate_to(path, search)
+        # The browser already moved; this only normalises the URL, e.g. drops a trailing slash.
+        self._navigate_to(path, search, replace=True)
 
     def _configure(self, registry: dict[str, RegistryEntry] | None, params: t.Mapping) -> None:
         """Resolve the registry, project, settings and stores, which need no session."""
@@ -5558,10 +5569,7 @@ class FlowDashApp(Viewer):
         if route == current_path and not search and "edit=true" in current_search:
             self._on_nav_click({"path": route})
             return
-        if replace:
-            self._request_navigation(route, search=search, replace=True)
-        else:
-            self._request_navigation(route, search=search)
+        self._request_navigation(route, search=search, replace=replace)
 
     def _sync_menu_active(self, path: str, search: str = ""):
         if self._shell is not None:
@@ -5595,11 +5603,7 @@ class FlowDashApp(Viewer):
         self._unsaved_view.show(self._unsaved_changes())
 
     def _request_navigation(self, path: str, search: str = "", replace: bool = False):
-        navigation = (
-            partial(self._navigate_to, path, search, replace=True)
-            if replace
-            else partial(self._navigate_to, path, search)
-        )
+        navigation = partial(self._navigate_to, path, search, replace=replace)
         self._confirm_unsaved(navigation, (path, search))
 
     _SECTION_ICONS: t.ClassVar[dict[str, str]] = {

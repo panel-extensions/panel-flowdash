@@ -220,3 +220,34 @@ def test_leaving_the_page_asks_the_browser(page):
     page.evaluate("() => { setTimeout(() => window.location.reload(), 0) }")
     wait_until(lambda: dialogs == ["beforeunload"], page, timeout=10000)
     expect(page.get_by_role("button", name="Done")).to_be_visible()
+
+
+def test_back_from_unsaved_edits_returns_to_them_and_asks(page):
+    store, plant = _store()
+    apps = []
+
+    def factory():
+        app = FlowDashApp(
+            registry=normalize_components(COMPONENTS), store=store, notifications=False
+        )
+        apps.append(app)
+        return app
+
+    routes = {"/": factory, "/components": factory, "/asset/[^/]+": factory}
+    serve_component(page, routes, suffix=f"/asset/{plant}")
+    page.get_by_role("button", name="Edit").click()
+    page.get_by_role("button", name="Done").wait_for()
+    apps[0]._editor.add_component("Test/note")
+    expect(page.get_by_text("Unsaved changes")).to_be_visible()
+
+    page.go_back()
+
+    _unsaved_dialog(page)
+    wait_until(lambda: urlparse(page.url).query == "edit=true", page, timeout=10000)
+    assert _path(page) == f"/asset/{plant}"
+    assert apps[0]._dirty
+
+    _unsaved_dialog(page).get_by_role("button", name="Leave without saving").click()
+    wait_until(lambda: "edit=true" not in page.url, page, timeout=10000)
+    page.get_by_role("button", name="Edit").wait_for()
+    assert not apps[0]._dirty

@@ -136,7 +136,7 @@ class TestCanvasReset:
 class TestMenuClickNavigation:
     async def test_plain_item_click_navigates(self, app):
         calls = []
-        app._navigate_to = lambda path, search="": calls.append(path)
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
 
         _click_item(app, {"path": "/Analytics/page"})
 
@@ -145,7 +145,7 @@ class TestMenuClickNavigation:
     async def test_click_after_action_still_navigates(self, app):
         """Regression: an action must not swallow the next plain nav click."""
         calls = []
-        app._navigate_to = lambda path, search="": calls.append(path)
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
 
         # Enter edit mode via the Edit action on some dashboard.
         dash = app.store.create_asset(app._user_id, "Dash A")
@@ -175,7 +175,7 @@ class TestMenuClickNavigation:
 
     async def test_click_without_path_is_ignored(self, app):
         calls = []
-        app._navigate_to = lambda path, search="": calls.append(path)
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
         _click_item(app, {"label": "No path here"})
         assert calls == []
 
@@ -183,7 +183,7 @@ class TestMenuClickNavigation:
 class TestRequestNavigation:
     async def test_clean_state_navigates_directly(self, app):
         calls = []
-        app._navigate_to = lambda path, search="": calls.append(path)
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
         app._dirty = False
 
         app._request_navigation("/Analytics/page")
@@ -193,7 +193,7 @@ class TestRequestNavigation:
 
     async def test_dirty_dashboard_prompts_before_navigating(self, app):
         calls = []
-        app._navigate_to = lambda path, search="": calls.append(path)
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
         app._current_dashboard = app.store.create_asset(app._user_id, "Dirty")
         app._dirty = True
 
@@ -206,7 +206,7 @@ class TestRequestNavigation:
     async def test_dirty_without_current_dashboard_navigates(self, app):
         """A dirty flag without a loaded dashboard should not block navigation."""
         calls = []
-        app._navigate_to = lambda path, search="": calls.append(path)
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
         app._current_dashboard = None
         app._dirty = True
 
@@ -233,7 +233,7 @@ class TestBrowserHistory:
 
     async def test_back_shows_the_page_moved_to(self, app):
         calls = []
-        app._navigate_to = lambda path, search="": calls.append((path, search))
+        app._navigate_to = lambda path, search="", **kw: calls.append((path, search))
 
         self._move(app, "/", "?view=browse")
 
@@ -241,7 +241,7 @@ class TestBrowserHistory:
 
     async def test_a_change_the_app_made_is_not_followed(self, app):
         calls = []
-        app._navigate_to = lambda path, search="": calls.append(path)
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
         pn.state.location.pathname = "/components"
 
         app._on_history(SimpleNamespace(name="pathname", old="/"))
@@ -250,7 +250,7 @@ class TestBrowserHistory:
 
     async def test_back_from_unsaved_edits_returns_to_them_and_asks(self, app):
         calls = []
-        app._navigate_to = lambda path, search="": calls.append(path)
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
         app._current_dashboard = app.store.create_asset(app._user_id, "Dirty")
         app._dirty = True
         edited = f"{ASSET_ROUTE_PREFIX}{app._current_dashboard.asset_id}"
@@ -264,7 +264,7 @@ class TestBrowserHistory:
 
     async def test_back_from_edit_mode_only_switches_the_mode(self, app, monkeypatch):
         calls, modes = [], []
-        app._navigate_to = lambda path, search="": calls.append(path)
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
         monkeypatch.setattr(app, "_show_view_mode", lambda: modes.append("view"))
         app._current_dashboard = app.store.create_asset(app._user_id, "Clean")
         shown = f"{ASSET_ROUTE_PREFIX}{app._current_dashboard.asset_id}"
@@ -738,7 +738,7 @@ class TestMenuBarVariant:
 
     async def test_menubar_click_navigates(self, menubar_app):
         calls = []
-        menubar_app._navigate_to = lambda path, search="": calls.append(path)
+        menubar_app._navigate_to = lambda path, search="", **kw: calls.append(path)
         item = _find_menu_bar_item(menubar_app._menu_bar.items, "Overview")
         assert item is not None
         menubar_app._on_menu_bar_click(item)

@@ -31,7 +31,7 @@ from panel_flowdash.component_library import ComponentLibraryError
 from panel_flowdash.database import DATABASE_ENV, DatabaseConfig, database_config, stores
 from panel_flowdash.project import PROJECT_FILE, ProjectError, find_project, load_project
 from panel_flowdash.registry import PackageResolutionError, build_registry
-from panel_flowdash.routing import claim_components_endpoints
+from panel_flowdash.routing import claim_components_endpoints, trailing_slash_redirect
 
 log = logging.getLogger(__name__)
 
@@ -600,4 +600,9 @@ class Serve(_PanelServe):
         self._ssl = bool(kwargs.get("ssl_certfile"))
         if self._oauth_patterns:
             kwargs["extra_patterns"].extend(self._oauth_patterns)
+        prefix = getattr(args, "prefix", None) or ""
+        kwargs["extra_patterns"] = [
+            *(kwargs.get("extra_patterns") or []),
+            trailing_slash_redirect(prefix),
+        ]
         return kwargs
