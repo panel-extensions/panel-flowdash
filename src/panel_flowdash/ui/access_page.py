@@ -30,27 +30,28 @@ PROVIDERS = {
     "gitlab": "GitLab",
 }
 
-_CSS = """
-:host { display: flex; justify-content: center; width: 100%; }
-.fd-access { box-sizing: border-box; width: min(560px, 100%); padding: 48px 40px 40px;
+_CARD_CSS = """
+:host(.fd-access) { box-sizing: border-box; width: min(560px, 100%); margin: 0 auto; padding: 48px 32px 32px;
   border: 1px solid var(--mui-palette-divider, #e0e0e0); border-radius: 8px;
-  background: var(--mui-palette-background-paper, #fff); color: var(--mui-palette-text-primary, #1f1f1f);
+  background: var(--mui-palette-background-paper, #fff); }
+"""
+
+_CSS = """
+:host { color: var(--mui-palette-text-primary, #1f1f1f);
   font-family: var(--mui-typography-fontFamily, Roboto, sans-serif); }
-.fd-access .brand { display: flex; align-items: center; gap: 16px; font-size: 1.5rem; font-weight: 600; }
-.fd-access .brand img { height: 40px; width: auto; }
-.fd-access h1 { font-size: 2rem; font-weight: 400; margin: 40px 0 12px; line-height: 1.2; }
-.fd-access p { font-size: 1rem; line-height: 1.6; margin: 0 0 16px;
-  color: var(--mui-palette-text-secondary, #5f6368); }
-.fd-access p.ask { color: var(--mui-palette-text-primary, #1f1f1f); margin-top: 24px; }
-.fd-access a { color: var(--mui-palette-primary-main, #00796b); text-decoration: none; }
-.fd-access .who { display: flex; align-items: center; gap: 16px; margin: 24px 0 0; padding: 14px 20px;
+.brand { display: flex; align-items: center; gap: 16px; font-size: 1.25rem; font-weight: 600; }
+.brand img { height: 40px; width: auto; }
+h1 { font-size: 1.75rem; font-weight: 400; margin: 32px 0 12px; line-height: 36px; }
+p { font-size: 1rem; line-height: 1.6; margin: 0 0 16px; color: var(--mui-palette-text-secondary, #5f6368); }
+p.ask { color: var(--mui-palette-text-primary, #1f1f1f); margin-top: 24px; }
+a { color: var(--mui-palette-primary-main, #00796b); text-decoration: none; }
+.who { display: flex; align-items: center; gap: 16px; margin: 24px 0 0; padding: 12px 16px;
   border: 1px solid var(--mui-palette-divider, #e0e0e0); border-radius: 4px; }
-.fd-access .avatar { width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center;
-  justify-content: center; color: #fff; background: #78909c; font-size: 1.1rem; flex: none; }
-.fd-access .who .name { font-size: 1rem; }
-.fd-access .who .email { font-size: 0.875rem; color: var(--mui-palette-text-secondary, #5f6368); }
-.fd-access .note { border-left: 3px solid var(--mui-palette-divider, #e0e0e0); padding-left: 12px;
-  font-style: italic; }
+.avatar { width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center;
+  justify-content: center; color: #fff; background: #78909c; font-size: 1rem; flex: none; }
+.who .name { font-size: 1rem; }
+.who .email { font-size: 0.875rem; color: var(--mui-palette-text-secondary, #5f6368); }
+.note { border-left: 3px solid var(--mui-palette-divider, #e0e0e0); padding-left: 12px; font-style: italic; }
 """
 
 _PAGE_CSS = """
@@ -161,10 +162,10 @@ def _buttons(*buttons: t.Any) -> pn.Row:
 
 def _page(body: str, buttons: list, branding: Branding, css_class: str) -> pn.viewable.Viewable:
     card = pn.Column(
-        pn.pane.HTML(body, margin=0, sizing_mode="stretch_width"),
+        pn.pane.HTML(body, margin=0, sizing_mode="stretch_width", stylesheets=[_CSS]),
         _buttons(*buttons) if buttons else None,
         css_classes=["fd-access", css_class],
-        stylesheets=[_CSS],
+        stylesheets=[_CARD_CSS],
         margin=0,
     )
     theme = {"palette": {"primary": {"main": branding.primary}}} if branding.primary else {}

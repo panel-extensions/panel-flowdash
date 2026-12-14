@@ -24,7 +24,7 @@ from panel.viewable import Viewer
 from panel_flowdash import users
 from panel_flowdash.admin.access import admin_names
 from panel_flowdash.admin.form import current_app
-from panel_flowdash.admin.kit import caption, cell, esc, heading, toolbar
+from panel_flowdash.admin.kit import caption, cell, chip, esc, heading, toolbar
 from panel_flowdash.admin.sections import project_admins
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
 from panel_flowdash.project import Project, current_section, register_section, sections
@@ -59,7 +59,7 @@ PEOPLE_COLUMNS = [
 ]
 
 _SUMMARY_CSS = """
-.k { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 4px;
+.k { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 4px;
   border: 1px solid var(--mui-palette-divider); background: rgba(var(--mui-palette-text-primaryChannel) / 0.03); }
 .k svg { width: 24px; height: 24px; flex: none; fill: var(--mui-palette-primary-main); }
 .k .mode { font-weight: 500; }
@@ -166,7 +166,8 @@ def invite_message(
 
 
 def _copy_button(text: str, label: str = "Copy link", **params) -> pmui.Button:
-    button = pmui.Button(label=label, icon="content_copy", variant="text", margin=0, **params)
+    params.setdefault("variant", "text")
+    button = pmui.Button(label=label, icon="content_copy", margin=0, **params)
     button.js_on_click(code=f"navigator.clipboard?.writeText({json.dumps(text)})")
     return button
 
@@ -953,9 +954,9 @@ class UsersAdmin(Viewer):
             rows.append(
                 pn.Row(
                     pmui.Typography(invite.email, margin=0, sx={"flex": "1 1 auto"}),
-                    pn.pane.HTML(
-                        f'<span class="chip">{"Admin" if invite.role == users.ADMIN else "Member"}</span>',
-                        margin=0,
+                    cell(
+                        chip("Admin" if invite.role == users.ADMIN else "Member"),
+                        sizing_mode=None,
                     ),
                     _copy_button(invite_url(invite.id, prefix)),
                     margin=0,
@@ -1123,7 +1124,7 @@ class InviteDialog:
 
     def _update(self, _event=None):
         addresses = self.addresses()
-        self.preview.object = _email_chips(addresses, self._has_access)
+        self.preview.object = f'<div class="k">{_email_chips(addresses, self._has_access)}</div>'
         count = sum(1 for a in addresses if users.is_email(a) and a not in self._has_access)
         noun = f"{count} invite{'' if count == 1 else 's'}"
         self.submit.label = f"Send {noun}" if self._smtp else f"Create {noun} and copy links"

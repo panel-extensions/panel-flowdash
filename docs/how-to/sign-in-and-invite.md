@@ -1,0 +1,128 @@
+# Sign In with Google and Invite People
+
+With sign-in turned on, everyone who opens the app signs in first. The access
+mode then decides who gets in: anyone who signs in (the default), only people
+an admin invited, or anyone whose email is at one of your domains. Admins
+invite people, change their role and revoke access in Admin › Users.
+
+This guide uses Google. Any OAuth provider Panel supports works the same way,
+as long as it gives FlowDash a verified email address.
+
+## Create a Google OAuth client
+
+1. In the Google Cloud console, open **APIs & Services › Credentials** and
+   create an **OAuth client ID** of type **Web application**.
+2. Add `https://<host>/login` as an **Authorized redirect URI**, where
+   `<host>` is the address people open the app at (add the path too if you
+   serve under `--prefix`, e.g. `https://<host>/dashboards/login`). For a
+   local test, add `http://localhost:5006/login`.
+3. Keep the client ID and client secret. If the consent screen is in testing
+   mode, add the accounts that should be able to sign in as test users, or
+   publish it.
+
+## Serve with sign-in
+
+Panel needs the client, a cookie secret and an encryption key for the tokens
+it keeps in the cookie. Make the last two once and keep them with your other
+secrets; every process of a deployment needs the same values.
+
+```bash
+export PANEL_OAUTH_KEY=<client id>
+export PANEL_OAUTH_SECRET=<client secret>
+export PANEL_COOKIE_SECRET=$(python -c "import secrets; print(secrets.token_urlsafe(32))")
+export PANEL_OAUTH_ENCRYPTION=$(python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
+
+flowdash serve my_project --oauth-provider google \
+  --oauth-redirect-uri https://<host>/login
+```
+
+`PANEL_OAUTH_PROVIDER=google` works in place of `--oauth-provider`, which is
+how a host that builds its routes with `FlowDashApp.build_routes` and calls
+`pn.serve` itself turns it on.
+
+## Name the first admin
+
+Admins always get in, whatever the access mode. Name the first one before you
+turn invites on, either in the project file:
+
+```yaml
+general:
+  admins: [auth:you@example.com]
+```
+
+or, when the project file is shared between deployments, in the environment:
+
+```bash
+export FLOWDASH_ADMINS=you@example.com     # several: a comma-separated list
+```
+
+`FLOWDASH_ADMINS` reads plain addresses as `auth:` names. Admins named either
+way, and members of `admin_groups`, show a lock in Admin › Users: they can't be
+demoted or revoked there. Admins made in Admin › Users are kept in the user
+directory and can be changed there.
+
+## Choose who can sign in
+
+Open Admin › Users and click **Change** on the summary bar:
+
+- **Invited people only**: someone who signs in without an invite sees a
+  "You haven't been invited" page that names who to ask, with buttons to sign
+  in with another account or sign out.
+- **Anyone with an email at these domains**: for example `example.com`. You
+  can still invite people at other addresses.
+- **Anyone who signs in**: everyone with an account at the provider. People
+  still show up in Admin › Users, where you can make them admin or revoke them.
+
+The project file can set the mode instead, and a value set there shows locked
+in the dialog:
+
+```yaml
+users:
+  access: invited            # invited, domains or signed_in
+  domains: [example.com]     # for access: domains
+  contact: Ana Ruiz <ana@example.com>   # named on the "not invited" page
+```
+
+The check runs on the server for every page and websocket, so a link to a
+dashboard does not get around it.
+
+## Invite people
+
+Click **Invite people**, paste one or more addresses (commas, spaces or new
+lines between them), pick **Member** or **Admin**, optionally some groups and
+a note, and click **Create invites and copy links**. The dialog lists one link
+per person to send them, and a message to paste into an email. With email set
+up (`delivery.smtp` in the project file, see
+[Schedule Reports and Alerts](schedule-reports.md)) the button reads **Send
+invites** and FlowDash emails the links.
+
+The link only explains who invited them and starts the sign-in. The invite
+belongs to the address: whoever signs in with that address (in any letter
+case) gets in, with or without the link, and a forwarded link lets no one else
+in. Invites don't expire; Pending invites shows how old each one is, with
+buttons to copy the link again or remove it.
+
+## Change roles and revoke access
+
+Each person's row has a menu to make them admin or member, open their activity
+in Audit and revoke access. Revoking ends their open sessions on their next
+click and, if you choose, makes you the owner of their dashboards and reports.
+Their private chats stay private. A revoked person stays in the list, with
+**Restore access** to let them back in.
+
+Groups picked for a person add to the groups their identity provider sends, so
+the same group names grant sharing, components and models as in
+[Manage Permissions](manage-permissions.md).
+
+Every change goes to the Audit section as an **Access** entry, and so does a
+refused sign-in, once per account per day.
+
+## Where people and invites are kept
+
+FlowDash keeps people, invites, roles and the access mode in the project's
+database (`database.url` or `FLOWDASH_DATABASE_URL`, SQLite or Postgres), so
+all processes and hosts share them. Without one it makes
+`.flowdash/users.db` beside the project file the first time someone signs in.
+To keep one directory for several projects, point them at the same database
+with `FLOWDASH_USERS_DATABASE_URL` or `users.url` in the project file. The user
+directory needs the `sql` extra (`pip install "panel-flowdash[sql]"`).
