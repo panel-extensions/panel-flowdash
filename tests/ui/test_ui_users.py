@@ -48,7 +48,7 @@ def test_inviting_people_shows_their_links_and_lists_them_as_pending(page, tmp_p
     dialog = page.locator(".flowdash-users-invite-dialog")
     emails = dialog.locator(".flowdash-users-emails textarea").first
     emails.fill("Anna.Berg@karolinska.se, d.kim@gene.com\ns.ito@riken")
-    expect(dialog.get_by_text("s.ito@riken")).to_be_visible()
+    expect(dialog.locator(".chip.error", has_text="s.ito@riken")).to_be_visible()
     create = page.get_by_role("button", name="Create 2 invites and copy links")
     expect(create).to_be_enabled()
     create.click()
