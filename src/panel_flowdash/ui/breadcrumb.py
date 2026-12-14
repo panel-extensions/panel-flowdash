@@ -36,7 +36,8 @@ _STRETCH = ":host { flex: 1 1 0 !important; min-width: 0 !important; }"
 _BREADCRUMB_SX: dict[str, t.Any] = {
     "fontSize": "var(--fd-text-lg, 0.875rem)",
     "lineHeight": 1.2,
-    # Drops the trail 1 px onto the app name's baseline (see shell.HEADER_SX).
+    # 2 px of top padding moves the centred trail down 1 px, onto the app name's
+    # baseline (see shell.HEADER_SX).
     "paddingTop": "2px",
     "& .MuiBreadcrumbs-ol": {"alignItems": "center"},
     "& .MuiBreadcrumbs-separator": {"color": "text.secondary", "mx": 0},

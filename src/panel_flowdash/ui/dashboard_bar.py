@@ -286,7 +286,8 @@ _SPLIT_SX = {
 _SAVE_STATE_SX = {
     "color": "text.secondary",
     "whiteSpace": "nowrap",
-    # The padding drops the caption onto the bar's centre line, which the
+    # As a block (Typography's caption is an inline span), the caption takes
+    # the 2 px padding, which drops it onto the bar's centre line that the
     # breadcrumb beside it shares.
     "display": "block",
     "pt": "2px",

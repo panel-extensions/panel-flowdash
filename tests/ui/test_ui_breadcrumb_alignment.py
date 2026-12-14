@@ -202,3 +202,15 @@ def test_without_the_app_name_the_trail_keeps_the_same_room_and_centre_line(
     start = _bar(page).evaluate(_CONTENT_START)
     assert 12 <= first["left"] - start <= 16
     assert abs(first["middle"] - _bar_middle(page)) <= 1
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_the_edit_mode_save_caption_and_the_trail_sit_on_the_bars_centre_line(page, scheme):
+    trail = _serve_route(page, "dashboard", 1920, scheme)
+    page.get_by_role("button", name="Edit", exact=True).click()
+    caption = page.get_by_text("All changes saved")
+    expect(caption).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+
+    middle = _bar_middle(page)
+    assert abs(_text_middle(caption) - middle) <= 0.5
+    assert abs(_first_label(trail)["middle"] - middle) <= 1
