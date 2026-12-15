@@ -3,7 +3,6 @@
 import re
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 from panel.tests.util import wait_until
 
@@ -136,7 +135,7 @@ def test_ungroup_from_the_inspector_keeps_the_nodes(page):
 
 def _serve(page, editor):
     """Serve *editor* with a button to undo, which a bare editor lacks."""
-    undo = pmui.Button(label="Undo for test")
+    undo = pn.ui.Button(label="Undo for test")
     undo.on_click(lambda _event: editor.undo(whole_runs=False))
     serve_component(page, pn.Column(undo, editor, sizing_mode="stretch_both"))
 

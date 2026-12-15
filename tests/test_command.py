@@ -8,7 +8,6 @@ import types
 from pathlib import Path
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 from panel.command.serve import Serve as PanelServe
 
@@ -305,7 +304,7 @@ class TestFlowDashApp:
         def value_repr(value):
             return f"custom: {value}"
 
-        extra = pmui.Button(label="Extra")
+        extra = pn.ui.Button(label="Extra")
         app = FlowDashApp(
             project_dir=tmp_path,
             store=MemoryAssetStore(),

@@ -135,7 +135,7 @@ class SidebarItem:
     subtitle
         Optional secondary text such as the owner or last updated time. Shown
         under the item title in the narrow-screen drawer; desktop rail menus
-        show titles only (``pmui.MenuButton`` does not render secondary text).
+        show titles only (``pn.ui.MenuButton`` does not render secondary text).
     icon
         Optional Material icon name for the item.
     """

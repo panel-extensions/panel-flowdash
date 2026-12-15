@@ -12,7 +12,6 @@ import typing as t
 from functools import partial
 
 import panel as pn
-import panel_material_ui as pmui
 
 from panel_flowdash.ui.tile_layout import (
     AREA_ICONS,
@@ -85,11 +84,11 @@ def size_hints(spec: ComponentSpec | None) -> str:
     return ("Size hints: " + ", ".join(parts) + ".") if parts else ""
 
 
-def _caption(text: str, **kwargs) -> pmui.Typography:
-    return pmui.Typography(text, variant="caption", sx={"color": "text.secondary"}, **kwargs)
+def _caption(text: str, **kwargs) -> pn.ui.Typography:
+    return pn.ui.Typography(text, variant="caption", sx={"color": "text.secondary"}, **kwargs)
 
 
-def _update_select(select: pmui.Select, options: dict, value) -> bool:
+def _update_select(select: pn.ui.Select, options: dict, value) -> bool:
     """Set a select's options and value if they changed, returning whether the options did.
 
     The grid sends its layout again on every selection and resize; setting the
@@ -125,21 +124,21 @@ class TileOptions:
         self._syncing = False
         self._area: str | None = None
         self._releases: list[t.Callable[[], None]] = []
-        self.show_switch = pmui.Switch(label="Show on dashboard", margin=(4, 0, 4, 0))
-        self.width_select = pmui.Select(
+        self.show_switch = pn.ui.Switch(label="Show on dashboard", margin=(4, 0, 4, 0))
+        self.width_select = pn.ui.Select(
             label="Width",
             options=width_options(),
             sizing_mode="stretch_width",
             margin=(8, 4, 8, 0),
         )
-        self.height_select = pmui.Select(
+        self.height_select = pn.ui.Select(
             label="Height",
             options={"Automatic": AUTO},
             value=AUTO,
             sizing_mode="stretch_width",
             margin=(8, 0, 8, 4),
         )
-        self.frame_select = pmui.Select(
+        self.frame_select = pn.ui.Select(
             label="Frame",
             options={"Default": FRAME_DEFAULT},
             value=FRAME_DEFAULT,
@@ -152,7 +151,7 @@ class TileOptions:
                 style(widget)
         self.size_hint = _caption("", margin=(0, 0, 4, 0))
         self.band_hint = _caption("", margin=(0, 0, 4, 0), css_classes=["fd-tile-band-hint"])
-        self.arrange_button = pmui.Button(
+        self.arrange_button = pn.ui.Button(
             label="Arrange tiles",
             icon="dashboard",
             variant="text",
@@ -166,10 +165,10 @@ class TileOptions:
         # One button per area, shown for the areas the component can move to. They
         # and the rest of the tab are kept across moves, as the browser drops the
         # focus asked for a button it has not rendered yet.
-        self._move_buttons: dict[str, pmui.Button] = {}
+        self._move_buttons: dict[str, pn.ui.Button] = {}
         for area in AREAS:
             # Without a tooltip: a button with one cannot be given the focus.
-            button = pmui.Button(
+            button = pn.ui.Button(
                 label=f"Move to {AREA_NAMES[area]}",
                 icon=AREA_ICONS[area],
                 variant="text",
@@ -183,7 +182,7 @@ class TileOptions:
         self._moves = pn.FlexBox(*self._move_buttons.values(), margin=0, gap="0px 16px")
         self._elsewhere = _caption("", margin=(12, 0, 0, 0))
         # A switch for each global filter, off where the view opts out of it.
-        self._filter_switches: dict[str, pmui.Switch] = {}
+        self._filter_switches: dict[str, pn.ui.Switch] = {}
         self.filters = pn.Column(margin=(12, 0, 0, 0), sizing_mode="stretch_width", visible=False)
         self.layout = pn.Column(
             margin=0, sizing_mode="stretch_width", css_classes=["fd-tile-options"]
@@ -335,7 +334,7 @@ class TileOptions:
             column = entry["column"]
             switch = self._filter_switches.get(column)
             if switch is None:
-                switch = self._filter_switches[column] = pmui.Switch(
+                switch = self._filter_switches[column] = pn.ui.Switch(
                     margin=(0, 0, 0, 0), css_classes=["fd-tile-filter-switch"]
                 )
                 switch.param.watch(partial(self._on_filter, column), "value")
@@ -350,7 +349,7 @@ class TileOptions:
         objects = []
         if switches:
             objects = [
-                pmui.Typography("Global filters", variant="subtitle2", margin=(0, 0, 2, 0)),
+                pn.ui.Typography("Global filters", variant="subtitle2", margin=(0, 0, 2, 0)),
                 *switches,
                 _caption(
                     "Turn a filter off for a view that should always show every row, "
@@ -358,7 +357,7 @@ class TileOptions:
                     margin=(2, 0, 0, 0),
                 ),
             ]
-        if [o for o in self.filters if isinstance(o, pmui.Switch)] != switches:
+        if [o for o in self.filters if isinstance(o, pn.ui.Switch)] != switches:
             self.filters[:] = objects
         self.filters.visible = bool(switches)
 

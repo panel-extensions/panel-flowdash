@@ -6,7 +6,6 @@ import sys
 from pathlib import Path
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 
 from panel_flowdash import FlowDash, MemoryAssetStore
@@ -61,8 +60,8 @@ def tile(editor, instance_id):
 
 
 def texts(view):
-    alerts = [a.title for a in view.select(pmui.Alert) if a.visible]
-    return [*alerts, *(str(t.object) for t in view.select(pmui.Typography) if t.visible)]
+    alerts = [a.title for a in view.select(pn.ui.Alert) if a.visible]
+    return [*alerts, *(str(t.object) for t in view.select(pn.ui.Typography) if t.visible)]
 
 
 def test_every_module_imports(project):

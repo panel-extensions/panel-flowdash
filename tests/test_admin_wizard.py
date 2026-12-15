@@ -7,7 +7,6 @@ import logging
 from types import SimpleNamespace
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 
 from panel_flowdash import ai as ai_module, project as project_module
@@ -446,7 +445,7 @@ class TestSecrets:
 class _LimitsStep(WizardStep):
     def __init__(self, project):
         super().__init__(project, title="Limits", heading="Row limits")
-        self.rows = pmui.IntInput(value=1000, label="Rows")
+        self.rows = pn.ui.IntInput(value=1000, label="Rows")
 
     def changes(self):
         return {"limits": {"rows": self.rows.value}}

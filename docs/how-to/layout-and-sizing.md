@@ -128,7 +128,7 @@ class app(pn.viewable.Viewer):
         return f"t_cap >= {self.min_capacity}" if self.min_capacity > 0 else ""
 
     def __panel__(self):
-        return pmui.IntInput.from_param(self.param.min_capacity)
+        return pn.ui.IntInput.from_param(self.param.min_capacity)
 ```
 
 ### Controls

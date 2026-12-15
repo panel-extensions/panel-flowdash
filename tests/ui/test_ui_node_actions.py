@@ -197,9 +197,7 @@ _CONTRAST = """el => {
 
 @pytest.mark.parametrize("dark", [False, True], ids=["light", "dark"])
 def test_a_warnings_label_reads_against_the_tile(page, dark):
-    import panel_material_ui as pmui
-
-    serve_component(page, lambda: pmui.Page(main=[_warning_app()], dark_theme=dark))
+    serve_component(page, lambda: pn.ui.Page(main=[_warning_app()], dark_theme=dark))
     note = page.get_by_role("button", name="Warning: First 100,000 rows").first
     label = note.locator(".label")
     expect(label).to_be_visible()

@@ -1,6 +1,6 @@
 """Tests that the app shell follows the browser's colour scheme until the user picks one."""
 
-import panel_material_ui as pmui
+import panel as pn
 import pytest
 
 from panel_flowdash import project as project_module
@@ -24,7 +24,7 @@ def _app(tmp_path, **params):
 
 class TestFollower:
     def test_follows_the_system_scheme(self):
-        page = pmui.Page()
+        page = pn.ui.Page()
         follower = ColorSchemeFollower(page=page)
         follower.system_dark = True
         assert page.dark_theme is True
@@ -33,7 +33,7 @@ class TestFollower:
         assert follower.choice is None
 
     def test_a_toggle_is_kept_over_later_system_changes(self):
-        page = pmui.Page()
+        page = pn.ui.Page()
         follower = ColorSchemeFollower(page=page)
         follower.system_dark = True
         page.dark_theme = False
@@ -43,13 +43,13 @@ class TestFollower:
         assert page.dark_theme is False
 
     def test_a_stored_choice_wins_over_the_system(self):
-        page = pmui.Page()
+        page = pn.ui.Page()
         follower = ColorSchemeFollower(page=page)
         follower.param.update(choice="dark", system_dark=False)
         assert page.dark_theme is True
 
     def test_following_again_applies_the_system_scheme(self):
-        page = pmui.Page()
+        page = pn.ui.Page()
         follower = ColorSchemeFollower(page=page, following=False)
         follower.system_dark = True
         assert page.dark_theme is False

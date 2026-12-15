@@ -13,7 +13,6 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 
 import narwhals as nw
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -625,7 +624,7 @@ class SpecView(Viewer):
             )
         node_id = self.node_id()
         shown = editor.param.code_panel_node
-        button = pmui.Button(
+        button = pn.ui.Button(
             label="Edit spec",
             icon="data_object",
             variant="outlined",

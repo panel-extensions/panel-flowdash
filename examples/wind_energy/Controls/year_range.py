@@ -1,7 +1,6 @@
 """A range slider over commissioning years, published from a Parameter."""
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 
 from panel_flowdash import register
@@ -26,7 +25,7 @@ class app(pn.viewable.Viewer):
     )
 
     def __panel__(self):
-        return pmui.IntRangeSlider.from_param(
+        return pn.ui.IntRangeSlider.from_param(
             self.param.years,
             label="Commissioned",
             step=1,

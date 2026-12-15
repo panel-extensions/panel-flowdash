@@ -36,9 +36,9 @@ from panel_flowdash import register
     title="Company Selector",
 )
 def app(config):
-    import panel_material_ui as pmui
+    import panel as pn
 
-    select = pmui.Select(label="Company", options=["ACME", "Globex", "Initech"])
+    select = pn.ui.Select(label="Company", options=["ACME", "Globex", "Initech"])
     config.company = select.param.value
     return select
 ```

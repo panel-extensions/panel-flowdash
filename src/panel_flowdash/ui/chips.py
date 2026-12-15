@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import typing as t
 
-import panel_material_ui as pmui
+import panel as pn
 
 from panel_flowdash.ui.tokens import TINT, TYPE, px
 
@@ -157,7 +157,7 @@ def chip(
     selected: bool | None = None,
     tone: Tone = "neutral",
     **params: t.Any,
-) -> pmui.Chip:
+) -> pn.ui.Chip:
     """Return a panel-material-ui Chip in *role*.
 
     *selected* defaults to True for a scope chip (its data is in scope) and
@@ -174,11 +174,11 @@ def chip(
         params["icon"] = "check" if selected else None
     classes = [*params.pop("css_classes", []), "fd-chip", f"fd-chip-{role}"]
     look = chip_look(role, selected=selected, tone=tone)
-    return pmui.Chip(label=label, css_classes=classes, **{**look, **params})
+    return pn.ui.Chip(label=label, css_classes=classes, **{**look, **params})
 
 
 def style_chip(
-    widget: pmui.Chip,
+    widget: pn.ui.Chip,
     role: Role = "filter",
     *,
     selected: bool | None = None,

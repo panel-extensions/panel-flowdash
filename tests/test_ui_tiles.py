@@ -4,7 +4,6 @@ import io
 
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from panel.viewable import Viewer
@@ -336,12 +335,12 @@ class TestTileFrame:
         assert tile.body_margin == [0, 12, 12, 12]
 
     def test_a_view_without_a_heading_at_its_top_keeps_room_above_it(self):
-        heading = pmui.Typography("Mix", css_classes=[VIEW_HEADING_CLASS])
+        heading = pn.ui.Typography("Mix", css_classes=[VIEW_HEADING_CLASS])
         tile = Tile(pn.Column(pn.pane.Markdown("rows"), heading), title="Rows", label="Rows")
         tile.set_filters(hint="Not filtered by State")
         assert tile.body_margin == [32, 12, 12, 12]
 
-        tile.set_view(pmui.Column(pn.Column(heading), pn.pane.Markdown("rows")))
+        tile.set_view(pn.ui.Column(pn.Column(heading), pn.pane.Markdown("rows")))
         assert tile.body_margin == [12, 12, 12, 12]
 
         tile.set_view(pn.pane.Markdown("rows"))
@@ -441,7 +440,7 @@ class TestTileFrame:
         texts = _all_texts(tile.view)
         assert "Restricted" in texts
         assert "You do not have access to this component." in texts
-        assert not tile.view.select(pmui.Alert)
+        assert not tile.view.select(pn.ui.Alert)
 
     def test_tile_carries_width_bounds_for_the_grid(self):
         @register(page=False, component=True, min_size={"width": 240}, max_size={"width": 800})
@@ -874,7 +873,7 @@ class TestInspectSheet:
 
     def test_sheet_is_a_persistent_right_drawer(self, editor):
         sheet = editor._inspect_dialog
-        assert isinstance(sheet, pmui.Drawer)
+        assert isinstance(sheet, pn.ui.Drawer)
         assert (sheet.anchor, sheet.variant) == ("right", "persistent")
 
     def test_value_repr_replaces_the_dataframe_preview(self, editor):
@@ -888,7 +887,7 @@ class TestInspectSheet:
 
     def test_download_writes_the_whole_frame(self):
         preview = dataframe_preview(FRAME, "frame")
-        (download,) = preview.select(pmui.FileDownload)
+        (download,) = preview.select(pn.ui.FileDownload)
 
         data = download.callback()
 

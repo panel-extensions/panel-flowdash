@@ -49,7 +49,6 @@ from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field, replace
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
 from panel.viewable import Viewer
@@ -1495,7 +1494,7 @@ class Model(Viewer):
 
     def _build_view(self):
         self._stale_text = pn.pane.HTML("", margin=0, sizing_mode="stretch_width")
-        self._regenerate_button = pmui.Button(
+        self._regenerate_button = pn.ui.Button(
             label="Regenerate",
             icon="refresh",
             variant="outlined",
@@ -1519,7 +1518,7 @@ class Model(Viewer):
             "", margin=0, sizing_mode="stretch_width", stylesheets=[_CSS], visible=False
         )
         self._caption = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", stylesheets=[_CSS])
-        self._run_link = pmui.Button(
+        self._run_link = pn.ui.Button(
             label="Regenerate",
             icon="refresh",
             variant="text",
@@ -1528,7 +1527,7 @@ class Model(Viewer):
             on_click=self._on_regenerate,
         )
         self._note = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", stylesheets=[_CSS])
-        self._progress = pmui.LinearProgress(
+        self._progress = pn.ui.LinearProgress(
             variant="indeterminate", visible=False, sizing_mode="stretch_width", margin=0
         )
         self._view = pn.Column(

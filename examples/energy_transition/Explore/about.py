@@ -1,7 +1,6 @@
 """A page describing the bundled data, its sources and licences."""
 
 import panel as pn
-import panel_material_ui as pmui
 from _energy import METRICS, load_countries
 
 from panel_flowdash import register
@@ -41,13 +40,13 @@ def app():
     glossary = "| Column | Metric | Unit |\n| --- | --- | --- |\n" + "\n".join(
         f"| `{key}` | {m.label} | {m.unit} |" for key, m in METRICS.items()
     )
-    return pmui.Container(
-        pmui.Typography("About the data", variant="h4", margin=(16, 0, 8, 0)),
+    return pn.ui.Container(
+        pn.ui.Typography("About the data", variant="h4", margin=(16, 0, 8, 0)),
         pn.pane.Markdown(
             TEXT.format(rows=len(df), countries=df["iso_code"].nunique()),
             sizing_mode="stretch_width",
         ),
-        pmui.Typography("Metrics", variant="h6", margin=(16, 0, 4, 0)),
+        pn.ui.Typography("Metrics", variant="h6", margin=(16, 0, 4, 0)),
         pn.pane.Markdown(glossary, sizing_mode="stretch_width"),
         width_option="md",
     )

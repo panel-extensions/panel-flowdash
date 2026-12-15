@@ -9,7 +9,6 @@ import typing as t
 
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 import panel_reactflow as pr
 import param
 import pytest
@@ -659,7 +658,7 @@ def test_text_config_is_edited_in_a_growing_text_area():
     node = editor.add_component("Text/Markdown")
     config = editor.graph.get_config_state(node)
     widget = pn.Param(config, parameters=["text"])._widgets["text"]
-    assert isinstance(widget, pmui.TextAreaInput)
+    assert isinstance(widget, pn.ui.TextAreaInput)
     assert (widget.rows, widget.auto_grow, widget.max_length) == (6, True, 100_000)
     editor.dispose()
 

@@ -5,6 +5,36 @@ import sys
 import pytest
 
 
+@pytest.mark.parametrize("in_session", [False, True])
+def test_importing_flowdash_keeps_material_defaults(in_session):
+    """The first import sets the defaults for both the importing and later sessions."""
+    code = f"""
+import panel as pn
+from bokeh.document import Document
+from panel.io.state import set_curdoc
+
+with set_curdoc(Document() if {in_session} else None):
+    import panel_flowdash.app
+    assert pn.config.design is pn.ui.MaterialDesign, pn.config.design
+    assert type(pn.state)._notification_type is None
+    assert pn.ui.Button().get_root().margin == (5, 10)
+    assert pn.ui.Alert().get_root().margin == 0
+
+assert pn.config.design is pn.ui.MaterialDesign, pn.config.design
+"""
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_importing_flowdash_respects_an_existing_panel_ui_design():
+    code = """
+import panel as pn
+pn.config.design = pn.ui.MaterialUIDesign
+import panel_flowdash.app
+assert pn.config.design is pn.ui.MaterialUIDesign
+"""
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
 @pytest.mark.parametrize(
     "modules",
     [

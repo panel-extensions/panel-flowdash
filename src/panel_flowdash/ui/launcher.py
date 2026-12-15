@@ -11,7 +11,6 @@ from functools import partial
 from html import escape
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -300,9 +299,9 @@ def parse_dashboard_file(content: str | bytes, user: str) -> AssetModel:
         raise ValueError(f"Malformed dashboard export: {exc!r}") from exc
 
 
-def build_downloader() -> pmui.FileDownload:
+def build_downloader() -> pn.ui.FileDownload:
     """Build a hidden file download that :func:`send_download` drives from the server."""
-    return pmui.FileDownload(
+    return pn.ui.FileDownload(
         auto=True,
         filename="dashboard.json",
         label="Download",
@@ -312,7 +311,7 @@ def build_downloader() -> pmui.FileDownload:
 
 
 def send_download(
-    downloader: pmui.FileDownload,
+    downloader: pn.ui.FileDownload,
     model: AssetModel,
     restricted: t.Collection[str] = (),
     extension: str = "json",
@@ -747,7 +746,7 @@ class Launcher(Viewer):
         self._browser.on_new(self._on_new)
         self._import_input = self._make_import_input("Choose a file")
         self._import_dialog = make_dialog(
-            pmui.Typography(
+            pn.ui.Typography(
                 "A dashboard or report file, as Download as file or Download as YAML writes it.",
                 variant="body2",
                 sx={"color": "text.secondary"},
@@ -971,7 +970,7 @@ class Launcher(Viewer):
         return pn.Column(
             self._section_heading(
                 "Pages",
-                pmui.Typography(
+                pn.ui.Typography(
                     "Written in code for this project",
                     variant="caption",
                     sx={"color": "text.secondary"},
@@ -986,7 +985,7 @@ class Launcher(Viewer):
 
     def _section_heading(self, title: str, aside) -> pn.Row:
         return pn.Row(
-            pmui.Typography(
+            pn.ui.Typography(
                 title, variant="h6", margin=0, sx={"fontSize": "1.25rem", "fontWeight": 500}
             ),
             pn.HSpacer(),
@@ -1005,9 +1004,9 @@ class Launcher(Viewer):
             margin=0,
             stylesheets=[_ITEM_CSS],
         )
-        clickable = pmui.Clickable(object=html, sizing_mode="stretch_width", margin=0)
+        clickable = pn.ui.Clickable(object=html, sizing_mode="stretch_width", margin=0)
         clickable.on_click(lambda *_: on_click())
-        return pmui.Paper(
+        return pn.ui.Paper(
             clickable,
             variant="outlined",
             sizing_mode="stretch_width",
@@ -1016,8 +1015,8 @@ class Launcher(Viewer):
             css_classes=[css_class],
         )
 
-    def _make_import_input(self, label: str) -> pmui.FileInput:
-        file_input = pmui.FileInput(
+    def _make_import_input(self, label: str) -> pn.ui.FileInput:
+        file_input = pn.ui.FileInput(
             label=label,
             icon="upload_file",
             accept=".json,.yaml,.yml,application/json",

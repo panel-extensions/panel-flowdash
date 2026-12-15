@@ -87,9 +87,9 @@ behind each change, and YAML you can review and keep in git.
         provides=[{"key": "company", "type": "str"}],
     )
     def app(config):
-        import panel_material_ui as pmui
+        import panel as pn
 
-        select = pmui.Select(
+        select = pn.ui.Select(
             label="Company", options=["ACME", "Globex"]
         )
         config.company = select.param.value
@@ -140,9 +140,9 @@ behind each change, and YAML you can review and keep in git.
 
     @register(component=True, page=False, provides=[{"key": "company", "type": "str"}])
     def app(config):
-        import panel_material_ui as pmui
+        import panel as pn
 
-        select = pmui.Select(label="Company", options=["ACME", "Globex"])
+        select = pn.ui.Select(label="Company", options=["ACME", "Globex"])
         config.company = select.param.value  # publish the selection on the `company` port
         return select
     ```

@@ -7,7 +7,6 @@ from collections.abc import Callable, Sequence
 from datetime import datetime
 
 import panel as pn
-import panel_material_ui as pmui
 from panel.viewable import Viewable
 from panel_agents import RunState, SpanView
 
@@ -45,7 +44,7 @@ def _fallback(turn: AssetTurn, redacted: bool) -> Viewable:
     when = _when(turn.at)
     meta = "Made by the assistant" + (f" on {when}" if when else "")
     objects.append(
-        pmui.Typography(
+        pn.ui.Typography(
             meta, variant="caption", margin=(2, 0, 8, 0), sx={"color": "text.secondary"}
         )
     )
@@ -77,7 +76,7 @@ def _later(
 ) -> Viewable:
     requests = [t for t in later if t.actor == "agent"]
     objects: list[Viewable] = [
-        pmui.Typography(
+        pn.ui.Typography(
             later_summary(later, more),
             variant="body2",
             margin=0,
@@ -87,7 +86,7 @@ def _later(
     for turn in requests:
         if on_open is None or not openable(turn):
             continue
-        button = pmui.Button(
+        button = pn.ui.Button(
             label=f"Request on {_when(turn.at, '%b %d at %H:%M') or 'an earlier date'}",
             icon="manage_search",
             variant="text",
@@ -161,14 +160,14 @@ def provenance_chip_params(provenance: Provenance) -> dict[str, t.Any]:
     }
 
 
-def provenance_chip(provenance: Provenance, **params: t.Any) -> pmui.Chip:
+def provenance_chip(provenance: Provenance, **params: t.Any) -> pn.ui.Chip:
     """Return a quiet chip with a node's provenance label, e.g. "Metric: capacity", and its detail on hover."""
     params.setdefault("margin", 0)
     chip = provenance_chip_params(provenance)
     return role_chip(chip.pop("label"), "value", **chip, **params)
 
 
-def update_provenance_chip(chip: pmui.Chip, provenance: Provenance) -> None:
+def update_provenance_chip(chip: pn.ui.Chip, provenance: Provenance) -> None:
     """Show *provenance* on a chip from :func:`provenance_chip` in place, so the page does not lay it out anew."""
     chip.param.update(provenance_chip_params(provenance))
 
@@ -184,7 +183,7 @@ WARNING_CHIP_SX = {
 }
 
 
-def warning_chip(provenance: Provenance, **params: t.Any) -> pmui.Chip:
+def warning_chip(provenance: Provenance, **params: t.Any) -> pn.ui.Chip:
     """Return the chip of a provenance that warns about the numbers, e.g. a row limit, in the warning color."""
     params.setdefault("sx", WARNING_CHIP_SX)
     return provenance_chip(provenance, **params)

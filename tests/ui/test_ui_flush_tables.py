@@ -164,13 +164,11 @@ layout:
 
 
 def test_frozen_columns_in_a_framed_tile_take_the_tiles_surface_in_dark_mode(page):
-    import panel_material_ui as pmui
-
     from panel_flowdash.ui.tokens import TOKEN_CSS
 
     editor = FlowDash({"T/Frozen": FTFrozen}, notifications=False, editable=False)
     editor.import_dashboard(FROZEN_DOC)
-    serve_component(page, pmui.Page(main=[editor], dark_theme=True, raw_css=[TOKEN_CSS]))
+    serve_component(page, pn.ui.Page(main=[editor], dark_theme=True, raw_css=[TOKEN_CSS]))
 
     tile = page.locator(".flowdash-tile-framed")
     cell = tile.locator('.tabulator-row .tabulator-frozen[tabulator-field="region"]').first
@@ -195,7 +193,7 @@ def design(request):
     prior = param.Parameterized.__getattribute__(pn.config, "design")
     try:
         if request.param == "material":
-            from panel_material_ui.theme import MaterialDesign as session_design
+            from panel.ui import MaterialDesign as session_design
         else:
             # Importing panel.ui switches the global design too.
             from panel.ui import MaterialUIDesign as session_design

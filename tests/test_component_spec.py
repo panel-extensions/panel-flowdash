@@ -240,9 +240,9 @@ class TestViewableComponent:
         }
 
     def test_a_subclassed_widget_keeps_only_the_params_it_declares(self):
-        import panel_material_ui as pmui
+        import panel as pn
 
-        class Counter(pmui.Button):
+        class Counter(pn.ui.Button):
             clicks_seen = param.Integer(default=0)
             label = param.String(default="Count")
 
@@ -282,7 +282,7 @@ class TestViewableComponent:
     def test_an_editable_panel_extension_still_counts_as_panel(self, monkeypatch):
         import importlib.metadata
 
-        import panel_material_ui as pmui
+        import panel as pn
 
         from panel_flowdash import component_spec
 
@@ -290,7 +290,7 @@ class TestViewableComponent:
         monkeypatch.setattr(importlib.metadata, "packages_distributions", dict)
         component_spec._is_panel_package.cache_clear()
 
-        class Counter(pmui.Button):
+        class Counter(pn.ui.Button):
             clicks_seen = param.Integer(default=0)
 
         try:
