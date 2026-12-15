@@ -191,8 +191,9 @@ replaces its pending invite.
 The **Groups** column shows each member's groups. Type a name to add one, or
 remove one with its cross; the change is saved at once and logged in Audit.
 These groups count like any other in Permissions, in sharing rules and for the
-models AI offers to some groups only, and they apply at the person's next page
-load. Groups the sign-in provider, the code or the project file's
+models AI offers to some groups only. A group added applies at once, also in
+pages the person has open; one taken away reloads their open pages (see
+below). Groups the sign-in provider, the code or the project file's
 `permissions.people` give show first, without a cross: change them where they
 are given. Someone an open mode let in, and a revoked person, have no
 membership to keep groups on.
@@ -211,13 +212,19 @@ groups can change freely and **Make member** demotes them as usual.
 Each person's row has a menu to make them admin or member and to revoke
 access. The last admin can't be demoted or revoked.
 
-Revoking applies at the person's next page load: they then see "Your access
-was removed". A page they already have open keeps working until it is
-reloaded or its connection drops, after which it can't reconnect. The same
-holds for a demotion: an
-admin made member keeps the Admin pages they have open until they reload, but
-every change in Admin › Users checks the admin's rights again first, so they
-can't change anything there.
+Revoking applies at once, also to pages the person already has open. Before
+an open page applies anything the browser sends (a click, a change, a
+navigation), and every 15 seconds while it sends nothing, FlowDash checks
+the person's access again. Once they are refused, the page applies nothing
+more, stops its periodic work, is cleared and goes to "Your access was
+removed". Taking away one of their groups or their admin rights in Users or
+the project file reloads their open pages instead (groups the sign-in
+provider gives are those of the person's last sign-in),
+so the pages they see are built for the rights they have now: an admin made
+member no longer sees the Admin pages, which are never shown again without
+checking the admin's rights first. When the access can't be checked, for
+instance because the permissions can't be read, an open page stops and says
+so; reloading tries again.
 
 Revoking also withdraws an invite they had not used yet, so only an invite
 made after the revocation lets them back in. Their dashboards, reports and

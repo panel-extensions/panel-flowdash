@@ -11,8 +11,9 @@ import os
 import pathlib
 import traceback
 import typing as t
+import weakref
 from contextlib import asynccontextmanager, nullcontext
-from functools import cache, partial
+from functools import cache, partial, wraps
 from urllib.parse import parse_qs, parse_qsl, urlencode
 
 import panel as pn
@@ -1234,6 +1235,8 @@ class FlowDashApp(Viewer):
         first_visit = self._first_visit()
         self._note_visit()
         self._user_id = self._resolve_user_id()
+        self._access_ended = self._access_watched = False
+        self._watch_access()
         # Components log the queries they run on sources with `audit.record_data_access`.
         bind_session(pn.state.curdoc, lambda **fields: self._audit("data_access", **fields))
         self._is_admin = (
@@ -2343,6 +2346,179 @@ class FlowDashApp(Viewer):
             return True
         return self._admin_now()
 
+    #: Seconds between the access checks of a signed-in session the browser sends nothing from.
+    _ACCESS_RECHECK = 15
+
+    def _watch_access(self):
+        """Check a signed-in session's access before anything its browser sends, and periodically.
+
+        The session's groups are built again first, as the checks build
+        them, so only a change made since counts as one.
+        """
+        doc = pn.state.curdoc
+        if (
+            doc is None
+            or doc.session_context is None
+            or self._identity.oauth_user is None
+            or not pn.config.oauth_provider
+        ):
+            return
+        try:
+            self._identity = self._fresh_identity(self._fresh_auth_config())
+        except Exception:
+            logger.exception("Could not read %s's groups", self._identity.user)
+        self._access_watched = True
+        self._guard_document(doc)
+        pn.state.add_periodic_callback(self._check_access, period=self._ACCESS_RECHECK * 1000)
+
+    def _guard_document(self, doc):
+        """Check access before anything the browser sends reaches a model of *doc*.
+
+        Bokeh applies every change and event from the browser through the
+        document's ``apply_json_patch``. Panel replaces that handler when it
+        renders the app, wrapping the class's method, so the guard wraps
+        whatever handler is in place and is installed again once the page is
+        rendered and on every periodic check.
+        """
+        if self._document_guarded(doc):
+            return
+        inner = doc.__dict__.get("apply_json_patch")
+        if inner is None:
+            # A bound method would keep the Document alive in a cycle.
+            method, ref = type(doc).apply_json_patch, weakref.ref(doc)
+
+            def inner(*args, **kwargs):
+                document = ref()
+                return None if document is None else method(document, *args, **kwargs)
+
+        @wraps(inner)
+        def guarded(*args, **kwargs):
+            if not self._may_act():
+                return None
+            return inner(*args, **kwargs)
+
+        guarded._flowdash_guard = weakref.ref(self)  # type: ignore[attr-defined]
+        doc.apply_json_patch = guarded
+
+    def _document_guarded(self, doc) -> bool:
+        """Whether this session's guard is *doc*'s handler of what the browser sends."""
+        guard = getattr(doc.__dict__.get("apply_json_patch"), "_flowdash_guard", None)
+        return guard is not None and guard() is self
+
+    def _may_act(self) -> bool:
+        """Whether this session may still act on what its browser sends, ending it if not.
+
+        Access that can't be checked, e.g. permissions or a directory that
+        can't be read, ends it too, in place, with a reload to try again.
+        """
+        if self._access_ended:
+            return False
+        if not self._access_watched:
+            return True
+        try:
+            return self._still_let_in()
+        except Exception as exc:
+            logger.exception(
+                "Could not check %s's access; ending the session", self._identity.user
+            )
+            self._retire_session(
+                notice=f"**Your access can't be checked right now.** {escape_markdown(error_text(exc))} "
+                "Reload the page to try again."
+            )
+            return False
+
+    def _still_let_in(self) -> bool:
+        """Whether this session's person is still let in, with the groups and admin rights it was built for.
+
+        A refusal by the sign-in gate ends the session and sends the
+        browser to the refusal page. A group or the admin rights taken away
+        retire it, and the reload builds a session for who the person is
+        now; a group added applies at once. Raises when the groups can't be
+        read.
+        """
+        if self._access_ended:
+            return False
+        identity = self._identity
+        gate = user_directory.installed_gate()
+        if gate is not None and identity.oauth_user is not None and pn.config.oauth_provider:
+            decision = gate.check(identity.user_info, identity.oauth_user)
+            if not decision.allowed:
+                gate.refuse(decision, identity.oauth_user)
+                self._end_session(gate)
+                return False
+        if not self._refresh_groups():
+            return False
+        if self._is_admin and not self._still_admin():
+            # Admin views were built for an admin: none of them is shown again.
+            self._retire_session()
+            return False
+        return True
+
+    def _refresh_groups(self) -> bool:
+        """Give this session's identity the groups its person has now; False when one was taken away.
+
+        A group taken away retires the session: its pages and callbacks
+        were authorized for the old groups. Raises when they can't be read.
+        """
+        fresh = self._fresh_identity(self._fresh_auth_config())
+        lost = self._identity.groups - fresh.groups
+        self._identity = fresh
+        if lost:
+            self._retire_session()
+            return False
+        return True
+
+    def _check_access(self):
+        """End the session of someone whose access was taken away while their browser sent nothing."""
+        doc = pn.state.curdoc
+        if doc is not None and not self._access_ended and not self._document_guarded(doc):
+            logger.warning("The access guard of a session was replaced; installing it again")
+            self._guard_document(doc)
+        self._may_act()
+
+    def _end_session(self, gate: user_directory.AccessGate):
+        """End the session of someone the sign-in gate refuses and send them to the refusal page."""
+        self._retire_session(f"{gate.url_prefix}{user_directory.NO_ACCESS_ROUTE}")
+
+    def _retire_session(self, pathname: str | None = None, *, notice: str | None = None):
+        """Stop this session for good: apply nothing more the browser sends and run no more work.
+
+        The page is cleared and the browser sent to *pathname*, or, without
+        a *notice* to show in its place, reloads the page for a new session
+        built for who the person is now.
+        """
+        if self._access_ended:
+            return
+        self._access_ended = True
+        self._admin_page = None
+        doc = pn.state.curdoc
+        if doc is not None:
+            for periodic in list(pn.state._periodic.get(doc, ())):
+                try:
+                    periodic.stop()
+                except Exception:
+                    logger.warning(
+                        "Could not stop a retired session's periodic callback", exc_info=True
+                    )
+            for callback in list(doc.session_callbacks):
+                try:
+                    doc.callbacks.remove_session_callback(callback)
+                except ValueError:
+                    # Removed already, by stopping its periodic callback above.
+                    pass
+        try:
+            self._content_wrapper = self._shown_page = None
+            self._page.sidebar = []
+            self._page.main = [alert_pane(notice, alert_type="danger")] if notice else []
+        except Exception:
+            logger.exception("Could not clear the page of a retired session")
+        location = pn.state.location
+        if location is None or notice:
+            return
+        if pathname is not None:
+            location.param.update(pathname=pathname, search="", hash="")
+        location.reload = True
+
     def _on_admin_saved(self, section: str):
         if section == "theme":
             self._apply_theme()
@@ -2451,7 +2627,11 @@ class FlowDashApp(Viewer):
         """Return the admin page showing the section *pathname* names, or a refusal."""
         if not self._admin_possible:
             return admin_needs_this_machine(on_home=partial(self._request_navigation, "/"))
-        if not self._is_admin:
+        if not self._is_admin or self._access_ended:
+            return self._access_denied_view("Admin")
+        if not self._still_admin():
+            # Nothing built for an admin is shown again, and the reload builds a session without it.
+            self._retire_session()
             return self._access_denied_view("Admin")
         if pathname.strip("/") == f"{ADMIN_ROUTE}/{SETUP_SECTION}".strip("/"):
             return self._setup_wizard()
@@ -2461,6 +2641,7 @@ class FlowDashApp(Viewer):
                 self._settings_project(),
                 on_select=self._show_admin_section,
                 on_saved=self._on_admin_saved,
+                authorize=self._still_admin,
             )
             self._admin_page.param.watch(self._sync_leave_page_guard, "dirty")
         section = pathname[len(ADMIN_ROUTE) :].strip("/") or None
@@ -4769,6 +4950,8 @@ class FlowDashApp(Viewer):
     # wait for the navigation to finish meanwhile.
     @pn.io.with_lock
     async def _load_page_layout(self):
+        if not self._may_act():
+            return
         try:
             await self._show_route()
             shown = self._shown_page
@@ -6396,7 +6579,11 @@ class FlowDashApp(Viewer):
             if title and title != PANEL_DEFAULT_TITLE:
                 self._served_title = title
                 self._apply_title()
-            return server_doc(doc, self._page.title, location)
+            doc = server_doc(doc, self._page.title, location)
+            if getattr(self, "_access_watched", False):
+                # Rendering replaced the document's handler of what the browser sends.
+                self._guard_document(doc)
+            return doc
 
         return wrapped
 

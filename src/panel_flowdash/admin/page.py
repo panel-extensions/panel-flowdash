@@ -113,7 +113,9 @@ class AdminPage(Viewer):
     It lists every registered project file section that has a
     ``settings_view`` and shows the selected one. A section whose view is a
     `SettingsForm` gets the page's Save and Discard and the unsaved-changes
-    dot; any other view is shown as it is and saves on its own.
+    dot; any other view is shown as it is and saves on its own. With
+    *authorize*, asked before a section is built or shown, a section is
+    only shown while it returns True.
     """
 
     dirty = param.Boolean(default=False, doc="Whether a section has unsaved changes.")
@@ -127,10 +129,12 @@ class AdminPage(Viewer):
         *,
         on_select: t.Callable[[str], None] | None = None,
         on_saved: t.Callable[[str], None] | None = None,
+        authorize: t.Callable[[], bool] | None = None,
         **params,
     ):
         super().__init__(**params)
         self._app = app
+        self._authorize = authorize
         self.project = project
         self._on_select = on_select
         self._on_saved = on_saved
@@ -399,6 +403,11 @@ class AdminPage(Viewer):
             name = next(iter(self._sections), None)
             if name is None:
                 return
+        if self._authorize is not None and not self._authorize():
+            # Admin rights taken away: no section is built or shown again.
+            self._body[:] = []
+            self._section_actions[:] = []
+            return
         section = self._sections[name]
         view = self.view(name)
         with pn.io.hold():

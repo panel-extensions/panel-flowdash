@@ -6,9 +6,10 @@ from types import SimpleNamespace
 
 import panel as pn
 import pytest
-from panel.tests.util import serve_and_wait
+from panel.tests.util import serve_and_wait, wait_until
 
 from panel_flowdash import MemoryAssetStore, users
+from panel_flowdash.ai import ledger_for
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.project import PROJECT_FILE, load_project
 
@@ -24,6 +25,7 @@ SECRET = "flowdash-served-access-test"
 ADMIN = "admin@example.com"
 MEMBER = "ada@example.com"
 STRANGER = "mallory@example.com"
+BO = "bo@example.com"
 
 
 def _sign_in(context, port, email):
@@ -95,6 +97,7 @@ def served(page, tmp_path, monkeypatch):
         open_as=open_as,
         directory=users.directory_for(project, create=True),
         host_calls=host_calls,
+        rail_choice=lambda email: ledger_for(tmp_path).preference(email, "rail"),
     )
     for context in contexts:
         context.close()
@@ -128,12 +131,14 @@ def test_an_invited_account_gets_in_and_its_invite_is_used_up(served):
     assert any(info["email"] == MEMBER for info in served.host_calls)
 
 
-def test_a_revoked_member_is_refused_at_their_next_page_load(served):
+def test_a_revoked_members_idle_page_ends_and_stays_refused(served):
     served.directory.add_member(MEMBER)
     page = served.open_as(MEMBER)
     _in_the_app(page)
     opened = page.url
     assert served.directory.revoke(MEMBER, by=ADMIN)
+    # The browser sends nothing: the session's periodic check ends it.
+    expect(page.get_by_text("Your access was removed")).to_be_visible(timeout=30000)
     page.goto(opened)
     expect(page.get_by_text("Your access was removed")).to_be_visible(timeout=30000)
     assert page.url.endswith("/no-access")
@@ -164,6 +169,85 @@ def test_an_admin_invites_and_revokes_through_users(served):
     expect(row.locator(".fd-cell-role")).to_contain_text("Revoked")
     assert not served.directory.person(MEMBER).active
 
+    expect(member.get_by_text("Your access was removed")).to_be_visible(timeout=30000)
     member.goto(opened)
     expect(member.get_by_text("Your access was removed")).to_be_visible(timeout=30000)
     assert member.url.endswith("/no-access")
+
+
+def _mark(page):
+    """Mark the page, to tell once it reloaded."""
+    page.evaluate("window.__flowdash_marked = true")
+
+
+def _reloaded(page):
+    page.wait_for_function("window.__flowdash_marked === undefined", timeout=30000)
+
+
+def _collapse_navigation(page):
+    """A change that stays on the page and that the server saves: hiding the navigation rail."""
+    page.get_by_role("button", name="Collapse navigation").click()
+
+
+def test_a_member_revoked_in_users_has_no_effect_in_their_open_page(served):
+    served.directory.add_member(MEMBER)
+    member = served.open_as(MEMBER)
+    _in_the_app(member)
+    opened = member.url
+    admin = served.open_as(ADMIN, "/admin/users")
+    _in_the_app(admin)
+    row = admin.locator(".flowdash-users-people .flowdash-admin-row", has_text=MEMBER)
+    expect(row).to_be_visible(timeout=30000)
+    row.locator(".fd-table-menu").click()
+    admin.locator(".fd-table-menu-item-revoke").click()
+    admin.locator(".flowdash-users-revoke").click()
+    expect(row.locator(".fd-cell-role")).to_contain_text("Revoked")
+    assert not served.directory.person(MEMBER).active
+
+    _collapse_navigation(member)
+    expect(member.get_by_text("Your access was removed")).to_be_visible(timeout=30000)
+    assert member.url.endswith("/no-access")
+    assert served.rail_choice(MEMBER) is None
+    member.goto(opened)
+    expect(member.get_by_text("Your access was removed")).to_be_visible(timeout=30000)
+    _in_the_app(admin)
+
+
+def test_a_group_taken_away_reloads_the_members_open_page(served):
+    served.directory.add_member(MEMBER, users.MEMBER, ["sales"])
+    member = served.open_as(MEMBER)
+    _in_the_app(member)
+    admin = served.open_as(ADMIN, "/admin/users")
+    _in_the_app(admin)
+    _mark(member)
+    served.directory.set_groups(MEMBER, [])
+
+    _collapse_navigation(member)
+    _reloaded(member)
+    _in_the_app(member)
+    assert served.rail_choice(MEMBER) is None
+    # The session the reload built has the groups as they are now, and saves the change.
+    _collapse_navigation(member)
+    expect(member.get_by_role("button", name="Show navigation")).to_be_visible()
+    wait_until(lambda: served.rail_choice(MEMBER) is False, member)
+
+
+def test_an_admin_demoted_in_users_loses_admin_in_their_open_page(served):
+    served.directory.add_member(BO, users.ADMIN)
+    bo = served.open_as(BO, "/admin/users")
+    _in_the_app(bo)
+    expect(bo.locator(".flowdash-users-invite")).to_be_visible(timeout=30000)
+    admin = served.open_as(ADMIN, "/admin/users")
+    _in_the_app(admin)
+    row = admin.locator(".flowdash-users-people .flowdash-admin-row", has_text=BO)
+    expect(row).to_be_visible(timeout=30000)
+    row.locator(".fd-table-menu").click()
+    admin.locator(".fd-table-menu-item-member").click()
+    expect(row.locator(".fd-cell-role")).to_contain_text("Member")
+    _mark(bo)
+
+    bo.locator(".flowdash-users-invite").click()
+    _reloaded(bo)
+    expect(bo.get_by_text("You don't have access to Admin")).to_be_visible(timeout=30000)
+    expect(bo.locator(".flowdash-users-invite-dialog")).to_have_count(0)
+    assert not bo.url.endswith("/no-access")
