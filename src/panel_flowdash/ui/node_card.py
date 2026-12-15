@@ -20,11 +20,10 @@ from functools import partial
 import param
 from panel.custom import JSComponent
 from panel.io.state import set_curdoc
-from panel.pane import HTML
 from panel.viewable import Viewer
 
 from panel_flowdash.port_types import port_type_color, port_types_compatible
-from panel_flowdash.ui.compiled import AssetStylesheets
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
 from panel_flowdash.ui.node_preview import (
     HEIGHTS,
     PREVIEW_HOOK,
@@ -214,10 +213,6 @@ def _port_tooltip(
     return " · ".join(parts)
 
 
-class _CardHTML(AssetStylesheets, HTML):
-    __abstract = True
-
-
 class NodeCard(Viewer):
     """The compact view of a placed component on the wiring canvas.
 
@@ -304,12 +299,12 @@ class NodeCard(Viewer):
         self._preview: Preview | None = None
         # The shorter preview the card shrinks to once its value has settled.
         self._fitted: Preview | None = None
-        self._pane = _CardHTML(
+        self._pane = AssetHTML(
             width=CARD_WIDTH,
             height=self.base_height,
             margin=0,
             sizing_mode="fixed",
-            stylesheets=["flowdash:node-card", "flowdash:chart-preview"],
+            stylesheets=[AssetSheet("node-card"), AssetSheet("chart-preview")],
         )
         self._render_lock = threading.RLock()
         self._generation = 0

@@ -169,7 +169,7 @@ from panel_flowdash.turns import (
 )
 from panel_flowdash.ui import tile_layout
 from panel_flowdash.ui.code_panel import HEADER_HEIGHT, CodePanel
-from panel_flowdash.ui.compiled import AssetStylesheets
+from panel_flowdash.ui.compiled import AssetSheet, AssetStylesheets
 from panel_flowdash.ui.controls_bar import ControlsBar
 from panel_flowdash.ui.dashboard_bar import (
     DashboardBar,
@@ -2668,7 +2668,7 @@ class FlowDash(Viewer):
             min_height=_CANVAS_MIN_HEIGHT,
             css_classes=[f"fd-canvas-{id(self)}"],
             styles={"--fd-group-frame-pad": f"{_GROUP_FRAME_PAD}px"},
-            stylesheets=["flowdash:canvas"],
+            stylesheets=[AssetSheet("canvas")],
             popup_trigger=self.popup_trigger,
             popup_hover_delay=self.popup_hover_delay,
             drop_types=[_PALETTE_DRAG_TYPE, _FILES_DROP_TYPE],

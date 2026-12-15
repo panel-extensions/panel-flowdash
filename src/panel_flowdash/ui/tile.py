@@ -14,7 +14,7 @@ from panel_flowdash.ui.tokens import SPACE
 from panel_flowdash.ui.waiting import WaitingPlaceholder
 from panel_flowdash.ui.warning_note import WarningNote
 
-from .compiled import DIST_PATH, CompiledComponent
+from .compiled import DIST_PATH, AssetSheet, CompiledComponent
 
 if t.TYPE_CHECKING:
     from collections.abc import Callable
@@ -218,7 +218,7 @@ class Tile(CompiledComponent):
         params["css_classes"] = [*params["css_classes"], FLUSH_TABLES_CLASS]
         params.setdefault("sizing_mode", "stretch_both")
         params.setdefault("margin", 0)
-        params["stylesheets"] = ["flowdash:tile", *params.get("stylesheets", [])]
+        params["stylesheets"] = [AssetSheet("tile"), *params.get("stylesheets", [])]
         super().__init__(object=view, title=title, subtitle=subtitle or "", label=label, **params)
         self.view = view
         self.compact = compact
