@@ -231,10 +231,10 @@ class TestTileFrame:
         editor = FlowDash(notifications=False)
         editor.add_component("Widgets/KPI")
         (tile,) = _view_tiles(editor).values()
-        assert not editor._tile_grid.compact_first_row
+        assert not editor._tile_grid.compact_rows
         assert "compact_rows" in editor._settings_view._extra_form._widgets
         editor.settings.compact_rows = True
-        assert editor._tile_grid.compact_first_row
+        assert editor._tile_grid.compact_rows
         assert editor._tile_grid.layout[0]["max_width"] == 320
         assert "max_width" not in editor.layout[0]
         assert not tile.titled
@@ -245,17 +245,26 @@ class TestTileFrame:
         assert not other.settings.compact_rows
 
     @pytest.mark.parametrize(
-        ("tag", "minimum", "limit"),
+        ("tag", "minimum", "maximum", "limit"),
         [
-            ("indicator", 150, 320),
-            ("indicator", 400, 400),
-            ("number", 200, 320),
-            ("map", 150, None),
-            ("table", 150, None),
+            ("indicator", 150, None, 320),
+            ("indicator", 400, None, 400),
+            ("indicator", 150, 240, 240),
+            ("number", 200, None, 320),
+            ("map", 150, None, None),
+            ("table", 150, None, None),
         ],
     )
-    def test_compact_limits_respect_minimums_and_exclude_the_gutter(self, tag, minimum, limit):
-        @register(page=False, component=True, tags=[tag], min_size={"width": minimum})
+    def test_compact_limits_respect_bounds_and_exclude_the_gutter(
+        self, tag, minimum, maximum, limit
+    ):
+        @register(
+            page=False,
+            component=True,
+            tags=[tag],
+            min_size={"width": minimum},
+            max_size={"width": maximum} if maximum else {},
+        )
         def indicator(config):
             return pn.pane.Markdown("42")
 

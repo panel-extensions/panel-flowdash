@@ -655,18 +655,21 @@ nodes:
 report:
   blocks:
   - node: title
+    caption: Preliminary
 """)
+        document = build_document(editor, "html")
+        assert document.compact_groups["title"].maximum == 480
+        assert {block.node for block in document.blocks} == {"title"}
         page = export_report(editor, "html").data.decode()
-        assert page.count("--fd-limit: 480px") == 1
-        assert "Revenue" in page and "Monthly" in page
+        assert page.count('class="fd-compact"') == 1
+        assert "Revenue" in page and "Monthly" in page and "Preliminary" in page
 
-    def test_compact_first_row_in_static_html(self, editor):
+    def test_compact_groups_restart_after_a_chart_in_static_html(self, editor):
         editor.set_report({"blocks": [{"node": "note"}, {"node": "bars"}, {"node": "kpi"}]})
         editor.settings.compact_rows = True
         page = export_report(editor, "html").data.decode()
-        assert page.count('class="fd-compact"') == 1
-        assert "--fd-limit: 480px" in page
-        assert "--fd-limit: 320px" not in page
+        assert page.count('class="fd-compact"') == 2
+        assert "<script" not in page
         editor.settings.compact_rows = False
         assert 'class="fd-compact"' not in export_report(editor, "html").data.decode()
 

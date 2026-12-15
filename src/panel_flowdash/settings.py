@@ -70,8 +70,9 @@ class DashboardSettings(param.Parameterized):
         default=False,
         label="Compact rows",
         doc="""
-        Limit the width of numbers, small controls and short text in the first
-        row. If every tile has a limit, pack them together on the left.""",
+        Reflow consecutive rows of numbers, small controls and short text.
+        Only the first line of each group can end short. Rows with charts
+        or tables keep their original widths.""",
     )
 
     tile_cards = param.Boolean(

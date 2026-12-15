@@ -1612,7 +1612,7 @@ class FlowDash(Viewer):
     compact_rows = param.Boolean(
         default=False,
         doc="""
-        Whether to compact the first row by default for dashboards and reports
+        Whether to reflow rows of width-limited tiles in dashboards and reports
         that do not store a ``compact_rows`` setting.""",
     )
 
@@ -4524,7 +4524,7 @@ class FlowDash(Viewer):
     def _sync_compact_rows(self):
         if hasattr(self, "_tile__grid"):
             grid = self._tile_grid
-            grid.compact_first_row = self.settings.compact_rows and not grid.editable
+            grid.compact_rows = self.settings.compact_rows and not grid.editable
             self._refill_tiles()
 
     @param.depends("settings.tile_cards", "settings.tile_titles", watch=True)
@@ -5929,7 +5929,7 @@ class FlowDash(Viewer):
                 breakpoints=list(self.breakpoints),
                 card=False,
                 close_action="hide",
-                compact_first_row=self.settings.compact_rows,
+                compact_rows=self.settings.compact_rows,
                 editable=False,
                 # Rows, as the agent's layout tools and the layout panel describe and rebalance
                 # them; masonry would fill a gap a narrower tile leaves with a later tile.
@@ -6229,11 +6229,11 @@ class FlowDash(Viewer):
                 self._fill_heights[instance_id] = entry["height"]
         if self.settings.compact_rows:
             for i, iid in enumerate(self._grid_ids):
-                if iid not in items or (limit := self._compact_width(items[iid])) is None:
+                if iid not in items or (bounds := self._compact_bounds(items[iid])) is None:
                     continue
                 while len(sized) <= i:
                     sized.append({})
-                sized[i]["max_width"] = limit
+                sized[i]["max_width"] = bounds[1]
         return self._without_content_heights(sized, content)
 
     def _follows_content(
@@ -6509,7 +6509,7 @@ class FlowDash(Viewer):
         self._tile_grid.param.update(
             editable=interactive,
             card=interactive,
-            compact_first_row=self.settings.compact_rows and not interactive,
+            compact_rows=self.settings.compact_rows and not interactive,
         )
         self._sync_preview_band()
         canvas_host = "split" if split else "wiring" if showing_canvas else None
@@ -9817,8 +9817,8 @@ class FlowDash(Viewer):
             lead=_is_title(item),
         )
 
-    def _compact_width(self, item: dict) -> int | None:
-        """Natural width of a tile's content, excluding the gap TileGrid adds."""
+    def _compact_bounds(self, item: dict) -> tuple[int, int] | None:
+        """Minimum and maximum content width in compact rows, excluding the grid gap."""
         box = self._tile_box(item)
         kind = box.kind
         if kind == "text":
@@ -9834,7 +9834,8 @@ class FlowDash(Viewer):
         limit = auto_layout.TILE_MAX_WIDTH.get(kind)
         if limit is None or (kind == "control" and (box.default_size.get("width") or 0) > limit):
             return None
-        return max(limit, box.min_size.get("width") or 0)
+        minimum = box.min_size.get("width") or 0
+        return minimum, _bounded(limit, minimum, box.max_size.get("width"))
 
     def _tile_bands(self) -> tuple[int, dict[str, float]]:
         """Return the width the layout is arranged at and the width each band is laid out for."""

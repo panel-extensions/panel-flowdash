@@ -36,10 +36,11 @@ from panel.viewable import Viewable, Viewer
 
 from panel_flowdash.global_filters import filter_label
 from panel_flowdash.report import (
+    CompactGroup,
     block_kind,
+    compact_groups,
     control_text,
     dashboard_nodes,
-    first_row_widths,
     group_members,
     insert_block,
     move_block,
@@ -883,7 +884,7 @@ class ReportView(Viewer):
         self._resize = BlockResize(on_resize=self._resize_block, sized_class=SIZED_CLASS)
         self._open_text: int | None = None
         self._authoring = False
-        self._compact_widths: dict[str, int] = {}
+        self._compact_groups: dict[str, CompactGroup] = {}
         self._export = editor._report_export
         self._edit_button = pmui.Button(
             label="Edit report",
@@ -1243,7 +1244,7 @@ class ReportView(Viewer):
         if self._ask_state is not None and self._ask_dashboard_id != dashboard_id:
             self._cancel_ask(relayout=False)
         authoring = self._authoring = editing
-        self._compact_widths = {} if editing else first_row_widths(editor, resolved)
+        self._compact_groups = {} if editing else compact_groups(editor, resolved)
         self._edit_button.visible = not editing and not editor.read_only
         self._title.object = escape_markdown(resolved.title)
         self._title.visible = not authoring
@@ -1609,10 +1610,8 @@ class ReportView(Viewer):
             block.get("height"),
             tile_layout.tile_entry(editor, instance_id).get("height"),
         )
-        limit = self._compact_widths.get(instance_id)
         cached = self._wrappers.get(key)
         if cached is not None:
-            cached.max_width = limit
             self._node_wrappers[instance_id] = cached
             return cached
         if editor._node_restricted(instance_id) and "placeholder" not in item:
@@ -1649,7 +1648,6 @@ class ReportView(Viewer):
                 *objects, step=3, css_classes=classes, stylesheets=[_SELECTED_CSS]
             )
         wrapper.tags = [kind]
-        wrapper.max_width = limit
         self._wrappers[key] = wrapper
         self._node_wrappers[instance_id] = wrapper
         return wrapper
@@ -1857,7 +1855,12 @@ class ReportView(Viewer):
     def _rows(
         self, objects: list[Viewable], existing: list[Viewable] | None = None
     ) -> list[Viewable]:
-        """Keep the compact first row separate from subsequent runs of KPIs."""
+        """Group capped rows and keep the usual KPI strips everywhere else."""
+        groups = {
+            wrapper: self._compact_groups[iid]
+            for iid, wrapper in self._node_wrappers.items()
+            if iid in self._compact_groups
+        }
         rows: list[Viewable] = []
         existing_rows = {
             tuple(id(child) for child in obj.objects): obj
@@ -1866,8 +1869,8 @@ class ReportView(Viewer):
         }
 
         def row_kind(obj):
-            if "fd-report-node" in obj.css_classes and obj.max_width is not None:
-                return "compact"
+            if obj in groups:
+                return groups[obj]
             if "kpi" in obj.tags:
                 return "kpi"
             return None
@@ -1892,6 +1895,13 @@ class ReportView(Viewer):
                     sizing_mode="stretch_width",
                     css_classes=["fd-report-kpis"],
                 )
+            stylesheets = []
+            if isinstance(kind, CompactGroup):
+                stylesheets = [
+                    ":host { container-type: inline-size; }" + kind.css('[id^="flexbox"]')
+                ]
+            if row.stylesheets != stylesheets:
+                row.stylesheets = stylesheets
             rows.append(row)
         return rows
 

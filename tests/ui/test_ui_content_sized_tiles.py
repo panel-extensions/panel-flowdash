@@ -35,18 +35,40 @@ def _items(page):
     return page.locator(".muuri-grid-item").evaluate_all(_ITEMS)
 
 
-def test_compact_first_row_keeps_the_left_edge_and_all_later_rows(page):
-    page.set_viewport_size({"width": 1920, "height": 960})
+def _assert_compact_lines(boxes, left, width, columns, counts):
+    step = (width + TILE_GUTTER) / columns
+    top = -1
+    start = 0
+    for count in counts:
+        line = boxes[start : start + count]
+        assert line[0]["y"] > top
+        top = line[0]["y"]
+        for i, box in enumerate(line):
+            assert box["y"] == pytest.approx(top, abs=1)
+            assert box["x"] == pytest.approx(left + i * step, abs=1)
+            assert box["width"] == pytest.approx(step - TILE_GUTTER, abs=1)
+        start += count
+    assert start == len(boxes)
+
+
+def test_compact_groups_restart_after_a_mixed_row_in_dashboard_report_and_html(page):
+    page.set_viewport_size({"width": 1920, "height": 1200})
     editor = FlowDash({CHART: chart}, notifications=False, editable=False)
-    widths = [25, 25, 25, 25, 50, 50, 100]
+    widths = [25] * 7 + [50, 50] + [25] * 4
+    labels = [f"Metric {i:02}" for i in range(len(widths))]
     editor.load_model(
         AssetModel(
             asset_id="d1",
             user_id="alice",
             title="KPIs",
-            items=[AssetItem(str(i), CHART if i == 5 else KPI) for i in range(len(widths))],
+            items=[
+                AssetItem(f"tile{i}", KPI, config={"label": label})
+                if i != 8
+                else AssetItem("tile8", CHART)
+                for i, label in enumerate(labels)
+            ],
             tile_layout=[
-                {"index": i, "width": w, "height": 130, "instance_id": str(i)}
+                {"index": i, "width": w, "height": 130, "instance_id": f"tile{i}"}
                 for i, w in enumerate(widths)
             ],
         )
@@ -55,83 +77,61 @@ def test_compact_first_row_keeps_the_left_edge_and_all_later_rows(page):
     tiles = page.locator(".muuri-grid-item .flowdash-tile")
     frames = [tiles.nth(i) for i in range(len(widths))]
     before = stable_boxes(frames, page)
-    assert before[0]["width"] > 400
     saved = editor.layout
     in_session(page, editor, lambda: setattr(editor.settings, "compact_rows", True))
-    wait_until(lambda: frames[0].bounding_box()["width"] == KPI_MAX_WIDTH, page=page, timeout=8000)
+    wait_until(lambda: frames[0].bounding_box()["width"] <= KPI_MAX_WIDTH, page)
     after = stable_boxes(frames, page)
-    for i in range(4):
-        assert after[i]["width"] == KPI_MAX_WIDTH
-        expected_x = after[0]["x"] + i * (KPI_MAX_WIDTH + TILE_GUTTER)
-        assert after[i]["x"] == pytest.approx(expected_x, abs=1)
-    assert after[0]["x"] == pytest.approx(before[0]["x"], abs=1)
-    for i in (4, 5, 6):
-        assert after[i]["width"] == pytest.approx(before[i]["width"], abs=0.01)
-        assert after[i]["x"] == pytest.approx(before[i]["x"], abs=0.01)
+    left, width = before[0]["x"], before[7]["width"] * 2 + TILE_GUTTER
+    _assert_compact_lines(after[:7], left, width, 6, [1, 6])
+    _assert_compact_lines(after[9:], left, width, 6, [4])
+    for i in (7, 8):
+        assert after[i]["width"] == before[i]["width"]
+        assert after[i]["x"] == before[i]["x"]
+        assert after[6]["y"] < after[i]["y"] < after[9]["y"]
     assert editor.layout == saved
-
-    page.set_viewport_size({"width": 1200, "height": 960})
-    narrow = stable_boxes(frames, page)
-    assert narrow[0]["width"] < KPI_MAX_WIDTH
     in_session(page, editor, lambda: setattr(editor.settings, "compact_rows", False))
-    restored = stable_boxes(frames, page)
-    for i in range(4):
-        assert restored[i]["width"] == pytest.approx(narrow[i]["width"], abs=0.01)
-        assert restored[i]["x"] == pytest.approx(narrow[i]["x"], abs=0.01)
+    for restored, original in zip(stable_boxes(frames, page), before, strict=True):
+        assert restored == pytest.approx(original, abs=0.1)
 
-
-def test_mixed_first_row_across_dashboard_report_and_html(page):
-    page.set_viewport_size({"width": 1920, "height": 960})
-    editor = FlowDash({CHART: chart}, notifications=False, editable=False)
-    editor.import_dashboard("""\
-flowdash: 1
-title: Results
-nodes:
-  a: {component: Widgets/KPI, position: [0, 0]}
-  note: {component: Text/Markdown, config: {text: Last quarter}, position: [300, 0]}
-  plot: {component: Test/chart, position: [600, 0]}
-  b: {component: Widgets/KPI, config: {label: Later}, position: [0, 200]}
-layout:
-  tiles:
-  - {node: a, width: 30}
-  - {node: note, width: 30}
-  - {node: plot, width: 40}
-  - {node: b, width: 100}
-""")
-    serve_component(page, editor)
-    tiles = page.locator(".muuri-grid-item .flowdash-tile")
-    frames = [tiles.nth(i) for i in range(4)]
-    before = stable_boxes(frames, page)
     in_session(page, editor, lambda: setattr(editor.settings, "compact_rows", True))
-    wait_until(lambda: frames[0].bounding_box()["width"] == 320, page)
-    after = stable_boxes(frames, page)
-    assert [box["width"] for box in after[:2]] == [320, 480]
-    assert [box["x"] for box in after] == [box["x"] for box in before]
-    assert [box["width"] for box in after[2:]] == [box["width"] for box in before[2:]]
-
     in_session(page, editor, lambda: setattr(editor, "surface", "report"))
-    row = page.locator(".fd-report-kpis")
-    first, note, later = stable_boxes(
-        [
-            row.locator(".fd-report-kpi"),
-            row.locator(".fd-report-text"),
-            page.locator(".fd-report-kpi").filter(has_text="Later"),
-        ],
-        page,
-    )
-    assert first["width"] == 320
-    assert first["x"] == later["x"]
-    assert note["x"] == first["x"] + 320 + TILE_GUTTER
-    assert note["width"] == 480
-    assert later["width"] > 480
+    for selector in (".fd-report-kpi", ".fd-kpi"):
+        cards = [
+            page.locator(selector).filter(has_text=label)
+            for i, label in enumerate(labels)
+            if i != 8
+        ]
+        boxes = stable_boxes(cards, page)
+        left, width = boxes[7]["x"], boxes[7]["width"]
+        assert width > 800
+        _assert_compact_lines(boxes[:7], left, width, 3, [1, 3, 3])
+        _assert_compact_lines(boxes[8:], left, width, 3, [1, 3])
+        if selector == ".fd-report-kpi":
+            page.set_content(export_report(editor, "html").data.decode())
 
-    html = export_report(editor, "html").data.decode()
-    page.set_content(html)
-    first, later = stable_boxes([page.locator(".fd-kpi").nth(i) for i in range(2)], page)
-    assert first["width"] == 320
-    assert first["x"] == later["x"]
-    assert stable_box(page.locator(".fd-compact .fd-text"), page)["width"] == 480
-    assert later["width"] > 480
+    page.set_viewport_size({"width": 640, "height": 1000})
+    boxes = stable_boxes(cards[:8], page)
+    _assert_compact_lines(boxes[:7], boxes[7]["x"], boxes[7]["width"], 2, [1, 2, 2, 2])
+
+
+def test_narrow_rows_keep_their_saved_columns(page):
+    page.set_viewport_size({"width": 1200, "height": 960})
+    editor = FlowDash(notifications=False, editable=False)
+    editor.load_model(
+        AssetModel(
+            asset_id="d1",
+            user_id="alice",
+            title="KPIs",
+            items=[AssetItem(str(i), KPI) for i in range(4)],
+            tile_layout=[{"index": i, "width": 25, "instance_id": str(i)} for i in range(4)],
+        )
+    )
+    serve_component(page, editor)
+    frames = [page.locator(".muuri-grid-item .flowdash-tile").nth(i) for i in range(4)]
+    before = stable_boxes(frames, page)
+    assert before[0]["width"] < KPI_MAX_WIDTH
+    in_session(page, editor, lambda: setattr(editor.settings, "compact_rows", True))
+    assert stable_boxes(frames, page) == before
 
 
 def test_compact_rows_apply_in_view_mode_only(page):
@@ -152,15 +152,16 @@ report:
 """)
     serve_component(page, editor)
     frame = page.locator(".muuri-grid-item .flowdash-tile")
-    assert stable_box(frame, page)["width"] == KPI_MAX_WIDTH
+    assert 0 < stable_box(frame, page)["width"] <= KPI_MAX_WIDTH
     in_session(page, editor, lambda: setattr(editor, "surface", "report"))
     report_card = page.locator(".fd-report-kpi")
-    assert stable_box(report_card, page)["width"] == KPI_MAX_WIDTH
+    compact_width = stable_box(report_card, page)["width"]
+    assert 0 < compact_width <= KPI_MAX_WIDTH
     in_session(page, editor, lambda: setattr(editor.settings, "compact_rows", False))
     wait_until(lambda: report_card.bounding_box()["width"] > KPI_MAX_WIDTH, page, timeout=8000)
     # Changing the app default doesn't record an edit that would also refresh the report.
     in_session(page, editor, lambda: setattr(editor, "compact_rows", True))
-    wait_until(lambda: report_card.bounding_box()["width"] == KPI_MAX_WIDTH, page, timeout=8000)
+    wait_until(lambda: report_card.bounding_box()["width"] == compact_width, page, timeout=8000)
     in_session(page, editor, lambda: setattr(editor, "surface", "workspace"))
     in_session(page, editor, lambda: editor.param.update(editable=True, mode="dashboard"))
     handle = page.locator(".muuri-grid-item .muuri-handle.resize")

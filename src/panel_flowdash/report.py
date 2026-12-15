@@ -30,13 +30,15 @@ import copy
 import datetime as dt
 import decimal
 import fractions
+import itertools
 import logging
+import math
 import re
 import typing as t
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 
-from panel_flowdash.auto_layout import layout_rows
+from panel_flowdash.auto_layout import TILE_GUTTER, pack_rows
 from panel_flowdash.groups import GroupError, check_group_id
 from panel_flowdash.port_types import conversion, convert_value, table_conversion
 from panel_flowdash.text_fill import (
@@ -55,6 +57,7 @@ from panel_flowdash.text_fill import (
     segments,
 )
 from panel_flowdash.turns import TURN_ID_PATTERN
+from panel_flowdash.ui.tokens import WIDTH
 
 if t.TYPE_CHECKING:
     from panel_flowdash.editor import FlowDash
@@ -507,36 +510,89 @@ def shows_table(editor: FlowDash, item: dict, block: Mapping) -> bool:
     return describe_object(getattr(state, spec.outputs[0].name, None)) is None
 
 
-def first_row_widths(editor: FlowDash, report: ResolvedReport) -> dict[str, int]:
-    """Width limits for the first row of tiles, ignoring introductory report prose."""
+@dataclass(frozen=True)
+class CompactGroup:
+    """The width constraints shared by a run of capped report rows, excluding gaps."""
+
+    index: int
+    minimum: int
+    maximum: int
+
+    def css(self, selector: str) -> str:
+        """Match TileGrid's compactRows at each width of the reading column."""
+        gap = TILE_GUTTER
+        rules = []
+        # Report blocks span the reading column. Saved dashboard percentages
+        # determine which tiles share a row, not how wide the report draws them.
+        columns = math.ceil((WIDTH["reading"] + gap) / (self.maximum + gap))
+        for n in range(1, columns + 1):
+            lower = max(self.maximum, (n - 1) * (self.maximum + gap) - gap)
+            minimum = n * (self.minimum + gap) - gap
+            # Counting from the end starts each full line in column one, so
+            # only the first line can be short. FlexBox uses display: contents
+            # on its item wrappers, which must become grid items here.
+            rules.append(f"""
+@container (width > {lower:g}px) and (width >= {minimum}px) {{
+  {selector} {{
+    display: grid !important;
+    grid-template-columns: repeat({n}, minmax(0, {self.maximum}px));
+    justify-content: space-between !important;
+    gap: {gap}px;
+  }}
+  {selector} > * {{ display: block !important; min-width: 0; grid-column: auto; }}
+  {selector} > :where(:nth-last-child({n}n)) {{ grid-column: 1; }}
+}}""")
+        return "".join(rules)
+
+
+def compact_groups(editor: FlowDash, report: ResolvedReport) -> dict[str, CompactGroup]:
+    """Group consecutive capped rows within each run of nodes, group or turn."""
     if not editor.settings.compact_rows:
         return {}
     items = {item["instance_id"]: item for item in editor._tile_items}
+    layout = {entry["instance_id"]: entry for entry in editor.layout}
+    groups = {}
+    seen = set()
+
+    def add(nodes):
+        entries = []
+        limits = {}
+        for iid, block in nodes.items():
+            if iid in seen or iid not in items:
+                continue
+            seen.add(iid)
+            item = items[iid]
+            entry = layout.get(iid, {"instance_id": iid})
+            entries.append(entry)
+            bounds = editor._compact_bounds(item)
+            if bounds is not None and not shows_table(editor, item, block):
+                limits[iid] = bounds
+
+        rows = [[entry["instance_id"] for entry, _ in row] for row in pack_rows(entries)]
+        for capped, run in itertools.groupby(rows, key=lambda row: all(i in limits for i in row)):
+            if not capped:
+                continue
+            ids = [iid for row in run for iid in row]
+            mins, caps = zip(*(limits[iid] for iid in ids), strict=True)
+            # TileGrid enforces a 100 px minimum unless the cap is smaller.
+            cap = min(caps)
+            group = CompactGroup(len(groups), min(cap, max(100, *mins)), cap)
+            groups.update(dict.fromkeys(ids, group))
+
     nodes = {}
     for block in report.blocks:
         kind = block_kind(block)
         if nodes and (kind != "node" or block.get("page_break")):
-            break
+            add(nodes)
+            nodes = {}
         if kind == "node":
             nodes.setdefault(block["node"], block)
         elif kind == "group":
-            nodes = dict.fromkeys(group_members(editor, block["group"]), block)
+            add(dict.fromkeys(group_members(editor, block["group"]), block))
         elif kind == "turn":
-            nodes = dict.fromkeys(turn_outputs(editor, block["turn"]), block)
-        if nodes and kind != "node":
-            break
-
-    layout = {entry["instance_id"]: entry for entry in editor.layout}
-    rows = layout_rows([layout.get(iid, {"instance_id": iid}) for iid in nodes if iid in items])
-    limits = {}
-    for entry in rows[0] if rows else []:
-        iid = entry["instance_id"]
-        item = items[iid]
-        limit = editor._compact_width(item)
-        if limit is None or shows_table(editor, item, nodes[iid]):
-            break
-        limits[iid] = limit
-    return limits
+            add(dict.fromkeys(turn_outputs(editor, block["turn"]), block))
+    add(nodes)
+    return groups
 
 
 def report_blocks(editor: FlowDash) -> ResolvedReport:

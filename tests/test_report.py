@@ -521,21 +521,33 @@ class TestOps:
 
 
 class TestReportView:
-    @pytest.mark.parametrize("first", ["intro", "solo"])
-    def test_compact_only_the_first_row_of_report_tiles(self, editor, first):
-        editor.set_report({"blocks": [{"node": first}, {"group": "regional"}, {"node": "pick"}]})
+    def test_compact_groups_restart_after_sections_and_page_breaks(self, editor):
+        editor.set_report(
+            {
+                "blocks": [
+                    {"node": "intro"},
+                    {"group": "regional"},
+                    {"node": "pick"},
+                ]
+            }
+        )
         editor.settings.compact_rows = True
         editor.editable = False
         editor.surface = "report"
         view = editor.report_view
         view.sync()
-        assert view._node_wrappers[first].max_width == (480 if first == "intro" else None)
-        assert view._node_wrappers["pick"].max_width is None
+        first, section, last = view._blocks.objects
+        assert first.objects == [view._node_wrappers["intro"]]
+        assert "fd-report-section" in section.css_classes
+        assert last.objects == [view._node_wrappers["pick"]]
+        editor.set_report({"blocks": [{"node": "intro"}, {"node": "pick", "page_break": True}]})
+        view.sync()
+        assert len(view._blocks.objects) == 2
         editor.settings.compact_rows = False
         view.sync()
-        assert view._node_wrappers[first].max_width is None
+        assert view._blocks.objects == [view._node_wrappers[i] for i in ("intro", "pick")]
 
-    def test_a_second_row_of_the_same_kind_does_not_compact(self):
+    def test_compact_group_spans_rows_of_different_tile_kinds(self):
         editor = FlowDash(notifications=False, editable=False, compact_rows=True)
         editor.import_dashboard("""\
 flowdash: 1
@@ -543,7 +555,7 @@ title: Totals
 nodes:
   a: {component: Widgets/KPI, position: [0, 0]}
   b: {component: Widgets/KPI, position: [300, 0]}
-  c: {component: Widgets/KPI, position: [600, 0]}
+  c: {component: Text/Markdown, config: {text: Last quarter}, position: [600, 0]}
 layout:
   tiles:
   - {node: a, width: 50}
@@ -553,10 +565,8 @@ layout:
         editor.surface = "report"
         view = editor.report_view
         view.sync()
-        row, later = view._blocks.objects
-        assert [obj.max_width for obj in row.objects] == [320, 320]
-        assert row.justify_content == "flex-start"
-        assert later.max_width is None
+        (row,) = view._blocks.objects
+        assert row.objects == [view._node_wrappers[i] for i in "abc"]
 
     def test_values_are_marked_as_chips_and_stay_literal(self, editor):
         html = render_report_text(editor, "In {{ m.label }} x", value_class="v")

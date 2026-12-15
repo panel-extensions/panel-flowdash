@@ -20,6 +20,7 @@ from panel_flowdash.export.document import (
     Table,
     Text,
 )
+from panel_flowdash.report import CompactGroup
 from panel_flowdash.ui.tokens import GUTTER, RADIUS, TYPE, WIDTH
 
 # The document is a reading column: the reading width with a gutter either side.
@@ -75,11 +76,10 @@ figcaption, .fd-caption { color: var(--fd-muted); font-size: ${small}; margin-to
   padding: 12px 16px;
   break-inside: avoid;
 }
-.fd-compact { display: flex; flex-wrap: wrap; gap: 12px; }
-.fd-compact > * { flex: 1 1 140px; min-width: 0; }
-@media screen {
-  .fd-compact > * { max-width: var(--fd-limit); }
-}
+.fd-compact { container-type: inline-size; margin: 16px 0; }
+.fd-compact > div { display: flex; flex-wrap: wrap; gap: 12px; }
+.fd-compact > div > div { flex: 1 1 160px; min-width: 0; }
+.fd-compact .fd-kpis { margin: 0; }
 .fd-kpi-label { color: var(--fd-muted); font-size: ${small}; }
 .fd-kpi-value { font-size: ${title_lg}; line-height: 1.2; }
 .fd-kpi-detail { color: var(--fd-muted); font-size: ${small}; }
@@ -169,7 +169,7 @@ def _table(block: Table) -> str:
     )
 
 
-def _block(block: Block, level: int, widths: dict[str, int]) -> str:
+def _block(block: Block, level: int, groups: dict[str, CompactGroup]) -> str:
     if isinstance(block, Heading):
         tag = f"h{min(block.level + 1, 4)}"
         return f"<{tag}>{_e(block.text)}</{tag}>"
@@ -203,39 +203,40 @@ def _block(block: Block, level: int, widths: dict[str, int]) -> str:
         title = f"<strong>{_e(block.title)}</strong><br>" if block.title else ""
         return f'<div class="fd-block fd-placeholder">{title}{_e(block.reason)}</div>'
     if isinstance(block, Section):
-        return _section(block, level, widths)
+        return _section(block, level, groups)
     return ""
 
 
-def _blocks(blocks: list[Block], level: int, widths: dict[str, int]) -> str:
+def _blocks(blocks: list[Block], level: int, groups: dict[str, CompactGroup]) -> str:
     def row_kind(block):
-        if getattr(block, "node", None) in widths:
-            return "compact"
+        if group := groups.get(getattr(block, "node", None)):
+            return group
         if isinstance(block, KPI):
             return "kpi"
         return None
 
     parts = []
     for kind, group in itertools.groupby(blocks, key=row_kind):
-        if kind == "compact":
+        if isinstance(kind, CompactGroup):
             tiles = []
-            for node, tile in itertools.groupby(group, key=lambda b: b.node):
-                width = int(widths[node])
-                content = "".join(_block(b, level, widths) for b in tile)
-                tiles.append(f'<div style="--fd-limit: {width}px">{content}</div>')
-            parts.append(f'<div class="fd-compact">{"".join(tiles)}</div>')
+            for _, tile in itertools.groupby(group, key=lambda b: b.node):
+                content = "".join(_block(b, level, groups) for b in tile)
+                tiles.append(f"<div>{content}</div>")
+            parts.append(
+                f'<div class="fd-compact"><div class="fd-group-{kind.index}">{"".join(tiles)}</div></div>'
+            )
         elif kind == "kpi":
             parts.append(f'<div class="fd-kpis">{"".join(_kpi(k) for k in group)}</div>')
         else:
-            parts.extend(_block(block, level, widths) for block in group)
+            parts.extend(_block(block, level, groups) for block in group)
     return "\n".join(p for p in parts if p)
 
 
-def _section(section: Section, level: int, widths: dict[str, int]) -> str:
+def _section(section: Section, level: int, groups: dict[str, CompactGroup]) -> str:
     classes = "fd-section fd-page-break" if section.page_break_before else "fd-section"
     tag = f"h{min(level + 1, 4)}"
     title = f"<{tag}>{_e(section.title)}</{tag}>" if section.title else ""
-    return f'<section class="{classes}">{title}\n{_blocks(section.blocks, level + 1, widths)}</section>'
+    return f'<section class="{classes}">{title}\n{_blocks(section.blocks, level + 1, groups)}</section>'
 
 
 def provenance_html(document: ExportDocument) -> str:
@@ -256,13 +257,20 @@ def provenance_html(document: ExportDocument) -> str:
 
 def write_html(document: ExportDocument) -> str:
     """Return *document* as one self-contained HTML page, with a print stylesheet."""
-    body = _blocks(document.blocks, 1, document.compact_widths)
+    body = _blocks(document.blocks, 1, document.compact_groups)
+    styles = STYLESHEET
+    if document.compact_groups:
+        css = "".join(
+            group.css(f".fd-group-{group.index}")
+            for group in dict.fromkeys(document.compact_groups.values())
+        )
+        styles += f"@media screen {{{css}}}"
     return (
         "<!doctype html>\n"
         '<html lang="en">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f'<meta name="generator" content="{_e(document.provenance.generator)}">\n'
-        f"<title>{_e(document.title)}</title>\n<style>{STYLESHEET}</style>\n</head>\n"
+        f"<title>{_e(document.title)}</title>\n<style>{styles}</style>\n</head>\n"
         f'<body>\n<main>\n<h1 class="fd-title">{_e(document.title)}</h1>\n'
         f"{provenance_html(document)}\n{body}\n</main>\n</body>\n</html>\n"
     )

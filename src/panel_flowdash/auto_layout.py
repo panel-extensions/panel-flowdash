@@ -659,7 +659,7 @@ WHOLE_ROW_KINDS = frozenset({"table", "text"})
 HIDDEN_KINDS = frozenset({"data"})
 #: A view whose default width is at most this many pixels is laid out as a KPI.
 KPI_MAX_WIDTH = 320
-#: Natural content widths in pixels for a compact first row. Maps use the chart kind.
+#: Natural content widths in pixels for compact rows. Maps use the chart kind.
 TILE_MAX_WIDTH = {
     "kpi": KPI_MAX_WIDTH,
     "number": KPI_MAX_WIDTH,

@@ -826,7 +826,7 @@ class _Builder:
                 if editor._tile_box(item).kind == "kpi":
                     blocks = _kpi_from(blocks)
         for b in blocks:
-            if isinstance(b, Heading) and instance_id not in self.compact_widths:
+            if isinstance(b, Heading) and instance_id not in self.compact_groups:
                 continue
             if getattr(b, "node", None) is None and hasattr(b, "node"):
                 b.node = name
@@ -840,7 +840,8 @@ class _Builder:
             if isinstance(last, (Chart, Table, Image)) and not last.caption:
                 last.caption = caption
             else:
-                blocks.append(Text(f"*{markdown_text(caption)}*"))
+                node = name if instance_id in self.compact_groups else None
+                blocks.append(Text(f"*{markdown_text(caption)}*", node=node))
         return blocks
 
     def _shows_table(self, item: dict, block: t.Mapping) -> bool:
@@ -858,7 +859,7 @@ class _Builder:
     def build(self) -> ExportDocument:
         from panel_flowdash.report import (
             block_kind,
-            first_row_widths,
+            compact_groups,
             group_members,
             report_blocks,
             turn_outputs,
@@ -866,8 +867,8 @@ class _Builder:
 
         editor = self.editor
         resolved = report_blocks(editor)
-        self.compact_widths = (
-            first_row_widths(editor, resolved) if self.format in (None, "html") else {}
+        self.compact_groups = (
+            compact_groups(editor, resolved) if self.format in (None, "html") else {}
         )
         body = {b["node"] for b in resolved.blocks if "node" in b}
         filters = [iid for iid in resolved.filters if iid not in body]
@@ -924,7 +925,7 @@ class _Builder:
             title=resolved.title,
             provenance=self.provenance(filters),
             blocks=top,
-            compact_widths={self.names[iid]: width for iid, width in self.compact_widths.items()},
+            compact_groups={self.names[iid]: group for iid, group in self.compact_groups.items()},
         )
 
     def turn(self, turn, turn_outputs) -> list[Block]:

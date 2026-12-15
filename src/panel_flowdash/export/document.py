@@ -7,6 +7,8 @@ import datetime as dt
 import typing as t
 from dataclasses import asdict, dataclass, field, fields
 
+from panel_flowdash.report import CompactGroup
+
 
 @dataclass
 class Heading:
@@ -150,7 +152,7 @@ class ExportDocument:
     title: str
     provenance: Provenance
     blocks: list[Block] = field(default_factory=list)
-    compact_widths: dict[str, int] = field(default_factory=dict)
+    compact_groups: dict[str, CompactGroup] = field(default_factory=dict)
 
     def walk(self) -> t.Iterator[Block]:
         """Yield every block, those in sections included, in document order."""
@@ -165,15 +167,17 @@ class ExportDocument:
 
     def to_dict(self) -> dict[str, t.Any]:
         """Return the document as JSON-serializable data, bytes as base64 and each block with its ``type``."""
-        return {
+        data = {
             "title": self.title,
-            **({"compact_widths": self.compact_widths} if self.compact_widths else {}),
             "provenance": {
                 **asdict(self.provenance),
                 "generated_at": self.provenance.generated_at.isoformat(),
             },
             "blocks": [_block_dict(block) for block in self.blocks],
         }
+        if self.compact_groups:
+            data["compact_groups"] = {k: asdict(v) for k, v in self.compact_groups.items()}
+        return data
 
 
 def _block_dict(block: Block) -> dict[str, t.Any]:
