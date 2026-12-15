@@ -69,7 +69,8 @@ MENU_CSS = f"""
 DANGER_LAST_CSS = """
 .MuiMenu-list .MuiMenuItem-root:last-of-type,
 .MuiMenu-list .MuiMenuItem-root:last-of-type > .MuiIcon-root:first-child,
-.MuiMenu-list .MuiMenuItem-root:last-of-type > .MuiSvgIcon-root:first-child {
+.MuiMenu-list .MuiMenuItem-root:last-of-type > .MuiSvgIcon-root:first-child,
+.MuiMenu-list .MuiMenuItem-root:last-of-type > .MuiListItemIcon-root {
   color: var(--mui-palette-error-main);
 }
 """
