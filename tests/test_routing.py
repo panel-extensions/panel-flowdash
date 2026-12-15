@@ -19,6 +19,7 @@ from panel_flowdash.routing import (
     trailing_slash_redirect,
     url_prefix,
 )
+from panel_flowdash.ui.compiled import prefixed
 
 
 class FakeLocation(param.Parameterized):
@@ -94,12 +95,15 @@ def test_an_absolute_route_url_has_the_pages_scheme_and_host(location, served_un
     )
 
 
-def test_a_proxy_root_from_the_request_is_part_of_the_prefix(served_under):
-    served_under("/w/x")
-    request = types.SimpleNamespace(proxy_root_path="/proxy")
-    pn.state.curdoc._session_context = lambda: types.SimpleNamespace(request=request)
-    assert url_prefix() == "/proxy/w/x"
-    assert route_url("/admin") == "/proxy/w/x/admin"
+@pytest.mark.parametrize("root", ["/proxy", ""])
+def test_routes_and_resources_use_the_requests_proxy_root(served_under, root):
+    served_under("/w/x", "/fallback")
+    request = types.SimpleNamespace(proxy_root_path=root)
+    doc = pn.state.curdoc
+    doc._session_context = lambda: types.SimpleNamespace(request=request)
+    assert url_prefix() == f"{root}/w/x"
+    assert route_url("/admin") == f"{root}/w/x/admin"
+    assert prefixed("static/app.js", doc) == f"{root}/w/x/static/app.js"
 
 
 @pytest.mark.parametrize("prefix", ["", "/fd"])
