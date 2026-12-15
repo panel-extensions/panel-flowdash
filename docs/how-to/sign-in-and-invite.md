@@ -67,21 +67,31 @@ Admins named either way show a lock in Admin › Users, on the person who signs
 in as that name: they can't be demoted or revoked there. Admins made in Admin ›
 Users are kept in the user directory and can be changed there. Who is admin is
 read again when a page opens and before every change in Admin › Users, so
-taking someone out of `general.admins`, `FLOWDASH_ADMINS` or the directory
-applies to their next page and their next change.
+taking someone out of `general.admins`, `FLOWDASH_ADMINS`, an admin group or
+the directory applies to their next page and their next change.
 
 Without any admin, `flowdash serve` prints a one-time admin link instead: the
 first person who opens it while signed in becomes the admin, recorded in
 `general.admins`. The link is only offered, and only accepted, when every
-place an admin could be named (the project file, `FLOWDASH_ADMINS` and the
-user directory) can be read and names no one.
+place an admin could be named (the project file, its admin groups,
+`FLOWDASH_ADMINS` and the user directory) can be read and names no one.
 `flowdash serve --admin-link` offers it even when admins exist, but still not
 while one of those places can't be read.
-Admin groups (`permissions.admin_groups`, or `admin_groups` in code) work as
-before: they make the people in them admins once they are in, but they don't
-let anyone in, and they don't let anyone change Admin › Users. With invites
-on, invite them or name them as above. Admin groups also stop the admin link
-from being offered, as before.
+Admin groups (`permissions.admin_groups`, or `admin_groups` in code) make the
+people in them admins, and admins always get in, whatever the mode. A group
+counts wherever it comes from: the sign-in provider's claims (as
+`group_claims` and `group_map` say), a trusted proxy's group header, the
+`resolve_groups` callback, `permissions.people` or `user_groups`, or the
+groups given in Admin › Users. The one exception is the sign-in gate itself:
+it runs before a page exists, so a proxy's group header can't count there, and
+with access limited to invites a header admin group doesn't let anyone in who
+has no membership. The admin groups and the person's groups are
+worked out again from their sign-in, with the permissions as the file says
+now, when they sign in, when a page opens and before every change in Admin ›
+Users: a group taken away, a claim no longer in `group_claims` or a header no
+longer configured stops making them admin at once. While the permissions or
+the person's groups in the directory can't be read, nobody but the admins
+named in `general.admins` or `FLOWDASH_ADMINS` gets in.
 
 ## Choose who can sign in
 
@@ -140,7 +150,9 @@ refused. Since nobody can then tell who the admins are, Users changes nothing
 and the admin link is refused too, while everyone else still gets in as the
 mode says.
 
-The `permissions` section is not part of this check.
+The `permissions` section only takes part through the admin groups (see
+[Name the first admin](#name-the-first-admin)); while it can't be read,
+everyone not named an admin is refused.
 
 An account whose sign-in comes without a verified email gets in only while
 anyone who signs in may, and not at all with Google, which always gives one.
@@ -153,14 +165,17 @@ Importing a project archive never changes the `users` or `database` sections,
 since either could change who can sign in.
 
 One process serves one app with sign-in limits. If a process builds the
-routes of a second app with another project or database, both refuse everyone
-and the server log says why; serve each app in its own process.
+routes of a second app with another project, database or group policy in code
+(`admin_groups`, `group_claims`, `group_map`, `user_groups`, `resolve_groups`
+and the rest of `AuthConfig`'s group settings), both refuse everyone and the
+server log says why; serve each app in its own process.
 
 ## Invite people
 
 Click **Invite people**, paste one or more addresses (commas, spaces or new
-lines between them), pick **Member** or **Admin**, optionally add a note, and
-click **Create invites and copy links**. The dialog lists one link per person
+lines between them), pick **Member** or **Admin**, optionally pick groups and
+add a note, and click **Create invites and copy links**. The groups are given
+at the first sign-in. The dialog lists one link per person
 to send them, and a message to paste into an email.
 
 The link only explains who invited them and starts the sign-in. The invite
@@ -170,6 +185,26 @@ in; the invite page shows who invited them, and the note, only to that
 address. Invites don't expire; Pending invites shows how old each one is, with
 buttons to copy the link again or remove it. Inviting an address again
 replaces its pending invite.
+
+## Give people groups
+
+The **Groups** column shows each member's groups. Type a name to add one, or
+remove one with its cross; the change is saved at once and logged in Audit.
+These groups count like any other in Permissions, in sharing rules and for the
+models AI offers to some groups only, and they apply at the person's next page
+load. Groups the sign-in provider, the code or the project file's
+`permissions.people` give show first, without a cross: change them where they
+are given. Someone an open mode let in, and a revoked person, have no
+membership to keep groups on.
+
+Someone an admin group makes admin shows a lock when the group comes from the
+sign-in provider, the code or the project file: they can't be demoted or
+revoked in Users, since they would keep their access. Remove them from the
+group where it is given. The groups the provider gave are those recorded at
+the person's last sign-in. Someone made admin by a group given in Users is
+made a member by taking the group away, as long as another admin remains.
+Someone with the Admin role keeps it whatever groups they have, so their
+groups can change freely and **Make member** demotes them as usual.
 
 ## Change roles and revoke access
 

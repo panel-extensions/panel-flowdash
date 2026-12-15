@@ -166,7 +166,7 @@ def _admins_exist(
     """
     try:
         found = [
-            bool(_admin_groups(current_auth_config)),
+            bool(current_auth_config(strict=True).admin_groups),
             bool(_project_admins(project_file, project_dir)),
             _other_admins_exist(),
         ]
@@ -194,19 +194,12 @@ def _project_auth_config(
 
     path = project_file or project_dir / PROJECT_FILE
 
-    def current() -> AuthConfig:
-        # Raises PermissionsUnavailable for a broken file with nothing read before; the
-        # authorize callback then denies.
-        return effective_auth_config(auth_config, project_permissions(path), in_code)
+    def current(strict: bool = False) -> AuthConfig:
+        # Raises PermissionsUnavailable for a broken file with nothing read before, or
+        # with *strict* for any broken file; the authorize callback then denies.
+        return effective_auth_config(auth_config, project_permissions(path, strict), in_code)
 
     return current
-
-
-def _admin_groups(current) -> frozenset[str]:
-    try:
-        return current().admin_groups
-    except Exception:
-        return frozenset()
 
 
 def _resolve_store(
@@ -330,7 +323,7 @@ class Serve(_PanelServe):
     _ssl = False
     _schedule_params: dict | None = None
     _oauth_patterns: list | None = None
-    _current_auth_config: Callable[[], AuthConfig] | None = None
+    _current_auth_config: Callable[..., AuthConfig] | None = None
 
     name = "serve"
     help = "Launch the FlowDash dashboard server from a project directory."
