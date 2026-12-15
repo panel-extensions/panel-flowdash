@@ -198,11 +198,10 @@ def test_the_templates_are_a_labelled_radio_group(page):
 
 def _select_opens_by_keyboard() -> bool:
     """Whether the installed panel-material-ui Select opens from the keyboard (it sets open via onOpen)."""
+    import inspect
     from pathlib import Path
 
-    import panel_material_ui
-
-    jsx = Path(panel_material_ui.__file__).parent / "widgets" / "Select.jsx"
+    jsx = Path(inspect.getfile(pn.ui.Select)).with_name("Select.jsx")
     return jsx.exists() and "onOpen" in jsx.read_text()
 
 

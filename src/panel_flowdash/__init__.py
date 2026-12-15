@@ -3,6 +3,18 @@
 import importlib.metadata
 import warnings
 
+import panel as pn
+import param
+
+# Importing panel.ui selects MaterialUIDesign, which changes default margins.
+# Keep FlowDash's MaterialDesign without overriding a host's choice. Panel scopes
+# config assignments to the current session, so set the global default separately.
+_global_design = param.Parameterized.__getattribute__(pn.config, "design")
+if pn.state.curdoc is not None and pn.config.design is None:
+    pn.config.design = pn.ui.MaterialDesign
+if _global_design is None or _global_design is pn.ui.MaterialDesign:
+    param.Parameterized.__setattr__(pn.config, "design", pn.ui.MaterialDesign)
+
 from panel_flowdash._deprecated import RENAMED_CLASSES, warn_renamed
 from panel_flowdash.asset_store import (
     AssetConflictError,

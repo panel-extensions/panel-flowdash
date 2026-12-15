@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -75,7 +74,7 @@ class HealthPopover(Viewer):
         super().__init__(**params)
         self.pipeline = PipelineStrip()
         self.banner = IssueBanner(health=self.health, on_show=self._show_issues)
-        self.chip = pmui.Button(
+        self.chip = pn.ui.Button(
             label="",
             variant="text",
             size="small",
@@ -86,13 +85,13 @@ class HealthPopover(Viewer):
             stylesheets=[stylesheet("bar-actions")],
         )
         self.chip.on_click(self._toggle)
-        self._ok_note = pmui.Typography(
+        self._ok_note = pn.ui.Typography(
             "Every tile shows current data.",
             variant="body2",
             margin=0,
             sx={"color": "text.secondary"},
         )
-        self.popup = pmui.Popup(
+        self.popup = pn.ui.Popup(
             self.pipeline,
             self._ok_note,
             self.banner._banner,

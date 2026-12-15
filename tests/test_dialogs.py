@@ -1,7 +1,6 @@
 """Unit tests for the shared dialog and menu builders."""
 
 import panel as pn
-import panel_material_ui as pmui
 
 from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.dialogs import (
@@ -38,7 +37,7 @@ class TestMakeDialog:
         assert dialog.actions == [cancel, create]
 
     def test_extra_actions_go_left_after_a_spacer(self):
-        back, cancel, save = pmui.Button(label="Back"), cancel_button(), primary_button("Save")
+        back, cancel, save = pn.ui.Button(label="Back"), cancel_button(), primary_button("Save")
         actions = dialog_actions(save, cancel, extra=[back])
         assert actions[0] is back
         assert isinstance(actions[1], pn.layout.HSpacer)
@@ -51,14 +50,14 @@ class TestMakeDialog:
         assert primary_button("Save").color == "primary"
 
     def test_content_is_flush_with_the_title(self):
-        text = pmui.Typography("Hello", margin=(4, 10, 8, 10))
+        text = pn.ui.Typography("Hello", margin=(4, 10, 8, 10))
         dialog = make_dialog(text, title="T")
         body = dialog_content(dialog)
         assert body.margin == (0, 10)
         assert text.margin == (4, 0, 8, 0)
 
     def test_opening_bumps_the_focus_helper(self):
-        dialog = make_dialog(pmui.TextInput(label="Name"), title="T")
+        dialog = make_dialog(pn.ui.TextInput(label="Name"), title="T")
         focus = next(obj for obj in dialog.objects if isinstance(obj, DialogFocus))
         dialog.open = True
         dialog.open = False
@@ -66,7 +65,7 @@ class TestMakeDialog:
         assert focus.opened == 2
 
     def test_enter_in_a_field_runs_the_primary_action(self):
-        name = pmui.TextInput(label="Name")
+        name = pn.ui.TextInput(label="Name")
         create = primary_button("Create report")
         clicks = []
         create.on_click(clicks.append)
@@ -75,7 +74,7 @@ class TestMakeDialog:
         assert len(clicks) == 1
 
     def test_enter_does_nothing_while_the_primary_action_is_disabled(self):
-        name = pmui.TextInput(label="Name")
+        name = pn.ui.TextInput(label="Name")
         create = primary_button("Create report", disabled=True)
         clicks = []
         create.on_click(clicks.append)
@@ -84,7 +83,7 @@ class TestMakeDialog:
         assert clicks == []
 
     def test_enter_commits_the_typed_text_before_the_primary_action_runs(self):
-        name = pmui.TextInput(label="Name", value="old")
+        name = pn.ui.TextInput(label="Name", value="old")
         create = primary_button("Create")
         seen = []
         create.on_click(lambda _event: seen.append(name.value))
@@ -94,7 +93,7 @@ class TestMakeDialog:
         assert seen == ["new"]
 
     def test_enter_commits_a_password_nested_in_rows(self):
-        password = pmui.PasswordInput(label="Password", value="")
+        password = pn.ui.PasswordInput(label="Password", value="")
         create = primary_button("Save")
         seen = []
         create.on_click(lambda _event: seen.append(password.value))
@@ -104,7 +103,7 @@ class TestMakeDialog:
         assert seen == ["secret"]
 
     def test_enter_leaves_a_parsed_field_value_alone(self):
-        field = pmui.LiteralInput(value=3)
+        field = pn.ui.LiteralInput(value=3)
         create = primary_button("Save")
         make_dialog(field, title="T", primary=create)
         field._process_events({"value_input": "not parsed"})
@@ -112,7 +111,7 @@ class TestMakeDialog:
         assert field.value == 3
 
     def test_enter_in_a_text_area_adds_a_line(self):
-        note = pmui.TextAreaInput(label="Note")
+        note = pn.ui.TextAreaInput(label="Note")
         send = primary_button("Send feedback")
         clicks = []
         send.on_click(clicks.append)
@@ -140,7 +139,7 @@ class TestMenus:
 
 
 def test_footer_buttons_line_up_with_the_content():
-    test = pmui.Button(label="Test", margin=0)
+    test = pn.ui.Button(label="Test", margin=0)
     cancel, save = cancel_button(margin=0), primary_button("Save key", margin=0)
     make_dialog("body", title="Replace the key", primary=save, cancel=cancel, extra=[test])
     assert {button.margin for button in (test, cancel, save)} == {(5, 10)}

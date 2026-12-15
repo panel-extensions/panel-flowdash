@@ -10,7 +10,6 @@ import time
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -496,7 +495,7 @@ class DashboardBar(Viewer):
         # Set by a host FlowDashApp that drives `breakpoint` from `Page.breakpoint`.
         self._page_managed = False
 
-        self.title = pmui.Typography(
+        self.title = pn.ui.Typography(
             variant="subtitle1",
             margin=0,
             sx={
@@ -508,14 +507,14 @@ class DashboardBar(Viewer):
         )
         actions = stylesheet("bar-actions")
         tooltips = stylesheet("bar-tooltips")
-        self.save_state = pmui.Typography(
+        self.save_state = pn.ui.Typography(
             variant="caption",
             sx=_SAVE_STATE_SX,
             margin=0,
             css_classes=["fd-save-state"],
             stylesheets=[actions],
         )
-        self.info_button = pmui.IconButton(
+        self.info_button = pn.ui.IconButton(
             icon="info_outline",
             size="small",
             margin=0,
@@ -527,11 +526,11 @@ class DashboardBar(Viewer):
             stylesheets=[actions],
         )
         self.info_button.on_click(self._on_info_click)
-        self._about = pmui.Typography(
+        self._about = pn.ui.Typography(
             variant="body2", margin=0, sx={"color": "text.secondary", "whiteSpace": "pre-wrap"}
         )
         self._lineage = lineage_pane(margin=(8, 0, 0, 0))
-        self.info_popup = pmui.Popup(
+        self.info_popup = pn.ui.Popup(
             pn.Column(self._about, self._lineage, margin=0, sizing_mode="stretch_width"),
             anchor_origin={"horizontal": "left", "vertical": "bottom"},
             transform_origin={"horizontal": "left", "vertical": "top"},
@@ -555,13 +554,13 @@ class DashboardBar(Viewer):
             align="center",
             styles={"width": "fit-content", "flex": "0 0 auto"},
         )
-        self.description = pmui.Typography(
+        self.description = pn.ui.Typography(
             variant="body2",
             margin=0,
             sx={"color": "text.secondary"},
             styles={"flex-basis": "100%"},
         )
-        self.refresh_label = pmui.Typography(
+        self.refresh_label = pn.ui.Typography(
             variant="caption", sx={"color": "text.secondary"}, margin=0
         )
         self.health = DashboardHealth(editor)
@@ -592,7 +591,7 @@ class DashboardBar(Viewer):
         self._refreshed_at: str | None = None
 
         # Refresh and the period menu sit flush, as one split button.
-        self.refresh_button = pmui.Button(
+        self.refresh_button = pn.ui.Button(
             label="Refresh",
             icon="refresh",
             variant="outlined",
@@ -604,7 +603,7 @@ class DashboardBar(Viewer):
             stylesheets=[actions],
         )
         self.refresh_button.on_click(lambda _event: editor.trigger_refresh())
-        self.refresh_period = pmui.MenuButton(
+        self.refresh_period = pn.ui.MenuButton(
             label="Off",
             variant="outlined",
             size="small",
@@ -623,18 +622,18 @@ class DashboardBar(Viewer):
         )
         self.refresh_period.on_click(self._on_period_chosen)
         # The browser handles the click, as full screen needs the user's gesture.
-        self.fullscreen_button = pmui.IconButton(
+        self.fullscreen_button = pn.ui.IconButton(
             icon="fullscreen",
             description="Full screen",
             size="small",
             margin=(0, 4),
             align="center",
             sx=_ICON_BUTTON_SX,
-            css_classes=[pmui.Fullscreen.TOGGLE_CLASS, "fd-passive", "fd-in-menu"],
+            css_classes=[pn.ui.Fullscreen.TOGGLE_CLASS, "fd-passive", "fd-in-menu"],
             stylesheets=[actions],
         )
         self._syncing = False
-        self.ask_button = pmui.Toggle(
+        self.ask_button = pn.ui.Toggle(
             label="Ask",
             icon="forum",
             icon_size="18px",
@@ -646,7 +645,7 @@ class DashboardBar(Viewer):
             stylesheets=[actions, tooltips],
         )
         self.ask_button.param.watch(self._on_ask_toggled, "value")
-        self.edit_button = pmui.Button(
+        self.edit_button = pn.ui.Button(
             label="Edit",
             icon="edit",
             variant="outlined",
@@ -658,7 +657,7 @@ class DashboardBar(Viewer):
         )
         self.edit_button.on_click(lambda _event: self._edit())
 
-        self.mode_tabs = pmui.RadioButtonGroup(
+        self.mode_tabs = pn.ui.RadioButtonGroup(
             options=_EDIT_TABS,
             value=self._active_tab(),
             size="small",
@@ -671,7 +670,7 @@ class DashboardBar(Viewer):
         self.mode_tabs._allows_none = True
         self.mode_tabs.param.watch(self._on_tab, "value")
         split_disabled = not editor._can_split
-        self.split_button = pmui.Toggle(
+        self.split_button = pn.ui.Toggle(
             label="",
             icon="vertical_split",
             icon_size="18px",
@@ -691,7 +690,7 @@ class DashboardBar(Viewer):
         # on a phone in edit mode, opens or closes the assistant.
         editor.param.watch(lambda *_events: self.sync(), ["surface", "ask"])
         # An icon, so the edit actions keep to one row beside the switches and tabs.
-        self.settings_button = pmui.IconButton(
+        self.settings_button = pn.ui.IconButton(
             icon="tune",
             size="small",
             margin=(0, 4),
@@ -702,7 +701,7 @@ class DashboardBar(Viewer):
             stylesheets=[actions],
         )
         # Discard and Save are quiet icons and Done a text action, so the edit actions stay compact.
-        self.discard_button = pmui.Button(
+        self.discard_button = pn.ui.Button(
             label="Discard",
             icon="undo",
             variant="text",
@@ -715,7 +714,7 @@ class DashboardBar(Viewer):
             stylesheets=[actions, tooltips],
         )
         self.discard_button.on_click(lambda _event: self._confirm_discard())
-        self.save_button = pmui.Button(
+        self.save_button = pn.ui.Button(
             label="Save",
             icon="save",
             variant="text",
@@ -725,7 +724,7 @@ class DashboardBar(Viewer):
             css_classes=["fd-passive", "fd-save"],
             stylesheets=[actions, tooltips, stylesheet("phone-touch")],
         )
-        self.done_button = pmui.Button(
+        self.done_button = pn.ui.Button(
             label="Done",
             icon="check",
             variant="text",
@@ -738,7 +737,7 @@ class DashboardBar(Viewer):
         )
         self.done_button.on_click(lambda _event: self.request_mode("view"))
 
-        self.overflow = pmui.MenuButton(
+        self.overflow = pn.ui.MenuButton(
             icon="more_vert",
             label="",
             variant="text",
@@ -751,7 +750,7 @@ class DashboardBar(Viewer):
             stylesheets=menu_stylesheets(),
         )
         self.overflow.on_click(self._on_overflow)
-        self._divider = pmui.Divider(
+        self._divider = pn.ui.Divider(
             orientation="vertical",
             height=24,
             margin=(0, 8),
@@ -761,7 +760,7 @@ class DashboardBar(Viewer):
         )
         # The menu cannot start a browser download itself, so a hidden button
         # receives the file and saves it as soon as its data arrives.
-        self.download_button = pmui.FileDownload(
+        self.download_button = pn.ui.FileDownload(
             callback=editor._download_callback,
             filename="dashboard.json",
             auto=True,
@@ -1105,7 +1104,7 @@ class DashboardBar(Viewer):
             if editor._tile_items:
                 rest += [None, _CLEAR]
 
-        # pmui.MenuButton renders dividers (None) only and has no non-interactive
+        # pn.ui.MenuButton renders dividers (None) only and has no non-interactive
         # section headers, so related links are separated by a divider here while
         # the breadcrumb menu groups them under "Related".
         sections = [section for section in (top, related, rest) if section]
@@ -1529,7 +1528,7 @@ class DashboardBar(Viewer):
     def _confirm_leave(self):
         """Ask what to do with unsaved changes before returning to view mode."""
         keep = cancel_button("Keep editing")
-        discard = pmui.Button(label="Leave without saving", color="error", variant="text")
+        discard = pn.ui.Button(label="Leave without saving", color="error", variant="text")
         save = primary_button("Save and leave")
         answered = threading.Lock()
 
@@ -1590,7 +1589,7 @@ class DashboardBar(Viewer):
 
     def open_import(self):
         """Ask for a dashboard file to replace the canvas with."""
-        chooser = pmui.FileInput(
+        chooser = pn.ui.FileInput(
             label="Choose a file",
             accept=".json,.yaml,.yml",
             icon="upload_file",
@@ -1696,13 +1695,13 @@ _CLEAR = {
 }
 
 
-def fullscreen_toolbar(health_chip: pmui.Button) -> list:
+def fullscreen_toolbar(health_chip: pn.ui.Button) -> list:
     """Return the items shown over a dashboard in full screen: its health and an exit button.
 
     The chip follows the text and style of the bar's *health_chip*. The
     dashboard's title is not shown; it names the toolbar for screen readers.
     """
-    chip = pmui.Typography(
+    chip = pn.ui.Typography(
         health_chip.param.label,
         variant="caption",
         # As far from the edge as from the top and bottom, so the pills nest.
@@ -1712,12 +1711,12 @@ def fullscreen_toolbar(health_chip: pmui.Button) -> list:
         css_classes=["fd-fullscreen-chip"],
         stylesheets=[stylesheet("bar-actions")],
     )
-    exit_button = pmui.IconButton(
+    exit_button = pn.ui.IconButton(
         icon="fullscreen_exit",
         description="Exit full screen",
         size="small",
         margin=0,
         align="center",
-        css_classes=[pmui.Fullscreen.EXIT_CLASS],
+        css_classes=[pn.ui.Fullscreen.EXIT_CLASS],
     )
     return [chip, exit_button]

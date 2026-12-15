@@ -8,7 +8,6 @@ import types
 
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from panel.viewable import Viewer
@@ -645,7 +644,7 @@ class TestInspector:
         select_on_canvas(editor._flow, node_id=query)
         body = pn.Column(*editor._inspector._body)
         assert not list(body.select(CodeField))
-        button = next(b for b in body.select(pmui.IconButton) if "fd-edit-spec" in b.css_classes)
+        button = next(b for b in body.select(pn.ui.IconButton) if "fd-edit-spec" in b.css_classes)
         assert button.description == "Edit spec"
         button.clicks += 1
         assert editor.code_panel_open
@@ -661,7 +660,7 @@ class TestInspector:
         def header_button(node):
             select_on_canvas(editor._flow, node_id=node)
             body = pn.Column(*editor._inspector._body)
-            found = [b for b in body.select(pmui.IconButton) if "fd-edit-spec" in b.css_classes]
+            found = [b for b in body.select(pn.ui.IconButton) if "fd-edit-spec" in b.css_classes]
             return found[0].description if found else None
 
         assert header_button(query) == "Edit spec"
@@ -707,7 +706,7 @@ class TestInspector:
         select_on_canvas(editor._flow, node_id=query)
         body = pn.Column(*editor._inspector._body)
         assert not list(body.select(CodeField))
-        button = next(b for b in body.select(pmui.IconButton) if "fd-edit-spec" in b.css_classes)
+        button = next(b for b in body.select(pn.ui.IconButton) if "fd-edit-spec" in b.css_classes)
         button.clicks += 1
         assert editor.mode == "wiring"
         assert active_tab(editor) == "Spec"
@@ -1222,7 +1221,7 @@ class TestSpecTab:
         editor._inspector.open_tab(query, "Spec")
         assert not editor.code_panel_open
         note = spec_tab(editor)[0]
-        buttons = {b.label: b for b in note.select(pmui.Button)}
+        buttons = {b.label: b for b in note.select(pn.ui.Button)}
         # The header's edit button opens it below.
         assert set(buttons) == {"Open in sidecar"}
         buttons["Open in sidecar"].clicks += 1

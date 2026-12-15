@@ -736,9 +736,18 @@ class UsageLedger:
         return self.people_spent(model_id).get(user, 0.0) if user else 0.0
 
     def see(
-        self, user: str, groups: t.Iterable[str] = (), when: dt.datetime | None = None
+        self,
+        user: str,
+        groups: t.Iterable[str] = (),
+        when: dt.datetime | None = None,
+        *,
+        provider_groups: t.Iterable[str] = (),
     ) -> None:
-        """Note that *user*, a member of *groups*, opened the app."""
+        """Note that *user*, a member of *groups*, opened the app.
+
+        *provider_groups* are those of *groups* the sign-in provider and the
+        ``resolve_groups`` callback gave, which Admin > Users can't take away.
+        """
         try:
             with self._lock():
                 data = self._read()
@@ -749,6 +758,7 @@ class UsageLedger:
                     **(known if isinstance(known, dict) else {}),
                     "last_seen": (when or dt.datetime.now(dt.UTC)).isoformat(timespec="seconds"),
                     "groups": sorted(groups),
+                    "provider_groups": sorted(provider_groups),
                 }
                 self._write(data)
         except OSError as exc:

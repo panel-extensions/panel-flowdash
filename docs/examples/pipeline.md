@@ -33,9 +33,8 @@ from panel_flowdash import register
 )
 def app(config):
     import panel as pn
-    import panel_material_ui as pmui
 
-    count = pmui.IntInput(label="Count", value=5, start=1, end=100)
+    count = pn.ui.IntInput(label="Count", value=5, start=1, end=100)
     config.numbers = pn.bind(lambda n: list(range(1, n + 1)), count)
     return count
 ```

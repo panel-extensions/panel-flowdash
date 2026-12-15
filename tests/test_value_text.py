@@ -407,14 +407,14 @@ class Notifications:
 def test_a_toast_never_shows_a_password(monkeypatch, caplog):
     area = Notifications()
     monkeypatch.setattr(
-        util_module, "pn", SimpleNamespace(state=SimpleNamespace(notifications=area))
+        util_module, "pn", SimpleNamespace(state=SimpleNamespace(notifications=area), ui=pn.ui)
     )
     notify("error", f"Could not load the dashboard: {CONNECT_ERROR}")
     assert area.shown == [
         "Could not load the dashboard: cannot connect to postgresql://u:***@h/db"
     ]
     monkeypatch.setattr(
-        util_module, "pn", SimpleNamespace(state=SimpleNamespace(notifications=None))
+        util_module, "pn", SimpleNamespace(state=SimpleNamespace(notifications=None), ui=pn.ui)
     )
     notify("error", CONNECT_ERROR)
     assert "SECRET" not in caplog.text and "u:***@h" in caplog.text

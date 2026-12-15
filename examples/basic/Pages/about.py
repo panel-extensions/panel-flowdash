@@ -1,14 +1,13 @@
 """An about page with reactive content."""
 
 import panel as pn
-import panel_material_ui as pmui
 
 from panel_flowdash import register
 
 
 @register(page=True, title="About")
 def app():
-    counter = pmui.IntInput(label="Visit count", value=0, start=0)
+    counter = pn.ui.IntInput(label="Visit count", value=0, start=0)
     message = pn.pane.Markdown()
 
     def _update(event):

@@ -7,7 +7,6 @@ import time
 import numpy as np
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from panel.viewable import Viewer
@@ -521,7 +520,7 @@ class TestCodePanel:
         select_on_canvas(editor._flow, node_id=node)
         body = pn.Column(*editor._inspector._body)
         assert not list(body.select(SpecEditor))
-        button = next(b for b in body.select(pmui.IconButton) if "fd-edit-spec" in b.css_classes)
+        button = next(b for b in body.select(pn.ui.IconButton) if "fd-edit-spec" in b.css_classes)
         button.clicks += 1
         panel = editor.code_panel
         assert (panel.instance_id, panel.field) == (node, "spec")

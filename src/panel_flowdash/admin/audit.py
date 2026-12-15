@@ -14,7 +14,6 @@ import io
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -146,7 +145,7 @@ class AuditAdmin(Viewer):
         self._app: FlowDashApp | None = current_app()
         self._entries: list[dict[str, t.Any]] = []
         self._selects = {
-            name: pmui.Select(
+            name: pn.ui.Select(
                 label=label,
                 options={"All": ALL},
                 value=ALL,
@@ -163,7 +162,7 @@ class AuditAdmin(Viewer):
         }
         for name, widget in self._selects.items():
             widget.link(self, value=name, bidirectional=True)
-        self._since = pmui.Select(
+        self._since = pn.ui.Select(
             label="Time",
             options=SINCE,
             value=0,
@@ -172,14 +171,14 @@ class AuditAdmin(Viewer):
             css_classes=["flowdash-audit-since"],
         )
         self._since.link(self, value="since", bidirectional=True)
-        self._refresh = pmui.Button(
+        self._refresh = pn.ui.Button(
             label="Refresh",
             icon="refresh",
             variant="text",
             margin=0,
             on_click=lambda _e: self.refresh(),
         )
-        self._download = pmui.FileDownload(
+        self._download = pn.ui.FileDownload(
             callback=self._csv_file,
             filename="audit.csv",
             label="Export CSV",
@@ -189,7 +188,7 @@ class AuditAdmin(Viewer):
             css_classes=["flowdash-audit-export"],
         )
         self._count = caption("", styles={"white-space": "nowrap"})
-        self._alert = pmui.Alert(
+        self._alert = pn.ui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
         filters = toolbar(

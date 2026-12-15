@@ -17,7 +17,6 @@ import logging
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 from panel.viewable import Viewer
 
 from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND
@@ -87,8 +86,8 @@ class _ChatDialog(Viewer):
         self._open_dashboard = open_dashboard
         self._on_done = on_done
         self._done: str | None = None
-        self.title = pmui.TextInput(label=self.title_label, sizing_mode="stretch_width")
-        self.status = pmui.Typography(
+        self.title = pn.ui.TextInput(label=self.title_label, sizing_mode="stretch_width")
+        self.status = pn.ui.Typography(
             "",
             variant="body2",
             visible=False,
@@ -188,7 +187,7 @@ class AddTargetDialog(_ChatDialog):
     """Asks where a chat's answer goes: a new dashboard or report, or a recent one, the last pick first."""
 
     def __init__(self, ops, open_dashboard=None, on_done=None, **params):
-        self.target = pmui.Select(
+        self.target = pn.ui.Select(
             label="Add to",
             groups={"New": {"New dashboard": NEW_DASHBOARD}},
             value=NEW_DASHBOARD,
@@ -260,17 +259,17 @@ class MakeDashboardDialog(_ChatDialog):
     confirm_label = "Make"
 
     def __init__(self, ops, open_dashboard=None, on_done=None, **params):
-        self.kind = pmui.RadioButtonGroup(
+        self.kind = pn.ui.RadioButtonGroup(
             options={"Dashboard": DASHBOARD_KIND, "Report": REPORT_KIND},
             value=DASHBOARD_KIND,
             size="small",
             margin=m(0, 4, 3, 4),
             css_classes=["fd-make-kind"],
         )
-        self.picked = pmui.CheckBoxGroup(
+        self.picked = pn.ui.CheckBoxGroup(
             options={}, value=[], inline=False, margin=m(0, 4), css_classes=["fd-make-answers"]
         )
-        self.empty = pmui.Typography(
+        self.empty = pn.ui.Typography(
             "This chat has no answers to make a dashboard from yet.",
             variant="body2",
             visible=False,

@@ -5,7 +5,6 @@ from __future__ import annotations
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -95,7 +94,7 @@ class SourceChip(Viewer):
         self._on_change = on_change
         self.chip = role_chip("", "scope", selected=True, css_classes=["flowdash-home-source"])
         self.chip.param.watch(self._toggle_popup, "clicks")
-        self.search = pmui.TextInput(
+        self.search = pn.ui.TextInput(
             placeholder="Search tables",
             size="small",
             sizing_mode="stretch_width",
@@ -104,7 +103,7 @@ class SourceChip(Viewer):
             css_classes=["flowdash-home-source-search"],
         )
         self.search.param.watch(self._on_search, "value_input")
-        self.menu = pmui.MenuList(
+        self.menu = pn.ui.MenuList(
             items=[],
             dense=True,
             highlight=False,
@@ -115,7 +114,7 @@ class SourceChip(Viewer):
             css_classes=["flowdash-home-source-tables"],
             on_click=self._on_item,
         )
-        self.popup = pmui.Popup(
+        self.popup = pn.ui.Popup(
             self.search,
             self.menu,
             anchor_origin={"horizontal": "left", "vertical": "bottom"},

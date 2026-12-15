@@ -17,7 +17,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import panel as pn
-import panel_material_ui as pmui
 
 from panel_flowdash import users
 
@@ -187,7 +186,7 @@ def _page(body: str, buttons: list, branding: Branding, css_class: str) -> pn.vi
         margin=0,
     )
     theme = {"palette": {"primary": {"main": branding.primary}}} if branding.primary else {}
-    return pmui.Container(
+    return pn.ui.Container(
         card,
         theme_config=theme,
         stylesheets=[_PAGE_CSS],
@@ -198,8 +197,8 @@ def _page(body: str, buttons: list, branding: Branding, css_class: str) -> pn.vi
 
 def _button(
     label: str, href: str, *, primary: bool = True, icon: str | None = None
-) -> pmui.Button:
-    return pmui.Button(
+) -> pn.ui.Button:
+    return pn.ui.Button(
         label=label,
         href=href,
         icon=icon,

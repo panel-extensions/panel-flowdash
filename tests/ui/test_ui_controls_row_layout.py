@@ -4,7 +4,6 @@ import dataclasses
 import itertools
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from panel.viewable import Viewer
@@ -37,7 +36,7 @@ class StatePicker(Viewer):
 
     def __panel__(self):
         return _wrapped(
-            pmui.Select.from_param(
+            pn.ui.Select.from_param(
                 self.param.state, label="State", searchable=True, sizing_mode="stretch_width"
             )
         )
@@ -49,7 +48,7 @@ class ProjectPicker(Viewer):
 
     def __panel__(self):
         return _wrapped(
-            pmui.AutocompleteInput.from_param(
+            pn.ui.AutocompleteInput.from_param(
                 self.param.project,
                 options=["Alpha", "Beta"],
                 label="Project",

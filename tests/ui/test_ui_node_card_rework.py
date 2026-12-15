@@ -5,7 +5,6 @@ import threading
 
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from panel.tests.util import wait_until
@@ -100,7 +99,7 @@ def test_stacked_card_interactions_handles_and_popout(page, scheme, monkeypatch,
                 lambda _e: threads.add(threading.current_thread().name), "object"
             )
         editors.append(editor)
-        return pmui.Page(main=[editor], dark_theme=scheme == "dark")
+        return pn.ui.Page(main=[editor], dark_theme=scheme == "dark")
 
     serve_component(page, app)
     editor = editors[0]
@@ -321,7 +320,7 @@ def test_card_shrinks_once_a_shorter_table_settles(page):
         editor.add_component("Demo/rows", instance_id="rows", position=(40, 40))
         editors.append(editor)
         docs.append(pn.state.curdoc)
-        return pmui.Page(main=[editor])
+        return pn.ui.Page(main=[editor])
 
     serve_component(page, app)
     editor = editors[0]

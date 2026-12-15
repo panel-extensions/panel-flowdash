@@ -1,7 +1,9 @@
+/* While a section's navigation stays in view, the script hides what is beside
+   it instead of the whole main view. */
 .main-content {
   transition: opacity 150ms ease-out;
 }
-:host([data-fd-navigating]) .main-content {
+:host([data-fd-navigating]:not([data-fd-keep-section-nav])) .main-content {
   opacity: 0;
   visibility: hidden;
   transition: none;
@@ -19,7 +21,9 @@
 }
 .fd-nav-bar {
   position: absolute;
-  inset: 0 0 auto 0;
+  top: var(--fd-nav-bar-top, 0px);
+  left: 0;
+  right: 0;
   height: 3px;
   overflow: hidden;
   background: color-mix(in srgb, var(--fd-nav-primary, #0072B5) 18%, transparent);

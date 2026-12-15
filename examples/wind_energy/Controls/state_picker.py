@@ -1,7 +1,6 @@
 """A state selector whose choice is published from a Parameter."""
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 
 from panel_flowdash import register
@@ -60,6 +59,6 @@ class app(pn.viewable.Viewer):
         self._update_options()
 
     def __panel__(self):
-        return pmui.Select.from_param(
+        return pn.ui.Select.from_param(
             self.param.state, label="State", searchable=True, sizing_mode="stretch_width"
         )

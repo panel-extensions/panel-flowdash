@@ -1,6 +1,6 @@
 """Builds FlowDash's dropdown menus so every menu has the same rows, icons and danger entry.
 
-panel-material-ui renders a :class:`~panel_material_ui.MenuButton`'s menu
+panel-material-ui renders a :class:`~panel.ui.MenuButton`'s menu
 inside the button's own shadow root, so these conventions travel as a
 stylesheet on each menu component rather than as page-wide CSS:
 
@@ -19,7 +19,7 @@ stylesheet on each menu component rather than as page-wide CSS:
 
 from __future__ import annotations
 
-import panel_material_ui as pmui
+import panel as pn
 
 from panel_flowdash.ui.compiled import stylesheet
 
@@ -45,8 +45,8 @@ def with_danger_last(items: list) -> list:
     return list(items)
 
 
-def menu_button(*, danger_last: bool = False, **params) -> pmui.MenuButton:
-    """Make a :class:`panel_material_ui.MenuButton` whose menu follows the shared conventions.
+def menu_button(*, danger_last: bool = False, **params) -> pn.ui.MenuButton:
+    """Make a :class:`panel.ui.MenuButton` whose menu follows the shared conventions.
 
     Not used by the existing menus, which share :func:`menu_stylesheets`; it is the
     way for new menus (such as move and copy) to adopt the conventions.
@@ -55,4 +55,4 @@ def menu_button(*, danger_last: bool = False, **params) -> pmui.MenuButton:
         *menu_stylesheets(danger_last=danger_last),
         *params.get("stylesheets", []),
     ]
-    return pmui.MenuButton(**params)
+    return pn.ui.MenuButton(**params)

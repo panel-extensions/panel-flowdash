@@ -94,7 +94,7 @@ def bundle_path(name: str) -> pathlib.Path:
 
 def externals() -> list[str]:
     """Return the modules a bundle imports from the panel-material-ui bundle."""
-    from panel_material_ui.base import MaterialUIComponent
+    from panel.ui.base import MaterialUIComponent
 
     return list(MaterialUIComponent._esm_externals)
 
@@ -200,7 +200,7 @@ def stand_in(name: str):
     class compiles to the same bundle without importing panel_flowdash and
     all of its dependencies.
     """
-    from panel_material_ui.base import MaterialUIComponent
+    from panel.ui.base import MaterialUIComponent
 
     source = source_path(name)
     module = types.ModuleType(f"_panel_flowdash_build.{name}")

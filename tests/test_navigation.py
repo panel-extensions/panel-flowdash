@@ -13,7 +13,6 @@ from functools import partial
 from types import SimpleNamespace
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from bokeh.document import Document
@@ -422,7 +421,7 @@ class TestStaleNavigation:
         await asyncio.wait_for(cancelled.wait(), 1)
         await asyncio.wait_for(first, 1)
 
-        assert not any(isinstance(obj, pmui.Column) for obj in app._page.main)
+        assert not any(isinstance(obj, pn.ui.Column) for obj in app._page.main)
 
     async def test_cancelling_navigation_itself_propagates(self, app):
         started = asyncio.Event()
@@ -1257,14 +1256,14 @@ class TestOverlay:
     def test_the_overlay_exists_without_a_served_document(self, tmp_path):
         assert pn.state.curdoc is None
         app = FlowDashApp(project_dir=tmp_path, store=AssetStore(tmp_path / "test.db"))
-        dialog = pmui.Dialog("About", open=False)
+        dialog = pn.ui.Dialog("About", open=False)
         app.overlay.append(dialog)
         assert list(app.overlay) == [dialog]
         assert app.overlay not in app._page_dialogs
 
     async def test_every_page_lays_out_the_overlay_and_keeps_its_state(self, app):
         dashboard = _dashboard(app, "Plant", "Analytics/chart")
-        dialog = pmui.Dialog("About", open=False)
+        dialog = pn.ui.Dialog("About", open=False)
         app.overlay.append(dialog)
         paths = (
             "/",
@@ -1281,12 +1280,12 @@ class TestOverlay:
             assert app.overlay[0] is dialog and dialog.open, path
 
     async def test_a_new_dashboard_lays_out_the_overlay(self, app):
-        app.overlay.append(pmui.Dialog("About", open=False))
+        app.overlay.append(pn.ui.Dialog("About", open=False))
         app._create_new_dashboard("Fresh")
         assert app.overlay in list(app._page.main)
 
     async def test_the_access_denied_page_lays_out_the_overlay(self, app):
-        app.overlay.append(pmui.Dialog("Sign in", open=True))
+        app.overlay.append(pn.ui.Dialog("Sign in", open=True))
         app._permissions_error = "Permissions could not be read."
         await _goto(app, "/")
         assert "Access is denied" in app._page.main[0].object
@@ -1325,6 +1324,17 @@ class TestNavigationCover:
         gate.release.set()
         await _until_uncovered(app)
         assert app._current_dashboard.asset_id == slow.asset_id
+
+    async def test_the_browser_learns_where_a_navigation_goes(self, app):
+        # Its first segment tells the browser whether a section's navigation stays in view.
+        slow = _dashboard(app, "Slow", "Analytics/selector")
+        gate = _GatedLoads(app, "Analytics/selector")
+
+        app._navigate_to(f"{ASSET_ROUTE_PREFIX}{slow.asset_id}")
+        await gate.started.wait()
+        assert app._navigation_progress.loading_path == f"{ASSET_ROUTE_PREFIX}{slow.asset_id}"
+        gate.release.set()
+        await _until_uncovered(app)
 
     async def test_a_newer_navigation_uncovers_the_page_without_waiting_for_a_stale_one(self, app):
         slow = _dashboard(app, "Slow", "Analytics/selector")
@@ -1426,9 +1436,15 @@ class TestNavigationCover:
 
     async def test_the_browser_starting_a_navigation_is_confirmed(self, app):
         progress = app._navigation_progress
-        progress.requests = 1
+        progress._handle_msg({"type": "request", "request": 1})
         assert progress.acknowledged == 1
         assert not _covered(app)
+
+    @pytest.mark.parametrize("request_number", [None, 0, "1", True])
+    async def test_a_malformed_navigation_start_is_not_confirmed(self, app, request_number):
+        progress = app._navigation_progress
+        progress._handle_msg({"type": "request", "request": request_number})
+        assert progress.acknowledged == 0
 
     async def test_the_unsaved_changes_question_ends_a_navigation_the_browser_started(
         self, app, monkeypatch
@@ -1437,7 +1453,7 @@ class TestNavigationCover:
         monkeypatch.setattr(app._unsaved_view, "show", lambda changes: None)
         progress = app._navigation_progress
         app._request_navigation(LAUNCHER_ROUTE)
-        progress.requests = 1
+        progress._handle_msg({"type": "request", "request": 1})
         assert app._pending_navigation == (LAUNCHER_ROUTE, "")
         assert progress.acknowledged == 1
         assert not _covered(app)

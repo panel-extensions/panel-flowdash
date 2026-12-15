@@ -3,7 +3,6 @@
 import sys
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 
 from panel_flowdash.app import ASSET_ROUTE_PREFIX, FlowDashApp
@@ -35,10 +34,10 @@ class TestEditor:
         actions = bar._actions.objects
         assert bar.fullscreen_button in actions
         assert actions.index(bar.fullscreen_button) == actions.index(bar.refresh_period) + 1
-        assert pmui.Fullscreen.TOGGLE_CLASS in bar.fullscreen_button.css_classes
+        assert pn.ui.Fullscreen.TOGGLE_CLASS in bar.fullscreen_button.css_classes
 
     async def test_button_follows_extra_toolbar_items(self, editor):
-        share = pmui.Button(label="Share")
+        share = pn.ui.Button(label="Share")
         editor.toolbar_extra = [share]
         actions = editor._dashboard_bar._actions.objects
         assert actions.index(editor._dashboard_bar.fullscreen_button) == actions.index(share) + 1
@@ -76,7 +75,7 @@ class TestEditor:
         assert editor._fullscreen.label == "Plant, full screen controls"
         assert chip.object == editor._dashboard_bar.health_chip.label == "1/1 up to date"
         assert chip.sx == editor._dashboard_bar.health_chip.sx
-        assert pmui.Fullscreen.EXIT_CLASS in exit_button.css_classes
+        assert pn.ui.Fullscreen.EXIT_CLASS in exit_button.css_classes
 
     async def test_the_button_toggles_this_editor_from_outside_it(self, editor):
         # With the compact header the button sits in the app's top bar.

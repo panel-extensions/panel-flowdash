@@ -1,6 +1,6 @@
 import re
 
-import panel_material_ui as pmui
+import panel as pn
 import pytest
 from panel.tests.util import wait_until
 
@@ -45,7 +45,7 @@ def _serve(page, **params):
     table.on_action(lambda row, action: events.append(("action", row, action)))
     table.on_click(lambda row: events.append(("click", row)))
     table.on_edit(lambda row, key, value: events.append(("edit", row, key, value)))
-    serve_component(page, pmui.Page(main=[table]))
+    serve_component(page, pn.ui.Page(main=[table]))
     expect(page.locator(".fd-table-row").first).to_be_visible(timeout=15000)
     return table, events
 
@@ -201,7 +201,7 @@ def test_it_follows_the_page_into_dark_mode(page):
 def test_a_column_is_left_out_below_its_width(page):
     columns = [*COLUMNS[:2], {**COLUMNS[2], "hide_below": 700}, *COLUMNS[3:]]
     table = DataTable(_rows(3), columns=columns, label_key="id", sizing_mode="fixed", width=600)
-    serve_component(page, pmui.Page(main=[table]))
+    serve_component(page, pn.ui.Page(main=[table]))
 
     expect(page.locator(".fd-table-row").first).to_be_visible(timeout=15000)
     expect(page.locator(".fd-table-head-versions")).to_have_count(0)
@@ -227,7 +227,7 @@ def test_icons_show_their_labels(page):
             ],
         }
     ]
-    serve_component(page, pmui.Page(main=[DataTable(rows, columns=columns)]))
+    serve_component(page, pn.ui.Page(main=[DataTable(rows, columns=columns)]))
 
     used = page.locator(".fd-table-row .fd-cell-used")
     expect(used).to_contain_text("3")
