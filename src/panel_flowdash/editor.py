@@ -2667,7 +2667,6 @@ class FlowDash(Viewer):
             sizing_mode="stretch_both",
             min_height=_CANVAS_MIN_HEIGHT,
             css_classes=[f"fd-canvas-{id(self)}"],
-            styles={"--fd-group-frame-pad": f"{_GROUP_FRAME_PAD}px"},
             stylesheets=[AssetSheet("canvas")],
             popup_trigger=self.popup_trigger,
             popup_hover_delay=self.popup_hover_delay,

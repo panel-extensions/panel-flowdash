@@ -17,10 +17,16 @@ from tornado.httpclient import AsyncHTTPClient
 
 from panel_flowdash.admin.kit import KIT_CSS, cell
 from panel_flowdash.agent.camera import DashboardCamera
+from panel_flowdash.editor import _GROUP_FRAME_PAD
 from panel_flowdash.ui import compiled
 from panel_flowdash.ui.add_to_menu import AddToPicker
 from panel_flowdash.ui.compiled import DIST_PATH, CompiledComponent
+from panel_flowdash.ui.dashboard_bar import PHONE_BREAKPOINT
+from panel_flowdash.ui.flush_tables import FRAME_SURFACE
 from panel_flowdash.ui.gallery import GalleryBrowser
+from panel_flowdash.ui.node_preview import CHART_COLOR
+from panel_flowdash.ui.tile import _NOTE_GAP, _NOTES_TOP
+from panel_flowdash.ui.tokens import SURFACE_CARD
 
 from ._components import compiler
 
@@ -189,6 +195,24 @@ def test_a_kit_sheet_requires_an_asset_aware_pane(monkeypatch):
 def test_asset_sheet_names_cannot_escape_the_css_directory():
     with pytest.raises(ValueError, match="stylesheet name"):
         compiled.AssetSheet("../other")
+
+
+def test_shipped_styles_match_chart_and_layout_constants():
+    css = DIST_PATH / "css"
+    card = (css / "node-card.css").read_text(encoding="utf-8")
+    chart = (css / "chart-preview.css").read_text(encoding="utf-8")
+    assert f"--fd-viz-1: {CHART_COLOR};" in card
+    assert f"var(--fd-viz-1, {CHART_COLOR})" in chart
+
+    canvas = (css / "canvas.css").read_text(encoding="utf-8")
+    assert f"@media (max-width: {PHONE_BREAKPOINT - 0.05}px)" in canvas
+    assert f"padding: 0 {_GROUP_FRAME_PAD}px {_GROUP_FRAME_PAD}px 0;" in canvas
+
+    tile = (css / "tile.css").read_text(encoding="utf-8")
+    assert f"{FRAME_SURFACE}: {SURFACE_CARD};" in tile
+    assert f"background-color: {SURFACE_CARD};" in tile
+    assert f"gap: {_NOTE_GAP}px;" in tile
+    assert f"top: {_NOTES_TOP}px;" in tile
 
 
 def test_the_bundles_are_compiled_into_the_extension_dist():

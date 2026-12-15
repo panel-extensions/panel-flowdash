@@ -291,8 +291,6 @@ class Tile(CompiledComponent):
             narrow = f"{width + gap + 24}px"
         styles = {
             **(self.styles or {}),
-            "--fd-tile-note-gap": f"{_NOTE_GAP}px",
-            "--fd-tile-notes-top": f"{_NOTES_TOP}px",
             "--fd-tile-notes-width": wide,
             "--fd-tile-notes-narrow-width": narrow,
         }
