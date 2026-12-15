@@ -50,7 +50,7 @@ def _sign_in(context, port, email):
 
 
 @pytest.fixture
-def served(page, tmp_path, monkeypatch):
+def served(page, tmp_path, monkeypatch, request):
     """Serve the app's routes behind a provider that trusts the signed ``user`` cookie."""
     from bokeh.server.auth_provider import AuthProvider
     from tornado.web import decode_signed_value
@@ -75,14 +75,16 @@ def served(page, tmp_path, monkeypatch):
     monkeypatch.setattr(pn.config, "oauth_provider", "github")
     monkeypatch.setenv("PANEL_COOKIE_SECRET", SECRET)
     pn.config.authorize_callback = lambda user_info: host_calls.append(user_info) or True
+    prefix = getattr(request, "param", "")
     routes = FlowDashApp.build_routes(
         registry={},
+        url_prefix=prefix,
         project_dir=tmp_path,
         store=MemoryAssetStore(),
         notifications=False,
         include_builtin_components=False,
     )
-    port = serve_and_wait(routes, page, auth_provider=CookieAuth())
+    port = serve_and_wait(routes, page, auth_provider=CookieAuth(), prefix=prefix, subpaths=True)
     contexts = []
 
     def open_as(email, path="/"):
@@ -90,7 +92,7 @@ def served(page, tmp_path, monkeypatch):
         contexts.append(context)
         _sign_in(context, port, email)
         opened = context.new_page()
-        opened.goto(f"http://127.0.0.1:{port}{path}", wait_until="domcontentloaded")
+        opened.goto(f"http://127.0.0.1:{port}{prefix}{path}", wait_until="domcontentloaded")
         return opened
 
     yield SimpleNamespace(
@@ -113,6 +115,15 @@ def test_an_uninvited_account_is_sent_to_the_no_access_page(served):
     expect(page.get_by_text("You haven't been invited yet")).to_be_visible(timeout=30000)
     assert page.url.endswith("/no-access")
     assert served.directory.person(STRANGER) is None
+
+
+@pytest.mark.parametrize("served", ["", "/fd"], indirect=True)
+def test_an_invite_link_shows_the_invite_without_admitting_the_member(served):
+    (invite,) = served.directory.invite([MEMBER], invited_by=ADMIN, note="Come aboard")
+    page = served.open_as(MEMBER, f"/invite/{invite.id}")
+    expect(page.get_by_text("Come aboard")).to_be_visible(timeout=30000)
+    assert served.directory.invite_for(MEMBER).id == invite.id
+    assert served.host_calls == []
 
 
 def test_an_admin_gets_in_without_an_invite_through_the_host_callback(served):

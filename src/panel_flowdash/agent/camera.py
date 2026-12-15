@@ -27,6 +27,7 @@ from dataclasses import dataclass
 import panel as pn
 from packaging.version import Version
 from panel.custom import JSComponent
+from panel.reactive import Reactive
 
 if t.TYPE_CHECKING:
     from panel_flowdash.editor import FlowDash
@@ -208,6 +209,19 @@ class DashboardCamera(JSComponent):
             height=int(reply.get("height") or 0),
             shown_height=int(reply.get("shown_height") or 0),
         )
+
+    def _get_properties(self, doc):
+        # The isolated camera compiler loads this module without FlowDash installed.
+        from panel_flowdash.ui.compiled import asset_url
+
+        props = super()._get_properties(doc)
+        if self._bundle is not None:
+            props.update(bundle="url", esm=asset_url(self._bundle, doc), importmap={})
+        return props
+
+    def _setup_autoreload(self):
+        # Like CompiledComponent, never replace the bundle with uncompiled source.
+        Reactive._setup_autoreload(self)
 
     def _handle_msg(self, msg: t.Any):
         if not isinstance(msg, dict):

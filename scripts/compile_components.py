@@ -1,11 +1,10 @@
-"""Compile fd's components into bundles in ``dist``.
+"""Build the component bundles, stylesheets and content hashes in ``dist``.
 
 Each MaterialUIComponent bundle imports React and Material UI through the
 import map from the panel-material-ui bundle the rest of the page loads, so
-it is a few kilobytes and follows the page's theme. Until ``panel compile``
-honors ``_esm_externals``, this runs esbuild directly. The camera, a plain
-JSComponent, is compiled by ``panel compile`` with the library on its import
-map installed from npm.
+it is a few kilobytes and follows the page's theme. This runs esbuild
+directly for those bundles. Panel compiles the camera, a plain JSComponent,
+with the library on its import map installed from npm.
 
 The bundles are not checked in: the build hook in ``hatch_build.py`` runs
 this for every wheel, sdist and editable install, and only recompiles the
@@ -42,6 +41,11 @@ DIST = "dist"
 
 #: The esbuild npx runs when esbuild is not on the PATH; pixi.toml pins the same version.
 ESBUILD_VERSION = "0.28.1"
+ESBUILD_OPTIONS = ("--bundle", "--format=esm", "--minify", "--loader:.js=jsx")
+PANEL_OPTIONS = {"minify": True}
+
+#: Required even if the source is missing from a checkout or sdist.
+STYLESHEETS = ("admin-kit.css",)
 
 #: Each compiled component's class name and its source, relative to the package.
 #: Its bundle is ``dist/<name>.bundle.js``.
@@ -87,36 +91,72 @@ def load_class(name: str):
     return getattr(module, name)
 
 
-def source_hash(path: pathlib.Path, extra: str = "") -> str:
-    """Return the hash a bundle compiled from *path* records.
+def shared_modules(cls) -> dict[str, str]:
+    """Use the same helper sources for fingerprinting and staging in esbuild."""
+    return {
+        key: pathlib.Path(value).read_text(encoding="utf-8")
+        if isinstance(value, os.PathLike)
+        else value
+        for key, value in cls._esm_shared.items()
+    }
 
-    *extra* covers build inputs outside *path* itself (panel-material-ui's
-    externals for MUI components, or a JSComponent's ``_importmap``). Line
-    endings are normalized first, so a checkout that converts them (git on
-    Windows with ``core.autocrlf``) hashes the same as the source in git.
-    """
-    digest = hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n"))
-    if extra:
-        digest.update(extra.encode())
-    return digest.hexdigest()[:16]
+
+def jsx_source(cls) -> str:
+    """Use the fonts already shipped in panel-material-ui.bundle.css, not esm.sh."""
+    source = cls._render_esm("compiling")
+    return "\n".join(
+        line
+        for line in source.splitlines()
+        if not line.startswith(("import '@fontsource/roboto/", "import 'material-icons/iconfont/"))
+    )
 
 
 def header(name: str) -> str:
-    """Return the first line of *name*'s bundle when it is current."""
-    if name in JS_COMPONENTS:
-        extra = json.dumps(load_class(name)._importmap, sort_keys=True)
-    else:
-        extra = "\n".join(externals())
-    return f"// source {source_hash(source_path(name), extra)}"
+    """Fingerprint all inputs, including the shared modules staged for this entry."""
+    plain = name in JS_COMPONENTS
+    cls = load_class(name) if plain else stand_in(name)
+    settings = {
+        "esbuild": ESBUILD_VERSION,
+        "options": PANEL_OPTIONS if plain else ESBUILD_OPTIONS,
+        "exports": cls._exports__,
+        "externals": cls._esm_externals if plain else externals(),
+        "importmap": cls._importmap,
+        "shared": shared_modules(cls),
+    }
+    # Text mode normalizes CRLF checkouts before hashing.
+    source = source_path(name).read_text(encoding="utf-8") if plain else jsx_source(cls)
+    digest = hashlib.sha256(source.encode())
+    digest.update(json.dumps(settings, sort_keys=True).encode())
+    return f"// source {digest.hexdigest()[:16]}"
+
+
+def assets() -> list[pathlib.Path]:
+    """List required outputs independently of what exists on disk."""
+    return [bundle_path(name) for name in COMPONENTS] + [
+        PACKAGE / DIST / "css" / name for name in STYLESHEETS
+    ]
+
+
+def manifest() -> str:
+    """Hash the actual bytes served, including dependencies bundled by npm."""
+    hashes = {}
+    for path in assets():
+        name = path.relative_to(PACKAGE / DIST).as_posix()
+        hashes[name] = hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+    return json.dumps(hashes, indent=2, sort_keys=True) + "\n"
 
 
 def missing() -> list[str]:
-    """Return the components that have no bundle."""
-    return [name for name in COMPONENTS if not bundle_path(name).is_file()]
+    """Check prebuilt assets without importing the compiler dependencies."""
+    missing = [path.name for path in assets() if not path.is_file()]
+    index = PACKAGE / DIST / "manifest.json"
+    if not index.is_file() or (not missing and index.read_text(encoding="utf-8") != manifest()):
+        missing.append(index.name)
+    return missing
 
 
 def stale() -> list[str]:
-    """Return the components whose bundle is missing or was compiled from another source."""
+    """List the bundles and sheets whose inputs changed or whose output is missing."""
     names = []
     for name in COMPONENTS:
         bundle = bundle_path(name)
@@ -126,6 +166,11 @@ def stale() -> list[str]:
         with bundle.open(encoding="utf-8") as f:
             if f.readline().rstrip("\n") != header(name):
                 names.append(name)
+    for name in STYLESHEETS:
+        out = PACKAGE / DIST / "css" / name
+        source = (PACKAGE / "css" / name).read_text(encoding="utf-8")
+        if not out.is_file() or out.read_bytes() != source.encode():
+            names.append(name)
     return names
 
 
@@ -171,7 +216,7 @@ def compile_js_component(name: str) -> pathlib.Path:
     with tempfile.TemporaryDirectory() as tmp:
         built = pathlib.Path(tmp) / f"{name}.bundle.js"
         try:
-            ret = compile_components([load_class(name)], outfile=built, minify=True)
+            ret = compile_components([load_class(name)], outfile=built, **PANEL_OPTIONS)
         finally:
             if sys.platform != "win32":
                 # npm can leave the stdout it shares non-blocking, and a later write then fails.
@@ -203,17 +248,16 @@ def compile_component(name: str) -> pathlib.Path:
     command = esbuild()
     with tempfile.TemporaryDirectory() as tmp:
         build = pathlib.Path(tmp)
-        (build / f"{name}.jsx").write_text(cls._render_esm("compiling"), encoding="utf-8")
+        (build / f"{name}.jsx").write_text(jsx_source(cls), encoding="utf-8")
+        for key, code in shared_modules(cls).items():
+            (build / f"{key}.js").write_text(code, encoding="utf-8")
         index = generate_index(f'import {name} from "./{name}"\n', [name], cls._exports__)
         (build / "index.js").write_text(index, encoding="utf-8")
         subprocess.run(
             [
                 *command,
                 "index.js",
-                "--bundle",
-                "--format=esm",
-                "--minify",
-                "--loader:.js=jsx",
+                *ESBUILD_OPTIONS,
                 f"--outfile={name}.bundle.js",
                 *externals_args,
             ],
@@ -228,12 +272,22 @@ def compile_component(name: str) -> pathlib.Path:
 
 
 def main(force: bool = False) -> list[pathlib.Path]:
-    """Compile the components whose bundle is stale, or all of them with *force*."""
+    """Build stale assets, or all entries with *force*, and refresh the manifest."""
     outs = []
-    for name in COMPONENTS if force else stale():
-        out = compile_component(name)
+    for name in [*COMPONENTS, *STYLESHEETS] if force else stale():
+        if name in STYLESHEETS:
+            out = PACKAGE / DIST / "css" / name
+            out.parent.mkdir(parents=True, exist_ok=True)
+            css = (PACKAGE / "css" / name).read_text(encoding="utf-8")
+            out.write_text(css, encoding="utf-8", newline="\n")
+        else:
+            out = compile_component(name)
         sys.stdout.write(f"{out}: {out.stat().st_size:,} bytes\n")
         outs.append(out)
+    index = PACKAGE / DIST / "manifest.json"
+    contents = manifest()
+    if not index.is_file() or index.read_text(encoding="utf-8") != contents:
+        index.write_text(contents, encoding="utf-8", newline="\n")
     return outs
 
 

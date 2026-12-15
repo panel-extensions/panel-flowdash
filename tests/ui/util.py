@@ -88,6 +88,19 @@ def ask_from_palette(page, text):
     page.get_by_role("option", name=re.compile("^Ask the assistant")).click()
 
 
+def as_served_app(app, kwargs):
+    """Return *app* to serve, a mapping of routes to one app served as that app on its subpaths.
+
+    ``flowdash serve`` serves the app on every path below its root, which it
+    reads its page from, so a test serving one app on several routes gets the
+    same.
+    """
+    if isinstance(app, dict) and app and len({id(value) for value in app.values()}) == 1:
+        kwargs.setdefault("subpaths", True)
+        return next(iter(app.values()))
+    return app
+
+
 def serve_component(page, app, suffix="", wait=True, **kwargs):
     """Serve *app* and, with *wait*, return once the page takes input.
 
@@ -98,6 +111,7 @@ def serve_component(page, app, suffix="", wait=True, **kwargs):
     wait for it, but raw ``page.mouse`` and ``page.keyboard`` input lands on
     the overlay instead.
     """
+    app = as_served_app(app, kwargs)
     result = _serve_component(page, app, suffix=suffix, wait=False, **kwargs)
     if wait:
         wait_for_page(page)
@@ -114,6 +128,7 @@ def serve_module_app(app, **kwargs):
     """
     from ..conftest import _PERSISTENT_SERVERS
 
+    app = as_served_app(app, kwargs)
     server_id = kwargs.pop("server_id", f"module-{uuid.uuid4().hex}")
     _PERSISTENT_SERVERS.add(server_id)
     try:
