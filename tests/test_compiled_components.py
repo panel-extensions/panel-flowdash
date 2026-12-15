@@ -293,18 +293,24 @@ def test_only_published_versions_register_with_panel(
         assert url.startswith("./static/extensions/panel-flowdash/AddToPicker.bundle.js?v=")
 
 
-@pytest.mark.parametrize("mode", ["server", "cdn", "inline"])
-def test_only_cdn_mode_uses_the_cdn_outside_a_server(cdn, mode):
+@pytest.mark.parametrize("mode", ["server", "cdn"])
+def test_a_notebook_without_a_jupyter_endpoint_uses_the_registered_cdn(monkeypatch, cdn, mode):
+    monkeypatch.setattr(resources, "NOTEBOOK_RESOURCES", False)
     with set_resource_mode(mode):
         model = AddToPicker().get_root(comm=Comm())
         sheet = _notebook_sheet()
     assert model.bundle == "url"
-    if mode == "cdn":
-        assert model.esm == f"{cdn}/AddToPicker.bundle.js"
-        assert sheet.url == f"{cdn}/css/admin-kit.css"
-    else:
-        assert model.esm.startswith("./static/extensions/panel-flowdash/AddToPicker.bundle.js?v=")
-        assert ".k .chip" in sheet
+    assert model.esm == f"{cdn}/AddToPicker.bundle.js"
+    assert sheet.url == f"{cdn}/css/admin-kit.css"
+
+
+def test_inline_mode_ignores_the_registered_cdn(cdn):
+    with set_resource_mode("inline"):
+        model = AddToPicker().get_root(comm=Comm())
+        sheet = _notebook_sheet()
+    assert model.bundle == "url"
+    assert model.esm.startswith("./static/extensions/panel-flowdash/AddToPicker.bundle.js?v=")
+    assert ".k .chip" in sheet
 
 
 @pytest.mark.parametrize("mode", ["notebook", "inline", "save"])

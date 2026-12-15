@@ -51,7 +51,7 @@ _MUI_SIDECAR = "./static/extensions/panel-material-ui/panel-material-ui.bundle.j
 
 
 def _register_cdn(version: str) -> None:
-    """Set PANEL_FLOWDASH_CDN=1 before import once this release's dist is published."""
+    """Register the versioned CDN root for releases when PANEL_FLOWDASH_CDN is enabled."""
     if os.environ.get("PANEL_FLOWDASH_CDN", "").lower() not in ("1", "true", "yes"):
         return
     parsed = Version(version)
@@ -102,8 +102,8 @@ def _warn_unserved() -> None:
 def asset_url(path: pathlib.Path, doc: Document | None) -> str:
     """Resolve a dist path for the document instead of the current browser route.
 
-    Without a Jupyter endpoint or a published CDN version, JavaScript needs
-    HTTP-served sidecars, as written by save_offline.
+    Outside a server, JavaScript needs a Jupyter endpoint, a registered CDN
+    or HTTP-served sidecars as written by save_offline.
     """
     name = path.relative_to(DIST_PATH).as_posix()
     endpoint = f"static/extensions/panel-flowdash/{name}"
@@ -112,8 +112,9 @@ def asset_url(path: pathlib.Path, doc: Document | None) -> str:
     offline = mode == "inline" or config.inline
     notebook = None if served or offline else notebook_extension_url(endpoint)
     cdn = EXTENSION_CDN.get(DIST_PATH)
-    if mode == "cdn" and cdn and not config.autoreload and not notebook and not offline:
-        return f"{cdn}/{name}"
+    if cdn and not config.autoreload and not notebook and not offline:
+        if not served or mode == "cdn":
+            return f"{cdn}/{name}"
     index = DIST_PATH / "manifest.json"
     if config.autoreload:
         watch(str(index))
