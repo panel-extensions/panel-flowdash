@@ -5,11 +5,12 @@ import logging
 import re
 from urllib.parse import urlparse
 
+import panel as pn
 import pytest
 from panel.tests.util import wait_until
 
 from panel_flowdash import MemoryAssetStore, register
-from panel_flowdash.admin import access
+from panel_flowdash.admin import access, kit
 from panel_flowdash.admin.ai import AISettings
 from panel_flowdash.admin.page import admin_sections
 from panel_flowdash.ai import ledger_for
@@ -61,6 +62,30 @@ def _rail(page, label):
         rail.get_by_role("button", name=label, exact=True)
         .or_(rail.get_by_role("link", name=label, exact=True))
         .first
+    )
+
+
+def test_admin_cells_load_one_external_sheet_after_navigation(page):
+    def app():
+        show = pn.ui.Button(label="Show cells")
+        column = pn.Column(show)
+        show.on_click(
+            lambda event: column.extend([kit.cell(kit.chip("First")), kit.cell("Second")])
+        )
+        return column
+
+    serve_component(page, {"app": app}, prefix="/dash", suffix="/dash/app")
+    # The browser can already be on a deeper route when it receives the first cell.
+    page.evaluate("history.pushState({}, '', '/dash/asset/abc')")
+    with page.expect_response(
+        re.compile(r"/dash/static/extensions/panel-flowdash/css/admin-kit\.css\?v=[0-9a-f]+$")
+    ) as response:
+        page.get_by_role("button", name="Show cells").click()
+    assert response.value.ok
+    chip = page.get_by_text("First", exact=True)
+    expect(chip).to_have_css("display", "inline-block")
+    assert not chip.evaluate(
+        "el => [...el.getRootNode().querySelectorAll('style')].some(s => s.textContent.includes('.k .chip'))"
     )
 
 
