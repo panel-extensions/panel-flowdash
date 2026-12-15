@@ -304,6 +304,30 @@ def test_every_kind_of_destination_starts_loading_without_the_server(page, store
     expect(progress).to_be_hidden(timeout=10000)
 
 
+@pytest.fixture
+def requests_held_on_the_server(monkeypatch):
+    """Drop the browser's ``requests`` changes on the server, as a held patch would."""
+    process = NavigationProgress._process_property_change
+
+    def without_requests(self, props):
+        return {k: v for k, v in process(self, props).items() if k != "requests"}
+
+    monkeypatch.setattr(NavigationProgress, "_process_property_change", without_requests)
+
+
+def test_a_navigation_ends_when_its_start_never_reaches_the_server_as_a_property(
+    page, store, requests_held_on_the_server
+):
+    _serve(page, store)
+    _show_browse(page)
+    path = urlparse(page.url).path
+
+    _activate_page_card(page)
+
+    wait_until(lambda: urlparse(page.url).path != path, page)
+    expect(page.locator(".fd-nav-progress")).to_be_hidden(timeout=10000)
+
+
 OPENERS = {
     "rail menu": (
         None,

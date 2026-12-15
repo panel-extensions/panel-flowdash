@@ -43,6 +43,7 @@ from panel_flowdash.ui.controls_bar import STICKY_CLASS
 from panel_flowdash.ui.tokens import TINT
 from panel_flowdash.util import run_locked
 from panel_flowdash.value_text import is_plain, safe_frame, safe_str
+from panel_flowdash.views.table import shows_rows
 
 #: The tabs a card may have, by key, with their labels and icons.
 TABS = {key: ANSWER_TABS[key] for key in ("chart", "number", "data", "sql")}
@@ -171,9 +172,25 @@ def answer_title(
     return name[:1].upper() + name[1:] if name else None
 
 
-def answer_kind(title: str, component_id: str, role: str | None, tabular: bool) -> str:
-    """Return the tab an answer shows itself on: ``"chart"``, ``"number"`` or ``"data"``."""
+def answer_kind(
+    title: str,
+    component_id: str,
+    role: str | None,
+    tabular: bool,
+    tags: t.Iterable[t.Any] = (),
+    *,
+    has_rows: bool = False,
+) -> str:
+    """Return the tab an answer shows itself on: ``"chart"``, ``"number"`` or ``"data"``.
+
+    A view that shows its input rows as they are (its component's *tags* say
+    so, see :func:`~panel_flowdash.views.table.shows_rows`) is shown on the
+    Data tab when the card *has_rows*: the tab formats them better than the
+    view does.
+    """
     if role == "view":
+        if has_rows and shows_rows(tags):
+            return "data"
         words = f"{title} {component_id}".lower()
         return "number" if any(w in words for w in _NUMBER_WORDS) else "chart"
     return "data" if tabular else "number"
