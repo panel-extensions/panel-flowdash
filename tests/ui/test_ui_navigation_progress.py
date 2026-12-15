@@ -48,26 +48,6 @@ _FIND = """(selector, root = document) => {
     return null;
 }"""
 
-# Records, in the browser, how long after the next click the page being left
-# was hidden with the progress bar showing in its place.
-_TIME_THE_NEXT_CLICK = f"""() => {{
-    const find = {_FIND};
-    const content = find(".main-content");
-    const bar = find(".fd-nav-bar");
-    window.__navigation = {{}};
-    document.addEventListener("click", () => {{
-        const start = performance.now();
-        const tick = () => {{
-            if (getComputedStyle(content).visibility === "hidden" && bar.offsetHeight > 0) {{
-                window.__navigation.hidden = performance.now() - start;
-            }} else if (performance.now() - start < 1000) {{
-                requestAnimationFrame(tick);
-            }}
-        }};
-        tick();
-    }}, {{capture: true, once: true}});
-}}"""
-
 
 @register(page=True, title="About the data")
 def about_the_data():
@@ -124,19 +104,20 @@ def _chats_rail_item(page):
 
 
 def test_the_page_being_left_hides_at_once_and_the_next_one_shows_loading(page, store, slow_chats):
+    socket = HeldSocket(page)
     _serve(page, store)
     expect(_browse_card(page)).to_be_visible()
     progress = page.locator(".fd-nav-progress")
     expect(progress).to_be_hidden()
 
-    page.evaluate(_TIME_THE_NEXT_CLICK)
+    # Nothing from the server reaches the page, so the browser hides it on its own.
+    socket.hold("server")
     _chats_rail_item(page).click()
-    wait_until(lambda: page.evaluate("window.__navigation.hidden") is not None, page, timeout=2000)
-    assert page.evaluate("window.__navigation.hidden") < 100
-    expect(_browse_card(page)).to_be_hidden()
-    expect(page.locator(".fd-nav-bar")).to_be_visible()
+    expect(_browse_card(page)).to_be_hidden(timeout=1000)
+    expect(page.locator(".fd-nav-bar")).to_be_visible(timeout=1000)
     # The rail stays in reach while the next page loads.
     expect(_chats_rail_item(page)).to_be_visible()
+    socket.release()
 
     # After a moment, while the server still builds the page, a spinner says it is loading.
     expect(progress.get_by_text("Loading…")).to_be_visible(timeout=HOLD * 1000)
