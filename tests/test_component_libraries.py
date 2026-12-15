@@ -356,4 +356,4 @@ class TestApp:
         )
         first, second = routes["/"](), routes["/"]()
         assert first._registry["Lib/source"] is second._registry["Lib/source"]
-        assert "/Lib/secret" not in routes
+        assert not first._is_route("/Lib/secret")

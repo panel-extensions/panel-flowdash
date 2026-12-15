@@ -18,7 +18,14 @@ from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 
-from ..answer_components import CHART_CALLS, COMPONENTS, FOLLOW_UP_CALLS, TABLE_CALLS, by_question
+from ..answer_components import (
+    CHART_CALLS,
+    COMPONENTS,
+    FOLLOW_UP_CALLS,
+    TABLE_CALLS,
+    TABLE_VIEW_CALLS,
+    by_question,
+)
 from ..test_agent_tools import scripted
 from .util import (
     AGENT_RUN_TIMEOUT,
@@ -137,6 +144,25 @@ def test_a_chart_answer_has_a_title_caption_and_chart_data_sql_tabs(page, scheme
     ((run, node),) = list(feed._cards)
     feed.answer_card(run, node).show_tab("chart")
     expect(tabs.get_by_role("button", name="Chart")).to_have_attribute("aria-pressed", "true")
+
+
+def test_a_table_answer_shows_only_data_and_sql_tabs(page):
+    store = MemoryAssetStore()
+    chat = _chat(store)
+    apps = []
+    page.set_viewport_size({"width": 1440, "height": 900})
+    _serve(page, store, f"/asset/{chat.asset_id}", apps, calls=TABLE_VIEW_CALLS, chats=True)
+    card = _ask(page, apps)
+
+    tabs = card.locator(".pa-answer-card-tabs")
+    expect(tabs.get_by_role("button")).to_have_text(["Data", "SQL"])
+    expect(tabs.get_by_role("button", name="Data")).to_have_attribute("aria-pressed", "true")
+    data = card.locator(".pa-answer-card-data")
+    # The table's own column title and sort carry over to the Data tab.
+    expect(data.get_by_text("Added (MW)")).to_be_visible()
+    expect(data.locator("tbody tr").first.locator("td").first).to_have_text("2022")
+    expect(card.locator(".tabulator")).to_have_count(0)
+    _shot(page, "table-view")
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])

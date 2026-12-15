@@ -20,7 +20,6 @@ import typing as t
 import unicodedata
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.widgets.base import CompositeWidget
 
@@ -165,7 +164,7 @@ def _label(text: str, description: str | None) -> pn.Row:
         value=description or "", margin=(0, 0, 0, 4), visible=bool(description)
     )
     return pn.Row(
-        pmui.Typography(text, variant="caption", sx=_LABEL_SX, margin=(0, 0, 2, 0)),
+        pn.ui.Typography(text, variant="caption", sx=_LABEL_SX, margin=(0, 0, 2, 0)),
         tooltip,
         margin=0,
     )
@@ -183,7 +182,7 @@ class FormatInput(CompositeWidget):
         The field's doc, shown as a tooltip beside its name.""",
     )
 
-    _composite_type: t.ClassVar[type] = pmui.Column
+    _composite_type: t.ClassVar[type] = pn.ui.Column
 
     def __init__(self, **params):
         super().__init__(**params)
@@ -191,7 +190,7 @@ class FormatInput(CompositeWidget):
         options = {
             f"{label} ({format_example(spec)})": spec for label, spec in FORMAT_PRESETS.items()
         }
-        self._preset = pmui.Select(
+        self._preset = pn.ui.Select(
             label=self.label or "",
             description=self.description,
             options={**options, "Custom": _CUSTOM},
@@ -199,14 +198,14 @@ class FormatInput(CompositeWidget):
             margin=0,
             css_classes=["fd-format-preset"],
         )
-        self._custom = pmui.TextInput(
+        self._custom = pn.ui.TextInput(
             label="Format spec",
             placeholder="e.g. ,.3f",
             sizing_mode="stretch_width",
             margin=(8, 0, 0, 0),
             css_classes=["fd-format-custom"],
         )
-        self._note = pmui.Typography("", variant="caption", margin=(2, 0, 0, 0))
+        self._note = pn.ui.Typography("", variant="caption", margin=(2, 0, 0, 0))
         self._preset.param.watch(self._picked, "value")
         self._custom.param.watch(self._typed, "value")
         self.param.watch(lambda _event: self._show(), "value")
@@ -283,14 +282,14 @@ class ThresholdsInput(CompositeWidget):
         The field's doc, shown as a tooltip beside its name.""",
     )
 
-    _composite_type: t.ClassVar[type] = pmui.Column
+    _composite_type: t.ClassVar[type] = pn.ui.Column
 
     def __init__(self, **params):
         super().__init__(**params)
         self._syncing = False
         self._label = _label(self.label or "", self.description)
         self._rows: list = []
-        self._add = pmui.Button(
+        self._add = pn.ui.Button(
             label="Add threshold",
             icon="add",
             variant="text",
@@ -298,7 +297,7 @@ class ThresholdsInput(CompositeWidget):
             margin=(2, 0, 0, 0),
             css_classes=["fd-thresholds-add"],
         )
-        self._hint = pmui.Typography(
+        self._hint = pn.ui.Typography(
             "The number takes the color of the lowest limit it does not exceed.",
             variant="caption",
             sx=_LABEL_SX,
@@ -340,8 +339,8 @@ class ThresholdsInput(CompositeWidget):
         cells = [cell for row in self._rows for cell in row]
         self._composite[:] = [self._label, *cells, self._add, self._hint]
 
-    def _remove_button(self, index: int) -> pmui.IconButton:
-        remove = pmui.IconButton(
+    def _remove_button(self, index: int) -> pn.ui.IconButton:
+        remove = pn.ui.IconButton(
             icon="close",
             description="Remove this threshold",
             size="small",
@@ -361,7 +360,7 @@ class ThresholdsInput(CompositeWidget):
 
     def _unreadable(self, index: int, entry: t.Any) -> tuple[pn.Row]:
         """Show a stored entry that is no ``[limit, color]`` pair, so it can be removed."""
-        note = pmui.Typography(
+        note = pn.ui.Typography(
             f"Can't read {entry!r}; the KPI ignores it.",
             variant="caption",
             sx=_LABEL_SX,
@@ -389,8 +388,8 @@ class ThresholdsInput(CompositeWidget):
         finally:
             self._syncing = False
 
-    def _row(self, index: int, limit: t.Any, color: t.Any) -> tuple[pn.Row, pmui.ColorPicker]:
-        number = pmui.FloatInput(
+    def _row(self, index: int, limit: t.Any, color: t.Any) -> tuple[pn.Row, pn.ui.ColorPicker]:
+        number = pn.ui.FloatInput(
             label="Up to",
             value=float(limit),
             # Whole numbers without decimals, e.g. 90 rather than 90.0.
@@ -410,7 +409,7 @@ class ThresholdsInput(CompositeWidget):
             # A color the dropdown does not offer stays as it is until changed.
             options = {str(color): color, **options}
         options[_CUSTOM_LABEL] = _CUSTOM
-        select = pmui.Select(
+        select = pn.ui.Select(
             label="Color",
             options=options,
             value=color,
@@ -418,7 +417,7 @@ class ThresholdsInput(CompositeWidget):
             margin=(0, 8, 0, 0),
             css_classes=["fd-threshold-color"],
         )
-        picker = pmui.ColorPicker(
+        picker = pn.ui.ColorPicker(
             label="Custom color",
             value=color if isinstance(color, str) and _HEX.match(color) else "#888888",
             sizing_mode="stretch_width",

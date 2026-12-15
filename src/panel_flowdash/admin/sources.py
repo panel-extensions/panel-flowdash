@@ -25,7 +25,6 @@ import typing as t
 import weakref
 
 import panel as pn
-import panel_material_ui as pmui
 from panel.viewable import Viewer
 
 from panel_flowdash import freshness
@@ -196,14 +195,14 @@ class SourcesAdmin(Viewer):
         self._shown: list[str] = []
         self._refreshing: set[str] = set()
 
-        self._alert = pmui.Alert(
+        self._alert = pn.ui.Alert(
             object="",
             severity="error",
             visible=False,
             sizing_mode="stretch_width",
             margin=(0, 0, 8, 0),
         )
-        self._connect_button = pmui.Button(
+        self._connect_button = pn.ui.Button(
             label="Connect a source",
             icon="add",
             variant="contained",
@@ -549,7 +548,7 @@ class SourcesAdmin(Viewer):
     # ------------------------------------------------------------------
 
     def _build_dialog(self) -> None:
-        self._kind = pmui.Select(
+        self._kind = pn.ui.Select(
             label="Kind of source",
             options={},
             sizing_mode="stretch_width",
@@ -561,7 +560,7 @@ class SourcesAdmin(Viewer):
             "", visible=False, css_classes=["flowdash-sources-unavailable"]
         )
         self._kind_description = caption("", visible=False)
-        self._name = pmui.TextInput(
+        self._name = pn.ui.TextInput(
             label="Name",
             placeholder="e.g. warehouse",
             sizing_mode="stretch_width",
@@ -570,7 +569,7 @@ class SourcesAdmin(Viewer):
         )
         self._name.param.watch(lambda *_events: self._sync_dialog(), ["value", "value_input"])
         self._form = pn.Column(margin=0, sizing_mode="stretch_width", styles={"gap": "16px"})
-        self._result = pmui.Alert(
+        self._result = pn.ui.Alert(
             object="",
             severity="info",
             visible=False,
@@ -578,7 +577,7 @@ class SourcesAdmin(Viewer):
             margin=0,
             css_classes=["flowdash-sources-result"],
         )
-        self._test_button = pmui.Button(
+        self._test_button = pn.ui.Button(
             label="Test connection",
             icon="network_check",
             variant="outlined",
@@ -632,28 +631,28 @@ class SourcesAdmin(Viewer):
             params["helper_text"] = f.description
         if f.options is not None:
             options = dict(f.options)
-            widget = pmui.Select(
+            widget = pn.ui.Select(
                 options=options, value=value if value in options.values() else f.default, **params
             )
         elif f.type == "boolean":
             params.pop("helper_text", None)
-            widget = pmui.Checkbox(
+            widget = pn.ui.Checkbox(
                 label=f.title, value=bool(value), margin=0, css_classes=params["css_classes"]
             )
         elif f.secret:
             if self._editing is not None and not value:
                 params["helper_text"] = KEEP_SECRET
             if f.multiline:
-                widget = pmui.TextAreaInput(value=str(value or ""), rows=4, **params)
+                widget = pn.ui.TextAreaInput(value=str(value or ""), rows=4, **params)
             else:
-                widget = pmui.PasswordInput(value=str(value or ""), **params)
+                widget = pn.ui.PasswordInput(value=str(value or ""), **params)
             # Panel's debug log records each value a widget receives; never a secret's.
             widget._log = types.MethodType(_redacted_log, widget)
         elif f.multiline:
-            widget = pmui.TextAreaInput(value=str(value or ""), rows=4, **params)
+            widget = pn.ui.TextAreaInput(value=str(value or ""), rows=4, **params)
         else:
             default = "" if f.default is None else str(f.default)
-            widget = pmui.TextInput(value=str(value) if value is not None else default, **params)
+            widget = pn.ui.TextInput(value=str(value) if value is not None else default, **params)
         names = ["value", "value_input"] if hasattr(widget, "value_input") else ["value"]
         widget.param.watch(lambda *_events: self._on_change(), names)
         return widget
@@ -686,7 +685,7 @@ class SourcesAdmin(Viewer):
 
     @staticmethod
     def _text(widget) -> t.Any:
-        if isinstance(widget, (pmui.Checkbox, pmui.Select)):
+        if isinstance(widget, (pn.ui.Checkbox, pn.ui.Select)):
             return widget.value
         value = getattr(widget, "value_input", None)
         return value if value is not None else widget.value
@@ -870,7 +869,7 @@ class SourcesAdmin(Viewer):
     # ------------------------------------------------------------------
 
     def _build_remove_dialog(self) -> None:
-        self._remove_text = pmui.Typography(
+        self._remove_text = pn.ui.Typography(
             "", margin=0, css_classes=["flowdash-sources-remove-text"]
         )
         self._used_by = what_breaks_pane(css_classes=["flowdash-sources-used-by"])

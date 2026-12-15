@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import panel as pn
-import panel_material_ui as pmui
 
 from panel_flowdash.failure_overlay import icon_badge
 from panel_flowdash.ui.text import escape_markdown
@@ -20,13 +19,13 @@ class WaitingPlaceholder(pn.Column):
     """A centred icon, what the tile needs and how to provide it."""
 
     def __init__(self, **params):
-        self.headline = pmui.Typography(
+        self.headline = pn.ui.Typography(
             variant="subtitle1",
             align="center",
             margin=(0, 12, 4, 12),
             sx={"fontWeight": 500, "textAlign": "center"},
         )
-        self.hint = pmui.Typography(
+        self.hint = pn.ui.Typography(
             variant="body2",
             align="center",
             margin=(0, 12),

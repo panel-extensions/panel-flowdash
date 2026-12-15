@@ -171,3 +171,54 @@ def test_the_not_invited_page_shows_no_part_of_the_app(page, monkeypatch):
         "href", "/logout"
     )
     expect(page.locator(".flowdash-rail, .flowdash-topbar")).to_have_count(0)
+
+
+def test_giving_and_taking_away_groups(page, tmp_path):
+    directory = _directory(tmp_path)
+    directory.add_member("tom.ellis@example.com", name="Tom Ellis")
+    directory.add_member("ann@example.com", users.ADMIN)
+    _serve(
+        page,
+        tmp_path,
+        project="permissions:\n  admin_groups: [ops]\n  people:\n"
+        "    tom.ellis@example.com:\n      groups: [eng]\n",
+    )
+
+    row = _row(page, "Tom Ellis")
+    groups = row.locator(".fd-cell-groups")
+    expect(groups).to_contain_text("eng")
+    field = groups.locator("input")
+    field.fill("sales")
+    field.press("Enter")
+    wait_until(lambda: directory.person("tom.ellis@example.com").groups == ("sales",), page)
+    field.fill("ops")
+    field.press("Enter")
+    expect(row.locator(".fd-cell-role")).to_contain_text("Admin")
+    wait_until(lambda: directory.person("tom.ellis@example.com").groups == ("ops", "sales"), page)
+
+    sales = groups.locator(".MuiChip-root", has_text="sales")
+    sales.locator(".MuiChip-deleteIcon").click()
+    wait_until(lambda: directory.person("tom.ellis@example.com").groups == ("ops",), page)
+    # The project file's group shows, but can't be taken away here.
+    eng = groups.locator(".MuiChip-root", has_text="eng")
+    expect(eng).to_be_visible()
+    expect(eng.locator(".MuiChip-deleteIcon")).to_have_count(0)
+    actions = [e["action"] for e in trail_for(tmp_path).entries() if e["kind"] == "access"]
+    assert actions == ["groups", "groups", "groups"]
+
+
+def test_inviting_people_into_groups(page, tmp_path):
+    _serve(page, tmp_path, project="permissions:\n  admin_groups: [ops]\n")
+    page.locator(".flowdash-users-invite").click()
+    dialog = page.locator(".flowdash-users-invite-dialog")
+    dialog.locator(".flowdash-users-emails textarea").first.fill("d.kim@gene.com")
+    dialog.locator(".flowdash-users-groups [role=combobox]").click()
+    page.get_by_role("option", name="ops").click()
+    # Close the list of groups by clicking its backdrop, which leaves the dialog open.
+    page.locator(".MuiMenu-root .MuiBackdrop-invisible").click()
+    page.get_by_role("button", name="Create 1 invite and copy links").click()
+    page.get_by_role("button", name="Done").click()
+
+    invite = page.locator(".flowdash-users-invites .flowdash-admin-row", has_text="d.kim@gene.com")
+    expect(invite.locator(".fd-cell-groups")).to_contain_text("ops")
+    wait_until(lambda: [i.groups for i in _directory(tmp_path).invites()] == [("ops",)], page)

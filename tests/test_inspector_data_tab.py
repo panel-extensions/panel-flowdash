@@ -6,7 +6,6 @@ import json
 
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from panel.viewable import Viewer
@@ -175,7 +174,7 @@ async def test_heading_is_the_port_label_without_prefix_or_type_id(editor):
     texts = _texts(column)
     assert "Rows" in texts
     assert not any(t.startswith("Output") or "DataFrame" in t for t in texts)
-    (tooltip,) = column.select(pmui.Tooltip)
+    (tooltip,) = column.select(pn.ui.Tooltip)
     assert tooltip.title == "Type: DataFrame"
 
 
@@ -265,12 +264,12 @@ async def test_value_preview_names_an_object_by_its_type_not_its_repr(editor):
 
 async def test_text_preview_is_a_compact_caption(editor):
     _, column = _data(editor, SUMMARY)
-    (caption,) = [o for o in column.select(pmui.Typography) if "fd-data-text" in o.css_classes]
+    (caption,) = [o for o in column.select(pn.ui.Typography) if "fd-data-text" in o.css_classes]
     assert caption.object == escape_markdown("1 table: sales")
     assert caption.variant == "caption"
     assert caption.margin == 0
     assert caption.sx["lineHeight"] == 1.45
-    assert all(isinstance(o, pmui.Typography) for o in column.select(pn.pane.Markdown))
+    assert all(isinstance(o, pn.ui.Typography) for o in column.select(pn.pane.Markdown))
     assert not [o for o in column.select(pn.pane.HTML) if "fd-data-markdown" in o.css_classes]
 
 

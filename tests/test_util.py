@@ -8,7 +8,6 @@ import threading
 import weakref
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from bokeh.document import Document
@@ -53,7 +52,7 @@ def _open_watchers(dialog):
 
 
 def _button(dialog, label):
-    return next(b for b in dialog.select(pmui.Button) if b.label == label)
+    return next(b for b in dialog.select(pn.ui.Button) if b.label == label)
 
 
 def _click(button):
@@ -63,7 +62,7 @@ def _click(button):
 class TestPageDialog:
     def test_same_dialog_within_a_session(self, doc):
         assert page_dialog() is page_dialog()
-        assert isinstance(page_dialog(), pmui.Dialog)
+        assert isinstance(page_dialog(), pn.ui.Dialog)
 
     def test_separate_sessions_get_separate_dialogs(self, doc):
         first = page_dialog()
@@ -213,7 +212,7 @@ class TestConfirm:
 
     def test_custom_labels(self, doc):
         confirm("Save?", on_confirm=lambda _event: None, confirm_label="Save", cancel_label="Back")
-        assert {b.label for b in page_dialog().select(pmui.Button)} == {"Save", "Back"}
+        assert {b.label for b in page_dialog().select(pn.ui.Button)} == {"Save", "Back"}
 
     def test_confirm_closes_before_calling_the_handler(self, doc):
         seen = []
@@ -496,7 +495,7 @@ class TestLayout:
 
     def test_editor_outside_a_session_has_no_page_dialog(self):
         editor = FlowDash({}, notifications=False)
-        dialogs = [o for o in editor._dialogs.objects if isinstance(o, pmui.Dialog)]
+        dialogs = [o for o in editor._dialogs.objects if isinstance(o, pn.ui.Dialog)]
         assert dialogs == [
             editor._clear_dialog,
             editor._import_dialog,
@@ -507,7 +506,7 @@ class TestLayout:
 
     def test_editor_constructed_before_a_session_mounts_page_dialog_when_rendered(self):
         editor = FlowDash({}, notifications=False)
-        assert len([o for o in editor._dialogs.objects if isinstance(o, pmui.Dialog)]) == 5
+        assert len([o for o in editor._dialogs.objects if isinstance(o, pn.ui.Dialog)]) == 5
 
         doc = Document()
         token = pn.state._curdoc.set(doc)

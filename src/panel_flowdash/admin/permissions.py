@@ -15,7 +15,6 @@ import fnmatch
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 
 from panel_flowdash.admin.access import admin_names
 from panel_flowdash.admin.form import Group, Setting, SettingsForm, current_app
@@ -251,11 +250,11 @@ class PermissionsForm(SettingsForm):
         )
         self._people.on_edit(self._on_person_edit)
         self._people.on_action(lambda user, _action: self.remove_person(user))
-        self._new_person = pmui.TextInput(
+        self._new_person = pn.ui.TextInput(
             placeholder="User name, then Enter", size="small", margin=0, **field_size(220)
         )
         self._new_person.param.watch(lambda _event: self.add_person(), "enter_pressed")
-        add_person = pmui.Button(
+        add_person = pn.ui.Button(
             label="Add person",
             icon="person_add",
             variant="text",
@@ -272,7 +271,7 @@ class PermissionsForm(SettingsForm):
             sizing_mode="stretch_width",
         )
         # Who gets the assistant.
-        self._assistant_groups = pmui.MultiChoice(
+        self._assistant_groups = pn.ui.MultiChoice(
             options=[],
             value=[],
             placeholder="Everyone",
@@ -291,11 +290,11 @@ class PermissionsForm(SettingsForm):
             css_classes=["flowdash-admin-table", "flowdash-admin-sensitive"],
         )
         self._sensitive.on_action(lambda pattern, _action: self.remove_pattern(pattern))
-        self._new_pattern = pmui.TextInput(
+        self._new_pattern = pn.ui.TextInput(
             placeholder="Id or pattern, e.g. Sources/*", size="small", margin=0, **field_size(240)
         )
         self._new_pattern.param.watch(lambda _event: self.add_pattern(), "enter_pressed")
-        add_pattern = pmui.Button(
+        add_pattern = pn.ui.Button(
             label="Add pattern", icon="add", variant="text", size="small", margin=0
         )
         add_pattern.on_click(lambda _event: self.add_pattern())
@@ -307,18 +306,18 @@ class PermissionsForm(SettingsForm):
         )
         self._rules.on_edit(self._on_rule_edit)
         self._rules.on_action(self._on_rule_action)
-        self._new_tool = pmui.TextInput(
+        self._new_tool = pn.ui.TextInput(
             placeholder="Tool, e.g. run_sql", size="small", margin=0, **field_size(180)
         )
-        self._new_when = pmui.TextInput(
+        self._new_when = pn.ui.TextInput(
             placeholder="Optional: argument=value", size="small", margin=0, **field_size(200)
         )
         self._new_tool.param.watch(lambda _event: self.add_rule(), "enter_pressed")
-        add_rule = pmui.Button(
+        add_rule = pn.ui.Button(
             label="Add rule", icon="add", variant="text", size="small", margin=0
         )
         add_rule.on_click(lambda _event: self.add_rule())
-        self._agent_alert = pmui.Alert(
+        self._agent_alert = pn.ui.Alert(
             object="",
             severity="error",
             visible=False,
@@ -362,7 +361,7 @@ class PermissionsForm(SettingsForm):
             margin=0,
             sizing_mode="stretch_width",
         )
-        self._tabs = pmui.Tabs(
+        self._tabs = pn.ui.Tabs(
             ("People and groups", people_tab),
             ("Agent", agent_tab),
             margin=0,

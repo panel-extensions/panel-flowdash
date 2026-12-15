@@ -178,7 +178,7 @@ def test_the_users_section_is_checked(tmp_path):
 
 def test_an_invite_matches_ignoring_case_and_the_first_sign_in_uses_it(directory):
     (invite,) = directory.invite(
-        ["Ada@Example.com"], ADMIN, note="Hi", invited_by="philipp@example.com"
+        ["Ada@Example.com"], ADMIN, ["analysts"], note="Hi", invited_by="philipp@example.com"
     )
     assert invite.email == "ada@example.com"
     assert [i.id for i in directory.invites()] == [invite.id]
@@ -192,7 +192,12 @@ def test_an_invite_matches_ignoring_case_and_the_first_sign_in_uses_it(directory
     assert directory.get_invite(invite.id).consumed_at is not None
 
     person = directory.person("ada@example.com")
-    assert (person.role, person.name, person.active) == (ADMIN, "Ada", True)
+    assert (person.role, person.groups, person.name, person.active) == (
+        ADMIN,
+        ("analysts",),
+        "Ada",
+        True,
+    )
     assert person.invited_by == "philipp@example.com"
     assert [p.email for p in directory.people()] == ["ada@example.com"]
 
@@ -242,10 +247,10 @@ def test_roles_revoke_restore_and_remove(directory):
 def test_a_revoked_member_invited_again_gets_access_back(directory):
     directory.add_member("cy@example.com")
     directory.revoke("cy@example.com")
-    directory.invite(["cy@example.com"], ADMIN)
+    directory.invite(["cy@example.com"], ADMIN, ["ops"])
     directory.consume("cy@example.com")
     person = directory.person("cy@example.com")
-    assert (person.active, person.role) == (True, ADMIN)
+    assert (person.active, person.role, person.groups) == (True, ADMIN, ("ops",))
 
 
 def test_the_access_settings_saved_from_admin(directory):
@@ -306,6 +311,7 @@ def test_the_gate_sends_the_uninvited_to_the_no_access_page(oauth, directory):
     assert gate.authorize(info, users.NO_ACCESS_ROUTE) is True
     # The invite page explains a mismatch itself.
     assert gate.authorize(info, f"{users.INVITE_ROUTE}/xyz") is True
+    assert gate.authorize(info, f"{users.INVITE_ROUTE}/xyz/other") == users.NO_ACCESS_ROUTE
     refused = [e for e in trail.entries() if e["action"] == "sign-in refused"]
     # One row per account per day.
     assert len(refused) == 1
@@ -617,6 +623,20 @@ def test_build_routes_reserves_the_sign_in_pages(oauth, tmp_path, monkeypatch):
         )
 
 
+def test_a_registry_page_cannot_take_a_sign_in_route():
+    from panel_flowdash import register
+    from panel_flowdash.app import FlowDashApp
+    from panel_flowdash.registry import RegistryEntry
+
+    @register(page=True, title="Reports")
+    def page():
+        return "Reports"
+
+    entry = RegistryEntry.from_app(page, app_id="no-access/reports")
+    with pytest.raises(ValueError, match="reserved"):
+        FlowDashApp.build_routes(registry={entry.app_id: entry})
+
+
 def test_the_gate_of_a_registry_only_app_uses_the_store_admin_writes(oauth, tmp_path, monkeypatch):
     from panel_flowdash import app as app_module
     from panel_flowdash.app import FlowDashApp
@@ -625,7 +645,7 @@ def test_the_gate_of_a_registry_only_app_uses_the_store_admin_writes(oauth, tmp_
     monkeypatch.setattr(pn.config, "authorize_callback", None)
     monkeypatch.setattr(app_module, "_working_settings_dir", lambda: tmp_path)
     routes = FlowDashApp.build_routes(registry={})
-    assert users.INVITE_ROUTE in routes
+    assert set(routes) == {"/"}
     callback = pn.config.authorize_callback
     assert callback(_info("eve@example.com"), "/") is True
     # Admin, with no project file yet, writes the directory beside the file it would make.
@@ -859,14 +879,62 @@ def test_the_admin_link_is_refused_while_an_admin_source_is_unreadable(tmp_path)
     token = admin_token()
     path.write_text("general:\n  admins: []\n")
     assert claim_admin(project, "auth:eve", token, other_admins=unreadable) == "unreadable"
+    assert claim_admin(project, "auth:eve", token, lambda: unreadable()) == "unreadable"
     assert check_token(token)
 
 
-def test_serve_withholds_the_admin_link_when_the_admins_cannot_be_read(tmp_path):
+def test_a_warm_permissions_cache_does_not_let_an_admin_be_claimed(tmp_path):
+    import os
+
+    from panel_flowdash.admin.access import admin_token, check_token, reset_admin_token
+    from panel_flowdash.admin.sections import claim_admin
+    from panel_flowdash.app import FlowDashApp
+    from panel_flowdash.asset_store import MemoryAssetStore
     from panel_flowdash.auth import AuthConfig
     from panel_flowdash.command.serve import _admins_may_exist, _project_auth_config
 
     path = tmp_path / "flowdash.yaml"
+    path.write_text("general:\n  admins: []\npermissions: {}\n")
+    current = _project_auth_config(AuthConfig(), {}, path, tmp_path)
+    assert current().admin_groups == frozenset()
+    app = FlowDashApp(
+        registry={},
+        project_dir=tmp_path,
+        store=MemoryAssetStore(),
+        auth_config=AuthConfig(),
+        notifications=False,
+        include_builtin_components=False,
+    )
+    assert app._fresh_admin_groups() == frozenset()
+    path.write_text("general:\n  admins: []\npermissions:\n  admin_groups: 5\n")
+    stat = path.stat()
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10**9))
+    # The last good permissions still serve requests, but not a first-admin claim.
+    assert current().admin_groups == frozenset()
+    assert _admins_may_exist(current, path, tmp_path) is True
+    assert app._admins_may_exist() is True
+    reset_admin_token()
+    token = admin_token()
+    outcome = claim_admin(
+        app._settings_project(),
+        "auth:eve@example.com",
+        token,
+        lambda: app._fresh_admin_groups(),
+        other_admins=lambda: app._other_admins_exist(strict=True),
+    )
+    assert outcome == "unreadable"
+    assert check_token(token)
+    assert "eve" not in path.read_text()
+
+
+def test_serve_withholds_the_admin_link_when_admin_groups_cannot_be_read(tmp_path):
+    from panel_flowdash.auth import AuthConfig
+    from panel_flowdash.command.serve import _admins_may_exist, _project_auth_config
+
+    path = tmp_path / "flowdash.yaml"
+    path.write_text("permissions:\n  admin_groups: {broken: [}\n")
+    current = _project_auth_config(AuthConfig(), {}, path, tmp_path)
+    assert _admins_may_exist(current, path, tmp_path) is True
     path.write_text("general:\n  admins: 5\n")
     current = _project_auth_config(AuthConfig(), {}, path, tmp_path)
     assert _admins_may_exist(current, path, tmp_path) is True
@@ -1020,7 +1088,7 @@ def test_an_edit_keeping_the_timestamp_still_stops_an_admin_claim(tmp_path):
     from panel_flowdash.auth import AuthConfig
 
     path = tmp_path / "flowdash.yaml"
-    path.write_text("general:\n  admins: []\n")
+    path.write_text("general:\n  admins: []\npermissions:\n  admin_groups: []\n")
     app = FlowDashApp(
         registry={},
         project_dir=tmp_path,
@@ -1029,18 +1097,18 @@ def test_an_edit_keeping_the_timestamp_still_stops_an_admin_claim(tmp_path):
         notifications=False,
         include_builtin_components=False,
     )
-    assert app._admins_may_exist() is False
+    assert app._fresh_admin_groups() == frozenset()
     stat = path.stat()
-    path.write_text("general:\n  admins: [own]\n")
+    path.write_text("general:\n  admins: []\npermissions:\n  admin_groups: [owner]\n")
     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-    assert app._admins_may_exist() is True
+    assert app._fresh_admin_groups() == frozenset({"owner"})
     reset_admin_token()
     token = admin_token()
     outcome = claim_admin(
         app._settings_project(),
         "auth:eve@example.com",
         token,
-        app._admin_groups(),
+        lambda: app._fresh_admin_groups(),
         other_admins=lambda: app._other_admins_exist(strict=True),
     )
     assert outcome == "taken"
@@ -1159,7 +1227,7 @@ def test_saved_settings_that_are_not_valid_withhold_and_refuse_the_admin_link(tm
         app._settings_project(),
         "auth:eve@example.com",
         token,
-        app._admin_groups(),
+        lambda: app._fresh_admin_groups(),
         other_admins=lambda: app._other_admins_exist(strict=True),
     )
     assert outcome == "unreadable"

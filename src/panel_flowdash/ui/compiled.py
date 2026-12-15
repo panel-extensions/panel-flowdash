@@ -32,9 +32,11 @@ from panel.io.state import state
 from panel.models.esm import ReactComponent
 from panel.pane import HTML
 from panel.reactive import Reactive
+from panel.ui.base import MaterialUIComponent
 from panel.viewable import Viewable
-from panel_material_ui.base import CDN_DIST as MUI_CDN_DIST, MaterialUIComponent
 from pyviz_comms import Comm
+
+from panel_flowdash.ui._material import CDN_DIST as MUI_CDN_DIST
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +49,7 @@ try:
     __version__ = importlib.metadata.version("panel-flowdash")
 except importlib.metadata.PackageNotFoundError:
     __version__ = "0.0.0"
+
 _MUI_SIDECAR = "./static/extensions/panel-material-ui/panel-material-ui.bundle.js"
 
 

@@ -7,7 +7,6 @@ import threading
 import time
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 from bokeh.document import Document
 from panel.io.state import set_curdoc
@@ -73,7 +72,7 @@ def doc():
 
 
 def _click(dialog, label):
-    button = next(b for b in dialog.select(pmui.Button) if b.label == label)
+    button = next(b for b in dialog.select(pn.ui.Button) if b.label == label)
     button.clicks += 1
 
 
@@ -400,7 +399,7 @@ class TestConflictDialog:
         dialog = page_dialog()
         assert dialog.open
         assert dialog.title == "Dashboard changed since you opened it"
-        assert {b.label for b in dialog.select(pmui.Button)} == {
+        assert {b.label for b in dialog.select(pn.ui.Button)} == {
             "Keep editing",
             "Reload",
             "Save as copy",
@@ -444,7 +443,7 @@ class TestConflictDialog:
     def test_double_click_saves_one_copy(self, store, doc):
         self._conflict(store)
         dialog = page_dialog()
-        button = next(b for b in dialog.select(pmui.Button) if b.label == "Save as copy")
+        button = next(b for b in dialog.select(pn.ui.Button) if b.label == "Save as copy")
 
         button.clicks += 1
         button.clicks += 1

@@ -13,14 +13,13 @@ from functools import partial
 from types import SimpleNamespace
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from bokeh.document import Document
 from panel.io.state import set_curdoc
 
 from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, LAUNCHER_ROUTE, FlowDashApp
-from panel_flowdash.asset_store import AssetItem, AssetStore
+from panel_flowdash.asset_store import AssetItem, AssetStore, MemoryAssetStore
 from panel_flowdash.ui.home import HOME_BROWSE_URL
 
 
@@ -35,6 +34,8 @@ class FakeLocation(param.Parameterized):
 
     pathname = param.String(default="/")
     search = param.String(default="")
+    # Whether the change applied is the browser's Back or Forward.
+    navigating = False
 
 
 def _create_project(tmp_path):
@@ -135,7 +136,7 @@ class TestCanvasReset:
 class TestMenuClickNavigation:
     async def test_plain_item_click_navigates(self, app):
         calls = []
-        app._navigate_to = lambda path, search="": calls.append(path)
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
 
         _click_item(app, {"path": "/Analytics/page"})
 
@@ -144,7 +145,7 @@ class TestMenuClickNavigation:
     async def test_click_after_action_still_navigates(self, app):
         """Regression: an action must not swallow the next plain nav click."""
         calls = []
-        app._navigate_to = lambda path, search="": calls.append(path)
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
 
         # Enter edit mode via the Edit action on some dashboard.
         dash = app.store.create_asset(app._user_id, "Dash A")
@@ -174,7 +175,7 @@ class TestMenuClickNavigation:
 
     async def test_click_without_path_is_ignored(self, app):
         calls = []
-        app._navigate_to = lambda path, search="": calls.append(path)
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
         _click_item(app, {"label": "No path here"})
         assert calls == []
 
@@ -182,7 +183,7 @@ class TestMenuClickNavigation:
 class TestRequestNavigation:
     async def test_clean_state_navigates_directly(self, app):
         calls = []
-        app._navigate_to = lambda path, search="": calls.append(path)
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
         app._dirty = False
 
         app._request_navigation("/Analytics/page")
@@ -192,7 +193,7 @@ class TestRequestNavigation:
 
     async def test_dirty_dashboard_prompts_before_navigating(self, app):
         calls = []
-        app._navigate_to = lambda path, search="": calls.append(path)
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
         app._current_dashboard = app.store.create_asset(app._user_id, "Dirty")
         app._dirty = True
 
@@ -205,13 +206,73 @@ class TestRequestNavigation:
     async def test_dirty_without_current_dashboard_navigates(self, app):
         """A dirty flag without a loaded dashboard should not block navigation."""
         calls = []
-        app._navigate_to = lambda path, search="": calls.append(path)
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
         app._current_dashboard = None
         app._dirty = True
 
         app._request_navigation("/Analytics/page")
 
         assert calls == ["/Analytics/page"]
+
+
+class TestBrowserHistory:
+    """Back and Forward, which the browser reports as a navigating URL change."""
+
+    @staticmethod
+    def _move(app, path, search="", old_path="/Analytics/page", old_search=""):
+        location = pn.state.location
+        location.navigating = True
+        try:
+            location.param.update(pathname=path, search=search)
+            app._on_history(
+                SimpleNamespace(name="pathname", old=old_path),
+                SimpleNamespace(name="search", old=old_search),
+            )
+        finally:
+            location.navigating = False
+
+    async def test_back_shows_the_page_moved_to(self, app):
+        calls = []
+        app._navigate_to = lambda path, search="", **kw: calls.append((path, search))
+
+        self._move(app, "/", "?view=browse")
+
+        assert calls == [("/", "?view=browse")]
+
+    async def test_a_change_the_app_made_is_not_followed(self, app):
+        calls = []
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
+        pn.state.location.pathname = "/components"
+
+        app._on_history(SimpleNamespace(name="pathname", old="/"))
+
+        assert calls == []
+
+    async def test_back_from_unsaved_edits_returns_to_them_and_asks(self, app):
+        calls = []
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
+        app._current_dashboard = app.store.create_asset(app._user_id, "Dirty")
+        app._dirty = True
+        edited = f"{ASSET_ROUTE_PREFIX}{app._current_dashboard.asset_id}"
+
+        self._move(app, "/", old_path=edited, old_search="?edit=true")
+
+        assert calls == []
+        assert (pn.state.location.pathname, pn.state.location.search) == (edited, "?edit=true")
+        assert app._unsaved_dialog.open is True
+        assert app._pending_navigation == ("/", "")
+
+    async def test_back_from_edit_mode_only_switches_the_mode(self, app, monkeypatch):
+        calls, modes = [], []
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
+        monkeypatch.setattr(app, "_show_view_mode", lambda: modes.append("view"))
+        app._current_dashboard = app.store.create_asset(app._user_id, "Clean")
+        shown = f"{ASSET_ROUTE_PREFIX}{app._current_dashboard.asset_id}"
+
+        self._move(app, shown, old_path=shown, old_search="?edit=true")
+
+        assert calls == []
+        assert modes == ["view"]
 
 
 class _GatedLoads:
@@ -298,8 +359,9 @@ class TestLauncherRoute:
     def test_the_route_is_served_and_reserved(self, tmp_path):
         from panel_flowdash import SidebarSection
 
-        routes = FlowDashApp.build_routes(project_dir=tmp_path)
-        assert {LAUNCHER_ROUTE, "/dashboards"} <= set(routes)
+        app = FlowDashApp.build_routes(project_dir=tmp_path, store=MemoryAssetStore())["/"]()
+        assert app._is_route(LAUNCHER_ROUTE)
+        assert app._is_route("/dashboards")
         section = SidebarSection(
             id="d", label="D", icon="x", route="browse", view=lambda ctx, path: None
         )
@@ -422,7 +484,7 @@ class TestStaleNavigation:
         await asyncio.wait_for(cancelled.wait(), 1)
         await asyncio.wait_for(first, 1)
 
-        assert not any(isinstance(obj, pmui.Column) for obj in app._page.main)
+        assert not any(isinstance(obj, pn.ui.Column) for obj in app._page.main)
 
     async def test_cancelling_navigation_itself_propagates(self, app):
         started = asyncio.Event()
@@ -676,7 +738,7 @@ class TestMenuBarVariant:
 
     async def test_menubar_click_navigates(self, menubar_app):
         calls = []
-        menubar_app._navigate_to = lambda path, search="": calls.append(path)
+        menubar_app._navigate_to = lambda path, search="", **kw: calls.append(path)
         item = _find_menu_bar_item(menubar_app._menu_bar.items, "Overview")
         assert item is not None
         menubar_app._on_menu_bar_click(item)
@@ -1257,14 +1319,14 @@ class TestOverlay:
     def test_the_overlay_exists_without_a_served_document(self, tmp_path):
         assert pn.state.curdoc is None
         app = FlowDashApp(project_dir=tmp_path, store=AssetStore(tmp_path / "test.db"))
-        dialog = pmui.Dialog("About", open=False)
+        dialog = pn.ui.Dialog("About", open=False)
         app.overlay.append(dialog)
         assert list(app.overlay) == [dialog]
         assert app.overlay not in app._page_dialogs
 
     async def test_every_page_lays_out_the_overlay_and_keeps_its_state(self, app):
         dashboard = _dashboard(app, "Plant", "Analytics/chart")
-        dialog = pmui.Dialog("About", open=False)
+        dialog = pn.ui.Dialog("About", open=False)
         app.overlay.append(dialog)
         paths = (
             "/",
@@ -1281,12 +1343,12 @@ class TestOverlay:
             assert app.overlay[0] is dialog and dialog.open, path
 
     async def test_a_new_dashboard_lays_out_the_overlay(self, app):
-        app.overlay.append(pmui.Dialog("About", open=False))
+        app.overlay.append(pn.ui.Dialog("About", open=False))
         app._create_new_dashboard("Fresh")
         assert app.overlay in list(app._page.main)
 
     async def test_the_access_denied_page_lays_out_the_overlay(self, app):
-        app.overlay.append(pmui.Dialog("Sign in", open=True))
+        app.overlay.append(pn.ui.Dialog("Sign in", open=True))
         app._permissions_error = "Permissions could not be read."
         await _goto(app, "/")
         assert "Access is denied" in app._page.main[0].object
@@ -1325,6 +1387,17 @@ class TestNavigationCover:
         gate.release.set()
         await _until_uncovered(app)
         assert app._current_dashboard.asset_id == slow.asset_id
+
+    async def test_the_browser_learns_where_a_navigation_goes(self, app):
+        # Its first segment tells the browser whether a section's navigation stays in view.
+        slow = _dashboard(app, "Slow", "Analytics/selector")
+        gate = _GatedLoads(app, "Analytics/selector")
+
+        app._navigate_to(f"{ASSET_ROUTE_PREFIX}{slow.asset_id}")
+        await gate.started.wait()
+        assert app._navigation_progress.loading_path == f"{ASSET_ROUTE_PREFIX}{slow.asset_id}"
+        gate.release.set()
+        await _until_uncovered(app)
 
     async def test_a_newer_navigation_uncovers_the_page_without_waiting_for_a_stale_one(self, app):
         slow = _dashboard(app, "Slow", "Analytics/selector")
@@ -1426,9 +1499,15 @@ class TestNavigationCover:
 
     async def test_the_browser_starting_a_navigation_is_confirmed(self, app):
         progress = app._navigation_progress
-        progress.requests = 1
+        progress._handle_msg({"type": "request", "request": 1})
         assert progress.acknowledged == 1
         assert not _covered(app)
+
+    @pytest.mark.parametrize("request_number", [None, 0, "1", True])
+    async def test_a_malformed_navigation_start_is_not_confirmed(self, app, request_number):
+        progress = app._navigation_progress
+        progress._handle_msg({"type": "request", "request": request_number})
+        assert progress.acknowledged == 0
 
     async def test_the_unsaved_changes_question_ends_a_navigation_the_browser_started(
         self, app, monkeypatch
@@ -1437,7 +1516,7 @@ class TestNavigationCover:
         monkeypatch.setattr(app._unsaved_view, "show", lambda changes: None)
         progress = app._navigation_progress
         app._request_navigation(LAUNCHER_ROUTE)
-        progress.requests = 1
+        progress._handle_msg({"type": "request", "request": 1})
         assert app._pending_navigation == (LAUNCHER_ROUTE, "")
         assert progress.acknowledged == 1
         assert not _covered(app)
@@ -1624,3 +1703,29 @@ class TestSectionPages:
         assert app._content_wrapper is None
         await _goto(app, "/data/metrics")
         assert list(_shown_column(app).objects) == [page]
+
+
+async def test_an_app_built_again_in_a_session_takes_over_the_history_watcher(
+    tmp_path, monkeypatch
+):
+    import panel_flowdash.app as app_module
+
+    _create_project(tmp_path)
+    sys.path.insert(0, str(tmp_path))
+    previous = pn.state._location
+    location = FakeLocation()
+    pn.state._location = location
+    monkeypatch.setattr(app_module, "sync_route", lambda route: True)
+    monkeypatch.setattr(app_module, "claim_served_components_endpoints", lambda: None)
+    try:
+        first = FlowDashApp(project_dir=tmp_path, store=AssetStore(tmp_path / "a.db"))
+        second = FlowDashApp(project_dir=tmp_path, store=AssetStore(tmp_path / "b.db"))
+        calls = []
+        monkeypatch.setattr(first, "_navigate_to", lambda *a, **kw: calls.append("first"))
+        monkeypatch.setattr(second, "_navigate_to", lambda *a, **kw: calls.append("second"))
+        location.navigating = True
+        location.pathname = "/asset/abc"
+        assert calls == ["second"]
+    finally:
+        pn.state._location = previous
+        sys.path.remove(str(tmp_path))

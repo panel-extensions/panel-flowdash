@@ -2,7 +2,6 @@
 
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 import param
 
 from panel_flowdash import register
@@ -41,7 +40,7 @@ class app(pn.viewable.Viewer):
 
     def __panel__(self):
         return pn.Column(
-            pmui.IntInput.from_param(self.param.n_rows, label="Max rows"),
+            pn.ui.IntInput.from_param(self.param.n_rows, label="Max rows"),
             pn.pane.Markdown(
                 pn.rx("Loading up to **{n_rows}** rows. Active filters: **{n_filters}**").format(
                     n_rows=self.param.n_rows,

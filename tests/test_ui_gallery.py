@@ -393,7 +393,7 @@ class TestDetail:
         assert not payload[SOURCE]["page"]
         assert payload[CHART]["page"]
         calls = []
-        app._navigate_to = lambda path, search="": calls.append(path)
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
         gallery.browser._handle_msg({"type": "page", "id": SOURCE})
         gallery.browser._handle_msg({"type": "page", "id": CHART})
         assert calls == [f"/{CHART}"]
@@ -404,7 +404,7 @@ class TestDetail:
         (ref,) = next(e for e in gallery.browser.entries if e["id"] == FILTER)["used_in"]
         assert ref["title"] == "Mine"
         calls = []
-        app._navigate_to = lambda path, search="": calls.append(path)
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
         gallery.browser._handle_msg({"type": "open", "id": FILTER, "path": ref["path"]})
         # Only a place the component is used in: the path comes from the page.
         gallery.browser._handle_msg({"type": "open", "id": FILTER, "path": "/admin"})

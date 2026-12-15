@@ -84,9 +84,19 @@ def _tile(page, editor, instance_id):
     return page.locator(".muuri-grid-item").filter(has=page.locator(f".{key}"))
 
 
-def _fraction(page, editor, instance_id):
+def _assert_fills_the_pane(page, editor, instance_id):
+    """Assert the tile with *instance_id*'s current key is rendered at the pane's full width.
+
+    The grid can briefly show a tile the server has since replaced, so the key may not match yet.
+    """
     key = _key(editor, instance_id)
-    return next(t for t in _tiles(page) if t["key"] == key)
+    tiles = _tiles(page)
+    assert any(t["key"] == key and t["width"] > 0.95 for t in tiles), (key, tiles)
+
+
+def _all_fill_the_pane(page, editor, ids):
+    for instance_id in ids:
+        _assert_fills_the_pane(page, editor, instance_id)
 
 
 def _assert_main_layout(editor):
@@ -102,9 +112,7 @@ def test_split_grid_shows_the_dashboard_at_the_pane_width(page):
 
     grid = page.locator(".muuri-grid")
     # Two half-width tiles are narrower than half their Desktop width here, so they wrap.
-    wait_until(
-        lambda: all(_fraction(page, editor, i)["width"] > 0.95 for i in ids), page, timeout=8000
-    )
+    wait_until(lambda: _all_fill_the_pane(page, editor, ids), page, timeout=8000)
     width, scroll_width = grid.evaluate("el => [el.clientWidth, el.scrollWidth]")
     assert width < 1000
     assert scroll_width <= width
@@ -116,8 +124,8 @@ def test_split_grid_shows_the_dashboard_at_the_pane_width(page):
 def test_split_grid_has_no_handles_and_leaves_the_layout_alone(page):
     editor, ids = _editor()
     _open_split(page, editor, sizes=(45.0, 55.0))
+    wait_until(lambda: _assert_fills_the_pane(page, editor, ids[0]), page, timeout=8000)
     tile = _tile(page, editor, ids[0])
-    wait_until(lambda: _fraction(page, editor, ids[0])["width"] > 0.95, page, timeout=8000)
 
     tile.hover()
     for handle in ("drag", "resize", "close"):
@@ -148,7 +156,7 @@ def test_tile_options_in_the_split_inspector_edit_the_main_layout(page):
     page.get_by_role("combobox", name="Width").click()
     page.get_by_role("listbox").get_by_text("Full (12/12)", exact=True).click()
     wait_until(lambda: tile_entry(editor, chart_id).get("width") == 100, page, timeout=8000)
-    wait_until(lambda: _fraction(page, editor, chart_id)["width"] > 0.95, page, timeout=8000)
+    wait_until(lambda: _assert_fills_the_pane(page, editor, chart_id), page, timeout=8000)
     page.get_by_role("switch", name="Show on dashboard").click()
     wait_until(lambda: tile_entry(editor, chart_id).get("visible") is False, page, timeout=8000)
     expect(_tile(page, editor, chart_id)).to_be_hidden()

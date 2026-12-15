@@ -3,7 +3,6 @@
 import io
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 
 from panel_flowdash import register
@@ -36,7 +35,7 @@ class app(pn.viewable.Viewer):
 
     def __panel__(self):
         turbines = self.param.turbines
-        download = pmui.FileDownload(
+        download = pn.ui.FileDownload(
             callback=self._csv,
             filename="turbines.csv",
             label="Download CSV",

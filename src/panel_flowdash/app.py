@@ -11,12 +11,12 @@ import os
 import pathlib
 import traceback
 import typing as t
+import weakref
 from contextlib import asynccontextmanager, nullcontext
-from functools import cache, partial
+from functools import cache, partial, wraps
 from urllib.parse import parse_qs, parse_qsl, urlencode
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Children, Viewer
 
@@ -61,6 +61,7 @@ from panel_flowdash.auth import (
     Identity,
     Permission,
     entry_authorized,
+    regroup,
     resolve_identity,
 )
 from panel_flowdash.comments import Comments, Rights as CommentRights
@@ -108,6 +109,15 @@ from panel_flowdash.project import (
     load_project,
 )
 from panel_flowdash.registry import RegistryEntry, build_registry
+from panel_flowdash.routing import (
+    COMPONENTS_PAGE,
+    Route,
+    claim_served_components_endpoints,
+    navigate,
+    relative_route,
+    route_path,
+    sync_route,
+)
 from panel_flowdash.schedules import (
     ReportScheduler,
     ScheduleContext,
@@ -224,7 +234,7 @@ if t.TYPE_CHECKING:
 
 
 ACCESS_DENIED_ROUTE = "/access-denied"
-COMPONENTS_ROUTE = "/components"
+COMPONENTS_ROUTE = f"/{COMPONENTS_PAGE}"
 #: Opens a dashboard, chat or other asset by id: ``/asset/<id>``.
 ASSET_ROUTE_PREFIX = "/asset/"
 #: The route assets had before; its links redirect to ``/asset/<id>`` until 0.2.0.
@@ -371,6 +381,30 @@ AGENT_EXTRA_MISSING = (
     "pip install 'panel-flowdash[agent]', plus the client of your model provider, "
     "e.g. 'pydantic-ai-slim[openai]'"
 )
+
+
+def _group_policy(config: AuthConfig, in_code: t.Mapping[str, str], proxies: tuple) -> tuple:
+    """Return what in *config* decides someone's groups and admin rights, to compare two apps.
+
+    Values are compared as they are and callables by identity, so two
+    policies that only print alike don't count as one.
+    """
+
+    def groups(mapping: t.Mapping[str, t.Iterable[str]]) -> tuple:
+        return tuple(sorted((str(k), tuple(sorted(v))) for k, v in mapping.items()))
+
+    return (
+        tuple(sorted(config.admin_groups)),
+        tuple(config.group_claims),
+        groups(config.group_map),
+        config.unmapped_groups,
+        groups(config.user_groups),
+        config.group_header,
+        None if config.resolve_groups is None else id(config.resolve_groups),
+        None if config.entra_graph is None else id(config.entra_graph),
+        tuple(sorted(in_code.items())),
+        proxies,
+    )
 
 
 class FlowDashApp(Viewer):
@@ -1028,7 +1062,7 @@ class FlowDashApp(Viewer):
         default={},
         doc="""
         Extra keyword arguments passed through to the underlying
-        `panel_material_ui.Page`, overriding the app's own defaults.
+        `panel.ui.Page`, overriding the app's own defaults.
         ``favicon`` and ``apple_touch_icon`` set the page's icons; without
         them both are generated from ``logo``, if there is one.""",
     )
@@ -1209,13 +1243,15 @@ class FlowDashApp(Viewer):
         first_visit = self._first_visit()
         self._note_visit()
         self._user_id = self._resolve_user_id()
+        self._access_ended = self._access_watched = False
+        self._watch_access()
         # Components log the queries they run on sources with `audit.record_data_access`.
         bind_session(pn.state.curdoc, lambda **fields: self._audit("data_access", **fields))
         self._is_admin = (
             self._admin_possible and self._permissions_error is None and self._admin_now()
         )
         self._admin_page: AdminPage | None = None
-        self._content_wrapper: pmui.Column | None = None
+        self._content_wrapper: pn.ui.Column | None = None
         # The section (None for a registry page) whose column is on screen, and
         # the `main` it was shown in, to tell whether it is still shown.
         self._shown_page: tuple[str | None, list] | None = None
@@ -1229,7 +1265,7 @@ class FlowDashApp(Viewer):
         # Views of the open dashboard's sidebar components, shown after `sidebar`.
         self._sidebar_views: list = []
         self._sidebar_open_before_fullscreen: bool | None = None
-        self._share_button = pmui.Button(
+        self._share_button = pn.ui.Button(
             label="Share",
             icon="share",
             variant="text",
@@ -1288,14 +1324,14 @@ class FlowDashApp(Viewer):
         self._editor.param.watch(self._sync_comments_button, "editable")
         self._menu_bar = None
         self._nav_menu = self._build_nav_menu()
-        self._nav_drawer = pmui.Drawer(
-            pmui.Typography(
+        self._nav_drawer = pn.ui.Drawer(
+            pn.ui.Typography(
                 "Navigation",
                 variant="overline",
                 margin=(8, 16, 0, 16),
                 styles={"opacity": "0.6", "letter-spacing": "0.08em"},
             ),
-            pmui.Divider(margin=(4, 0, 4, 0)),
+            pn.ui.Divider(margin=(4, 0, 4, 0)),
             self._nav_menu,
             anchor="left" if self.nav_variant == "left" else "right",
             inline=True,
@@ -1358,8 +1394,9 @@ class FlowDashApp(Viewer):
             href=font_href(self._project_font), width=0, height=0, margin=0, visible=False
         )
         self._page_dialogs.append(self._font_loader)
-        self._navigation_progress = NavigationProgress(on_retry=self._retry_navigation)
-        self._navigation_progress.param.watch(self._on_navigation_started, "requests")
+        self._navigation_progress = NavigationProgress(
+            on_retry=self._retry_navigation, on_request=self._on_navigation_started
+        )
         self._page_dialogs.append(self._navigation_progress)
         # In the first page, so a dashboard loading can show its tiles before it has loaded.
         self._tile_code = tile_code_loader()
@@ -1449,7 +1486,7 @@ class FlowDashApp(Viewer):
             **page_kwargs.get("sx", {}),
             **self.page_options.get("sx", {}),
         }
-        self._page = pmui.Page(**{**page_kwargs, "sx": self._header_sx()})
+        self._page = pn.ui.Page(**{**page_kwargs, "sx": self._header_sx()})
         self._color_scheme = ColorSchemeFollower(
             page=self._page, following=not self._explicit_color_scheme()
         )
@@ -1466,7 +1503,77 @@ class FlowDashApp(Viewer):
         self.param.watch(self._apply_title, "default_title")
         self._page.server_doc = self._page_server_doc(self._page.server_doc)
         self._sync_document_title()
+        self._follow_url()
         pn.state.onload(self._load_page_layout)
+
+    def _follow_url(self):
+        """Follow Back and Forward, and answer unknown paths with 404.
+
+        ``Location.sync_path`` makes Panel check that the app is served with
+        subpaths and reject ``.`` and ``..`` segments; pages are read through
+        ``route_path`` and written through ``navigate``. The app is served on
+        every path below its root, so it sets the status of a path no page
+        serves itself; the page still renders "not found".
+        """
+        self._route = Route()
+        if not sync_route(self._route):
+            return
+        # Before the page loads and opens its websocket.
+        claim_served_components_endpoints()
+        location = pn.state.location
+        # An app built again in the same session takes over from the previous one.
+        if (previous := getattr(location, "_flowdash_history", None)) is not None:
+            location.param.unwatch(previous)
+        location._flowdash_history = location.param.watch(self._on_history, ["pathname", "search"])
+        if not self._is_route(route_path()):
+            pn.state.set_response_status(404)
+
+    def _is_route(self, path: str) -> bool:
+        """Whether a page of the app serves the route *path*.
+
+        Mirrors the routing of ``_show_route``, which decides what is shown.
+        """
+        if path in ("/", ACCESS_DENIED_ROUTE, COMPONENTS_ROUTE, ADMIN_ROUTE, *LAUNCHER_ROUTES):
+            return True
+        for prefix in (ASSET_ROUTE_PREFIX, DASH_ROUTE_PREFIX, f"{ADMIN_ROUTE}/"):
+            if path.startswith(prefix):
+                return "/" not in path[len(prefix) :]
+        if self._section_for_path(path) is not None or self._turned_off_at(path) is not None:
+            return True
+        return any(entry.page_path == path for entry in self._page_entries.values())
+
+    def _on_history(self, *events):
+        """Show the page the browser's Back or Forward button moved to."""
+        location = pn.state.location
+        if location is None or not location.navigating:
+            return
+        old = {event.name: event.old for event in events}
+        previous = (
+            relative_route(location, old.get("pathname", location.pathname)),
+            old.get("search", location.search) or "",
+        )
+        path, search = route_path(), location.search or ""
+        if (path, search) == previous:
+            return
+        if self._has_unsaved_changes(previous[0]):
+            # A browser cannot cancel the move, so return to the edits and ask.
+            navigate(*previous)
+            self._request_navigation(path, search)
+            return
+        current = self._current_dashboard
+        if (
+            path == previous[0]
+            and current is not None
+            and path == f"{ASSET_ROUTE_PREFIX}{current.asset_id}"
+        ):
+            # Only the mode changed, e.g. Back from edit mode.
+            if "edit=true" in search:
+                self._show_edit_mode()
+            else:
+                self._show_view_mode()
+            return
+        # The browser already moved; this only normalises the URL, e.g. drops a trailing slash.
+        self._navigate_to(path, search, replace=True)
 
     def _configure(self, registry: dict[str, RegistryEntry] | None, params: t.Mapping) -> None:
         """Resolve the registry, project, settings and stores, which need no session."""
@@ -1746,15 +1853,27 @@ class FlowDashApp(Viewer):
             self._code_auth_config, self.settings_sources, "auth_config" in self._explicit
         )
 
-    def _read_permissions(self) -> dict[str, t.Any]:
+    def _read_permissions(self, strict: bool = False) -> dict[str, t.Any]:
         """Return the project file's permissions as they are now.
 
         Raises `PermissionsUnavailable` when the file cannot be read and no
         permissions were read from it before, so access is denied rather
-        than left to the defaults.
+        than left to the defaults; with *strict*, whenever it can't be read,
+        including a project file this process read that is gone since.
         """
         project = self._settings_project()
-        if project.path and pathlib.Path(project.path).exists():
+        if strict and project.path:
+            path = pathlib.Path(project.path)
+            try:
+                present = file_present(path)
+            except OSError as exc:
+                raise PermissionsUnavailable(str(exc)) from None
+            if present:
+                return project_permissions(path, strict=True)
+            if file_seen(path):
+                # What a deleted file granted no longer counts.
+                raise PermissionsUnavailable(f"The project file {path} is gone")
+        elif project.path and pathlib.Path(project.path).exists():
             return project_permissions(project.path)
         try:
             return dict(project.get("permissions") or {})
@@ -1967,7 +2086,11 @@ class FlowDashApp(Viewer):
         if pn.state.curdoc is None or pn.state.curdoc.session_context is None:
             return
         try:
-            self._usage_ledger().see(self._identity.user, self._identity.groups)
+            self._usage_ledger().see(
+                self._identity.user,
+                self._identity.groups,
+                provider_groups=self._identity.provider_groups,
+            )
         except OSError as exc:
             logger.warning("Could not note the visit of %s: %s", self._identity.user, exc)
 
@@ -1987,39 +2110,56 @@ class FlowDashApp(Viewer):
     def _admin_now(self) -> bool:
         """Whether this session's person is an admin, by every admin source as it is now.
 
-        The admins named in the project file are read again, strictly: one
-        removed since startup, or a file that can't be read, gives no admin
-        rights. Admin groups apply as the permissions give them now.
+        The admins named in the project file and the permissions are read
+        again, strictly, and the person's groups built again from their
+        sign-in under the permissions as they are now, with the directory's
+        groups read again: an admin or a group taken away since, a grant
+        the configuration no longer trusts, or a source that can't be read
+        gives no admin rights.
         """
         try:
-            permissions = self._read_permissions()
             admins = self._configured_admins(fresh=True, strict=True)
+            if is_admin(self._identity, (), admins) or self._directory_admin():
+                return True
+            config = self._fresh_auth_config()
+            if not config.admin_groups:
+                return False
+            identity = self._fresh_identity(config)
         except Exception:
             logger.exception("Could not read the admins; %s is not admin", self._identity.user)
             return False
-        config = effective_auth_config(
-            self._code_auth_config, permissions, self._auth_code_fields()
-        )
-        return is_admin(self._identity, config.admin_groups, admins) or self._directory_admin()
+        return is_admin(identity, config.admin_groups, ())
 
     def _manages_users(self) -> bool:
-        """Whether this session may change who has access, by the admins named as they are now.
+        """Whether this session may change who has access: whether it is still an admin."""
+        return self._still_admin()
 
-        Only ``general.admins``, ``FLOWDASH_ADMINS``, the user directory's
-        admins and whoever used the admin link count: admin groups don't.
+    def _fresh_auth_config(self) -> AuthConfig:
+        """Return the `AuthConfig` as the code and the permissions, read strictly, give it now.
+
+        Raises `PermissionsUnavailable` when the permissions can't be read:
+        what was read before is never used in their place.
         """
-        if not (self._is_admin and self._admin_possible):
-            return False
-        if self._admin_by_token:
-            return True
-        try:
-            admins = self._configured_admins(fresh=True, strict=True)
-        except Exception:
-            logger.exception(
-                "Could not read the admins; %s can't manage users", self._identity.user
-            )
-            return False
-        return is_admin(self._identity, (), admins) or self._directory_admin()
+        return effective_auth_config(
+            self._code_auth_config, self._read_permissions(strict=True), self._auth_code_fields()
+        )
+
+    def _fresh_admin_groups(self) -> frozenset[str]:
+        """Return the admin groups as the code and the permissions have them now; raises like `_fresh_auth_config`."""
+        return self._fresh_auth_config().admin_groups
+
+    def _fresh_identity(self, config: AuthConfig) -> Identity:
+        """Return this session's identity with its groups built again under *config*.
+
+        The directory's groups are read again; raises
+        `~panel_flowdash.users.DirectoryUnavailable` when they can't be.
+        """
+        identity = self._identity
+        gate = user_directory.installed_gate()
+        directory = None
+        if gate is not None and identity.oauth_user is not None and pn.config.oauth_provider:
+            directory = gate.groups_for(identity.user_info, identity.oauth_user, strict=True)
+        return regroup(identity, config, directory)
 
     def _directory_admin(self, identity: Identity | None = None) -> bool:
         """Whether the user directory makes this session's verified email an active admin."""
@@ -2044,9 +2184,7 @@ class FlowDashApp(Viewer):
         """Whether any admin source names an admin, or one can't be read, so no admin link is shown."""
         try:
             in_file = project_admins(self._settings_project(), fresh=True, strict=True)
-            return (
-                bool(self._admin_groups()) | bool(in_file) | self._other_admins_exist(strict=True)
-            )
+            return bool(in_file) | self._other_admins_exist(strict=True)
         except Exception:
             logger.exception("Not showing the admin link: the admins can't all be read")
             return True
@@ -2060,6 +2198,7 @@ class FlowDashApp(Viewer):
             # Every source is read, so one that can't be is never skipped.
             found = [
                 bool(user_directory.env_admins()),
+                bool(self._fresh_admin_groups()),
                 bool(user_directory.directory_admins(self._user_directory())),
             ]
             return any(found)
@@ -2123,7 +2262,7 @@ class FlowDashApp(Viewer):
                 project,
                 entry,
                 token,
-                self._admin_groups(),
+                self._fresh_admin_groups,
                 other_admins=lambda: self._other_admins_exist(strict=True),
             )
         except (ProjectError, OSError) as exc:
@@ -2163,11 +2302,7 @@ class FlowDashApp(Viewer):
         if new_project:
             # The first admin of a project with no settings yet is walked through setup.
             self._navigate_to(f"{ADMIN_ROUTE}/{SETUP_SECTION}")
-        elif (
-            not was_admin
-            and location is not None
-            and (location.pathname or "").startswith(ADMIN_ROUTE)
-        ):
+        elif not was_admin and location is not None and route_path().startswith(ADMIN_ROUTE):
             pn.state.execute(self._load_page_layout)
 
     @property
@@ -2198,7 +2333,7 @@ class FlowDashApp(Viewer):
         """A layout for overlays an embedder adds, such as their own dialogs.
 
         Laid out beside the main content of every page, in the page's palette
-        rather than the header's, so a `pmui.Dialog` appended here opens over
+        rather than the header's, so a `pn.ui.Dialog` appended here opens over
         the page and follows the light and dark theme. Unlike `page_dialog()`,
         whose content components replace, what is appended here stays across
         navigation and keeps its own state. Content that is not modal, such as
@@ -2285,6 +2420,199 @@ class FlowDashApp(Viewer):
         if self._admin_by_token:
             return True
         return self._admin_now()
+
+    def _admin_authority(self) -> bool:
+        """Whether the Admin page may build or show a section, retiring the session of a demoted admin."""
+        if self._access_ended:
+            return False
+        if self._still_admin():
+            return True
+        self._retire_session()
+        return False
+
+    #: Seconds between the access checks of a signed-in session the browser sends nothing from.
+    _ACCESS_RECHECK = 15
+
+    def _watch_access(self):
+        """Check a signed-in session's access before anything its browser sends, and periodically.
+
+        The session's groups are built again first, as the checks build
+        them, so only a change made since counts as one.
+        """
+        doc = pn.state.curdoc
+        if (
+            doc is None
+            or doc.session_context is None
+            or self._identity.oauth_user is None
+            or not pn.config.oauth_provider
+        ):
+            return
+        try:
+            self._identity = self._fresh_identity(self._fresh_auth_config())
+        except Exception:
+            logger.exception("Could not read %s's groups", self._identity.user)
+        self._access_watched = True
+        self._guard_document(doc)
+        pn.state.add_periodic_callback(self._check_access, period=self._ACCESS_RECHECK * 1000)
+
+    def _guard_document(self, doc):
+        """Check access before anything the browser sends reaches a model of *doc*.
+
+        Bokeh applies every change and event from the browser through the
+        document's ``apply_json_patch``. Panel replaces that handler when it
+        renders the app, wrapping the class's method, so the guard wraps
+        whatever handler is in place and is installed again once the page is
+        rendered and on every periodic check.
+        """
+        if self._document_guarded(doc):
+            return
+        inner = doc.__dict__.get("apply_json_patch")
+        if inner is None:
+            # A bound method would keep the Document alive in a cycle.
+            method, ref = type(doc).apply_json_patch, weakref.ref(doc)
+
+            def inner(*args, **kwargs):
+                document = ref()
+                return None if document is None else method(document, *args, **kwargs)
+
+        @wraps(inner)
+        def guarded(*args, **kwargs):
+            if not self._may_act():
+                return None
+            return inner(*args, **kwargs)
+
+        guarded._flowdash_guard = weakref.ref(self)  # type: ignore[attr-defined]
+        doc.apply_json_patch = guarded
+
+    def _document_guarded(self, doc) -> bool:
+        """Whether this session's guard is *doc*'s handler of what the browser sends."""
+        guard = getattr(doc.__dict__.get("apply_json_patch"), "_flowdash_guard", None)
+        return guard is not None and guard() is self
+
+    def _may_act(self) -> bool:
+        """Whether this session may still act on what its browser sends, ending it if not.
+
+        Access that can't be checked, e.g. permissions or a directory that
+        can't be read, ends it too, in place, with a reload to try again.
+        """
+        if self._access_ended:
+            return False
+        if not self._access_watched:
+            return True
+        try:
+            return self._still_let_in()
+        except Exception as exc:
+            # The notice says no more: the error can name the server's files and internals.
+            logger.error(
+                "Could not check %s's access; ending the session: %s\n%s",
+                self._identity.user,
+                error_text(exc),
+                redact_secrets("".join(traceback.format_exception(exc))),
+            )
+            self._retire_session(
+                notice="**Your access can't be checked right now.** Reload the page to try again, "
+                "or ask an administrator to check the server log."
+            )
+            return False
+
+    def _still_let_in(self) -> bool:
+        """Whether this session's person is still let in, with the groups and admin rights it was built for.
+
+        A refusal by the sign-in gate ends the session and sends the
+        browser to the refusal page. A group or the admin rights taken away
+        retire it, and the reload builds a session for who the person is
+        now; so does a group added. Raises when the groups can't be read.
+        """
+        if self._access_ended:
+            return False
+        identity = self._identity
+        gate = user_directory.installed_gate()
+        if gate is not None and identity.oauth_user is not None and pn.config.oauth_provider:
+            decision = gate.check(identity.user_info, identity.oauth_user)
+            if not decision.allowed:
+                gate.refuse(decision, identity.oauth_user)
+                self._end_session(gate)
+                return False
+        if not self._refresh_groups():
+            return False
+        if self._is_admin and not self._still_admin():
+            # Admin views were built for an admin: none of them is shown again.
+            self._retire_session()
+            return False
+        return True
+
+    def _refresh_groups(self) -> bool:
+        """Give this session's identity the groups its person has now; False when they changed.
+
+        Any change retires the session and reloads the page: its pages,
+        callbacks and choices were authorized for the old groups, and a group
+        added can deny a page (``deny_groups``) as well as grant one. Raises
+        when they can't be read.
+        """
+        fresh = self._fresh_identity(self._fresh_auth_config())
+        changed = fresh.groups != self._identity.groups
+        self._identity = fresh
+        if changed:
+            self._retire_session()
+            return False
+        return True
+
+    def _check_access(self):
+        """End the session of someone whose access was taken away while their browser sent nothing."""
+        doc = pn.state.curdoc
+        if doc is not None and not self._access_ended and not self._document_guarded(doc):
+            logger.warning("The access guard of a session was replaced; installing it again")
+            self._guard_document(doc)
+        self._may_act()
+
+    def _end_session(self, gate: user_directory.AccessGate):
+        """End the session of someone the sign-in gate refuses and send them to the refusal page."""
+        self._retire_session(f"{gate.url_prefix}{user_directory.NO_ACCESS_ROUTE}")
+
+    def _retire_session(self, pathname: str | None = None, *, notice: str | None = None):
+        """Stop this session for good: apply nothing more the browser sends and run no more work.
+
+        The page is cleared and the browser sent to *pathname*, or, without
+        a *notice* to show in its place, reloads the page for a new session
+        built for who the person is now.
+        """
+        if self._access_ended:
+            return
+        self._access_ended = True
+        self._admin_page = None
+        # A page still loading must not put its content back on the cleared page.
+        self._nav_generation += 1
+        if self._main_task is not None and not self._main_task.done():
+            self._main_task.cancel()
+        self._main_task = None
+        self._end_navigation(self._loading_navigation)
+        doc = pn.state.curdoc
+        if doc is not None:
+            for periodic in list(pn.state._periodic.get(doc, ())):
+                try:
+                    periodic.stop()
+                except Exception:
+                    logger.warning(
+                        "Could not stop a retired session's periodic callback", exc_info=True
+                    )
+            for callback in list(doc.session_callbacks):
+                try:
+                    doc.callbacks.remove_session_callback(callback)
+                except ValueError:
+                    # Removed already, by stopping its periodic callback above.
+                    pass
+        try:
+            self._content_wrapper = self._shown_page = None
+            self._page.sidebar = []
+            self._page.main = [alert_pane(notice, alert_type="danger")] if notice else []
+        except Exception:
+            logger.exception("Could not clear the page of a retired session")
+        location = pn.state.location
+        if location is None or notice:
+            return
+        if pathname is not None:
+            location.param.update(pathname=pathname, search="", hash="")
+        location.reload = True
 
     def _on_admin_saved(self, section: str):
         if section == "theme":
@@ -2394,7 +2722,11 @@ class FlowDashApp(Viewer):
         """Return the admin page showing the section *pathname* names, or a refusal."""
         if not self._admin_possible:
             return admin_needs_this_machine(on_home=partial(self._request_navigation, "/"))
-        if not self._is_admin:
+        if not self._is_admin or self._access_ended:
+            return self._access_denied_view("Admin")
+        if not self._still_admin():
+            # Nothing built for an admin is shown again, and the reload builds a session without it.
+            self._retire_session()
             return self._access_denied_view("Admin")
         if pathname.strip("/") == f"{ADMIN_ROUTE}/{SETUP_SECTION}".strip("/"):
             return self._setup_wizard()
@@ -2404,6 +2736,7 @@ class FlowDashApp(Viewer):
                 self._settings_project(),
                 on_select=self._show_admin_section,
                 on_saved=self._on_admin_saved,
+                authorize=self._admin_authority,
             )
             self._admin_page.param.watch(self._sync_leave_page_guard, "dirty")
         section = pathname[len(ADMIN_ROUTE) :].strip("/") or None
@@ -2436,11 +2769,19 @@ class FlowDashApp(Viewer):
             for entry in page_entries.values()
             if entry.page_path.strip("/")
         }
+        reserved = {user_directory.NO_ACCESS_ROUTE, user_directory.INVITE_ROUTE}
+        for prefix in page_prefixes:
+            if f"/{prefix}" in reserved:
+                raise ValueError(f"The route '/{prefix}' is reserved for the sign-in pages.")
         seen_routes: dict[str, str] = {}
         for section in sections:
             if not section.route:
                 continue
             top = section.route.split("/", 1)[0]
+            if f"/{top}" in reserved:
+                raise ValueError(
+                    f"The route '/{section.route}' is reserved for the sign-in pages."
+                )
             if f"/{top}" in LAUNCHER_ROUTES:
                 raise ValueError(
                     f"SidebarSection {section.id!r} route {section.route!r} clashes with "
@@ -2692,7 +3033,8 @@ class FlowDashApp(Viewer):
 
         Returns ``None`` if it was cancelled by a newer navigation. If the task
         awaiting it is cancelled itself, e.g. when the session is torn down,
-        the cancellation propagates.
+        the cancellation propagates. Once the session is retired, an error
+        the page raises is logged with credentials masked and ``None`` returned.
         """
         task = asyncio.create_task(coroutine)
         self._main_task = task
@@ -2703,6 +3045,19 @@ class FlowDashApp(Viewer):
             if current is not None and current.cancelling():
                 raise
             return None
+        except Exception as exc:
+            if not self._access_ended:
+                raise
+            self._log_retired_failure(exc)
+            return None
+
+    @staticmethod
+    def _log_retired_failure(exc: BaseException) -> None:
+        # Not logger.exception: the traceback can carry credentials, so only the masked text is logged.
+        logger.debug(
+            "A retired session's page failed to load: %s",
+            redact_secrets("".join(traceback.format_exception(exc))),
+        )
 
     @asynccontextmanager
     async def _loading_screen(self, delay: float = 0.5):
@@ -2737,7 +3092,7 @@ class FlowDashApp(Viewer):
         """
         wrapper = self._content_wrapper
         if wrapper is None or len(wrapper.objects) != 1 or wrapper.objects[0] is not content:
-            wrapper = self._content_wrapper = pmui.Column(content, sizing_mode="stretch_width")
+            wrapper = self._content_wrapper = pn.ui.Column(content, sizing_mode="stretch_width")
         return wrapper
 
     def _nav_content(self, content):
@@ -3070,7 +3425,9 @@ class FlowDashApp(Viewer):
             )
             if entry is not None:
                 if self._can_access_entry(entry):
-                    pn.state.execute(partial(self._navigate_to, requested), schedule=True)
+                    pn.state.execute(
+                        partial(self._navigate_to, requested, replace=True), schedule=True
+                    )
                     return LoadingSkeleton()
                 return self._access_denied_view(entry.title)
         return page_not_found(pathname, on_home=go_home)
@@ -3512,13 +3869,14 @@ class FlowDashApp(Viewer):
             self._refresh_sidebar_dashboards()
         if location is None:
             return
-        if not location.pathname.startswith(ASSET_ROUTE_PREFIX):
+        shown = route_path()
+        if not shown.startswith(ASSET_ROUTE_PREFIX):
             return
         path = f"{ASSET_ROUTE_PREFIX}{current.asset_id}"
-        if location.pathname.rstrip("/") == path:
+        if shown == path:
             return
         self._refresh_sidebar_dashboards()
-        location.param.update(pathname=path, search="?edit=true")
+        navigate(path, "?edit=true")
         self._sync_menu_active(path)
         self._apply_layout_config(self._component_view, path)
 
@@ -3569,17 +3927,18 @@ class FlowDashApp(Viewer):
     def _dirty(self, value):
         self._editor.dirty = value
 
-    def _has_unsaved_changes(self) -> bool:
-        if self._admin_dirty():
+    def _has_unsaved_changes(self, path: str | None = None) -> bool:
+        """Whether leaving the page at the route *path*, the one shown by default, discards edits."""
+        if self._admin_dirty(path):
             return True
         unsaved = self._dirty or self._editor.code_drafts
         return unsaved and self._current_dashboard is not None
 
-    def _admin_dirty(self) -> bool:
-        """Whether the admin page is shown with unsaved settings."""
+    def _admin_dirty(self, path: str | None = None) -> bool:
+        """Whether the admin page is shown, at *path* or the current route, with unsaved settings."""
         if self._admin_page is None or not self._admin_page.dirty or pn.state.location is None:
             return False
-        path = pn.state.location.pathname or ""
+        path = route_path() if path is None else path
         return path == ADMIN_ROUTE or path.startswith(f"{ADMIN_ROUTE}/")
 
     def _on_page_breakpoint(self, *_events):
@@ -3927,11 +4286,7 @@ class FlowDashApp(Viewer):
         self._notify("success", f'Created new dashboard "{dashboard.title}".', duration=3000)
         # Leave the launcher's route first, so the menus refresh without
         # rebuilding the launcher's cards only for the editor to replace them.
-        if pn.state.location:
-            pn.state.location.param.update(
-                pathname=f"{ASSET_ROUTE_PREFIX}{dashboard.asset_id}",
-                search="?edit=true",
-            )
+        navigate(f"{ASSET_ROUTE_PREFIX}{dashboard.asset_id}", "?edit=true")
         self._refresh_sidebar_dashboards()
         self._show_edit_mode()
         self._sync_menu_active(f"{ASSET_ROUTE_PREFIX}{dashboard.asset_id}")
@@ -4463,7 +4818,7 @@ class FlowDashApp(Viewer):
             self._navigate_to("/")
         elif self._on_launcher():
             self._page.main = [
-                self._nav_content(self._home_content(pn.state.location.pathname)),
+                self._nav_content(self._home_content(route_path())),
                 self._dialog,
                 self._unsaved_dialog,
                 *self._page_dialogs,
@@ -4528,10 +4883,9 @@ class FlowDashApp(Viewer):
 
     def _on_launcher(self) -> bool:
         """Whether the launcher is the page shown now."""
-        location = pn.state.location
         return (
-            location is not None
-            and location.pathname in ("/", *LAUNCHER_ROUTES)
+            pn.state.location is not None
+            and route_path() in ("/", *LAUNCHER_ROUTES)
             and self._current_dashboard is None
         )
 
@@ -4712,6 +5066,8 @@ class FlowDashApp(Viewer):
     # wait for the navigation to finish meanwhile.
     @pn.io.with_lock
     async def _load_page_layout(self):
+        if not self._may_act():
+            return
         try:
             await self._show_route()
             shown = self._shown_page
@@ -4724,7 +5080,8 @@ class FlowDashApp(Viewer):
     async def _show_route(self):
         if pn.state.location is None:
             return
-        pathname = pn.state.location.pathname
+        pathname = route_path()
+        # Deprecated routes redirect, replacing their history entry.
         if pathname.startswith(DASH_ROUTE_PREFIX):
             warn_deprecated(
                 f"The {DASH_ROUTE_PREFIX}<id> route",
@@ -4732,20 +5089,20 @@ class FlowDashApp(Viewer):
                 category=FutureWarning,
             )
             pathname = ASSET_ROUTE_PREFIX + pathname[len(DASH_ROUTE_PREFIX) :]
-            pn.state.location.param.update(pathname=pathname)
+            navigate(pathname, pn.state.location.search or "", replace=True)
         elif pathname in LAUNCHER_ROUTES:
             if pathname in LAUNCHER_ALIASES:
                 warn_deprecated(f"The {pathname} route", HOME_BROWSE_URL, category=FutureWarning)
             pathname = "/"
             search = home_view_search(pn.state.location.search, HOME_BROWSE)
-            pn.state.location.param.update(pathname=pathname, search=search)
+            navigate(pathname, search, replace=True)
             self._sync_menu_active(pathname, search)
         if self._wizard_due:
             self._wizard_due = False
             # Only the home page gives way to the wizard, so a shared link
             # still opens what it points at.
             if pathname in ("/", *LAUNCHER_ROUTES):
-                self._navigate_to(f"{ADMIN_ROUTE}/{SETUP_SECTION}")
+                self._navigate_to(f"{ADMIN_ROUTE}/{SETUP_SECTION}", replace=True)
                 return
         generation = self._begin_navigation()
         search = pn.state.location.search or ""
@@ -4770,7 +5127,7 @@ class FlowDashApp(Viewer):
             self._notify(
                 "info", f"{_KIND_PLURALS[off]} are turned off in this app.", duration=4000
             )
-            self._navigate_to("/")
+            self._navigate_to("/", replace=True)
             return
 
         if pathname in ("/", *LAUNCHER_ROUTES):
@@ -4836,12 +5193,15 @@ class FlowDashApp(Viewer):
                 old = next((o for o, n in OLD_SECTION_NAMES.items() if n == section), None)
                 redirect = self.admin_section_redirects.get(old) if old else None
             if redirect:
-                self._navigate_url(redirect)
+                self._navigate_url(redirect, replace=True)
                 return
             self._leave_dashboard()
             self._reset_canvas()
             self._set_sidebar_views([])
             view = self._admin_view(pathname)
+            if not self._is_current_navigation(generation):
+                # Checking admin rights retired the session, which keeps its page empty.
+                return
             self._apply_layout_config(view, pathname)
             self._page.main = [
                 self._nav_content(view),
@@ -4979,7 +5339,7 @@ class FlowDashApp(Viewer):
         """Drop ``?kiosk=1`` once the full screen layout it opened is left."""
         location = pn.state.location
         if not event.new and location is not None and _is_kiosk(location.search):
-            location.search = _without_query(location.search, "kiosk")
+            navigate(route_path(), _without_query(location.search, "kiosk"), replace=True)
 
     def _on_dashboard_bar_mode(self, mode: str):
         """Switch modes from the dashboard bar, keeping ``?edit=true`` in step.
@@ -4991,7 +5351,7 @@ class FlowDashApp(Viewer):
         if mode == "edit":
             self._show_edit_mode()
         elif self._has_unsaved_changes() and location is not None:
-            self._request_navigation(location.pathname)
+            self._request_navigation(route_path())
         else:
             self._show_view_mode()
 
@@ -5242,12 +5602,13 @@ class FlowDashApp(Viewer):
         if self._has_unsaved_changes():
             self._request_navigation(target_path, search="?edit=true")
             return
-        if pn.state.location:
-            pn.state.location.param.update(pathname=target_path, search="?edit=true")
+        navigate(target_path, "?edit=true")
         pn.state.execute(partial(self._load_dashboard_edit, asset_id))
 
     @pn.io.with_lock
     async def _load_dashboard_edit(self, asset_id: str):
+        if not self._may_act():
+            return
         generation = self._begin_navigation()
         await self._run_navigation_task(
             self._load_dashboard(asset_id, edit=True, generation=generation)
@@ -5601,16 +5962,16 @@ class FlowDashApp(Viewer):
     def _build_dialog(self):
         self._dialog_context: dict = {}
         self._dialog_subject = ""
-        self._dialog_name_input = pmui.TextInput(label="Name", sizing_mode="stretch_width")
-        self._dialog_message = pmui.Typography(
+        self._dialog_name_input = pn.ui.TextInput(label="Name", sizing_mode="stretch_width")
+        self._dialog_message = pn.ui.Typography(
             variant="body2", sx={"color": "text.secondary"}, visible=False
         )
         self._dialog_breaks = what_breaks_pane(css_classes=["fd-asset-what-breaks"])
-        self._dialog_delete_input = pmui.TextInput(
+        self._dialog_delete_input = pn.ui.TextInput(
             label="Type the name to confirm", sizing_mode="stretch_width", visible=False
         )
         self._dialog_confirm_button = primary_button("Create dashboard", disabled=True)
-        self._dialog_back_button = pmui.Button(label="Back", variant="text", visible=False)
+        self._dialog_back_button = pn.ui.Button(label="Back", variant="text", visible=False)
         self._template_picker = TemplatePicker(
             self._editor,
             icons={cid: component_icon(entry) for cid, entry in self._component_entries.items()},
@@ -5681,7 +6042,7 @@ class FlowDashApp(Viewer):
             on_counts=self._on_comment_counts,
             notify=lambda severity, message: self._notify(severity, message, duration=5000),
         )
-        self._comments_drawer = pmui.Drawer(
+        self._comments_drawer = pn.ui.Drawer(
             self._comments_panel,
             anchor="right",
             variant="temporary",
@@ -5691,7 +6052,7 @@ class FlowDashApp(Viewer):
         self._comments_panel.close_button.on_click(
             lambda _event: setattr(self._comments_drawer, "open", False)
         )
-        self._comments_button = pmui.Button(
+        self._comments_button = pn.ui.Button(
             label="Comments",
             icon="chat_bubble_outline",
             variant="text",
@@ -5704,7 +6065,7 @@ class FlowDashApp(Viewer):
         )
         self._comments_button.on_click(lambda _event: self._open_comments(None))
         self._comments_offered = False
-        self._comments_badge = pmui.Badge(
+        self._comments_badge = pn.ui.Badge(
             self._comments_button,
             content=0,
             color="primary",
@@ -5951,15 +6312,16 @@ class FlowDashApp(Viewer):
             changes.append(("code", "Edits in the code panel that were not run"))
         return changes
 
-    def _navigate_to(self, path: str, search: str = ""):
+    def _navigate_to(self, path: str, search: str = "", replace: bool = False):
+        """Show the route *path*, adding a browser history entry, or replacing it with *replace*."""
         if pn.state.location is None:
             return
         self._navigation_requests += 1
         self._loading_navigation = request = self._navigation_requests
         self._loading_destination = (path, search)
-        self._navigation_progress.loading_page = request
+        self._navigation_progress.param.update(loading_path=path, loading_page=request)
         try:
-            pn.state.location.param.update(pathname=path, search=search)
+            navigate(path, search, replace=replace)
             self._sync_menu_active(path, search)
             self._after_pending_events(partial(self._load_navigated_page, request))
         except Exception as exc:
@@ -5987,6 +6349,9 @@ class FlowDashApp(Viewer):
         try:
             await self._load_page_layout()
         except Exception as exc:
+            if self._access_ended:
+                self._log_retired_failure(exc)
+                return
             if self._loading_navigation != request:
                 raise
             self._fail_navigation(request, exc)
@@ -6004,8 +6369,11 @@ class FlowDashApp(Viewer):
 
         The page says no more than that it was refused or failed: the error can
         name what the viewer may not see, or the server's internals. The log
-        keeps it, with any credentials masked.
+        keeps it, with any credentials masked. A retired session's page
+        keeps its notice.
         """
+        if self._access_ended:
+            return
         path = pn.state.location.pathname if pn.state.location is not None else None
         logger.error(
             "Error loading %r: %s\n%s",
@@ -6036,14 +6404,13 @@ class FlowDashApp(Viewer):
         ]
         self._end_navigation(request)
 
-    def _on_navigation_started(self, event):
-        """Confirm a navigation the browser started, once the event behind it was handled.
+    def _on_navigation_started(self, request: int):
+        """Confirm navigation *request* the browser started, once the event behind it was handled.
 
         If that event navigated, the loading state now follows the page's
         load; if it did not, e.g. a click on the page already shown or one
         that asks about unsaved changes first, the browser ends it.
         """
-        request = event.new
 
         def acknowledge():
             if self._navigation_progress.acknowledged < request:
@@ -6067,7 +6434,7 @@ class FlowDashApp(Viewer):
         if self._shell is not None:
             self._shell.open_url(url)
 
-    def _navigate_url(self, url: str):
+    def _navigate_url(self, url: str, replace: bool = False):
         """Navigate to *url*, opening ``http(s)://`` links externally and routes in-app."""
         if url.startswith(("http://", "https://")):
             self._open_external_url(url)
@@ -6077,14 +6444,14 @@ class FlowDashApp(Viewer):
         search = f"?{query}" if sep and query else ""
         if pn.state.location is None:
             return
-        current_path = "/" + (pn.state.location.pathname or "").strip("/")
+        current_path = route_path()
         current_search = pn.state.location.search or ""
         if route == current_path and search == current_search:
             return
         if route == current_path and not search and "edit=true" in current_search:
             self._on_nav_click({"path": route})
             return
-        self._request_navigation(route, search=search)
+        self._request_navigation(route, search=search, replace=replace)
 
     def _sync_menu_active(self, path: str, search: str = ""):
         if self._shell is not None:
@@ -6124,8 +6491,9 @@ class FlowDashApp(Viewer):
         self._unsaved_view.show(self._unsaved_changes())
         return None
 
-    def _request_navigation(self, path: str, search: str = ""):
-        self._confirm_unsaved(partial(self._navigate_to, path, search), (path, search))
+    def _request_navigation(self, path: str, search: str = "", replace: bool = False):
+        navigation = partial(self._navigate_to, path, search, replace=replace)
+        self._confirm_unsaved(navigation, (path, search))
 
     _SECTION_ICONS: t.ClassVar[dict[str, str]] = {
         "components": "widgets",
@@ -6179,9 +6547,8 @@ class FlowDashApp(Viewer):
         return menu_items
 
     def _initial_menu_active(self, menu_items: list[dict]):
-        """Index of the menu item matching the current pathname, if any."""
-        current_path = pn.state.location.pathname if pn.state.location is not None else ""
-        pathname = "/" + current_path.strip("/")
+        """Index of the menu item matching the current route, if any."""
+        pathname = route_path()
         for si, s in enumerate(menu_items):
             if s.get("path") == pathname:
                 return (si,)
@@ -6202,13 +6569,13 @@ class FlowDashApp(Viewer):
             self._navigate_url(path)
             return
         current_search = pn.state.location.search or ""
-        if path == pn.state.location.pathname:
+        if path == route_path():
             if "edit=true" in current_search:
                 # Back to view mode, asking about unsaved changes first like Done.
                 if self._has_unsaved_changes():
                     self._request_navigation(path)
                     return
-                pn.state.location.param.update(search="")
+                pn.state.location.search = ""
                 self._show_view_mode()
                 return
             if not current_search:
@@ -6218,7 +6585,7 @@ class FlowDashApp(Viewer):
     def _build_nav_menu(self):
         menu_items = self._build_nav_menu_items()
 
-        self._menu_list = pmui.MenuList(
+        self._menu_list = pn.ui.MenuList(
             items=menu_items,
             on_click=self._on_nav_click,
             dense=True,
@@ -6305,7 +6672,7 @@ class FlowDashApp(Viewer):
 
     def _build_nav_bar(self):
         """Build the header MenuBar and its quick-action icons (menubar variant)."""
-        self._menu_bar = pmui.MenuBar(
+        self._menu_bar = pn.ui.MenuBar(
             items=self._build_menu_bar_items(),
             on_click=self._on_menu_bar_click,
             color="default",
@@ -6339,7 +6706,11 @@ class FlowDashApp(Viewer):
             if title and title != PANEL_DEFAULT_TITLE:
                 self._served_title = title
                 self._apply_title()
-            return server_doc(doc, self._page.title, location)
+            doc = server_doc(doc, self._page.title, location)
+            if getattr(self, "_access_watched", False):
+                # Rendering replaced the document's handler of what the browser sends.
+                self._guard_document(doc)
+            return doc
 
         return wrapped
 
@@ -6359,8 +6730,7 @@ class FlowDashApp(Viewer):
 
     def _page_labels(self, crumbs: t.Sequence[Crumb] | None = None) -> list[str]:
         """Return the labels naming the page shown, innermost first; none for the home page."""
-        location = pn.state.location
-        path = "/" + (location.pathname if location is not None else "").strip("/")
+        path = route_path()
         admin = path == ADMIN_ROUTE or path.startswith(f"{ADMIN_ROUTE}/")
         current = self._current_dashboard
         if path == "/" or (
@@ -6400,14 +6770,30 @@ class FlowDashApp(Viewer):
         registry: dict[str, RegistryEntry] | None = None,
         **params,
     ) -> dict[str, t.Any]:
-        """Generate route mapping for ``pn.serve``.
+        """Generate the route mapping for ``pn.serve``: the app on ``/``.
 
-        Registers HTTP routes for the built-in views, every registered page,
-        and every routed :class:`~panel_flowdash.SidebarSection` supplied via
-        ``sections`` (as a sequence or a zero-argument callable returning one)
-        or defined on ``cls.param.sections.default``. Routed sections added
-        later inside a session with :meth:`add_section` work for in-session
-        navigation only and return 404 on direct load or reload.
+        Serve it on every path below its root, so that a page's URL can be
+        reloaded and shared::
+
+            pn.serve(
+                FlowDashApp.build_routes(...),
+                subpaths=True,
+                extra_patterns=[trailing_slash_redirect()],
+            )
+
+        The extra pattern redirects ``/asset/<id>/`` to ``/asset/<id>``: Panel
+        resolves resources without counting a trailing slash, so such a URL
+        would render blank.
+
+        Each session reads its page from the URL path (``/asset/<id>``,
+        ``/admin/<section>``, a page or a routed
+        :class:`~panel_flowdash.SidebarSection`) and follows the browser's
+        Back and Forward buttons. A path no page serves renders the app's
+        "not found" page with the status 404. Routed sections supplied via
+        ``sections`` (a sequence or a zero-argument callable returning one) or
+        defined on ``cls.param.sections.default`` are checked for clashes
+        here; sections added later with :meth:`add_section` load on reload
+        too, once the session added them.
         """
         if registry is None:
             if project_dir is None:
@@ -6451,60 +6837,29 @@ class FlowDashApp(Viewer):
         gate, branding, contact = cls._access_gate(params, project_dir, url_prefix)
 
         def factory():
-            return cls(registry=registry, **params)
-
-        def no_access():
-            return no_access_page(gate, branding(), contact=contact(), url_prefix=gate.url_prefix)
-
-        def invite():
-            request = pn.state.curdoc.session_context.request if pn.state.curdoc else None
-            path = getattr(request, "path", "") or ""
-            invite_id = path.rstrip("/").rpartition(f"{user_directory.INVITE_ROUTE}/")[2]
+            # Never build the app for a route the gate admits without checking membership.
+            doc = pn.state.curdoc
+            route = None
+            if doc is not None and doc.session_context is not None:
+                request = doc.session_context.request
+                # app_path omits the endpoint suffix (e.g. /autoload.js). Also check
+                # the exact path the gate saw, even if the host set a different prefix.
+                route = user_directory.sign_in_route(
+                    request.app_path or ""
+                ) or user_directory.sign_in_route(gate.route(request.path))
+            if route is None:
+                return cls(registry=registry, **params)
+            if route == user_directory.NO_ACCESS_ROUTE:
+                return no_access_page(
+                    gate, branding(), contact=contact(), url_prefix=gate.url_prefix
+                )
+            invite_id = route.removeprefix(user_directory.INVITE_ROUTE).lstrip("/")
             return invite_page(
-                gate,
-                branding(),
-                invite_id if "/" not in invite_id and invite_id != path else None,
-                contact=contact(),
-                url_prefix=gate.url_prefix,
+                gate, branding(), invite_id or None, contact=contact(), url_prefix=gate.url_prefix
             )
 
-        routes: dict[str, t.Any] = {
-            "/": factory,
-            ACCESS_DENIED_ROUTE: factory,
-            COMPONENTS_ROUTE: factory,
-            **dict.fromkeys(LAUNCHER_ROUTES, factory),
-            ADMIN_ROUTE: factory,
-            f"{ADMIN_ROUTE}/[^/]+": factory,
-            f"{ASSET_ROUTE_PREFIX}[^/]+": factory,
-            f"{DASH_ROUTE_PREFIX}[^/]+": factory,
-        }
-        for section in section_list:
-            if section.route:
-                prefix = f"/{section.route}"
-                routes[prefix] = factory
-                # Exclude Bokeh's per-app endpoints and static assets from the catch-all subpath.
-                routes[
-                    f"{prefix}/(?:(?!static/)[^/]+/)*(?!ws$|autoload\\.js$|metadata$|static$)[^/]+"
-                ] = factory
-        for app_id, v in registry.items():
-            if v.metadata.page:
-                routes[f"/{app_id}"] = factory
-        reserved = {
-            user_directory.NO_ACCESS_ROUTE.strip("/"),
-            user_directory.INVITE_ROUTE.strip("/"),
-        }
-        for route in routes:
-            top = route.strip("/").split("/", 1)[0]
-            if top in reserved:
-                raise ValueError(
-                    f"The route {route!r} is reserved for the sign-in pages "
-                    f"({', '.join(sorted('/' + r for r in reserved))})."
-                )
         user_directory.install_gate(gate)
-        routes[user_directory.NO_ACCESS_ROUTE] = no_access
-        routes[user_directory.INVITE_ROUTE] = invite
-        routes[f"{user_directory.INVITE_ROUTE}/[^/]+"] = invite
-        return routes
+        return {"/": factory}
 
     @classmethod
     def _access_gate(
@@ -6558,6 +6913,25 @@ class FlowDashApp(Viewer):
         else:
             file_dir = path.parent
         database_url = params.get("database_url") or None
+        code_auth = params.get("auth_config") or AuthConfig()
+        in_code = auth_code_fields(
+            code_auth, params.get("settings_sources") or {}, "auth_config" in params
+        )
+        proxies = tuple(params.get("trusted_proxies") or ())
+
+        def auth_now() -> AuthConfig:
+            # The permissions as the file says now, never a copy read before: raises
+            # PermissionsUnavailable when it can't be read or is gone.
+            project = current_project(strict=True)
+            permissions: dict[str, t.Any] = {}
+            if project is not None and project.path:
+                if file_present(project.path):
+                    permissions = project_permissions(project.path, strict=True)
+                elif file_seen(project.path):
+                    raise PermissionsUnavailable(f"The project file {project.path} is gone")
+            elif project is not None:
+                permissions = dict(current_section(project, "permissions") or {})
+            return effective_auth_config(code_auth, permissions, in_code)
 
         def admins(strict: bool = False) -> list[str]:
             project = current_project(strict=strict)
@@ -6567,11 +6941,23 @@ class FlowDashApp(Viewer):
             ]
 
         def is_admin_now() -> bool:
-            # The admins named by the project file, read as it is now (raising when
-            # it can't be), and by FLOWDASH_ADMINS; admin groups don't let anyone in.
+            # The admins named by the project file and FLOWDASH_ADMINS, then the admin
+            # groups, each read as it is now: one that can't be read raises, refusing
+            # everyone it could have let in. The gate runs before a page exists, so
+            # there is no request to read a proxy's group header from.
             user = pn.state.user
-            identity = Identity(user=user, oauth_user=user)
-            return bool(user) and is_admin(identity, (), admins(strict=True))
+            if not user:
+                return False
+            if is_admin(Identity(user=user, oauth_user=user), (), admins(strict=True)):
+                return True
+            config = auth_now()
+            if not config.admin_groups:
+                return False
+            identity = resolve_identity(config, with_directory=False)
+            if identity.in_groups(config.admin_groups):
+                return True
+            in_directory = gate.groups_for(pn.state.user_info, user, strict=True)
+            return not in_directory.isdisjoint(config.admin_groups)
 
         def directory(create: bool = False):
             return user_directory.directory_for(
@@ -6626,10 +7012,11 @@ class FlowDashApp(Viewer):
             url_prefix=url_prefix,
             provider=None,
             # Everything the decision reads: the project file (or the project given
-            # in code, its own app however many there are) and the database.
+            # in code, its own app however many there are), the database and the
+            # admin groups' policy given in code.
             key=(
                 f"{(fixed.path or f'project-{id(fixed)}') if fixed is not None else path}"
-                f"|{database_url or ''}|{url_prefix}"
+                f"|{database_url or ''}|{url_prefix}|{_group_policy(code_auth, in_code, proxies)!r}"
             ),
         )
         return gate, branding, contact

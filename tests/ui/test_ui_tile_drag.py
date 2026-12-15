@@ -1,7 +1,6 @@
 """UI tests for dragging components between the tile grid, the top bar and the sidebar."""
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 from panel.tests.util import wait_until
 
@@ -21,7 +20,7 @@ pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference alrea
 
 @register(page=False, component=True, sidebar=True, title="Region")
 def region(config):
-    return pmui.Select(label="Region", options=["North", "South"])
+    return pn.ui.Select(label="Region", options=["North", "South"])
 
 
 @register(page=False, component=True, title="Chart", default_size={"width": 600, "height": 300})

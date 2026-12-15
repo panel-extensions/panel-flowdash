@@ -9,7 +9,6 @@ from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import AssetModel
 from panel_flowdash.auth import Permission, resolve_identity
-from panel_flowdash.command.serve import _NotFoundHandler
 from panel_flowdash.component_library import normalize_components
 
 from .util import DASHBOARD_LOAD_TIMEOUT, serve_component
@@ -93,7 +92,7 @@ def test_missing_dashboard_suggests_a_similar_one(page):
 
 def test_unknown_url_renders_the_in_app_404(page):
     store, *_ = _store()
-    _serve_app(page, store, "/reports/missing-page", default_handler_class=_NotFoundHandler)
+    _serve_app(page, store, "/reports/missing-page")
 
     expect(page.get_by_text("This page does not exist")).to_be_visible()
     expect(page.get_by_text("Nothing is at /reports/missing-page.", exact=False)).to_be_visible()

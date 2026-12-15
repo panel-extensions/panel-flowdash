@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import logging
 
+import panel as pn
 import param
 import pytest
 from bokeh.document import Document
@@ -513,7 +514,7 @@ async def test_the_wait_is_given_up_when_the_session_ends(store, monkeypatch):
     from types import SimpleNamespace
 
     monkeypatch.setattr(
-        starters_module, "pn", SimpleNamespace(state=SimpleNamespace(curdoc=Doc()))
+        starters_module, "pn", SimpleNamespace(state=SimpleNamespace(curdoc=Doc()), ui=pn.ui)
     )
 
     async def slow(context):
@@ -607,8 +608,6 @@ def app(config):
 def scanned_app(tmp_path, monkeypatch, store):
     import sys
 
-    import panel as pn
-
     from panel_flowdash import AuthConfig
     from panel_flowdash.app import FlowDashApp
 
@@ -673,7 +672,9 @@ async def test_a_keystroke_before_the_questions_are_shown_drops_them(store, monk
     from types import SimpleNamespace
 
     doc = _Doc()
-    monkeypatch.setattr(starters_module, "pn", SimpleNamespace(state=SimpleNamespace(curdoc=doc)))
+    monkeypatch.setattr(
+        starters_module, "pn", SimpleNamespace(state=SimpleNamespace(curdoc=doc), ui=pn.ui)
+    )
     monkeypatch.setattr(util, "set_curdoc", lambda _doc: contextlib.nullcontext())
 
     async def starters(context):

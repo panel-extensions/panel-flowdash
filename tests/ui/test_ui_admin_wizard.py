@@ -3,7 +3,7 @@
 import getpass
 from urllib.parse import urlparse
 
-import panel_material_ui as pmui
+import panel as pn
 import pytest
 from panel.tests.util import wait_until
 
@@ -142,7 +142,7 @@ def test_cancel_leaves_the_file_untouched(page, tmp_path, sections):
 class _LimitsStep(WizardStep):
     def __init__(self, project):
         super().__init__(project, title="Limits", heading="Row limits")
-        self.rows = pmui.IntInput(value=1000, label="Rows", css_classes=["limits-rows"])
+        self.rows = pn.ui.IntInput(value=1000, label="Rows", css_classes=["limits-rows"])
 
     def changes(self):
         return {"limits": {"rows": self.rows.value}}
