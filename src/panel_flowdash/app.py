@@ -5957,7 +5957,7 @@ class FlowDashApp(Viewer):
         self._navigation_requests += 1
         self._loading_navigation = request = self._navigation_requests
         self._loading_destination = (path, search)
-        self._navigation_progress.loading_page = request
+        self._navigation_progress.param.update(loading_path=path, loading_page=request)
         try:
             pn.state.location.param.update(pathname=path, search=search)
             self._sync_menu_active(path, search)

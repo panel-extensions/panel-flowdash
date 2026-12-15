@@ -8,6 +8,8 @@ import typing as t
 import param
 from panel.custom import JSComponent
 
+from panel_flowdash.sidebar import SECTION_NAV_CLASS
+
 # What starts a navigation when activated: in-app links (the breadcrumb's
 # segments and menus, links in content), the rail's destinations and the items
 # of its menus, the rows of the narrow-screen drawer, and the asset and page
@@ -27,11 +29,13 @@ NAVIGATION_TARGETS = ", ".join(
 # The class of the drawer's list, whose rows are destinations.
 NAV_LIST_CLASS = "flowdash-nav-list"
 
+# While a section's navigation stays in view, the script hides what is beside
+# it instead of the whole main view.
 _CSS = """
 .main-content {
   transition: opacity 150ms ease-out;
 }
-:host([data-fd-navigating]) .main-content {
+:host([data-fd-navigating]:not([data-fd-keep-section-nav])) .main-content {
   opacity: 0;
   visibility: hidden;
   transition: none;
@@ -49,7 +53,9 @@ _CSS = """
 }
 .fd-nav-bar {
   position: absolute;
-  inset: 0 0 auto 0;
+  top: var(--fd-nav-bar-top, 0px);
+  left: 0;
+  right: 0;
   height: 3px;
   overflow: hidden;
   background: color-mix(in srgb, var(--fd-nav-primary, #0072B5) 18%, transparent);
@@ -158,6 +164,49 @@ const THEME = [
 ]
 
 const NAV_LIST_CLASS = __NAV_LIST_CLASS__
+const SECTION_NAV_CLASS = __SECTION_NAV_CLASS__
+
+// Stands for the destination of a click on another section's rail item, menu
+// item or drawer row, whose path the browser cannot tell but which is in no
+// section shown.
+const LEAVING = "\0"
+
+// The section a path belongs to: its first segment, as sections own `/<route>/...`.
+const sectionOf = (path) => (path ?? "").split("/").filter(Boolean)[0] ?? ""
+
+// The elements under *node* with *className*, looking into shadow roots.
+const findAll = (node, className, found = []) => {
+  for (const el of node.querySelectorAll("*")) {
+    if (el.classList.contains(className)) { found.push(el) }
+    if (el.shadowRoot) { findAll(el.shadowRoot, className, found) }
+  }
+  return found
+}
+
+const UNRENDERED = new Set(["STYLE", "LINK", "SCRIPT", "TEMPLATE"])
+
+// What shares *content* with *navs*: the siblings of each element from a
+// navigation up to *content*, across shadow roots. Hiding them leaves the
+// navigations in view, which hiding an ancestor could not: `opacity` cannot be
+// undone below it, and Panel's panes set `visibility: visible` on their own.
+const besides = (navs, content) => {
+  const path = new Set()
+  for (const nav of navs) {
+    let node = nav
+    while (node && node !== content) {
+      path.add(node)
+      node = node.parentElement ?? node.getRootNode().host
+    }
+    if (node !== content) { return [] }
+  }
+  const found = new Set()
+  for (const node of path) {
+    for (const sibling of node.parentNode.children) {
+      if (!path.has(sibling) && !UNRENDERED.has(sibling.tagName)) { found.add(sibling) }
+    }
+  }
+  return [...found]
+}
 
 export function render({ model, el }) {
   let root = null
@@ -166,6 +215,14 @@ export function render({ model, el }) {
   let shown = false
   let spinnerTimer = null
   let slowTimer = null
+  // The path of the page on screen, recorded while no navigation is under way,
+  // and where the browser saw the latest navigation it started go, if it knows.
+  let shownPath = window.location.pathname
+  let destination = null
+  // The section navigation kept in view while another page of its section
+  // loads, and what is hidden beside it, with the inline styles to restore.
+  let keptNav = []
+  let hiddenBeside = new Map()
 
   // The page's shadow root: the first one up from here holding the main view.
   const pageRoot = () => {
@@ -207,16 +264,84 @@ export function render({ model, el }) {
     target.appendChild(overlay)
   }
 
+  // Covers the main view, less a section navigation kept beside it, with the
+  // bar against the top bar's lower edge.
   const place = () => {
     const scroll = root?.querySelector(".main-scroll")
     if (!scroll || overlay === null) { return }
     const rect = scroll.getBoundingClientRect()
+    let left = rect.left
+    let right = rect.right
+    for (const nav of keptNav) {
+      const box = nav.getBoundingClientRect()
+      if (box.width === 0) { continue }
+      if (box.left + box.width / 2 < rect.left + rect.width / 2) {
+        left = Math.max(left, box.right)
+      } else {
+        right = Math.min(right, box.left)
+      }
+    }
+    const header = root.querySelector(".MuiAppBar-root")
+    const headerBottom = header?.getBoundingClientRect().bottom
+    const barTop = headerBottom !== undefined && headerBottom <= rect.top ? headerBottom - rect.top : 0
     Object.assign(overlay.style, {
       top: `${rect.top}px`,
-      left: `${rect.left}px`,
-      width: `${rect.width}px`,
+      left: `${left}px`,
+      width: `${Math.max(0, right - left)}px`,
       height: `${rect.height}px`,
     })
+    overlay.style.setProperty("--fd-nav-bar-top", `${barTop}px`)
+  }
+
+  // Where the latest navigation goes: the server names it once it handles it.
+  // A click the server has not acknowledged yet is newer than the path it names.
+  const target = () => {
+    if (destination !== null && model.requests > model.acknowledged) { return destination }
+    return model.loading_page > 0 ? model.loading_path : destination
+  }
+
+  const restore = (el) => {
+    const [opacity, visibility, transition] = hiddenBeside.get(el)
+    el.style.transition = "opacity 150ms ease-out"
+    el.style.opacity = opacity
+    el.style.visibility = visibility
+    hiddenBeside.delete(el)
+    setTimeout(() => {
+      if (!hiddenBeside.has(el)) { el.style.transition = transition }
+    }, 150)
+  }
+
+  // Whether the section shown has been searched for a navigation, so a section
+  // without one is not searched on every sync.
+  let navSearched = false
+  const search = (content) => {
+    navSearched = true
+    return findAll(content, SECTION_NAV_CLASS)
+  }
+
+  // A section's own navigation stays in view while another of its pages loads,
+  // so only the page beside it is hidden.
+  const keepSectionNav = () => {
+    const next = target()
+    const content = root?.querySelector(".main-content")
+    const within = next !== null && content != null && sectionOf(next) === sectionOf(shownPath)
+    const navs = !within ? [] : keptNav.length && keptNav.every((nav) => nav.isConnected) ? keptNav : navSearched ? [] : search(content)
+    const hide = navs.length ? besides(navs, content) : []
+    keptNav = hide.length ? navs : []
+    for (const el of [...hiddenBeside.keys()]) {
+      if (!hide.includes(el)) { restore(el) }
+    }
+    for (const el of hide) {
+      if (hiddenBeside.has(el)) { continue }
+      hiddenBeside.set(el, [el.style.opacity, el.style.visibility, el.style.transition])
+      el.style.opacity = "0"
+      el.style.visibility = "hidden"
+    }
+    if (keptNav.length) {
+      root.host.setAttribute("data-fd-keep-section-nav", "")
+    } else {
+      root?.host.removeAttribute("data-fd-keep-section-nav")
+    }
   }
 
   const applyTheme = () => {
@@ -237,19 +362,25 @@ export function render({ model, el }) {
   }
 
   const show = () => {
-    if (shown) { return }
-    const target = pageRoot()
-    if (target === null) { return }
-    build(target)
+    if (shown) {
+      keepSectionNav()
+      place()
+      return
+    }
+    const page = pageRoot()
+    if (page === null) { return }
+    build(page)
     applyTheme()
+    keepSectionNav()
     place()
     shown = true
-    target.host.setAttribute("data-fd-navigating", "")
+    page.host.setAttribute("data-fd-navigating", "")
     overlay.classList.add("active")
     startTimers()
     observer = new ResizeObserver(place)
-    const scroll = target.querySelector(".main-scroll")
+    const scroll = page.querySelector(".main-scroll")
     if (scroll) { observer.observe(scroll) }
+    for (const nav of keptNav) { observer.observe(nav) }
     window.addEventListener("resize", place)
   }
 
@@ -261,7 +392,13 @@ export function render({ model, el }) {
     observer?.disconnect()
     observer = null
     window.removeEventListener("resize", place)
+    for (const el of [...hiddenBeside.keys()]) { restore(el) }
+    keptNav = []
+    navSearched = false
+    destination = null
+    shownPath = window.location.pathname
     root?.host.removeAttribute("data-fd-navigating")
+    root?.host.removeAttribute("data-fd-keep-section-nav")
     overlay?.classList.remove("active", "waiting", "slow")
   }
 
@@ -277,7 +414,9 @@ export function render({ model, el }) {
     model.send_msg({type: "retry", navigation: model.loading_page})
   }
 
-  const begin = () => {
+  // *path* is where the navigation goes, if the browser can tell.
+  const begin = (path) => {
+    destination = path
     model.requests = model.requests + 1
     sync()
   }
@@ -320,6 +459,19 @@ export function render({ model, el }) {
     return !leavesPageAsIs(target)
   }
 
+  // Where activating *target* goes, if the browser can tell: a link's path, or
+  // for the selected rail destination, somewhere in the section shown.
+  const destinationOf = (target) => {
+    if (target.tagName === "A") { return new URL(target.href, window.location.href).pathname }
+    if (target.matches('.pmui-rail-item:is([aria-current="page"], .Mui-selected)')) { return shownPath }
+    if (target.matches(".pmui-rail-item:not([aria-haspopup])")) { return LEAVING }
+    if (target.matches("[role=menuitem], .MuiListItemButton-root")) {
+      const row = target.matches("[role=menuitem]") ? railMenu : target
+      return row?.matches('[aria-current="page"], .Mui-selected') ? shownPath : LEAVING
+    }
+    return null
+  }
+
   const targetOf = (event) => {
     const path = event.composedPath()
     for (let i = 0; i < path.length; i++) {
@@ -347,7 +499,10 @@ export function render({ model, el }) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) { return }
     const target = targetOf(event)
     noteRailMenu(event)
-    if (target !== null) { setTimeout(begin) }
+    if (target !== null) {
+      const path = destinationOf(target)
+      setTimeout(() => begin(path))
+    }
   }
   const onKey = (event) => {
     if ((event.key !== "Enter" && event.key !== " ") || event.repeat) { return }
@@ -356,14 +511,20 @@ export function render({ model, el }) {
     // Focused links and buttons turn the key into a click; cards, menu items
     // and the drawer's rows act on it themselves.
     const focused = event.composedPath()[0]
-    if (target !== null && !["A", "BUTTON"].includes(focused?.tagName)) { setTimeout(begin) }
+    if (target !== null && !["A", "BUTTON"].includes(focused?.tagName)) {
+      const path = destinationOf(target)
+      setTimeout(() => begin(path))
+    }
   }
-  const onPopState = () => setTimeout(begin)
+  const onPopState = () => {
+    const path = window.location.pathname
+    setTimeout(() => begin(path))
+  }
 
   document.addEventListener("click", onClick, true)
   document.addEventListener("keydown", onKey, true)
   window.addEventListener("popstate", onPopState)
-  model.on(["loading_page", "acknowledged", "requests"], sync)
+  model.on(["loading_page", "loading_path", "acknowledged", "requests"], sync)
   model.on("remove", () => {
     hide()
     overlay?.remove()
@@ -386,7 +547,12 @@ export function render({ model, el }) {
   }
   attach()
 }
-""".replace("__CSS__", json.dumps(_CSS)).replace("__NAV_LIST_CLASS__", json.dumps(NAV_LIST_CLASS))
+"""
+_ESM = (
+    _ESM.replace("__CSS__", json.dumps(_CSS))
+    .replace("__NAV_LIST_CLASS__", json.dumps(NAV_LIST_CLASS))
+    .replace("__SECTION_NAV_CLASS__", json.dumps(SECTION_NAV_CLASS))
+)
 
 
 class NavigationProgress(JSComponent):
@@ -398,6 +564,10 @@ class NavigationProgress(JSComponent):
     behind it, in ``acknowledged``, and names the navigation whose page it builds
     in ``loading_page``, so it ends when the latest page has shown, or at once when an
     event did not navigate after all. Retry asks to load that navigation's page again.
+
+    A navigation within a section keeps that section's own navigation, marked
+    with :data:`~panel_flowdash.sidebar.SECTION_NAV_CLASS`, in view: only the
+    page beside it is hidden and shows loading.
     """
 
     requests = param.Integer(default=0, doc="Navigations started in the browser.")
@@ -406,6 +576,13 @@ class NavigationProgress(JSComponent):
 
     loading_page = param.Integer(
         default=0, doc="The navigation whose page the server is building, 0 when none."
+    )
+
+    loading_path = param.String(
+        default="",
+        doc="""
+        The path of the page of ``loading_page``. While it is in the section
+        shown, that section's navigation stays in view.""",
     )
 
     targets = param.String(
