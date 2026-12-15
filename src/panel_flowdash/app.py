@@ -2950,7 +2950,8 @@ class FlowDashApp(Viewer):
 
         Returns ``None`` if it was cancelled by a newer navigation. If the task
         awaiting it is cancelled itself, e.g. when the session is torn down,
-        the cancellation propagates.
+        the cancellation propagates. Once the session is retired, an error
+        the page raises is logged with credentials masked and ``None`` returned.
         """
         task = asyncio.create_task(coroutine)
         self._main_task = task
@@ -2961,6 +2962,19 @@ class FlowDashApp(Viewer):
             if current is not None and current.cancelling():
                 raise
             return None
+        except Exception as exc:
+            if not self._access_ended:
+                raise
+            self._log_retired_failure(exc)
+            return None
+
+    @staticmethod
+    def _log_retired_failure(exc: BaseException) -> None:
+        # Not logger.exception: the traceback can carry credentials, so only the masked text is logged.
+        logger.debug(
+            "A retired session's page failed to load: %s",
+            redact_secrets("".join(traceback.format_exception(exc))),
+        )
 
     @asynccontextmanager
     async def _loading_screen(self, delay: float = 0.5):
@@ -6253,10 +6267,7 @@ class FlowDashApp(Viewer):
             await self._load_page_layout()
         except Exception as exc:
             if self._access_ended:
-                logger.debug(
-                    "A retired session's page failed to load: %s",
-                    redact_secrets("".join(traceback.format_exception(exc))),
-                )
+                self._log_retired_failure(exc)
                 return
             if self._loading_navigation != request:
                 raise

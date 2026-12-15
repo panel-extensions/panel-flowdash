@@ -334,6 +334,76 @@ async def test_a_demotion_while_admin_loads_keeps_the_retired_page_empty(
     assert app._admin_page is None
 
 
+SECRET_URL = "postgresql://kim:LATE-SECRET-MARKER@db.example.com/flow"
+
+
+def _failing_on_cancel(started):
+    """A page that waits until cancelled and then fails with an error naming a credential."""
+
+    async def view(*args, **kwargs):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            raise RuntimeError(SECRET_URL) from None
+
+    return view
+
+
+async def _retire_while_loading(session, directory, started):
+    app = session.app
+    loading = asyncio.create_task(app._load_page_layout())
+    await asyncio.wait_for(started.wait(), 5)
+    directory.revoke(KIM, by=ADMIN)
+    session.check()
+    assert app._access_ended
+    await asyncio.wait_for(loading, 5)
+    assert app._page.main == []
+    assert app._shown_page is None
+
+
+async def test_a_registered_page_failing_as_the_session_retires_logs_no_secrets(
+    sign_in, served, tmp_path, pages, caplog
+):
+    directory = served.directory(create=True)
+    directory.add_member(KIM)
+    sign_in(KIM)
+    session = _open(tmp_path, registry=None)
+    started = asyncio.Event()
+    session.app._instantiate_entry = _failing_on_cancel(started)
+    caplog.set_level("DEBUG", logger="panel_flowdash")
+    with set_curdoc(session.doc):
+        session.location.pathname = "/Reports/denied"
+        await _retire_while_loading(session, directory, started)
+    assert "failed to load" in caplog.text
+    assert "LATE-SECRET-MARKER" not in caplog.text
+    assert "Error rendering" not in caplog.text
+
+
+async def test_a_section_view_failing_as_the_session_retires_logs_no_secrets(
+    sign_in, served, tmp_path, caplog
+):
+    from panel_flowdash import SidebarSection
+
+    directory = served.directory(create=True)
+    directory.add_member(KIM)
+    sign_in(KIM)
+    session = _open(tmp_path)
+    started = asyncio.Event()
+    session.app.add_section(
+        SidebarSection(
+            id="data", label="Data", icon="star", route="data", view=_failing_on_cancel(started)
+        )
+    )
+    caplog.set_level("DEBUG", logger="panel_flowdash")
+    with set_curdoc(session.doc):
+        session.location.pathname = "/data"
+        await _retire_while_loading(session, directory, started)
+    assert "failed to load" in caplog.text
+    assert "LATE-SECRET-MARKER" not in caplog.text
+    assert "Error rendering" not in caplog.text
+
+
 async def test_a_retired_sessions_late_error_logs_no_secrets(sign_in, served, tmp_path, caplog):
     served.directory(create=True).add_member(KIM)
     sign_in(KIM)
@@ -341,8 +411,9 @@ async def test_a_retired_sessions_late_error_logs_no_secrets(sign_in, served, tm
     app = session.app
 
     async def failing_layout():
+        # An error raised outside the page's own task, e.g. in resolving the route.
         app._retire_session()
-        raise RuntimeError("postgresql://kim:LATE-SECRET-MARKER@db.example.com/flow")
+        raise RuntimeError(SECRET_URL)
 
     app._load_page_layout = failing_layout
     caplog.set_level("DEBUG", logger="panel_flowdash")
@@ -350,6 +421,22 @@ async def test_a_retired_sessions_late_error_logs_no_secrets(sign_in, served, tm
         await app._load_navigated_page(app._loading_navigation)
     assert "failed to load" in caplog.text
     assert "LATE-SECRET-MARKER" not in caplog.text
+
+
+async def test_a_live_sessions_page_error_still_shows(sign_in, served, tmp_path, pages):
+    served.directory(create=True).add_member(KIM)
+    sign_in(KIM)
+    session = _open(tmp_path, registry=None)
+
+    async def failing(*args, **kwargs):
+        raise RuntimeError("page broke")
+
+    session.app._instantiate_entry = failing
+    with set_curdoc(session.doc):
+        session.location.pathname = "/Reports/denied"
+        await session.app._load_page_layout()
+    assert not session.app._access_ended
+    assert session.app._page.main
 
 
 def test_a_group_the_permissions_take_away_retires_the_session(sign_in, served, tmp_path):
