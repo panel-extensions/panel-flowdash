@@ -45,7 +45,13 @@ ESBUILD_OPTIONS = ("--bundle", "--format=esm", "--minify", "--loader:.js=jsx")
 PANEL_OPTIONS = {"minify": True}
 
 #: Required even if the source is missing from a checkout or sdist.
-STYLESHEETS = ("admin-kit.css",)
+STYLESHEETS = (
+    "admin-kit.css",
+    "canvas.css",
+    "chart-preview.css",
+    "node-card.css",
+    "tile.css",
+)
 
 #: Each compiled component's class name and its source, relative to the package.
 #: Its bundle is ``dist/<name>.bundle.js``.
