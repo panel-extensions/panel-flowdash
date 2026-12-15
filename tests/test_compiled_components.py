@@ -175,11 +175,18 @@ def test_a_stale_manifest_reports_how_to_rebuild(tmp_path, monkeypatch):
         compiled.asset_url(sheet, None)
 
 
+def test_inline_styles_use_source_before_the_sheet_is_built(tmp_path, monkeypatch):
+    """Modules that expose CSS constants must be importable before compilation."""
+    monkeypatch.setattr(compiled, "DIST_PATH", tmp_path)
+    source = compiler.PACKAGE / "css" / "column-icon.css"
+    assert compiled.AssetSheet("column-icon").text() == source.read_text(encoding="utf-8")
+
+
 def test_inline_styles_follow_the_built_sheet_after_a_rebuild(tmp_path, monkeypatch):
     monkeypatch.setattr(compiled, "DIST_PATH", tmp_path)
-    path = tmp_path / "css" / "sample.css"
+    path = tmp_path / "css" / "column-icon.css"
     path.parent.mkdir()
-    sheet = compiled.AssetSheet("sample")
+    sheet = compiled.AssetSheet("column-icon")
     for color in ("red", "blue"):
         css = f":host {{ color: {color}; }}"
         path.write_text(css, encoding="utf-8")

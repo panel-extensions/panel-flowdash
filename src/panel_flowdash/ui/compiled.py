@@ -38,10 +38,12 @@ from pyviz_comms import Comm
 
 logger = logging.getLogger(__name__)
 
+_PACKAGE_PATH = pathlib.Path(__file__).parents[1]
+
 #: Where ``scripts/compile_components.py`` writes the bundles. Panel serves the
 #: directory at ``static/extensions/panel-flowdash/``, and the Jupyter server
 #: extension finds it from the package name without importing it.
-DIST_PATH = pathlib.Path(__file__).parents[1] / "dist"
+DIST_PATH = _PACKAGE_PATH / "dist"
 
 try:
     __version__ = importlib.metadata.version("panel-flowdash")
@@ -167,8 +169,12 @@ class AssetSheet:
         return None if url.startswith("./static/extensions/") else url
 
     def text(self) -> str:
-        """Keep raw CSS available to standalone documents and hosts that combine sheets."""
-        return (DIST_PATH / "css" / f"{self.name}.css").read_text(encoding="utf-8")
+        """Use the built CSS, or the source for modules imported before compilation."""
+        path = f"css/{self.name}.css"
+        try:
+            return (DIST_PATH / path).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return (_PACKAGE_PATH / path).read_text(encoding="utf-8")
 
 
 def stylesheet(name: str) -> str:
