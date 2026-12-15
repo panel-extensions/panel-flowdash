@@ -410,8 +410,8 @@ def _people(tmp_path):
 
 def test_the_people_table_saves_groups_the_assistant_switch_and_removal(page, tmp_path):
     _serve(page, tmp_path, suffix="/admin/permissions")
-    page.get_by_placeholder("User name, then Enter").fill("dana")
-    page.get_by_placeholder("User name, then Enter").press("Enter")
+    page.get_by_placeholder("User name").fill("dana")
+    page.get_by_placeholder("User name").press("Enter")
     row = page.locator(".flowdash-admin-people .flowdash-admin-row-dana")
     expect(row).to_be_visible()
 
@@ -430,6 +430,75 @@ def test_the_people_table_saves_groups_the_assistant_switch_and_removal(page, tm
     expect(page.get_by_text("Unsaved changes")).to_be_visible()
     page.get_by_role("button", name="Save").click()
     wait_until(lambda: _people(tmp_path) is None, page)
+
+
+def test_on_a_phone_a_new_group_is_given_to_a_person_without_enter(page, tmp_path):
+    page.set_viewport_size({"width": PHONE, "height": 844})
+    _serve(page, tmp_path, suffix="/admin/permissions")
+    page.get_by_placeholder("User name").fill("dana")
+    page.get_by_role("button", name="Add person").click()
+    row = page.locator(".flowdash-admin-people .flowdash-admin-row-dana")
+    expect(row).to_be_visible()
+
+    add = page.locator(".flowdash-people-add-group button")
+    expect(add).to_be_disabled()
+    page.get_by_placeholder("New group").click()
+    cdp = page.context.new_cdp_session(page)
+    cdp.send(
+        "Input.imeSetComposition", {"text": "analysts", "selectionStart": 8, "selectionEnd": 8}
+    )
+    expect(add).to_be_enabled()
+    expect(add).to_be_in_viewport(ratio=1)
+    add.click()
+    expect(page.get_by_placeholder("New group")).to_have_value("")
+
+    row.locator(".fd-cell-groups input").click()
+    page.get_by_role("option", name="analysts").click()
+    expect(row.locator(".fd-cell-groups .MuiChip-label")).to_have_text(["analysts"])
+    expect(page.get_by_text("Unsaved changes")).to_be_visible()
+    page.get_by_role("button", name="Save").click()
+    wait_until(lambda: _people(tmp_path) == {"dana": {"groups": ["analysts"]}}, page)
+
+
+def _admin_groups(tmp_path):
+    return (load_project(tmp_path / PROJECT_FILE).get("permissions") or {}).get("admin_groups")
+
+
+def test_on_a_phone_an_admin_group_is_added_with_the_button_beside_its_field(page, tmp_path):
+    page.set_viewport_size({"width": PHONE, "height": 844})
+    _serve(page, tmp_path, suffix="/admin/permissions")
+    setting = page.locator(".flowdash-setting-admin_groups")
+    field = setting.get_by_placeholder("Add a group")
+    add = setting.locator(".flowdash-names-add button")
+    expect(add).to_be_disabled()
+    field_box, add_box = field.bounding_box(), add.bounding_box()
+    assert abs(field_box["y"] + field_box["height"] / 2 - add_box["y"] - add_box["height"] / 2) < 2
+    assert add_box["x"] + add_box["width"] <= PHONE
+
+    # A phone keyboard holds the word being typed as an open composition; Enter then is dropped.
+    field.click()
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Input.imeSetComposition", {"text": "ops", "selectionStart": 3, "selectionEnd": 3})
+    expect(add).to_be_enabled()
+    add.click()
+    expect(setting.locator(".MuiChip-label")).to_have_text(["ops"])
+    expect(field).to_have_value("")
+    expect(add).to_be_disabled()
+    page.get_by_role("button", name="Save").click()
+    wait_until(lambda: _admin_groups(tmp_path) == ["ops"], page)
+
+
+def test_on_a_phone_enter_still_adds_an_admin_group(page, tmp_path):
+    page.set_viewport_size({"width": PHONE, "height": 844})
+    _serve(page, tmp_path, suffix="/admin/permissions")
+    setting = page.locator(".flowdash-setting-admin_groups")
+    field = setting.get_by_placeholder("Add a group")
+    field.fill("eng")
+    field.press("Enter")
+    expect(setting.locator(".MuiChip-label")).to_have_text(["eng"])
+    expect(field).to_have_value("")
+    page.get_by_role("button", name="Save").click()
+    wait_until(lambda: _admin_groups(tmp_path) == ["eng"], page)
 
 
 def test_download_yaml_asks_first_and_is_logged(page, tmp_path):

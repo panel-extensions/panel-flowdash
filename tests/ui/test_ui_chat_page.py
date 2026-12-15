@@ -297,3 +297,14 @@ def test_on_a_phone_the_chat_bar_has_back_title_and_menu(page):
     assert width <= 390
     bar.locator(".fd-chat-menu button").click()
     expect(page.get_by_role("menuitem", name="Make a dashboard")).to_be_visible()
+
+    # Rename through the menu and keep the title with the check, without Enter.
+    page.get_by_role("menuitem", name="Rename").click()
+    field = bar.locator(".fd-chat-title-field input")
+    expect(field).to_be_visible()
+    field.fill("Fleet notes")
+    check = bar.locator(".fd-chat-title-save button")
+    expect(check).to_be_in_viewport(ratio=1)
+    check.click()
+    expect(bar.locator(".fd-chat-title")).to_have_text("Fleet notes")
+    expect(field).to_be_hidden()
