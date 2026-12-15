@@ -3,7 +3,6 @@
 import time
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 import yaml
 from bokeh.document import Document
@@ -40,7 +39,7 @@ from panel_flowdash.ui.tile_layout import (
 
 @register(page=False, component=True, sidebar=True, title="Region")
 def region(config):
-    return pmui.Select(label="Region", options=["North", "South"])
+    return pn.ui.Select(label="Region", options=["North", "South"])
 
 
 @register(page=False, component=True, title="Chart", default_size={"width": 600, "height": 300})
@@ -366,7 +365,7 @@ class TestControls:
         def buttons():
             return {
                 b.label: b
-                for b in inspector._body.select(pmui.Button)
+                for b in inspector._body.select(pn.ui.Button)
                 if b.label.startswith("Move to") and b.visible
             }
 
@@ -391,7 +390,7 @@ class TestControls:
         panel = editor._layout_panel
         back = [
             b
-            for b in panel._off_grid.select(pmui.Button)
+            for b in panel._off_grid.select(pn.ui.Button)
             if b.label == "Move to grid" and "KPI" in b.description
         ]
         assert len(back) == 1

@@ -1,7 +1,6 @@
 """The placeholders a dashboard or report shows while it loads, and their replacement by its views."""
 
 import panel as pn
-import panel_material_ui as pmui
 from bokeh.document import Document
 from panel.io.state import set_curdoc
 
@@ -64,7 +63,7 @@ def test_a_report_skeleton_follows_its_blocks():
     column = asset_skeleton(model).objects[0]
     # The title, then one placeholder per block.
     heading, text, node = column.objects[1:]
-    assert isinstance(heading, pmui.Skeleton) and heading.height == 22
+    assert isinstance(heading, pn.ui.Skeleton) and heading.height == 22
     assert len(text.objects) == 3
     assert node.height == 360
 

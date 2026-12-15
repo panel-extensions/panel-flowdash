@@ -14,8 +14,8 @@ from panel.config import config
 from panel.io.proxy import normalize_root_path
 from panel.io.resources import EXTENSION_CDN, notebook_extension_url
 from panel.io.state import state
+from panel.ui.base import MaterialUIComponent
 from panel.util import base_version
-from panel_material_ui.base import MaterialUIComponent
 
 if t.TYPE_CHECKING:
     from bokeh.document import Document

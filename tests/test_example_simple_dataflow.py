@@ -4,7 +4,6 @@ import sys
 from pathlib import Path
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 
 from panel_flowdash import FlowDash, MemoryAssetStore
@@ -41,7 +40,7 @@ def test_category_selector_drives_the_display(editor):
     assert editor.graph.get_state(display).category == "Electronics"
     assert "Selected: Electronics" in shown(editor, display)
 
-    (select,) = tile_view(editor, selector).select(pmui.Select)
+    (select,) = tile_view(editor, selector).select(pn.ui.Select)
     select.value = "Books"
     assert editor.graph.get_state(display).category == "Books"
     assert "Selected: Books" in shown(editor, display)

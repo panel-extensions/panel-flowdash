@@ -7,7 +7,6 @@ import typing as t
 from urllib.parse import parse_qsl, urlencode
 
 import panel as pn
-import panel_material_ui as pmui
 from panel.custom import JSComponent
 
 # The app module imports this one; its route constants are only read at runtime.
@@ -122,9 +121,9 @@ _DRAWER_ALIGN_CSS = """
 # The usage ledger preference remembering whether a person keeps the rail shown.
 RAIL_PREFERENCE = "rail"
 
-# Whether pmui.Page can hide its rail (Page.rail_open, panel-material-ui#866); the
+# Whether pn.ui.Page can hide its rail (Page.rail_open, panel-material-ui#866); the
 # rail toggle, its palette command and its remembered choice need it.
-RAIL_TOGGLE = "rail_open" in pmui.Page.param
+RAIL_TOGGLE = "rail_open" in pn.ui.Page.param
 
 # Material UI's sm breakpoint, below which the page moves its rail into the
 # sidebar drawer: the rail buttons show above it, the navigation list below it.
@@ -269,7 +268,7 @@ class AppShell:
         self.dashboard_lead = pn.Row(margin=(0, 0, 0, 4), align="center", min_width=0)
         self.dashboard_actions = pn.Row(margin=0, align="center")
 
-        self.rail = pmui.NavigationRail(
+        self.rail = pn.ui.NavigationRail(
             items=[],
             stylesheets=[_HIDE_WHEN_NARROW, _RAIL_MENU_ALIGN_CSS],
             on_click=self._on_rail_click,
@@ -279,7 +278,7 @@ class AppShell:
         self._section_items_cache: dict[str, list[SidebarItem]] = {}
         self._known_drawer_groups: set[str] = set()
         self._updating_nav_list = False
-        self._nav_list = pmui.MenuList(
+        self._nav_list = pn.ui.MenuList(
             items=[],
             dense=False,
             sizing_mode="stretch_width",
@@ -290,7 +289,7 @@ class AppShell:
         )
         self._nav_list.param.watch(self._on_nav_list_expanded, "expanded")
         self.nav_list = pn.Column(
-            pmui.Typography(app.title, variant="h6", margin=(8, 16, 8, 16)),
+            pn.ui.Typography(app.title, variant="h6", margin=(8, 16, 8, 16)),
             self._nav_list,
             sizing_mode="stretch_width",
             margin=0,

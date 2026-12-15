@@ -1,6 +1,6 @@
 r"""Render user- and data-supplied strings as literal text.
 
-``pmui.Typography``, ``pmui.Alert`` and the Markdown panes render their object as
+``pn.ui.Typography``, ``pn.ui.Alert`` and the Markdown panes render their object as
 Markdown with raw HTML allowed, so a dashboard title, a column name or an error
 message must be escaped before it reaches them. ``pn.pane.HTML`` takes HTML, so
 text interpolated into its markup goes through ``html.escape`` instead.
@@ -19,7 +19,6 @@ import re
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from markdown_it import MarkdownIt
 
@@ -143,8 +142,8 @@ def alert_pane(object: t.Any = "", **params) -> pn.pane.Alert:
     return _NoMathAlert(object, **params)
 
 
-def text_typography(text: t.Any, **params) -> pmui.Typography:
-    """Return a ``pmui.Typography`` showing ``text``, a string or a reactive one, as literal text."""
+def text_typography(text: t.Any, **params) -> pn.ui.Typography:
+    """Return a ``pn.ui.Typography`` showing ``text``, a string or a reactive one, as literal text."""
     if isinstance(text, param.rx):
         text = text.rx.pipe(escape_markdown)
     elif isinstance(text, param.Parameter):
@@ -152,17 +151,17 @@ def text_typography(text: t.Any, **params) -> pmui.Typography:
     else:
         text = escape_markdown(text)
     params.setdefault("disable_math", True)
-    return pmui.Typography(text, **params)
+    return pn.ui.Typography(text, **params)
 
 
-def text_alert(text: t.Any, **params) -> pmui.Alert:
-    """Return a ``pmui.Alert`` whose message is ``text`` shown as literal text.
+def text_alert(text: t.Any, **params) -> pn.ui.Alert:
+    """Return a ``pn.ui.Alert`` whose message is ``text`` shown as literal text.
 
     The message goes to the alert's own ``object``: passed positionally a string
     becomes a child pane chosen by ``pn.panel``, which renders a string ending in
     ``.png`` as a remote image and other strings as Markdown with math.
     """
-    return pmui.Alert(object=escape_markdown(text), **params)
+    return pn.ui.Alert(object=escape_markdown(text), **params)
 
 
 def code_span(text: t.Any) -> str:

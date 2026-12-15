@@ -6,7 +6,6 @@ import sys
 import weakref
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from panel.io.state import set_curdoc
@@ -413,7 +412,7 @@ class TestControlsBar:
         assert editor._view_controls._controls[0] is wrapper
 
     async def test_inputs_use_the_small_size(self):
-        text, select = pmui.TextInput(label="Find"), pmui.Select(options=["a", "b"])
+        text, select = pn.ui.TextInput(label="Find"), pn.ui.Select(options=["a", "b"])
         compact_inputs(pn.Column(text, select))
         assert text.size == "small"
         # Newer releases keep a select's MUI size in `visual_size` and its row count in `size`.

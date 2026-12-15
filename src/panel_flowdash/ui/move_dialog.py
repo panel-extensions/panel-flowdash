@@ -12,7 +12,6 @@ import logging
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 from panel.viewable import Viewer
 
 from panel_flowdash import move
@@ -46,7 +45,7 @@ class MoveDialog(Viewer):
         self._nodes: list[str] = []
         self._done: move.Transfer | None = None
         self._targets: dict[str, str] = {}
-        self.target = pmui.AutocompleteInput(
+        self.target = pn.ui.AutocompleteInput(
             label="To",
             placeholder="Search dashboards and reports",
             options={},
@@ -55,18 +54,18 @@ class MoveDialog(Viewer):
             sizing_mode="stretch_width",
             css_classes=["fd-move-target"],
         )
-        self.title = pmui.TextInput(
+        self.title = pn.ui.TextInput(
             label="Title",
             visible=False,
             sizing_mode="stretch_width",
             css_classes=["fd-move-title"],
         )
-        self.mode = pmui.RadioButtonGroup(
+        self.mode = pn.ui.RadioButtonGroup(
             options={"Move": move.MOVE, "Copy": move.COPY},
             value=move.MOVE,
             css_classes=["fd-move-mode"],
         )
-        self.downstream = pmui.RadioBoxGroup(
+        self.downstream = pn.ui.RadioBoxGroup(
             label="Nodes left here that read from them",
             options={label: key for key, label in move.DOWNSTREAM_LABELS.items()},
             value=DEFAULT_DOWNSTREAM,
@@ -79,18 +78,18 @@ class MoveDialog(Viewer):
         self.status = text_typography(
             "", variant="body2", visible=False, css_classes=["fd-move-status"]
         )
-        self.cancel = pmui.Button(label="Cancel", variant="text")
-        self.confirm = pmui.Button(
+        self.cancel = pn.ui.Button(label="Cancel", variant="text")
+        self.confirm = pn.ui.Button(
             label="Move", color="primary", variant="contained", css_classes=["fd-move-confirm"]
         )
-        self.undo_button = pmui.Button(
+        self.undo_button = pn.ui.Button(
             label="Undo",
             icon="undo",
             variant="text",
             visible=False,
             css_classes=["fd-move-undo"],
         )
-        self.open_button = pmui.Button(
+        self.open_button = pn.ui.Button(
             label="Open",
             icon="open_in_new",
             color="primary",
@@ -105,7 +104,7 @@ class MoveDialog(Viewer):
         for widget in (self.target, self.title, self.mode, self.downstream):
             widget.param.watch(self._update, "value")
         self.title.param.watch(self._update, "value_input")
-        self.dialog = pmui.Dialog(
+        self.dialog = pn.ui.Dialog(
             objects=[
                 self.target,
                 self.title,
@@ -314,9 +313,9 @@ class MoveProposalCard(Viewer):
             margin=(0, 8),
             css_classes=["fd-move-proposal-outcome"],
         )
-        self.cancel = pmui.Button(label="Cancel", variant="text", size="small")
-        self.change = pmui.Button(label="Change", variant="outlined", size="small")
-        self.confirm = pmui.Button(
+        self.cancel = pn.ui.Button(label="Cancel", variant="text", size="small")
+        self.change = pn.ui.Button(label="Change", variant="outlined", size="small")
+        self.confirm = pn.ui.Button(
             label="Confirm",
             color="primary",
             variant="contained",
@@ -334,7 +333,7 @@ class MoveProposalCard(Viewer):
             margin=(4, 4),
             sizing_mode="stretch_width",
         )
-        self._layout = pmui.Paper(
+        self._layout = pn.ui.Paper(
             self.preview,
             self.outcome,
             self.actions,

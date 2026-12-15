@@ -9,7 +9,6 @@ import os
 import weakref
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 from bokeh.document import Document
 from panel.io.state import set_curdoc
@@ -860,7 +859,7 @@ class TestPermissions:
         (field,) = chosen._flowdash_parts
         button = next(
             obj
-            for obj in chosen._flowdash_layout.select(pmui.IconButton)
+            for obj in chosen._flowdash_layout.select(pn.ui.IconButton)
             if "flowdash-names-add" in obj.css_classes
         )
         assert field.placeholder == "Add a group" and button.disabled

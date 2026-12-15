@@ -7,7 +7,6 @@ import logging
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
 
@@ -21,7 +20,7 @@ if t.TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-RAIL_TOGGLE = "rail_open" in pmui.Page.param
+RAIL_TOGGLE = "rail_open" in pn.ui.Page.param
 
 PLACEHOLDER = "Search dashboards, components and actions"
 
@@ -47,7 +46,7 @@ SHORTCUTS = [
 # The page's own shortcut showing or hiding the navigation rail, listed when the page has one.
 RAIL_SHORTCUT = {"group": "Viewing", "label": "Collapse or show navigation", "keys": ["Mod", "\\"]}
 
-# Shortcuts pmui.CommandPalette binds globally, keyed by their label in SHORTCUTS.
+# Shortcuts pn.ui.CommandPalette binds globally, keyed by their label in SHORTCUTS.
 # Edit-only shortcuts get their id only while editing, so Mod+S/Z keep browser defaults otherwise.
 _VIEW_SHORTCUT_IDS = {
     "Refresh": "refresh",
@@ -83,7 +82,7 @@ _FULLSCREEN_LABELS = ("Full screen", "Exit full screen")
 
 
 class EditorShortcuts(JSComponent):
-    """FlowDash-specific browser hooks alongside ``pmui.CommandPalette``.
+    """FlowDash-specific browser hooks alongside ``pn.ui.CommandPalette``.
 
     Handles:
     - ``F`` in view mode and choosing Full screen in the palette, dispatching
@@ -317,7 +316,7 @@ class CommandPaletteController:
     def __init__(self, app: FlowDashApp):
         self._app = app
         self._ask: t.Callable[[str], None] | None = None
-        self.palette = pmui.CommandPalette(
+        self.palette = pn.ui.CommandPalette(
             placeholder=PLACEHOLDER,
             empty_text="No results",
             query_icon="auto_awesome",

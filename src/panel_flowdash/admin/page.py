@@ -7,7 +7,6 @@ import typing as t
 from pathlib import Path
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -145,7 +144,7 @@ class AdminPage(Viewer):
         self._views: dict[str, t.Any] = {}
         self._saved: set[str] = set()
 
-        self._title = pmui.Typography(
+        self._title = pn.ui.Typography(
             "",
             variant="h5",
             margin=0,
@@ -156,7 +155,7 @@ class AdminPage(Viewer):
                 "letterSpacing": 0,
             },
         )
-        self._description = pmui.Typography(
+        self._description = pn.ui.Typography(
             "",
             variant="body2",
             margin=m(t=3),
@@ -165,7 +164,7 @@ class AdminPage(Viewer):
         self._status = pn.pane.HTML(
             "", margin=m(t=4, r=3), stylesheets=[_STATUS_CSS], styles={"flex": "0 0 auto"}
         )
-        self._discard_button = pmui.Button(
+        self._discard_button = pn.ui.Button(
             label="Discard",
             variant="outlined",
             color="default",
@@ -173,7 +172,7 @@ class AdminPage(Viewer):
             disabled=True,
             styles={"flex": "0 0 auto"},
         )
-        self._save_button = pmui.Button(
+        self._save_button = pn.ui.Button(
             label="Save",
             icon="save",
             variant="contained",
@@ -181,7 +180,7 @@ class AdminPage(Viewer):
             disabled=True,
             styles={"flex": "0 0 auto"},
         )
-        self._wizard_button = pmui.Button(
+        self._wizard_button = pn.ui.Button(
             label="Setup wizard",
             icon="auto_fix_high",
             variant="text",
@@ -237,7 +236,7 @@ class AdminPage(Viewer):
             stylesheets=[_CONTENT_CSS],
             css_classes=["flowdash-admin-content", PAGE_COLUMN_CLASS],
         )
-        self._menus: dict[str, pmui.MenuList] = {}
+        self._menus: dict[str, pn.ui.MenuList] = {}
         self._nav = self._build_nav()
         self._layout = pn.Row(
             self._nav,
@@ -289,8 +288,8 @@ class AdminPage(Viewer):
     def _build_nav(self):
         groups = self._groups()
         items: list = [
-            pmui.Typography("Admin", variant="h6", margin=m(t=6, x=6), sx={"fontWeight": 400}),
-            pmui.Typography(
+            pn.ui.Typography("Admin", variant="h6", margin=m(t=6, x=6), sx={"fontWeight": 400}),
+            pn.ui.Typography(
                 self._signed_in(),
                 variant="caption",
                 margin=(2, 24, 16, 24),
@@ -299,9 +298,9 @@ class AdminPage(Viewer):
         ]
         for group, members in groups.items():
             items.append(
-                pmui.Typography(group, variant="body2", margin=(8, 24, 4, 24), sx=_GROUP_SX)
+                pn.ui.Typography(group, variant="body2", margin=(8, 24, 4, 24), sx=_GROUP_SX)
             )
-            menu = pmui.MenuList(
+            menu = pn.ui.MenuList(
                 items=[
                     {"label": s.label, "icon": s.icon or "settings", "name": s.name}
                     for s in members
@@ -319,7 +318,7 @@ class AdminPage(Viewer):
         path = str(Path(self.project.path).resolve()) if self.project.path else None
         where = f"Saved in {path}. " if path else "Not saved to a file. "
         items.append(
-            pmui.Typography(
+            pn.ui.Typography(
                 f"Settings saved here apply to everyone. {where}"
                 "Values set in code are shown locked.",
                 variant="caption",

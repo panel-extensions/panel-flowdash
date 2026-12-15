@@ -19,7 +19,6 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -387,7 +386,7 @@ class SettingsForm(Viewer):
         self._texts: dict[str, pn.pane.HTML] = {}
         self._row_errors: dict[str, str] = {}
         self._locks = self._find_locks()
-        self._alert = pmui.Alert(
+        self._alert = pn.ui.Alert(
             object="", alert_type="error", visible=False, sizing_mode="stretch_width"
         )
         self._initial = self._read()
@@ -598,7 +597,7 @@ class SettingsForm(Viewer):
         ]
         if aside is not None:
             panes.append(aside)
-        body = pmui.FlexBox(
+        body = pn.ui.FlexBox(
             *panes,
             flex_wrap="wrap",
             sizing_mode="stretch_width",
@@ -611,12 +610,12 @@ class SettingsForm(Viewer):
         return pn.Column(self._alert, body, sizing_mode="stretch_width", margin=0)
 
     def _heading(self, group: Group):
-        heading = pmui.Typography(
+        heading = pn.ui.Typography(
             group.title, variant="overline", sx=_HEADING_SX, margin=(16, 0, 2, 0)
         )
         if not group.description:
             return heading
-        note = pmui.Typography(
+        note = pn.ui.Typography(
             group.description,
             variant="body2",
             sx={"color": "text.secondary"},
@@ -717,9 +716,9 @@ class SettingsForm(Viewer):
         if kind == "switch":
             # Pulled out by its padding so the track ends at the row's edge, like the
             # choices and selects in the rows beside it.
-            widget = pmui.Switch(value=bool(value), margin=(0, -EDGE_INSET, 0, 0))
+            widget = pn.ui.Switch(value=bool(value), margin=(0, -EDGE_INSET, 0, 0))
         elif kind == "choice":
-            widget = pmui.RadioButtonGroup(
+            widget = pn.ui.RadioButtonGroup(
                 options=setting.resolved_options(),
                 value=value,
                 button_style="contained",
@@ -735,7 +734,7 @@ class SettingsForm(Viewer):
                 value = ""
             if value not in options.values():
                 options[str(value)] = value
-            widget = pmui.Select(
+            widget = pn.ui.Select(
                 options=options,
                 value=value,
                 width=220,
@@ -744,7 +743,7 @@ class SettingsForm(Viewer):
                 size="small",
             )
         elif kind == "number":
-            cls = pmui.IntInput if setting.integer else pmui.FloatInput
+            cls = pn.ui.IntInput if setting.integer else pn.ui.FloatInput
             low, high = setting.bounds or (None, None)
             widget = cls(
                 value=value,
@@ -758,7 +757,7 @@ class SettingsForm(Viewer):
             )
         elif kind == "slider":
             low, high = setting.bounds or (0, 100)
-            widget = pmui.IntSlider(
+            widget = pn.ui.IntSlider(
                 value=value,
                 start=int(low),
                 end=int(high),
@@ -771,7 +770,7 @@ class SettingsForm(Viewer):
         elif kind == "names":
             widget = self._names(setting, value)
         else:
-            widget = pmui.TextInput(
+            widget = pn.ui.TextInput(
                 value="" if value is None else str(value),
                 placeholder=self._placeholders.get(setting.key, setting.unit),
                 width=240,
@@ -783,10 +782,10 @@ class SettingsForm(Viewer):
         return getattr(widget, "_flowdash_layout", widget)
 
     def _color(self, setting: Setting, value: str):
-        hex_input = pmui.TextInput(value=value, width=130, margin=(0, 0, 0, 8), size="small")
+        hex_input = pn.ui.TextInput(value=value, width=130, margin=(0, 0, 0, 8), size="small")
         swatches = []
         for color in setting.swatches:
-            button = pmui.Button(
+            button = pn.ui.Button(
                 label="",
                 description=color,
                 variant="text",
@@ -814,7 +813,7 @@ class SettingsForm(Viewer):
     def _names(self, setting: Setting, value: list[str] | None):
         names = list(value or [])
         if setting.options is not None:
-            return pmui.MultiChoice(
+            return pn.ui.MultiChoice(
                 options=_name_options(self._options[setting.key], names),
                 value=names,
                 max_width=360,
@@ -822,7 +821,7 @@ class SettingsForm(Viewer):
                 margin=0,
                 placeholder=setting.placeholder,
             )
-        chosen = pmui.MultiChoice(
+        chosen = pn.ui.MultiChoice(
             options=names,
             value=names,
             max_width=360,
@@ -832,14 +831,14 @@ class SettingsForm(Viewer):
             styles={"flex": "1 1 180px", "min-width": "180px"},
         )
         unit = setting.unit or "a name"
-        add = pmui.TextInput(
+        add = pn.ui.TextInput(
             placeholder=f"Add {unit}",
             width=240,
             margin=0,
             size="small",
         )
         # Phone keyboards can swallow Enter mid-word, so typing a name always has a visible add.
-        add_button = pmui.IconButton(
+        add_button = pn.ui.IconButton(
             icon="add",
             description=f"Add {unit}",
             size="small",

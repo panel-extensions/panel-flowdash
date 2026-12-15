@@ -3,7 +3,7 @@
 import time
 from functools import partial
 
-import panel_material_ui as pmui
+import panel as pn
 import pytest
 from panel.tests.util import wait_until
 
@@ -79,7 +79,7 @@ def test_previews_render_and_handles_stay_beside_their_labels(page, scheme):
     page.emulate_media(color_scheme=scheme)
     editor, ids = demo_editor()
     editor.dirty = False
-    serve_component(page, pmui.Page(main=[editor], dark_theme=scheme == "dark"))
+    serve_component(page, pn.ui.Page(main=[editor], dark_theme=scheme == "dark"))
     wait_until(lambda: editor._flow.color_mode == scheme, page)
 
     filtered = _node(page, ids["filter"])

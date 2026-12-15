@@ -8,7 +8,6 @@ destructive last entry in the error colour.
 """
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 from panel.tests.util import wait_until
 
@@ -90,15 +89,15 @@ def _assert_footer_layout(dialog, primary_name, cancel_name="Cancel"):
 
 
 def _serve_dialog(page):
-    name = pmui.TextInput(label="Name")
-    note = pmui.Typography("Name the copy.", margin=0)
+    name = pn.ui.TextInput(label="Name")
+    note = pn.ui.Typography("Name the copy.", margin=0)
     create = primary_button("Create copy")
     cancel = cancel_button()
     created = []
     create.on_click(lambda _event: (created.append(name.value), dialog.param.update(open=False)))
     cancel.on_click(lambda _event: dialog.param.update(open=False))
     dialog = make_dialog(note, name, title="Copy the dashboard", primary=create, cancel=cancel)
-    opener = pmui.Button(label="Open dialog")
+    opener = pn.ui.Button(label="Open dialog")
     opener.on_click(lambda _event: dialog.param.update(open=True))
     serve_component(page, pn.Column(opener, dialog))
     page.get_by_role("button", name="Open dialog").click()

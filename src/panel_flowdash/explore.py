@@ -43,7 +43,6 @@ from datetime import datetime
 from functools import partial
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
 from panel.viewable import Viewable, Viewer
@@ -374,7 +373,7 @@ class ExploreFeed(Viewer):
         self._mount_snackbar = True
         # The dashed slot shown below the tiles while an answer's Add to this dashboard is hovered.
         self._slot: DropSlot | None = None
-        self._dock_bar: pmui.Row | None = None
+        self._dock_bar: pn.ui.Row | None = None
         self._dock_title = None
         self.runner = None
         self.actions = ActionRegistry()
@@ -400,7 +399,7 @@ class ExploreFeed(Viewer):
         # The watchers of the data cards' values, by node.
         self._value_watchers: dict[str, tuple[t.Any, str, t.Callable, t.Any]] = {}
         self._published: dict[str, ev.ArtifactPublished] = {}
-        self._notes: dict[str, tuple[pmui.Typography, t.Callable[[], dict]]] = {}
+        self._notes: dict[str, tuple[pn.ui.Typography, t.Callable[[], dict]]] = {}
         self._unsubscribe = None
         self._pending = False
         self._chat: AgentChat | None = None
@@ -412,7 +411,7 @@ class ExploreFeed(Viewer):
         self._chat_key: tuple | None = None
         self._foreign: t.Callable[[str], bool] | None = None
         # Says that a question waits for the assistant's request to finish its edits.
-        self._waiting = pmui.Typography(
+        self._waiting = pn.ui.Typography(
             "",
             variant="body2",
             visible=False,
@@ -420,7 +419,7 @@ class ExploreFeed(Viewer):
             sx={"color": "text.secondary", "textAlign": "center"},
             css_classes=["explore-waiting"],
         )
-        self._empty = pmui.Typography(
+        self._empty = pn.ui.Typography(
             "Ask a question about this dashboard to start. Each answer and the outputs it adds show here.",
             variant="body2",
             margin=m(6, 4),
@@ -437,7 +436,7 @@ class ExploreFeed(Viewer):
         # The index of the first entry shown; None shows the latest page at the next sync.
         self._first: int | None = None
         self._hidden = 0
-        self._earlier = pmui.Button(
+        self._earlier = pn.ui.Button(
             label="Show earlier requests",
             icon="expand_less",
             variant="text",
@@ -455,7 +454,7 @@ class ExploreFeed(Viewer):
         self.maker = MakeDashboardDialog(
             lambda: self.explorations, self._open_copy, on_done=self._after_copy
         )
-        self._make = pmui.Button(
+        self._make = pn.ui.Button(
             label="Make a dashboard",
             icon="dashboard_customize",
             variant="outlined",
@@ -1264,8 +1263,8 @@ class ExploreFeed(Viewer):
         text = later_summary(later, editor._later_turns_may_be_more(instance_id))
         return {"object": f"{text}.", "visible": True}
 
-    def _card_note(self, key: str, describe: t.Callable[[], dict[str, t.Any]]) -> pmui.Typography:
-        note = pmui.Typography(
+    def _card_note(self, key: str, describe: t.Callable[[], dict[str, t.Any]]) -> pn.ui.Typography:
+        note = pn.ui.Typography(
             "",
             variant="caption",
             margin=(4, 12, 0, 12),
@@ -1710,7 +1709,7 @@ class ExploreFeed(Viewer):
                 },
                 css_classes=["explore-dock-title"],
             )
-            close = pmui.IconButton(
+            close = pn.ui.IconButton(
                 icon="close",
                 size="small",
                 description="Close Ask",
@@ -1718,8 +1717,8 @@ class ExploreFeed(Viewer):
                 css_classes=["explore-dock-close"],
             )
             close.on_click(lambda _event: setattr(self.editor, "ask", False))
-            self._dock_bar = pmui.Row(
-                pmui.Avatar(
+            self._dock_bar = pn.ui.Row(
+                pn.ui.Avatar(
                     content=":material/forum:",
                     alt_text="Ask",
                     variant="rounded",
@@ -1781,7 +1780,7 @@ class ExploreFeed(Viewer):
     def _render_history(self, turn_ids: list[str], nodes: list[str]) -> Viewable:
         """Render the dashboard's turns from outside Explore, collapsed until shown."""
         body = pn.Column(sizing_mode="stretch_width", margin=0, visible=False)
-        button = pmui.Button(
+        button = pn.ui.Button(
             label="Show earlier requests and edits",
             icon="expand_more",
             variant="text",
@@ -1802,7 +1801,7 @@ class ExploreFeed(Viewer):
                 if turn is None:
                     continue
                 rows.append(
-                    pmui.Typography(
+                    pn.ui.Typography(
                         self._turn_text(turn),
                         variant="body2",
                         margin=(8, 12, 0, 12),
@@ -1835,7 +1834,7 @@ class ExploreFeed(Viewer):
         rows = []
         for instance_id in nodes:
             body = pn.Column(sizing_mode="stretch_width", margin=0, visible=False)
-            button = pmui.Button(
+            button = pn.ui.Button(
                 label=names.get(instance_id, instance_id),
                 icon="expand_more",
                 variant="text",

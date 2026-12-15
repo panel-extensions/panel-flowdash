@@ -57,7 +57,6 @@ if _SRC_ROOT.is_dir() and str(_SRC_ROOT) not in sys.path:
 import numpy as np
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 import param
 from bokeh.core.json_encoder import serialize_json
 from bokeh.document import Document
@@ -520,7 +519,7 @@ def build_benchmark_registry(rows: int) -> dict[str, RegistryEntry]:
                     self.region = "All"
 
         def __panel__(self):
-            return pmui.Select.from_param(
+            return pn.ui.Select.from_param(
                 self.param.region,
                 label="Region",
                 sizing_mode="stretch_width",
@@ -706,7 +705,7 @@ def build_benchmark_registry(rows: int) -> dict[str, RegistryEntry]:
 
         def __panel__(self):
             return pn.Column(
-                pmui.Typography(self.param.title, variant="subtitle2", margin=(6, 10, 0, 10)),
+                pn.ui.Typography(self.param.title, variant="subtitle2", margin=(6, 10, 0, 10)),
                 pn.pane.Vega(
                     self._vega_spec,
                     sizing_mode="stretch_both",
@@ -752,7 +751,7 @@ def build_benchmark_registry(rows: int) -> dict[str, RegistryEntry]:
 
         def __panel__(self):
             return pn.Column(
-                pmui.Typography(self.param.title, variant="subtitle2", margin=(6, 10, 0, 10)),
+                pn.ui.Typography(self.param.title, variant="subtitle2", margin=(6, 10, 0, 10)),
                 pn.widgets.Tabulator(
                     self._rows,
                     pagination="local",
@@ -792,18 +791,18 @@ def build_benchmark_registry(rows: int) -> dict[str, RegistryEntry]:
 
         def __panel__(self):
             return pn.Column(
-                pmui.Typography(
+                pn.ui.Typography(
                     self.param.label,
                     variant="overline",
                     sx={"color": "text.secondary"},
                     margin=(6, 10, 0, 10),
                 ),
-                pmui.Typography(
+                pn.ui.Typography(
                     pn.bind(lambda q: self._summary(q)[0], self.param.queryable),
                     variant="h4",
                     margin=(0, 10),
                 ),
-                pmui.Typography(
+                pn.ui.Typography(
                     pn.bind(lambda q: self._summary(q)[1], self.param.queryable),
                     variant="caption",
                     margin=(0, 10),
@@ -848,13 +847,13 @@ def build_benchmark_registry(rows: int) -> dict[str, RegistryEntry]:
 
         def __panel__(self):
             return pn.Column(
-                pmui.Typography(
+                pn.ui.Typography(
                     self.param.label,
                     variant="overline",
                     sx={"color": "text.secondary"},
                     margin=(6, 10, 0, 10),
                 ),
-                pmui.Typography(
+                pn.ui.Typography(
                     pn.bind(
                         lambda d, m: self._metric_text(d, m)[0], self.param.data, self.param.metric
                     ),
@@ -862,7 +861,7 @@ def build_benchmark_registry(rows: int) -> dict[str, RegistryEntry]:
                     sx={"fontWeight": 500},
                     margin=(0, 10),
                 ),
-                pmui.Typography(
+                pn.ui.Typography(
                     pn.bind(
                         lambda d, m: self._metric_text(d, m)[1], self.param.data, self.param.metric
                     ),

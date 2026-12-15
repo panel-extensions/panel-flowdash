@@ -6,7 +6,6 @@ import typing as t
 from dataclasses import dataclass
 
 import panel as pn
-import panel_material_ui as pmui
 from panel.viewable import Viewer
 
 from panel_flowdash.ui.health import FAILED, OK, WAITING, worst
@@ -102,7 +101,7 @@ def pipeline_stages(
     return stages
 
 
-def _stage_chip(stage: Stage) -> pmui.Typography:
+def _stage_chip(stage: Stage) -> pn.ui.Typography:
     return text_typography(
         stage.label,
         variant="caption",
@@ -122,8 +121,8 @@ def _stage_chip(stage: Stage) -> pmui.Typography:
     )
 
 
-def _arrow() -> pmui.Typography:
-    return pmui.Typography(
+def _arrow() -> pn.ui.Typography:
+    return pn.ui.Typography(
         "→", variant="body2", margin=0, sx={"color": "text.secondary", "px": "2px"}
     )
 
@@ -134,7 +133,7 @@ class PipelineStrip(Viewer):
     def __init__(self, **params):
         super().__init__(**params)
         self.stages: list[Stage] = []
-        self._label = pmui.Typography(
+        self._label = pn.ui.Typography(
             "Pipeline",
             variant="caption",
             margin=0,

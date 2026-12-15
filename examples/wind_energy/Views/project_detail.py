@@ -1,7 +1,6 @@
 """Facts about one wind project; waits until a project is picked."""
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 
 from panel_flowdash import register
@@ -11,8 +10,8 @@ from ._common import has_rows, heading, is_empty, message
 
 def _fact(label, value):
     return pn.Column(
-        pmui.Typography(label, variant="caption", sx={"color": "text.secondary"}, margin=0),
-        pmui.Typography(value, variant="h6", margin=0),
+        pn.ui.Typography(label, variant="caption", sx={"color": "text.secondary"}, margin=0),
+        pn.ui.Typography(value, variant="h6", margin=0),
         margin=(4, 16, 4, 10),
     )
 

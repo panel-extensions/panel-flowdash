@@ -19,7 +19,6 @@ import re
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
 from panel.layout import Column
@@ -539,7 +538,7 @@ class CodeField(CompositeWidget):
             stylesheets=[_FOOTER_CSS],
             css_classes=["fd-code-status"],
         )
-        self.edit_button = pmui.Button(
+        self.edit_button = pn.ui.Button(
             label="Edit",
             icon="edit",
             variant="text",
@@ -569,7 +568,7 @@ class CodeField(CompositeWidget):
             close_on_click=True,
             css_classes=["fd-code-dialog"],
         )
-        footer = pmui.Row(
+        footer = pn.ui.Row(
             self._status_html,
             self.edit_button,
             sizing_mode="stretch_width",
@@ -585,7 +584,7 @@ class CodeField(CompositeWidget):
             },
             css_classes=["fd-code-footer"],
         )
-        self._card = pmui.Column(
+        self._card = pn.ui.Column(
             self._snippet,
             footer,
             sizing_mode="stretch_width",

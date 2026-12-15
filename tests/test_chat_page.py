@@ -3,7 +3,7 @@
 import pathlib
 from datetime import UTC, datetime, timedelta
 
-import panel_material_ui as pmui
+import panel as pn
 import pytest
 from panel_agents import RunState, events as ev
 from panel_agents.components import step_list as pa_step_list
@@ -696,7 +696,7 @@ def test_model_host_and_user_text_render_as_text():
     chat.queued = _HOSTILE
     chat._sync_queue()
     _assert_inert(chat.queue_note.object)
-    bar = ChatBar(make=pmui.Button(label="Make"), title=_HOSTILE)
+    bar = ChatBar(make=pn.ui.Button(label="Make"), title=_HOSTILE)
     _assert_inert(bar.heading.object)
 
 
@@ -718,10 +718,8 @@ def test_the_bar_says_how_many_answers_and_when():
 
 
 def test_the_title_is_renamed_in_place():
-    import panel_material_ui as pmui
-
     renamed = []
-    bar = ChatBar(pmui.Button(label="Make a dashboard"), on_rename=renamed.append, title="Old")
+    bar = ChatBar(pn.ui.Button(label="Make a dashboard"), on_rename=renamed.append, title="Old")
     assert bar.rename.visible
     bar.start_rename()
     assert bar.field.visible and not bar.heading.visible and bar.field.value == "Old"
@@ -733,10 +731,8 @@ def test_the_title_is_renamed_in_place():
 
 
 def test_the_check_beside_the_title_field_keeps_the_new_title():
-    import panel_material_ui as pmui
-
     renamed = []
-    bar = ChatBar(pmui.Button(label="Make a dashboard"), on_rename=renamed.append, title="Old")
+    bar = ChatBar(pn.ui.Button(label="Make a dashboard"), on_rename=renamed.append, title="Old")
     assert not bar.save_title.visible
     bar.start_rename()
     assert bar.save_title.visible

@@ -5,7 +5,6 @@ from __future__ import annotations
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import Child
 
@@ -261,7 +260,7 @@ def _opens_with_heading(view: t.Any) -> bool:
     while True:
         if VIEW_HEADING_CLASS in (getattr(view, "css_classes", None) or ()):
             return True
-        if not isinstance(view, (pn.Column, pmui.Column)):
+        if not isinstance(view, (pn.Column, pn.ui.Column)):
             return False
         objects = [o for o in view.objects if not isinstance(o, WaitingPlaceholder)]
         if not objects:
@@ -644,7 +643,7 @@ class Tile(CompiledComponent):
         if self.expanded or not self.shown:
             return
         if self.dialog is None:
-            self.dialog = pmui.Dialog(
+            self.dialog = pn.ui.Dialog(
                 title=self.label,
                 full_screen=True,
                 show_close_button=True,
