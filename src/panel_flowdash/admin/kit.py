@@ -10,10 +10,10 @@ import panel as pn
 import panel_material_ui as pmui
 from panel.util import edit_readonly
 
-from panel_flowdash.ui.compiled import AssetStylesheets
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
 from panel_flowdash.ui.tokens import MUI_SPACING_UNIT, SURFACE_CARD, m
 
-KIT_CSS = "flowdash:admin-kit"
+KIT_CSS = AssetSheet("admin-kit")
 
 HEADING_SX = {
     "color": "text.secondary",
@@ -66,7 +66,7 @@ def cell(markup: str, **params) -> pn.pane.HTML:
     params.setdefault("margin", 0)
     params.setdefault("sizing_mode", "stretch_width")
     stylesheets = [KIT_CSS, *params.pop("stylesheets", [])]
-    return KitHTML(f'<div class="k">{markup}</div>', stylesheets=stylesheets, **params)
+    return AssetHTML(f'<div class="k">{markup}</div>', stylesheets=stylesheets, **params)
 
 
 # Panel gives each child of a Row ``align-self: start`` (from its ``align``), which
@@ -258,9 +258,3 @@ def clear_text(widget) -> None:
     """Empty a text field, including what the browser last reported typing."""
     with edit_readonly(widget):
         widget.param.update(value="", value_input="")
-
-
-class KitHTML(AssetStylesheets, pn.pane.HTML):
-    """HTML pane for the kit and wizard, excluded from automatic pane selection."""
-
-    __abstract = True
