@@ -191,9 +191,9 @@ replaces its pending invite.
 The **Groups** column shows each member's groups. Type a name to add one, or
 remove one with its cross; the change is saved at once and logged in Audit.
 These groups count like any other in Permissions, in sharing rules and for the
-models AI offers to some groups only. A group added applies at once, also in
-pages the person has open; one taken away reloads their open pages (see
-below). Groups the sign-in provider, the code or the project file's
+models AI offers to some groups only. Adding or removing a group applies at
+once: pages the person has open reload, since a group can grant a page as
+well as deny one (see below). Groups the sign-in provider, the code or the project file's
 `permissions.people` give show first, without a cross: change them where they
 are given. Someone an open mode let in, and a revoked person, have no
 membership to keep groups on.
@@ -217,14 +217,14 @@ an open page applies anything the browser sends (a click, a change, a
 navigation), and every 15 seconds while it sends nothing, FlowDash checks
 the person's access again. Once they are refused, the page applies nothing
 more, stops its periodic work, is cleared and goes to "Your access was
-removed". Taking away one of their groups or their admin rights in Users or
-the project file reloads their open pages instead (groups the sign-in
+removed". Changing their groups, or taking away their admin rights, in Users
+or the project file reloads their open pages instead (groups the sign-in
 provider gives are those of the person's last sign-in),
 so the pages they see are built for the rights they have now: an admin made
 member no longer sees the Admin pages, which are never shown again without
 checking the admin's rights first. When the access can't be checked, for
 instance because the permissions can't be read, an open page stops and says
-so; reloading tries again.
+so, with the details in the server log; reloading tries again.
 
 Revoking also withdraws an invite they had not used yet, so only an invite
 made after the revocation lets them back in. Their dashboards, reports and

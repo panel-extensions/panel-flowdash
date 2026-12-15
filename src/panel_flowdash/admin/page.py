@@ -377,8 +377,20 @@ class AdminPage(Viewer):
     # The section shown
     # ------------------------------------------------------------------
 
+    def _authorized(self) -> bool:
+        return self._authorize is None or bool(self._authorize())
+
     def view(self, name: str):
-        """Return the settings view of section *name*, building it the first time."""
+        """Return the settings view of section *name*, building it the first time.
+
+        Raises :class:`PermissionError` once the admin rights were taken away,
+        for a section built already too.
+        """
+        if not self._authorized():
+            raise PermissionError("Admin rights are needed to see the settings.")
+        return self._section_view(name)
+
+    def _section_view(self, name: str):
         if name not in self._views:
             section = self._sections[name]
             try:
@@ -403,13 +415,13 @@ class AdminPage(Viewer):
             name = next(iter(self._sections), None)
             if name is None:
                 return
-        if self._authorize is not None and not self._authorize():
+        if not self._authorized():
             # Admin rights taken away: no section is built or shown again.
             self._body[:] = []
             self._section_actions[:] = []
             return
         section = self._sections[name]
-        view = self.view(name)
+        view = self._section_view(name)
         with pn.io.hold():
             self.section = name
             self._title.object = section.label

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import socket
+import sys
 from functools import partial
 from types import SimpleNamespace
 
@@ -101,7 +103,7 @@ def _open(tmp_path, **params) -> Session:
     doc = _doc()
     with set_curdoc(doc):
         app = FlowDashApp(
-            registry={},
+            registry=params.pop("registry", {}),
             project_dir=tmp_path,
             store=MemoryAssetStore(),
             notifications=False,
@@ -180,17 +182,99 @@ def test_a_group_taken_away_retires_the_session(sign_in, served, tmp_path):
     sign_in(KIM)
     session = _open(tmp_path)
     assert session.app._identity.groups == {"sales", "ops"}
-    directory.set_groups(KIM, ["sales", "ops", "finance"])
-    assert session.change("group added")
-    assert session.app._identity.groups == {"sales", "ops", "finance"}
-    assert not session.app._access_ended
+    assert session.change("same groups")
 
-    directory.set_groups(KIM, ["sales", "finance"])
+    directory.set_groups(KIM, ["sales"])
     assert not session.change("group removed")
     assert session.app._access_ended
     # Still let in: the browser reloads the page it is on for a session with the groups as they are.
     assert session.location.pathname != users.NO_ACCESS_ROUTE
     assert session.location.reload
+
+
+@pytest.fixture
+def pages(tmp_path):
+    """A project section with a page some groups are denied and one only some groups get."""
+    section = tmp_path / "Reports"
+    section.mkdir()
+    (section / "__init__.py").write_text("")
+    (section / "denied.py").write_text(
+        "from panel_flowdash import register\n\n"
+        "@register(page=True, title='Denied', deny_groups=['restricted'])\n"
+        "def app():\n    return 'denied page'\n"
+    )
+    (section / "finance.py").write_text(
+        "from panel_flowdash import register\n\n"
+        "@register(page=True, title='Finance', allow_groups=['finance'])\n"
+        "def app():\n    return 'finance page'\n"
+    )
+    sys.path.insert(0, str(tmp_path))
+    yield
+    sys.path.remove(str(tmp_path))
+    for name in [m for m in sys.modules if m == "Reports" or m.startswith("Reports.")]:
+        del sys.modules[name]
+
+
+async def _entry(app, key):
+    await app._resolve_pending_entries()
+    return app._entry_from_key(tuple(key.split("/")))
+
+
+@pytest.mark.parametrize(
+    ("page", "groups", "allowed_before"),
+    [
+        ("Reports/denied", ["sales", "restricted"], True),
+        ("Reports/finance", ["sales", "finance"], False),
+    ],
+    ids=["denies-an-open-page", "grants-a-page"],
+)
+async def test_a_group_added_reloads_the_session(
+    sign_in, served, tmp_path, pages, page, groups, allowed_before
+):
+    directory = served.directory(create=True)
+    directory.add_member(KIM, users.MEMBER, ["sales"])
+    sign_in(KIM)
+    session = _open(tmp_path, registry=None)
+    app = session.app
+    with set_curdoc(session.doc):
+        entry = await _entry(app, page)
+        assert app._can_access_entry(entry) is allowed_before
+
+        directory.set_groups(KIM, groups)
+        # The page on screen and its callbacks were authorized for the old groups.
+        assert not session.change("group added")
+        assert app._access_ended
+        assert session.location.reload and session.location.pathname != users.NO_ACCESS_ROUTE
+
+
+async def test_a_page_still_loading_stays_away_once_the_session_retires(
+    sign_in, served, tmp_path, pages
+):
+    directory = served.directory(create=True)
+    directory.add_member(KIM)
+    sign_in(KIM)
+    session = _open(tmp_path, registry=None)
+    app = session.app
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def held_page(entry, **kwargs):
+        started.set()
+        await release.wait()
+        return pn.pane.Markdown("loaded after retirement")
+
+    app._instantiate_entry = held_page
+    with set_curdoc(session.doc):
+        session.location.pathname = "/Reports/denied"
+        loading = asyncio.create_task(app._load_page_layout())
+        await asyncio.wait_for(started.wait(), 5)
+        directory.revoke(KIM, by=ADMIN)
+        session.check()
+        assert app._access_ended and app._page.main == []
+        release.set()
+        await asyncio.wait_for(loading, 5)
+    assert app._page.main == []
+    assert app._shown_page is None
+    assert app._main_task is None
 
 
 def test_a_group_the_permissions_take_away_retires_the_session(sign_in, served, tmp_path):
@@ -239,6 +323,30 @@ def test_a_demoted_admin_is_retired_on_their_next_change(sign_in, served, tmp_pa
     assert session.app._access_ended and session.location.reload
 
 
+def test_a_retained_admin_page_builds_and_returns_no_section_after_demotion(
+    sign_in, served, tmp_path
+):
+    directory = served.directory(create=True)
+    directory.add_member(KIM, users.ADMIN)
+    sign_in(KIM)
+    session = _open(tmp_path)
+    app = session.app
+    with set_curdoc(session.doc):
+        page = app._admin_view(f"{ADMIN_ROUTE}/users")
+        assert isinstance(page, AdminPage) and "users" in page._views
+        unseen = next(name for name in page.sections if name not in page._views)
+
+        directory.set_role(KIM, users.MEMBER)
+        assert not app._still_admin()
+        for name in ("users", unseen):
+            with pytest.raises(PermissionError):
+                page.view(name)
+        assert unseen not in page._views
+        assert app._access_ended
+        page.show(unseen)
+    assert unseen not in page._views and list(page._body) == []
+
+
 def test_the_admin_page_builds_and_shows_no_section_without_authority(sign_in, served, tmp_path):
     served.directory(create=True).add_member(KIM, users.ADMIN)
     sign_in(KIM)
@@ -274,7 +382,10 @@ def test_groups_that_cant_be_read_end_the_session_in_place(sign_in, tmp_path):
     assert session.app._access_ended
     # No reload: it would build a session whose access can't be checked either.
     assert not session.location.reload
-    assert "can't be checked" in session.app._page.main[0].object
+    notice = session.app._page.main[0].object
+    assert "can't be checked" in notice
+    # The error names the server's files and the parser's diagnostics: only the log keeps it.
+    assert str(tmp_path) not in notice and PROJECT_FILE not in notice and "people" not in notice
 
 
 def test_a_session_without_sign_in_is_not_watched(tmp_path, monkeypatch):

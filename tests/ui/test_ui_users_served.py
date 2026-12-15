@@ -232,7 +232,9 @@ def test_a_group_taken_away_reloads_the_members_open_page(served):
     wait_until(lambda: served.rail_choice(MEMBER) is False, member)
 
 
-def test_an_admin_demoted_in_users_loses_admin_in_their_open_page(served):
+def test_an_admin_demoted_in_users_loses_admin_in_their_open_page(served, monkeypatch):
+    # Only the change Bo's open page sends can end it: the idle check waits longer than the test.
+    monkeypatch.setattr(FlowDashApp, "_ACCESS_RECHECK", 3600)
     served.directory.add_member(BO, users.ADMIN)
     bo = served.open_as(BO, "/admin/users")
     _in_the_app(bo)
@@ -246,8 +248,8 @@ def test_an_admin_demoted_in_users_loses_admin_in_their_open_page(served):
     expect(row.locator(".fd-cell-role")).to_contain_text("Member")
     _mark(bo)
 
-    bo.locator(".flowdash-users-invite").click()
+    _collapse_navigation(bo)
     _reloaded(bo)
+    assert served.rail_choice(BO) is None
     expect(bo.get_by_text("You don't have access to Admin")).to_be_visible(timeout=30000)
-    expect(bo.locator(".flowdash-users-invite-dialog")).to_have_count(0)
     assert not bo.url.endswith("/no-access")

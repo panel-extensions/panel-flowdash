@@ -2346,6 +2346,15 @@ class FlowDashApp(Viewer):
             return True
         return self._admin_now()
 
+    def _admin_authority(self) -> bool:
+        """Whether the Admin page may build or show a section, retiring the session of a demoted admin."""
+        if self._access_ended:
+            return False
+        if self._still_admin():
+            return True
+        self._retire_session()
+        return False
+
     #: Seconds between the access checks of a signed-in session the browser sends nothing from.
     _ACCESS_RECHECK = 15
 
@@ -2418,12 +2427,16 @@ class FlowDashApp(Viewer):
         try:
             return self._still_let_in()
         except Exception as exc:
-            logger.exception(
-                "Could not check %s's access; ending the session", self._identity.user
+            # The notice says no more: the error can name the server's files and internals.
+            logger.error(
+                "Could not check %s's access; ending the session: %s\n%s",
+                self._identity.user,
+                error_text(exc),
+                redact_secrets("".join(traceback.format_exception(exc))),
             )
             self._retire_session(
-                notice=f"**Your access can't be checked right now.** {escape_markdown(error_text(exc))} "
-                "Reload the page to try again."
+                notice="**Your access can't be checked right now.** Reload the page to try again, "
+                "or ask an administrator to check the server log."
             )
             return False
 
@@ -2433,8 +2446,7 @@ class FlowDashApp(Viewer):
         A refusal by the sign-in gate ends the session and sends the
         browser to the refusal page. A group or the admin rights taken away
         retire it, and the reload builds a session for who the person is
-        now; a group added applies at once. Raises when the groups can't be
-        read.
+        now; so does a group added. Raises when the groups can't be read.
         """
         if self._access_ended:
             return False
@@ -2455,15 +2467,17 @@ class FlowDashApp(Viewer):
         return True
 
     def _refresh_groups(self) -> bool:
-        """Give this session's identity the groups its person has now; False when one was taken away.
+        """Give this session's identity the groups its person has now; False when they changed.
 
-        A group taken away retires the session: its pages and callbacks
-        were authorized for the old groups. Raises when they can't be read.
+        Any change retires the session and reloads the page: its pages,
+        callbacks and choices were authorized for the old groups, and a group
+        added can deny a page (``deny_groups``) as well as grant one. Raises
+        when they can't be read.
         """
         fresh = self._fresh_identity(self._fresh_auth_config())
-        lost = self._identity.groups - fresh.groups
+        changed = fresh.groups != self._identity.groups
         self._identity = fresh
-        if lost:
+        if changed:
             self._retire_session()
             return False
         return True
@@ -2491,6 +2505,12 @@ class FlowDashApp(Viewer):
             return
         self._access_ended = True
         self._admin_page = None
+        # A page still loading must not put its content back on the cleared page.
+        self._nav_generation += 1
+        if self._main_task is not None and not self._main_task.done():
+            self._main_task.cancel()
+        self._main_task = None
+        self._end_navigation(self._loading_navigation)
         doc = pn.state.curdoc
         if doc is not None:
             for periodic in list(pn.state._periodic.get(doc, ())):
@@ -2641,7 +2661,7 @@ class FlowDashApp(Viewer):
                 self._settings_project(),
                 on_select=self._show_admin_section,
                 on_saved=self._on_admin_saved,
-                authorize=self._still_admin,
+                authorize=self._admin_authority,
             )
             self._admin_page.param.watch(self._sync_leave_page_guard, "dirty")
         section = pathname[len(ADMIN_ROUTE) :].strip("/") or None
@@ -6227,6 +6247,9 @@ class FlowDashApp(Viewer):
         try:
             await self._load_page_layout()
         except Exception as exc:
+            if self._access_ended:
+                logger.debug("A retired session's page failed to load", exc_info=True)
+                return
             if self._loading_navigation != request:
                 raise
             self._fail_navigation(request, exc)
@@ -6244,8 +6267,11 @@ class FlowDashApp(Viewer):
 
         The page says no more than that it was refused or failed: the error can
         name what the viewer may not see, or the server's internals. The log
-        keeps it, with any credentials masked.
+        keeps it, with any credentials masked. A retired session's page
+        keeps its notice.
         """
+        if self._access_ended:
+            return
         path = pn.state.location.pathname if pn.state.location is not None else None
         logger.error(
             "Error loading %r: %s\n%s",
