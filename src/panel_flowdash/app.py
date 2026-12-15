@@ -5102,6 +5102,9 @@ class FlowDashApp(Viewer):
             self._reset_canvas()
             self._set_sidebar_views([])
             view = self._admin_view(pathname)
+            if not self._is_current_navigation(generation):
+                # Checking admin rights retired the session, which keeps its page empty.
+                return
             self._apply_layout_config(view, pathname)
             self._page.main = [
                 self._nav_content(view),
@@ -5508,6 +5511,8 @@ class FlowDashApp(Viewer):
 
     @pn.io.with_lock
     async def _load_dashboard_edit(self, asset_id: str):
+        if not self._may_act():
+            return
         generation = self._begin_navigation()
         await self._run_navigation_task(
             self._load_dashboard(asset_id, edit=True, generation=generation)
@@ -6248,7 +6253,10 @@ class FlowDashApp(Viewer):
             await self._load_page_layout()
         except Exception as exc:
             if self._access_ended:
-                logger.debug("A retired session's page failed to load", exc_info=True)
+                logger.debug(
+                    "A retired session's page failed to load: %s",
+                    redact_secrets("".join(traceback.format_exception(exc))),
+                )
                 return
             if self._loading_navigation != request:
                 raise

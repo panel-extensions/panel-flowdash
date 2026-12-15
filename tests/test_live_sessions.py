@@ -221,15 +221,12 @@ async def _entry(app, key):
 
 
 @pytest.mark.parametrize(
-    ("page", "groups", "allowed_before"),
-    [
-        ("Reports/denied", ["sales", "restricted"], True),
-        ("Reports/finance", ["sales", "finance"], False),
-    ],
+    ("groups", "denied_after", "finance_after"),
+    [(["sales", "restricted"], False, False), (["sales", "finance"], True, True)],
     ids=["denies-an-open-page", "grants-a-page"],
 )
 async def test_a_group_added_reloads_the_session(
-    sign_in, served, tmp_path, pages, page, groups, allowed_before
+    sign_in, served, tmp_path, pages, groups, denied_after, finance_after
 ):
     directory = served.directory(create=True)
     directory.add_member(KIM, users.MEMBER, ["sales"])
@@ -237,14 +234,29 @@ async def test_a_group_added_reloads_the_session(
     session = _open(tmp_path, registry=None)
     app = session.app
     with set_curdoc(session.doc):
-        entry = await _entry(app, page)
-        assert app._can_access_entry(entry) is allowed_before
+        assert app._can_access_entry(await _entry(app, "Reports/denied"))
+        assert not app._can_access_entry(await _entry(app, "Reports/finance"))
+        session.location.pathname = "/Reports/denied"
+        await app._load_page_layout()
+        assert app._shown_page is not None and app._page.main
 
         directory.set_groups(KIM, groups)
         # The page on screen and its callbacks were authorized for the old groups.
         assert not session.change("group added")
         assert app._access_ended
         assert session.location.reload and session.location.pathname != users.NO_ACCESS_ROUTE
+        assert app._page.main == []
+
+    reopened = _open(tmp_path, registry=None)
+    app = reopened.app
+    assert app._identity.groups == set(groups)
+    with set_curdoc(reopened.doc):
+        assert app._can_access_entry(await _entry(app, "Reports/denied")) is denied_after
+        assert app._can_access_entry(await _entry(app, "Reports/finance")) is finance_after
+        reopened.location.pathname = "/Reports/finance"
+        await app._load_page_layout()
+    shown = " ".join(str(pane.object) for pane in app._page.main[0].select(pn.pane.PaneBase))
+    assert ("finance page" in shown) is finance_after
 
 
 async def test_a_page_still_loading_stays_away_once_the_session_retires(
@@ -275,6 +287,69 @@ async def test_a_page_still_loading_stays_away_once_the_session_retires(
     assert app._page.main == []
     assert app._shown_page is None
     assert app._main_task is None
+
+
+async def test_editing_a_dashboard_after_revocation_loads_nothing(sign_in, served, tmp_path):
+    directory = served.directory(create=True)
+    directory.add_member(KIM)
+    sign_in(KIM)
+    session = _open(tmp_path)
+    app = session.app
+    dashboard = app.store.create_asset(app._user_id, "Mine")
+    with set_curdoc(session.doc):
+        # Revoked after Edit scheduled the load, before it runs.
+        directory.revoke(KIM, by=ADMIN)
+        await app._load_dashboard_edit(dashboard.asset_id)
+    assert app._access_ended and app._current_dashboard is None
+    assert app._page.main == []
+    assert session.location.pathname == users.NO_ACCESS_ROUTE
+
+
+async def test_a_demotion_while_admin_loads_keeps_the_retired_page_empty(
+    sign_in, served, tmp_path
+):
+    directory = served.directory(create=True)
+    directory.add_member(KIM, users.ADMIN)
+    sign_in(KIM)
+    session = _open(tmp_path)
+    app = session.app
+    started, release = asyncio.Event(), asyncio.Event()
+    resolve = app._resolve_pending_entries
+
+    async def held_resolve():
+        started.set()
+        await release.wait()
+        await resolve()
+
+    app._resolve_pending_entries = held_resolve
+    with set_curdoc(session.doc):
+        session.location.pathname = f"{ADMIN_ROUTE}/users"
+        loading = asyncio.create_task(app._load_page_layout())
+        await asyncio.wait_for(started.wait(), 5)
+        directory.set_role(KIM, users.MEMBER)
+        release.set()
+        await asyncio.wait_for(loading, 5)
+    assert app._access_ended and session.location.reload
+    assert app._page.main == []
+    assert app._admin_page is None
+
+
+async def test_a_retired_sessions_late_error_logs_no_secrets(sign_in, served, tmp_path, caplog):
+    served.directory(create=True).add_member(KIM)
+    sign_in(KIM)
+    session = _open(tmp_path)
+    app = session.app
+
+    async def failing_layout():
+        app._retire_session()
+        raise RuntimeError("postgresql://kim:LATE-SECRET-MARKER@db.example.com/flow")
+
+    app._load_page_layout = failing_layout
+    caplog.set_level("DEBUG", logger="panel_flowdash")
+    with set_curdoc(session.doc):
+        await app._load_navigated_page(app._loading_navigation)
+    assert "failed to load" in caplog.text
+    assert "LATE-SECRET-MARKER" not in caplog.text
 
 
 def test_a_group_the_permissions_take_away_retires_the_session(sign_in, served, tmp_path):
