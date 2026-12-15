@@ -4,7 +4,7 @@ import datetime as dt
 import gc
 import json
 
-import panel_material_ui as pmui
+import panel as pn
 import pytest
 
 from panel_flowdash import register
@@ -100,14 +100,14 @@ class TestRadioGroup:
     def test_style_swaps_the_widget_in_place(self, editor):
         node, radio = _place(editor, "Widgets/RadioGroup", default_options=["A", "B"])
         view = editor._tile_objects[-1]
-        assert isinstance(radio._widget, pmui.RadioBoxGroup)
+        assert isinstance(radio._widget, pn.ui.RadioBoxGroup)
         assert radio._widget.inline
         radio._widget.value = "B"
 
         config = editor.graph.get_config_state(node)
         config.param.update(style="buttons", orientation="vertical", label="Period")
         widget = radio._widget
-        assert isinstance(widget, pmui.RadioButtonGroup)
+        assert isinstance(widget, pn.ui.RadioButtonGroup)
         assert view.objects == [widget]
         assert (widget.value, widget.options, widget.label) == ("B", ["A", "B"], "Period")
         assert widget.orientation == "vertical"
@@ -134,7 +134,7 @@ class TestRangeSlider:
         assert state.selected == (20, 22)
 
         editor.graph.get_state(start).bound = 0.5
-        assert widget.format == pmui.FloatSlider.param.format.default
+        assert widget.format == pn.ui.FloatSlider.param.format.default
         assert state.selected == (20.0, 22.0)
         assert all(type(v) is float for v in state.selected)
 
@@ -185,7 +185,7 @@ class TestToggle:
     def test_default_value_and_style(self, editor):
         node, toggle = _place(editor, "Widgets/Toggle", default_value=True, label="Outliers")
         state = editor.graph.get_state(node)
-        assert isinstance(toggle._widget, pmui.Switch)
+        assert isinstance(toggle._widget, pn.ui.Switch)
         assert (toggle._widget.value, toggle._widget.label, state.checked) == (
             True,
             "Outliers",
@@ -193,7 +193,7 @@ class TestToggle:
         )
 
         editor.graph.get_config_state(node).style = "checkbox"
-        assert isinstance(toggle._widget, pmui.Checkbox)
+        assert isinstance(toggle._widget, pn.ui.Checkbox)
         assert toggle._widget.value is True
         toggle._widget.value = False
         assert state.checked is False

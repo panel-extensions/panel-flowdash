@@ -5,7 +5,6 @@ from __future__ import annotations
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 
 from panel_flowdash.ui.dashboard_bar import PHONE_BREAKPOINT
 from panel_flowdash.ui.text import escape_markdown, text_typography
@@ -184,9 +183,9 @@ class SessionChrome:
 
         # The description may come from a third-party tool: show it as plain text.
         self._notice_text = text_typography("", variant="body2", margin=0, sx={"color": "inherit"})
-        self.notice = pmui.Row(
+        self.notice = pn.ui.Row(
             self._notice_text,
-            pmui.Button(
+            pn.ui.Button(
                 label="Review",
                 variant="text",
                 size="small",
@@ -194,7 +193,7 @@ class SessionChrome:
                 sx={"color": "#90caf9"},
                 on_click=lambda e: self.review(),
             ),
-            pmui.IconButton(
+            pn.ui.IconButton(
                 icon="close",
                 description="Dismiss",
                 size="small",

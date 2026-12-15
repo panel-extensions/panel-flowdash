@@ -5,10 +5,10 @@ from __future__ import annotations
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
+from panel_flowdash.ui._material import Reveal
 from panel_flowdash.ui.health import DashboardHealth
 
 #: Marks the tiles "Show issues" scrolls to and highlights.
@@ -34,9 +34,9 @@ class IssueBanner(Viewer):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self._lead = pmui.Typography(variant="body2", margin=0, sx={"fontWeight": 500})
-        self._rest = pmui.Typography(variant="body2", margin=0)
-        self.show_button = pmui.Button(
+        self._lead = pn.ui.Typography(variant="body2", margin=0, sx={"fontWeight": 500})
+        self._rest = pn.ui.Typography(variant="body2", margin=0)
+        self.show_button = pn.ui.Button(
             label="Show issues",
             variant="text",
             size="small",
@@ -45,10 +45,10 @@ class IssueBanner(Viewer):
             styles={"margin-left": "auto", "flex-shrink": "0"},
         )
         self.show_button.on_click(lambda _event: self.show_issues())
-        self._focus = pmui.Reveal(color="error")
+        self._focus = Reveal(color="error")
         # The children go in the alert's message area, laid out as one wrapping
         # line with the action pushed to the end.
-        self._banner = pmui.Alert(
+        self._banner = pn.ui.Alert(
             self._lead,
             self._rest,
             self.show_button,

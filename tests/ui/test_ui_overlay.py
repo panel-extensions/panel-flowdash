@@ -1,6 +1,6 @@
 """UI tests that an embedder's dialog in `FlowDashApp.overlay` opens in the page's palette."""
 
-import panel_material_ui as pmui
+import panel as pn
 import pytest
 from panel.tests.util import wait_until
 
@@ -44,7 +44,7 @@ def _serve(page, scheme, route, nav_variant):
             notifications=False,
             nav_variant=nav_variant,
         )
-        app.overlay.append(pmui.Dialog("Embedder content", title="Embedder dialog", open=False))
+        app.overlay.append(pn.ui.Dialog("Embedder content", title="Embedder dialog", open=False))
         apps.append(app)
         return app
 

@@ -23,7 +23,6 @@ import weakref
 from collections.abc import Iterable
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
 
@@ -57,16 +56,16 @@ class DialogFocus(JSComponent):
         super().__init__(width=0, height=0, margin=0, styles={"display": "none"}, **params)
 
 
-def cancel_button(label: str = "Cancel", **params) -> pmui.Button:
+def cancel_button(label: str = "Cancel", **params) -> pn.ui.Button:
     """Make the dialog's dismissing action, a text button left of the primary action."""
-    return pmui.Button(label=label, variant="text", **params)
+    return pn.ui.Button(label=label, variant="text", **params)
 
 
-def primary_button(label: str, *, destructive: bool = False, **params) -> pmui.Button:
+def primary_button(label: str, *, destructive: bool = False, **params) -> pn.ui.Button:
     """Make the dialog's main action, named for what it does, red when *destructive*."""
     css_classes = [PRIMARY_CLASS, *params.pop("css_classes", [])]
     params.setdefault("variant", "contained")
-    return pmui.Button(
+    return pn.ui.Button(
         label=label,
         color="error" if destructive else "primary",
         css_classes=css_classes,
@@ -85,14 +84,14 @@ def dialog_actions(
     return [*extra, *right]
 
 
-def _press(button: pmui.Button) -> None:
+def _press(button: pn.ui.Button) -> None:
     if button.visible and not button.disabled:
         button.param.update(clicks=button.clicks + 1)
 
 
 def _single_line_fields(objects: Iterable[t.Any]) -> Iterable[t.Any]:
     for obj in objects:
-        if isinstance(obj, (pn.widgets.TextAreaInput, pmui.TextAreaInput)):
+        if isinstance(obj, (pn.widgets.TextAreaInput, pn.ui.TextAreaInput)):
             continue
         if isinstance(obj, pn.viewable.Viewable) and "enter_pressed" in obj.param:
             yield obj
@@ -101,7 +100,7 @@ def _single_line_fields(objects: Iterable[t.Any]) -> Iterable[t.Any]:
             yield from _single_line_fields(children)
 
 
-def submit_on_enter(button: pmui.Button, *objects: t.Any) -> None:
+def submit_on_enter(button: pn.ui.Button, *objects: t.Any) -> None:
     """Run *button* when Enter is pressed in any single-line field in *objects* (searched recursively).
 
     Enter does nothing while the button is hidden or disabled, so a form that
@@ -173,20 +172,20 @@ def dialog_body(*objects: t.Any, gap: int | None = None, **params) -> pn.Column:
     )
 
 
-_focusers: weakref.WeakKeyDictionary[pmui.Dialog, DialogFocus] = weakref.WeakKeyDictionary()
+_focusers: weakref.WeakKeyDictionary[pn.ui.Dialog, DialogFocus] = weakref.WeakKeyDictionary()
 
 
-def register_focus(dialog: pmui.Dialog, focus: DialogFocus) -> None:
+def register_focus(dialog: pn.ui.Dialog, focus: DialogFocus) -> None:
     """Remember *focus* as the helper that focuses *dialog*'s first field."""
     _focusers[dialog] = focus
 
 
-def focus_of(dialog: pmui.Dialog) -> DialogFocus | None:
+def focus_of(dialog: pn.ui.Dialog) -> DialogFocus | None:
     """Return the helper registered for *dialog*, if any."""
     return _focusers.get(dialog)
 
 
-def watch_open(dialog: pmui.Dialog, focus: DialogFocus) -> None:
+def watch_open(dialog: pn.ui.Dialog, focus: DialogFocus) -> None:
     """Bump *focus* each time *dialog* opens."""
     register_focus(dialog, focus)
 
@@ -201,8 +200,8 @@ def make_dialog(
     *objects: t.Any,
     title: str = "",
     size: str = "medium",
-    primary: pmui.Button | None = None,
-    cancel: pmui.Button | None = None,
+    primary: pn.ui.Button | None = None,
+    cancel: pn.ui.Button | None = None,
     extra: Iterable[t.Any] = (),
     actions: list | None = None,
     focus: bool = True,
@@ -210,7 +209,7 @@ def make_dialog(
     gap: int | None = None,
     body_classes: list[str] | None = None,
     **params,
-) -> pmui.Dialog:
+) -> pn.ui.Dialog:
     """Build a dialog that follows FlowDash's conventions (see the module docstring).
 
     Parameters
@@ -238,7 +237,7 @@ def make_dialog(
     body_classes
         CSS classes of the content column.
     params
-        Further :class:`panel_material_ui.Dialog` parameters, such as ``css_classes``.
+        Further :class:`panel.ui.Dialog` parameters, such as ``css_classes``.
     """
     body = dialog_body(*objects, gap=gap, css_classes=body_classes or [])
     content: list = [body]
@@ -258,9 +257,9 @@ def make_dialog(
     actions = dialog_actions(primary, cancel, extra) if actions is None else actions
     for action in actions:
         # Buttons keep pmui's default margin, so the footer's edges line up with the content's.
-        if isinstance(action, pmui.Button):
+        if isinstance(action, pn.ui.Button):
             action.margin = (5, _PMUI_OBJECT_INSET)
-    dialog = pmui.Dialog(
+    dialog = pn.ui.Dialog(
         objects=content,
         actions=actions,
         title=title,
@@ -271,7 +270,7 @@ def make_dialog(
     return dialog
 
 
-def dialog_content(dialog: pmui.Dialog) -> pn.Column:
+def dialog_content(dialog: pn.ui.Dialog) -> pn.Column:
     """Return the content column of a dialog built by :func:`make_dialog`.
 
     Meant for tests and for code that extends a dialog after building it.

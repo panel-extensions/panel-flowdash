@@ -379,11 +379,11 @@ def test_viewers_get_no_panel(page):
 @pytest.mark.skipif(not SHOTS, reason="Screenshots for comparing with the design")
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_screenshots(page, scheme):
-    import panel_material_ui as pmui
+    import panel as pn
 
     editor, query = make_editor()
     page.set_viewport_size(VIEWPORT)
-    serve_component(page, pmui.Page(main=[editor], dark_theme=scheme == "dark"))
+    serve_component(page, pn.ui.Page(main=[editor], dark_theme=scheme == "dark"))
     page.locator(f".react-flow__node[data-id='{query}']").click()
     page.locator(".fd-edit-spec").first.click(timeout=8000)
     code = page.locator(".fd-code-panel-editor")

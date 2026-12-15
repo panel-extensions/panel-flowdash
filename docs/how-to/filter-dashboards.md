@@ -49,7 +49,7 @@ than running under them:
 from panel_flowdash import VIEW_HEADING_CLASS, VIEW_HEADING_STYLESHEET
 
 heading = pn.Column(
-    pmui.Typography(title, variant="subtitle2"),
+    pn.ui.Typography(title, variant="subtitle2"),
     css_classes=[VIEW_HEADING_CLASS],
     stylesheets=[VIEW_HEADING_STYLESHEET],
 )

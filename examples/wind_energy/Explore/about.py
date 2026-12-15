@@ -4,7 +4,6 @@ from pathlib import Path
 
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 
 from panel_flowdash import register
 
@@ -47,10 +46,10 @@ def app():
     glossary = "| Column | Meaning |\n| --- | --- |\n" + "\n".join(
         f"| `{column}` | {meaning} |" for column, meaning in COLUMNS.items()
     )
-    return pmui.Container(
-        pmui.Typography("About the data", variant="h4", margin=(16, 0, 8, 0)),
+    return pn.ui.Container(
+        pn.ui.Typography("About the data", variant="h4", margin=(16, 0, 8, 0)),
         pn.pane.Markdown(TEXT.format(turbines=len(turbines)), sizing_mode="stretch_width"),
-        pmui.Typography("Columns", variant="h6", margin=(16, 0, 4, 0)),
+        pn.ui.Typography("Columns", variant="h6", margin=(16, 0, 4, 0)),
         pn.pane.Markdown(glossary, sizing_mode="stretch_width"),
         width_option="md",
     )

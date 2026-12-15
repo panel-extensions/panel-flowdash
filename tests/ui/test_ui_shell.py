@@ -650,7 +650,6 @@ def test_a_section_page_updated_in_place_stays_mounted_across_its_paths(page, na
     import weakref
 
     import panel as pn
-    import panel_material_ui as pmui
 
     store, _ = _store_with("Plant")
     labels = ["Tables", "Metrics", "Sources"]
@@ -660,7 +659,7 @@ def test_a_section_page_updated_in_place_stays_mounted_across_its_paths(page, na
         # Like Lumen's Data page: one page per session with its own nav, updated for each path.
         label = (path or "tables").capitalize()
         if ctx.app not in pages:
-            nav = pmui.MenuList(
+            nav = pn.ui.MenuList(
                 items=[{"label": name, "url": f"/data/{name.lower()}"} for name in labels],
                 css_classes=["data-nav"],
                 width=200,
@@ -670,7 +669,7 @@ def test_a_section_page_updated_in_place_stays_mounted_across_its_paths(page, na
             pages[ctx.app] = (nav, content, pn.Row(nav, content))
         nav, content, row = pages[ctx.app]
         nav.active = labels.index(label)
-        content[:] = [pmui.Typography(f"{label} page", variant="h5")]
+        content[:] = [pn.ui.Typography(f"{label} page", variant="h5")]
         return row
 
     data = SidebarSection(id="data", label="Data", icon="storage", route="data", view=data_view)

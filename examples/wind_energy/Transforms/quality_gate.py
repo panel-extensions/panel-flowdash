@@ -2,7 +2,6 @@
 
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 import param
 
 from panel_flowdash import register
@@ -76,7 +75,7 @@ class app(pn.viewable.Viewer):
 
         def line(index):
             # One line per check, updated in place as the selection changes.
-            return pmui.Typography(
+            return pn.ui.Typography(
                 pn.bind(lambda r: r and f"{'✓' if r[index][1] else '✗'}  {r[index][0]}", results),
                 color=pn.bind(lambda r: "success" if r and r[index][1] else "error", results),
                 variant="body2",
@@ -84,7 +83,7 @@ class app(pn.viewable.Viewer):
             )
 
         return pn.Column(
-            pmui.Typography("Quality checks", variant="subtitle2", margin=(4, 10, 0, 10)),
+            pn.ui.Typography("Quality checks", variant="subtitle2", margin=(4, 10, 0, 10)),
             pn.pane.Markdown(
                 "Waiting for turbines",
                 margin=(0, 10),

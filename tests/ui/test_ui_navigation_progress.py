@@ -8,7 +8,6 @@ import time
 from urllib.parse import urlparse
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 from panel.tests.util import wait_until
 
@@ -415,7 +414,7 @@ TABLES = ("turbines", "sites")
 def _data_view(ctx, path):
     """A section with its own navigation beside its pages, as Lumen's Data section has."""
     table = path.strip("/") or TABLES[0]
-    tables = pmui.MenuList(
+    tables = pn.ui.MenuList(
         items=[{"label": name} for name in TABLES],
         active=(TABLES.index(table),),
         sizing_mode="stretch_width",

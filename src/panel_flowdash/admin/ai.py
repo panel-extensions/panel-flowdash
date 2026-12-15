@@ -18,7 +18,6 @@ import typing as t
 from functools import partial
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -296,7 +295,7 @@ class AISettings(Viewer):
         super().__init__(editable=editable, **params)
         self.project = project
         self._app = current_app()
-        self._alert = pmui.Alert(
+        self._alert = pn.ui.Alert(
             object="",
             severity="error",
             visible=False,
@@ -304,7 +303,7 @@ class AISettings(Viewer):
             margin=(0, 0, 8, 0),
         )
         self._status = pn.pane.HTML("", margin=0, stylesheets=[_STATUS_CSS])
-        self._cards = pmui.FlexBox(
+        self._cards = pn.ui.FlexBox(
             margin=0,
             sizing_mode="stretch_width",
             flex_wrap="wrap",
@@ -312,7 +311,7 @@ class AISettings(Viewer):
             css_classes=["flowdash-admin-providers"],
         )
         self._models_note = cell("", sizing_mode=None)
-        self._add_button = pmui.Button(
+        self._add_button = pn.ui.Button(
             label="Add model", icon="add", variant="contained", size="small", margin=0
         )
         self._add_button.on_click(lambda _event: self.open_model(None))
@@ -472,7 +471,7 @@ class AISettings(Viewer):
             stylesheets=[_CARD_CSS],
         )
         setup = not provider.local and status.source == "Not set up"
-        replace = pmui.Button(
+        replace = pn.ui.Button(
             label="Set up" if setup or provider.local else "Replace key",
             variant="text",
             size="small",
@@ -481,9 +480,11 @@ class AISettings(Viewer):
             disabled=not self.editable,
         )
         replace.on_click(lambda _event, name=name: self.open_key_dialog(name))
-        test = pmui.Button(label="Test", variant="text", size="small", margin=0, sx=EDGE_BUTTON_SX)
+        test = pn.ui.Button(
+            label="Test", variant="text", size="small", margin=0, sx=EDGE_BUTTON_SX
+        )
         test.on_click(lambda _event, name=name: pn.state.execute(partial(self.test, name)))
-        return pmui.Paper(
+        return pn.ui.Paper(
             head,
             pn.Row(replace, test, margin=(12, 0, 0, -EDGE_INSET), styles={"gap": "8px"}),
             variant="outlined",
@@ -619,15 +620,15 @@ class AISettings(Viewer):
 
     def _build_drawer(self):
         self._editing: str | None = None
-        self._drawer_title = pmui.Typography("", variant="h6", margin=0, sx={"fontWeight": 400})
+        self._drawer_title = pn.ui.Typography("", variant="h6", margin=0, sx={"fontWeight": 400})
         self._drawer_subtitle = caption("")
-        close = pmui.IconButton(icon="close", description="Close", size="small", margin=0)
+        close = pn.ui.IconButton(icon="close", description="Close", size="small", margin=0)
         close.on_click(lambda _event: self.close_model())
-        self._label = pmui.TextInput(
+        self._label = pn.ui.TextInput(
             label="Label", sizing_mode="stretch_width", margin=0, size="small"
         )
         # Free text, suggesting the models the providers with a key list.
-        self._model_id = pmui.AutocompleteInput(
+        self._model_id = pn.ui.AutocompleteInput(
             label="Model id",
             placeholder="provider:model, e.g. openai:gpt-5",
             options=[],
@@ -638,21 +639,21 @@ class AISettings(Viewer):
             margin=0,
             size="small",
         )
-        self._description = pmui.TextInput(
+        self._description = pn.ui.TextInput(
             label="Description",
             placeholder="e.g. Careful with SQL",
             sizing_mode="stretch_width",
             margin=0,
             size="small",
         )
-        self._offered = pmui.CheckButtonGroup(
+        self._offered = pn.ui.CheckButtonGroup(
             options={label: key for key, label in SURFACES.items()},
             value=list(SURFACES),
             size="small",
             margin=0,
             color="primary",
         )
-        self._offered_note = pmui.Typography(
+        self._offered_note = pn.ui.Typography(
             "Offered to no one: nobody can pick this model.",
             variant="caption",
             sx={"color": "warning.main"},
@@ -663,7 +664,7 @@ class AISettings(Viewer):
         self._offered.param.watch(
             lambda event: setattr(self._offered_note, "visible", not event.new), "value"
         )
-        self._groups = pmui.MultiChoice(
+        self._groups = pn.ui.MultiChoice(
             label="Only for these groups",
             placeholder="Everyone",
             options=[],
@@ -671,7 +672,7 @@ class AISettings(Viewer):
             margin=0,
         )
         self._settings_inputs = {
-            key: pmui.TextInput(
+            key: pn.ui.TextInput(
                 label=label + (" (s)" if key == "timeout" else ""),
                 placeholder="Default",
                 margin=0,
@@ -680,14 +681,14 @@ class AISettings(Viewer):
             )
             for key, (label, *_rest) in MODEL_SETTINGS.items()
         }
-        self._limit = pmui.TextInput(
+        self._limit = pn.ui.TextInput(
             label="Monthly limit ($)",
             placeholder="No limit",
             margin=0,
             size="small",
             sizing_mode="stretch_width",
         )
-        self._person_limit = pmui.TextInput(
+        self._person_limit = pn.ui.TextInput(
             label="Per person, monthly ($)",
             placeholder="No limit",
             margin=0,
@@ -695,25 +696,25 @@ class AISettings(Viewer):
             sizing_mode="stretch_width",
         )
         self._spend = cell("")
-        self._fallback_on = pmui.Switch(
+        self._fallback_on = pn.ui.Switch(
             label="At the limit, switch people to", value=False, margin=0
         )
-        self._fallback = pmui.Select(
+        self._fallback = pn.ui.Select(
             label="Fallback", options={}, margin=0, size="small", width=200
         )
         self._fallback_on.param.watch(
             lambda event: setattr(self._fallback, "disabled", not event.new), "value"
         )
-        self._drawer_alert = pmui.Alert(
+        self._drawer_alert = pn.ui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
-        self._remove = pmui.Button(label="Remove model", variant="text", color="error", margin=0)
+        self._remove = pn.ui.Button(label="Remove model", variant="text", color="error", margin=0)
         self._remove.on_click(lambda _event: self.remove_model(self._editing))
-        cancel = pmui.Button(label="Cancel", variant="outlined", color="default", margin=0)
+        cancel = pn.ui.Button(label="Cancel", variant="outlined", color="default", margin=0)
         cancel.on_click(lambda _event: self.close_model())
-        self._save_model = pmui.Button(label="Save", variant="contained", margin=0)
+        self._save_model = pn.ui.Button(label="Save", variant="contained", margin=0)
         self._save_model.on_click(lambda _event: self.save_model())
-        info = pmui.Alert(
+        info = pn.ui.Alert(
             object=(
                 "Settings here are merged over the app's `agent_model_settings` for this "
                 "model's requests; ones a model does not know are ignored."
@@ -722,7 +723,7 @@ class AISettings(Viewer):
             sizing_mode="stretch_width",
             margin=0,
         )
-        section = lambda text: pmui.Typography(
+        section = lambda text: pn.ui.Typography(
             text,
             variant="overline",
             sx={
@@ -836,7 +837,7 @@ class AISettings(Viewer):
             },
             css_classes=["flowdash-admin-model-drawer"],
         )
-        self._drawer = pmui.Drawer(
+        self._drawer = pn.ui.Drawer(
             body, anchor="right", variant="temporary", size=460, open=False, sx=DRAWER_SX
         )
 
@@ -1077,22 +1078,22 @@ class AISettings(Viewer):
         self._key_was_stored = False
         self._key_rejected = False
         self._key_head = cell("", stylesheets=[_CARD_CSS])
-        self._use_env = pmui.Switch(
+        self._use_env = pn.ui.Switch(
             label="Read the key from an environment variable", value=True, margin=0
         )
-        self._env_name = pmui.TextInput(
+        self._env_name = pn.ui.TextInput(
             label="Variable", sizing_mode="stretch_width", margin=0, size="small"
         )
-        self._key = pmui.PasswordInput(label="API key", sizing_mode="stretch_width", margin=0)
+        self._key = pn.ui.PasswordInput(label="API key", sizing_mode="stretch_width", margin=0)
         # Panel's debug log records each value a widget receives; never this one's.
         self._key._log = types.MethodType(_redacted_log, self._key)
-        self._base_url = pmui.TextInput(
+        self._base_url = pn.ui.TextInput(
             label="Server URL", sizing_mode="stretch_width", margin=0, size="small"
         )
-        self._key_info = pmui.Alert(
+        self._key_info = pn.ui.Alert(
             object="", severity="info", sizing_mode="stretch_width", margin=0
         )
-        self._key_test = pmui.Button(label="Test", icon="refresh", variant="text", margin=0)
+        self._key_test = pn.ui.Button(label="Test", icon="refresh", variant="text", margin=0)
         self._key_test.on_click(lambda _event: pn.state.execute(self.test_typed))
         cancel = cancel_button()
         cancel.on_click(lambda _event: self.close_key_dialog())

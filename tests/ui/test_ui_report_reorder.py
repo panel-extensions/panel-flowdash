@@ -2,7 +2,6 @@
 
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from bokeh.plotting import figure
@@ -36,7 +35,7 @@ def _deck_spec():
 
 @register(page=False, component=True, title="Deck map")
 class _LumenStyleDeck(pn.viewable.Viewer):
-    """ParamMethod returning pmui.Column(pn.pane.DeckGL(...)), mirroring Lumen/deckgl."""
+    """ParamMethod returning pn.ui.Column(pn.pane.DeckGL(...)), mirroring Lumen/deckgl."""
 
     _spec = param.Parameter(default=None)
 
@@ -46,7 +45,7 @@ class _LumenStyleDeck(pn.viewable.Viewer):
 
     @param.depends("_spec")
     def _render(self):
-        return pmui.Column(
+        return pn.ui.Column(
             pn.pane.DeckGL(self._spec, sizing_mode="stretch_both", min_height=200),
             sizing_mode="stretch_both",
             margin=0,

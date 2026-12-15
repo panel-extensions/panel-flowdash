@@ -52,9 +52,9 @@ from panel_flowdash import register
 
 @register(component=True, page=False, provides=[{"key": "company", "type": "str"}])
 def app(config):
-    import panel_material_ui as pmui
+    import panel as pn
 
-    select = pmui.Select(label="Company", options=["ACME", "Globex"])
+    select = pn.ui.Select(label="Company", options=["ACME", "Globex"])
     config.company = select.param.value  # publish the selection on the `company` port
     return select
 ```

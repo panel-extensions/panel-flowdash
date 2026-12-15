@@ -11,7 +11,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import panel as pn
-import panel_material_ui as pmui
 from panel.viewable import Viewable
 
 from panel_flowdash.asset_store import AssetEdge
@@ -95,12 +94,12 @@ def broken_edges_panel(lines: list[str], hidden: int, on_discard) -> Viewable:
     text = "\n".join(f"- {escape_markdown(line)}" for line in lines)
     if hidden:
         text += f"\n- {hidden} connection{'s' if hidden != 1 else ''} to unavailable components"
-    button = pmui.Button(
+    button = pn.ui.Button(
         label="Discard", variant="text", size="small", margin=0, description="Discard them"
     )
     button.on_click(lambda _event: on_discard())
     return pn.Column(
-        pmui.Alert(
+        pn.ui.Alert(
             markdown_pane(text, margin=0),
             title=(
                 f"{count} saved connection{'s' if count != 1 else ''} could not be "

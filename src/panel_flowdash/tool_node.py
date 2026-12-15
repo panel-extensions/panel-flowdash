@@ -55,7 +55,6 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -1562,7 +1561,7 @@ class Tool(Viewer):
             require_reason="deny",
         )
         card._edit_toggle.visible = False
-        standing = pmui.Button(
+        standing = pn.ui.Button(
             label="Approve for this dashboard",
             variant="text",
             size="small",
@@ -1601,7 +1600,7 @@ class Tool(Viewer):
 
     def _build_view(self):
         self._stale_text = pn.pane.HTML("", margin=0, sizing_mode="stretch_width")
-        self._stale_button = pmui.Button(
+        self._stale_button = pn.ui.Button(
             label="Run again",
             icon="refresh",
             variant="outlined",
@@ -1619,12 +1618,12 @@ class Tool(Viewer):
             stylesheets=[_CSS],
         )
         self._approval_holder = pn.Column(margin=0, sizing_mode="stretch_width", visible=False)
-        self._progress = pmui.LinearProgress(
+        self._progress = pn.ui.LinearProgress(
             variant="indeterminate", visible=False, sizing_mode="stretch_width", margin=0
         )
         self._body = pn.Column(margin=0, sizing_mode="stretch_width")
         self._caption = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", stylesheets=[_CSS])
-        self._run_button = pmui.Button(
+        self._run_button = pn.ui.Button(
             label="Run",
             icon="play_arrow",
             variant="text",
@@ -1632,7 +1631,7 @@ class Tool(Viewer):
             margin=0,
             on_click=self._on_run,
         )
-        self._revoke_button = pmui.Button(
+        self._revoke_button = pn.ui.Button(
             label="Revoke approval",
             variant="text",
             size="small",
