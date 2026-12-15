@@ -374,11 +374,21 @@ _SPLIT_PREVIEW = "fd-split-preview"
 _TILE_OPTIONS = ("framed", "area")
 
 
+def _without_width_limits(layout: list[dict]) -> list[dict]:
+    """Keep display-only limits out of saved layouts and component size hints."""
+    if not any("max_width" in entry for entry in layout):
+        return layout
+    entries = [{k: v for k, v in entry.items() if k != "max_width"} for entry in layout]
+    while entries and not entries[-1]:
+        entries.pop()
+    return entries
+
+
 def _key_layout(layout: list, instance_ids: list[str]) -> list[dict]:
     """Tag the entries of a TileGrid layout with the instance id of their tile."""
     return [
         {**spec, "instance_id": instance_id}
-        for spec, instance_id in zip(layout, instance_ids, strict=False)
+        for spec, instance_id in zip(_without_width_limits(layout), instance_ids, strict=False)
         if isinstance(spec, dict)
     ]
 
@@ -1602,7 +1612,7 @@ class FlowDash(Viewer):
     compact_rows = param.Boolean(
         default=False,
         doc="""
-        Whether to compact rows of KPIs by default for dashboards and reports
+        Whether to compact the first row by default for dashboards and reports
         that do not store a ``compact_rows`` setting.""",
     )
 
@@ -4405,7 +4415,6 @@ class FlowDash(Viewer):
             tile = self._inspect_tiles[instance_id] = self._make_tile(
                 item, spec, view, bounds, tile=loading
             )
-        tile.row_limit = self._row_limit(tile)
         tile.set_chrome(not self._tile_grid.editable)
         tile.set_style(framed=self._tile_framed(item), titled=self._tile_titled(item))
         tile.set_stale(self._code_stale(instance_id))
@@ -4511,20 +4520,19 @@ class FlowDash(Viewer):
                 if isinstance(card := node.get("view"), NodeCard):
                     card.show_preview = shown
 
-    def _row_limit(self, tile: Tile) -> int | None:
-        if not (tile.compact and self.settings.compact_rows):
-            return None
-        return max(auto_layout.KPI_MAX_WIDTH, (tile.min_width or 0) - auto_layout.TILE_GUTTER)
+    @param.depends("settings.compact_rows", watch=True)
+    def _sync_compact_rows(self):
+        if hasattr(self, "_tile__grid"):
+            grid = self._tile_grid
+            grid.compact_first_row = self.settings.compact_rows and not grid.editable
+            self._refill_tiles()
 
-    @param.depends(
-        "settings.compact_rows", "settings.tile_cards", "settings.tile_titles", watch=True
-    )
+    @param.depends("settings.tile_cards", "settings.tile_titles", watch=True)
     def _sync_tile_style(self):
         # Also fires while the editor is being constructed, before there are tiles.
         tiles = getattr(self, "_inspect_tiles", {})
         for item in getattr(self, "_tile_items", []):
             if (tile := tiles.get(item["instance_id"])) is not None:
-                tile.row_limit = self._row_limit(tile)
                 tile.set_style(framed=self._tile_framed(item), titled=self._tile_titled(item))
 
     def _can_inspect(self) -> bool:
@@ -5921,6 +5929,7 @@ class FlowDash(Viewer):
                 breakpoints=list(self.breakpoints),
                 card=False,
                 close_action="hide",
+                compact_first_row=self.settings.compact_rows,
                 editable=False,
                 # Rows, as the agent's layout tools and the layout panel describe and rebalance
                 # them; masonry would fill a gap a narrower tile leaves with a later tile.
@@ -6211,13 +6220,20 @@ class FlowDash(Viewer):
                     pane.param.watch(self._refill_tiles_later, "sizing_mode")
         grid = self._tile_grid
         width = reference_width(grid.reference_width, grid.breakpoints)
-        layout = self._without_content_heights(layout, content)
+        layout = self._without_content_heights(_without_width_limits(layout), content)
         hinted = _size_layout(layout, specs, width)
         sized = _size_layout(layout, specs, width, fills)
         # Heights given only for display, so a layout without them is saved without them.
         for i, (instance_id, entry) in enumerate(zip(self._grid_ids, sized, strict=False)):
             if "height" in entry and (i >= len(hinted) or "height" not in hinted[i]):
                 self._fill_heights[instance_id] = entry["height"]
+        if self.settings.compact_rows:
+            for i, iid in enumerate(self._grid_ids):
+                if iid not in items or (limit := self._compact_width(items[iid])) is None:
+                    continue
+                while len(sized) <= i:
+                    sized.append({})
+                sized[i]["max_width"] = limit
         return self._without_content_heights(sized, content)
 
     def _follows_content(
@@ -6490,7 +6506,11 @@ class FlowDash(Viewer):
             editing=interactive and showing_grid,
         )
         self._split_shown = split
-        self._tile_grid.param.update(editable=interactive, card=interactive)
+        self._tile_grid.param.update(
+            editable=interactive,
+            card=interactive,
+            compact_first_row=self.settings.compact_rows and not interactive,
+        )
         self._sync_preview_band()
         canvas_host = "split" if split else "wiring" if showing_canvas else None
         self._canvas_host = canvas_host
@@ -9796,6 +9816,25 @@ class FlowDash(Viewer):
             dict(spec.max_size or {}),
             lead=_is_title(item),
         )
+
+    def _compact_width(self, item: dict) -> int | None:
+        """Natural width of a tile's content, excluding the gap TileGrid adds."""
+        box = self._tile_box(item)
+        kind = box.kind
+        if kind == "text":
+            text = str((item.get("config") or {}).get("text", ""))
+            if item["component_id"] == "Text/Divider" or len(text) > 100 or "\n" in text:
+                return None
+        if entry := self._component_entries.get(item["component_id"]):
+            tags = {str(tag).lower() for tag in entry.metadata.tags}
+            if tags & {"chart", "map", "table"}:
+                return None
+            if "number" in tags:
+                kind = "number"
+        limit = auto_layout.TILE_MAX_WIDTH.get(kind)
+        if limit is None or (kind == "control" and (box.default_size.get("width") or 0) > limit):
+            return None
+        return max(limit, box.min_size.get("width") or 0)
 
     def _tile_bands(self) -> tuple[int, dict[str, float]]:
         """Return the width the layout is arranged at and the width each band is laid out for."""

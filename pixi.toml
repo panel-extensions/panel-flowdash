@@ -65,7 +65,7 @@ compile = "python scripts/compile_components.py"
 panel-splitjs = ">=0.4.0"
 # TODO: Add these to conda-forge / pyviz
 panel_reactflow = ">=0.6.0"
-panel_tiles = ">=0.7.0"
+panel_tiles = { git = "https://github.com/panel-extensions/panel-tiles.git", branch = "compact-rows" }
 # 0.2.0rc0 adds StepList, AnswerCard, Snackbar and panel_agents.oauth; 0.2.0rc1 previews
 # an answer's first 10 rows with a Show more toggle.
 panel-agents = ">=0.2.0rc1"

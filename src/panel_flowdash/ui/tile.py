@@ -319,10 +319,6 @@ class Tile(CompiledComponent):
 
     chrome = param.Boolean(default=True, doc="Whether the actions show (not while arranging).")
 
-    row_limit = param.Number(
-        default=None, doc="Maximum width in pixels when the whole row can compact."
-    )
-
     status_color = param.String(
         default=None, allow_None=True, doc="The status chip's color, or None for no chip."
     )

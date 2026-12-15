@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import base64
 import html
+import itertools
 from string import Template
 
-from panel_flowdash.auto_layout import KPI_MAX_WIDTH
 from panel_flowdash.export.document import (
     KPI,
     Block,
@@ -74,6 +74,11 @@ figcaption, .fd-caption { color: var(--fd-muted); font-size: ${small}; margin-to
   border-radius: 8px;
   padding: 12px 16px;
   break-inside: avoid;
+}
+.fd-compact { display: flex; flex-wrap: wrap; gap: 12px; }
+.fd-compact > * { flex: 1 1 140px; min-width: 0; }
+@media screen {
+  .fd-compact > * { max-width: var(--fd-limit); }
 }
 .fd-kpi-label { color: var(--fd-muted); font-size: ${small}; }
 .fd-kpi-value { font-size: ${title_lg}; line-height: 1.2; }
@@ -164,7 +169,7 @@ def _table(block: Table) -> str:
     )
 
 
-def _block(block: Block, level: int) -> str:
+def _block(block: Block, level: int, widths: dict[str, int]) -> str:
     if isinstance(block, Heading):
         tag = f"h{min(block.level + 1, 4)}"
         return f"<{tag}>{_e(block.text)}</{tag}>"
@@ -198,32 +203,39 @@ def _block(block: Block, level: int) -> str:
         title = f"<strong>{_e(block.title)}</strong><br>" if block.title else ""
         return f'<div class="fd-block fd-placeholder">{title}{_e(block.reason)}</div>'
     if isinstance(block, Section):
-        return _section(block, level)
+        return _section(block, level, widths)
     return ""
 
 
-def _blocks(blocks: list[Block], level: int) -> str:
-    """Render blocks, setting runs of KPIs side by side as the dashboard does."""
-    parts: list[str] = []
-    run: list[KPI] = []
-    for block in blocks:
+def _blocks(blocks: list[Block], level: int, widths: dict[str, int]) -> str:
+    def row_kind(block):
+        if getattr(block, "node", None) in widths:
+            return "compact"
         if isinstance(block, KPI):
-            run.append(block)
-            continue
-        if run:
-            parts.append(f'<div class="fd-kpis">{"".join(_kpi(k) for k in run)}</div>')
-            run = []
-        parts.append(_block(block, level))
-    if run:
-        parts.append(f'<div class="fd-kpis">{"".join(_kpi(k) for k in run)}</div>')
+            return "kpi"
+        return None
+
+    parts = []
+    for kind, group in itertools.groupby(blocks, key=row_kind):
+        if kind == "compact":
+            tiles = []
+            for node, tile in itertools.groupby(group, key=lambda b: b.node):
+                width = int(widths[node])
+                content = "".join(_block(b, level, widths) for b in tile)
+                tiles.append(f'<div style="--fd-limit: {width}px">{content}</div>')
+            parts.append(f'<div class="fd-compact">{"".join(tiles)}</div>')
+        elif kind == "kpi":
+            parts.append(f'<div class="fd-kpis">{"".join(_kpi(k) for k in group)}</div>')
+        else:
+            parts.extend(_block(block, level, widths) for block in group)
     return "\n".join(p for p in parts if p)
 
 
-def _section(section: Section, level: int) -> str:
+def _section(section: Section, level: int, widths: dict[str, int]) -> str:
     classes = "fd-section fd-page-break" if section.page_break_before else "fd-section"
     tag = f"h{min(level + 1, 4)}"
     title = f"<{tag}>{_e(section.title)}</{tag}>" if section.title else ""
-    return f'<section class="{classes}">{title}\n{_blocks(section.blocks, level + 1)}</section>'
+    return f'<section class="{classes}">{title}\n{_blocks(section.blocks, level + 1, widths)}</section>'
 
 
 def provenance_html(document: ExportDocument) -> str:
@@ -244,19 +256,13 @@ def provenance_html(document: ExportDocument) -> str:
 
 def write_html(document: ExportDocument) -> str:
     """Return *document* as one self-contained HTML page, with a print stylesheet."""
-    body = _blocks(document.blocks, 1)
-    styles = STYLESHEET
-    if document.compact_rows:
-        styles += (
-            "@media screen { .fd-kpis { justify-content: center; } "
-            f".fd-kpi {{ max-width: {KPI_MAX_WIDTH}px; }} }}"
-        )
+    body = _blocks(document.blocks, 1, document.compact_widths)
     return (
         "<!doctype html>\n"
         '<html lang="en">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f'<meta name="generator" content="{_e(document.provenance.generator)}">\n'
-        f"<title>{_e(document.title)}</title>\n<style>{styles}</style>\n</head>\n"
+        f"<title>{_e(document.title)}</title>\n<style>{STYLESHEET}</style>\n</head>\n"
         f'<body>\n<main>\n<h1 class="fd-title">{_e(document.title)}</h1>\n'
         f"{provenance_html(document)}\n{body}\n</main>\n</body>\n</html>\n"
     )

@@ -8,6 +8,7 @@ from panel_flowdash import register
 from panel_flowdash.asset_store import AssetItem, AssetModel
 from panel_flowdash.auto_layout import KPI_MAX_WIDTH, TILE_GUTTER
 from panel_flowdash.editor import FlowDash
+from panel_flowdash.export import export_report
 
 from .util import center, in_session, serve_component, stable_box, stable_boxes
 
@@ -34,7 +35,7 @@ def _items(page):
     return page.locator(".muuri-grid-item").evaluate_all(_ITEMS)
 
 
-def test_compact_rows_centres_kpis_without_changing_the_mixed_row_or_layout(page):
+def test_compact_first_row_keeps_the_left_edge_and_all_later_rows(page):
     page.set_viewport_size({"width": 1920, "height": 960})
     editor = FlowDash({CHART: chart}, notifications=False, editable=False)
     widths = [25, 25, 25, 25, 50, 50, 100]
@@ -63,24 +64,74 @@ def test_compact_rows_centres_kpis_without_changing_the_mixed_row_or_layout(page
         assert after[i]["width"] == KPI_MAX_WIDTH
         expected_x = after[0]["x"] + i * (KPI_MAX_WIDTH + TILE_GUTTER)
         assert after[i]["x"] == pytest.approx(expected_x, abs=1)
-    left = after[0]["x"] - before[0]["x"]
-    right = before[3]["x"] + before[3]["width"] - after[3]["x"] - after[3]["width"]
-    assert left == pytest.approx(right, abs=1)
-    for i in (4, 5):
+    assert after[0]["x"] == pytest.approx(before[0]["x"], abs=1)
+    for i in (4, 5, 6):
         assert after[i]["width"] == pytest.approx(before[i]["width"], abs=0.01)
         assert after[i]["x"] == pytest.approx(before[i]["x"], abs=0.01)
-    assert after[6]["width"] == KPI_MAX_WIDTH
     assert editor.layout == saved
 
     page.set_viewport_size({"width": 1200, "height": 960})
     narrow = stable_boxes(frames, page)
     assert narrow[0]["width"] < KPI_MAX_WIDTH
     in_session(page, editor, lambda: setattr(editor.settings, "compact_rows", False))
-    wait_until(lambda: frames[6].bounding_box()["width"] > 1000, page=page, timeout=8000)
     restored = stable_boxes(frames, page)
     for i in range(4):
         assert restored[i]["width"] == pytest.approx(narrow[i]["width"], abs=0.01)
         assert restored[i]["x"] == pytest.approx(narrow[i]["x"], abs=0.01)
+
+
+def test_mixed_first_row_across_dashboard_report_and_html(page):
+    page.set_viewport_size({"width": 1920, "height": 960})
+    editor = FlowDash({CHART: chart}, notifications=False, editable=False)
+    editor.import_dashboard("""\
+flowdash: 1
+title: Results
+nodes:
+  a: {component: Widgets/KPI, position: [0, 0]}
+  note: {component: Text/Markdown, config: {text: Last quarter}, position: [300, 0]}
+  plot: {component: Test/chart, position: [600, 0]}
+  b: {component: Widgets/KPI, config: {label: Later}, position: [0, 200]}
+layout:
+  tiles:
+  - {node: a, width: 30}
+  - {node: note, width: 30}
+  - {node: plot, width: 40}
+  - {node: b, width: 100}
+""")
+    serve_component(page, editor)
+    tiles = page.locator(".muuri-grid-item .flowdash-tile")
+    frames = [tiles.nth(i) for i in range(4)]
+    before = stable_boxes(frames, page)
+    in_session(page, editor, lambda: setattr(editor.settings, "compact_rows", True))
+    wait_until(lambda: frames[0].bounding_box()["width"] == 320, page)
+    after = stable_boxes(frames, page)
+    assert [box["width"] for box in after[:2]] == [320, 480]
+    assert [box["x"] for box in after] == [box["x"] for box in before]
+    assert [box["width"] for box in after[2:]] == [box["width"] for box in before[2:]]
+
+    in_session(page, editor, lambda: setattr(editor, "surface", "report"))
+    row = page.locator(".fd-report-kpis")
+    first, note, later = stable_boxes(
+        [
+            row.locator(".fd-report-kpi"),
+            row.locator(".fd-report-text"),
+            page.locator(".fd-report-kpi").filter(has_text="Later"),
+        ],
+        page,
+    )
+    assert first["width"] == 320
+    assert first["x"] == later["x"]
+    assert note["x"] == first["x"] + 320 + TILE_GUTTER
+    assert note["width"] == 480
+    assert later["width"] > 480
+
+    html = export_report(editor, "html").data.decode()
+    page.set_content(html)
+    first, later = stable_boxes([page.locator(".fd-kpi").nth(i) for i in range(2)], page)
+    assert first["width"] == 320
+    assert first["x"] == later["x"]
+    assert stable_box(page.locator(".fd-compact .fd-text"), page)["width"] == 480
+    assert later["width"] > 480
 
 
 def test_compact_rows_apply_in_view_mode_only(page):

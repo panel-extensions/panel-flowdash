@@ -645,11 +645,30 @@ class TestWriters:
         assert '<div class="fd-kpi-value">$1,234.60</div>' in page
         assert "Generated " in page and "<script" not in page
 
-    def test_compact_kpi_rows_in_static_html(self, editor):
+    def test_a_heading_and_subtitle_share_one_width_limit(self):
+        editor = FlowDash(notifications=False, compact_rows=True)
+        editor.import_dashboard("""\
+flowdash: 1
+title: Results
+nodes:
+  title: {component: Text/Heading, position: [0, 0], config: {text: Revenue, subtitle: Monthly}}
+report:
+  blocks:
+  - node: title
+""")
+        page = export_report(editor, "html").data.decode()
+        assert page.count("--fd-limit: 480px") == 1
+        assert "Revenue" in page and "Monthly" in page
+
+    def test_compact_first_row_in_static_html(self, editor):
+        editor.set_report({"blocks": [{"node": "note"}, {"node": "bars"}, {"node": "kpi"}]})
         editor.settings.compact_rows = True
         page = export_report(editor, "html").data.decode()
-        assert ".fd-kpis { justify-content: center; }" in page
-        assert ".fd-kpi { max-width: 320px; }" in page
+        assert page.count('class="fd-compact"') == 1
+        assert "--fd-limit: 480px" in page
+        assert "--fd-limit: 320px" not in page
+        editor.settings.compact_rows = False
+        assert 'class="fd-compact"' not in export_report(editor, "html").data.decode()
 
     def test_markdown(self, editor):
         text = export_report(editor, "md", include_pending=True).data.decode()

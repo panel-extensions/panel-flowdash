@@ -34,12 +34,12 @@ import param
 from panel.custom import JSComponent
 from panel.viewable import Viewable, Viewer
 
-from panel_flowdash.auto_layout import KPI_MAX_WIDTH
 from panel_flowdash.global_filters import filter_label
 from panel_flowdash.report import (
     block_kind,
     control_text,
     dashboard_nodes,
+    first_row_widths,
     group_members,
     insert_block,
     move_block,
@@ -883,6 +883,7 @@ class ReportView(Viewer):
         self._resize = BlockResize(on_resize=self._resize_block, sized_class=SIZED_CLASS)
         self._open_text: int | None = None
         self._authoring = False
+        self._compact_widths: dict[str, int] = {}
         self._export = editor._report_export
         self._edit_button = pmui.Button(
             label="Edit report",
@@ -1242,6 +1243,7 @@ class ReportView(Viewer):
         if self._ask_state is not None and self._ask_dashboard_id != dashboard_id:
             self._cancel_ask(relayout=False)
         authoring = self._authoring = editing
+        self._compact_widths = {} if editing else first_row_widths(editor, resolved)
         self._edit_button.visible = not editing and not editor.read_only
         self._title.object = escape_markdown(resolved.title)
         self._title.visible = not authoring
@@ -1286,7 +1288,7 @@ class ReportView(Viewer):
                             objects.append(self._block_how_made_row(block, turn))
                 except Exception:
                     logger.exception("Could not show a report block: %r", block)
-            objects = self._row_kpis(objects, list(self._blocks.objects))
+            objects = self._rows(objects, list(self._blocks.objects))
             if not objects:
                 objects = [self._caption(EMPTY_TEXT)]
             self._blocks.objects = objects
@@ -1607,8 +1609,10 @@ class ReportView(Viewer):
             block.get("height"),
             tile_layout.tile_entry(editor, instance_id).get("height"),
         )
+        limit = self._compact_widths.get(instance_id)
         cached = self._wrappers.get(key)
         if cached is not None:
+            cached.max_width = limit
             self._node_wrappers[instance_id] = cached
             return cached
         if editor._node_restricted(instance_id) and "placeholder" not in item:
@@ -1645,6 +1649,7 @@ class ReportView(Viewer):
                 *objects, step=3, css_classes=classes, stylesheets=[_SELECTED_CSS]
             )
         wrapper.tags = [kind]
+        wrapper.max_width = limit
         self._wrappers[key] = wrapper
         self._node_wrappers[instance_id] = wrapper
         return wrapper
@@ -1849,59 +1854,45 @@ class ReportView(Viewer):
             return self._caption("No value yet.")
         return pn.panel(param.bind(show, state.param[port]), sizing_mode="stretch_width", margin=0)
 
-    def _row_kpis(
+    def _rows(
         self, objects: list[Viewable], existing: list[Viewable] | None = None
     ) -> list[Viewable]:
-        """Set consecutive KPI blocks side by side, as the dashboard shows them."""
+        """Keep the compact first row separate from subsequent runs of KPIs."""
         rows: list[Viewable] = []
-        run: list[Viewable] = []
         existing_rows = {
             tuple(id(child) for child in obj.objects): obj
             for obj in (existing or ())
             if isinstance(obj, pn.FlexBox) and "fd-report-kpis" in obj.css_classes
         }
 
-        compact = self.editor.settings.compact_rows
+        def row_kind(obj):
+            if "fd-report-node" in obj.css_classes and obj.max_width is not None:
+                return "compact"
+            if "kpi" in obj.tags:
+                return "kpi"
+            return None
 
-        def flush():
-            if len(run) > 1 or (run and compact):
-                for obj in run:
-                    if obj.styles.get("flex") != "1 1 140px" or obj.styles.get("min-width") != "0":
-                        obj.styles = {**obj.styles, "flex": "1 1 140px", "min-width": "0"}
-                key = tuple(id(obj) for obj in run)
-                row = existing_rows.get(key)
-                if row is None:
-                    row = pn.FlexBox(
-                        *run,
-                        flex_wrap="wrap",
-                        align_items="stretch",
-                        gap="12px",
-                        margin=0,
-                        sizing_mode="stretch_width",
-                        css_classes=["fd-report-kpis"],
-                    )
-                row.justify_content = "center" if compact else "flex-start"
-                row.stylesheets = (
-                    [f".fd-report-kpi {{ max-width: {KPI_MAX_WIDTH}px !important; }}"]
-                    if compact
-                    else []
-                )
-                rows.append(row)
-            else:
+        for kind, group in itertools.groupby(objects, key=row_kind):
+            run = list(group)
+            if kind is None or (kind == "kpi" and len(run) == 1):
                 rows.extend(run)
-            run.clear()
-
-        for obj in objects:
-            if "kpi" in (getattr(obj, "tags", None) or []):
-                run.append(obj)
                 continue
-            flush()
-            if isinstance(obj, pn.Column) and "fd-report-section" in obj.css_classes:
-                desired = self._row_kpis(list(obj.objects), list(obj.objects))
-                if list(obj.objects) != desired:
-                    obj.objects = desired
-            rows.append(obj)
-        flush()
+            for obj in run:
+                if obj.styles.get("flex") != "1 1 140px" or obj.styles.get("min-width") != "0":
+                    obj.styles = {**obj.styles, "flex": "1 1 140px", "min-width": "0"}
+            key = tuple(id(obj) for obj in run)
+            row = existing_rows.get(key)
+            if row is None:
+                row = pn.FlexBox(
+                    *run,
+                    flex_wrap="wrap",
+                    align_items="stretch",
+                    gap="12px",
+                    margin=0,
+                    sizing_mode="stretch_width",
+                    css_classes=["fd-report-kpis"],
+                )
+            rows.append(row)
         return rows
 
     def _group(self, group_id: str) -> list[Viewable]:
@@ -1918,7 +1909,7 @@ class ReportView(Viewer):
         cached = self._group_sections.get(group_id)
         if cached is None:
             heading = self._heading(title, 1)
-            body = members if self._authoring else self._row_kpis(members)
+            body = members if self._authoring else self._rows(members)
             section = self._section(
                 heading,
                 *body,
@@ -1928,7 +1919,7 @@ class ReportView(Viewer):
             return [section]
         section, heading = cached
         self._sync_heading(heading, title)
-        body = members if self._authoring else self._row_kpis(members, list(section.objects[1:]))
+        body = members if self._authoring else self._rows(members, list(section.objects[1:]))
         objects = [heading, *body]
         if list(section.objects) != objects:
             section.objects = objects
@@ -1975,7 +1966,7 @@ class ReportView(Viewer):
             meta_row = pn.FlexBox(*meta, align_items="center", gap="8px", margin=0)
             header = self._section(heading, meta_row, step=2)
             empty = self._caption("The nodes this request made are no longer here.")
-            body = nodes if self._authoring else self._row_kpis(nodes)
+            body = nodes if self._authoring else self._rows(nodes)
             section = self._section(
                 header,
                 *(body or [empty]),
@@ -2003,7 +1994,7 @@ class ReportView(Viewer):
             if made_by_agent is not None:
                 meta.append(self._how_made_button(made_by_agent))
             cached["meta"].objects = meta
-        body = nodes if self._authoring else self._row_kpis(nodes, list(section.objects[1:]))
+        body = nodes if self._authoring else self._rows(nodes, list(section.objects[1:]))
         objects = [cached["header"], *(body or [cached["empty"]])]
         if list(section.objects) != objects:
             section.objects = objects

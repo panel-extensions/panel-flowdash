@@ -14,6 +14,7 @@ class Heading:
 
     text: str
     level: int = 1
+    node: str | None = None
 
 
 @dataclass
@@ -149,7 +150,7 @@ class ExportDocument:
     title: str
     provenance: Provenance
     blocks: list[Block] = field(default_factory=list)
-    compact_rows: bool = False
+    compact_widths: dict[str, int] = field(default_factory=dict)
 
     def walk(self) -> t.Iterator[Block]:
         """Yield every block, those in sections included, in document order."""
@@ -166,7 +167,7 @@ class ExportDocument:
         """Return the document as JSON-serializable data, bytes as base64 and each block with its ``type``."""
         return {
             "title": self.title,
-            **({"compact_rows": True} if self.compact_rows else {}),
+            **({"compact_widths": self.compact_widths} if self.compact_widths else {}),
             "provenance": {
                 **asdict(self.provenance),
                 "generated_at": self.provenance.generated_at.isoformat(),
@@ -179,6 +180,8 @@ def _block_dict(block: Block) -> dict[str, t.Any]:
     data: dict[str, t.Any] = {"type": type(block).__name__}
     for f in fields(block):
         value = getattr(block, f.name)
+        if isinstance(block, Heading) and f.name == "node" and value is None:
+            continue
         if isinstance(value, bytes):
             value = base64.b64encode(value).decode("ascii")
         elif f.name == "blocks":

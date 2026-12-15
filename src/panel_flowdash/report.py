@@ -36,6 +36,7 @@ import typing as t
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 
+from panel_flowdash.auto_layout import layout_rows
 from panel_flowdash.groups import GroupError, check_group_id
 from panel_flowdash.port_types import conversion, convert_value, table_conversion
 from panel_flowdash.text_fill import (
@@ -504,6 +505,38 @@ def shows_table(editor: FlowDash, item: dict, block: Mapping) -> bool:
     # A chart on an untyped output, e.g. a HoloViews image, is shown as the view draws it.
     state = editor.graph.get_state(item["instance_id"])
     return describe_object(getattr(state, spec.outputs[0].name, None)) is None
+
+
+def first_row_widths(editor: FlowDash, report: ResolvedReport) -> dict[str, int]:
+    """Width limits for the first row of tiles, ignoring introductory report prose."""
+    if not editor.settings.compact_rows:
+        return {}
+    items = {item["instance_id"]: item for item in editor._tile_items}
+    nodes = {}
+    for block in report.blocks:
+        kind = block_kind(block)
+        if nodes and (kind != "node" or block.get("page_break")):
+            break
+        if kind == "node":
+            nodes.setdefault(block["node"], block)
+        elif kind == "group":
+            nodes = dict.fromkeys(group_members(editor, block["group"]), block)
+        elif kind == "turn":
+            nodes = dict.fromkeys(turn_outputs(editor, block["turn"]), block)
+        if nodes and kind != "node":
+            break
+
+    layout = {entry["instance_id"]: entry for entry in editor.layout}
+    rows = layout_rows([layout.get(iid, {"instance_id": iid}) for iid in nodes if iid in items])
+    limits = {}
+    for entry in rows[0] if rows else []:
+        iid = entry["instance_id"]
+        item = items[iid]
+        limit = editor._compact_width(item)
+        if limit is None or shows_table(editor, item, nodes[iid]):
+            break
+        limits[iid] = limit
+    return limits
 
 
 def report_blocks(editor: FlowDash) -> ResolvedReport:

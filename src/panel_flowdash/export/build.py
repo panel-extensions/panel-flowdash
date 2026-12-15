@@ -826,6 +826,8 @@ class _Builder:
                 if editor._tile_box(item).kind == "kpi":
                     blocks = _kpi_from(blocks)
         for b in blocks:
+            if isinstance(b, Heading) and instance_id not in self.compact_widths:
+                continue
             if getattr(b, "node", None) is None and hasattr(b, "node"):
                 b.node = name
         if (warning := editor.provenance_warning(instance_id)) is not None:
@@ -854,10 +856,19 @@ class _Builder:
         return None
 
     def build(self) -> ExportDocument:
-        from panel_flowdash.report import block_kind, group_members, report_blocks, turn_outputs
+        from panel_flowdash.report import (
+            block_kind,
+            first_row_widths,
+            group_members,
+            report_blocks,
+            turn_outputs,
+        )
 
         editor = self.editor
         resolved = report_blocks(editor)
+        self.compact_widths = (
+            first_row_widths(editor, resolved) if self.format in (None, "html") else {}
+        )
         body = {b["node"] for b in resolved.blocks if "node" in b}
         filters = [iid for iid in resolved.filters if iid not in body]
         self.used.update(filters)
@@ -913,7 +924,7 @@ class _Builder:
             title=resolved.title,
             provenance=self.provenance(filters),
             blocks=top,
-            compact_rows=editor.settings.compact_rows,
+            compact_widths={self.names[iid]: width for iid, width in self.compact_widths.items()},
         )
 
     def turn(self, turn, turn_outputs) -> list[Block]:

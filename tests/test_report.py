@@ -521,25 +521,42 @@ class TestOps:
 
 
 class TestReportView:
-    @pytest.mark.parametrize("count", [1, 2, 4])
-    def test_compact_rows_group_only_consecutive_kpis(self, editor, count):
-        view = editor.report_view
-        kpis = [pn.Spacer(tags=["kpi"]) for _ in range(count)]
-        chart = pn.Spacer(tags=["chart"])
+    @pytest.mark.parametrize("first", ["intro", "solo"])
+    def test_compact_only_the_first_row_of_report_tiles(self, editor, first):
+        editor.set_report({"blocks": [{"node": first}, {"group": "regional"}, {"node": "pick"}]})
         editor.settings.compact_rows = True
-        row, other = view._row_kpis([*kpis, chart])
-        assert row.objects == kpis
-        assert row.justify_content == "center"
-        assert other is chart
-
+        editor.editable = False
+        editor.surface = "report"
+        view = editor.report_view
+        view.sync()
+        assert view._node_wrappers[first].max_width == (480 if first == "intro" else None)
+        assert view._node_wrappers["pick"].max_width is None
         editor.settings.compact_rows = False
-        ordinary, _ = view._row_kpis([*kpis, chart], [row, chart])
-        if count == 1:
-            assert ordinary is kpis[0]
-        else:
-            assert ordinary is row
-            assert ordinary.justify_content == "flex-start"
-            assert not ordinary.stylesheets
+        view.sync()
+        assert view._node_wrappers[first].max_width is None
+
+    def test_a_second_row_of_the_same_kind_does_not_compact(self):
+        editor = FlowDash(notifications=False, editable=False, compact_rows=True)
+        editor.import_dashboard("""\
+flowdash: 1
+title: Totals
+nodes:
+  a: {component: Widgets/KPI, position: [0, 0]}
+  b: {component: Widgets/KPI, position: [300, 0]}
+  c: {component: Widgets/KPI, position: [600, 0]}
+layout:
+  tiles:
+  - {node: a, width: 50}
+  - {node: b, width: 50}
+  - {node: c, width: 100}
+""")
+        editor.surface = "report"
+        view = editor.report_view
+        view.sync()
+        row, later = view._blocks.objects
+        assert [obj.max_width for obj in row.objects] == [320, 320]
+        assert row.justify_content == "flex-start"
+        assert later.max_width is None
 
     def test_values_are_marked_as_chips_and_stay_literal(self, editor):
         html = render_report_text(editor, "In {{ m.label }} x", value_class="v")
