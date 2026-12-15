@@ -1,6 +1,6 @@
 import re
 
-import panel_material_ui as pmui
+import panel as pn
 import pytest
 
 import panel_flowdash.ui
@@ -226,7 +226,7 @@ class TestViewStylesheets:
     def test_report_contents_fit_beside_the_rail_and_gutters(self):
         side = AssetSheet("report-side").text()
         assert f"@media {below('xl')}" in side
-        width = BREAKPOINTS["xl"] - pmui.Page.rail_width - 2 * GUTTER["wide"]
+        width = BREAKPOINTS["xl"] - pn.ui.Page.rail_width - 2 * GUTTER["wide"]
         assert f"@container (max-width: {width - 0.05}px)" in side
 
     @pytest.mark.parametrize(("name", "width"), [("keys", 780), ("toggle", 960), ("counts", 520)])
