@@ -38,8 +38,8 @@ from panel_flowdash.transforms import parse_transform, summarize_transform
 from panel_flowdash.ui.choice_widgets import form_widgets, setting_choices, widgets_key
 from panel_flowdash.ui.code_field import CodeField
 from panel_flowdash.ui.column_types import column_icon_html
+from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.config_draft import ConfigDraft
-from panel_flowdash.ui.dashboard_bar import PHONE_TOUCH_CSS
 from panel_flowdash.ui.dock_handle import DockHandle
 from panel_flowdash.ui.input_editor import LiteralEditor
 from panel_flowdash.ui.input_rows import InputRows, IssueList
@@ -1822,7 +1822,7 @@ class Inspector(Viewer):
             margin=0,
             sx=_TABS_SX,
             css_classes=["fd-sidecar-tabs"],
-            stylesheets=[PHONE_TOUCH_CSS],
+            stylesheets=[stylesheet("phone-touch")],
         )
         # The Data tab runs the components' preview hooks, which may query, only while it is shown.
         self._node_tabs = tabs

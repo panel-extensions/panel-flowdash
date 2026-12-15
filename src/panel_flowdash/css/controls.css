@@ -1,0 +1,51 @@
+:host(.fd-controls-bar) {
+  padding-top: 12px;
+}
+
+:host(.fd-controls-sticky) {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--mui-palette-background-default, #fff);
+}
+
+:host(.fd-control-drag) {
+  position: absolute;
+  left: -6px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+}
+.fd-control-handle {
+  font-family: "Material Icons";
+  font-size: 1rem;
+  line-height: 24px;
+  width: 16px;
+  height: 24px;
+  overflow: hidden;
+  cursor: grab;
+  color: var(--mui-palette-text-secondary, #666);
+  opacity: 0.6;
+  user-select: none;
+  touch-action: none;
+}
+.fd-control-handle:hover {
+  opacity: 1;
+}
+
+@media (max-width: 899.95px) {
+  :host(:not(.fd-narrow-known)) .fd-controls-panel {
+    display: none !important;
+  }
+  .fd-controls-panel {
+    position: absolute !important;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 5;
+    max-width: 85vw;
+    background: var(--fd-surface-overlay, var(--mui-palette-background-paper));
+    background-image: var(--mui-overlays-8, none);
+    box-shadow: var(--fd-shadow-overlay, var(--mui-shadows-8));
+  }
+}

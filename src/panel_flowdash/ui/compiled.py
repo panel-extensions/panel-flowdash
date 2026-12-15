@@ -9,7 +9,7 @@ import os
 import pathlib
 import shutil
 import typing as t
-from functools import lru_cache
+from functools import cache, lru_cache
 
 from bokeh.document import Document
 from bokeh.embed.bundle import extension_dirs
@@ -128,6 +128,23 @@ def save_offline(view: Viewable, filename: pathlib.Path) -> None:
     save(doc, filename, resources="inline", template_variables=links)
 
 
+def css_url(name: str, doc: Document | None) -> str | None:
+    """Return the sheet URL, or None when a standalone document needs inline CSS."""
+    url = asset_url(DIST_PATH / "css" / f"{name}.css", doc)
+    return None if url.startswith("./static/extensions/") else url
+
+
+@cache
+def css_text(name: str) -> str:
+    """Keep raw CSS available to standalone documents and hosts that combine sheets."""
+    return (DIST_PATH.parent / "css" / f"{name}.css").read_text(encoding="utf-8")
+
+
+def stylesheet(name: str) -> str:
+    """Resolve an ordinary Panel widget's instance stylesheet in the current session."""
+    return css_url(name, state.curdoc) or css_text(name)
+
+
 class AssetStylesheets:
     """Resolve flowdash: names in instance stylesheets before Panel shares them by URL."""
 
@@ -135,14 +152,9 @@ class AssetStylesheets:
         for i, sheet in enumerate(properties.get("stylesheets", [])):
             if not isinstance(sheet, str) or not sheet.startswith("flowdash:"):
                 continue
-            path = DIST_PATH / "css" / (sheet.removeprefix("flowdash:") + ".css")
-            url = asset_url(path, doc)
-            # A standalone HTML file has no server to answer extension requests.
-            properties["stylesheets"][i] = (
-                path.read_text(encoding="utf-8")
-                if url.startswith("./static/extensions/")
-                else imported_stylesheet(url)
-            )
+            name = sheet.removeprefix("flowdash:")
+            url = css_url(name, doc)
+            properties["stylesheets"][i] = imported_stylesheet(url) if url else css_text(name)
         super()._resolve_stylesheets(properties, doc)
 
 

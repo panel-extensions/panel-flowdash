@@ -1,0 +1,12 @@
+:host {
+  height: auto;
+  max-height: none;
+  flex: 0 0 auto;
+}
+[class*="bk-"] {
+  height: auto;
+  max-height: none;
+  flex: 0 0 auto;
+  min-width: 0 !important;
+  max-width: 100% !important;
+}

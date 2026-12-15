@@ -14,7 +14,7 @@ from panel.custom import JSComponent
 from panel.viewable import Viewer
 
 from panel_flowdash.groups import component_nodes
-from panel_flowdash.ui.dashboard_bar import PHONE_TOUCH_CSS
+from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.node_card import NodeCard
 from panel_flowdash.ui.tile_layout import GRID_COLUMNS, layout_summary
 from panel_flowdash.ui.tokens import m
@@ -255,7 +255,7 @@ class StatusBar(Viewer):
                 "minHeight": 0,
                 "& .MuiButton-startIcon": {"ml": 0, "mr": "4px"},
             },
-            stylesheets=[PHONE_TOUCH_CSS],
+            stylesheets=[stylesheet("phone-touch")],
         )
         self.issues_button.on_click(self._on_issues_clicked)
         self.counts = pmui.Typography(
@@ -309,7 +309,7 @@ class StatusBar(Viewer):
             margin=0,
             align="center",
             styles={"flex": "none"},
-            stylesheets=[PHONE_TOUCH_CSS],
+            stylesheets=[stylesheet("phone-touch")],
         )
         self.minimap_toggle.link(flow, value="show_minimap", bidirectional=True)
         settings = self.editor.settings
@@ -322,7 +322,7 @@ class StatusBar(Viewer):
             margin=0,
             align="center",
             styles={"flex": "none"},
-            stylesheets=[_VIEW_TOGGLE_CSS, PHONE_TOUCH_CSS],
+            stylesheets=[_VIEW_TOGGLE_CSS, stylesheet("phone-touch")],
             sx=_VIEW_TOGGLE_SX,
         )
         # Like the minimap, a view of this session only, which starts from the dashboard's setting.
@@ -345,7 +345,7 @@ class StatusBar(Viewer):
             margin=0,
             align="center",
             styles={"flex": "none"},
-            stylesheets=[_VIEW_TOGGLE_CSS, PHONE_TOUCH_CSS],
+            stylesheets=[_VIEW_TOGGLE_CSS, stylesheet("phone-touch")],
             sx=_VIEW_TOGGLE_SX,
         )
         self.collapse_toggle.param.watch(self._on_collapse_toggled, "value")

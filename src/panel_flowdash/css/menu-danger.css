@@ -1,0 +1,5 @@
+.MuiMenu-list .MuiMenuItem-root:last-of-type,
+.MuiMenu-list .MuiMenuItem-root:last-of-type > .MuiIcon-root:first-child,
+.MuiMenu-list .MuiMenuItem-root:last-of-type > .MuiSvgIcon-root:first-child {
+  color: var(--mui-palette-error-main);
+}

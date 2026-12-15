@@ -1,0 +1,146 @@
+/* A tooltip over the next action must not take its click. */
+:host(.fd-passive) .MuiTooltip-popper { pointer-events: none !important; }
+
+@media (max-width: 599.95px) {
+  :host(.fd-hide-phone) { display: none !important; }
+}
+@media (max-width: 899.95px) {
+  :host(.fd-in-menu) { display: none !important; }
+}
+
+/* The edit actions are always icons. Their hosts show a disabled button's name. */
+:host(.fd-save), :host(.fd-discard) {
+  .MuiButton-root, .MuiToggleButton-root {
+    font-size: 0 !important;
+    min-width: 0 !important;
+  }
+  .MuiButton-startIcon { margin: 0 !important; }
+  .MuiButton-root .material-icons, .MuiToggleButton-root .material-icons {
+    font-size: 1.25rem !important;
+    height: calc(0.8125rem * 1.75) !important;
+    line-height: calc(0.8125rem * 1.75) !important;
+  }
+  --fd-arrow: "";
+}
+:host(.fd-save) { --fd-tip: "Save"; }
+:host(.fd-discard) { --fd-tip: "Discard"; }
+
+/* A host header follows its container. In a separate row the controls follow
+   the viewport, so they switch with the overflow menu despite the rail. */
+@container fd-bar (max-width: 899.95px) {
+  :host(.fd-save-state:not(.fd-window)) .MuiTypography-root { font-size: 0 !important; }
+  :host(.fd-save-state:not(.fd-window)) .MuiTypography-root::before { margin-right: 0 !important; }
+  :host(.fd-health-chip:not(.fd-window)) .MuiButton-root { font-size: 0 !important; gap: 0 !important; }
+  :host(.fd-done:not(.fd-window)) {
+    .MuiButton-root, .MuiToggleButton-root {
+      font-size: 0 !important;
+      min-width: 0 !important;
+    }
+    .MuiButton-startIcon { margin: 0 !important; }
+    .MuiButton-root .material-icons, .MuiToggleButton-root .material-icons {
+      font-size: 1.25rem !important;
+      height: calc(0.8125rem * 1.75) !important;
+      line-height: calc(0.8125rem * 1.75) !important;
+    }
+  }
+}
+
+@container fd-bar (max-width: 1199.95px) {
+  :host(.fd-view-action:not(.fd-window)) {
+    .MuiButton-root, .MuiToggleButton-root {
+      font-size: 0 !important;
+      min-width: 0 !important;
+    }
+    .MuiButton-startIcon { margin: 0 !important; }
+    .MuiButton-root .material-icons, .MuiToggleButton-root .material-icons {
+      font-size: 1.25rem !important;
+      height: calc(0.8125rem * 1.75) !important;
+      line-height: calc(0.8125rem * 1.75) !important;
+    }
+    .MuiToggleButton-root {
+      --fd-tip: attr(aria-label);
+      --fd-arrow: "";
+    }
+  }
+}
+
+@container fd-bar (max-width: 1535.95px) {
+  :host(.fd-edit-action:not(.fd-window)) {
+    .MuiButton-root, .MuiToggleButton-root {
+      font-size: 0 !important;
+      min-width: 0 !important;
+    }
+    .MuiButton-startIcon { margin: 0 !important; }
+    .MuiButton-root .material-icons, .MuiToggleButton-root .material-icons {
+      font-size: 1.25rem !important;
+      height: calc(0.8125rem * 1.75) !important;
+      line-height: calc(0.8125rem * 1.75) !important;
+    }
+    .MuiToggleButton-root {
+      --fd-tip: attr(aria-label);
+      --fd-arrow: "";
+    }
+  }
+}
+
+@media (max-width: 899.95px) {
+  :host(.fd-save-state.fd-window) .MuiTypography-root { font-size: 0 !important; }
+  :host(.fd-save-state.fd-window) .MuiTypography-root::before { margin-right: 0 !important; }
+  :host(.fd-health-chip.fd-window) .MuiButton-root { font-size: 0 !important; gap: 0 !important; }
+  :host(.fd-done.fd-window) {
+    .MuiButton-root, .MuiToggleButton-root {
+      font-size: 0 !important;
+      min-width: 0 !important;
+    }
+    .MuiButton-startIcon { margin: 0 !important; }
+    .MuiButton-root .material-icons, .MuiToggleButton-root .material-icons {
+      font-size: 1.25rem !important;
+      height: calc(0.8125rem * 1.75) !important;
+      line-height: calc(0.8125rem * 1.75) !important;
+    }
+  }
+}
+
+@media (max-width: 1199.95px) {
+  :host(.fd-view-action.fd-window) {
+    .MuiButton-root, .MuiToggleButton-root {
+      font-size: 0 !important;
+      min-width: 0 !important;
+    }
+    .MuiButton-startIcon { margin: 0 !important; }
+    .MuiButton-root .material-icons, .MuiToggleButton-root .material-icons {
+      font-size: 1.25rem !important;
+      height: calc(0.8125rem * 1.75) !important;
+      line-height: calc(0.8125rem * 1.75) !important;
+    }
+    .MuiToggleButton-root {
+      --fd-tip: attr(aria-label);
+      --fd-arrow: "";
+    }
+  }
+}
+
+@media (max-width: 1535.95px) {
+  :host(.fd-edit-action.fd-window) {
+    .MuiButton-root, .MuiToggleButton-root {
+      font-size: 0 !important;
+      min-width: 0 !important;
+    }
+    .MuiButton-startIcon { margin: 0 !important; }
+    .MuiButton-root .material-icons, .MuiToggleButton-root .material-icons {
+      font-size: 1.25rem !important;
+      height: calc(0.8125rem * 1.75) !important;
+      line-height: calc(0.8125rem * 1.75) !important;
+    }
+    .MuiToggleButton-root {
+      --fd-tip: attr(aria-label);
+      --fd-arrow: "";
+    }
+  }
+}
+
+:host(.fd-fullscreen-chip) .MuiTypography-root {
+  display: inline-flex;
+  align-items: center;
+}
+:host(.fd-fullscreen-chip) p { margin: 0; }

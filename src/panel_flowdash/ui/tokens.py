@@ -8,6 +8,7 @@ dicts and component stylesheets all draw from the same scale.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from types import MappingProxyType
 
 #: The spacing scale in px, indexed by step: ``SPACE[5] == 16``.
@@ -295,15 +296,5 @@ def css_variables() -> dict[str, str]:
     return props
 
 
-def _token_css() -> str:
-    body = "\n".join(f"  {name}: {value};" for name, value in css_variables().items())
-    return (
-        f":root {{\n{body}\n}}\n"
-        f"@media (min-width: {BREAKPOINTS['md']}px) {{\n"
-        f"  :root {{ --fd-gutter: {GUTTER['wide']}px; }}\n"
-        "}\n"
-    )
-
-
-#: The token stylesheet, global CSS for the document head.
-TOKEN_CSS = _token_css()
+#: The document stylesheet as text for hosts that supply raw CSS.
+TOKEN_CSS = (Path(__file__).parents[1] / "css/tokens.css").read_text(encoding="utf-8")

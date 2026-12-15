@@ -190,21 +190,21 @@ class TestPage:
     def _app(self, tmp_path, **params):
         return FlowDashApp(registry={}, project_dir=tmp_path, store=MemoryAssetStore(), **params)
 
-    def test_the_page_carries_the_token_stylesheet(self, tmp_path):
+    def test_a_standalone_page_inlines_the_token_stylesheet(self, tmp_path):
         app = self._app(tmp_path)
-        assert app._page.config.raw_css[0] == TOKEN_CSS
+        assert app._page.resolve_resources()["raw_css"][0] == TOKEN_CSS
 
     def test_page_options_raw_css_comes_after_the_tokens(self, tmp_path):
         app = self._app(tmp_path, page_options={"raw_css": [":root { --x: 1; }"]})
-        assert app._page.config.raw_css == [TOKEN_CSS, ":root { --x: 1; }"]
+        assert app._page.resolve_resources()["raw_css"] == [TOKEN_CSS, ":root { --x: 1; }"]
 
     def test_raw_css_none_is_no_extra_css(self, tmp_path):
         app = self._app(tmp_path, page_options={"raw_css": None})
-        assert app._page.config.raw_css == [TOKEN_CSS]
+        assert app._page.resolve_resources()["raw_css"] == [TOKEN_CSS]
 
     def test_a_single_raw_css_string_is_kept(self, tmp_path):
         app = self._app(tmp_path, page_options={"raw_css": ":root { --x: 1; }"})
-        assert app._page.config.raw_css == [TOKEN_CSS, ":root { --x: 1; }"]
+        assert app._page.resolve_resources()["raw_css"] == [TOKEN_CSS, ":root { --x: 1; }"]
 
 
 class TestPx:

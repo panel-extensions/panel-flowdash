@@ -69,7 +69,8 @@ from panel_flowdash.queryable import (
 )
 from panel_flowdash.ui.chips import chip as role_chip
 from panel_flowdash.ui.column_types import COLUMN_ICON_CSS, column_label, column_type
-from panel_flowdash.ui.controls_bar import _INLINE, _full_row_on_phone, compact_inputs
+from panel_flowdash.ui.compiled import stylesheet
+from panel_flowdash.ui.controls_bar import compact_inputs
 from panel_flowdash.ui.menus import menu_stylesheets
 
 logger = logging.getLogger(__name__)
@@ -947,7 +948,7 @@ class FilterBar(Viewer):
         self._row = pn.FlexBox(
             margin=0,
             css_classes=["fd-filter-bar"],
-            stylesheets=[_INLINE],
+            stylesheets=[stylesheet("controls-inline")],
         )
         self.filters._bars.add(self)
         self.filters.param.watch(self._on_filters, ["filters", "revision", "shared"])
@@ -1030,9 +1031,9 @@ class FilterBar(Viewer):
                     margin=0,
                     width=_FILTER_WIDTH + 20,
                     styles={"position": "relative"},
-                    css_classes=["fd-filter"],
+                    css_classes=["fd-filter", "fd-control-full"],
                     # On a phone a filter takes the row, as the controls beside it do.
-                    stylesheets=[_full_row_on_phone(0)],
+                    stylesheets=[stylesheet("control-row")],
                 )
                 cached = self._widgets[column] = (widget, wrapper)
             widget, wrapper = cached

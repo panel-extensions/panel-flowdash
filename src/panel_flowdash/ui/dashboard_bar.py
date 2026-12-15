@@ -16,13 +16,14 @@ from panel.viewable import Viewer
 
 from panel_flowdash.asset_store import DASHBOARD_KIND
 from panel_flowdash.ui.chips import chip, chip_sx
+from panel_flowdash.ui.compiled import css_text, stylesheet
 from panel_flowdash.ui.dialogs import cancel_button, dialog_actions, primary_button
 from panel_flowdash.ui.health import DashboardHealth
 from panel_flowdash.ui.health_popover import HealthPopover
 from panel_flowdash.ui.lineage import lineage_pane, show as show_lineage
 from panel_flowdash.ui.menus import menu_stylesheets
 from panel_flowdash.ui.text import escape_markdown, markdown_pane
-from panel_flowdash.ui.tokens import BAR_CONTAINER, BAR_CONTAINER_STYLE, BREAKPOINTS, bar_below
+from panel_flowdash.ui.tokens import BAR_CONTAINER, BAR_CONTAINER_STYLE, BREAKPOINTS
 from panel_flowdash.util import close_dialog, confirm, open_dialog
 
 if t.TYPE_CHECKING:
@@ -52,15 +53,14 @@ EDIT_COMPACT_BREAKPOINT = BREAKPOINTS["xl"]
 # has room for the title, the health chip or save state, Save, the toolbar
 # extras and the overflow menu, so the other actions move into that menu.
 PHONE_BREAKPOINT = BREAKPOINTS["sm"]
+
+# Raw CSS for hosts that build their own toolbar rather than using DashboardBar.
 HIDE_ON_PHONE = (
     f"@media (max-width: {PHONE_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
 )
-
-# For the buttons opening the phone's bottom sheets. CSS, so a phone never shows
-# the wrong ones before the server knows the window's width.
-SHOW_ON_PHONE = (
-    f"@media (min-width: {PHONE_BREAKPOINT}px) {{ :host {{ display: none !important; }} }}"
-)
+SHOW_ON_PHONE = css_text("phone-only")
+PHONE_TOUCH_CSS = css_text("phone-touch")
+PASSIVE_TOOLTIP_CSS = ".MuiTooltip-popper { pointer-events: none !important; }"
 
 
 def hide_on_phone(css_class: str) -> str:
@@ -77,12 +77,6 @@ def hide_on_phone(css_class: str) -> str:
         f"{{ .{css_class} {{ display: none !important; }} }}"
     )
 
-
-# On phones the buttons left on screen are 44 px touch targets, as are tabs.
-PHONE_TOUCH_CSS = (
-    f"@media (max-width: {PHONE_BREAKPOINT - 0.05}px) {{ "
-    ".MuiButtonBase-root, .MuiTabs-root { min-width: 44px !important; min-height: 44px !important; } }"
-)
 
 _BREAKPOINT_ORDER = ("xs", "sm", "md", "lg", "xl")
 
@@ -204,10 +198,6 @@ def icon_only_below(width: int, disabled_tooltip: str | None = None) -> str:
 
 ICON_ONLY_WHEN_COMPACT = icon_only_below(COMPACT_BREAKPOINT)
 
-# Material UI opens a button's tooltip beside it, over the next action in the
-# row, and the tooltip takes the pointer: it would swallow a click on that action.
-PASSIVE_TOOLTIP_CSS = ".MuiTooltip-popper { pointer-events: none !important; }"
-
 # Done keeps its label longer than the view actions: its eye icon alone does not say
 # it ends editing. Below this width the title and save state need the room.
 DONE_COMPACT_BREAKPOINT = BREAKPOINTS["md"]
@@ -216,25 +206,14 @@ DONE_COMPACT_BREAKPOINT = BREAKPOINTS["md"]
 # menu, so the title keeps its room. The menu's entries follow Page.breakpoint,
 # so these rules do too.
 SETTINGS_MENU_BREAKPOINT = BREAKPOINTS["md"]
-_SETTINGS_IN_MENU = f"@media (max-width: {SETTINGS_MENU_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
 
 # Below this window width Full screen and Comments leave the view actions for
 # the overflow menu, so the title and its info button keep their room.
 VIEW_MENU_BREAKPOINT = BREAKPOINTS["md"]
 HIDE_BELOW_VIEW_MENU = f"@media (max-width: {VIEW_MENU_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
 
-
-def _icon_only(tooltip: str) -> str:
-    """Return a stylesheet showing only a button's icon at any width, its label as the tooltip when disabled."""
-    return _follow_window(icon_only_below(100_000, disabled_tooltip=tooltip), True)
-
-
-_DONE_ICON_ONLY = icon_only_below(DONE_COMPACT_BREAKPOINT)
-
 # Icon buttons are as tall as the text buttons beside them.
 _ICON_BUTTON_SX = {"p": f"calc(({LABEL_LINE_HEIGHT} + 12px - 20px) / 2)"}
-_ICON_ONLY_WHEN_NARROW = icon_only_below(EDIT_COMPACT_BREAKPOINT)
-_COMPACT_STYLESHEETS = (ICON_ONLY_WHEN_COMPACT, _ICON_ONLY_WHEN_NARROW)
 
 # The toggle groups are as tall as the outlined buttons beside them.
 _TOGGLE_SX = {
@@ -311,21 +290,14 @@ _DIRTY_DOT_SX = {
 # Below this width the save state gives its room in the top bar to the edit
 # actions: only the dot of unsaved changes shows, its text stays for screen readers.
 SAVE_STATE_TEXT_BREAKPOINT = BREAKPOINTS["md"]
-_SAVE_STATE_DOT_ONLY = bar_below(
-    "md",
-    ".MuiTypography-root { font-size: 0 !important; } "
-    ".MuiTypography-root::before { margin-right: 0 !important; }",
-)
 
 _BAR_QUERY = f"@container {BAR_CONTAINER} "
 
 
 def _follow_window(style, window: bool):
-    """Return a stylesheet or sx whose top bar container queries follow the window when *window*."""
+    """Make the sx container queries follow the window when the bar has its own row."""
     if not window:
         return style
-    if isinstance(style, str):
-        return style.replace(_BAR_QUERY, "@media ")
     return {
         key.replace(_BAR_QUERY, "@media "): _follow_window(value, window)
         if isinstance(value, dict)
@@ -560,11 +532,14 @@ class DashboardBar(Viewer):
                 "fontWeight": 500,
             },
         )
+        actions = stylesheet("bar-actions")
+        tooltips = stylesheet("bar-tooltips")
         self.save_state = pmui.Typography(
             variant="caption",
             sx=_SAVE_STATE_SX,
             margin=0,
-            stylesheets=[_SAVE_STATE_DOT_ONLY],
+            css_classes=["fd-save-state"],
+            stylesheets=[actions],
         )
         self.info_button = pmui.IconButton(
             icon="info_outline",
@@ -572,10 +547,10 @@ class DashboardBar(Viewer):
             margin=0,
             color="default",
             description="About this dashboard",
-            css_classes=["fd-description"],
+            css_classes=["fd-description", "fd-hide-phone"],
             sx={"color": "text.secondary"},
             # On a phone the overflow menu opens the popup, so the title keeps its room.
-            stylesheets=[HIDE_ON_PHONE],
+            stylesheets=[actions],
         )
         self.info_button.on_click(self._on_info_click)
         self._about = pmui.Typography(
@@ -625,7 +600,7 @@ class DashboardBar(Viewer):
             selected=True,
             icon="description",
             visible=False,
-            css_classes=["fd-sibling-chip"],
+            css_classes=["fd-sibling-chip", "fd-in-menu"],
             sx={
                 **base_sibling_sx,
                 "maxWidth": "240px",
@@ -636,7 +611,7 @@ class DashboardBar(Viewer):
                     "whiteSpace": "nowrap",
                 },
             },
-            stylesheets=[HIDE_BELOW_VIEW_MENU],
+            stylesheets=[actions],
         )
         self.sibling_chip.on_click(self._on_sibling_chip_click)
         self.refresh_text = ""
@@ -651,7 +626,8 @@ class DashboardBar(Viewer):
             margin=(0, 0, 0, 4),
             description="Refresh now",
             sx={"borderTopRightRadius": 0, "borderBottomRightRadius": 0},
-            stylesheets=[PASSIVE_TOOLTIP_CSS, ICON_ONLY_WHEN_COMPACT, HIDE_ON_PHONE],
+            css_classes=["fd-passive", "fd-view-action", "fd-hide-phone"],
+            stylesheets=[actions],
         )
         self.refresh_button.on_click(lambda _event: editor.trigger_refresh())
         self.refresh_period = pmui.MenuButton(
@@ -668,7 +644,8 @@ class DashboardBar(Viewer):
                 "whiteSpace": "nowrap",
                 "color": "text.secondary",
             },
-            stylesheets=[PASSIVE_TOOLTIP_CSS, HIDE_ON_PHONE, *menu_stylesheets()],
+            css_classes=["fd-passive", "fd-hide-phone"],
+            stylesheets=[actions, *menu_stylesheets()],
         )
         self.refresh_period.on_click(self._on_period_chosen)
         # The browser handles the click, as full screen needs the user's gesture.
@@ -678,9 +655,9 @@ class DashboardBar(Viewer):
             size="small",
             margin=(0, 4),
             align="center",
-            css_classes=[pmui.Fullscreen.TOGGLE_CLASS],
             sx=_ICON_BUTTON_SX,
-            stylesheets=[PASSIVE_TOOLTIP_CSS, HIDE_BELOW_VIEW_MENU],
+            css_classes=[pmui.Fullscreen.TOGGLE_CLASS, "fd-passive", "fd-in-menu"],
+            stylesheets=[actions],
         )
         self._syncing = False
         self.ask_button = pmui.Toggle(
@@ -690,9 +667,9 @@ class DashboardBar(Viewer):
             value=editor.ask,
             margin=(0, 4),
             description="Ask about this dashboard",
-            css_classes=["fd-ask-toggle"],
             sx=_ASK_SX,
-            stylesheets=[PASSIVE_TOOLTIP_CSS, ICON_ONLY_WHEN_COMPACT, HIDE_ON_PHONE],
+            css_classes=["fd-ask-toggle", "fd-passive", "fd-hide-phone", "fd-view-action"],
+            stylesheets=[actions, tooltips],
         )
         self.ask_button.param.watch(self._on_ask_toggled, "value")
         self.edit_button = pmui.Button(
@@ -702,8 +679,8 @@ class DashboardBar(Viewer):
             size="small",
             margin=(0, 4),
             description="Edit",
-            css_classes=["fd-edit-button"],
-            stylesheets=[PASSIVE_TOOLTIP_CSS, ICON_ONLY_WHEN_COMPACT, HIDE_ON_PHONE],
+            css_classes=["fd-edit-button", "fd-passive", "fd-view-action", "fd-hide-phone"],
+            stylesheets=[actions],
         )
         self.edit_button.on_click(lambda _event: self._edit())
 
@@ -713,7 +690,8 @@ class DashboardBar(Viewer):
             size="small",
             margin=(0, 4, 0, 4),
             sx=_TOGGLE_SX,
-            stylesheets=[_ICON_ONLY_WHEN_NARROW, HIDE_ON_PHONE],
+            css_classes=["fd-edit-action", "fd-hide-phone"],
+            stylesheets=[actions, tooltips],
         )
         # No edit tab is active on Explore; keep value=None from coercing to "wiring" on render.
         self.mode_tabs._allows_none = True
@@ -728,9 +706,9 @@ class DashboardBar(Viewer):
             margin=(0, 12, 0, 0),
             description="Show the dataflow beside",
             aria_label="Show the dataflow beside",
-            css_classes=["fd-split-toggle"],
             sx=_SPLIT_SX,
-            stylesheets=[PASSIVE_TOOLTIP_CSS, HIDE_ON_PHONE],
+            css_classes=["fd-split-toggle", "fd-passive", "fd-hide-phone"],
+            stylesheets=[actions],
         )
         self.split_button.param.watch(self._on_split_toggled, "value")
         editor.param.watch(self._sync_switchers, ["surface", "mode", "split", "read_only", "ask"])
@@ -746,7 +724,8 @@ class DashboardBar(Viewer):
             color="primary",
             description="Settings",
             sx=_ICON_BUTTON_SX,
-            stylesheets=[PASSIVE_TOOLTIP_CSS, HIDE_ON_PHONE, _SETTINGS_IN_MENU],
+            css_classes=["fd-passive", "fd-in-menu"],
+            stylesheets=[actions],
         )
         # Discard and Save are quiet icons and Done a text action, so the edit actions stay compact.
         self.discard_button = pmui.Button(
@@ -758,7 +737,8 @@ class DashboardBar(Viewer):
             margin=(0, 2),
             description="Discard",
             sx={"color": "text.secondary"},
-            stylesheets=[PASSIVE_TOOLTIP_CSS, _icon_only("Discard"), HIDE_ON_PHONE],
+            css_classes=["fd-passive", "fd-discard", "fd-hide-phone"],
+            stylesheets=[actions, tooltips],
         )
         self.discard_button.on_click(lambda _event: self._confirm_discard())
         self.save_button = pmui.Button(
@@ -768,7 +748,8 @@ class DashboardBar(Viewer):
             size="small",
             margin=(0, 2),
             description="Save",
-            stylesheets=[PASSIVE_TOOLTIP_CSS, _icon_only("Save"), PHONE_TOUCH_CSS],
+            css_classes=["fd-passive", "fd-save"],
+            stylesheets=[actions, tooltips, stylesheet("phone-touch")],
         )
         self.done_button = pmui.Button(
             label="Done",
@@ -778,7 +759,8 @@ class DashboardBar(Viewer):
             margin=(0, 4, 0, 2),
             description="Done",
             sx={"fontWeight": 600},
-            stylesheets=[PASSIVE_TOOLTIP_CSS, _DONE_ICON_ONLY, HIDE_ON_PHONE],
+            css_classes=["fd-passive", "fd-done", "fd-hide-phone"],
+            stylesheets=[actions],
         )
         self.done_button.on_click(lambda _event: self.request_mode("view"))
 
@@ -792,7 +774,7 @@ class DashboardBar(Viewer):
             margin=(0, 4),
             sx=_OVERFLOW_SX,
             css_classes=["fd-more-actions"],
-            stylesheets=[PASSIVE_TOOLTIP_CSS, PHONE_TOUCH_CSS, *menu_stylesheets()],
+            stylesheets=menu_stylesheets(),
         )
         self.overflow.on_click(self._on_overflow)
         self._divider = pmui.Divider(
@@ -800,7 +782,8 @@ class DashboardBar(Viewer):
             height=24,
             margin=(0, 8),
             align="center",
-            stylesheets=[HIDE_ON_PHONE],
+            css_classes=["fd-hide-phone"],
+            stylesheets=[actions],
         )
         # The menu cannot start a browser download itself, so a hidden button
         # receives the file and saves it as soon as its data arrives.
@@ -860,20 +843,15 @@ class DashboardBar(Viewer):
                 **BAR_CONTAINER_STYLE,
             },
         )
-        # The bar's items with top bar queries, with the stylesheets and sx (None:
-        # set elsewhere) they have in a host header.
-        self._bar_queries = {
-            widget: (list(widget.stylesheets), sx)
-            for widget, sx in [
-                (self.save_state, None),
-                (self.health_chip, None),
-                (self.refresh_button, None),
-                (self.ask_button, _ASK_SX),
-                (self.edit_button, None),
-                (self.mode_tabs, _TOGGLE_SX),
-                (self.done_button, None),
-            ]
-        }
+        self._bar_queries = (
+            self.save_state,
+            self.health_chip,
+            self.refresh_button,
+            self.ask_button,
+            self.edit_button,
+            self.mode_tabs,
+            self.done_button,
+        )
         self.param.watch(lambda *_events: self.sync(), ["layout", "placement", "on_share"])
         # In a host header the lead and actions hide with the bar, e.g. in full screen.
         self.param.watch(lambda _event: self._sync_lead(), "visible")
@@ -1228,19 +1206,23 @@ class DashboardBar(Viewer):
         overflow menu and the controls bar do: the row is narrower than the
         window by the rail beside it, and would switch later than they do.
         """
-        compact = _ICON_ONLY_WHEN_NARROW if editing else ICON_ONLY_WHEN_COMPACT
         window = not self.in_header
-        for widget, (stylesheets, sx) in self._bar_queries.items():
+        for widget in self._bar_queries:
+            classes = [c for c in widget.css_classes if c != "fd-window"]
             if widget is self.ask_button:
-                stylesheets = [*(s for s in stylesheets if s not in _COMPACT_STYLESHEETS), compact]
-                sx = _EDIT_ASK_SX if editing else _ASK_SX
-            stylesheets = [_follow_window(s, window) for s in stylesheets]
-            if widget.stylesheets != stylesheets:
-                widget.stylesheets = stylesheets
-            if sx is not None:
-                sx = _follow_window(sx, window)
-                if widget.sx != sx:
-                    widget.sx = sx
+                classes = [c for c in classes if c not in ("fd-edit-action", "fd-view-action")]
+                classes.append("fd-edit-action" if editing else "fd-view-action")
+            if window:
+                classes.append("fd-window")
+            if widget.css_classes != classes:
+                widget.css_classes = classes
+        for widget, sx in (
+            (self.ask_button, _EDIT_ASK_SX if editing else _ASK_SX),
+            (self.mode_tabs, _TOGGLE_SX),
+        ):
+            sx = _follow_window(sx, window)
+            if widget.sx != sx:
+                widget.sx = sx
 
     @pn.io.hold()
     def sync(self):
@@ -1304,8 +1286,7 @@ class DashboardBar(Viewer):
         items = self._overflow_items()
         self.overflow.param.update(
             items=items,
-            # Leaves out PHONE_TOUCH_CSS and PASSIVE_TOOLTIP_CSS as before: a 44 px
-            # button here truncates a phone's title.
+            # A 44 px button here truncates a phone's title.
             stylesheets=menu_stylesheets(danger_last=bool(items) and items[-1] is _CLEAR),
         )
 
@@ -1741,11 +1722,6 @@ _CLEAR = {
 }
 
 
-# The chip's style is the bar's button style; laid out as a flex row like the
-# button, its dot and text sit on one line inside one rounded background.
-_CHIP_CSS = ".MuiTypography-root { display: inline-flex; align-items: center; } p { margin: 0; }"
-
-
 def fullscreen_toolbar(health_chip: pmui.Button) -> list:
     """Return the items shown over a dashboard in full screen: its health and an exit button.
 
@@ -1759,7 +1735,8 @@ def fullscreen_toolbar(health_chip: pmui.Button) -> list:
         margin=(0, 4, 0, 2),
         align="center",
         sx=health_chip.param.sx,
-        stylesheets=[_CHIP_CSS],
+        css_classes=["fd-fullscreen-chip"],
+        stylesheets=[stylesheet("bar-actions")],
     )
     exit_button = pmui.IconButton(
         icon="fullscreen_exit",

@@ -39,11 +39,6 @@ RADIUS = {
 
 # Spacing off the 4 px scale (SPACE), in CSS, sx and Panel margins.
 SPACING = {
-    "app.py": {
-        # The icon-only assistant toggle keeps panel-agents' .pa-toggle padding,
-        # so it is as tall as the labelled toggle.
-        "padding: 6px": 1,
-    },
     "ui/dashboard_bar.py": {
         # The toggle groups and the Ask toggle match the outlined buttons' height.
         "py: 6px": 2,
