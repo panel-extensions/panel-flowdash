@@ -1186,6 +1186,9 @@ class TestStoredSecretsWithSignIn:
     def test_the_dialog_reads_the_apps_signed_in_identity(self, sections, tmp_path, monkeypatch):
         monkeypatch.delenv(KEY_ENV)
         app = _app(tmp_path, "ai:\n  models:\n    - id: openrouter:ibm/granite\n")
+        (tmp_path / PROJECT_FILE).write_text(
+            f"general:\n  admins: [{ME}, auth:alice]\nai:\n  models:\n    - id: openrouter:ibm/granite\n"
+        )
         app._identity = Identity(user="alice", oauth_user="alice")
         view = _section(app, "ai")
         view.open_key_dialog("openrouter")

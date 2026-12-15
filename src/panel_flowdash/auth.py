@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import dataclasses
 import functools
 import getpass
 import hashlib
@@ -257,6 +258,22 @@ class Permission:
 
 
 @dataclass(frozen=True)
+class GroupSources:
+    """Where `resolve_identity` found a session's groups, besides its sign-in claims.
+
+    *graph* are the raw groups Microsoft Graph gave for an Entra overage,
+    *header* the name of the trusted proxy's group header with the raw groups
+    it carried, *callback* those ``resolve_groups`` added and *directory* those
+    the user directory gives (see `panel_flowdash.users.AccessGate.groups_for`).
+    """
+
+    graph: frozenset[str] = frozenset()
+    header: tuple[str, frozenset[str]] | None = None
+    callback: frozenset[str] = frozenset()
+    directory: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
 class Identity:
     """The resolved principal for a session."""
 
@@ -265,6 +282,13 @@ class Identity:
     system_user: str | None = None
     groups: frozenset[str] = field(default_factory=frozenset)
     user_info: dict[str, Any] = field(default_factory=dict)
+    #: The groups the sign-in provider (claims, Graph, a trusted header, as
+    #: mapped) and the ``resolve_groups`` callback give: those Admin > Users
+    #: can't take away.
+    provider_groups: frozenset[str] = field(default_factory=frozenset, repr=False, compare=False)
+    # What `resolve_identity` built `groups` from, so `regroup` can build them
+    # again under another `AuthConfig`. None for an identity made otherwise.
+    sources: GroupSources | None = field(default=None, repr=False, compare=False)
 
     @property
     def user_names(self) -> frozenset[str]:
@@ -1326,6 +1350,8 @@ def resolve_identity(
     *,
     trusted_proxies: Iterable[str] = (),
     request: Any = None,
+    gate: Any = None,
+    with_directory: bool = True,
 ) -> Identity:
     """Resolve the current session's :class:`Identity`.
 
@@ -1338,7 +1364,10 @@ def resolve_identity(
     when configured) and from a trusted proxy's ``group_header`` are mapped
     through ``auth_config.group_map`` according to ``auth_config.unmapped_groups``.
     The result is unioned with the static ``user_groups`` entry for the
-    resolved user and any dynamic ``resolve_groups`` callback.
+    resolved user, any dynamic ``resolve_groups`` callback and, for a
+    signed-in account, the groups the user directory gives it (through
+    *gate*, by default the installed `~panel_flowdash.users.AccessGate`,
+    unless *with_directory* is false).
     """
     auth_config = auth_config or AuthConfig()
 
@@ -1353,13 +1382,14 @@ def resolve_identity(
 
     user_info = dict(pn.state.user_info or {})
     raw_idp_groups = _groups_from_claims(user_info, auth_config.group_claims)
+    graph: set[str] = set()
     if "groups" in auth_config.group_claims and _has_entra_group_overage(user_info):
         if auth_config.entra_graph is not None:
             prefetched = _get_request_entra_groups(request, user_info, auth_config.entra_graph)
             if prefetched is not None:
-                raw_idp_groups |= prefetched
+                graph |= prefetched
             else:
-                raw_idp_groups |= _fetch_entra_groups(user_info, auth_config.entra_graph)
+                graph |= _fetch_entra_groups(user_info, auth_config.entra_graph)
         else:
             _warn_once(
                 ("entra_overage_unconfigured", user, _entra_login_marker(user_info)),
@@ -1368,13 +1398,21 @@ def resolve_identity(
                 "were resolved. Configure entra_graph or switch to Entra App Roles.",
                 user,
             )
+    header = None
     if auth_config.group_header:
-        raw_idp_groups |= _groups_from_trusted_header(
-            auth_config.group_header, trusted_proxies, request=request
+        header = (
+            auth_config.group_header,
+            frozenset(
+                _groups_from_trusted_header(
+                    auth_config.group_header, trusted_proxies, request=request
+                )
+            ),
         )
+    raw_idp_groups |= graph | (header[1] if header else set())
 
-    groups = _map_groups(raw_idp_groups, auth_config.group_map, auth_config.unmapped_groups)
-    groups |= set(auth_config.user_groups.get(user, ()))
+    provider = _map_groups(raw_idp_groups, auth_config.group_map, auth_config.unmapped_groups)
+    groups = provider | set(auth_config.user_groups.get(user, ()))
+    sources = GroupSources(graph=frozenset(graph), header=header)
 
     identity = Identity(
         user=user,
@@ -1382,25 +1420,78 @@ def resolve_identity(
         system_user=system_user,
         groups=frozenset(groups),
         user_info=user_info,
+        provider_groups=frozenset(provider),
+        sources=sources,
     )
 
     if auth_config.resolve_groups is not None:
         try:
-            extra = auth_config.resolve_groups(identity)
+            # Taken once: the callback may give an iterator.
+            extra = frozenset(auth_config.resolve_groups(identity) or ())
         except Exception:
             logger.exception("resolve_groups callback failed")
-            extra = None
+            extra = frozenset()
         if extra:
-            groups |= set(extra)
-            identity = Identity(
-                user=user,
-                oauth_user=oauth_user,
-                system_user=system_user,
-                groups=frozenset(groups),
-                user_info=user_info,
+            identity = dataclasses.replace(
+                identity,
+                groups=identity.groups | extra,
+                provider_groups=identity.provider_groups | extra,
+                sources=dataclasses.replace(sources, callback=extra),
+            )
+
+    if with_directory and oauth_user is not None and pn.config.oauth_provider:
+        # The groups admins give in Admin > Users count wherever an identity is resolved.
+        from panel_flowdash.users import installed_gate
+
+        gate = gate if gate is not None else installed_gate()
+        directory = gate.groups_for(user_info, oauth_user) if gate is not None else frozenset()
+        if directory:
+            identity = dataclasses.replace(
+                identity,
+                groups=identity.groups | directory,
+                sources=dataclasses.replace(identity.sources, directory=directory),
             )
 
     return identity
+
+
+def regroup(
+    identity: Identity, auth_config: AuthConfig, directory: Iterable[str] | None = None
+) -> Identity:
+    """Return *identity* with its groups built again as *auth_config* gives them now.
+
+    The sign-in claims are read again under its ``group_claims``, the Graph
+    groups count only while ``entra_graph`` is set up and the header's only
+    while ``group_header`` names the same header, all mapped by its
+    ``group_map`` and joined with its ``user_groups`` entry, so a grant
+    the configuration no longer trusts, or a membership taken away, no
+    longer counts. What the ``resolve_groups`` callback added is kept, and
+    the directory's groups are *directory* when given. An identity
+    `resolve_identity` did not make keeps the groups it was given.
+    """
+    sources = identity.sources
+    if sources is None:
+        return identity
+    raw = _groups_from_claims(identity.user_info, auth_config.group_claims)
+    if "groups" in auth_config.group_claims and auth_config.entra_graph is not None:
+        raw |= sources.graph
+    if (
+        sources.header is not None
+        and auth_config.group_header
+        and sources.header[0].lower() == auth_config.group_header.lower()
+    ):
+        raw |= sources.header[1]
+    provider = (
+        _map_groups(raw, auth_config.group_map, auth_config.unmapped_groups) | sources.callback
+    )
+    in_directory = sources.directory if directory is None else frozenset(directory)
+    groups = provider | set(auth_config.user_groups.get(identity.user, ())) | in_directory
+    return dataclasses.replace(
+        identity,
+        groups=frozenset(groups),
+        provider_groups=frozenset(provider),
+        sources=dataclasses.replace(sources, directory=in_directory),
+    )
 
 
 def is_authorized(

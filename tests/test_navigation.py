@@ -1389,6 +1389,17 @@ class TestNavigationCover:
         await _until_uncovered(app)
         assert app._current_dashboard.asset_id == slow.asset_id
 
+    async def test_the_browser_learns_where_a_navigation_goes(self, app):
+        # Its first segment tells the browser whether a section's navigation stays in view.
+        slow = _dashboard(app, "Slow", "Analytics/selector")
+        gate = _GatedLoads(app, "Analytics/selector")
+
+        app._navigate_to(f"{ASSET_ROUTE_PREFIX}{slow.asset_id}")
+        await gate.started.wait()
+        assert app._navigation_progress.loading_path == f"{ASSET_ROUTE_PREFIX}{slow.asset_id}"
+        gate.release.set()
+        await _until_uncovered(app)
+
     async def test_a_newer_navigation_uncovers_the_page_without_waiting_for_a_stale_one(self, app):
         slow = _dashboard(app, "Slow", "Analytics/selector")
         gate = _GatedLoads(app, "Analytics/selector")
@@ -1489,9 +1500,15 @@ class TestNavigationCover:
 
     async def test_the_browser_starting_a_navigation_is_confirmed(self, app):
         progress = app._navigation_progress
-        progress.requests = 1
+        progress._handle_msg({"type": "request", "request": 1})
         assert progress.acknowledged == 1
         assert not _covered(app)
+
+    @pytest.mark.parametrize("request_number", [None, 0, "1", True])
+    async def test_a_malformed_navigation_start_is_not_confirmed(self, app, request_number):
+        progress = app._navigation_progress
+        progress._handle_msg({"type": "request", "request": request_number})
+        assert progress.acknowledged == 0
 
     async def test_the_unsaved_changes_question_ends_a_navigation_the_browser_started(
         self, app, monkeypatch
@@ -1500,7 +1517,7 @@ class TestNavigationCover:
         monkeypatch.setattr(app._unsaved_view, "show", lambda changes: None)
         progress = app._navigation_progress
         app._request_navigation(LAUNCHER_ROUTE)
-        progress.requests = 1
+        progress._handle_msg({"type": "request", "request": 1})
         assert app._pending_navigation == (LAUNCHER_ROUTE, "")
         assert progress.acknowledged == 1
         assert not _covered(app)

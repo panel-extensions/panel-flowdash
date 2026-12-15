@@ -889,13 +889,19 @@ class SQLUsageLedger(UsageLedger):
         return update
 
     def see(
-        self, user: str, groups: t.Iterable[str] = (), when: dt.datetime | None = None
+        self,
+        user: str,
+        groups: t.Iterable[str] = (),
+        when: dt.datetime | None = None,
+        *,
+        provider_groups: t.Iterable[str] = (),
     ) -> None:
         stamp = (when or _now()).isoformat(timespec="seconds")
         groups = sorted(groups)
+        provider = sorted(provider_groups)
 
         def change(person: dict[str, t.Any]) -> None:
-            person.update(last_seen=stamp, groups=groups)
+            person.update(last_seen=stamp, groups=groups, provider_groups=provider)
 
         self._safely("record a visit", self._change_person(user, change))
 

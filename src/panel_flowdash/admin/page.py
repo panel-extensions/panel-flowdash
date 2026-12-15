@@ -27,6 +27,7 @@ from panel_flowdash.admin.sources import SOURCES
 from panel_flowdash.admin.transfer import TRANSFER
 from panel_flowdash.admin.wizard import SETUP_SECTION
 from panel_flowdash.project import Project, ProjectSection, sections
+from panel_flowdash.sidebar import SECTION_NAV_CLASS
 from panel_flowdash.ui.text import alert_pane, escape_markdown
 from panel_flowdash.ui.tokens import BREAKPOINTS, PAGE_COLUMN_CLASS, m, page_column
 from panel_flowdash.value_text import error_text
@@ -112,7 +113,9 @@ class AdminPage(Viewer):
     It lists every registered project file section that has a
     ``settings_view`` and shows the selected one. A section whose view is a
     `SettingsForm` gets the page's Save and Discard and the unsaved-changes
-    dot; any other view is shown as it is and saves on its own.
+    dot; any other view is shown as it is and saves on its own. With
+    *authorize*, asked before a section is built or shown, a section is
+    only shown while it returns True.
     """
 
     dirty = param.Boolean(default=False, doc="Whether a section has unsaved changes.")
@@ -126,10 +129,12 @@ class AdminPage(Viewer):
         *,
         on_select: t.Callable[[str], None] | None = None,
         on_saved: t.Callable[[str], None] | None = None,
+        authorize: t.Callable[[], bool] | None = None,
         **params,
     ):
         super().__init__(**params)
         self._app = app
+        self._authorize = authorize
         self.project = project
         self._on_select = on_select
         self._on_saved = on_saved
@@ -344,7 +349,7 @@ class AdminPage(Viewer):
                 "min-height": "calc(100vh - 56px)",
             },
             stylesheets=[_HIDE_WHEN_NARROW],
-            css_classes=["flowdash-admin-nav"],
+            css_classes=["flowdash-admin-nav", SECTION_NAV_CLASS],
         )
 
     def _on_menu(self, event):
@@ -372,8 +377,20 @@ class AdminPage(Viewer):
     # The section shown
     # ------------------------------------------------------------------
 
+    def _authorized(self) -> bool:
+        return self._authorize is None or bool(self._authorize())
+
     def view(self, name: str):
-        """Return the settings view of section *name*, building it the first time."""
+        """Return the settings view of section *name*, building it the first time.
+
+        Raises :class:`PermissionError` once the admin rights were taken away,
+        for a section built already too.
+        """
+        if not self._authorized():
+            raise PermissionError("Admin rights are needed to see the settings.")
+        return self._section_view(name)
+
+    def _section_view(self, name: str):
         if name not in self._views:
             section = self._sections[name]
             try:
@@ -398,8 +415,13 @@ class AdminPage(Viewer):
             name = next(iter(self._sections), None)
             if name is None:
                 return
+        if not self._authorized():
+            # Admin rights taken away: no section is built or shown again.
+            self._body[:] = []
+            self._section_actions[:] = []
+            return
         section = self._sections[name]
-        view = self.view(name)
+        view = self._section_view(name)
         with pn.io.hold():
             self.section = name
             self._title.object = section.label

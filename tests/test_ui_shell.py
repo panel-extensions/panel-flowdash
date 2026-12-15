@@ -1590,6 +1590,7 @@ class TestSidebarSections:
 class TestBreadcrumbTrail:
     async def test_admin_lists_its_sections_in_the_navs_groups(self, app):
         app._is_admin = True
+        app._still_admin = lambda: True
         app._admin_view("/admin/theme")
         app._shell.sync("/admin/theme")
         admin, section = app._shell.segments()
