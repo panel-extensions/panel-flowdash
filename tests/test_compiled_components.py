@@ -15,7 +15,7 @@ from panel_material_ui.base import MaterialUIComponent
 from pyviz_comms import Comm
 from tornado.httpclient import AsyncHTTPClient
 
-from panel_flowdash.admin.kit import cell
+from panel_flowdash.admin.kit import KIT_CSS, cell
 from panel_flowdash.agent.camera import DashboardCamera
 from panel_flowdash.ui import compiled
 from panel_flowdash.ui.add_to_menu import AddToPicker
@@ -70,8 +70,13 @@ class _Doc:
             "/dash/asset/abc",
             "/proxy/dash/static/extensions/panel-material-ui/",
         ),
+        (
+            {"prefix": "dash", "use_xheaders": True},
+            "/dash/asset/abc",
+            "/proxy/dash/static/extensions/panel-material-ui/",
+        ),
     ],
-    ids=["plain", "prefix", "root_path", "prefix_and_root_path"],
+    ids=["plain", "prefix", "root_path", "prefix_and_root_path", "forwarded_prefix"],
 )
 async def test_the_shared_bundle_is_anchored_at_the_server_root(
     serve_kwargs, request_path, expected
@@ -101,7 +106,10 @@ async def test_the_shared_bundle_is_anchored_at_the_server_root(
     )
     server.start()
     try:
-        response = await AsyncHTTPClient().fetch(f"http://127.0.0.1:{port}{request_path}")
+        headers = {"X-Forwarded-Prefix": "/proxy"} if serve_kwargs.get("use_xheaders") else {}
+        response = await AsyncHTTPClient().fetch(
+            f"http://127.0.0.1:{port}{request_path}", headers=headers
+        )
     finally:
         server.stop()
 
@@ -154,6 +162,33 @@ def test_a_missing_bundle_is_reported_once(tmp_path, monkeypatch, caplog):
         f"({tmp_path / 'First.bundle.js'}). Run `pixi run compile` or "
         "`python scripts/compile_components.py` in the checkout, or reinstall the package."
     ]
+
+
+def test_a_stale_manifest_reports_how_to_rebuild(tmp_path, monkeypatch):
+    monkeypatch.setattr(compiled, "DIST_PATH", tmp_path)
+    monkeypatch.setattr(compiled, "CDN_ENABLED", False)
+    (tmp_path / "manifest.json").write_text("{}", encoding="utf-8")
+    sheet = tmp_path / "new.css"
+    sheet.touch()
+    with pytest.raises(FileNotFoundError, match=r"new.css.*pixi run compile"):
+        compiled.asset_url(sheet, None)
+
+
+def test_a_kit_sheet_requires_an_asset_aware_pane(monkeypatch):
+    monkeypatch.setattr(compiled, "CDN_ENABLED", False)
+    with pytest.raises(TypeError, match="stylesheets"):
+        pn.pane.HTML("x", stylesheets=[KIT_CSS])
+
+    pane = compiled.AssetHTML("x")
+    model = pane.get_root()
+    pane.stylesheets = [KIT_CSS]
+    assert ".k .chip" in model.stylesheets[-1]
+    assert pane.stylesheets == [KIT_CSS]
+
+
+def test_asset_sheet_names_cannot_escape_the_css_directory():
+    with pytest.raises(ValueError, match="stylesheet name"):
+        compiled.AssetSheet("../other")
 
 
 def test_the_bundles_are_compiled_into_the_extension_dist():
@@ -240,11 +275,39 @@ def test_only_published_versions_use_the_cdn(monkeypatch, release, enabled):
         assert ".k .chip" in sheet
 
 
-def test_offline_export_embeds_the_cell_sheet_and_uses_bundle_sidecars(tmp_path, monkeypatch):
+@pytest.mark.parametrize("mode", ["notebook", "inline", "save"])
+def test_unserved_javascript_warns_once_about_missing_sidecars(
+    mode, monkeypatch, caplog, tmp_path
+):
+    monkeypatch.setattr(compiled, "CDN_ENABLED", False)
+    monkeypatch.setattr(resources, "NOTEBOOK_RESOURCES", False)
+    compiled._warn_unserved.cache_clear()
+    with (
+        pn.config.set(inline=mode == "inline"),
+        caplog.at_level("WARNING", logger=compiled.__name__),
+    ):
+        _notebook_sheet()
+        assert not caplog.messages
+        if mode == "save":
+            pn.Column(AddToPicker(), DashboardCamera()).save(tmp_path / "app.html")
+        else:
+            AddToPicker().get_root(comm=Comm())
+            DashboardCamera().get_root(comm=Comm())
+    (warning,) = [r.getMessage() for r in caplog.records if r.name == compiled.__name__]
+    assert "save_offline" in warning
+    assert "Jupyter server extension" in warning
+    assert "PANEL_FLOWDASH_CDN" in warning
+
+
+def test_offline_export_embeds_the_cell_sheet_and_uses_bundle_sidecars(
+    tmp_path, monkeypatch, caplog
+):
     monkeypatch.setattr(compiled, "CDN_ENABLED", True)
     monkeypatch.setattr(compiled, "IS_RELEASE", True)
+    compiled._warn_unserved.cache_clear()
     path = tmp_path / "app.html"
     compiled.save_offline(pn.Column(cell("first"), AddToPicker(), DashboardCamera()), path)
+    assert not any(r.name == compiled.__name__ for r in caplog.records)
     html = path.read_text(encoding="utf-8")
     assert ".k .chip" in html
     assert "admin-kit.css" not in html
