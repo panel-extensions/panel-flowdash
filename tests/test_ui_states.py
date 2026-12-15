@@ -7,7 +7,6 @@ import typing as t
 from functools import partial
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 from panel.io.routes import subpath_param
 
@@ -81,7 +80,7 @@ class _Shown(t.NamedTuple):
     @property
     def suggestions(self):
         """The similar-dashboards menu, if any."""
-        menus = self.layout.select(pmui.MenuList)
+        menus = self.layout.select(pn.ui.MenuList)
         return menus[0] if menus else None
 
 
@@ -187,7 +186,7 @@ class TestNotFoundAndDenied:
         navigated = []
         app._request_navigation = lambda path, search="", **kw: navigated.append(path)
         state = app._missing_dashboard_view("wind")
-        (menu,) = state.__panel__().select(pmui.MenuList)
+        (menu,) = state.__panel__().select(pn.ui.MenuList)
         for callback in menu._on_click_callbacks:
             callback(menu.items[0])
         assert navigated == [f"{ASSET_ROUTE_PREFIX}{model.asset_id}"]

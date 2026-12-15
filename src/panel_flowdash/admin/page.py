@@ -7,7 +7,6 @@ import typing as t
 from pathlib import Path
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -27,6 +26,7 @@ from panel_flowdash.admin.sources import SOURCES
 from panel_flowdash.admin.transfer import TRANSFER
 from panel_flowdash.admin.wizard import SETUP_SECTION
 from panel_flowdash.project import Project, ProjectSection, sections
+from panel_flowdash.sidebar import SECTION_NAV_CLASS
 from panel_flowdash.ui.text import alert_pane, escape_markdown
 from panel_flowdash.ui.tokens import BREAKPOINTS, PAGE_COLUMN_CLASS, m, page_column
 from panel_flowdash.value_text import error_text
@@ -112,7 +112,9 @@ class AdminPage(Viewer):
     It lists every registered project file section that has a
     ``settings_view`` and shows the selected one. A section whose view is a
     `SettingsForm` gets the page's Save and Discard and the unsaved-changes
-    dot; any other view is shown as it is and saves on its own.
+    dot; any other view is shown as it is and saves on its own. With
+    *authorize*, asked before a section is built or shown, a section is
+    only shown while it returns True.
     """
 
     dirty = param.Boolean(default=False, doc="Whether a section has unsaved changes.")
@@ -126,10 +128,12 @@ class AdminPage(Viewer):
         *,
         on_select: t.Callable[[str], None] | None = None,
         on_saved: t.Callable[[str], None] | None = None,
+        authorize: t.Callable[[], bool] | None = None,
         **params,
     ):
         super().__init__(**params)
         self._app = app
+        self._authorize = authorize
         self.project = project
         self._on_select = on_select
         self._on_saved = on_saved
@@ -140,7 +144,7 @@ class AdminPage(Viewer):
         self._views: dict[str, t.Any] = {}
         self._saved: set[str] = set()
 
-        self._title = pmui.Typography(
+        self._title = pn.ui.Typography(
             "",
             variant="h5",
             margin=0,
@@ -151,7 +155,7 @@ class AdminPage(Viewer):
                 "letterSpacing": 0,
             },
         )
-        self._description = pmui.Typography(
+        self._description = pn.ui.Typography(
             "",
             variant="body2",
             margin=m(t=3),
@@ -160,7 +164,7 @@ class AdminPage(Viewer):
         self._status = pn.pane.HTML(
             "", margin=m(t=4, r=3), stylesheets=[_STATUS_CSS], styles={"flex": "0 0 auto"}
         )
-        self._discard_button = pmui.Button(
+        self._discard_button = pn.ui.Button(
             label="Discard",
             variant="outlined",
             color="default",
@@ -168,7 +172,7 @@ class AdminPage(Viewer):
             disabled=True,
             styles={"flex": "0 0 auto"},
         )
-        self._save_button = pmui.Button(
+        self._save_button = pn.ui.Button(
             label="Save",
             icon="save",
             variant="contained",
@@ -176,7 +180,7 @@ class AdminPage(Viewer):
             disabled=True,
             styles={"flex": "0 0 auto"},
         )
-        self._wizard_button = pmui.Button(
+        self._wizard_button = pn.ui.Button(
             label="Setup wizard",
             icon="auto_fix_high",
             variant="text",
@@ -186,6 +190,8 @@ class AdminPage(Viewer):
             css_classes=["flowdash-admin-wizard-button"],
         )
         self._wizard_button.on_click(lambda _event: self.select(SETUP_SECTION))
+        # Actions a section view offers in the header, e.g. Users' "Invite people".
+        self._section_actions = pn.Row(margin=0, styles={"gap": "8px"})
         self._discard_button.on_click(lambda _event: self.discard())
         self._save_button.on_click(lambda _event: self.save())
         header = pn.Row(
@@ -198,6 +204,7 @@ class AdminPage(Viewer):
                 styles={"min-width": "0", "flex": "1 1 240px"},
             ),
             pn.Row(
+                self._section_actions,
                 self._wizard_button,
                 self._status,
                 self._discard_button,
@@ -229,7 +236,7 @@ class AdminPage(Viewer):
             stylesheets=[_CONTENT_CSS],
             css_classes=["flowdash-admin-content", PAGE_COLUMN_CLASS],
         )
-        self._menus: dict[str, pmui.MenuList] = {}
+        self._menus: dict[str, pn.ui.MenuList] = {}
         self._nav = self._build_nav()
         self._layout = pn.Row(
             self._nav,
@@ -281,8 +288,8 @@ class AdminPage(Viewer):
     def _build_nav(self):
         groups = self._groups()
         items: list = [
-            pmui.Typography("Admin", variant="h6", margin=m(t=6, x=6), sx={"fontWeight": 400}),
-            pmui.Typography(
+            pn.ui.Typography("Admin", variant="h6", margin=m(t=6, x=6), sx={"fontWeight": 400}),
+            pn.ui.Typography(
                 self._signed_in(),
                 variant="caption",
                 margin=(2, 24, 16, 24),
@@ -291,9 +298,9 @@ class AdminPage(Viewer):
         ]
         for group, members in groups.items():
             items.append(
-                pmui.Typography(group, variant="body2", margin=(8, 24, 4, 24), sx=_GROUP_SX)
+                pn.ui.Typography(group, variant="body2", margin=(8, 24, 4, 24), sx=_GROUP_SX)
             )
-            menu = pmui.MenuList(
+            menu = pn.ui.MenuList(
                 items=[
                     {"label": s.label, "icon": s.icon or "settings", "name": s.name}
                     for s in members
@@ -311,7 +318,7 @@ class AdminPage(Viewer):
         path = str(Path(self.project.path).resolve()) if self.project.path else None
         where = f"Saved in {path}. " if path else "Not saved to a file. "
         items.append(
-            pmui.Typography(
+            pn.ui.Typography(
                 f"Settings saved here apply to everyone. {where}"
                 "Values set in code are shown locked.",
                 variant="caption",
@@ -341,7 +348,7 @@ class AdminPage(Viewer):
                 "min-height": "calc(100vh - 56px)",
             },
             stylesheets=[_HIDE_WHEN_NARROW],
-            css_classes=["flowdash-admin-nav"],
+            css_classes=["flowdash-admin-nav", SECTION_NAV_CLASS],
         )
 
     def _on_menu(self, event):
@@ -369,8 +376,20 @@ class AdminPage(Viewer):
     # The section shown
     # ------------------------------------------------------------------
 
+    def _authorized(self) -> bool:
+        return self._authorize is None or bool(self._authorize())
+
     def view(self, name: str):
-        """Return the settings view of section *name*, building it the first time."""
+        """Return the settings view of section *name*, building it the first time.
+
+        Raises :class:`PermissionError` once the admin rights were taken away,
+        for a section built already too.
+        """
+        if not self._authorized():
+            raise PermissionError("Admin rights are needed to see the settings.")
+        return self._section_view(name)
+
+    def _section_view(self, name: str):
         if name not in self._views:
             section = self._sections[name]
             try:
@@ -395,14 +414,20 @@ class AdminPage(Viewer):
             name = next(iter(self._sections), None)
             if name is None:
                 return
+        if not self._authorized():
+            # Admin rights taken away: no section is built or shown again.
+            self._body[:] = []
+            self._section_actions[:] = []
+            return
         section = self._sections[name]
-        view = self.view(name)
+        view = self._section_view(name)
         with pn.io.hold():
             self.section = name
             self._title.object = section.label
             self._description.object = section.description
             self._description.visible = bool(section.description)
             self._body[:] = [view]
+            self._section_actions[:] = list(getattr(view, "header_actions", None) or [])
             # Forms read as a column; tables and the other views get the wide one.
             self._content.styles = self._content_styles(
                 "reading" if isinstance(view, SettingsForm) else "wide"

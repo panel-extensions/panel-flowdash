@@ -7,7 +7,6 @@ import time
 import numpy as np
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from panel.viewable import Viewer
@@ -34,10 +33,13 @@ from panel_flowdash.spec_settings import (
     unknown_paths,
 )
 from panel_flowdash.ui.choice_widgets import plain_widget
+from panel_flowdash.ui.column_types import icon_token
 from panel_flowdash.ui.spec_field import SpecEditor
 from panel_flowdash.ui.status_bar import select_on_canvas
 
 from .test_config_choices import _settle
+
+NUMBER = icon_token("number")
 
 
 async def _until(condition, timeout=5.0):
@@ -506,10 +508,10 @@ class TestChoices:
         x = field._controls["encoding.x.field"][1]
         assert field._labels["encoding.x.field"] == {
             "Not set": None,
-            "year (integer)": "year",
-            "capacity (number)": "capacity",
+            f"{NUMBER} year": "year",
+            f"{NUMBER} capacity": "capacity",
         }
-        assert x.value == "year (integer)"
+        assert x.value == f"{NUMBER} year"
 
 
 class TestCodePanel:
@@ -518,7 +520,7 @@ class TestCodePanel:
         select_on_canvas(editor._flow, node_id=node)
         body = pn.Column(*editor._inspector._body)
         assert not list(body.select(SpecEditor))
-        button = next(b for b in body.select(pmui.IconButton) if "fd-edit-spec" in b.css_classes)
+        button = next(b for b in body.select(pn.ui.IconButton) if "fd-edit-spec" in b.css_classes)
         button.clicks += 1
         panel = editor.code_panel
         assert (panel.instance_id, panel.field) == (node, "spec")

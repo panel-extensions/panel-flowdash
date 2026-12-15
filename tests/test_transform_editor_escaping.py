@@ -1,7 +1,7 @@
 """The transform editor shows stored step arguments and column names as typed, without math."""
 
 import pandas as pd
-import panel_material_ui as pmui
+import panel as pn
 import param
 from panel.viewable import Viewer
 
@@ -9,6 +9,7 @@ from panel_flowdash import register
 from panel_flowdash.asset_store import AssetEdge, AssetItem, AssetModel
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.transform_editor import TransformEditor
+from panel_flowdash.ui.column_types import column_label
 from panel_flowdash.ui.text import escape_markdown
 
 PAYLOAD = r"$$\href{https://evil.test/href}{CLICKME}$$ \(x\) C:\Users *a* `b`"
@@ -58,7 +59,7 @@ def transform_editor(transform):
 
 
 def _typographies(view):
-    return list(view._body.select(pmui.Typography))
+    return list(view._body.select(pn.ui.Typography))
 
 
 STEPS = [
@@ -78,3 +79,12 @@ async def test_every_typography_has_math_off():
     typographies = _typographies(transform_editor(STEPS))
     assert typographies
     assert all(t.disable_math for t in typographies)
+
+
+async def test_the_group_by_column_is_a_select_of_typed_columns():
+    view = transform_editor([{"op": "group", "by": "state", "column": PAYLOAD}])
+    view._toggle(0)
+    selects = {s.label: s for s in view._body.select(pn.ui.Select)}
+    by = next(s for label, s in selects.items() if label.lower() == "by")
+    assert by.options[column_label("state", "string")] == "state"
+    assert by.value == "state"

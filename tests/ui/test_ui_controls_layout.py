@@ -1,11 +1,12 @@
 """UI tests for the dashboard controls in the left panel and in the Split tab."""
 
-import panel_material_ui as pmui
+import panel as pn
 import pytest
 from panel.tests.util import wait_until
 
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
+from panel_flowdash.ui._material import Reveal
 
 from .util import serve_component
 
@@ -20,12 +21,12 @@ pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference alrea
 # Views are laid out for a tile, which most fill with stretch_both.
 @register(page=False, component=True, sidebar=True, title="State")
 def state_select(config):
-    return pmui.Select(label="State", options=["TX", "CA"], sizing_mode="stretch_both")
+    return pn.ui.Select(label="State", options=["TX", "CA"], sizing_mode="stretch_both")
 
 
 @register(page=False, component=True, sidebar=True, title="Project")
 def project_select(config):
-    return pmui.Select(label="Project", options=["Alpha", "Beta"], sizing_mode="stretch_both")
+    return pn.ui.Select(label="Project", options=["Alpha", "Beta"], sizing_mode="stretch_both")
 
 
 @register(page=False, component=True, title="Note")
@@ -35,12 +36,12 @@ def note(config):
 
 @register(page=False, component=True, title="Comment")
 def comment_input(config):
-    return pmui.TextInput(label="Comment", sizing_mode="stretch_width")
+    return pn.ui.TextInput(label="Comment", sizing_mode="stretch_width")
 
 
 @register(page=False, component=True, sidebar=True, title="City")
 def city_autocomplete(config):
-    return pmui.AutocompleteInput(
+    return pn.ui.AutocompleteInput(
         label="City", options=["Austin", "Boston"], min_characters=0, sizing_mode="stretch_both"
     )
 
@@ -251,7 +252,7 @@ def test_escape_leaves_the_sidebar_open_on_a_desktop(page):
 @register(page=False, component=True, title="Table")
 def table_tile(config):
     mark = "target" if config.name == "t1" else "plain"
-    return pmui.Paper("Table header", sizing_mode="stretch_both", css_classes=[mark])
+    return pn.ui.Paper("Table header", sizing_mode="stretch_both", css_classes=[mark])
 
 
 def test_a_tile_scrolled_into_view_in_the_split_stops_below_the_sticky_controls(page):
@@ -264,7 +265,7 @@ def test_a_tile_scrolled_into_view_in_the_split_stops_below_the_sticky_controls(
     for i in range(5):
         editor.add_component("Test/table", instance_id=f"t{i}")
         ops.place_tile(f"t{i}", height=420)
-    scroll = pmui.Reveal(settled=True, sticky_class=STICKY_CLASS)
+    scroll = Reveal(settled=True, sticky_class=STICKY_CLASS)
     editor._view.append(scroll)
     serve_component(page, editor)
     page.get_by_role("button", name="Layout").click()

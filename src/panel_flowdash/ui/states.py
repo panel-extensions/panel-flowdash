@@ -10,11 +10,11 @@ import typing as t
 from collections import deque
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewable, Viewer
 
 from panel_flowdash.auth import ANONYMOUS_USER
+from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tokens import RADIUS, SURFACE_CARD, WIDTH, m, px
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
@@ -75,7 +75,7 @@ class EmptyState(Viewer):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self._icon = pmui.Avatar(
+        self._icon = pn.ui.Avatar(
             content=f":material/{self.icon}:",
             margin=0,
             align="center",
@@ -128,7 +128,7 @@ class EmptyState(Viewer):
 
 
 def _button(label: str, on_click: t.Callable | None, variant: str = "contained", **kwargs):
-    button = pmui.Button(label=label, variant=variant, margin=0, **kwargs)
+    button = pn.ui.Button(label=label, variant=variant, margin=0, **kwargs)
     if on_click is not None:
         button.on_click(lambda _event: on_click())
     return button
@@ -169,7 +169,7 @@ def dashboard_not_found(
     """Build the page for a dashboard id that does not exist (or that the user may not see)."""
     body = []
     if similar:
-        menu = pmui.MenuList(
+        menu = pn.ui.MenuList(
             items=[
                 {
                     "label": model.title,
@@ -184,8 +184,8 @@ def dashboard_not_found(
             sizing_mode="stretch_width",
         )
         menu.on_click(lambda item: on_open(item["asset_id"]))
-        paper = pmui.Paper(
-            pmui.Typography(
+        paper = pn.ui.Paper(
+            pn.ui.Typography(
                 "Similar dashboards",
                 variant="caption",
                 margin=(8, 16, 0, 16),
@@ -196,6 +196,7 @@ def dashboard_not_found(
             margin=0,
             max_width=420,
             sizing_mode="stretch_width",
+            sx={"bgcolor": SURFACE_CARD},
         )
         body.append(
             pn.Row(
@@ -287,7 +288,7 @@ class LoadingSkeleton(Viewer):
         super().__init__(**params)
 
         def block(height, width=None, **kwargs):
-            return pmui.Skeleton(
+            return pn.ui.Skeleton(
                 pn.Spacer(height=height),
                 variant="rounded",
                 animation="wave",
@@ -331,7 +332,7 @@ class LoadingSkeleton(Viewer):
 
 
 def _bar(height: int, width: int | None = None, **params) -> Viewable:
-    return pmui.Skeleton(
+    return pn.ui.Skeleton(
         pn.Spacer(height=height),
         variant="rounded",
         animation="wave",
@@ -355,7 +356,7 @@ _BLOCK_HEIGHT = 320
 def _tile_skeleton(width: float, height: int) -> Viewable:
     return pn.Column(
         _bar(14, 160, margin=m(4, 4, 3)),
-        pmui.Skeleton(
+        pn.ui.Skeleton(
             pn.Spacer(sizing_mode="stretch_both"),
             variant="rounded",
             animation="wave",
@@ -482,7 +483,7 @@ def view_loading() -> Viewable:
     inside it, see :meth:`~panel_flowdash.ui.tile.Tile.show_in_place`.
     """
     return pn.Column(
-        pmui.Skeleton(
+        pn.ui.Skeleton(
             pn.Spacer(sizing_mode="stretch_both"),
             variant="rounded",
             animation="wave",
@@ -559,8 +560,10 @@ def render_in_turn(
         return
 
     def run_next():
-        while pending and not run(pending.popleft()):
-            pass
+        # One message per view: a swap changes the placeholder and the tile around it.
+        with pn.io.hold(doc):
+            while pending and not run(pending.popleft()):
+                pass
         if pending:
             doc.add_next_tick_callback(run_next)
         elif on_done is not None:
@@ -611,13 +614,13 @@ class StartCard(Viewer):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self._title = pmui.Typography("Start with a data source", variant="subtitle1", margin=0)
+        self._title = pn.ui.Typography("Start with a data source", variant="subtitle1", margin=0)
         self._steps = pn.pane.HTML(margin=(4, 0, 4, 0), sizing_mode="stretch_width")
-        self.add_button = pmui.Button(
+        self.add_button = pn.ui.Button(
             icon="add", variant="contained", size="small", margin=0, visible=False
         )
         self.add_button.on_click(self._on_add)
-        self.import_button = pmui.Button(
+        self.import_button = pn.ui.Button(
             label="Import a .json file", icon="upload_file", variant="text", size="small", margin=0
         )
         self.import_button.on_click(lambda _event: self.editor._dashboard_bar.open_import())
@@ -625,7 +628,7 @@ class StartCard(Viewer):
             self.add_button, self.import_button, gap="8px", margin=(8, 0, 0, 0)
         )
         self._source: str | None = None
-        self._card = pmui.Paper(
+        self._card = pn.ui.Paper(
             self._title,
             self._steps,
             self._actions,
@@ -779,11 +782,11 @@ class UnsavedChangesDialog(Viewer):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self.leave_button = pmui.Button(
+        self.leave_button = pn.ui.Button(
             label="Leave without saving", color="error", variant="text", margin=0
         )
-        self.stay_button = pmui.Button(label="Keep editing", variant="text", margin=0)
-        self.save_button = pmui.Button(label="Save and leave", variant="contained", margin=0)
+        self.stay_button = cancel_button("Keep editing")
+        self.save_button = primary_button("Save and leave")
         self._answered = threading.Lock()
         self.leave_button.on_click(self._answer_with("on_leave"))
         self.stay_button.on_click(self._answer_with("on_stay"))
@@ -792,11 +795,12 @@ class UnsavedChangesDialog(Viewer):
             margin=(0, 0, 8, 0), sizing_mode="stretch_width", stylesheets=[_CHANGES_CSS]
         )
         self.changes: list[tuple[str, str]] = []
-        self.dialog = pmui.Dialog(
-            objects=[self._changes],
-            actions=[self.leave_button, pn.layout.HSpacer(), self.stay_button, self.save_button],
+        self.dialog = make_dialog(
+            self._changes,
             title="Save changes before leaving?",
-            open=False,
+            primary=self.save_button,
+            cancel=self.stay_button,
+            extra=[self.leave_button],
         )
         self.dialog.param.watch(self._on_dismissed, "open")
 

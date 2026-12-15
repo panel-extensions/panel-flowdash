@@ -15,12 +15,14 @@ import re
 import typing as t
 import weakref
 
-import panel_material_ui as pmui
+import panel as pn
 from panel.viewable import Viewer
 
 from panel_flowdash.config_choices import columns_of
 from panel_flowdash.port_types import ANY, conversion, normalize_port_type
 from panel_flowdash.transforms import apply_transform, parse_transform
+from panel_flowdash.ui.column_types import COLUMN_ICON_CSS, column_label
+from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.node_card import port_label
 from panel_flowdash.value_text import error_text, safe_repr
 
@@ -105,35 +107,38 @@ class TransformOffer(Viewer):
         self._mapping: tuple[str, str, str, str] | None = None
         self._kind: str | None = None
         self._types: dict[str, str | None] = {}
-        self._message = pmui.Typography("", variant="body2", margin=(0, 10, 8, 10))
-        self._column = pmui.Select(label="Column", options={}, sizing_mode="stretch_width")
-        self._column_text = pmui.TextInput(
+        self._message = pn.ui.Typography("", variant="body2", margin=(0, 0, 8, 0))
+        self._column = pn.ui.Select(
+            label="Column",
+            options={},
+            sizing_mode="stretch_width",
+            stylesheets=[COLUMN_ICON_CSS],
+        )
+        self._column_text = pn.ui.TextInput(
             label="Column", sizing_mode="stretch_width", visible=False
         )
-        self._how = pmui.Select(
+        self._how = pn.ui.Select(
             label="Aggregate", options=AGGREGATIONS, value="sum", sizing_mode="stretch_width"
         )
-        self._result = pmui.Typography(
-            "", variant="caption", margin=(4, 10, 0, 10), css_classes=["fd-offer-result"]
+        self._result = pn.ui.Typography(
+            "", variant="caption", margin=(4, 0, 0, 0), css_classes=["fd-offer-result"]
         )
-        self._cancel = pmui.Button(label="Cancel", variant="text")
-        self._confirm = pmui.Button(label="Connect", color="primary", disabled=True)
+        self._cancel = cancel_button()
+        self._confirm = primary_button("Connect", disabled=True)
         self._cancel.on_click(lambda _event: self.close())
         self._confirm.on_click(lambda _event: self.confirm())
         self._column.param.watch(lambda _event: self._column_changed(), "value")
         for widget in (self._column_text, self._how):
             widget.param.watch(lambda _event: self._preview(), "value")
-        self.dialog = pmui.Dialog(
-            objects=[
-                self._message,
-                self._column,
-                self._column_text,
-                self._how,
-                self._result,
-            ],
-            actions=[self._cancel, self._confirm],
+        self.dialog = make_dialog(
+            self._message,
+            self._column,
+            self._column_text,
+            self._how,
+            self._result,
             title="Connect with a transform",
-            open=False,
+            primary=self._confirm,
+            cancel=self._cancel,
             css_classes=["fd-transform-offer"],
         )
         self.dialog.param.watch(self._closed, "open")
@@ -164,10 +169,7 @@ class TransformOffer(Viewer):
             self._types = dict(columns)
             numeric = [name for name, kind_ in columns if kind_ in _NUMERIC_COLUMNS]
             ordered = numeric + [name for name, _ in columns if name not in numeric]
-            options = {
-                f"{name} ({self._types[name]})" if self._types.get(name) else name: name
-                for name in ordered
-            }
+            options = {column_label(name, self._types.get(name)): name for name in ordered}
             self._column.param.update(options=options, value=likely_measure(columns))
             self._column.visible = bool(options)
             self._column_text.param.update(visible=not options, value="")

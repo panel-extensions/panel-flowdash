@@ -71,6 +71,19 @@ async def test_a_rating_is_stored_on_the_chat_with_what_the_admin_needs(monkeypa
     assert logged["person"] == "alice" and logged["asset"] == chat_id
 
 
+async def test_an_answer_card_takes_the_editors_column_labels_unless_the_feed_has_its_own(
+    monkeypatch,
+):
+    app, _, run = await _ask(MemoryAssetStore(), monkeypatch)
+    feed = app._editor.explore_feed
+    exploration = app._agent_session.explorations.exploration()
+    app._editor.column_labels = {"speed": "Wind speed"}.get
+    assert feed._answer_card(exploration, run, "twice").column_labels("speed") == "Wind speed"
+
+    feed.column_labels = {"speed": "Speed (m/s)"}.get
+    assert feed._answer_card(exploration, run, "again").column_labels("speed") == "Speed (m/s)"
+
+
 async def test_rating_again_replaces_it_and_pressing_it_again_takes_it_back(monkeypatch):
     store = MemoryAssetStore()
     app, chat_id, run = await _ask(store, monkeypatch)

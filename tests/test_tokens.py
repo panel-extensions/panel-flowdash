@@ -16,6 +16,7 @@ from panel_flowdash.ui.tokens import (
     SPACE,
     SURFACE_CARD,
     SURFACE_EDGE,
+    SURFACE_LIFT,
     SURFACE_OVERLAY,
     TINT,
     TOKEN_CSS,
@@ -151,7 +152,14 @@ class TestStylesheet:
     def test_surfaces_come_from_the_mui_palette(self):
         props = css_variables()
         assert props["--fd-surface-page"] == "var(--mui-palette-background-default)"
-        assert props["--fd-surface-card"] == "var(--mui-palette-background-paper)"
+        assert props["--fd-surface-card"] == (
+            "color-mix(in srgb, var(--mui-palette-common-white, #fff) 5%, "
+            "var(--mui-palette-background-paper))"
+        )
+        assert props["--fd-surface-overlay"] == (
+            "color-mix(in srgb, var(--mui-palette-common-white, #fff) 12%, "
+            "var(--mui-palette-background-paper))"
+        )
         assert props["--fd-surface-edge"] == "1px solid var(--mui-palette-divider)"
 
     def test_existing_colour_aliases_keep_their_values(self):
@@ -170,9 +178,12 @@ class TestStylesheet:
         assert "--fd-gutter: 16px;" in TOKEN_CSS
         assert "@media (min-width: 900px) {\n  :root { --fd-gutter: 24px; }" in TOKEN_CSS
 
-    def test_in_dark_mode_cards_take_the_page_colour(self):
-        dark = TOKEN_CSS.split(".dark {", 1)[1]
-        assert "--fd-surface-card: var(--mui-palette-background-default);" in dark
+    def test_each_raised_surface_is_lighter_than_the_one_below(self):
+        assert 0 < SURFACE_LIFT["card"] < SURFACE_LIFT["overlay"]
+
+    def test_surfaces_do_not_depend_on_a_dark_class(self):
+        # pmui does not always mark the document dark when the scheme changes after load.
+        assert ".dark" not in TOKEN_CSS
 
 
 class TestPage:

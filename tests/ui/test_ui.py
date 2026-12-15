@@ -5,7 +5,6 @@ import json
 import re
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from panel.tests.util import wait_until
@@ -241,7 +240,7 @@ def test_loading_into_rendered_editor_shows_every_node_view(page):
     dst = saved.add_component("Test/sink", position=(300, 0))
     saved.connect(src, "value", dst, "value")
     model = saved.to_model()
-    load = pmui.Button(label="Load saved")
+    load = pn.ui.Button(label="Load saved")
     load.on_click(lambda _: editor.load_model(model))
     serve_component(page, pn.Column(load, editor))
 
@@ -285,7 +284,7 @@ def test_downloaded_dashboard_recreated_by_dropping_it(page, tmp_path):
 
     with page.expect_download() as download:
         page.get_by_role("button", name="More actions").click()
-        page.get_by_role("menuitem", name=re.compile(r"Download$")).click()
+        page.get_by_role("menuitem", name=re.compile(r"Download as file$")).click()
     assert download.value.suggested_filename == "Wired_pair.json"
     path = tmp_path / "export.json"
     download.value.save_as(path)
@@ -454,8 +453,8 @@ class CompanyPicker(Viewer):
     company = param.String(default=None, allow_None=True)
 
     def __panel__(self):
-        choose = pmui.Button(label="Choose ACME")
-        reset = pmui.Button(label="Reset company")
+        choose = pn.ui.Button(label="Choose ACME")
+        reset = pn.ui.Button(label="Reset company")
         choose.on_click(lambda _: setattr(self, "company", "ACME"))
         reset.on_click(lambda _: setattr(self, "company", None))
         return pn.Row(choose, reset)
@@ -650,7 +649,7 @@ def test_tile_shows_failed_input_and_clears_on_recovery(page, editable):
 _CONFIRMING_COMPONENT = """
 import pathlib
 
-import panel_material_ui as pmui
+import panel as pn
 
 from panel_flowdash import register
 from panel_flowdash.util import confirm
@@ -671,7 +670,7 @@ def app(config):
             on_cancel=lambda _e: record("cancelled"),
         )
 
-    return pmui.Button(label="Save", on_click=ask)
+    return pn.ui.Button(label="Save", on_click=ask)
 """
 
 
@@ -720,7 +719,7 @@ def asker(config):
     def ask(_event):
         confirm("Proceed?", on_confirm=_asked.append)
 
-    return pmui.Button(label="Ask", on_click=ask)
+    return pn.ui.Button(label="Ask", on_click=ask)
 
 
 @pytest.mark.filterwarnings("ignore:reference already known:bokeh.util.warnings.BokehUserWarning")

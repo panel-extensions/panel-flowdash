@@ -14,6 +14,7 @@ from collections.abc import Collection, Mapping
 
 import narwhals as nw
 import panel as pn
+from panel.io.model import JSCode
 
 from panel_flowdash.queryable import ColumnMeta, Queryable
 from panel_flowdash.spec_settings import SpecSetting
@@ -49,6 +50,20 @@ FORMATTER_PARAMS: dict[str, tuple[str, ...]] = {
 }
 
 FORMATTERS = tuple(FORMATTER_PARAMS)
+
+# Tabulator's formatters of numbers draw a missing value, which reaches the browser as NaN, as
+# "NaN", an empty bar or no stars; each is wrapped to leave the cell empty instead. The wrapper
+# calls ``lookupFormatter``, an internal of Tabulator's Format module (present in 6.x).
+_EMPTY_WHEN_MISSING = {
+    name: JSCode(
+        "function(cell, params, onRendered) {"
+        " const value = cell.getValue();"
+        " if (value == null || (typeof value === 'number' && isNaN(value))) { return ''; }"
+        f" return this.lookupFormatter({name!r}).call(this, cell, params, onRendered);"
+        " }"
+    )
+    for name in ("money", "progress", "star", "traffic")
+}
 NUMBER_HINT = 'for thousands separators and decimals use {"type": "number", "decimals": 1}'
 DIRECTIONS = ("asc", "desc")
 
@@ -211,10 +226,15 @@ def check_table(spec: dict[str, t.Any] | None, columns: list[str]) -> dict[str, 
 def _tabulator_formatter(formatter: t.Any, whole: bool) -> t.Any:
     params = dict(formatter) if isinstance(formatter, dict) else {"type": formatter}
     if params["type"] == "number":
-        decimals = params.pop("decimals", 0 if whole else 2)
-        return {"type": "money", "symbol": "", "precision": decimals}
+        params = {
+            "type": "money",
+            "symbol": "",
+            "precision": params.pop("decimals", 0 if whole else 2),
+        }
     if params["type"] == "money" and "decimals" in params:
         params["precision"] = params.pop("decimals")
+    if params["type"] in _EMPTY_WHEN_MISSING:
+        return {**params, "type": _EMPTY_WHEN_MISSING[params["type"]]}
     return params if isinstance(formatter, dict) else formatter
 
 
@@ -306,6 +326,71 @@ def _whole_columns_from_frame(frame: nw.DataFrame[t.Any]) -> tuple[str, ...]:
     return tuple(str(c) for c in frame.columns if frame[c].dtype.is_integer())
 
 
+#: The tag of a view that shows its input rows as they are, so an answer can show them on its Data tab.
+ROWS_TAG = "rows"
+
+
+def shows_rows(tags: t.Iterable[t.Any]) -> bool:
+    """Whether a view's component *tags* mark it as one that shows its input rows, only sorted and trimmed.
+
+    A view that reshapes its rows (groups, picks or renames columns) must not
+    carry the tag: its answer would show the rows it was fed, not its own.
+    """
+    return any(str(tag).strip().lower() == ROWS_TAG for tag in tags)
+
+
+def _lowered(values: t.Any) -> t.Any:
+    """Return a column's values to sort by: strings lower-cased, as Tabulator sorts them."""
+    if values.dtype.kind in "OSU":
+        return values.map(lambda v: v.lower() if isinstance(v, str) else v)
+    return values
+
+
+def table_frame(frame: t.Any, spec: Mapping[str, t.Any] | None) -> t.Any:
+    """Return a pandas *frame* as a Table view with *spec* shows it: sorted, without its hidden columns."""
+    try:
+        import pandas as pd
+    except ImportError:
+        return frame
+    if not spec or not isinstance(frame, pd.DataFrame):
+        return frame
+    columns = {str(c): c for c in frame.columns}
+    sorters = [
+        s
+        for s in spec.get("sorters") or ()
+        if isinstance(s, Mapping) and s.get("field") in columns
+    ]
+    if sorters:
+        try:
+            frame = frame.sort_values(
+                [columns[s["field"]] for s in sorters],
+                ascending=[s.get("dir", "asc") != "desc" for s in sorters],
+                kind="stable",
+                key=_lowered,
+            )
+        except (TypeError, ValueError):
+            pass
+    hidden = [columns[c] for c in spec.get("hidden_columns") or () if c in columns]
+    return frame.drop(columns=hidden) if hidden else frame
+
+
+def table_labels(
+    spec: Mapping[str, t.Any] | None, labels: t.Callable[[str], str | None] | None
+) -> t.Callable[[str], str | None] | None:
+    """Return the column labels of a Table view: its spec's ``titles``, else *labels*."""
+    titles = (spec or {}).get("titles")
+    if not isinstance(titles, Mapping) or not titles:
+        return labels
+
+    def label(name: str) -> str | None:
+        title = titles.get(name)
+        if isinstance(title, str) and title.strip():
+            return title
+        return labels(name) if labels is not None else None
+
+    return label
+
+
 @register_view(
     title="Table",
     icon="table_view",
@@ -315,13 +400,15 @@ def _whole_columns_from_frame(frame: nw.DataFrame[t.Any]) -> tuple[str, ...]:
         "push-down, paging, sorting, frozen/hidden columns, and typed safe formatters."
     ),
     summary="Paged, sortable table with typed column formatters.",
-    tags=["table"],
+    tags=["table", ROWS_TAG],
     config=["row_limit"],
     default_size={"height": 400},
     min_size={"height": 200},
 )
 class Table(SpecView):
     """Built-in Tabulator table view over any Narwhals frame or :class:`Queryable`."""
+
+    labelled = True
 
     spec = spec_param(
         "Tabulator options for the table; an empty spec shows every column. The options are "
@@ -377,6 +464,9 @@ class Table(SpecView):
     ) -> pn.widgets.Tabulator:
         whole = _whole_columns_from_frame(frame)
         opts = tabulator_options(spec, whole)
+        titles = self._titles(spec, frame)
+        if titles:
+            opts["titles"] = titles
         # Drop pruned hidden columns from Tabulator's hidden_columns list so it never warns on missing ones.
         if opts.get("hidden_columns"):
             present = set(frame.columns)
@@ -396,9 +486,24 @@ class Table(SpecView):
         hidden = set(spec.get("hidden_columns") or ())
         keep = [c for c in frame.columns if c not in hidden]
         out = frame.select(keep) if keep and len(keep) != len(frame.columns) else frame
-        titles = spec.get("titles") or {}
-        rename = {c: str(titles[c]) for c in out.columns if c in titles and str(titles[c]) != c}
+        titles = self._titles(spec, out)
+        rename = {c: titles[c] for c in out.columns if c in titles and titles[c] != c}
         return out.rename(rename) if rename else out
+
+    def _titles(self, spec: dict[str, t.Any], frame: nw.DataFrame[t.Any]) -> dict[str, str]:
+        """Return each column's header: its title in *spec*, else the editor's label for it.
+
+        A label that would repeat another column's name or header is left out.
+        """
+        titles = {str(c): str(title) for c, title in (spec.get("titles") or {}).items()}
+        columns = [str(c) for c in frame.columns]
+        labels = self._labels_for(c for c in columns if c not in titles)
+        taken = set(columns) | set(titles.values())
+        for column, label in labels.items():
+            if label not in taken:
+                titles[column] = label
+                taken.add(label)
+        return titles
 
     def _summary(self, spec: dict[str, t.Any], frame: nw.DataFrame[t.Any] | None) -> str:
         if frame is None:

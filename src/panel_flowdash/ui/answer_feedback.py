@@ -11,11 +11,11 @@ from __future__ import annotations
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
 from panel_flowdash.feedback import MAX_NOTE, RATINGS
+from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 
 # The icons of each rating, unrated and rated.
 _ICONS = {
@@ -64,7 +64,7 @@ class AnswerFeedback(Viewer):
         super().__init__(rating=rating, note=note, **params)
         self._on_rate = on_rate
         self.buttons = {
-            key: pmui.Button(
+            key: pn.ui.Button(
                 label="",
                 icon=_ICONS[key][0],
                 variant="text",
@@ -77,7 +77,7 @@ class AnswerFeedback(Viewer):
         }
         for key, button in self.buttons.items():
             button.on_click(lambda _event, key=key: self._pressed(key))
-        self.note_input = pmui.TextAreaInput(
+        self.note_input = pn.ui.TextAreaInput(
             label="What was wrong? (optional)",
             placeholder="e.g. the total counts cancelled orders",
             rows=3,
@@ -86,27 +86,21 @@ class AnswerFeedback(Viewer):
             margin=(8, 0, 0, 0),
             css_classes=["answer-feedback-note"],
         )
-        self.send = pmui.Button(
-            label="Send", variant="contained", css_classes=["answer-feedback-send"]
-        )
-        self.cancel = pmui.Button(
-            label="Cancel", variant="text", css_classes=["answer-feedback-cancel"]
-        )
+        self.send = primary_button("Send feedback", css_classes=["answer-feedback-send"])
+        self.cancel = cancel_button(css_classes=["answer-feedback-cancel"])
         self.send.on_click(lambda _event: self._send())
         self.cancel.on_click(lambda _event: self._close())
-        self.dialog = pmui.Dialog(
-            objects=[
-                pmui.Typography(
-                    _SHARED,
-                    variant="body2",
-                    sx={"color": "text.secondary"},
-                    margin=0,
-                ),
-                self.note_input,
-            ],
-            actions=[self.cancel, self.send],
+        self.dialog = make_dialog(
+            pn.ui.Typography(
+                _SHARED,
+                variant="body2",
+                sx={"color": "text.secondary"},
+                margin=0,
+            ),
+            self.note_input,
             title="This answer was wrong",
-            open=False,
+            primary=self.send,
+            cancel=self.cancel,
             css_classes=["answer-feedback-dialog"],
         )
         self._layout = pn.Row(

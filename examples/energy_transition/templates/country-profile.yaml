@@ -1,7 +1,7 @@
 flowdash: 1
 title: "[[title]]"
 settings:
-  description: One country at a time, picked on the left. Its electricity mix, how [[measure:label]] changed and the rows behind it.
+  description: One country at a time, picked above the tiles. Its electricity mix, how [[measure:label]] changed and the rows behind it.
 x-template:
   name: Country profile
   description: A country picker, headline numbers, the electricity mix and the trend of one metric for the picked country, with its rows in a table.
@@ -44,7 +44,7 @@ nodes:
     component: Widgets/KPI
     group: profile
     position: [1140, 40]
-    config: {label: Low-carbon electricity, format: ".1f", suffix: "%", delta: absolute, caption: points vs year before}
+    config: {label: Low-carbon power, format: ".1f", suffix: "%", delta: absolute, caption: points vs year before}
   kpi_intensity:
     component: Widgets/KPI
     group: profile
@@ -92,7 +92,7 @@ edges:
   - {from: rows.rows, to: table.rows}
 layout:
   tiles:
-    - {node: country, area: sidebar}
+    - {node: country, area: top}
     - {node: kpi_measure, width: 33.33, height: 130}
     - {node: kpi_low_carbon, width: 33.33, height: 130}
     - {node: kpi_intensity, width: 33.34, height: 130}

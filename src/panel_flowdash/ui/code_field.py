@@ -19,7 +19,6 @@ import re
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
 from panel.layout import Column
@@ -27,6 +26,7 @@ from panel.widgets import CodeEditor
 from panel.widgets.base import CompositeWidget
 
 from panel_flowdash.component_spec import widget_hint
+from panel_flowdash.ui.dialogs import make_dialog, primary_button
 
 #: The ``widget`` metadata value that asks for a code editor.
 CODE_WIDGET = "code"
@@ -538,7 +538,7 @@ class CodeField(CompositeWidget):
             stylesheets=[_FOOTER_CSS],
             css_classes=["fd-code-status"],
         )
-        self.edit_button = pmui.Button(
+        self.edit_button = pn.ui.Button(
             label="Edit",
             icon="edit",
             variant="text",
@@ -556,18 +556,19 @@ class CodeField(CompositeWidget):
         )
         self._large = self._make_editor(_EXPANDED_HEIGHT, ["fd-code-field-large"])
         self._ace = AceFocus(focus_class="fd-code-field-large")
-        done = pmui.Button(label="Done", variant="text")
-        self._dialog = pmui.Dialog(
-            objects=[self._large],
-            actions=[done],
+        done = primary_button("Done")
+        # The field's own AceFocus puts the cursor in the editor.
+        self._dialog = make_dialog(
+            self._large,
             title=self.label or "",
-            open=False,
-            show_close_button=True,
+            size="xlarge",
+            primary=done,
+            focus=False,
+            submit=False,
             close_on_click=True,
-            width_option="lg",
             css_classes=["fd-code-dialog"],
         )
-        footer = pmui.Row(
+        footer = pn.ui.Row(
             self._status_html,
             self.edit_button,
             sizing_mode="stretch_width",
@@ -583,7 +584,7 @@ class CodeField(CompositeWidget):
             },
             css_classes=["fd-code-footer"],
         )
-        self._card = pmui.Column(
+        self._card = pn.ui.Column(
             self._snippet,
             footer,
             sizing_mode="stretch_width",

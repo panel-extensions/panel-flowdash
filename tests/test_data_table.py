@@ -1,6 +1,6 @@
 import re
 
-import panel_material_ui as pmui
+import panel as pn
 import pytest
 
 from panel_flowdash.admin.ai import MODEL_COLUMNS
@@ -8,6 +8,10 @@ from panel_flowdash.admin.assets import ASSET_COLUMNS
 from panel_flowdash.admin.audit import AUDIT_COLUMNS
 from panel_flowdash.admin.components import COMPONENT_COLUMNS
 from panel_flowdash.admin.permissions import PEOPLE_COLUMNS, RULE_COLUMNS, SENSITIVE_COLUMNS
+from panel_flowdash.admin.users import (
+    INVITE_COLUMNS,
+    PEOPLE_COLUMNS as USERS_PEOPLE_COLUMNS,
+)
 from panel_flowdash.ui.data_table import KINDS, DataTable
 
 
@@ -118,8 +122,10 @@ def test_it_stretches_and_has_no_margin_by_default():
         ASSET_COLUMNS,
         AUDIT_COLUMNS,
         COMPONENT_COLUMNS,
+        INVITE_COLUMNS,
         MODEL_COLUMNS,
         PEOPLE_COLUMNS,
+        USERS_PEOPLE_COLUMNS,
         RULE_COLUMNS,
         SENSITIVE_COLUMNS,
     ],
@@ -133,5 +139,5 @@ def test_the_admin_tables_use_known_kinds_and_widths(columns):
 def test_it_is_panel_material_uis_table_with_fd_class_names():
     table = DataTable()
 
-    assert isinstance(table, pmui.Table)
+    assert isinstance(table, pn.ui.Table)
     assert table.get_root().data.esm_constants["class_prefix"] == "fd"

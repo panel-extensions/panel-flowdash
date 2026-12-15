@@ -1,4 +1,4 @@
-"""The top bar's breadcrumb, built on ``panel_material_ui.NestedBreadcrumbs``.
+"""The top bar's breadcrumb, built on ``panel.ui.NestedBreadcrumbs``.
 
 The shell computes the trail from FlowDash's route table and any section's
 ``crumbs()`` hook, each segment with its link and its siblings. This module
@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import typing as t
 from collections.abc import Callable
+from functools import partial
 
 import panel as pn
-import panel_material_ui as pmui
 import param
+
+from panel_flowdash.ui.menus import menu_stylesheets
 
 from .tokens import BREAKPOINTS
 
@@ -23,6 +25,9 @@ _SEARCH_ABOVE = 8
 
 # Middle segments shorten to this many characters on the collapse ladder's first step.
 _SHORT_CHARS = 8
+
+# How long a trail the browser changed waits for the click that changed it, in ms.
+_RECONCILE_AFTER_MS = 300
 
 # On dashboard routes the dashboard lead sits right beside the trail, so the
 # breadcrumb shrinks without growing past its text; on other routes it fills
@@ -34,6 +39,9 @@ _STRETCH = ":host { flex: 1 1 0 !important; min-width: 0 !important; }"
 _BREADCRUMB_SX: dict[str, t.Any] = {
     "fontSize": "var(--fd-text-lg, 0.875rem)",
     "lineHeight": 1.2,
+    # 2 px of top padding moves the centred trail down 1 px, onto the app name's
+    # baseline (see shell.HEADER_SX).
+    "paddingTop": "2px",
     "& .MuiBreadcrumbs-ol": {"alignItems": "center"},
     "& .MuiBreadcrumbs-separator": {"color": "text.secondary", "mx": 0},
     "& .nb-segment": {
@@ -174,7 +182,7 @@ def build_items(
 
 
 class Breadcrumb(pn.viewable.Viewer):
-    """The top bar's breadcrumb trail, backed by ``pmui.NestedBreadcrumbs``.
+    """The top bar's breadcrumb trail, backed by ``pn.ui.NestedBreadcrumbs``.
 
     Each segment is a dict with ``label``, ``path`` (the route its label opens,
     or None), ``href`` (the same route as a link, for a new tab), ``icon`` and
@@ -218,7 +226,10 @@ class Breadcrumb(pn.viewable.Viewer):
         self._navigate_callbacks: list[Callable[[str], t.Any]] = []
         self._expected_active: tuple[int, ...] | None = None
         self._syncing_widget = False
-        self._widget = pmui.NestedBreadcrumbs(
+        # Bumped by every selection, click and route sync, so that a reconcile
+        # scheduled before a newer one of them cannot put an old trail back.
+        self._reconcile_epoch = 0
+        self._widget = pn.ui.NestedBreadcrumbs(
             items=[],
             active=None,
             auto_descend=False,
@@ -234,7 +245,7 @@ class Breadcrumb(pn.viewable.Viewer):
             min_width=0,
             align="center",
             sx=_BREADCRUMB_SX,
-            stylesheets=[_STRETCH if self.stretch else _SHRINK],
+            stylesheets=[_STRETCH if self.stretch else _SHRINK, *menu_stylesheets()],
             visible=False,
         )
         self._widget.on_click(self._on_click)
@@ -249,8 +260,8 @@ class Breadcrumb(pn.viewable.Viewer):
         return self._widget
 
     @property
-    def widget(self) -> pmui.NestedBreadcrumbs:
-        """The underlying ``pmui.NestedBreadcrumbs`` widget."""
+    def widget(self) -> pn.ui.NestedBreadcrumbs:
+        """The underlying ``pn.ui.NestedBreadcrumbs`` widget."""
         return self._widget
 
     @property
@@ -270,6 +281,7 @@ class Breadcrumb(pn.viewable.Viewer):
     def _sync_tree(self, *_events):
         items, active = build_items(self.root, self.segments)
         self._expected_active = active
+        self._reconcile_epoch += 1
         visible = self.visible and bool(items)
         self._syncing_widget = True
         try:
@@ -279,7 +291,7 @@ class Breadcrumb(pn.viewable.Viewer):
             self._syncing_widget = False
 
     def _sync_options(self, *_events):
-        sheet = [_STRETCH if self.stretch else _SHRINK]
+        sheet = [_STRETCH if self.stretch else _SHRINK, *menu_stylesheets()]
         visible = self.visible and bool(self._widget.items)
         with pn.io.hold():
             updates: dict[str, t.Any] = {
@@ -302,9 +314,14 @@ class Breadcrumb(pn.viewable.Viewer):
     def _on_widget_state(self, *_events):
         if self._syncing_widget:
             return
-        self._reconcile()
+        # The click that changed them follows in a message of its own and may
+        # navigate there, which sets the trail the widget already shows.
+        # Putting back the old trail first would show it for a moment.
+        self._schedule_reconcile(_RECONCILE_AFTER_MS)
 
-    def _reconcile(self):
+    def _reconcile(self, epoch: int | None = None):
+        if epoch is not None and epoch != self._reconcile_epoch:
+            return
         expected = self._expected_active
         if self._widget.active != expected or self._widget.path != expected:
             self._syncing_widget = True
@@ -313,13 +330,16 @@ class Breadcrumb(pn.viewable.Viewer):
             finally:
                 self._syncing_widget = False
 
-    def _schedule_reconcile(self):
+    def _schedule_reconcile(self, delay_ms: int = 0):
         # NestedBreadcrumbs updates active client-side before sending the click
         # and assigns widget.path after on_click returns, so reconcile once the
         # click finishes (holding back navigation on unsaved edits or clicking
         # a pathless segment must leave the real trail intact).
+        self._reconcile_epoch += 1
         doc = pn.state.curdoc
-        if doc is not None and doc.session_context is not None:
-            doc.add_next_tick_callback(self._reconcile)
-        else:
+        if doc is None or doc.session_context is None:
             self._reconcile()
+        elif delay_ms:
+            doc.add_timeout_callback(partial(self._reconcile, self._reconcile_epoch), delay_ms)
+        else:
+            doc.add_next_tick_callback(partial(self._reconcile, self._reconcile_epoch))

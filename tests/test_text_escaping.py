@@ -5,7 +5,6 @@ import re
 
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from panel.io.notifications import NotificationArea
@@ -32,7 +31,7 @@ ENTITY_PAYLOAD = "&lt;img src=x onerror=alert(1)&gt;"
 
 def _inner_html(pane) -> str:
     """The HTML the browser inserts for *pane*, after the one decode its model applies."""
-    if isinstance(pane, pmui.Alert):
+    if isinstance(pane, pn.ui.Alert):
         sent = pane._process_param_change({"object": pane.object})["object"]
     else:
         sent = pane._transform_object(pane.object)["object"]
@@ -41,7 +40,7 @@ def _inner_html(pane) -> str:
 
 def _panes(viewable):
     return pn.panel(viewable).select(
-        lambda obj: isinstance(obj, (pn.pane.Markdown, pn.pane.HTML, pmui.Alert))
+        lambda obj: isinstance(obj, (pn.pane.Markdown, pn.pane.HTML, pn.ui.Alert))
     )
 
 

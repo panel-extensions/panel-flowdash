@@ -688,7 +688,7 @@ class TestAuthoringView:
         slots = [o for o in view._edit_blocks.objects if "fd-report-insert" in o.css_classes]
         assert len(slots) == len(_blocks(author)) + 1
         node = view._edit_items[2]
-        labels = [entry["label"] for entry in node.menu.items]
+        labels = [entry["label"] for entry in node.menu.items if entry]
         assert labels == [
             "Show as chart",
             "Remove caption",
@@ -729,10 +729,10 @@ class TestAuthoringView:
         view._open_insert(0)
         view._insert({"text": ""})
         text = view._edit_items[0].text
-        assert text.area.active
-        text.area.value = "Total is {{ m.total }}"
+        assert text.editor.active
+        text.editor.value = "Total is {{ m.total }}"
         assert _blocks(author)[0] == {"text": "Total is {{ m.total }}"}
-        assert "1,234,567.891" in text.area.html
+        assert "1,234,567.891" in text.editor.html
 
         view._on_menu(view._edit_items[0], {"action": "remove"})
         assert _blocks(author)[0] == {"heading": "Summary", "level": 1}
@@ -832,7 +832,7 @@ class TestAuthoringView:
 
         view._on_menu(solo, {"action": "reset_height"})
         assert "height" not in _blocks(author)[2]
-        assert "Reset height" not in [entry["label"] for entry in solo.menu.items]
+        assert "Reset height" not in [entry["label"] for entry in solo.menu.items if entry]
         assert "default height" in solo.resize.description
         assert author.undo(whole_runs=False)
         assert _blocks(author)[2]["height"] == MIN_BLOCK_HEIGHT
@@ -890,7 +890,9 @@ class TestAuthoringView:
         assert not {"solo", "east", "west"} & set(nodes)
         assert nodes["pick"]["on_dashboard"] and not nodes["m"]["on_dashboard"]
         assert view._insert_bar.groups == []
-        refs = [value["ref"] for value in view._value_choices()]
+        from panel_flowdash.report import value_choices
+
+        refs = [value["ref"] for value in value_choices(view.editor)]
         assert "m.total" in refs
         # Without an assistant Ask AI is disabled; wiring ask_report enables and invokes it.
         assert not view._insert_bar.ask_enabled
@@ -954,7 +956,7 @@ class TestAuthoringView:
         view = author.report_view
         view.sync()
         item = view._edit_items[0]
-        labels = [entry["label"] for entry in item.menu.items]
+        labels = [entry["label"] for entry in item.menu.items if entry]
         assert "How was this made?" in labels
         assert "Show the question" in labels
         view._on_menu(item, {"action": "how_made"})
@@ -965,7 +967,7 @@ class TestAuthoringView:
         # Block shifted to index 1; its menu now offers Hide the question.
         view.sync()
         shifted = view._edit_items[1]
-        assert "Hide the question" in [entry["label"] for entry in shifted.menu.items]
+        assert "Hide the question" in [entry["label"] for entry in shifted.menu.items if entry]
         view._on_menu(shifted, {"action": "hide_question"})
         assert author.report["blocks"][0]["text"] == "Metrics are steady."
 
@@ -989,7 +991,7 @@ class TestAuthoringView:
         }
         view.sync()
         shifted = view._edit_items[1]
-        assert "Hide the question" in [entry["label"] for entry in shifted.menu.items]
+        assert "Hide the question" in [entry["label"] for entry in shifted.menu.items if entry]
         view._on_menu(shifted, {"action": "hide_question"})
         assert author.report["blocks"][0]["text"] == "Metrics are steady."
 
@@ -1007,7 +1009,7 @@ class TestAuthoringView:
         author.provenance = False
         view = author.report_view
         view.sync()
-        labels = [entry["label"] for entry in view._edit_items[0].menu.items]
+        labels = [entry["label"] for entry in view._edit_items[0].menu.items if entry]
         assert "How was this made?" not in labels
         assert "Show the question" not in labels
         author.show_turn_how_made(turn_id, title="Drop happened in Q3.")
@@ -1076,7 +1078,7 @@ class TestAuthoringView:
         author.authorize_component = lambda entry: entry.app_id != "R/chart"
         view = author.report_view
         view.sync()
-        labels = [entry["label"] for entry in view._edit_items[0].menu.items]
+        labels = [entry["label"] for entry in view._edit_items[0].menu.items if entry]
         assert "How was this made?" in labels
         assert "Show the question" not in labels
         # Calling show_question directly is also refused when redacted.
@@ -1133,7 +1135,7 @@ class TestAuthoringView:
         view.sync()
         text_item = next(item for item in view._edit_items if item.kind == "text")
         text_item.text.open()
-        assert text_item.text.area.active
+        assert text_item.text.editor.active
 
         view._open_insert(1)
         view._ask("Summarize the revenue")
@@ -1144,7 +1146,7 @@ class TestAuthoringView:
         assert all(btn.disabled for _slot, btn in view._slots)
         assert all(item.handle.disabled and item.menu.disabled for item in view._edit_items)
         assert text_item.text.disabled
-        assert not text_item.text.area.active
+        assert not text_item.text.editor.active
 
         # Editing actions are ignored while running.
         before = author.report
@@ -1316,3 +1318,237 @@ class TestBlockResize:
         resize._handle_msg({"index": 2, "height": None})
         # Clamping to the minimum height is left to the report view.
         assert calls == [(1, 402, False), (1, 20, True), (2, None, False)]
+
+
+class Opaque:
+    """A value no placeholder can write out, such as a source or a chart."""
+
+
+@register(
+    page=False,
+    component=True,
+    title="Sales",
+    provides=[
+        {"key": "table", "type": "DataFrame"},
+        {"key": "totals", "type": "DataFrame"},
+        {"key": "empty", "type": "DataFrame"},
+        {"key": "source", "type": "any"},
+    ],
+)
+def sales(config):
+    import pandas as pd
+
+    config.table = pd.DataFrame(
+        {"region": ["EMEA", "APAC", "AMER"], "revenue": [120.5, 80.0, 99.0]}
+    )
+    config.totals = pd.DataFrame({"revenue": [299.5], "best": ["EMEA"]})
+    config.empty = pd.DataFrame({"revenue": []})
+    config.source = Opaque()
+    return "sales"
+
+
+@register(
+    page=False,
+    component=True,
+    title="Lazy",
+    provides=[
+        {"key": "one", "type": "any"},
+        {"key": "many", "type": "any"},
+        {"key": "odd", "type": "DataFrame"},
+        {"key": "allodd", "type": "any"},
+    ],
+)
+def lazy(config):
+    import pandas as pd
+
+    from panel_flowdash import as_queryable
+
+    config.one = as_queryable(pd.DataFrame({"mw": [12.5], "site": ["north"]}))
+    config.many = as_queryable(pd.DataFrame({"mw": [1.5, 2.5, 3.5], "site": list("abc")}))
+    config.odd = pd.DataFrame({"Total MW": [3.0], "avg.mw": [1.0], 0: [7], "ok": [5]})
+    config.allodd = as_queryable(pd.DataFrame({"Total MW": [3.0]}))
+    return "lazy"
+
+
+VALUES_DOC = """\
+flowdash: 1
+title: Values
+nodes:
+  m: {component: R/metrics, position: [0, 0]}
+  sales: {component: R/sales, config: {title: Sales by region}, position: [0, 200]}
+  shown: {component: R/chart, position: [300, 0]}
+  pick: {component: R/region, position: [600, 0]}
+edges:
+- {from: sales.totals, to: shown.value}
+layout:
+  tiles:
+  - {node: m}
+  - {node: sales}
+  - {node: shown}
+  - {node: pick}
+"""
+
+VALUES_REPORT = """\
+report:
+  blocks:
+  - text: Picked {{ pick.region }}.
+  - node: shown
+"""
+
+
+class TestValueChoices:
+    @pytest.fixture
+    def values_editor(self):
+        editor = FlowDash(
+            components={**COMPONENTS, "R/sales": sales},
+            include_builtin_components=False,
+            notifications=False,
+            user="alice",
+        )
+        editor.new_dashboard("Values")
+        editor.import_dashboard(VALUES_DOC + VALUES_REPORT)
+        yield editor
+        editor.dispose()
+
+    def test_offers_single_values_named_and_previewed(self, values_editor):
+        from panel_flowdash.report import value_choices
+
+        choices = {c["ref"]: c for c in value_choices(values_editor)}
+        assert choices["m.total"]["label"] == "m.total"
+        assert choices["m.total"]["secondary"] == "1,234,567.891"
+        assert choices["m.info.share"]["label"] == "m.info · share"
+        assert choices["m.info.share"]["secondary"] == "0.256"
+        # A node's own title comes before the preview; a one-port node is named alone.
+        assert choices["sales.totals.revenue"]["label"] == "sales.totals · revenue"
+        assert choices["sales.totals.revenue"]["secondary"] == "Sales by region · 299.5"
+        assert choices["pick.region"]["label"] == "pick"
+        assert choices["pick.region"]["secondary"] == "EMEA"
+        # Only the first row of a longer table is quotable, so it is under More.
+        first = choices["sales.table.region"]
+        assert first["more"] and first["secondary"] == "Sales by region · EMEA · first of 3 rows"
+        assert not choices["sales.totals.best"]["more"]
+
+    def test_leaves_out_what_prose_cannot_quote(self, values_editor):
+        from panel_flowdash.report import value_choices
+
+        refs = [c["ref"] for c in value_choices(values_editor)]
+        # Sources and other objects, tables without rows and anything holding one are left out.
+        assert not [r for r in refs if r.startswith(("sales.source", "sales.empty", "m.secret"))]
+        assert not [r for r in refs if r.startswith("m.nested")]
+        assert "sales.table" not in refs and "sales.totals" not in refs
+        assert SECRET not in json.dumps(value_choices(values_editor))
+        assert len(refs) == len(set(refs))
+
+    def test_orders_the_reports_nodes_first(self, values_editor):
+        from panel_flowdash.report import value_choices
+
+        refs = [c["ref"] for c in value_choices(values_editor) if not c["more"]]
+        # The text quotes pick, the report shows a chart fed by sales.totals, then the rest.
+        assert refs[:3] == ["pick.region", "sales.totals.revenue", "sales.totals.best"]
+        assert refs.index("m.total") > 2
+        more = [c["more"] for c in value_choices(values_editor)]
+        assert more == sorted(more)
+
+    def test_restricted_nodes_are_not_offered(self, values_editor, monkeypatch):
+        from panel_flowdash.report import value_choices
+
+        monkeypatch.setattr(values_editor, "_node_restricted", lambda iid: iid == "m")
+        assert not [c for c in value_choices(values_editor) if c["ref"].startswith("m.")]
+
+    def test_a_number_a_kpi_shows_is_quoted_in_its_format(self):
+        from panel_flowdash.report import render_report_text, value_choices
+
+        editor = FlowDash({}, notifications=False, editable=True)
+        editor.import_dashboard(
+            "flowdash: 1\ntitle: Plant\nnodes:\n"
+            "  level: {component: Widgets/Slider, config: {label: Level, default_value: 40}, "
+            "position: [0, 0]}\n"
+            "  output: {component: Widgets/KPI, config: {label: Output, format: '.1f'}, "
+            "position: [300, 0]}\n"
+            "edges:\n- {from: level.selected, to: output.value}\n"
+            "layout:\n  tiles:\n  - {node: level}\n  - {node: output}\n"
+        )
+        try:
+            choice = next(c for c in value_choices(editor) if c["ref"].startswith("level."))
+            assert choice == {
+                "label": "level",
+                "secondary": "Level · 40.0",
+                "ref": "level.selected:.1f",
+                "more": False,
+            }
+            assert ">40.0<" in render_report_text(editor, f"{{{{ {choice['ref']} }}}}", "v")
+        finally:
+            editor.dispose()
+
+    @pytest.fixture
+    def lazy_editor(self):
+        editor = FlowDash(
+            components={"R/lazy": lazy},
+            include_builtin_components=False,
+            notifications=False,
+            user="alice",
+        )
+        editor.new_dashboard("Lazy")
+        editor.import_dashboard(
+            "flowdash: 1\ntitle: Lazy\nnodes:\n"
+            "  shown: {component: R/lazy, position: [0, 0]}\n"
+            "  hidden: {component: R/lazy, position: [300, 0]}\n"
+            "layout:\n  tiles:\n  - {node: shown}\n  - {node: hidden}\n"
+            "report:\n  blocks:\n  - text: '{{ shown.one.mw }}'\n"
+        )
+        yield editor
+        editor.dispose()
+
+    def test_columns_a_placeholder_cannot_name_are_not_offered(self, lazy_editor):
+        from panel_flowdash.report import render_report_text, value_choices
+
+        odd = [c for c in value_choices(lazy_editor) if c["ref"].startswith("shown.odd.")]
+        assert [c["ref"] for c in odd] == ["shown.odd.ok"]
+        assert not [c for c in value_choices(lazy_editor) if c["ref"].startswith("shown.allodd.")]
+        for choice in value_choices(lazy_editor):
+            text = render_report_text(lazy_editor, f"{{{{ {choice['ref']} }}}}", "v")
+            preview = choice["secondary"].split(" · ")[-1] if not choice["more"] else None
+            if preview and "first" not in preview:
+                assert preview in text, choice
+
+    def test_lazy_tables_are_previewed_for_the_reports_nodes_only(self, lazy_editor):
+        from panel_flowdash.report import render_report_text, value_choices
+
+        choices = {c["ref"]: c for c in value_choices(lazy_editor)}
+        one = choices["shown.one.mw"]
+        assert not one["more"] and one["secondary"] == "12.5"
+        many = choices["shown.many.mw"]
+        assert many["more"] and many["secondary"] == "1.5 · first row"
+        assert ">12.5<" in render_report_text(lazy_editor, "{{ shown.one.mw }}", "v")
+        assert ">1.5<" in render_report_text(lazy_editor, "{{ shown.many.mw }}", "v")
+        assert not [r for r in choices if r.startswith(("hidden.one", "hidden.many"))]
+        assert "hidden.odd.ok" in choices
+
+    def test_the_text_editor_lists_values_with_a_more_group(self):
+        from panel_flowdash.ui.report_editing import TextBlockEditor
+
+        offered = [
+            {"label": "a", "secondary": "1", "ref": "a.value"},
+            {
+                "label": "t · x",
+                "secondary": "EMEA · first of 3 rows",
+                "ref": "t.rows.x",
+                "more": True,
+            },
+        ]
+        calls = []
+        text = TextBlockEditor(
+            "", "", on_commit=lambda _: None, choices=lambda: calls.append(1) or offered
+        )
+        assert text.value_list.items[0]["label"] == "No values to insert"
+        text._open_values()
+        assert calls == [1] and text.value_popup.open
+        items = text.value_list.items
+        assert [i["label"] for i in items] == ["a", "More"]
+        assert items[0]["secondary"] == "1"
+        assert items[1]["items"][0]["ref"] == "t.rows.x"
+        text._on_value(items[1])
+        assert text.value_popup.open
+        text._on_value(items[0])
+        assert not text.value_popup.open
+        assert text.editor.value == "{{ a.value }}"

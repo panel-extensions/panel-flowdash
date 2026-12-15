@@ -265,14 +265,28 @@ The hook is called once per output port while the sheet is built, on the live co
 
 ---
 
+## Labelling columns
+
+The built-in views show a column under its name unless their spec gives it a
+title. Set `column_labels` to a callable taking a column name and returning the
+words to show instead, or None to keep the name, for example from your data
+catalog's descriptions. A table uses the label as the column's header and a
+chart as its axis, legend and tooltip title; the labels are applied when the
+view draws and never saved in its spec, so changing `column_labels` redraws
+the views with the new labels.
+
+```python
+editor = FlowDash(components, column_labels={"cap_mw": "Capacity (MW)"}.get)
+```
+
 ## Fitting it into your own layout
 
 The dashboard bar runs across the top of the editor. In view mode (`editable=False`) it shows the dashboard title, its health, the *Dashboard*/*Report* switch, *Ask*, *Edit* (unless the editor is `read_only`), *Refresh* with the auto-refresh period, full screen and a menu with *Download*, *Download as YAML* and *Settings*. In edit mode it shows the title with the save state (*Unsaved changes*, *Saved 16:24* or *Read-only*), the same *Dashboard*/*Report* switch, the *Dataflow*/*Layout*/*Split* tabs that switch `mode`, *Settings*, a menu with *Download*, *Download as YAML*, *Import file* (JSON or YAML) and *Clear canvas*, and *Discard* (reloads the saved dashboard after asking), *Save* (enabled while there are unsaved changes) and *Done*, which returns to view mode and asks first when there are unsaved changes. Hide the bar with `toolbar=False`, leaving only the component palette, or extend it with your own controls through `toolbar_extra`, which places them in the bar's actions in both modes. Small text buttons match the built-in actions:
 
 ```python
-import panel_material_ui as pmui
+import panel as pn
 
-share = pmui.Button(label="Share", icon="share", variant="text", size="small")
+share = pn.ui.Button(label="Share", icon="share", variant="text", size="small")
 editor = FlowDash(components, toolbar_extra=[share])
 ```
 
@@ -289,7 +303,7 @@ editor = FlowDash(components, controls_bar=False)
 sidebar = pn.Column()
 editor.param.watch(lambda e: sidebar.param.update(objects=list(e.new)), "sidebar")
 
-pmui.Page(main=[editor], sidebar=[sidebar]).servable()
+pn.ui.Page(main=[editor], sidebar=[sidebar]).servable()
 ```
 
 In full screen the editor fills the screen with the tiles and the controls bar
@@ -320,7 +334,7 @@ from panel_flowdash.util import page_dialog
 
 def app():
     editor = FlowDash(components, include_page_dialog=False)
-    return pmui.Page(main=[editor, page_dialog()])
+    return pn.ui.Page(main=[editor, page_dialog()])
 ```
 
 The dialog belongs to the session that is current when the editor is built, so construct `FlowDash` inside the function Panel calls per session, not at import time.
@@ -330,14 +344,14 @@ The dialog belongs to the session that is current when the editor is built, so c
 `FlowDashApp` lays out the page itself, so an app that wraps it has nowhere to put a `Dialog` of its own: in the page header, which Material UI recolors for its own palette in most navigation layouts, it would not match the page. Append it to `FlowDashApp.overlay` instead, a layout placed beside the main content of every page (dashboards, Browse, Ask, admin and your own sections) in the page's palette, so the dialog opens over the page and follows the light and dark theme:
 
 ```python
-import panel_material_ui as pmui
+import panel as pn
 
 from panel_flowdash.app import FlowDashApp
 
 
 def app():
     flowdash = FlowDashApp(project_dir="my_project")
-    about = pmui.Dialog("Built by the data team.", title="About", open=False)
+    about = pn.ui.Dialog("Built by the data team.", title="About", open=False)
     flowdash.overlay.append(about)
     return flowdash
 ```

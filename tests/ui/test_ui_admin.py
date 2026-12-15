@@ -5,11 +5,12 @@ import logging
 import re
 from urllib.parse import urlparse
 
+import panel as pn
 import pytest
 from panel.tests.util import wait_until
 
 from panel_flowdash import MemoryAssetStore, register
-from panel_flowdash.admin import access
+from panel_flowdash.admin import access, kit
 from panel_flowdash.admin.ai import AISettings
 from panel_flowdash.admin.page import admin_sections
 from panel_flowdash.ai import ledger_for
@@ -18,7 +19,7 @@ from panel_flowdash.component_library import normalize_components
 from panel_flowdash.project import PROJECT_FILE, load_project
 
 from ..fake_sources import FakeRegistry
-from .util import past_right_edge, serve_component
+from .util import brightness, past_right_edge, serve_component
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -61,6 +62,30 @@ def _rail(page, label):
         rail.get_by_role("button", name=label, exact=True)
         .or_(rail.get_by_role("link", name=label, exact=True))
         .first
+    )
+
+
+def test_admin_cells_load_one_external_sheet_after_navigation(page):
+    def app():
+        show = pn.ui.Button(label="Show cells")
+        column = pn.Column(show)
+        show.on_click(
+            lambda event: column.extend([kit.cell(kit.chip("First")), kit.cell("Second")])
+        )
+        return column
+
+    serve_component(page, {"app": app}, prefix="/dash", suffix="/dash/app")
+    # The browser can already be on a deeper route when it receives the first cell.
+    page.evaluate("history.pushState({}, '', '/dash/asset/abc')")
+    with page.expect_response(
+        re.compile(r"/dash/static/extensions/panel-flowdash/css/admin-kit\.css\?v=[0-9a-f]+$")
+    ) as response:
+        page.get_by_role("button", name="Show cells").click()
+    assert response.value.ok
+    chip = page.get_by_text("First", exact=True)
+    expect(chip).to_have_css("display", "inline-block")
+    assert not chip.evaluate(
+        "el => [...el.getRootNode().querySelectorAll('style')].some(s => s.textContent.includes('.k .chip'))"
     )
 
 
@@ -841,3 +866,22 @@ def test_toolbars_centre_their_items_and_edge_controls_end_on_the_edge(page, tmp
         edge = row.bounding_box()
         box = row.locator(part).first.bounding_box()
         assert box["x"] + box["width"] == pytest.approx(edge["x"] + edge["width"], abs=1.5)
+
+
+def test_admin_cards_and_tables_are_raised_off_the_page_in_dark_mode(page, tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-0000")
+    (tmp_path / PROJECT_FILE).write_text(
+        f"general:\n  admins: [{getpass.getuser()}]\n"
+        "ai:\n  models:\n    - id: openai:gpt-6-luna\n      label: Luna\n"
+    )
+    _serve(page, tmp_path, suffix="/admin/ai", admin=False, page_options={"dark_theme": True})
+    section = page.locator(".flowdash-admin-ai")
+    card = section.locator(".flowdash-admin-provider .MuiPaper-root").first
+    expect(card).to_be_visible()
+
+    def background(element):
+        return element.evaluate("el => getComputedStyle(el).backgroundColor")
+
+    assert brightness(background(card)) > brightness(background(page.locator("body"))) + 5
+    # The models table draws no surface of its own: its rows sit on the page.
+    assert background(section.locator(".flowdash-admin-models")) == "rgba(0, 0, 0, 0)"

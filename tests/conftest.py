@@ -294,6 +294,16 @@ _PERSISTENT_SERVERS: set[str] = set()
 
 
 @pytest.fixture(autouse=True)
+def authorize_callback_restored():
+    """Put back Panel's authorize callback, which `FlowDashApp.build_routes` gives the sign-in gate."""
+    import panel as pn
+
+    before = pn.config.authorize_callback
+    yield
+    pn.config.authorize_callback = before
+
+
+@pytest.fixture(autouse=True)
 def server_cleanup():
     """Clean up server state after each test."""
     try:
@@ -317,6 +327,14 @@ def server_cleanup():
         _watched_files.clear()
         _modules.clear()
         _local_modules.clear()
+
+
+@pytest.fixture(autouse=True)
+def fresh_usage_ledgers(monkeypatch):
+    """Give each test its own ledgers, so preferences such as a hidden rail do not carry over."""
+    from panel_flowdash import ai
+
+    monkeypatch.setattr(ai, "_LEDGERS", {})
 
 
 @pytest.fixture(autouse=True)

@@ -13,7 +13,6 @@ import uuid
 from collections.abc import Mapping
 
 import panel as pn
-import panel_material_ui as pmui
 from panel_agents import AgentDrawer, ModelChoice, RunState
 from panel_agents.adapters.pydantic_ai import ActionToolset, AgentRunner
 from panel_agents.events import RunError, RunStarted, ToolCallStart
@@ -25,7 +24,8 @@ from panel_flowdash.ai import (
     model_fingerprint,
     select_model,
 )
-from panel_flowdash.explore import EXPLORE_RUN_PREFIX, is_explore_run
+from panel_flowdash.explore import COMPOSER_CSS, EXPLORE_RUN_PREFIX, is_explore_run
+from panel_flowdash.ui.move_dialog import move_approvals
 from panel_flowdash.ui.split_view import ASK_MAX_RATIO, ASK_MIN_WIDTH
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.util import confirm
@@ -108,6 +108,43 @@ def resolve_explore_agent(
     if isinstance(explore_agent, str):
         return create_explore_agent(explore_agent, **kwargs)
     return explore_agent
+
+
+# panel-agents 0.2.0rc1 lays the drawer's resize handle beside its content, an 8px
+# strip that offsets the content from the drawer's border. This lays it over the
+# edge instead, as panel-agents#80 does; drop it once a release has that. The strip
+# straddles the drawer's 1px border, 3px either side, with its line over the border.
+_HANDLE_OVERLAY = """
+:host { position: absolute; top: 0; bottom: 0; left: -4px; width: 7px; z-index: 2; cursor: col-resize; }
+.pa-drawer-handle { position: relative; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+.pa-drawer-handle::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; height: auto;
+  border-radius: 0; background: transparent; transition: background-color 120ms; }
+.pa-drawer-handle:hover::after, .pa-drawer-handle:focus-visible::after, .pa-drawer-handle.dragging::after {
+  background: var(--mui-palette-primary-main, #0072b5); }
+"""
+
+# The inline drawer's wrapper hides the paper as it slides in and out; clipping a
+# few pixels outside the wrapper instead keeps that and lets the handle reach past
+# the border, where `overflow: hidden` would cut its outer half off.
+_DRAWER_CLIP = (
+    "div:has(> .MuiDrawer-root) { overflow: clip !important; overflow-clip-margin: 4px; }"
+)
+
+
+def _overlay_resize_handle(drawer: AgentDrawer):
+    """Lay the drawer's resize handle over its edge, so its content starts at its border."""
+    handle = getattr(drawer, "_handle", None)
+    frame = getattr(drawer, "_frame", None)
+    mui_drawer = getattr(drawer, "_drawer", None)
+    if handle is None or frame is None or mui_drawer is None:
+        return
+    handle.stylesheets = [*handle.stylesheets, _HANDLE_OVERLAY]
+    frame.styles = {**frame.styles, "position": "relative"}
+    # The drawer's paper scrolls nothing itself (its content does), so it need not clip the handle.
+    mui_drawer.param.update(
+        sx={**(mui_drawer.sx or {}), "overflow": "visible"},
+        stylesheets=[*mui_drawer.stylesheets, _DRAWER_CLIP],
+    )
 
 
 class AgentSession:
@@ -246,6 +283,8 @@ class AgentSession:
         chat_params = {"models": list(models), "model_id": model, **actions} if models else {}
         if len(models or ()) > 1:
             chat_params["remember_model"] = MODEL_KEY
+        # The agent's Move to… and Copy to… proposals are confirmed in a card of their own.
+        chat_params["approval_factory"] = move_approvals(editor)
         preferences = editor._split_view.preferences
         # Resized within the same bounds as Ask's panel in view mode.
         bounds = {"min_resize_width": ASK_MIN_WIDTH, "max_resize_ratio": ASK_MAX_RATIO}
@@ -260,6 +299,9 @@ class AgentSession:
             redact_runs=editor.run_redacted,
             chat_params=chat_params,
         )
+        composer = self.drawer.chat.feed.active_widget
+        composer.stylesheets = [*composer.stylesheets, COMPOSER_CSS]
+        _overlay_resize_handle(self.drawer)
         if self.explore_runner is not None:
             if explore_models is not None:
                 # Explore is offered other models than the assistant, so it keeps its own pick.
@@ -325,7 +367,7 @@ class AgentSession:
         editor.run_pending = self.run_pending
         editor.ask_report = self.ask_report
         editor.ask_report_models = self._report_ask_models
-        self.history_notice = pmui.Alert(
+        self.history_notice = pn.ui.Alert(
             text_typography("", variant="body2", margin=0),
             severity="warning",
             variant="outlined",
@@ -333,7 +375,7 @@ class AgentSession:
             margin=(8, 12, 0, 12),
         )
         # Says that the assistant's request waits for the Explore view's to finish its edits.
-        self.wait_notice = pmui.Alert(
+        self.wait_notice = pn.ui.Alert(
             text_typography("", variant="body2", margin=0),
             severity="info",
             variant="outlined",
@@ -1111,6 +1153,7 @@ class AgentSession:
             on_cancel=decide(False),
             confirm_label="Apply and drop changes",
             cancel_label="Keep my changes",
+            destructive=True,
         )
         return await answer
 

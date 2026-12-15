@@ -5,7 +5,6 @@ from dataclasses import replace
 from unittest.mock import MagicMock
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from bokeh.document import Document
@@ -45,7 +44,7 @@ class Unit(pn.viewable.Viewer):
         return self.unit
 
     def __panel__(self):
-        return pmui.Select(label="Unit", options=["kW", "MW"], value=self.unit)
+        return pn.ui.Select(label="Unit", options=["kW", "MW"], value=self.unit)
 
 
 COMPONENTS = {"t/chart": Chart, "t/unit": Unit}
@@ -393,7 +392,7 @@ def test_the_bar_shows_the_asset_loading_with_its_saved_settings_until_dropped()
     editor.dispose()
 
 
-def test_the_bar_shows_a_dashboard_loading_after_a_chat_and_no_switch_for_a_report():
+def test_the_bar_shows_a_dashboard_loading_after_a_chat_and_report():
     editor, doc = _editor(), _SessionDoc()
     bar = editor._dashboard_bar
     with set_curdoc(doc):
@@ -402,9 +401,9 @@ def test_the_bar_shows_a_dashboard_loading_after_a_chat_and_no_switch_for_a_repo
         assert not bar.visible
         editor.show_loading_view(_model())
         assert bar.visible
-        assert bar.output_switch.toggle.visible
+        assert not hasattr(bar, "output_switch")
         editor.show_loading_view(_model(kind=REPORT_KIND, report=REPORT))
-        assert not bar.output_switch.toggle.visible
+        assert bar.visible
     editor.dispose()
 
 

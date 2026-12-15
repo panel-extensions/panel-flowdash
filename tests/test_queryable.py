@@ -962,7 +962,7 @@ class TestFlowDashQueryableIntegration:
 
         md = editor._component_instances[ops._instance("md")]
         assert md.table is source_q
-        assert "Value: 99" in md._pane.object
+        assert "Value: 99" in md._editor.html
         editor.dispose()
 
     def test_failing_queryable_delivery_is_isolated_and_disposes_cleanly(self):
@@ -1004,13 +1004,11 @@ class TestFlowDashQueryableIntegration:
         assert q_view.data is failing_q
 
         # Port preview handles failing and restricted Queryables via an error alert.
-        import panel_material_ui as pmui
-
         preview_err = editor._value_preview(failing_q)
-        assert isinstance(preview_err, pmui.Alert)
+        assert isinstance(preview_err, pn.ui.Alert)
         restricted_q = FailingQueryable(PermissionError("secret metric 'payroll' denied"))
         preview_restricted = editor._value_preview(restricted_q)
-        assert isinstance(preview_restricted, pmui.Alert)
+        assert isinstance(preview_restricted, pn.ui.Alert)
         assert "payroll" not in str(preview_restricted.objects[0].object)
 
         # Dispose must not crash even with a failing Queryable wired into a pandas consumer.

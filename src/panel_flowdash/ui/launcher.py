@@ -11,7 +11,6 @@ from functools import partial
 from html import escape
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -28,8 +27,9 @@ from panel_flowdash.editor import export_filename, export_model, export_text
 from panel_flowdash.home import chat_scope
 from panel_flowdash.ui import roles
 from panel_flowdash.ui.asset_browser import OPEN, AssetBrowser
+from panel_flowdash.ui.dialogs import make_dialog
 from panel_flowdash.ui.settings_dialog import entries_from_permission
-from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, below, m, page_column, px
+from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, SURFACE_CARD, below, m, page_column, px
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -128,12 +128,12 @@ _LAYOUT_CSS = f"""
 }}
 """
 
-_PAPER_CSS = """
-:host { position: relative; }
-:host .MuiPaper-root { transition: box-shadow 0.15s; overflow: hidden; }
-:host(:hover) .MuiPaper-root {
+_PAPER_CSS = f"""
+:host {{ position: relative; }}
+:host .MuiPaper-root {{ transition: box-shadow 0.15s; overflow: hidden; background-color: {SURFACE_CARD}; }}
+:host(:hover) .MuiPaper-root {{
   box-shadow: 0 4px 8px 3px rgba(0, 0, 0, 0.1), 0 1px 3px rgba(0, 0, 0, 0.14);
-}
+}}
 """
 
 _GRID_CSS = """
@@ -247,6 +247,7 @@ def copy_dashboard(
     # A copy was made from *source*, not from the dashboard *source* was made from.
     model.source = None
     model.permission = Permission()
+    model.created_at = None
     model.updated_at = None
     try:
         store.save_asset(model)
@@ -298,9 +299,9 @@ def parse_dashboard_file(content: str | bytes, user: str) -> AssetModel:
         raise ValueError(f"Malformed dashboard export: {exc!r}") from exc
 
 
-def build_downloader() -> pmui.FileDownload:
+def build_downloader() -> pn.ui.FileDownload:
     """Build a hidden file download that :func:`send_download` drives from the server."""
-    return pmui.FileDownload(
+    return pn.ui.FileDownload(
         auto=True,
         filename="dashboard.json",
         label="Download",
@@ -310,7 +311,7 @@ def build_downloader() -> pmui.FileDownload:
 
 
 def send_download(
-    downloader: pmui.FileDownload,
+    downloader: pn.ui.FileDownload,
     model: AssetModel,
     restricted: t.Collection[str] = (),
     extension: str = "json",
@@ -744,18 +745,17 @@ class Launcher(Viewer):
         self._browser.on_action(self._on_action)
         self._browser.on_new(self._on_new)
         self._import_input = self._make_import_input("Choose a file")
-        self._import_dialog = pmui.Dialog(
-            pmui.Typography(
-                "A dashboard or report file, as Download or Download as YAML writes it.",
+        self._import_dialog = make_dialog(
+            pn.ui.Typography(
+                "A dashboard or report file, as Download as file or Download as YAML writes it.",
                 variant="body2",
                 sx={"color": "text.secondary"},
                 margin=(0, 0, 12, 0),
             ),
             self._import_input,
             title="Import a file",
+            size="small",
             close_on_click=True,
-            show_close_button=True,
-            open=False,
             css_classes=["flowdash-import-dialog"],
         )
         self._layout = pn.Column(
@@ -970,7 +970,7 @@ class Launcher(Viewer):
         return pn.Column(
             self._section_heading(
                 "Pages",
-                pmui.Typography(
+                pn.ui.Typography(
                     "Written in code for this project",
                     variant="caption",
                     sx={"color": "text.secondary"},
@@ -985,7 +985,7 @@ class Launcher(Viewer):
 
     def _section_heading(self, title: str, aside) -> pn.Row:
         return pn.Row(
-            pmui.Typography(
+            pn.ui.Typography(
                 title, variant="h6", margin=0, sx={"fontSize": "1.25rem", "fontWeight": 500}
             ),
             pn.HSpacer(),
@@ -1004,9 +1004,9 @@ class Launcher(Viewer):
             margin=0,
             stylesheets=[_ITEM_CSS],
         )
-        clickable = pmui.Clickable(object=html, sizing_mode="stretch_width", margin=0)
+        clickable = pn.ui.Clickable(object=html, sizing_mode="stretch_width", margin=0)
         clickable.on_click(lambda *_: on_click())
-        return pmui.Paper(
+        return pn.ui.Paper(
             clickable,
             variant="outlined",
             sizing_mode="stretch_width",
@@ -1015,8 +1015,8 @@ class Launcher(Viewer):
             css_classes=[css_class],
         )
 
-    def _make_import_input(self, label: str) -> pmui.FileInput:
-        file_input = pmui.FileInput(
+    def _make_import_input(self, label: str) -> pn.ui.FileInput:
+        file_input = pn.ui.FileInput(
             label=label,
             icon="upload_file",
             accept=".json,.yaml,.yml,application/json",

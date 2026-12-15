@@ -1,7 +1,6 @@
 """A single headline number computed from the turbine table."""
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 
 from panel_flowdash import register
@@ -73,19 +72,19 @@ class app(pn.viewable.Viewer):
         metric = self.param.metric
         reading = (self.param.turbines, metric, self._unit)
         return pn.Column(
-            pmui.Typography(
+            pn.ui.Typography(
                 pn.bind(lambda label, metric: label or METRICS[metric], self.param.label, metric),
                 variant="overline",
                 sx={"color": "text.secondary", "lineHeight": 1.6},
                 margin=(6, 10, 0, 10),
             ),
-            pmui.Typography(
+            pn.ui.Typography(
                 pn.bind(lambda *args: self._reading(*args)[0], *reading),
                 variant="h4",
                 sx={"fontWeight": 500},
                 margin=(0, 10),
             ),
-            pmui.Typography(
+            pn.ui.Typography(
                 pn.bind(lambda *args: self._reading(*args)[1], *reading),
                 variant="caption",
                 sx={"color": "text.secondary"},

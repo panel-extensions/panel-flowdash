@@ -20,7 +20,6 @@ from functools import partial
 from pathlib import Path
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -41,6 +40,7 @@ from panel_flowdash.lineage import Dependents
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
 from panel_flowdash.ui.chips import chip as role_chip, style_chip
 from panel_flowdash.ui.data_table import DataTable
+from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.lineage import show, what_breaks_markup, what_breaks_pane
 from panel_flowdash.value_text import error_text
 
@@ -175,7 +175,7 @@ class AssetsAdmin(Viewer):
         self._app: FlowDashApp | None = current_app()
         self.selection: set[str] = set()
         self._rows: list[AssetRow] = []
-        self._alert = pmui.Alert(
+        self._alert = pn.ui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
         self._chips = {
@@ -185,7 +185,7 @@ class AssetsAdmin(Viewer):
         for key, widget in self._chips.items():
             widget.on_click(partial(self._set_filter, key))
         self._store_note = caption("", styles={"white-space": "nowrap"})
-        self._kind_select = pmui.Select.from_param(
+        self._kind_select = pn.ui.Select.from_param(
             self.param.kind,
             label="Kind",
             options={label: key for key, label in KIND_FILTERS.items()},
@@ -524,18 +524,18 @@ class AssetsAdmin(Viewer):
     # ------------------------------------------------------------------
 
     def _build_bulk_bar(self):
-        self._bulk_count = pmui.Typography(
+        self._bulk_count = pn.ui.Typography(
             "", variant="body2", margin=0, sx={"color": "primary.text", "fontWeight": 500}
         )
 
         def button(label, icon, action, color="primary"):
-            widget = pmui.Button(
+            widget = pn.ui.Button(
                 label=label, icon=icon, variant="text", size="small", color=color, margin=0
             )
             widget.on_click(lambda _event: self.ask(action))
             return widget
 
-        clear = pmui.IconButton(
+        clear = pn.ui.IconButton(
             icon="close", description="Clear selection", size="small", margin=0
         )
         clear.on_click(lambda _event: self.clear_selection())
@@ -595,11 +595,11 @@ class AssetsAdmin(Viewer):
         self._pending: tuple[str, list[str]] | None = None
         self._dialog_text = cell("")
         self._dialog_breaks = what_breaks_pane(css_classes=["flowdash-admin-what-breaks"])
-        self._share_choice = pmui.RadioBoxGroup(options={}, value=None, margin=0, inline=False)
-        self._share_groups = pmui.MultiChoice(
+        self._share_choice = pn.ui.RadioBoxGroup(options={}, value=None, margin=0, inline=False)
+        self._share_groups = pn.ui.MultiChoice(
             label="Groups and people", options=[], sizing_mode="stretch_width", margin=0
         )
-        self._owner_input = pmui.AutocompleteInput(
+        self._owner_input = pn.ui.AutocompleteInput(
             label="New owner",
             options=[],
             restrict=False,
@@ -607,17 +607,17 @@ class AssetsAdmin(Viewer):
             sizing_mode="stretch_width",
             margin=0,
         )
-        self._keep_input = pmui.IntInput(
+        self._keep_input = pn.ui.IntInput(
             label="Versions to keep", value=20, start=1, width=180, margin=0
         )
-        self._dialog_alert = pmui.Alert(
+        self._dialog_alert = pn.ui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
-        cancel = pmui.Button(label="Cancel", variant="text", color="default", margin=0)
+        cancel = cancel_button()
         cancel.on_click(lambda _event: self.cancel())
-        self._confirm = pmui.Button(label="Confirm", variant="contained", margin=0)
+        self._confirm = primary_button("Confirm")
         self._confirm.on_click(lambda _event: self.confirm())
-        self._dialog = pmui.Dialog(
+        self._dialog = make_dialog(
             pn.Column(
                 self._dialog_alert,
                 self._dialog_text,
@@ -630,9 +630,9 @@ class AssetsAdmin(Viewer):
                 sizing_mode="stretch_width",
                 styles={"gap": "12px"},
             ),
-            actions=[cancel, self._confirm],
             title="",
-            open=False,
+            primary=self._confirm,
+            cancel=cancel,
             close_on_click=True,
             css_classes=["flowdash-admin-confirm"],
         )

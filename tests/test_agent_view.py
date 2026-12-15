@@ -458,12 +458,12 @@ def test_the_camera_bundle_holds_the_library_rather_than_loading_it():
     assert "esm.sh" not in bundle and "https://" not in bundle
 
 
-def test_a_served_camera_loads_its_bundle_from_the_extensions_endpoint():
-    if not bundled():
-        pytest.skip(f"the camera loads its bundle from Panel {BUNDLE_PANEL}")
+def test_the_camera_loads_only_its_bundle_without_the_remote_import_map():
+    model = DashboardCamera().get_root()
 
-    esm = DashboardCamera._render_esm(True, server=True)
-    assert esm.removeprefix("./") == "static/extensions/panel-flowdash/DashboardCamera.bundle.js"
+    assert model.bundle == "url"
+    assert model.esm.startswith("./static/extensions/panel-flowdash/DashboardCamera.bundle.js?v=")
+    assert model.importmap == {}
 
 
 @pytest.mark.parametrize(

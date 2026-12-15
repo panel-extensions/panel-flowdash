@@ -8,8 +8,10 @@ from panel.tests.util import wait_until
 from panel.viewable import Viewer
 
 from panel_flowdash import FlowDash, register
+from panel_flowdash.agent import DashboardOps
+from panel_flowdash.port_types import register_port_type
 
-from .util import DASHBOARD_LOAD_TIMEOUT, open_assistant, serve_component
+from .util import DASHBOARD_LOAD_TIMEOUT, in_session, open_assistant, serve_component
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -178,10 +180,167 @@ def test_filters_are_added_in_edit_mode_and_shown_in_the_report(page):
     wait_until(lambda: [f["column"] for f in editor.filters] == ["state"], page)
     editor.set_filter_value("state", ["CA"])
 
-    page.get_by_role("button", name="Report", exact=True).click()
+    in_session(page, editor, lambda: setattr(editor, "surface", "report"))
     report = page.locator(".flowdash-report")
     expect(report.locator(".fd-filter-bar").get_by_role("combobox", name="state")).to_be_visible()
     expect(report.get_by_text("By state: 1 rows")).to_be_visible()
+
+
+def test_the_add_filter_menu_shows_the_type_of_each_column(page):
+    editor = _editor(editable=True)
+    editor.set_filters([])
+    serve_component(page, editor)
+    page.get_by_role("button", name="Layout", exact=True).click()
+    wait_until(lambda: editor.mode == "dashboard", page)
+    add = page.locator(".fd-filter-add").get_by_role("button")
+    expect(add).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    add.click()
+    expected = {
+        "mw": "numbers",
+        "region": "text_fields",
+        "state": "text_fields",
+        "year": "numbers",
+    }
+    for column, icon in expected.items():
+        item = page.get_by_role("menuitem", name=column, exact=True)
+        expect(item.locator(".MuiIcon-root")).to_have_text(icon)
+    year = page.get_by_role("menuitem", name="year", exact=True)
+    muted = year.locator(".MuiIcon-root").evaluate("e => getComputedStyle(e).color")
+    text = year.evaluate("e => getComputedStyle(e).color")
+    assert muted != text
+    year.click()
+    wait_until(lambda: [f["column"] for f in editor.filters] == ["year"], page)
+    widgets = page.locator(".fd-filter-widget")
+    expect(widgets.locator(".MuiIcon-root")).to_have_text("numbers")
+    add.click()
+    page.get_by_role("menuitem", name="state", exact=True).click()
+    wait_until(lambda: [f["column"] for f in editor.filters] == ["year", "state"], page)
+    expect(widgets).to_have_count(2)
+    expect(widgets.nth(1).locator(".MuiIcon-root")).to_have_text("text_fields")
+
+
+TURBINES = pd.DataFrame(
+    {
+        "t_state": ["TX", "IA"],
+        "t_manu": ["Vestas", "GE Wind"],
+        "t_cap": [2000, 1500],
+        "xlong": [-101.2, -93.6],
+        "ylat": [32.1, 42.0],
+    }
+).astype({"t_state": "string", "t_manu": "string"})
+
+
+class LazyTurbines:
+    """A query of the turbines, no Queryable or DataFrame, as a Lumen pipeline is."""
+
+    def __init__(self, frame):
+        self.frame = frame
+
+
+register_port_type(
+    "test.LazyTurbines",
+    columns=lambda query: {str(c): str(d) for c, d in query.frame.dtypes.items()},
+)
+
+
+@register(component=True, page=False, provides=[{"key": "query", "type": "test.LazyTurbines"}])
+class GFLazyTurbines(Viewer):
+    query = param.Parameter(default=LazyTurbines(TURBINES))
+
+    def __panel__(self):
+        return pn.pane.Str("turbines")
+
+
+@register(
+    component=True,
+    page=False,
+    tags=["view"],
+    requires=[{"key": "query", "type": "test.LazyTurbines"}],
+)
+class GFQueryView(Viewer):
+    """A view filtering its own query, which also offers a column of no known type."""
+
+    query = param.Parameter(default=None)
+
+    def __flowdash_columns__(self):
+        return None if self.query is None else [*self.query.frame.columns, "region"]
+
+    def __flowdash_apply_filters__(self, filters):
+        return {}
+
+    def __panel__(self):
+        return pn.pane.Str("by state")
+
+
+def test_the_add_filter_menu_types_the_columns_of_a_lazy_query(page):
+    editor = FlowDash(
+        {"T/Turbines": GFLazyTurbines, "T/View": GFQueryView},
+        notifications=False,
+        editable=True,
+    )
+    editor.import_dashboard(
+        "flowdash: 1\ntitle: Turbines\nfilters:\n- {column: t_state, widget: select}\nnodes:\n"
+        "  turbines: {component: T/Turbines, position: [0, 0]}\n"
+        "  view: {component: T/View, position: [400, 0]}\n"
+        "edges:\n- {from: turbines.query, to: view.query}\n"
+    )
+    serve_component(page, editor)
+    page.get_by_role("button", name="Layout", exact=True).click()
+    wait_until(lambda: editor.mode == "dashboard", page)
+    add = page.locator(".fd-filter-add").get_by_role("button")
+    expect(add).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    add.click()
+    widgets = page.locator(".fd-filter-widget")
+    expect(widgets.locator(".MuiIcon-root")).to_have_text("text_fields")
+    expected = {
+        "t_cap": "numbers",
+        "xlong": "numbers",
+        "ylat": "numbers",
+        "t_manu": "text_fields",
+    }
+    for column, icon in expected.items():
+        item = page.get_by_role("menuitem", name=column, exact=True)
+        expect(item.locator(".MuiIcon-root")).to_have_text(icon)
+    region = page.get_by_role("menuitem", name="region", exact=True)
+    expect(region).to_be_visible()
+    expect(region.locator(".MuiIcon-root")).to_have_count(0)
+    page.get_by_role("menuitem", name="xlong", exact=True).click()
+    wait_until(lambda: [f["column"] for f in editor.filters] == ["t_state", "xlong"], page)
+    expect(widgets).to_have_count(2)
+    expect(widgets.nth(1).locator(".MuiIcon-root")).to_have_text("numbers")
+
+
+@register(component=True, page=False, tags=["view"])
+class GFResultView(Viewer):
+    """A tile declaring the typed columns of its own result, as a SQL tile does."""
+
+    def __flowdash_columns__(self):
+        return {"t_state": "VARCHAR", "total_turbine_capacity_kw": "number", "region": None}
+
+    def __flowdash_apply_filters__(self, filters):
+        return {}
+
+    def __panel__(self):
+        return pn.pane.Str("totals")
+
+
+def test_the_add_filter_menu_shows_the_types_a_tile_declares(page):
+    editor = FlowDash({"T/Result": GFResultView}, notifications=False, editable=True)
+    DashboardOps(editor).add_node("T/Result", {}, name="totals")
+    editor.set_filters([{"column": "t_state", "widget": "select"}])
+    serve_component(page, editor)
+    page.get_by_role("button", name="Layout", exact=True).click()
+    wait_until(lambda: editor.mode == "dashboard", page)
+    add = page.locator(".fd-filter-add").get_by_role("button")
+    expect(add).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    widgets = page.locator(".fd-filter-widget")
+    expect(widgets.locator(".MuiIcon-root")).to_have_text("text_fields")
+    add.click()
+    total = page.get_by_role("menuitem", name="total_turbine_capacity_kw", exact=True)
+    expect(total.locator(".MuiIcon-root")).to_have_text("numbers")
+    region = page.get_by_role("menuitem", name="region", exact=True)
+    expect(region).to_be_visible()
+    expect(region.locator(".MuiIcon-root")).to_have_count(0)
 
 
 def test_the_assistant_adds_a_global_filter_that_filters_the_tiles(page):
@@ -277,3 +436,40 @@ def test_a_phone_gives_a_filter_the_whole_row(page):
     )
     assert abs(outline.bounding_box()["x"] - tile.bounding_box()["x"]) <= 2
     assert page.evaluate("document.documentElement.scrollWidth") == 390
+
+
+def test_the_filter_label_keeps_icon_name_and_value_on_one_line(page):
+    editor = _editor(editable=True)
+    editor.set_filters([{"column": "year"}])
+    serve_component(page, editor)
+    page.get_by_role("button", name="Layout", exact=True).click()
+    wait_until(lambda: editor.mode == "dashboard", page)
+    widget = page.locator(".fd-filter-widget").first
+    expect(widget.locator(".MuiIcon-root")).to_have_text("numbers", timeout=DASHBOARD_LOAD_TIMEOUT)
+    boxes = widget.locator("label").first.evaluate(
+        """label => {
+            const box = (node, from, to) => {
+                const range = document.createRange();
+                range.setStart(node, from);
+                range.setEnd(node, to);
+                const r = range.getBoundingClientRect();
+                return {top: r.top, bottom: r.bottom, size: parseFloat(getComputedStyle(node.parentElement).fontSize)};
+            };
+            const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+            const text = {};
+            for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+                const s = n.textContent;
+                if (s.includes('year')) text.name = box(n, s.indexOf('year'), s.indexOf('year') + 4);
+                if (s.trim() === ':') text.colon = box(n, s.indexOf(':'), s.indexOf(':') + 1);
+                if (s.includes('2001')) text.value = box(n, s.indexOf('2001'), s.indexOf('2001') + 4);
+            }
+            const icon = label.querySelector('.MuiIcon-root').getBoundingClientRect();
+            text.icon = {top: icon.top, bottom: icon.bottom};
+            return text;
+        }"""
+    )
+    centre = lambda b: (b["top"] + b["bottom"]) / 2
+    assert abs(centre(boxes["name"]) - centre(boxes["colon"])) <= 1
+    assert abs(centre(boxes["name"]) - centre(boxes["value"])) <= 1.5
+    assert abs(centre(boxes["name"]) - centre(boxes["icon"])) <= 2
+    assert boxes["name"]["size"] == boxes["value"]["size"]

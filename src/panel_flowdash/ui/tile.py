@@ -5,12 +5,11 @@ from __future__ import annotations
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import Child
 
-from panel_flowdash.ui.flush_tables import FLUSH_TABLES_CLASS
-from panel_flowdash.ui.tokens import SPACE
+from panel_flowdash.ui.flush_tables import FLUSH_TABLES_CLASS, FRAME_SURFACE
+from panel_flowdash.ui.tokens import SPACE, SURFACE_CARD
 from panel_flowdash.ui.waiting import WaitingPlaceholder
 from panel_flowdash.ui.warning_note import WarningNote
 
@@ -103,6 +102,7 @@ _TILE_CSS = """
   min-width: 0;
 }
 :host {
+  FRAME_SURFACE: var(--fd-surface-page, var(--mui-palette-background-default));
   border: 1px solid transparent;
   border-radius: 12px;
   box-sizing: border-box;
@@ -119,7 +119,8 @@ _TILE_CSS = """
   min-width: 0 !important;
 }
 :host(.flowdash-tile-framed) {
-  background-color: var(--mui-palette-background-paper, var(--panel-surface-color, #fff));
+  FRAME_SURFACE: SURFACE_CARD;
+  background-color: SURFACE_CARD;
   border: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
   border-radius: 12px;
   box-sizing: border-box;
@@ -128,7 +129,7 @@ _TILE_CSS = """
   position: relative;
 }
 :host(.flowdash-tile-floating) .flowdash-tile-header {
-  background-color: var(--mui-palette-background-paper, var(--panel-surface-color, #fff));
+  background-color: SURFACE_CARD;
   border: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
   border-radius: 8px;
   opacity: 0;
@@ -194,6 +195,7 @@ _TILE_CSS = """
   pointer-events: auto;
 }
 """.replace("NOTES_TOP", str(_NOTES_TOP)).replace("NOTE_GAP", str(_NOTE_GAP))
+_TILE_CSS = _TILE_CSS.replace("FRAME_SURFACE", FRAME_SURFACE).replace("SURFACE_CARD", SURFACE_CARD)
 
 _STATUS = {
     "failed": ("Failed", "error"),
@@ -258,7 +260,7 @@ def _opens_with_heading(view: t.Any) -> bool:
     while True:
         if VIEW_HEADING_CLASS in (getattr(view, "css_classes", None) or ()):
             return True
-        if not isinstance(view, (pn.Column, pmui.Column)):
+        if not isinstance(view, (pn.Column, pn.ui.Column)):
             return False
         objects = [o for o in view.objects if not isinstance(o, WaitingPlaceholder)]
         if not objects:
@@ -535,6 +537,11 @@ class Tile(CompiledComponent):
             update["css_classes"] = classes
         self.param.update(update)
 
+    @property
+    def provenance(self) -> tuple[t.Any, t.Any]:
+        """The provenance label and the warning the tile shows, as :meth:`set_provenance` set them."""
+        return self._provenance
+
     def set_provenance(self, provenance: t.Any, warning: t.Any = None):
         """Show where the view's numbers come from as a quiet chip, and a warning about them, before its filter notes.
 
@@ -549,15 +556,15 @@ class Tile(CompiledComponent):
         if provenance is None:
             self._provenance_note = None
         else:
-            from panel_flowdash.ui.provenance import provenance_classes
+            from panel_flowdash.ui.provenance import provenance_chip_params
 
+            params = provenance_chip_params(provenance)
             self._provenance_note = {
                 "kind": "provenance",
-                "label": provenance.label,
-                "icon": provenance.icon
-                or ("functions" if provenance.kind == "metric" else "calculate"),
-                "description": provenance.detail or "",
-                "classes": provenance_classes(provenance),
+                "label": params["label"],
+                "icon": params["icon"],
+                "description": params["description"] or "",
+                "classes": params["css_classes"],
             }
         if warning is None:
             note = None
@@ -636,7 +643,7 @@ class Tile(CompiledComponent):
         if self.expanded or not self.shown:
             return
         if self.dialog is None:
-            self.dialog = pmui.Dialog(
+            self.dialog = pn.ui.Dialog(
                 title=self.label,
                 full_screen=True,
                 show_close_button=True,

@@ -16,7 +16,6 @@ from dataclasses import dataclass
 from functools import partial
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.io.state import set_curdoc
 
@@ -79,13 +78,13 @@ def is_failure(value: t.Any) -> bool:
 # One dialog per served session. Once rendered, the dialog's models reference their
 # document, which would keep a weak key alive forever, so the entry is also dropped
 # explicitly when the session is destroyed.
-_dialogs: weakref.WeakKeyDictionary[Document, pmui.Dialog] = weakref.WeakKeyDictionary()
+_dialogs: weakref.WeakKeyDictionary[Document, pn.ui.Dialog] = weakref.WeakKeyDictionary()
 # Under threaded Panel two callbacks of one session may ask for the dialog at once.
 _dialogs_lock = threading.Lock()
 # The ``open`` watcher of the confirmation a dialog shows, until it is answered or replaced,
 # and the function that cancels it when another dialog replaces it.
 _confirmations: weakref.WeakKeyDictionary[
-    pmui.Dialog, tuple[param.parameterized.Watcher, Callable[[], None]]
+    pn.ui.Dialog, tuple[param.parameterized.Watcher, Callable[[], None]]
 ] = weakref.WeakKeyDictionary()
 
 
@@ -277,14 +276,16 @@ def call_locked(doc: Document | None, callback: Callable[[], t.Any]) -> None:
     In a served session the call is a next tick callback, which Bokeh runs
     under the document's lock, so it may be scheduled from an unlocked task or
     another thread and its changes still go out in order with the session's
-    own. Outside a session *callback* is called at once.
+    own. They also go out as one message: Panel sends each change a next
+    tick callback makes on its own unless the document is held. Outside a
+    session *callback* is called at once.
     """
     if not _served(doc):
         callback()
         return
 
     def locked():
-        with set_curdoc(doc):
+        with set_curdoc(doc), pn.io.hold(doc):
             callback()
 
     doc.add_next_tick_callback(locked)
@@ -406,7 +407,8 @@ def _locked_step(doc: Document, context: contextvars.Context, call: Callable, *a
     def run():
         token = pn.state._document_lock.set(lock)
         try:
-            with set_curdoc(doc):
+            # A step never waits, so holding the document across it sends its changes as one message.
+            with set_curdoc(doc), pn.io.hold(doc):
                 return call(*args)
         finally:
             pn.state._document_lock.reset(token)
@@ -570,12 +572,12 @@ def notify(
         return
     # Panel's own notification area (notyf) renders messages as HTML, the
     # Material one as text; messages carry dashboard titles and file names.
-    if not isinstance(notifications, pmui.NotificationArea):
+    if not isinstance(notifications, pn.ui.NotificationArea):
         message = html.escape(message)
     getattr(notifications, severity)(message, duration=duration)
 
 
-def _forget_confirmation(dialog: pmui.Dialog, watcher=None) -> None:
+def _forget_confirmation(dialog: pn.ui.Dialog, watcher=None) -> None:
     with _dialogs_lock:
         current = _confirmations.get(dialog)
         if current is None or (watcher is not None and current[0] is not watcher):
@@ -584,7 +586,7 @@ def _forget_confirmation(dialog: pmui.Dialog, watcher=None) -> None:
     dialog.param.unwatch(current[0])
 
 
-def _replace_confirmation(dialog: pmui.Dialog) -> Callable[[], None]:
+def _replace_confirmation(dialog: pn.ui.Dialog) -> Callable[[], None]:
     """Detach the confirmation *dialog* shows, if any, because something replaces it.
 
     Returns the function that cancels it. The caller runs it once the replacement
@@ -600,7 +602,7 @@ def _replace_confirmation(dialog: pmui.Dialog) -> Callable[[], None]:
     return withdraw
 
 
-def page_dialog() -> pmui.Dialog | None:
+def page_dialog() -> pn.ui.Dialog | None:
     """Return the dialog shared by every component of the current session.
 
     The dialog is created on first use and released with the session. It must
@@ -617,7 +619,12 @@ def page_dialog() -> pmui.Dialog | None:
     with _dialogs_lock:
         dialog = _dialogs.get(doc)
         if dialog is None:
-            dialog = _dialogs[doc] = pmui.Dialog(open=False)
+            from panel_flowdash.ui.dialogs import DialogFocus, watch_open
+
+            dialog = _dialogs[doc] = pn.ui.Dialog(
+                open=False, show_close_button=True, sizing_mode="stretch_width"
+            )
+            watch_open(dialog, DialogFocus())
             pn.state.on_session_destroyed(lambda _context: _release_dialog(doc))
     return dialog
 
@@ -627,15 +634,43 @@ def _release_dialog(doc: Document) -> None:
         _dialogs.pop(doc, None)
 
 
-def _session_dialog(title: str) -> pmui.Dialog | None:
+def _session_dialog(title: str) -> pn.ui.Dialog | None:
     dialog = page_dialog()
     if dialog is None:
         logger.warning("Cannot show the dialog %r outside a served session.", title)
     return dialog
 
 
+def _width_option(width: str | bool) -> str | bool:
+    from panel_flowdash.ui.dialogs import DIALOG_SIZES
+
+    return DIALOG_SIZES.get(width, width) if isinstance(width, str) else width
+
+
+def _dialog_objects(dialog: pn.ui.Dialog, content: t.Any) -> list:
+    from panel_flowdash.ui.dialogs import dialog_body, focus_of
+
+    objects = [] if content is None else [dialog_body(content)]
+    focus = focus_of(dialog)
+    return objects if focus is None else [*objects, focus]
+
+
+def _refocus(dialog: pn.ui.Dialog, was_open: bool) -> None:
+    """Focus the first field of content that replaced an already open dialog's."""
+    from panel_flowdash.ui.dialogs import focus_of
+
+    focus = focus_of(dialog)
+    if was_open and focus is not None:
+        focus.opened += 1
+
+
 def open_dialog(
-    title: str, content: t.Any, *, width: str | bool = "sm", full_width: bool = False
+    title: str,
+    content: t.Any,
+    *,
+    width: str | bool = "medium",
+    full_width: bool = True,
+    actions: list | None = None,
 ) -> None:
     """Show *content* in the session's page dialog, replacing whatever it shows.
 
@@ -652,26 +687,32 @@ def open_dialog(
     content
         Anything Panel can render.
     width
-        Maximum width of the dialog, one of ``"xs"``, ``"sm"``, ``"md"``,
-        ``"lg"``, ``"xl"``, or ``False`` for no limit.
+        Width of the dialog: ``"small"``, ``"medium"`` or ``"large"`` (see
+        :data:`panel_flowdash.ui.dialogs.DIALOG_SIZES`), a panel-material-ui
+        ``width_option`` such as ``"lg"``, or ``False`` for no limit.
     full_width
-        Whether the dialog takes its whole maximum width rather than its content's.
+        Whether the dialog takes its whole width rather than its content's.
+    actions
+        Buttons for the dialog's footer, best ordered by
+        :func:`panel_flowdash.ui.dialogs.dialog_actions`.
     """
     dialog = _session_dialog(title)
     if dialog is None:
         return
     withdraw_replaced = _replace_confirmation(dialog)
+    was_open = dialog.open
     dialog.param.update(
         title=title,
-        objects=[content],
+        objects=_dialog_objects(dialog, content),
         open=True,
-        actions=[],
+        actions=list(actions or []),
         close_on_click=True,
         close_on_escape=True,
         show_close_button=True,
-        width_option=width,
+        width_option=_width_option(width),
         sizing_mode="stretch_width" if full_width else None,
     )
+    _refocus(dialog, was_open)
     withdraw_replaced()
 
 
@@ -691,7 +732,8 @@ def confirm(
     on_cancel: Callable[[t.Any], t.Any] | None = None,
     confirm_label: str = "Confirm",
     cancel_label: str = "Cancel",
-    width: str | bool = "sm",
+    destructive: bool = False,
+    width: str | bool = "small",
 ) -> None:
     """Ask the user to confirm an action in the session's page dialog.
 
@@ -699,10 +741,10 @@ def confirm(
     dialog and then calls ``on_confirm(event)``; clicking *Cancel* closes it and
     calls ``on_cancel(event)`` if one is given. Either handler may be a
     coroutine function, which Panel schedules. Only the first click counts, so
-    a double click cannot run the action twice. A confirmation cannot be
-    dismissed with Escape or a click outside; if it closes without an answer
-    anyway, for example through :func:`close_dialog`, that counts as *Cancel*
-    and ``on_cancel`` is called with the change event of the dialog's ``open``.
+    a double click cannot run the action twice. A click outside does not
+    dismiss a confirmation; closing it without an answer, with Escape, its
+    close button or :func:`close_dialog`, counts as *Cancel* and ``on_cancel``
+    is called with the change event of the dialog's ``open``.
 
     Replacing the dialog (another :func:`open_dialog` or :func:`confirm`) before
     the user answers also counts as *Cancel*: ``on_cancel`` is called with
@@ -725,15 +767,21 @@ def confirm(
         ``open`` event when it closed without an answer, or with ``None`` when
         another dialog replaced it.
     confirm_label, cancel_label
-        Button labels.
+        Button labels. Name the confirming one for what it does, such as
+        "Delete dashboard".
+    destructive
+        Whether confirming destroys something, which shows its button in the
+        error colour.
     width
         See :func:`open_dialog`.
     """
     dialog = _session_dialog(title)
     if dialog is None:
         return
-    cancel = pmui.Button(label=cancel_label, variant="text")
-    accept = pmui.Button(label=confirm_label, color="primary")
+    from panel_flowdash.ui.dialogs import cancel_button, dialog_actions, primary_button
+
+    cancel = cancel_button(cancel_label)
+    accept = primary_button(confirm_label, destructive=destructive)
     # A lock rather than unwatching the buttons: under threaded Panel two clicks can
     # be dispatched concurrently, and only one of them may run a handler.
     answered = threading.Lock()
@@ -779,6 +827,7 @@ def confirm(
     accept.on_click(answer_with(on_confirm))
 
     withdraw_replaced = _replace_confirmation(dialog)
+    was_open = dialog.open
     watcher = dialog.param.watch(
         answer_with(on_cancel, lambda event: not event.new, close=False), "open"
     )
@@ -786,12 +835,14 @@ def confirm(
         _confirmations[dialog] = (watcher, withdraw)
     dialog.param.update(
         title=title,
-        objects=[] if content is None else [content],
-        actions=[cancel, accept],
+        objects=_dialog_objects(dialog, content),
+        actions=dialog_actions(accept, cancel),
         open=True,
         close_on_click=False,
-        close_on_escape=False,
-        show_close_button=False,
-        width_option=width,
+        close_on_escape=True,
+        show_close_button=True,
+        width_option=_width_option(width),
+        sizing_mode="stretch_width",
     )
+    _refocus(dialog, was_open)
     withdraw_replaced()

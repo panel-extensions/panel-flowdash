@@ -10,6 +10,7 @@ from panel_flowdash.asset_store import AssetItem, MemoryAssetStore
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.explore import EARLIER_AGENT, EARLIER_KIND, ExploreFeed
 from panel_flowdash.turns import agent_edits
+from panel_flowdash.ui.tokens import SURFACE_CARD
 
 from .test_agent_ops import COMPONENTS, _editor
 
@@ -303,6 +304,18 @@ def test_the_composer_needs_an_agent_and_edit_rights(editor):
     assert feed.chat.readonly
 
 
+def test_the_feed_is_the_page_and_its_cells_and_composer_are_cards(editor):
+    feed = _feed(editor, _Runner())
+    chat = feed.chat
+    # No raised card around the answers: at elevation 0 MUI adds no dark-mode overlay.
+    assert chat.feed.card_params["elevation"] == 0
+    assert chat.feed.sx["bgcolor"] == "transparent"
+    assert chat.cells
+    for cell in chat.cells.values():
+        assert any(SURFACE_CARD in css for css in cell.__panel__().stylesheets)
+    assert any(SURFACE_CARD in css for css in chat.feed.active_widget.stylesheets)
+
+
 def test_explore_takes_the_place_of_the_canvas_and_grid(editor):
     row = editor._ask_row
     assert row[1] is editor._editor_row
@@ -399,7 +412,7 @@ def test_the_bar_follows_changes_made_in_one_update(editor):
     bar = editor._dashboard_bar
     editor.editable = False
     editor.param.update(surface="report", ask=True)
-    assert bar.output_toggle.value == "report" and bar.ask_button.value
+    assert bar.ask_button.value
     editor.param.update(assistant=True, read_only=True)
     assert bar.edit_button not in bar._actions
     bar.param.update(layout="full", placement="header")

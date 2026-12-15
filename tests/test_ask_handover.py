@@ -12,6 +12,7 @@ from pydantic_ai.models.function import FunctionModel
 
 from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.highlight import TILE_CLASSES
+from panel_flowdash.ui._material import Reveal
 
 from .test_exploration import _agent, _exploring, _open as _seeded
 from .test_explore_runner import _adding, _gated, _open, _until
@@ -255,10 +256,7 @@ async def test_the_notice_is_centred_over_the_page_beside_the_drawer(store, monk
 
 async def test_the_added_tile_is_scrolled_into_view(store, monkeypatch):
     sent = []
-    monkeypatch.setattr(
-        "panel_material_ui.Reveal._send_msg",
-        lambda self, msg: sent.append(msg),
-    )
+    monkeypatch.setattr(Reveal, "_send_msg", lambda self, msg: sent.append(msg))
     await _add_from_the_dock(store, monkeypatch)
     assert sent == [
         {
@@ -325,11 +323,11 @@ async def test_undo_keeps_the_unsaved_flag_of_another_add_made_meanwhile(store, 
     gate, checks = asyncio.Event(), []
     check = ExplorationOps._check
 
-    async def slow_check(self, exploration, plan):
+    async def slow_check(self, exploration, plan, node, shown=(), target=None):
         checks.append(plan)
         if len(checks) == 1:
             await gate.wait()
-        return await check(self, exploration, plan)
+        return await check(self, exploration, plan, node, shown, target)
 
     monkeypatch.setattr(ExplorationOps, "_check", slow_check)
     # Both adds start in view mode, with nothing unsaved.

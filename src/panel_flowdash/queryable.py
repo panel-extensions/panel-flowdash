@@ -452,6 +452,17 @@ class Queryable(t.Protocol):
     Queryable`` returning a new ``Queryable`` limited to those columns;
     :func:`queryable_frame` calls it to project before fetching rows, so it must
     not mean anything else (such as row selection).
+
+    An implementation whose :meth:`apply_filters` takes predicates on columns
+    beyond its :meth:`schema`, e.g. a query that filters the rows it aggregates
+    on columns it does not return, may implement ``filterable_columns() ->
+    Sequence[str]`` naming every column a filter on it may use, and
+    ``filter_values(column) -> list | tuple[Any, Any] | None`` returning the
+    values a ``select`` filter on *column* offers, or the ``(min, max)`` a
+    ``range`` filter spans. It follows the rule of a schema column: ``(min,
+    max)`` for an integer, number, date or datetime column, distinct values for
+    any other, because a range filter takes its bounds only from a pair. FlowDash's built-in views then offer those columns
+    to global filters and hand their predicates to :meth:`apply_filters`.
     """
 
     def schema(self) -> dict[str, ColumnMeta]:

@@ -19,7 +19,6 @@ import zoneinfo
 from functools import partial
 
 import panel as pn
-import panel_material_ui as pmui
 from panel.viewable import Viewer
 
 from panel_flowdash.admin.access import has_sign_in
@@ -63,6 +62,7 @@ from panel_flowdash.secret_store import (
     storage_blocked,
 )
 from panel_flowdash.ui.data_table import DataTable
+from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
@@ -137,20 +137,22 @@ class ScheduleDialog(Viewer):
         super().__init__()
         self.owner = owner
         self.editing: Schedule | None = None
-        self._report = pmui.Select(
+        self._report = pn.ui.Select(
             label="Report",
             options={},
             sizing_mode="stretch_width",
             margin=0,
             css_classes=["flowdash-schedule-report"],
         )
-        self._kind = pmui.RadioButtonGroup(
+        self._kind = pn.ui.RadioButtonGroup(
             options={"Send the report": "report", "Alert on a value": "alert"},
             value="report",
             margin=0,
+            sizing_mode="stretch_width",
+            sx={"& .MuiToggleButton-root": {"flex": 1, "whiteSpace": "nowrap"}},
             css_classes=["flowdash-schedule-kind"],
         )
-        self._frequency = pmui.Select(
+        self._frequency = pn.ui.Select(
             label="How often",
             options={label: key for key, label in FREQUENCIES.items()},
             value="weekly",
@@ -158,17 +160,17 @@ class ScheduleDialog(Viewer):
             margin=0,
             css_classes=["flowdash-schedule-frequency"],
         )
-        self._weekday = pmui.Select(
+        self._weekday = pn.ui.Select(
             label="On",
             options={d: i for i, d in enumerate(WEEKDAYS)},
             value=0,
             width=150,
             margin=0,
         )
-        self._day = pmui.IntInput(
+        self._day = pn.ui.IntInput(
             label="Day of the month", value=1, start=1, end=31, width=150, margin=0
         )
-        self._time = pmui.TextInput(
+        self._time = pn.ui.TextInput(
             label="At",
             value="08:00",
             placeholder="HH:MM",
@@ -176,7 +178,7 @@ class ScheduleDialog(Viewer):
             margin=0,
             css_classes=["flowdash-schedule-time"],
         )
-        self._timezone = pmui.AutocompleteInput(
+        self._timezone = pn.ui.AutocompleteInput(
             label="Timezone",
             options=sorted(zoneinfo.available_timezones()),
             value="UTC",
@@ -184,21 +186,21 @@ class ScheduleDialog(Viewer):
             width=220,
             margin=0,
         )
-        self._channel = pmui.Select(
+        self._channel = pn.ui.Select(
             label="Send by",
             options={},
             width=200,
             margin=0,
             css_classes=["flowdash-schedule-channel"],
         )
-        self._attach = pmui.Select(
+        self._attach = pn.ui.Select(
             label="Attach",
             options={"Nothing": "", **{_ATTACH_LABELS[a]: a for a in ATTACHMENTS}},
             value="",
             width=150,
             margin=0,
         )
-        self._subscribers = pmui.TextAreaInput(
+        self._subscribers = pn.ui.TextAreaInput(
             label="Send to",
             placeholder="alice@example.com, Bob <bob@example.com>, group:sales",
             rows=2,
@@ -206,16 +208,16 @@ class ScheduleDialog(Viewer):
             margin=0,
             css_classes=["flowdash-schedule-subscribers"],
         )
-        self._node = pmui.TextInput(label="Node", placeholder="kpi", width=150, margin=0)
-        self._output = pmui.TextInput(label="Output", placeholder="value", width=150, margin=0)
-        self._op = pmui.Select(
+        self._node = pn.ui.TextInput(label="Node", placeholder="kpi", width=150, margin=0)
+        self._output = pn.ui.TextInput(label="Output", placeholder="value", width=150, margin=0)
+        self._op = pn.ui.Select(
             label="When it is",
             options={label: op for op, label in OPERATORS.items()},
             value=">",
             width=150,
             margin=0,
         )
-        self._threshold = pmui.FloatInput(label="Threshold", value=0.0, width=130, margin=0)
+        self._threshold = pn.ui.FloatInput(label="Threshold", value=0.0, width=130, margin=0)
         self._alert_row = pn.Row(
             self._node,
             self._output,
@@ -226,7 +228,7 @@ class ScheduleDialog(Viewer):
             visible=False,
             css_classes=["flowdash-schedule-alert"],
         )
-        self._message = pmui.Alert(
+        self._message = pn.ui.Alert(
             object="",
             severity="error",
             visible=False,
@@ -234,18 +236,13 @@ class ScheduleDialog(Viewer):
             margin=0,
             css_classes=["flowdash-schedule-message"],
         )
-        cancel = pmui.Button(label="Cancel", variant="text", color="default", margin=0)
+        cancel = cancel_button()
         cancel.on_click(lambda _event: self.close())
-        self._save = pmui.Button(
-            label="Save",
-            variant="contained",
-            margin=0,
-            css_classes=["flowdash-schedule-save"],
-        )
+        self._save = primary_button("Save schedule", css_classes=["flowdash-schedule-save"])
         self._save.on_click(lambda _event: self.save())
         self._kind.param.watch(lambda *_e: self._sync(), "value")
         self._frequency.param.watch(lambda *_e: self._sync(), "value")
-        self._dialog = pmui.Dialog(
+        self._dialog = make_dialog(
             pn.Column(
                 self._report,
                 self._kind,
@@ -272,13 +269,9 @@ class ScheduleDialog(Viewer):
                 styles={"gap": "16px"},
                 css_classes=["flowdash-schedule-dialog"],
             ),
-            actions=[pn.layout.HSpacer(), cancel, self._save],
             title="New schedule",
-            title_variant="h5",
-            show_close_button=True,
-            open=False,
-            width_option="sm",
-            sizing_mode="stretch_width",
+            primary=self._save,
+            cancel=cancel,
         )
         self._sync()
 
@@ -390,14 +383,14 @@ class EmailSettingsDialog(Viewer):
     def __init__(self, owner: SchedulesAdmin):
         super().__init__()
         self.owner = owner
-        self._host = pmui.TextInput(
+        self._host = pn.ui.TextInput(
             label="SMTP server",
             placeholder="smtp.example.com",
             sizing_mode="stretch_width",
             margin=0,
             css_classes=["flowdash-smtp-host"],
         )
-        self._port = pmui.IntInput(
+        self._port = pn.ui.IntInput(
             label="Port",
             value=587,
             start=1,
@@ -406,7 +399,7 @@ class EmailSettingsDialog(Viewer):
             margin=0,
             css_classes=["flowdash-smtp-port"],
         )
-        self._security = pmui.Select(
+        self._security = pn.ui.Select(
             label="Security",
             options={"STARTTLS": "starttls", "TLS (SSL)": "ssl", "None": "none"},
             value="starttls",
@@ -414,38 +407,36 @@ class EmailSettingsDialog(Viewer):
             margin=0,
             css_classes=["flowdash-smtp-security"],
         )
-        self._username = pmui.TextInput(label="User name", width=220, margin=0)
-        self._password = pmui.PasswordInput(
+        self._username = pn.ui.TextInput(label="User name", width=220, margin=0)
+        self._password = pn.ui.PasswordInput(
             label="Password",
             placeholder="or ${ENV_VAR}",
             width=220,
             margin=0,
             css_classes=["flowdash-smtp-password"],
         )
-        self._sender = pmui.TextInput(
+        self._sender = pn.ui.TextInput(
             label="From",
             placeholder="FlowDash <reports@example.com>",
             sizing_mode="stretch_width",
             margin=0,
             css_classes=["flowdash-smtp-sender"],
         )
-        self._base_url = pmui.TextInput(
+        self._base_url = pn.ui.TextInput(
             label="App URL for links",
             placeholder="https://flowdash.example.com",
             sizing_mode="stretch_width",
             margin=0,
         )
-        self._message = pmui.Alert(
+        self._message = pn.ui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
-        cancel = pmui.Button(label="Cancel", variant="text", color="default", margin=0)
+        cancel = cancel_button()
         cancel.on_click(lambda _event: self.close())
-        save = pmui.Button(
-            label="Save", variant="contained", margin=0, css_classes=["flowdash-smtp-save"]
-        )
+        save = primary_button("Save settings", css_classes=["flowdash-smtp-save"])
         save.on_click(lambda _event: self.save())
         self._stored_password: t.Any = None
-        self._dialog = pmui.Dialog(
+        self._dialog = make_dialog(
             pn.Column(
                 pn.Row(self._host, self._port, self._security, margin=0, styles={"gap": "8px"}),
                 pn.Row(self._username, self._password, margin=0, styles={"gap": "8px"}),
@@ -457,13 +448,9 @@ class EmailSettingsDialog(Viewer):
                 styles={"gap": "16px"},
                 css_classes=["flowdash-smtp-dialog"],
             ),
-            actions=[pn.layout.HSpacer(), cancel, save],
             title="Email settings",
-            title_variant="h5",
-            show_close_button=True,
-            open=False,
-            width_option="sm",
-            sizing_mode="stretch_width",
+            primary=save,
+            cancel=cancel,
         )
 
     def open(self):
@@ -556,7 +543,7 @@ class SchedulesAdmin(Viewer):
         self._schedules: list[Schedule] = []
         self._titles: dict[str, str] = {}
         self._sending: set[str] = set()
-        self._alert = pmui.Alert(
+        self._alert = pn.ui.Alert(
             object="",
             severity="error",
             visible=False,
@@ -564,7 +551,7 @@ class SchedulesAdmin(Viewer):
             margin=0,
             css_classes=["flowdash-schedules-alert"],
         )
-        self._new = pmui.Button(
+        self._new = pn.ui.Button(
             label="New schedule",
             icon="add",
             variant="contained",
@@ -573,7 +560,7 @@ class SchedulesAdmin(Viewer):
             css_classes=["flowdash-schedules-new"],
         )
         self._new.on_click(lambda _event: self.dialog.open())
-        self._email = pmui.Button(
+        self._email = pn.ui.Button(
             label="Email settings",
             icon="mail",
             variant="outlined",
@@ -582,7 +569,7 @@ class SchedulesAdmin(Viewer):
             css_classes=["flowdash-schedules-email"],
         )
         self._email.on_click(lambda _event: self.email_dialog.open())
-        refresh = pmui.Button(
+        refresh = pn.ui.Button(
             label="Refresh",
             icon="refresh",
             variant="text",

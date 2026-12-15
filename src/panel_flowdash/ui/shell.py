@@ -7,7 +7,6 @@ import typing as t
 from urllib.parse import parse_qsl, urlencode
 
 import panel as pn
-import panel_material_ui as pmui
 from panel.custom import JSComponent
 
 # The app module imports this one; its route constants are only read at runtime.
@@ -29,6 +28,7 @@ from panel_flowdash.ui.dashboards import (
     DASHBOARDS_SECTION_ID,
 )
 from panel_flowdash.ui.home import HOME_BROWSE, HOME_BROWSE_URL, home_view
+from panel_flowdash.ui.navigation_progress import NAV_LIST_CLASS
 from panel_flowdash.ui.reports import (
     REPORT_ICON,
     REPORTS_ROUTE,
@@ -121,9 +121,9 @@ _DRAWER_ALIGN_CSS = """
 # The usage ledger preference remembering whether a person keeps the rail shown.
 RAIL_PREFERENCE = "rail"
 
-# Whether pmui.Page can hide its rail (Page.rail_open, panel-material-ui#866); the
+# Whether pn.ui.Page can hide its rail (Page.rail_open, panel-material-ui#866); the
 # rail toggle, its palette command and its remembered choice need it.
-RAIL_TOGGLE = "rail_open" in pmui.Page.param
+RAIL_TOGGLE = "rail_open" in pn.ui.Page.param
 
 # Material UI's sm breakpoint, below which the page moves its rail into the
 # sidebar drawer: the rail buttons show above it, the navigation list below it.
@@ -169,11 +169,20 @@ HEADER_SX = {
     # what is laid out below it, e.g. the inspect sheet.
     "--fd-header-height": "61px",
     "& .header .MuiToolbar-root": {"gap": "4px"},
-    "& .header .site": {"fontSize": "1.25rem", "fontWeight": 600},
+    # Centred in the bar, the 20 px name's baseline sits about 2 px below the
+    # 14 px breadcrumb's. The name rises 1 px here and the trail drops 1 px
+    # (breadcrumb._BREADCRUMB_SX), so they share a baseline while both stay
+    # within a pixel of the bar's centre line, which the buttons sit on.
+    "& .header .site": {"fontSize": "1.25rem", "fontWeight": 600, "paddingBottom": "2px"},
     # The header items may get narrower than their content, so the breadcrumb
-    # can truncate, while the brand keeps its width.
+    # can truncate.
     "& .header .MuiToolbar-root > .MuiBox-root": {"minWidth": 0},
-    "& .header .MuiToolbar-root > .MuiBox-root:has(.site)": {"flexShrink": 0},
+    # The brand keeps its width and some room before the trail, also where the
+    # name is hidden and the trail starts over the rail.
+    "& .header .MuiToolbar-root > .MuiBox-root:has(.site)": {
+        "flexShrink": 0,
+        "marginRight": "8px",
+    },
     f"@media (max-width: {NARROW_BREAKPOINT - 0.05}px)": {"& .header .site": {"display": "none"}},
 }
 
@@ -259,7 +268,7 @@ class AppShell:
         self.dashboard_lead = pn.Row(margin=(0, 0, 0, 4), align="center", min_width=0)
         self.dashboard_actions = pn.Row(margin=0, align="center")
 
-        self.rail = pmui.NavigationRail(
+        self.rail = pn.ui.NavigationRail(
             items=[],
             stylesheets=[_HIDE_WHEN_NARROW, _RAIL_MENU_ALIGN_CSS],
             on_click=self._on_rail_click,
@@ -269,16 +278,18 @@ class AppShell:
         self._section_items_cache: dict[str, list[SidebarItem]] = {}
         self._known_drawer_groups: set[str] = set()
         self._updating_nav_list = False
-        self._nav_list = pmui.MenuList(
+        self._nav_list = pn.ui.MenuList(
             items=[],
             dense=False,
             sizing_mode="stretch_width",
             stylesheets=[_DRAWER_ALIGN_CSS],
+            # Marks its rows as destinations for the navigation progress.
+            css_classes=[NAV_LIST_CLASS],
             on_click=self._on_nav_list_click,
         )
         self._nav_list.param.watch(self._on_nav_list_expanded, "expanded")
         self.nav_list = pn.Column(
-            pmui.Typography(app.title, variant="h6", margin=(8, 16, 8, 16)),
+            pn.ui.Typography(app.title, variant="h6", margin=(8, 16, 8, 16)),
             self._nav_list,
             sizing_mode="stretch_width",
             margin=0,
@@ -769,6 +780,29 @@ class AppShell:
         nav_active = self._nav_list_active(active)
         if self._nav_list.active != nav_active:
             self._nav_list.active = nav_active
+        self._publish_idle_paths(rail_active, nav_active)
+
+    def _publish_idle_paths(self, rail_active, nav_active):
+        """Tell the browser which selected destinations a click leaves where it is."""
+        progress = getattr(self._app, "_navigation_progress", None)
+        if progress is None:
+            return
+        paths: list[str] = []
+        for items, active in ((self.rail.items, rail_active), (self._nav_list.items, nav_active)):
+            if active is None:
+                continue
+            index = (active,) if isinstance(active, int) else tuple(active)
+            try:
+                item = items[index[0]]
+                if len(index) > 1:
+                    item = item["items"][index[1]]
+            except (IndexError, KeyError, TypeError):
+                continue
+            path = item.get("path") if isinstance(item, dict) else None
+            if isinstance(path, str) and "?" not in path and path not in paths:
+                paths.append(path)
+        if progress.idle_paths != paths:
+            progress.idle_paths = paths
 
     def _drawer_items(self, rail_items: list[dict]) -> list[dict]:
         """Return the rail as a list for the narrow-screen drawer, menus expanded inline."""
@@ -1026,6 +1060,15 @@ class AppShell:
             key=lambda a: a.updated_at.timestamp() if a.updated_at is not None else float("-inf"),
             reverse=True,
         )
+        related = []
+        if loaded and current is not None and kind in (DASHBOARD_KIND, REPORT_KIND):
+            cached = app._editor._dashboard_bar.cached_related(current.asset_id)
+            related = (
+                list(cached)
+                if cached is not None
+                else app._related_assets(current, prefetched={kind: assets})
+            )
+        same_group = ("Reports" if kind == REPORT_KIND else "Dashboards") if related else None
         items = []
         for asset in ordered:
             is_current = asset.asset_id == asset_id
@@ -1037,6 +1080,18 @@ class AppShell:
                     current=is_current,
                     icon=icon,
                     meta=meta,
+                    group=same_group,
+                )
+            )
+        for rel in related:
+            items.append(
+                self._menu_item(
+                    rel.label,
+                    f"{app_module.ASSET_ROUTE_PREFIX}{rel.asset_id}",
+                    current=False,
+                    icon=rel.icon,
+                    meta=rel.subtitle(kind or DASHBOARD_KIND),
+                    group="Related",
                 )
             )
         return Segment(self._dashboard_title(), path, icon, items)

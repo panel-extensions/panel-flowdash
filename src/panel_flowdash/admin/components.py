@@ -17,7 +17,6 @@ import typing as t
 from functools import partial
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -173,7 +172,7 @@ class ComponentsSettings(Viewer):
         super().__init__(editable=editable, **params)
         self.project = project
         self._app = current_app()
-        self._alert = pmui.Alert(
+        self._alert = pn.ui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
         self._chips = {
@@ -513,34 +512,34 @@ class ComponentsSettings(Viewer):
 
     def _build_drawer(self):
         self._drawer_icon = cell("", stylesheets=[_ICON_CSS], sizing_mode=None, width=28)
-        self._drawer_title = pmui.Typography("", variant="h6", margin=0, sx={"fontWeight": 400})
+        self._drawer_title = pn.ui.Typography("", variant="h6", margin=0, sx={"fontWeight": 400})
         self._drawer_subtitle = caption("")
-        close = pmui.IconButton(icon="close", description="Close", size="small", margin=0)
+        close = pn.ui.IconButton(icon="close", description="Close", size="small", margin=0)
         close.on_click(lambda _event: self.close_component())
-        self._drawer_alert = pmui.Alert(
+        self._drawer_alert = pn.ui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
         self._details = cell("", stylesheets=[_DETAILS_CSS])
         self._presets_list = cell("", stylesheets=[_DETAILS_CSS])
-        self._placed_by = pmui.MultiChoice(
+        self._placed_by = pn.ui.MultiChoice(
             label="Who can place it",
             placeholder="Everyone",
             options=[],
             sizing_mode="stretch_width",
             margin=0,
         )
-        self._approval = pmui.Switch(
+        self._approval = pn.ui.Switch(
             label="Agent needs approval to place it", value=False, margin=0
         )
         self._approval_note = cell("")
         self._code_rules = cell("")
-        open_list = pmui.Button(
+        open_list = pn.ui.Button(
             label="Open in the component list", variant="outlined", color="default", margin=0
         )
         open_list.on_click(lambda _event: self._open_list())
-        done = pmui.Button(label="Done", variant="contained", margin=0)
+        done = pn.ui.Button(label="Done", variant="contained", margin=0)
         done.on_click(lambda _event: self.done())
-        overline = lambda text: pmui.Typography(
+        overline = lambda text: pn.ui.Typography(
             text, variant="overline", sx=_OVERLINE_SX, margin=(12, 0, 0, 0)
         )
         head = pn.Row(
@@ -608,7 +607,7 @@ class ComponentsSettings(Viewer):
             },
             css_classes=["flowdash-admin-component-drawer"],
         )
-        self._drawer = pmui.Drawer(
+        self._drawer = pn.ui.Drawer(
             body, anchor="right", variant="temporary", size=460, open=False, sx=DRAWER_SX
         )
         self._drawer.param.watch(self._on_drawer_open, "open")

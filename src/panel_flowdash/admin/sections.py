@@ -10,12 +10,12 @@ from __future__ import annotations
 
 import base64
 import html
+import logging
 import typing as t
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
 from panel.viewable import Viewer
@@ -50,10 +50,12 @@ from panel_flowdash.history import BURST_SECONDS, HISTORY_MAX_BYTES
 from panel_flowdash.project import (
     _FILE_LOCK,
     Project,
-    ProjectError,
     ProjectSection,
     register_section,
 )
+from panel_flowdash.ui.tokens import SURFACE_CARD
+
+logger = logging.getLogger(__name__)
 
 _MB = 2**20
 
@@ -511,17 +513,24 @@ def project_overrides(project: Project | None, in_code: Callable[[str], bool]) -
     return overrides
 
 
-def project_admins(project: Project | None, fresh: bool = False) -> list[str]:
+def project_admins(
+    project: Project | None, fresh: bool = False, strict: bool = False
+) -> list[str]:
     """Return the entries of the project file's ``general.admins`` (see `access.entry_matches`).
 
     With *fresh*, the file is read again rather than the loaded copy used.
-    A section the loader rejects names no one.
+    A section the loader rejects names no one, or raises when *strict*:
+    deciding whether admins exist must not take an unreadable file for none.
     """
     if project is None:
         return []
     try:
-        general = current_section(project, "general") if fresh else project.get("general")
-    except ProjectError:
+        general = (
+            current_section(project, "general", strict=strict) if fresh else project.get("general")
+        )
+    except Exception:
+        if strict:
+            raise
         return []
     return list((general or {}).get("admins") or [])
 
@@ -537,24 +546,43 @@ def add_admin(project: Project, user: str) -> None:
 
 
 def claim_admin(
-    project: Project, user: str | None, token: str, admin_groups: t.Iterable[str] = ()
+    project: Project,
+    user: str | None,
+    token: str,
+    admin_groups: t.Iterable[str] = (),
+    *,
+    other_admins: t.Callable[[], bool] | None = None,
 ) -> str:
     """Make *user*, a ``general.admins`` entry, an admin with the admin *token*; return how it went.
 
     ``"claimed"`` when the token was valid and *user* is now recorded (or,
     for no user, admin for the session only), ``"invalid"`` for a wrong or
-    already used token, and ``"taken"`` when the project already has admins
+    already used token, ``"taken"`` when the project already has admins
     or admin groups and the server was not started to add one
-    (``--admin-link``). Checking, using the token and recording the user
-    happen under one lock, so of two claims at once only one succeeds. A
-    write that fails raises after the token was used.
+    (``--admin-link``), and ``"unreadable"`` when an admin source can't be
+    read, the token left unused. *admin_groups* may be a callable reading
+    them, and *other_admins* tells whether admins exist outside the project
+    file (``FLOWDASH_ADMINS``, the user directory); either raising refuses
+    the claim. Checking, using the token and recording the user happen
+    under one lock, so of two claims at once only one succeeds. A write
+    that fails raises after the token was used.
     """
     with _FILE_LOCK:
         if not check_token(token):
             return "invalid"
-        if (list(admin_groups) or project_admins(project, fresh=True)) and not (
-            adding_admins_allowed()
-        ):
+        try:
+            # Every source is read before deciding, so one that can't be is never skipped,
+            # and --admin-link (`adding_admins_allowed`) overrides admins, not unreadability.
+            found = [
+                bool(list(admin_groups() if callable(admin_groups) else admin_groups)),
+                bool(project_admins(project, fresh=True, strict=True)),
+                other_admins is not None and bool(other_admins()),
+            ]
+            taken = any(found)
+        except Exception:
+            logger.exception("Could not read the admins; refusing the admin link")
+            return "unreadable"
+        if taken and not adding_admins_allowed():
             return "taken"
         if not consume_token(token):
             return "invalid"
@@ -733,7 +761,7 @@ class ThemePreview(Viewer):
         super().__init__()
         self._values = form_values
         self._app_name = app_name
-        self._schemes = pmui.RadioButtonGroup(
+        self._schemes = pn.ui.RadioButtonGroup(
             options={"Both": "both", "Light": "light", "Dark": "dark"},
             value="both",
             button_style="contained",
@@ -745,7 +773,7 @@ class ThemePreview(Viewer):
             "", sizing_mode="stretch_width", margin=0, stylesheets=[_PREVIEW_CSS]
         )
         where = Path(project.path).name if project.path else "the project file"
-        self._note = pmui.Typography(
+        self._note = pn.ui.Typography(
             f"Saved to {where} under theme. Pages opened after saving use it; "
             "values set in code win.",
             variant="caption",
@@ -753,9 +781,9 @@ class ThemePreview(Viewer):
             margin=(12, 0, 0, 0),
         )
         self._schemes.param.watch(lambda _event: self.refresh(), "value")
-        self._layout = pmui.Paper(
+        self._layout = pn.ui.Paper(
             toolbar(
-                pmui.Typography("Preview", variant="subtitle1", sx={"fontWeight": 500}, margin=0),
+                pn.ui.Typography("Preview", variant="subtitle1", sx={"fontWeight": 500}, margin=0),
                 pn.layout.HSpacer(),
                 self._schemes,
                 margin=(0, 0, 12, 0),
@@ -767,7 +795,7 @@ class ThemePreview(Viewer):
             margin=(16, 0, 0, 0),
             sizing_mode="stretch_width",
             styles={"flex": "1 1 420px", "min-width": "0", "max-width": "520px"},
-            sx={"p": 2},
+            sx={"p": 2, "bgcolor": SURFACE_CARD},
             css_classes=["flowdash-theme-preview"],
         )
         self.refresh()
@@ -810,7 +838,7 @@ class FaviconTools(Viewer):
         self._preview = pn.pane.HTML(
             "", margin=0, sizing_mode="stretch_width", css_classes=["flowdash-favicon-preview"]
         )
-        self._upload = pmui.FileInput(
+        self._upload = pn.ui.FileInput(
             label="Upload",
             accept=",".join(_FAVICON_TYPES),
             icon="upload_file",
@@ -818,14 +846,14 @@ class FaviconTools(Viewer):
             size="small",
             margin=0,
         )
-        self._generate = pmui.Button(
+        self._generate = pn.ui.Button(
             label="Generate from logo",
             icon="auto_fix_high",
             variant="outlined",
             size="small",
             margin=0,
         )
-        self._message = pmui.Typography("", variant="caption", visible=False, margin=0)
+        self._message = pn.ui.Typography("", variant="caption", visible=False, margin=0)
         self._upload.param.watch(self._on_upload, "value")
         self._generate.on_click(self._on_generate)
         for key in ("favicon", "logo"):
@@ -993,7 +1021,7 @@ THEME = ProjectSection(
 #: The AI section, where admins set up the models.
 AI_SECTION = "ai"
 
-BUILTIN_SECTIONS = ("general", "theme", AI_SECTION, "permissions", "mcp")
+BUILTIN_SECTIONS = ("general", "users", "theme", AI_SECTION, "permissions", "mcp")
 
 for _section in (GENERAL, THEME):
     register_section(_section)

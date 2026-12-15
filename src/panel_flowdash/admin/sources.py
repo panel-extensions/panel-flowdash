@@ -25,7 +25,6 @@ import typing as t
 import weakref
 
 import panel as pn
-import panel_material_ui as pmui
 from panel.viewable import Viewer
 
 from panel_flowdash import freshness
@@ -49,6 +48,7 @@ from panel_flowdash.sources import (
     validate_values,
 )
 from panel_flowdash.ui.data_table import DataTable
+from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.lineage import show, used_by_icons, what_breaks_markup, what_breaks_pane
 from panel_flowdash.util import run_locked
 from panel_flowdash.value_text import error_text, redact_secrets
@@ -195,14 +195,14 @@ class SourcesAdmin(Viewer):
         self._shown: list[str] = []
         self._refreshing: set[str] = set()
 
-        self._alert = pmui.Alert(
+        self._alert = pn.ui.Alert(
             object="",
             severity="error",
             visible=False,
             sizing_mode="stretch_width",
             margin=(0, 0, 8, 0),
         )
-        self._connect_button = pmui.Button(
+        self._connect_button = pn.ui.Button(
             label="Connect a source",
             icon="add",
             variant="contained",
@@ -548,7 +548,7 @@ class SourcesAdmin(Viewer):
     # ------------------------------------------------------------------
 
     def _build_dialog(self) -> None:
-        self._kind = pmui.Select(
+        self._kind = pn.ui.Select(
             label="Kind of source",
             options={},
             sizing_mode="stretch_width",
@@ -560,7 +560,7 @@ class SourcesAdmin(Viewer):
             "", visible=False, css_classes=["flowdash-sources-unavailable"]
         )
         self._kind_description = caption("", visible=False)
-        self._name = pmui.TextInput(
+        self._name = pn.ui.TextInput(
             label="Name",
             placeholder="e.g. warehouse",
             sizing_mode="stretch_width",
@@ -569,7 +569,7 @@ class SourcesAdmin(Viewer):
         )
         self._name.param.watch(lambda *_events: self._sync_dialog(), ["value", "value_input"])
         self._form = pn.Column(margin=0, sizing_mode="stretch_width", styles={"gap": "16px"})
-        self._result = pmui.Alert(
+        self._result = pn.ui.Alert(
             object="",
             severity="info",
             visible=False,
@@ -577,7 +577,7 @@ class SourcesAdmin(Viewer):
             margin=0,
             css_classes=["flowdash-sources-result"],
         )
-        self._test_button = pmui.Button(
+        self._test_button = pn.ui.Button(
             label="Test connection",
             icon="network_check",
             variant="outlined",
@@ -585,17 +585,13 @@ class SourcesAdmin(Viewer):
             css_classes=["flowdash-sources-test"],
         )
         self._test_button.on_click(lambda _event: self._execute(self.test))
-        cancel = pmui.Button(label="Cancel", variant="text", color="default", margin=0)
+        cancel = cancel_button()
         cancel.on_click(lambda _event: self.close_dialog())
-        self._save_button = pmui.Button(
-            label="Connect",
-            variant="contained",
-            margin=0,
-            disabled=True,
-            css_classes=["flowdash-sources-save"],
+        self._save_button = primary_button(
+            "Connect", disabled=True, css_classes=["flowdash-sources-save"]
         )
         self._save_button.on_click(lambda _event: self._execute(self.save))
-        self._dialog = pmui.Dialog(
+        self._dialog = make_dialog(
             pn.Column(
                 self._kind,
                 self._kind_description,
@@ -608,13 +604,10 @@ class SourcesAdmin(Viewer):
                 styles={"gap": "16px"},
                 css_classes=["flowdash-sources-dialog"],
             ),
-            actions=[self._test_button, pn.layout.HSpacer(), cancel, self._save_button],
             title="Connect a source",
-            title_variant="h5",
-            show_close_button=True,
-            open=False,
-            width_option="sm",
-            sizing_mode="stretch_width",
+            primary=self._save_button,
+            cancel=cancel,
+            extra=[self._test_button],
         )
         self._dialog.param.watch(self._on_dialog_open, "open")
 
@@ -638,28 +631,28 @@ class SourcesAdmin(Viewer):
             params["helper_text"] = f.description
         if f.options is not None:
             options = dict(f.options)
-            widget = pmui.Select(
+            widget = pn.ui.Select(
                 options=options, value=value if value in options.values() else f.default, **params
             )
         elif f.type == "boolean":
             params.pop("helper_text", None)
-            widget = pmui.Checkbox(
+            widget = pn.ui.Checkbox(
                 label=f.title, value=bool(value), margin=0, css_classes=params["css_classes"]
             )
         elif f.secret:
             if self._editing is not None and not value:
                 params["helper_text"] = KEEP_SECRET
             if f.multiline:
-                widget = pmui.TextAreaInput(value=str(value or ""), rows=4, **params)
+                widget = pn.ui.TextAreaInput(value=str(value or ""), rows=4, **params)
             else:
-                widget = pmui.PasswordInput(value=str(value or ""), **params)
+                widget = pn.ui.PasswordInput(value=str(value or ""), **params)
             # Panel's debug log records each value a widget receives; never a secret's.
             widget._log = types.MethodType(_redacted_log, widget)
         elif f.multiline:
-            widget = pmui.TextAreaInput(value=str(value or ""), rows=4, **params)
+            widget = pn.ui.TextAreaInput(value=str(value or ""), rows=4, **params)
         else:
             default = "" if f.default is None else str(f.default)
-            widget = pmui.TextInput(value=str(value) if value is not None else default, **params)
+            widget = pn.ui.TextInput(value=str(value) if value is not None else default, **params)
         names = ["value", "value_input"] if hasattr(widget, "value_input") else ["value"]
         widget.param.watch(lambda *_events: self._on_change(), names)
         return widget
@@ -692,7 +685,7 @@ class SourcesAdmin(Viewer):
 
     @staticmethod
     def _text(widget) -> t.Any:
-        if isinstance(widget, (pmui.Checkbox, pmui.Select)):
+        if isinstance(widget, (pn.ui.Checkbox, pn.ui.Select)):
             return widget.value
         value = getattr(widget, "value_input", None)
         return value if value is not None else widget.value
@@ -876,34 +869,24 @@ class SourcesAdmin(Viewer):
     # ------------------------------------------------------------------
 
     def _build_remove_dialog(self) -> None:
-        self._remove_text = pmui.Typography(
+        self._remove_text = pn.ui.Typography(
             "", margin=0, css_classes=["flowdash-sources-remove-text"]
         )
         self._used_by = what_breaks_pane(css_classes=["flowdash-sources-used-by"])
-        cancel = pmui.Button(label="Cancel", variant="text", color="default", margin=0)
+        cancel = cancel_button()
         cancel.on_click(lambda _event: setattr(self._remove_dialog, "open", False))
-        self._remove_button = pmui.Button(
-            label="Disconnect",
-            variant="contained",
-            color="error",
-            margin=0,
-            css_classes=["flowdash-sources-remove"],
+        self._remove_button = primary_button(
+            "Disconnect", destructive=True, css_classes=["flowdash-sources-remove"]
         )
         self._remove_button.on_click(lambda _event: self._execute(self.disconnect, self._removing))
-        self._remove_dialog = pmui.Dialog(
-            pn.Column(
-                self._remove_text,
-                self._used_by,
-                margin=0,
-                sizing_mode="stretch_width",
-                styles={"gap": "12px"},
-            ),
-            actions=[pn.layout.HSpacer(), cancel, self._remove_button],
+        self._remove_dialog = make_dialog(
+            self._remove_text,
+            self._used_by,
             title="Disconnect the source?",
-            title_variant="h5",
-            open=False,
-            width_option="xs",
-            sizing_mode="stretch_width",
+            size="small",
+            primary=self._remove_button,
+            cancel=cancel,
+            gap=12,
         )
 
     def used_by(self, name: str) -> list[str]:

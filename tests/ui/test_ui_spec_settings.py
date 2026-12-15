@@ -4,7 +4,6 @@ import json
 
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from panel.tests.util import wait_until
@@ -358,7 +357,7 @@ def test_form_inputs_centre_their_text_vertically(page):
         "mark": "bar",
         "stacked": True,
     }
-    app = pmui.Page(main=[SpecEditor(value=spec, settings=settings, mode="form", width=420)])
+    app = pn.ui.Page(main=[SpecEditor(value=spec, settings=settings, mode="form", width=420)])
     serve_component(page, app)
     expect(page.get_by_role("combobox", name="Color scheme", exact=True)).to_contain_text(
         "tableau10", timeout=10000

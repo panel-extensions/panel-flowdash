@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import typing as t
 
+import panel as pn
+
 from .diff import DashboardChange, dashboard_changes
 
 if t.TYPE_CHECKING:
@@ -182,6 +184,8 @@ class ChangeHighlighter:
         if editor._hydrating and not editor._history_quiet:
             self._forget(editor)
 
+    # The marks, the canvas sent again and the tiles change in one message.
+    @pn.io.hold()
     def _on_edit(self, before: str | None, after: str):
         current = self.session.app._current_dashboard
         asset_id = current.asset_id if current is not None else None

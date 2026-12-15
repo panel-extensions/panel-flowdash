@@ -360,7 +360,7 @@ def test_overflow_downloads_and_clears(page, tmp_path):
 
     with page.expect_download() as download:
         _overflow(page).click()
-        page.get_by_role("menuitem", name=re.compile(r"Download$")).click()
+        page.get_by_role("menuitem", name=re.compile(r"Download as file$")).click()
     assert download.value.suggested_filename == "Wired_pair.json"
     path = tmp_path / "export.json"
     download.value.save_as(path)
@@ -368,7 +368,7 @@ def test_overflow_downloads_and_clears(page, tmp_path):
 
     _overflow(page).click()
     clear = page.get_by_role("menuitem", name="Clear canvas")
-    download_item = page.get_by_role("menuitem", name=re.compile(r"Download$"))
+    download_item = page.get_by_role("menuitem", name=re.compile(r"Download as file$"))
     style = "el => getComputedStyle(el).color"
     assert clear.evaluate(style) != download_item.evaluate(style)
     clear.click()
@@ -391,7 +391,7 @@ def test_import_file_from_the_overflow_menu(page, tmp_path):
     editor = editors[0]
 
     _overflow(page).click()
-    page.get_by_role("menuitem", name="Import file").click()
+    page.get_by_role("menuitem", name="Import a file").click()
     page.get_by_role("dialog").locator("input[type=file]").set_input_files(path)
 
     wait_until(
@@ -652,7 +652,6 @@ def test_a_section_page_updated_in_place_stays_mounted_across_its_paths(page, na
     import weakref
 
     import panel as pn
-    import panel_material_ui as pmui
 
     store, _ = _store_with("Plant")
     labels = ["Tables", "Metrics", "Sources"]
@@ -662,7 +661,7 @@ def test_a_section_page_updated_in_place_stays_mounted_across_its_paths(page, na
         # Like Lumen's Data page: one page per session with its own nav, updated for each path.
         label = (path or "tables").capitalize()
         if ctx.app not in pages:
-            nav = pmui.MenuList(
+            nav = pn.ui.MenuList(
                 items=[{"label": name, "url": f"/data/{name.lower()}"} for name in labels],
                 css_classes=["data-nav"],
                 width=200,
@@ -672,7 +671,7 @@ def test_a_section_page_updated_in_place_stays_mounted_across_its_paths(page, na
             pages[ctx.app] = (nav, content, pn.Row(nav, content))
         nav, content, row = pages[ctx.app]
         nav.active = labels.index(label)
-        content[:] = [pmui.Typography(f"{label} page", variant="h5")]
+        content[:] = [pn.ui.Typography(f"{label} page", variant="h5")]
         return row
 
     data = SidebarSection(id="data", label="Data", icon="storage", route="data", view=data_view)

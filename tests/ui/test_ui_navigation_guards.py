@@ -9,8 +9,9 @@ from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
+from panel_flowdash.ui.navigation_progress import NavigationProgress
 
-from .util import serve_component
+from .util import HeldSocket, serve_component
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -141,10 +142,33 @@ def test_leaving_for_another_page_asks(page, entry):
         expect(rail.locator("[aria-current='page']")).to_contain_text("Dashboards")
 
 
+def test_retry_while_the_connection_lags_does_not_leave_unsaved_changes(page, monkeypatch):
+    monkeypatch.setattr(NavigationProgress.param.slow_after, "default", 1000)
+    socket = HeldSocket(page)
+    store, plant = _store()
+    app = _serve_dirty(page, store, plant)
+
+    # The click reaches the server only after Retry: it asks about the changes
+    # then, and Retry has no load of its own to repeat.
+    socket.hold("page")
+    page.get_by_role("button", name="Components", exact=True).click()
+    retry = page.locator(".fd-nav-progress").get_by_role("button", name="Retry")
+    expect(retry).to_be_visible(timeout=5000)
+    retry.click()
+    socket.release()
+
+    _unsaved_dialog(page).get_by_role("button", name="Keep editing").click()
+    expect(page.locator(".fd-nav-progress")).to_be_hidden()
+    page.wait_for_timeout(500)
+    assert _path(page) == f"/asset/{plant}"
+    assert app._dirty
+    assert len(app._editor._tile_items) == 2
+
+
 def _create_from_dialog(page, title):
     dialog = page.get_by_role("dialog").filter(has_text="Create dashboard")
     dialog.get_by_label("Name", exact=True).fill(title)
-    dialog.get_by_role("button", name="Create", exact=True).click()
+    dialog.get_by_role("button", name="Create dashboard", exact=True).click()
 
 
 def test_drawer_new_dashboard_asks_then_leaves(page):

@@ -24,6 +24,8 @@ For the [analyst path](../paths/analyst.md). Background:
 - [Ask and Explore](enable-the-agent.md#ask-and-explore) on a dashboard
 - [Comment on Dashboards, Reports and Answers](comments.md): threads,
   mentions and resolving
+- [Move or Copy Nodes to Another Dashboard or Report](move-nodes.md): split
+  a dashboard or send part of it elsewhere
 
 ## Build Dashboards
 
@@ -59,6 +61,8 @@ For the [admin path](../paths/admin.md). Background:
   rights and the audit log
 - [Connect an OAuth MCP Server](connect-oauth-mcp.md): per-user OAuth 2.1,
   CIMD hosting and a Kilo Pages example
+- [Sign In with Google and Invite People](sign-in-and-invite.md): the OAuth
+  client, the first admin, the access mode and Admin › Users
 - [Manage Permissions](manage-permissions.md): sign-in, groups, sharing and
   who may administer a dashboard
 - [Use Your Identity Provider's Groups](identity-provider-groups.md): mapping

@@ -21,7 +21,6 @@ import time
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel_agents import AgentChat, StepList
 from panel_agents.artifacts.model import root_run_id
@@ -512,7 +511,7 @@ class AnswerChat(AgentChat):
                 ],
             )
         self._idle_placeholder = self.placeholder
-        self.queue_note = pmui.Typography(
+        self.queue_note = pn.ui.Typography(
             "",
             disable_math=True,
             variant="caption",
@@ -658,7 +657,7 @@ class AnswerChat(AgentChat):
                 lambda action, picked, i=item: self._retry(action, i, picked),
             )
             self._views[id(item)] = notice
-            return pmui.ChatMessage(
+            return pn.ui.ChatMessage(
                 notice,
                 **self._message_params(
                     self._agent_name(item.run_id),

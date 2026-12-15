@@ -4,7 +4,6 @@ settings:
   description: Explore low-carbon electricity shares and carbon intensity by year, alongside the world
     electricity mix over time.
   refresh_period: 0.0
-  controls_position: left
   header_layout: compact
   node_previews: false
   tile_cards: true

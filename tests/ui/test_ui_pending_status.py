@@ -3,7 +3,6 @@
 import asyncio
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from panel.viewable import Viewer
@@ -30,7 +29,7 @@ class Counter(Viewer):
         return self.n
 
     def __panel__(self):
-        button = pmui.Button(label="Bump")
+        button = pn.ui.Button(label="Bump")
         button.on_click(lambda _event: setattr(self, "n", self.n + 1))
         return button
 

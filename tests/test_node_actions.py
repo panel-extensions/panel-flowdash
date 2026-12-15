@@ -4,7 +4,7 @@ import param
 import pytest
 from panel.viewable import Viewer
 
-from panel_flowdash import FlowDash
+from panel_flowdash import FlowDash, register
 from panel_flowdash.agent import DashboardOps
 from panel_flowdash.node_actions import (
     NodeAction,
@@ -21,6 +21,8 @@ class Measured(Viewer):
 
     label = param.String(default="Metric: capacity")
 
+    kind = param.String(default="metric")
+
     icon = param.String(default=None, allow_None=True)
 
     level = param.String(default=None, allow_None=True)
@@ -35,7 +37,7 @@ class Measured(Viewer):
         return {
             "label": self.label,
             "detail": "Installed capacity",
-            "kind": "metric",
+            "kind": self.kind,
             "icon": self.icon,
             "level": self.level,
         }
@@ -110,7 +112,7 @@ def ran():
 
 
 def _menu_actions(items):
-    return [item["action"] for item in items]
+    return [item["action"] for item in items if item]
 
 
 def test_an_admin_only_action_is_offered_only_to_admins_and_where_it_applies(editor, admin, ran):
@@ -718,6 +720,118 @@ def test_refresh_provenance_follows_state_outside_the_dashboard(editor):
     editor._component_instances["source"].label = "Metric: capacity"
     editor.refresh_provenance()
     assert sidecar_chip() == ["Metric: capacity"]
+
+
+def test_views_keep_their_provenance_while_the_code_panel_reruns_the_node(editor):
+    editor.editable = True
+    editor._rebuild_tile_grid()
+    inspector = editor._inspector
+    inspector.visible = True
+    editor._flow.selection = {"nodes": ["card"], "edges": []}
+    inspector.refresh()
+    row = next(o for o in inspector._body if "fd-inspector-provenance" in o.css_classes)
+    chip = row[0]
+    source = editor._component_instances["source"]
+    assert editor.edit_spec("source")
+    # A rerun of the node edited upstream labels nothing until its result lands.
+    source.label = ""
+    editor.refresh_provenance(["source"])
+    assert row.visible and row[0] is chip and chip.label == "Metric: capacity"
+    assert _chip_labels(editor._inspect_tiles["card"]) == ["Metric: capacity"]
+    # A new label shows on the same chip, so the row keeps its height.
+    source.label, source.kind = "Custom query", "ad hoc"
+    editor.refresh_provenance(["source"])
+    assert row[0] is chip and chip.label == "Custom query"
+    assert chip.icon == "calculate" and "flowdash-provenance-ad-hoc" in chip.css_classes
+    assert _chip_labels(editor._inspect_tiles["card"]) == ["Custom query"]
+    source.label = ""
+    editor.refresh_provenance(["source"])
+    assert row.visible
+    editor.close_code_panel()
+    assert not row.visible
+    assert _chip_labels(editor._inspect_tiles["card"]) == []
+
+
+def test_a_warning_cleared_while_the_code_panel_is_open_disappears_at_once(editor):
+    editor.editable = True
+    editor._rebuild_tile_grid()
+    inspector = editor._inspector
+    inspector.visible = True
+    editor._flow.selection = {"nodes": ["card"], "edges": []}
+    source = editor._component_instances["source"]
+    source.level, source.label = "warning", "Row limit cut the numbers"
+    editor.refresh_provenance(["source"])
+    inspector.refresh()
+    row = next(o for o in inspector._body if "fd-inspector-provenance" in o.css_classes)
+    card = editor._inspect_tiles["card"]
+    assert card.provenance[1] is not None
+    assert row.visible
+    assert editor.edit_spec("source")
+    source.level, source.label = None, ""
+    editor.refresh_provenance(["source"])
+    assert card.provenance[1] is None
+    assert not row.visible
+
+
+def test_a_node_not_edited_shows_that_its_provenance_is_gone_at_once(editor):
+    editor.editable = True
+    editor._rebuild_tile_grid()
+    editor.add_component("T/card", instance_id="other")
+    assert editor.edit_spec("other")
+    editor._component_instances["source"].label = ""
+    editor.refresh_provenance(["source"])
+    assert _chip_labels(editor._inspect_tiles["card"]) == []
+
+
+@register(page=False, component=True, sidebar=True, title="Labelled filter")
+class LabelledFilter(Viewer):
+    """A control that reports where its choices come from."""
+
+    state = param.String(default="TX")
+
+    label = param.String(default="Metric: states")
+
+    level = param.String(default=None, allow_None=True)
+
+    def __flowdash_provenance__(self):
+        if not self.label:
+            return None
+        return {"label": self.label, "level": self.level} if self.level else {"label": self.label}
+
+    def __panel__(self):
+        return "filter"
+
+
+def test_a_control_keeps_its_provenance_while_the_code_panel_reruns_it():
+    editor = FlowDash({"T/filter": LabelledFilter}, notifications=False)
+    control = editor.add_component("T/filter")
+    editor.editable = True
+    editor.mode = "split"
+    controls = editor._view_controls
+    note = controls._provenance[control][1]
+    assert [c.label for c in note] == ["Metric: states"]
+    assert editor.edit_spec(control)
+    editor._component_instances[control].label = ""
+    editor.refresh_provenance([control])
+    assert note.visible and [c.label for c in note] == ["Metric: states"]
+    editor.close_code_panel()
+    assert not note.visible
+
+
+def test_a_control_warning_cleared_while_the_code_panel_is_open_disappears_at_once():
+    editor = FlowDash({"T/filter": LabelledFilter}, notifications=False)
+    control = editor.add_component("T/filter")
+    editor.editable = True
+    editor.mode = "split"
+    instance = editor._component_instances[control]
+    instance.level, instance.label = "warning", "Row limit cut the numbers"
+    editor.refresh_provenance([control])
+    note = editor._view_controls._provenance[control][1]
+    assert note.visible and [c.label for c in note] == ["Row limit cut the numbers"]
+    assert editor.edit_spec(control)
+    instance.level, instance.label = None, ""
+    editor.refresh_provenance([control])
+    assert not note.visible
 
 
 def test_a_nested_config_changed_in_place_is_seen(editor):

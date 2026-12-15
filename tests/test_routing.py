@@ -8,6 +8,7 @@ import param
 import pytest
 from panel.io.server import ComponentResourceHandler
 
+from panel_flowdash.admin.users import invite_url
 from panel_flowdash.routing import (
     _TrailingSlashRedirect,
     claim_components_endpoints,
@@ -245,3 +246,14 @@ def test_flowdash_serve_serves_every_subpath_and_claims_the_components_endpoints
 
     assert seen["subpaths"] == []
     assert seen["claimed"] == [server._tornado]
+
+
+def test_invite_links_are_under_the_proxy_root_and_server_prefix(
+    location, served_under, monkeypatch
+):
+    served_under("/w/x", "/proxy")
+    monkeypatch.setitem(pn.state._locations, pn.state.curdoc, location)
+    location.href = "https://flow.example.com/proxy/w/x/admin/users"
+
+    assert invite_url("abc") == "https://flow.example.com/proxy/w/x/invite/abc"
+    assert invite_url() == "https://flow.example.com/proxy/w/x/invite"

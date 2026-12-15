@@ -8,7 +8,6 @@ import threading
 import weakref
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from bokeh.document import Document
@@ -53,7 +52,7 @@ def _open_watchers(dialog):
 
 
 def _button(dialog, label):
-    return next(b for b in dialog.select(pmui.Button) if b.label == label)
+    return next(b for b in dialog.select(pn.ui.Button) if b.label == label)
 
 
 def _click(button):
@@ -63,7 +62,7 @@ def _click(button):
 class TestPageDialog:
     def test_same_dialog_within_a_session(self, doc):
         assert page_dialog() is page_dialog()
-        assert isinstance(page_dialog(), pmui.Dialog)
+        assert isinstance(page_dialog(), pn.ui.Dialog)
 
     def test_separate_sessions_get_separate_dialogs(self, doc):
         first = page_dialog()
@@ -96,6 +95,14 @@ class TestPageDialog:
         assert ref() is None
 
 
+def _content(dialog):
+    """The objects shown in the page dialog, without its focus helper."""
+    from panel_flowdash.ui.dialogs import DialogFocus
+
+    objects = [obj for obj in dialog.objects if not isinstance(obj, DialogFocus)]
+    return [child for column in objects for child in column.objects]
+
+
 class TestOpenDialog:
     def test_shows_title_and_content(self, doc):
         content = pn.pane.Markdown("body")
@@ -104,7 +111,7 @@ class TestOpenDialog:
         dialog = page_dialog()
         assert dialog.open is True
         assert dialog.title == "Details"
-        assert dialog.objects == [content]
+        assert _content(dialog) == [content]
 
     def test_replaces_title_and_content_of_an_open_dialog(self, doc):
         open_dialog("First", pn.pane.Markdown("one"))
@@ -114,7 +121,7 @@ class TestOpenDialog:
         dialog = page_dialog()
         assert dialog.open is True
         assert dialog.title == "Second"
-        assert dialog.objects == [second]
+        assert _content(dialog) == [second]
 
     def test_is_dismissible_by_the_user(self, doc):
         open_dialog("Details", "body")
@@ -151,12 +158,24 @@ class TestConfirm:
         assert dialog.title == "Save?"
         assert calls == []
 
-    def test_is_only_dismissed_by_its_buttons(self, doc):
+    def test_is_not_dismissed_by_a_click_outside(self, doc):
         confirm("Save?", on_confirm=lambda _event: None)
         dialog = page_dialog()
         assert dialog.close_on_click is False
-        assert dialog.show_close_button is False
-        assert dialog.close_on_escape is False
+        assert dialog.show_close_button is True
+        assert dialog.close_on_escape is True
+
+    def test_escape_counts_as_cancel(self, doc):
+        seen = []
+        confirm("Save?", on_confirm=lambda _event: seen.append("confirm"), on_cancel=seen.append)
+        page_dialog().open = False
+        assert len(seen) == 1 and seen[0] != "confirm"
+
+    def test_destructive_confirmation_is_red(self, doc):
+        confirm(
+            "Delete?", on_confirm=lambda _event: None, confirm_label="Delete", destructive=True
+        )
+        assert _button(page_dialog(), "Delete").color == "error"
 
     def test_a_later_dialog_is_dismissible_with_escape_again(self, doc):
         confirm("Save?", on_confirm=lambda _event: None)
@@ -188,12 +207,12 @@ class TestConfirm:
 
     def test_content_is_optional(self, doc):
         confirm("Save?", on_confirm=lambda _event: None)
-        assert page_dialog().objects == []
+        assert _content(page_dialog()) == []
         assert [b.label for b in page_dialog().actions] == ["Cancel", "Confirm"]
 
     def test_custom_labels(self, doc):
         confirm("Save?", on_confirm=lambda _event: None, confirm_label="Save", cancel_label="Back")
-        assert {b.label for b in page_dialog().select(pmui.Button)} == {"Save", "Back"}
+        assert {b.label for b in page_dialog().select(pn.ui.Button)} == {"Save", "Back"}
 
     def test_confirm_closes_before_calling_the_handler(self, doc):
         seen = []
@@ -476,17 +495,18 @@ class TestLayout:
 
     def test_editor_outside_a_session_has_no_page_dialog(self):
         editor = FlowDash({}, notifications=False)
-        dialogs = [o for o in editor._dialogs.objects if isinstance(o, pmui.Dialog)]
+        dialogs = [o for o in editor._dialogs.objects if isinstance(o, pn.ui.Dialog)]
         assert dialogs == [
             editor._clear_dialog,
             editor._import_dialog,
             editor._settings_dialog,
             editor._transform_offer.dialog,
+            editor._move_dialog.dialog,
         ]
 
     def test_editor_constructed_before_a_session_mounts_page_dialog_when_rendered(self):
         editor = FlowDash({}, notifications=False)
-        assert len([o for o in editor._dialogs.objects if isinstance(o, pmui.Dialog)]) == 4
+        assert len([o for o in editor._dialogs.objects if isinstance(o, pn.ui.Dialog)]) == 5
 
         doc = Document()
         token = pn.state._curdoc.set(doc)
@@ -638,6 +658,24 @@ async def test_call_locked_calls_on_the_next_tick_under_the_lock_or_at_once_outs
 
     call_locked(None, lambda: seen.append("now"))
     assert seen[-1] == "now"
+
+
+async def test_call_locked_and_run_locked_steps_hold_the_document():
+    # Panel sends each change of a next tick callback in a message of its own
+    # unless the document is held, so the browser would draw the steps between.
+    doc = LockedDoc()
+    seen = []
+    call_locked(doc, lambda: seen.append(bool(doc.callbacks.hold_value)))
+    await async_wait_until(lambda: seen == [True])
+
+    async def work():
+        seen.append(bool(doc.callbacks.hold_value))
+        await asyncio.sleep(0)
+        seen.append(bool(doc.callbacks.hold_value))
+
+    await run_locked(doc, work())
+    assert seen == [True, True, True]
+    assert not doc.callbacks.hold_value
 
 
 _VAR = contextvars.ContextVar("_VAR", default=None)

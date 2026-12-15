@@ -1,6 +1,6 @@
 """Which figure the map, ranking and trend show."""
 
-import panel_material_ui as pmui
+import panel as pn
 import param
 from _energy import METRIC_OPTIONS
 from panel.viewable import Viewer
@@ -41,6 +41,6 @@ class app(Viewer):
         self.metric = self.initial_metric
 
     def __panel__(self):
-        return pmui.Select.from_param(
+        return pn.ui.Select.from_param(
             self.param.metric, label="Metric", sizing_mode="stretch_width"
         )

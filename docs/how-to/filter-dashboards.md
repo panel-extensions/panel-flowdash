@@ -49,7 +49,7 @@ than running under them:
 from panel_flowdash import VIEW_HEADING_CLASS, VIEW_HEADING_STYLESHEET
 
 heading = pn.Column(
-    pmui.Typography(title, variant="subtitle2"),
+    pn.ui.Typography(title, variant="subtitle2"),
     css_classes=[VIEW_HEADING_CLASS],
     stylesheets=[VIEW_HEADING_STYLESHEET],
 )
@@ -134,6 +134,13 @@ class SalesTable(Viewer):
         return pn.widgets.Tabulator(self._rows)
 ```
 
+`__flowdash_columns__()` may also return a mapping of each column to its type,
+e.g. `{"region": "string", "year": "integer", "product": None}`, so the Add
+filter menu and the filters show each column's type icon. A type is anything
+FlowDash reads a column type from: a dtype, a type name such as `"number"`,
+`"float64"` or `"VARCHAR"`, or None where the component does not know it,
+which shows the name without an icon.
+
 Only the filters on a column the component declares reach it, and none it
 opted out of. `__flowdash_apply_filters__` is called again whenever that set
 changes, including with an empty mapping when the last one goes. A predicate
@@ -173,6 +180,34 @@ class SalesTable(Viewer):
     @param.depends("table", watch=True)
     def _on_table(self):
         request_filters(self)
+```
+
+FlowDash's built-in views (VegaLite, Table, Grid, DeckGL) are filter targets
+over their `data` input and push the predicates into it through its
+`Queryable.apply_filters`. An input that filters on more columns than it
+returns, for example a query summing rows it can filter before it sums them,
+tells the view so with two optional methods: `filterable_columns()` names every
+column a filter on it may use, and `filter_values(column)` returns the values a
+`select` filter offers, or the `(min, max)` a `range` filter spans: a pair for an
+integer, number, date or datetime column, the distinct values for any other. A chart of
+a total over such an input then offers its dimensions to the filter bar, and a
+filter on one of them changes the total:
+
+```python
+class SummedSales:
+    """A Queryable of total sales, filtered on the rows it sums."""
+
+    def filterable_columns(self):
+        return ["total", "region", "year"]
+
+    def filter_values(self, column):
+        values = self.rows[column]
+        if column == "year":
+            return values.min(), values.max()
+        return values.drop_duplicates().sort_values().tolist()
+
+    def apply_filters(self, predicates):
+        ...  # filter the rows, then sum them
 ```
 
 A `select` filter offers and keeps at most 1000 values

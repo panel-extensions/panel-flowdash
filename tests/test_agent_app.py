@@ -14,6 +14,7 @@ from panel_flowdash import MemoryAssetStore, register
 from panel_flowdash.agent.assistant import CATALOGUE_LIMIT, INSTRUCTIONS, catalogue, create_agent
 from panel_flowdash.agent.session import AgentSession
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset, list_components
+from panel_flowdash.explore import COMPOSER_CSS
 from panel_flowdash.ui.split_view import ASK_MAX_RATIO, ASK_MIN_WIDTH
 
 from .test_agent_tools import _app, responses, scripted
@@ -44,6 +45,11 @@ async def test_a_configured_model_gives_the_default_agent(store, monkeypatch):
     assert isinstance(session, AgentSession)
     assert session.runner.agent.name == "FlowDash"
     assert session.runner.approval_policy.requires_approval("save_dashboard", {})
+
+
+async def test_the_assistant_drawers_composer_is_a_card_on_the_page(store, monkeypatch):
+    session = AgentSession(_app(store, monkeypatch), create_agent("test"))
+    assert COMPOSER_CSS in session.drawer.chat.feed.active_widget.stylesheets
 
 
 async def test_the_catalogue_lists_only_components_the_user_may_place(store, monkeypatch):

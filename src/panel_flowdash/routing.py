@@ -15,6 +15,7 @@ place, :func:`route_url`, which every link to a route goes through.
 from __future__ import annotations
 
 import re
+import typing as t
 from urllib.parse import urlsplit
 
 import panel as pn
@@ -24,6 +25,9 @@ from panel.io.proxy import normalize_root_path
 from panel.io.server import ComponentResourceHandler
 from tornado.routing import PathMatches, Rule
 from tornado.web import HTTPError, RequestHandler
+
+if t.TYPE_CHECKING:
+    from bokeh.document import Document
 
 # The component gallery's page, whose path Panel's component resources share.
 COMPONENTS_PAGE = "components"
@@ -73,16 +77,19 @@ def relative_route(location, pathname: str) -> str:
     return normalize_route(pathname)
 
 
-def url_prefix() -> str:
+def url_prefix(doc: Document | None = None) -> str:
     """Return the path the server and any proxy serve FlowDash under, e.g. ``/w/x``, or ``''``.
 
     It combines the server's ``--prefix`` with the root path of a proxy that
     strips its own path (``--root-path``, or ``X-Forwarded-Prefix`` with
-    ``--use-xheaders``), the same root ``Location`` anchors on.
+    ``--use-xheaders``), the same root ``Location`` anchors on. *doc* is the
+    session to answer for, the current one by default.
     """
-    base = normalize_root_path(pn.state.base_url)
-    request = getattr(getattr(pn.state.curdoc, "session_context", None), "request", None)
-    root = getattr(request, "proxy_root_path", None)
+    base = normalize_root_path(
+        pn.state._base_urls.get(doc, pn.state._base_url) if doc else pn.state.base_url
+    )
+    session = getattr(doc or pn.state.curdoc, "session_context", None)
+    root = getattr(getattr(session, "request", None), "proxy_root_path", None)
     root = normalize_root_path(pn.state._base_url if root is None else root)
     if root and base != root and not base.startswith(f"{root}/"):
         base = f"{root}{base}"

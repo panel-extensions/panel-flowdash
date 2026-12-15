@@ -6,7 +6,6 @@ import logging
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -21,6 +20,7 @@ from panel_flowdash.templates import (
     slot_choices,
     template_model,
 )
+from panel_flowdash.ui.column_types import COLUMN_ICON_CSS, column_label
 from panel_flowdash.ui.launcher import _CARD_CSS, control_ids, thumbnail_html
 
 logger = logging.getLogger(__name__)
@@ -97,7 +97,7 @@ class TemplatePicker(Viewer):
         # The data slots whose columns are being read, by the choice they are read for.
         self._loading: dict[str, str] = {}
         self._read_for: dict[str, str] = {}
-        self._list = pmui.RadioBoxGroup(
+        self._list = pn.ui.RadioBoxGroup(
             variant="card",
             label="Start from",
             value=BLANK,
@@ -125,7 +125,7 @@ class TemplatePicker(Viewer):
             sizing_mode="stretch_width",
             margin=0,
         )
-        self._intro = pmui.Typography(
+        self._intro = pn.ui.Typography(
             "", variant="body2", sx={"color": "text.secondary"}, margin=(0, 0, 8, 0)
         )
         self._form = pn.Column(
@@ -209,7 +209,7 @@ class TemplatePicker(Viewer):
             if slot.kind in ("data", "view"):
                 self._choices[slot.name] = slot_choices(self._editor, slot)
                 options = {c.label: c.key for c in self._choices[slot.name]}
-                widget = pmui.Select(
+                widget = pn.ui.Select(
                     label=label,
                     options={NOT_CHOSEN: "", **options},
                     value="",
@@ -219,7 +219,7 @@ class TemplatePicker(Viewer):
                     helper_text="" if options else "Nothing you may place fits.",
                 )
             elif slot.kind == "column":
-                widget = pmui.Select(
+                widget = pn.ui.Select(
                     label=label,
                     options={NOT_CHOSEN: ""},
                     value="",
@@ -227,9 +227,10 @@ class TemplatePicker(Viewer):
                     sizing_mode="stretch_width",
                     disabled=True,
                     helper_text=f"Choose {template.slots[slot.of].label} first.",
+                    stylesheets=[COLUMN_ICON_CSS],
                 )
             else:
-                widget = pmui.TextInput(
+                widget = pn.ui.TextInput(
                     label=label, value=slot.default, sizing_mode="stretch_width"
                 )
             widget.param.watch(self._on_field, "value")
@@ -299,7 +300,10 @@ class TemplatePicker(Viewer):
                 continue
             fitting = [c for c, dtype in columns.items() if column_fits(dtype, slot.type, c)]
             widget.param.update(
-                options={NOT_CHOSEN: "", **{column: column for column in fitting}},
+                options={
+                    NOT_CHOSEN: "",
+                    **{column_label(column, columns[column]): column for column in fitting},
+                },
                 value="",
                 disabled=not fitting,
                 helper_text="" if fitting else f"It has no {slot.type} column.",

@@ -32,6 +32,7 @@ from panel_flowdash.global_filters import (
     skipped_filters,
 )
 from panel_flowdash.json_store import JSONFolderAssetStore
+from panel_flowdash.port_types import register_port_type
 from panel_flowdash.turns import change_labels
 from panel_flowdash.value_text import RESTRICTED_ERROR_TEXT
 
@@ -451,6 +452,133 @@ class TestLateColumns:
         assert calls == [{"state": Predicate("state", "in", ("OK",))}] * 2
 
 
+register_port_type("test.TypedQuery", columns=lambda query: query.get("types"))
+
+
+@register(component=True, page=False, provides=[{"key": "query", "type": "test.TypedQuery"}])
+class TypedSource(Viewer):
+    """A source handing on a query whose port type reads its column types, as a Lumen pipeline."""
+
+    query = param.Dict(default={"types": {"state": "string", "mw": "number", "year": "integer"}})
+
+    def __panel__(self):
+        return pn.pane.Str("typed")
+
+
+@register(
+    component=True,
+    page=False,
+    tags=["view"],
+    requires=[{"key": "query", "type": "test.TypedQuery"}],
+)
+class TypedQueryView(Viewer):
+    """A view declaring its columns, one of them with no type its input's reader knows."""
+
+    query = param.Dict(default=None, allow_None=True)
+
+    def __flowdash_columns__(self):
+        return None if self.query is None else [*self.query["types"], "dimension"]
+
+    def __flowdash_apply_filters__(self, filters):
+        return {}
+
+    def __panel__(self):
+        return pn.pane.Str("typed view")
+
+
+@pytest.fixture
+def typed():
+    editor = FlowDash({"T/TypedSource": TypedSource, "T/TypedQueryView": TypedQueryView})
+    ops = DashboardOps(editor)
+    ops.add_node("T/TypedSource", {}, name="source")
+    ops.add_node("T/TypedQueryView", {}, name="view")
+    ops.connect("source.query", "view.query")
+    yield ops
+    editor.dispose()
+
+
+@register(component=True, page=False, tags=["view"])
+class TypedResultView(Viewer):
+    """A view declaring the columns of its own result with their types, as a SQL tile does."""
+
+    columns = param.Dict(default={"t_state": "VARCHAR", "total": "number", "dimension": None})
+
+    def __flowdash_columns__(self):
+        return self.columns
+
+    def __flowdash_apply_filters__(self, filters):
+        return {}
+
+    def __panel__(self):
+        return pn.pane.Str("result")
+
+
+def _add_labels(editor):
+    from panel_flowdash.ui.global_filters import FilterBar
+
+    bar = FilterBar(filters=editor._global_filters, editable=True)
+    bar.sync()
+    return {item["column"]: item["label"] for item in bar._add.items}
+
+
+class TestColumnTypes:
+    def test_a_view_declaring_typed_columns_of_its_own_result_shows_their_icons(self):
+        editor = FlowDash({"T/Result": TypedResultView}, notifications=False)
+        DashboardOps(editor).add_node("T/Result", {}, name="result")
+        assert _add_labels(editor) == {
+            "dimension": "dimension",
+            "t_state": ":material/text_fields@color=fdmuted: t_state",
+            "total": ":material/numbers@color=fdmuted: total",
+        }
+        editor.dispose()
+
+    def test_declared_types_win_over_the_reader_of_the_views_input(self, typed):
+        view = typed.editor._component_instances[typed._instance("view")]
+        view.__flowdash_columns__ = lambda: {"state": "string", "year": "string"}
+        assert typed.editor._global_filters.column_types() == {"state": "string", "year": "string"}
+
+    def test_the_add_menu_reads_types_from_the_port_types_column_reader(self, typed):
+        from panel_flowdash.ui.global_filters import FilterBar
+
+        bar = FilterBar(filters=typed.editor._global_filters, editable=True)
+        bar.sync()
+        labels = {item["column"]: item["label"] for item in bar._add.items}
+        assert labels == {
+            "dimension": "dimension",
+            "mw": ":material/numbers@color=fdmuted: mw",
+            "state": ":material/text_fields@color=fdmuted: state",
+            "year": ":material/numbers@color=fdmuted: year",
+        }
+
+    def test_a_filter_on_a_typed_column_shows_its_icon(self, typed):
+        from panel_flowdash.ui.global_filters import FilterBar
+
+        typed.editor.set_filters([{"column": "mw"}, {"column": "dimension"}])
+        bar = FilterBar(filters=typed.editor._global_filters, editable=True)
+        bar.sync()
+        labels = {column: w.label for column, (w, _) in bar._widgets.items()}
+        assert labels == {"mw": ":material/numbers@color=fdmuted: mw", "dimension": "dimension"}
+
+    def test_a_reader_that_fails_leaves_the_columns_untyped(self, typed, monkeypatch, caplog):
+        import panel_flowdash.ui.global_filters as module
+
+        def broken(value, port_type=None):
+            raise RuntimeError("no schema")
+
+        monkeypatch.setattr(module, "columns_of", broken)
+        assert typed.editor._global_filters.column_types() == {}
+        assert "Reading the column types" in caplog.text
+
+    def test_dataframe_columns_keep_their_schema(self, ops):
+        types = ops.editor._global_filters.column_types()
+        assert {column: meta.kind for column, meta in types.items()} == {
+            "state": "string",
+            "year": "integer",
+            "mw": "number",
+            "region": "string",
+        }
+
+
 class TestReportedSkips:
     def test_a_skipped_filter_shows_as_a_hint_with_its_reason(self, late):
         late.editor.mode = "dashboard"
@@ -788,6 +916,26 @@ class TestSharedChips:
         assert filters.shared == []
         assert [iid for iid, _ in notes(ops, "a")[0]] == [ops._instance("recent")]
         editor.dispose()
+
+    def test_the_bar_reads_the_column_schemas_once_per_sync(self, ops, monkeypatch):
+        from panel_flowdash.ui.global_filters import FilterBar
+
+        filters = ops.editor._global_filters
+        ops.editor.set_filters([{"column": "state", "value": ["TX"]}, {"column": "mw"}])
+        bar = FilterBar(filters=filters, editable=True)
+        calls = []
+        original = type(filters).column_schemas
+        monkeypatch.setattr(
+            type(filters), "column_schemas", lambda self: calls.append(1) or original(self)
+        )
+        monkeypatch.setattr(
+            type(filters), "column_meta", lambda self, column: pytest.fail("read per column")
+        )
+        bar._widgets.clear()
+        bar.sync()
+        assert calls == [1]
+        labels = {w.label for w, _ in bar._widgets.values()}
+        assert any(label.endswith(" mw") and "numbers" in label for label in labels)
 
     def test_notes_reuse_one_pass_over_the_views(self, ops, monkeypatch):
         filters = ops.editor._global_filters
