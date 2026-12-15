@@ -25,8 +25,10 @@ def location():
 
 def test_both_routes_are_served(tmp_path):
     routes = FlowDashApp.build_routes(project_dir=tmp_path, store=MemoryAssetStore())
-    assert f"{ASSET_ROUTE_PREFIX}[^/]+" in routes
-    assert f"{DASH_ROUTE_PREFIX}[^/]+" in routes
+    app = routes["/"]()
+    assert app._is_route(f"{ASSET_ROUTE_PREFIX}abc")
+    assert app._is_route(f"{DASH_ROUTE_PREFIX}abc")
+    assert not app._is_route(f"{ASSET_ROUTE_PREFIX}abc/extra")
 
 
 async def test_an_old_dash_link_opens_the_asset_at_its_new_route(tmp_path, location):
@@ -59,11 +61,11 @@ async def test_a_redirect_of_the_old_section_name_covers_both_routes(tmp_path, l
             admin_section_redirects={"dashboards": "/elsewhere"},
         )
     navigated = []
-    app._navigate_url = navigated.append
+    app._navigate_url = lambda url, replace=False: navigated.append((url, replace))
     location.pathname = f"/admin/{section}"
     if section == "dashboards":
         with pytest.warns(FutureWarning, match="/admin/dashboards route.*/admin/assets"):
             await app._load_page_layout()
     else:
         await app._load_page_layout()
-    assert navigated == ["/elsewhere"]
+    assert navigated == [("/elsewhere", True)]

@@ -16,6 +16,7 @@ from panel.viewable import Viewer
 from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND, AssetModel
 from panel_flowdash.component_spec import ComponentSpec, _ports_from_metadata
 from panel_flowdash.port_types import normalize_port_type
+from panel_flowdash.routing import navigate
 from panel_flowdash.ui.chips import chip_sx as role_chip_sx
 from panel_flowdash.ui.compiled import DIST_PATH, CompiledComponent
 from panel_flowdash.ui.launcher import unique_title
@@ -546,10 +547,7 @@ class ComponentGallery(Viewer):
                     duration=4000,
                 )
                 return None
-            if pn.state.location is not None:
-                pn.state.location.param.update(
-                    pathname=f"{_ASSET_ROUTE_PREFIX}{asset_id}", search="?edit=true"
-                )
+            navigate(f"{_ASSET_ROUTE_PREFIX}{asset_id}", "?edit=true")
             generation = app._begin_navigation()
             await app._run_navigation_task(
                 app._load_dashboard(asset_id, edit=True, generation=generation)

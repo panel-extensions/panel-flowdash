@@ -1446,10 +1446,15 @@ INVITE_ROUTE = "/invite"
 #: The routes the gate lets anyone signed in open: its own pages.
 RESERVED_ROUTES = (NO_ACCESS_ROUTE, INVITE_ROUTE, f"{INVITE_ROUTE}/[^/]+")
 
-_EXEMPT = re.compile(rf"(?:{NO_ACCESS_ROUTE}|{INVITE_ROUTE}(?:/[^/]+)?)/?")
+_EXEMPT = re.compile(rf"(?:{'|'.join(RESERVED_ROUTES)})/?")
 
 _REFUSED: dict[tuple[str, str], dt.date] = {}
 _REFUSED_LOCK = threading.Lock()
+
+
+def sign_in_route(path: str) -> str | None:
+    """Return the route to serve without admitting the visitor to the app, if any."""
+    return path.rstrip("/") if _EXEMPT.fullmatch(path) else None
 
 
 def _refused_today(workspace: str, email: str) -> bool:
@@ -1766,7 +1771,7 @@ class AccessGate:
 
         if not pn.config.oauth_provider:
             return True if host is None else host()
-        if _EXEMPT.fullmatch(self.route(path)):
+        if sign_in_route(self.route(path)) is not None:
             # The gate's own pages; they change nothing and explain a refusal themselves.
             return True
         user = pn.state.user
