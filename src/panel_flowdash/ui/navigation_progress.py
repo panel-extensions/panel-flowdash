@@ -637,5 +637,10 @@ class NavigationProgress(JSComponent):
             callback, number = self._on_request, msg.get("request")
         else:
             return
-        if callback is not None and isinstance(number, int) and not isinstance(number, bool) and number > 0:
+        if (
+            callback is not None
+            and isinstance(number, int)
+            and not isinstance(number, bool)
+            and number > 0
+        ):
             callback(number)
