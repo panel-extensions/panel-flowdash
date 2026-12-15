@@ -22,7 +22,7 @@ import panel as pn
 import param
 from panel.viewable import Viewer
 
-from panel_flowdash.admin.kit import EDGE_INSET, toolbar
+from panel_flowdash.admin.kit import EDGE_INSET, clear_text, toolbar
 from panel_flowdash.project import (
     Problem,
     Project,
@@ -812,11 +812,21 @@ class SettingsForm(Viewer):
             placeholder="No one yet",
             styles={"flex": "1 1 180px", "min-width": "180px"},
         )
+        unit = setting.unit or "a name"
         add = pn.ui.TextInput(
-            placeholder=f"Add {setting.unit or 'a name'}, then Enter",
+            placeholder=f"Add {unit}",
             width=240,
             margin=0,
             size="small",
+        )
+        # Phone keyboards can swallow Enter mid-word, so typing a name always has a visible add.
+        add_button = pn.ui.IconButton(
+            icon="add",
+            description=f"Add {unit}",
+            size="small",
+            margin=0,
+            disabled=True,
+            css_classes=["flowdash-names-add"],
         )
 
         app = self._app
@@ -828,18 +838,25 @@ class SettingsForm(Viewer):
             if name and name not in chosen.value:
                 chosen.options = [*chosen.options, name]
                 chosen.value = [*chosen.value, name]
-            add.value = ""
+            clear_text(add)
+
+        def _sync_add(_event=None):
+            add_button.disabled = add.disabled or not (add.value_input or "").strip()
 
         def _sync_options(event):
             # A removed name drops out of the choices, so it is not offered back.
             chosen.options = [name for name in chosen.options if name in event.new]
 
         add.param.watch(_add, "enter_pressed")
+        add_button.on_click(_add)
+        add.param.watch(_sync_add, ["value_input", "disabled"])
         chosen.param.watch(_sync_options, "value")
         chosen._flowdash_parts = [add]
         chosen._flowdash_layout = toolbar(
             chosen,
-            add,
+            toolbar(
+                add, add_button, sizing_mode="fixed", styles={"gap": "4px", "flex-wrap": "nowrap"}
+            ),
             styles={"gap": "8px"},
         )
         return chosen

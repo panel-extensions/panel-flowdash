@@ -144,6 +144,16 @@ class ChatBar(Viewer):
             css_classes=["fd-chat-title-field"],
         )
         self.field.param.watch(self._renamed, "enter_pressed")
+        # Phone keyboards can swallow Enter mid-word, so the field has a visible confirm.
+        self.save_title = pn.ui.IconButton(
+            icon="check",
+            description="Save the title",
+            size="small",
+            margin=(0, 4),
+            visible=False,
+            css_classes=["fd-chat-title-save"],
+        )
+        self.save_title.on_click(self._renamed)
         self.note = pn.ui.Typography(
             "",
             variant="caption",
@@ -172,6 +182,7 @@ class ChatBar(Viewer):
             self.back,
             self.heading,
             self.field,
+            self.save_title,
             self.rename,
             self.note,
             pn.layout.HSpacer(),
@@ -196,17 +207,19 @@ class ChatBar(Viewer):
         )
 
     def start_rename(self):
-        """Swap the title for a field to type the new one in; Enter keeps it."""
+        """Swap the title for a field to type the new one in; Enter or the check keeps it."""
         if not self.editable or self._on_rename is None:
             return
         self.field.value = self.title
         self.field.visible = True
+        self.save_title.visible = True
         self.heading.visible = False
         self.rename.visible = False
 
     def _renamed(self, _event):
         title = (self.field.value_input or self.field.value or "").strip()
         self.field.visible = False
+        self.save_title.visible = False
         self.heading.visible = True
         if title and title != self.title and self._on_rename is not None:
             self._on_rename(title)
