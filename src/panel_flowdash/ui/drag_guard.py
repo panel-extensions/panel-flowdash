@@ -11,9 +11,10 @@ selection the browser makes during the drag, keeping one made before it.
 from __future__ import annotations
 
 import json
-import typing as t
 
 from panel.custom import JSComponent
+
+from panel_flowdash.ui.compiled import AssetSheet, AssetStylesheets
 
 #: What a drag starts from: tile handles (drag and resize), the handles of the
 #: components beside the grid, anything on the canvas (nodes, ports, the empty
@@ -27,29 +28,8 @@ HANDLES = (
     "[draggable='true']",
 )
 
-#: Applied to the tile grid. In edit mode a press on the grid around the tiles
-#: starts no selection, while the tiles' own content stays selectable; the
-#: dragged or released tile and the resize ghost select nothing.
-GRID_DRAG_CSS = """
-.tile-grid:has(.muuri-grid:not(.muuri-no-handles)),
-.muuri-grid:not(.muuri-no-handles) {
-  -webkit-user-select: none;
-  user-select: none;
-}
-.muuri-grid:not(.muuri-no-handles) .muuri-grid-item > div:not(.muuri-handle) > * {
-  -webkit-user-select: text;
-  user-select: text;
-}
-.muuri-handle, .muuri-resize-ghost,
-.muuri-item-dragging, .muuri-item-dragging *,
-.muuri-item-releasing, .muuri-item-releasing * {
-  -webkit-user-select: none !important;
-  user-select: none !important;
-}
-"""
 
-
-class DragGuard(JSComponent):
+class DragGuard(AssetStylesheets, JSComponent):
     """Turns off text selection on the page while something in the editor is dragged.
 
     From a press on one of :data:`HANDLES`, or a native ``dragstart`` of one, until
@@ -217,7 +197,7 @@ class DragGuard(JSComponent):
     }
     """.replace("__HANDLES__", json.dumps(HANDLES))
 
-    _stylesheets: t.ClassVar[list[str]] = [":host { display: none !important; }"]
+    _asset_stylesheets = (AssetSheet("hidden-bridge"),)
 
     def __init__(self, **params):
         params.setdefault("margin", 0)

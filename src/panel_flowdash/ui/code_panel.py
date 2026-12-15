@@ -63,16 +63,15 @@ from panel_flowdash.spec_settings import (
 )
 from panel_flowdash.ui.choice_widgets import setting_choices
 from panel_flowdash.ui.code_field import (
-    ACE_THEME_CSS,
     AceTools,
     code_formatter,
     code_language,
 )
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, AssetStylesheets, stylesheet
 from panel_flowdash.ui.config_draft import ConfigDraft
 from panel_flowdash.ui.inspector import hooked_preview, value_preview, wants_preview_hook
 from panel_flowdash.ui.node_preview import call_definition_hook, run_off_loop, summarize_value
 from panel_flowdash.ui.spec_field import SpecEditor
-from panel_flowdash.ui.split_view import GUTTER_CSS
 from panel_flowdash.ui.text import field_label, text_alert
 from panel_flowdash.util import is_failure
 from panel_flowdash.value_text import error_text, safe_frame
@@ -117,102 +116,6 @@ logger = logging.getLogger(__name__)
 # The result option showing the node's own view rather than one of its outputs.
 _VIEW = "__view__"
 
-_HEADER_CSS = """
-:host { min-width: 0; }
-.fd-cp-title { display: flex; align-items: center; gap: 8px; height: 100%; white-space: nowrap;
-  overflow: hidden; }
-/* The component's name gives way before the node's. */
-.fd-cp-name { overflow: hidden; text-overflow: ellipsis; flex: 0 0.01 auto; min-width: 48px; }
-.fd-cp-kind { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fd-cp-icon { font-family: "Material Icons"; font-size: 1.25rem; line-height: 1;
-  font-feature-settings: "liga"; color: var(--mui-palette-text-secondary); }
-.fd-cp-name { font-family: var(--fd-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-weight: 600; font-size: var(--fd-text-lg, 0.875rem); color: var(--mui-palette-text-primary); }
-.fd-cp-kind { font-size: var(--fd-text-sm, 0.75rem); color: var(--mui-palette-text-secondary); }
-.fd-cp-dot { width: 8px; height: 8px; border-radius: 50%; flex: none;
-  background: var(--mui-palette-success-main, #2e7d32); }
-.fd-cp-dot.error { background: var(--mui-palette-error-main, #d32f2f); }
-.fd-cp-dot.pending { background: var(--mui-palette-warning-main, #ed6c02); }
-"""
-
-_BAR_CSS = """
-:host { min-width: 0; }
-.fd-cp-bar { display: flex; align-items: center; gap: var(--fd-space-3, 8px); height: 100%;
-  font-size: var(--fd-text-sm, 0.75rem); line-height: 18px; color: var(--mui-palette-text-secondary); white-space: nowrap;
-  overflow: hidden; text-overflow: ellipsis; }
-.fd-cp-bar b { font-weight: 600; color: var(--mui-palette-text-primary); }
-.fd-cp-origin { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fd-cp-ok { color: var(--mui-palette-success-main, #2e7d32); }
-.fd-cp-error { color: var(--mui-palette-error-main, #d32f2f); }
-.fd-cp-warn { color: var(--mui-palette-warning-main, #ed6c02); }
-.fd-cp-ok, .fd-cp-error, .fd-cp-warn { display: inline-flex; align-items: center; gap: 4px; }
-.fd-cp-icon { font-family: "Material Icons"; font-size: 1rem; line-height: 1; width: 16px;
-  font-feature-settings: "liga"; flex: none; }
-.fd-cp-empty { display: flex; flex-direction: column; gap: 4px; padding: 16px;
-  font-size: var(--fd-text-md, 0.8125rem); line-height: 20px; color: var(--mui-palette-text-secondary); white-space: normal; }
-.fd-cp-empty b { font-weight: 600; color: var(--mui-palette-text-primary); }
-"""
-
-# A strip of controls, centred on one line, with a rule under it.
-_STRIP_CSS = """
-:host { align-items: center; flex-wrap: nowrap; padding: 0 0 0 16px; box-sizing: border-box;
-  border-bottom: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
-  background: var(--mui-palette-background-paper, #fff); }
-:host { flex: none !important; }
-:host(.fd-code-panel-header) { height: 48px !important; min-height: 48px; padding-right: 8px;
-  border-top: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12)); }
-/* The controls on the right keep their size; the title and the fields give way. */
-:host(.fd-code-panel-header) > * { flex: none; }
-:host(.fd-code-panel-header) > .bk-Spacer { flex: 1 1 0; min-width: 0; width: auto !important; }
-/* In a narrow panel, e.g. in the sidecar, the node's name keeps its room. */
-:host(.fd-code-panel-header) > .fd-cp-title-pane { flex: 0 1 auto; min-width: min(150px, 35%); overflow: hidden; }
-:host(.fd-cp-footer) { border-bottom: none; padding: 0 12px;
-  border-top: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12)); }
-:host(.fd-cp-subheader) { padding: 0 12px; }
-"""
-
-# The strip over a result that does not match the draft.
-_STALE_CSS = """
-:host(.fd-code-stale-badge) { padding: 0 12px; background: color-mix(in srgb, var(--mui-palette-warning-main, #ed6c02) 12%,
-  var(--mui-palette-background-paper, #fff)); }
-"""
-
-_TABLE_CSS = """
-:host { overflow: auto; height: 100%; }
-/* Columns as wide as their content, scrolling sideways once they outgrow the pane. */
-:host table.panel-df { border-collapse: collapse; width: max-content; min-width: 0;
-  font-size: var(--fd-text-sm, 0.75rem); border: none !important;
-  border-radius: 0 !important;
-  font-variant-numeric: tabular-nums; color: var(--mui-palette-text-primary); }
-.panel-df thead th { position: sticky; top: 0; z-index: 1; text-align: right; font-weight: 600;
-  text-transform: none !important; letter-spacing: normal !important;
-  color: var(--mui-palette-text-primary) !important;
-  background: var(--mui-palette-background-paper, #fff);
-  border-bottom: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12)); }
-.panel-df th, .panel-df td { white-space: nowrap; padding: 4px 12px !important; text-align: right;
-  max-width: 360px; overflow: hidden; text-overflow: ellipsis;
-  height: auto !important; line-height: 18px !important;
-  border: none; border-bottom: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.08)); }
-"""
-
-
-# The number of a one-row, one-number result, shown above its table.
-_NUMBER_CSS = """
-:host { flex: none; }
-.fd-code-number { padding: 12px 12px 4px; font-size: var(--fd-title-lg, 1.75rem); line-height: var(--fd-title-lg-line, 36px); font-weight: 600;
-  font-variant-numeric: tabular-nums; color: var(--mui-palette-text-primary); }
-"""
-
-# What each node connected to the output receives, one line each.
-_CONSUMERS_CSS = """
-:host { flex: none; }
-.fd-code-consumers { display: flex; flex-direction: column; gap: 4px; padding: 8px 12px;
-  border-bottom: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
-  font-size: var(--fd-text-sm, 0.75rem); line-height: 18px; color: var(--mui-palette-text-secondary); }
-.fd-code-consumers > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fd-code-consumers b { font-weight: 600; color: var(--mui-palette-text-primary); }
-.fd-code-consumers code { font-family: var(--fd-font-mono, monospace); font-size: 0.6875rem; }
-"""
 
 # Lines listed before the rest are summed up as "and N more".
 MAX_CONSUMERS = 4
@@ -311,13 +214,13 @@ def _output_label(port: t.Any) -> str:
     return label[:1].upper() + label[1:]
 
 
-class ViewFrame(JSComponent):
+class ViewFrame(AssetStylesheets, JSComponent):
     """Holds a node's own view inside the code panel's padding."""
 
     object = Child()
 
     # Charts sized to the container leave room for their axes inside the padding.
-    _stylesheets: t.ClassVar[list[str]] = [":host { padding: 8px 12px; box-sizing: border-box; }"]
+    _asset_stylesheets = (AssetSheet("code-frame"),)
 
     _esm = "code_panel_view_frame.js"
 
@@ -415,11 +318,11 @@ class CodePanel(Viewer):
         # The table the result shows, which an output that converts to one is read as.
         self._frame: t.Any = None
 
-        self._title = pn.pane.HTML(
+        self._title = AssetHTML(
             "",
             margin=0,
             align="center",
-            stylesheets=[_HEADER_CSS],
+            stylesheets=[AssetSheet("code-header")],
             css_classes=["fd-cp-title-pane"],
         )
         self.run_switch = pmui.Switch(
@@ -429,9 +332,7 @@ class CodePanel(Viewer):
             size="small",
             align="center",
             # The sx styles the switch itself, so its label is styled here.
-            stylesheets=[
-                ".MuiFormControlLabel-label { font-size: 0.8125rem; white-space: nowrap; }"
-            ],
+            stylesheets=[stylesheet("code-switch")],
             css_classes=["fd-code-run-on-change"],
         )
         self.run_switch.link(self, value="run_on_change", bidirectional=True)
@@ -507,7 +408,7 @@ class CodePanel(Viewer):
             height=HEADER_HEIGHT,
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[_STRIP_CSS],
+            stylesheets=[stylesheet("code-strip")],
             css_classes=["fd-code-panel-header"],
         )
 
@@ -522,7 +423,7 @@ class CodePanel(Viewer):
             min_height=80,
             margin=0,
             css_classes=[_EDITOR_CLASS],
-            stylesheets=[ACE_THEME_CSS],
+            stylesheets=[stylesheet("ace-theme"), stylesheet("ace-diagnostics")],
         )
         self.code.param.watch(self._typed, "value_input")
         self.tools = AceTools(
@@ -588,11 +489,11 @@ class CodePanel(Viewer):
             styles={"min-height": "0"},
             css_classes=["fd-code-spec-text"],
         )
-        self._empty = pn.pane.HTML(
+        self._empty = AssetHTML(
             "",
             margin=0,
             sizing_mode="stretch_both",
-            stylesheets=[_BAR_CSS],
+            stylesheets=[AssetSheet("code-message")],
             css_classes=["fd-code-empty"],
         )
         # What defines a node without code or a spec to edit, e.g. a source's spec, read only.
@@ -605,7 +506,7 @@ class CodePanel(Viewer):
             margin=0,
             visible=False,
             css_classes=["fd-code-definition"],
-            stylesheets=[ACE_THEME_CSS],
+            stylesheets=[stylesheet("ace-theme"), stylesheet("ace-diagnostics")],
         )
         self._problems = pn.Column(margin=0, sizing_mode="stretch_width")
         # Why the form is disabled while the text does not parse, shown in the Form view.
@@ -670,11 +571,15 @@ class CodePanel(Viewer):
             css_classes=["fd-code-field-switch"],
         )
         self.field_toggle.param.watch(self._field_picked, "value")
-        self._code_status = pn.pane.HTML(
-            "", margin=0, align="center", sizing_mode="stretch_width", stylesheets=[_BAR_CSS]
+        self._code_status = AssetHTML(
+            "",
+            margin=0,
+            align="center",
+            sizing_mode="stretch_width",
+            stylesheets=[AssetSheet("code-message")],
         )
-        self._language = pn.pane.HTML(
-            "", margin=(0, 0, 0, 12), align="center", stylesheets=[_BAR_CSS]
+        self._language = AssetHTML(
+            "", margin=(0, 0, 0, 12), align="center", stylesheets=[AssetSheet("code-message")]
         )
         code_footer = pn.Row(
             self._code_status,
@@ -684,15 +589,15 @@ class CodePanel(Viewer):
             height=32,
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[_STRIP_CSS],
+            stylesheets=[stylesheet("code-strip")],
             css_classes=["fd-cp-footer", "fd-code-footer-bar"],
         )
-        self._code_header = pn.pane.HTML(
+        self._code_header = AssetHTML(
             "",
             margin=(0, 8, 0, 0),
             align="center",
             sizing_mode="stretch_width",
-            stylesheets=[_BAR_CSS],
+            stylesheets=[AssetSheet("code-message")],
         )
         self.format_button = pmui.Button(
             label="Format",
@@ -715,7 +620,7 @@ class CodePanel(Viewer):
             height=36,
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[_STRIP_CSS],
+            stylesheets=[stylesheet("code-strip")],
             css_classes=["fd-cp-subheader"],
         )
         self._code_column = pn.Column(
@@ -756,8 +661,12 @@ class CodePanel(Viewer):
             css_classes=["fd-code-outputs"],
         )
         self.outputs.param.watch(lambda _event: self._show_result(), "value")
-        self._summary = pn.pane.HTML(
-            "", margin=0, align="center", sizing_mode="stretch_width", stylesheets=[_BAR_CSS]
+        self._summary = AssetHTML(
+            "",
+            margin=0,
+            align="center",
+            sizing_mode="stretch_width",
+            stylesheets=[AssetSheet("code-message")],
         )
         result_header = pn.Row(
             self.outputs,
@@ -765,7 +674,7 @@ class CodePanel(Viewer):
             height=36,
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[_STRIP_CSS],
+            stylesheets=[stylesheet("code-strip")],
             css_classes=["fd-cp-subheader"],
         )
         self._result_body = pn.Column(
@@ -777,8 +686,12 @@ class CodePanel(Viewer):
             css_classes=["fd-code-result"],
         )
         # Says the result does not match the draft, or that a run is in flight.
-        self._stale_text = pn.pane.HTML(
-            "", margin=0, align="center", sizing_mode="stretch_width", stylesheets=[_BAR_CSS]
+        self._stale_text = AssetHTML(
+            "",
+            margin=0,
+            align="center",
+            sizing_mode="stretch_width",
+            stylesheets=[AssetSheet("code-message")],
         )
         self.stale_run_button = pmui.Button(
             label="Run",
@@ -799,26 +712,30 @@ class CodePanel(Viewer):
             margin=0,
             visible=False,
             sizing_mode="stretch_width",
-            stylesheets=[_STRIP_CSS, _STALE_CSS],
+            stylesheets=[stylesheet("code-strip"), stylesheet("code-stale")],
             css_classes=["fd-code-stale-badge"],
         )
-        self._result_footer = pn.pane.HTML(
-            "", margin=0, align="center", sizing_mode="stretch_width", stylesheets=[_BAR_CSS]
+        self._result_footer = AssetHTML(
+            "",
+            margin=0,
+            align="center",
+            sizing_mode="stretch_width",
+            stylesheets=[AssetSheet("code-message")],
         )
         result_footer = pn.Row(
             self._result_footer,
             height=32,
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[_STRIP_CSS],
+            stylesheets=[stylesheet("code-strip")],
             css_classes=["fd-cp-footer"],
         )
-        self._consumers = pn.pane.HTML(
+        self._consumers = AssetHTML(
             "",
             margin=0,
             visible=False,
             sizing_mode="stretch_width",
-            stylesheets=[_CONSUMERS_CSS],
+            stylesheets=[AssetSheet("code-consumers")],
             css_classes=["fd-code-consumers-pane"],
         )
         self._result_column = pn.Column(
@@ -869,7 +786,7 @@ class CodePanel(Viewer):
             margin=0,
             sizing_mode="stretch_both",
             visible=not self.collapsed,
-            stylesheets=[GUTTER_CSS],
+            stylesheets=[stylesheet("split-gutter")],
             css_classes=["fd-code-panel-body"],
         )
 
@@ -1955,10 +1872,10 @@ class CodePanel(Viewer):
             self._result_body[:] = []
         elif editor._grid_on_screen:
             self._result_body[:] = [
-                pn.pane.HTML(
+                AssetHTML(
                     _bar("The view is shown in the dashboard pane."),
                     margin=(8, 12),
-                    stylesheets=[_BAR_CSS],
+                    stylesheets=[AssetSheet("code-message")],
                 )
             ]
         else:
@@ -1980,7 +1897,9 @@ class CodePanel(Viewer):
         so in a session it is asked for on a worker thread.
         """
         if value is None:
-            return pn.pane.HTML(_bar("No result yet."), margin=(8, 12), stylesheets=[_BAR_CSS])
+            return AssetHTML(
+                _bar("No result yet."), margin=(8, 12), stylesheets=[AssetSheet("code-message")]
+            )
         if _is_pandas(value):
             return _frame_view(value)
         if (chain := self._table_chain()) and not is_failure(value):
@@ -1998,7 +1917,11 @@ class CodePanel(Viewer):
         if doc is None or doc.session_context is None:
             holder[:] = _previewed(editor, *work())
             return holder
-        holder[:] = [pn.pane.HTML(_bar("Loading the preview…"), margin=0, stylesheets=[_BAR_CSS])]
+        holder[:] = [
+            AssetHTML(
+                _bar("Loading the preview…"), margin=0, stylesheets=[AssetSheet("code-message")]
+            )
+        ]
         generation = self._shown_results
 
         def show(result):
@@ -2041,7 +1964,11 @@ class CodePanel(Viewer):
             if error is not None or not _is_frame(frame):
                 text = error or "No result yet."
                 holder[:] = [
-                    pn.pane.HTML(_bar(html.escape(text)), margin=(8, 12), stylesheets=[_BAR_CSS])
+                    AssetHTML(
+                        _bar(html.escape(text)),
+                        margin=(8, 12),
+                        stylesheets=[AssetSheet("code-message")],
+                    )
                 ]
                 return
             self._frame = frame
@@ -2054,7 +1981,11 @@ class CodePanel(Viewer):
             show(work())
             return holder
         holder[:] = [
-            pn.pane.HTML(_bar("Loading the result…"), margin=(8, 12), stylesheets=[_BAR_CSS])
+            AssetHTML(
+                _bar("Loading the result…"),
+                margin=(8, 12),
+                stylesheets=[AssetSheet("code-message")],
+            )
         ]
         run_off_loop(work, show, doc)
         return holder
@@ -2158,17 +2089,17 @@ def _frame_view(frame: t.Any) -> pn.viewable.Viewable:
         index=_shows_index(frame),
         sizing_mode="stretch_both",
         margin=0,
-        stylesheets=[_TABLE_CSS],
+        stylesheets=[stylesheet("code-table")],
         css_classes=["fd-code-table"],
     )
     number = _one_number(frame)
     if number is None:
         return table
-    shown = pn.pane.HTML(
+    shown = AssetHTML(
         f'<div class="fd-code-number">{html.escape(_show_number(number))}</div>',
         margin=0,
         sizing_mode="stretch_width",
-        stylesheets=[_NUMBER_CSS],
+        stylesheets=[AssetSheet("code-number")],
         css_classes=["fd-code-number-pane"],
     )
     return pn.Column(
@@ -2182,7 +2113,11 @@ def _previewed(editor: FlowDash, value: t.Any, hooked: bool = False) -> list:
         return value_preview(editor, value, hooked)
     except Exception:
         logger.exception("Previewing a %s failed", type(value).__name__)
-        return [pn.pane.HTML(_bar(html.escape(summarize_value(value))), stylesheets=[_BAR_CSS])]
+        return [
+            AssetHTML(
+                _bar(html.escape(summarize_value(value))), stylesheets=[AssetSheet("code-message")]
+            )
+        ]
 
 
 def _format_spec_yaml(text: str) -> str:

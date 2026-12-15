@@ -1,0 +1,8 @@
+:host { min-width: 0; }
+.fd-spec-path { display: flex; align-items: baseline; gap: 8px; min-width: 0;
+  font-size: var(--fd-text-md, 0.8125rem); line-height: var(--fd-text-md-line, 20px); color: var(--mui-palette-text-primary); }
+.fd-spec-path code { font-family: var(--fd-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: var(--fd-text-sm, 0.75rem); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fd-spec-path span {
+  color: var(--mui-palette-text-secondary); font-size: var(--fd-text-sm, 0.75rem); white-space: nowrap;
+}

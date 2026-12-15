@@ -20,8 +20,12 @@ from __future__ import annotations
 
 import typing as t
 
+from panel.io.resources import imported_stylesheet
+from panel.io.state import state
 from panel.viewable import Viewable
 from panel.widgets import Tabulator
+
+from panel_flowdash.ui.compiled import AssetSheet
 
 if t.TYPE_CHECKING:
     from bokeh.model import Model
@@ -35,12 +39,6 @@ BORDERLESS_CLASS = "pmui-borderless"
 #: The CSS variable a frame sets to the surface its tables sit on.
 FRAME_SURFACE = "--fd-frame-surface"
 
-# Frozen columns are opaque, painted MUI's paper; in a frame they take the
-# frame's surface instead, so they don't show as a darker strip on a card.
-_FROZEN_CSS = (
-    f":host {{ --pmui-paper: var({FRAME_SURFACE}, var(--mui-palette-background-paper, #fff)); }}"
-)
-
 
 def _is_frame(viewable: Viewable) -> bool:
     return FLUSH_TABLES_CLASS in (getattr(viewable, "css_classes", None) or ())
@@ -48,13 +46,16 @@ def _is_frame(viewable: Viewable) -> bool:
 
 def flush_table(table: Tabulator, root: Model | None = None) -> None:
     """Draw *table* without its margin and outline, also in its model under *root*."""
+    sheet = AssetSheet("table-surface")
+    url = sheet.url(state.curdoc)
+    surface = url or sheet.text()
     update: dict[str, t.Any] = {}
     if table.margin != 0:
         update["margin"] = 0
     if BORDERLESS_CLASS not in table.theme_classes:
         update["theme_classes"] = [*table.theme_classes, BORDERLESS_CLASS]
-    if _FROZEN_CSS not in table.stylesheets:
-        update["stylesheets"] = [*table.stylesheets, _FROZEN_CSS]
+    if surface not in table.stylesheets:
+        update["stylesheets"] = [*table.stylesheets, surface]
     if update:
         table.param.update(update)
     # A root being rendered is not registered yet, so the update above skips its model.
@@ -64,8 +65,14 @@ def flush_table(table: Tabulator, root: Model | None = None) -> None:
         updates = {k: v for k, v in props.items() if getattr(model, k) != v}
         # Appended to the model's own list: processing ``stylesheets`` would drop
         # the ones the design injects, such as panel-material-ui's tabulator.css.
-        if not any(getattr(sheet, "css", sheet) == _FROZEN_CSS for sheet in model.stylesheets):
-            updates["stylesheets"] = [*model.stylesheets, _FROZEN_CSS]
+        if not any(
+            getattr(sheet, "url", getattr(sheet, "css", sheet)) == surface
+            for sheet in model.stylesheets
+        ):
+            updates["stylesheets"] = [
+                *model.stylesheets,
+                imported_stylesheet(url) if url else surface,
+            ]
         if updates:
             model.update(**updates)
 

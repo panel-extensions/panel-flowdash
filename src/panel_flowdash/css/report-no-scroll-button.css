@@ -1,0 +1,3 @@
+/* After a block swap, Panel inserts the scroll button first. Its trailing gap
+   would push the whole report down. */
+.scroll-button { display: none !important; }

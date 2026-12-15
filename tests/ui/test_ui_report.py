@@ -122,6 +122,26 @@ def test_switching_to_the_report_and_back_releases_the_old_tile_grid(page):
     wait_until(released, page)
 
 
+def test_report_sheets_load_in_their_shadow_roots(page):
+    def app():
+        editor = _editor()
+        editor.surface = "report"
+        return editor
+
+    serve_component(page, {"app": app}, prefix="/dash", suffix="/dash/app")
+    report = _report(page)
+    for element, sheet in [
+        (report.locator(".fd-report-value"), "report-prose"),
+        (report.locator(".fd-contents-list").first, "report-contents"),
+    ]:
+        expect(element).to_be_attached()
+        links = element.evaluate(
+            "el => Array.from(el.getRootNode().styleSheets, sheet => sheet.href)"
+        )
+        prefix = f"/dash/static/extensions/panel-flowdash/css/{sheet}.css?v="
+        assert any(prefix in url for url in links if url)
+
+
 def test_live_values_follow_a_control(page):
     editor = _editor()
     editor.surface = "report"

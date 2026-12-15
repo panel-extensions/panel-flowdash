@@ -32,6 +32,7 @@ from panel_flowdash.admin.permissions import _AVATAR_COLORS
 from panel_flowdash.admin.sections import project_admins
 from panel_flowdash.project import Project, register_section, sections
 from panel_flowdash.ui.access_page import provider_name
+from panel_flowdash.ui.compiled import AssetSheet
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.launcher import relative_time
@@ -63,13 +64,6 @@ PEOPLE_COLUMNS = [
     {"key": "menu", "label": "", "width": "48px", "kind": "actions", "sortable": False},
 ]
 
-_SUMMARY_CSS = """
-.k { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 4px;
-  border: 1px solid var(--mui-palette-divider); background: rgba(var(--mui-palette-text-primaryChannel) / 0.03); }
-.k svg { width: 24px; height: 24px; flex: none; fill: var(--mui-palette-primary-main); }
-.k .mode { font-weight: 500; }
-.k .sep { color: var(--mui-palette-text-disabled); }
-"""
 
 _LOCK_ICON = (
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6'
@@ -183,7 +177,9 @@ class UsersAdmin(Viewer):
         )
         #: Shown in the admin page's header, at the right of the section's title.
         self.header_actions = [self._invite_button]
-        self._summary = cell("", stylesheets=[_SUMMARY_CSS], css_classes=["flowdash-users-mode"])
+        self._summary = cell(
+            "", stylesheets=[AssetSheet("admin-users")], css_classes=["flowdash-users-mode"]
+        )
         self._change = pmui.Button(
             label="Change",
             variant="text",

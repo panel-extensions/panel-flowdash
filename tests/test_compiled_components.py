@@ -21,6 +21,7 @@ from panel_flowdash.ui import compiled
 from panel_flowdash.ui.add_to_menu import AddToPicker
 from panel_flowdash.ui.compiled import DIST_PATH, CompiledComponent
 from panel_flowdash.ui.gallery import GalleryBrowser
+from panel_flowdash.ui.report_view import ReportContents
 
 from ._components import compiler
 
@@ -184,6 +185,15 @@ def test_a_kit_sheet_requires_an_asset_aware_pane(monkeypatch):
     pane.stylesheets = [KIT_CSS]
     assert ".k .chip" in model.stylesheets[-1]
     assert pane.stylesheets == [KIT_CSS]
+
+
+def test_report_class_sheet_precedes_caller_overrides_in_a_standalone_document(monkeypatch):
+    monkeypatch.setattr(compiled, "CDN_ENABLED", False)
+    override = ".fd-contents-list { display: none; }"
+    contents = ReportContents(stylesheets=[override])
+    sheets = contents.get_root().stylesheets
+    assert sheets.index(compiled.AssetSheet("report-contents").text()) < sheets.index(override)
+    assert contents.stylesheets == [override]
 
 
 def test_asset_sheet_names_cannot_escape_the_css_directory():

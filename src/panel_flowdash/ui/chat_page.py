@@ -21,10 +21,10 @@ from panel.viewable import Viewer
 
 from panel_flowdash.home import DataChip
 from panel_flowdash.ui.chips import chip_sx
-from panel_flowdash.ui.dashboard_bar import PHONE_BREAKPOINT
+from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.menus import menu_stylesheets
 from panel_flowdash.ui.text import escape_markdown
-from panel_flowdash.ui.tokens import BREAKPOINTS, WIDTH, at_least, px
+from panel_flowdash.ui.tokens import BREAKPOINTS, WIDTH, px
 
 #: The width of the chat page's reading column, in pixels.
 READING_WIDTH = WIDTH["reading"]
@@ -34,11 +34,6 @@ READING_WIDTH = WIDTH["reading"]
 #: outline with its margins (264), and its full width from about 1350.
 OUTLINE_BREAKPOINT = BREAKPOINTS["lg"]
 
-_ON_PHONE_ONLY = f"@media {at_least('sm')} {{ :host {{ display: none !important; }} }}"
-_OFF_PHONE = (
-    f"@media (max-width: {PHONE_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
-)
-_OUTLINE_CSS = f"@media (max-width: {OUTLINE_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
 
 # A scope chip's look on a MenuButton: chip_sx's hover and icon rules target
 # MUI Chip classes, so the Button's are spelled out here.
@@ -60,10 +55,6 @@ _OVERFLOW_SX = {
     "& .MuiButton-startIcon": {"m": 0},
     "& .MuiButton-endIcon": {"display": "none"},
 }
-
-_BAR_CSS = """
-:host { border-bottom: 1px solid var(--mui-palette-divider); box-sizing: border-box; }
-"""
 
 
 def answers_meta(
@@ -111,7 +102,7 @@ class ChatBar(Viewer):
             description="Back to chats",
             size="small",
             margin=(0, 4, 0, 0),
-            stylesheets=[_ON_PHONE_ONLY],
+            stylesheets=[stylesheet("phone-only")],
             css_classes=["fd-chat-back"],
         )
         self.back.on_click(lambda _event: self._on_back and self._on_back())
@@ -141,7 +132,7 @@ class ChatBar(Viewer):
                 "color": "text.secondary",
                 "& .MuiSvgIcon-root, & .material-icons": {"fontSize": "1rem"},
             },
-            stylesheets=[_OFF_PHONE],
+            stylesheets=[stylesheet("off-phone")],
             css_classes=["fd-chat-rename"],
         )
         self.rename.on_click(lambda _event: self.start_rename())
@@ -160,7 +151,7 @@ class ChatBar(Viewer):
             margin=(0, 8),
             align="center",
             sx={"color": "text.secondary", "whiteSpace": "nowrap"},
-            stylesheets=[_OFF_PHONE],
+            stylesheets=[stylesheet("off-phone")],
             css_classes=["fd-chat-meta"],
         )
         self.menu = pmui.MenuButton(
@@ -177,7 +168,7 @@ class ChatBar(Viewer):
         )
         if on_menu is not None:
             self.menu.on_click(on_menu)
-        make.stylesheets = [*make.stylesheets, _OFF_PHONE]
+        make.stylesheets = [*make.stylesheets, stylesheet("off-phone")]
         self._layout = pn.Row(
             self.back,
             self.heading,
@@ -193,7 +184,7 @@ class ChatBar(Viewer):
             styles={"padding": f"{px(4)} {px(5)} {px(4)} {px(6)}", "align-items": "center"},
             sizing_mode="stretch_width",
             css_classes=["fd-chat-bar"],
-            stylesheets=[_BAR_CSS],
+            stylesheets=[stylesheet("chat-bar")],
         )
         self._sync()
 
@@ -251,7 +242,7 @@ class ChatOutline(Viewer):
             margin=(24, 16, 0, 8),
             visible=False,
             css_classes=["fd-chat-outline"],
-            stylesheets=[_OUTLINE_CSS],
+            stylesheets=[stylesheet("hide-below-lg")],
         )
         self._syncing = False
         self._sync()

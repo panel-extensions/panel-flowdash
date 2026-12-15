@@ -1,0 +1,2 @@
+.gutter > .divider { --color: var(--mui-palette-divider, var(--panel-border-color)); }
+.gutter::after { background-color: var(--mui-palette-text-disabled, var(--panel-border-color)); }

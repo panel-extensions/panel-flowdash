@@ -1,0 +1,3 @@
+.k ul { margin: 0; padding: 0; list-style: none; }
+.k li { padding: 4px 0; font-size: 0.8125rem; color: var(--mui-palette-text-secondary); }
+.k li b { font-weight: 500; color: var(--mui-palette-text-primary); }

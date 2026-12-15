@@ -1,0 +1,12 @@
+:host { width: 100%; }
+.pnmde-root, .pnmde-root.pnmde-compact {
+  font-size: var(--fd-editor-font-size, var(--fd-text-lg, 0.875rem));
+  --pnmde-font-size: var(--fd-editor-font-size, var(--fd-text-lg, 0.875rem));
+}
+/* Show the host's surface instead of a darker well on a raised card in dark mode. */
+.pnmde-root:not(.pnmde-disabled) .pnmde-editor .EasyMDEContainer .CodeMirror,
+.pnmde-root .pnmde-editor .editor-toolbar { background: transparent; }
+:host(.fd-editor-line-height) .pnmde-root.pnmde-root .CodeMirror,
+:host(.fd-editor-line-height) .pnmde-root.pnmde-root .editor-preview {
+  line-height: var(--fd-editor-line-height);
+}

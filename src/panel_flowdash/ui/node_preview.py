@@ -36,6 +36,7 @@ from html.parser import HTMLParser
 import panel as pn
 from panel.io.state import set_curdoc
 
+from panel_flowdash.ui.compiled import AssetSheet
 from panel_flowdash.util import is_failure
 from panel_flowdash.value_text import SafeRepr, safe_str
 
@@ -344,48 +345,8 @@ PREVIEW_CSS = """
 .fd-kpi-delta .fd-ms { font-size: 0.8125rem; }
 """
 
-#: The rules of a chart thumbnail, in a card and in the inspector's Data tab.
-CHART_CSS = """
-.fd-pv-chart {
-  height: 112px;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--fd-space-2, 4px);
-}
-.fd-pv-chart svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-.fd-ch-ax { stroke: var(--fd-divider); stroke-width: 1; }
-.fd-ch-ln {
-  fill: none;
-  stroke: var(--fd-viz-1, #2a9d8f);
-  stroke-width: 1.8;
-  stroke-linejoin: round;
-  stroke-linecap: round;
-}
-.fd-ch-ar { fill: var(--fd-viz-1-soft, rgba(42, 157, 143, 0.18)); }
-.fd-ch-pt {
-  fill: var(--fd-card-bg, #ffffff);
-  stroke: var(--fd-viz-1, #2a9d8f);
-  stroke-width: 1.4;
-}
-.fd-ch-br { fill: var(--fd-viz-1, #2a9d8f); }
-.fd-ch-txt {
-  fill: var(--fd-muted);
-  font-family: Roboto, system-ui, sans-serif;
-  font-size: 9.5px;
-}
-.fd-pv-chart-empty {
-  color: var(--fd-muted);
-  font-size: var(--fd-text-xs, 0.6875rem);
-}
-"""
 
-PREVIEW_CSS += CHART_CSS
+PREVIEW_CSS += AssetSheet("chart-preview").text()
 
 
 @dataclass(frozen=True)

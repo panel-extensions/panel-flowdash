@@ -1,0 +1,15 @@
+:host { color: var(--mui-palette-text-primary, #1f1f1f);
+  font-family: var(--mui-typography-fontFamily, Roboto, sans-serif); }
+.brand { display: flex; align-items: center; gap: 16px; font-size: 1.25rem; font-weight: 600; }
+.brand img { height: 40px; width: auto; }
+h1 { font-size: 1.75rem; font-weight: 400; margin: 32px 0 12px; line-height: 36px; }
+p { font-size: 1rem; line-height: 1.6; margin: 0 0 16px; color: var(--mui-palette-text-secondary, #5f6368); }
+p.ask { color: var(--mui-palette-text-primary, #1f1f1f); margin-top: 24px; }
+a { color: var(--mui-palette-primary-main, #00796b); text-decoration: none; }
+.who { display: flex; align-items: center; gap: 16px; margin: 24px 0 0; padding: 12px 16px;
+  border: 1px solid var(--mui-palette-divider, #e0e0e0); border-radius: 4px; }
+.avatar { width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center;
+  justify-content: center; color: #fff; background: #78909c; font-size: 1rem; flex: none; }
+.who .name { font-size: 1rem; }
+.who .email { font-size: 0.875rem; color: var(--mui-palette-text-secondary, #5f6368); }
+.note { border-left: 3px solid var(--mui-palette-divider, #e0e0e0); padding-left: 12px; font-style: italic; }

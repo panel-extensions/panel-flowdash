@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import typing as t
-
 import param
 from panel.custom import JSComponent
 
+from panel_flowdash.ui.compiled import AssetSheet, AssetStylesheets
 
-class DockHandle(JSComponent):
+
+class DockHandle(AssetStylesheets, JSComponent):
     """A bar dragged to resize the layout holding it, which reports its new :attr:`size`.
 
     A horizontal bar sits on top of a layout docked under the page and sets
@@ -63,21 +63,7 @@ class DockHandle(JSComponent):
     # The host takes no room in its layout, so the panel's content starts at its
     # border; the bar straddles that border, a few pixels either side, and shows
     # a line in the theme's primary color on hover, focus or drag.
-    _stylesheets: t.ClassVar[list[str]] = [
-        """
-        :host { height: 0; flex: none; overflow: visible; z-index: 10; }
-        :host(.fd-dock-vertical) { width: 0; height: auto; }
-        .fd-dock-handle { position: absolute; left: 0; right: 0; top: -3px; height: 6px; cursor: row-resize;
-          touch-action: none; outline: none; }
-        .fd-dock-handle.vertical { top: 0; bottom: 0; left: -3px; right: auto; width: 6px; height: auto;
-          cursor: col-resize; }
-        .fd-dock-handle::after { content: ""; position: absolute; left: 0; right: 0; top: 2px; height: 2px;
-          background: transparent; transition: background-color 120ms; }
-        .fd-dock-handle.vertical::after { top: 0; bottom: 0; left: 2px; right: auto; width: 2px; height: auto; }
-        .fd-dock-handle:hover::after, .fd-dock-handle:focus-visible::after, .fd-dock-handle.dragging::after {
-          background: var(--mui-palette-primary-main, #0072b5); }
-        """
-    ]
+    _asset_stylesheets = (AssetSheet("dock-handle"),)
 
     _esm = "dock_handle.js"
 

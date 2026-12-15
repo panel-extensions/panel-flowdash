@@ -105,6 +105,7 @@ from panel_flowdash.secret_store import (
     env_reference,
     storage_blocked,
 )
+from panel_flowdash.ui.compiled import AssetSheet
 from panel_flowdash.ui.tokens import SURFACE_CARD, m
 from panel_flowdash.value_text import error_text, redact_secrets
 
@@ -112,24 +113,6 @@ logger = logging.getLogger(__name__)
 
 NOT_ADMIN = "You are no longer an admin of this project, so this was not done."
 
-_CARD_CSS = """
-.k .card-head { display: flex; align-items: flex-start; gap: 12px; }
-.k .avatar { width: 36px; height: 36px; border-radius: 8px; color: #fff; font-weight: 500;
-  display: flex; align-items: center; justify-content: center; font-size: var(--fd-text-lg, 0.875rem); flex: 0 0 auto; }
-.k .who { flex: 1 1 auto; min-width: 0; }
-.k .who b { font-weight: 500; font-size: 1rem; display: block; overflow: hidden;
-  text-overflow: ellipsis; white-space: nowrap; }
-.k .who .line { display: flex; align-items: center; flex-wrap: wrap; column-gap: var(--fd-space-3, 8px);
-  row-gap: var(--fd-space-1, 2px); margin-top: var(--fd-space-1, 2px); }
-.k .who .chip { margin: 0; }
-.k .desc { margin-top: 8px; color: var(--mui-palette-text-secondary); font-size: 0.8125rem; }
-.k .detail { display: flex; align-items: center; flex-wrap: wrap; column-gap: var(--fd-space-3, 8px);
-  row-gap: var(--fd-space-1, 2px); margin-top: var(--fd-space-4, 12px); color: var(--mui-palette-text-secondary); min-width: 0; font-size: 0.8125rem; }
-.k .detail code { overflow-wrap: anywhere; color: var(--mui-palette-text-primary); }
-.k .tools { margin-top: var(--fd-space-4, 12px); display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-.k .tools-label { width: 100%; font-size: 0.75rem; color: var(--mui-palette-text-secondary);
-  margin-bottom: 2px; }
-"""
 
 _TRANSPORT_COLORS = {"http": "#0072B5", "stdio": "#455a64"}
 
@@ -680,7 +663,7 @@ class MCPSettings(Viewer):
             f'<span class="who"><b>{esc(server.name)}</b>'
             f'<span class="line">{chips_html}</span></span></div>'
             f"{desc_html}{detail_html}{tools_html}",
-            stylesheets=[_CARD_CSS],
+            stylesheets=[AssetSheet("admin-server")],
         )
 
         card_items: list[t.Any] = [body]

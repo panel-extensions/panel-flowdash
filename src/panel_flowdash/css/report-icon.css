@@ -1,0 +1,7 @@
+:host { flex: 0 0 auto; }
+.fd-report-icon {
+  font-family: "Material Icons";
+  font-size: 1.5rem;
+  line-height: 24px;
+  display: block;
+}

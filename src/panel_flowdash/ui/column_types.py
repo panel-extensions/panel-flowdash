@@ -20,6 +20,8 @@ import re
 import typing as t
 from collections.abc import Mapping
 
+from panel_flowdash.ui.compiled import AssetSheet
+
 ColumnType = t.Literal[
     "number",
     "text",
@@ -56,37 +58,7 @@ COLUMN_TYPES: Mapping[ColumnType, tuple[str, str]] = {
 _TOKEN_COLOR = "fdmuted"
 
 #: Mutes the icons of column labels: add it to the stylesheets of a widget showing them.
-COLUMN_ICON_CSS = """
-.MuiIcon-colorFdmuted, .fd-column-icon {
-  color: var(--mui-palette-text-secondary, rgba(127, 127, 127, 0.95));
-}
-/* In a widget's label the icon and name are an inline-flex box, whose baseline is the
-   icon's, so the colon after it and the value sat lower: make them plain inline text. */
-.MuiFormLabel-root > span:has(.MuiIcon-colorFdmuted),
-.MuiFormLabel-root > span:has(.MuiIcon-colorFdmuted) > span {
-  display: inline !important;
-}
-.MuiFormLabel-root .MuiIcon-colorFdmuted {
-  vertical-align: -0.125em;
-  margin-right: 0.25em;
-  line-height: 1;
-}
-.fd-column-icon {
-  font-family: "Material Icons";
-  font-weight: normal;
-  font-style: normal;
-  font-size: inherit;
-  line-height: 1;
-  letter-spacing: normal;
-  text-transform: none;
-  white-space: nowrap;
-  font-feature-settings: "liga";
-  -webkit-font-smoothing: antialiased;
-  vertical-align: -0.125em;
-  margin-right: 0.25em;
-  user-select: none;
-}
-"""
+COLUMN_ICON_CSS = AssetSheet("column-icon").text()
 
 # Exact names, lowercased, as the backends spell them.
 _NAMES: dict[str, ColumnType] = {}

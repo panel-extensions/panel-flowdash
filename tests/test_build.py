@@ -174,7 +174,9 @@ def test_css_is_normalized_and_rebuilt_with_a_new_hash(package):
     ("target", "version"), [("wheel", "standard"), ("wheel", "editable"), ("sdist", "standard")]
 )
 @pytest.mark.parametrize(
-    "asset", ["css/admin-kit.css", "DashboardCamera.bundle.js", "manifest.json"]
+    "asset",
+    [f"css/{name}" for name in compiler.STYLESHEETS]
+    + ["DashboardCamera.bundle.js", "manifest.json"],
 )
 def test_skip_compile_requires_all_assets(package, monkeypatch, target, version, asset):
     (package / compiler.DIST / asset).unlink()

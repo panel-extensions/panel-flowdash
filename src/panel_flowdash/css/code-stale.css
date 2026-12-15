@@ -1,0 +1,2 @@
+:host(.fd-code-stale-badge) { padding: 0 12px; background: color-mix(in srgb, var(--mui-palette-warning-main, #ed6c02) 12%,
+  var(--mui-palette-background-paper, #fff)); }

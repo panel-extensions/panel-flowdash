@@ -1,0 +1,15 @@
+.tile-grid:has(.muuri-grid:not(.muuri-no-handles)),
+.muuri-grid:not(.muuri-no-handles) {
+  -webkit-user-select: none;
+  user-select: none;
+}
+.muuri-grid:not(.muuri-no-handles) .muuri-grid-item > div:not(.muuri-handle) > * {
+  -webkit-user-select: text;
+  user-select: text;
+}
+.muuri-handle, .muuri-resize-ghost,
+.muuri-item-dragging, .muuri-item-dragging *,
+.muuri-item-releasing, .muuri-item-releasing * {
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}

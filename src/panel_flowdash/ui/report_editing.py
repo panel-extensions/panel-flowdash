@@ -20,6 +20,7 @@ import param
 from panel.custom import JSComponent
 from panel.viewable import Viewer
 
+from panel_flowdash.ui.compiled import AssetSheet, AssetStylesheets
 from panel_flowdash.ui.menus import menu_stylesheets
 from panel_flowdash.ui.text_editor import TextEditor
 from panel_flowdash.ui.tokens import m
@@ -91,7 +92,7 @@ _BLOCKS_JS = (
 )
 
 
-class BlockDrag(JSComponent):
+class BlockDrag(AssetStylesheets, JSComponent):
     """Moves the blocks of a report being edited by their handles, with the pointer or the arrow keys.
 
     The blocks are the children carrying ``block_class`` of the layout
@@ -262,7 +263,7 @@ class BlockDrag(JSComponent):
     """
     )
 
-    _stylesheets: t.ClassVar[list[str]] = [":host { display: none !important; }"]
+    _asset_stylesheets = (AssetSheet("hidden-bridge"),)
 
     def __init__(self, on_move: Callable[[int, int], None] | None = None, **params):
         params.setdefault("margin", 0)
@@ -283,7 +284,7 @@ class BlockDrag(JSComponent):
         self._send_msg({"announce": text})
 
 
-class BlockResize(JSComponent):
+class BlockResize(AssetStylesheets, JSComponent):
     """Resizes the blocks of a report being edited by the handles on their bottom edge.
 
     A block is a child carrying ``block_class`` of the layout carrying
@@ -422,7 +423,7 @@ class BlockResize(JSComponent):
     """
     )
 
-    _stylesheets: t.ClassVar[list[str]] = [":host { display: none !important; }"]
+    _asset_stylesheets = (AssetSheet("hidden-bridge"),)
 
     def __init__(self, on_resize: Callable[[int, int | None, bool], None] | None = None, **params):
         params.setdefault("margin", 0)
@@ -627,7 +628,7 @@ class TextBlockEditor(Viewer):
             self.editor.insert(f"{{{{ {ref} }}}}")
 
 
-class AskPromptKeys(JSComponent):
+class AskPromptKeys(AssetStylesheets, JSComponent):
     """Focuses the inline Ask AI field when opened and cancels the insert bar on Escape."""
 
     active = param.Boolean(default=False)
@@ -667,7 +668,7 @@ class AskPromptKeys(JSComponent):
     """
     )
 
-    _stylesheets: t.ClassVar[list[str]] = [":host { display: none !important; }"]
+    _asset_stylesheets = (AssetSheet("hidden-bridge"),)
 
     def __init__(self, on_cancel: Callable[[], None] | None = None, **params):
         params.setdefault("margin", 0)

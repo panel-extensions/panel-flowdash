@@ -50,8 +50,7 @@ from panel_flowdash.spec_settings import (
     text_spans,
     unrepresented_paths,
 )
-from panel_flowdash.ui.code_field import ACE_THEME_CSS
-from panel_flowdash.ui.column_types import COLUMN_ICON_CSS
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.tokens import m
 from panel_flowdash.value_text import error_text
 
@@ -76,28 +75,6 @@ NOT_SET = "Not set"
 #: What a control shows for a value in the spec it cannot show.
 SET_IN_SPEC = "Set in the spec"
 
-# Hides a control's own label from sight but not from assistive technology.
-# MUI offsets NotchedOutline to top: -5px expecting an 11px <legend> to push
-# the painted border back down, and panel-material-ui reserves 9px of top
-# margin for floating outlined labels; reset both so the outline stays flush
-# with the input and centred beside the row label.
-_HIDDEN_LABEL_CSS = """
-.MuiFormControl-root {
-  margin-top: 0 !important;
-}
-.MuiInputLabel-root, .MuiFormLabel-root {
-  position: absolute !important;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-}
-.MuiOutlinedInput-notchedOutline {
-  top: 0 !important;
-}
-fieldset > legend { display: none !important; }
-"""
 
 _RADIO_SX = {
     "& .MuiToggleButton-root, & .MuiButton-root": {
@@ -116,30 +93,6 @@ _GROUP_SX = {
     "letterSpacing": "0.06em",
     "fontWeight": 600,
 }
-
-_EDITOR_CSS = """
-.ace_gutter-cell.fd-spec-only {
-  box-shadow: inset 3px 0 0 var(--mui-palette-warning-main, #ed6c02);
-}
-.ace_gutter-cell.fd-spec-changed-row {
-  box-shadow: inset 3px 0 0 var(--mui-palette-success-main, #2e7d32);
-}
-.fd-spec-changed {
-  position: absolute;
-  background: rgba(46, 125, 50, 0.16);
-}
-"""
-
-_UNSHOWN_CSS = """
-:host { min-width: 0; }
-.fd-spec-path { display: flex; align-items: baseline; gap: 8px; min-width: 0;
-  font-size: var(--fd-text-md, 0.8125rem); line-height: var(--fd-text-md-line, 20px); color: var(--mui-palette-text-primary); }
-.fd-spec-path code { font-family: var(--fd-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: var(--fd-text-sm, 0.75rem); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fd-spec-path span {
-  color: var(--mui-palette-text-secondary); font-size: var(--fd-text-sm, 0.75rem); white-space: nowrap;
-}
-"""
 
 
 class AceGoto(JSComponent):
@@ -273,7 +226,7 @@ class SpecEditor(CompositeWidget):
             sizing_mode="stretch_width",
             margin=0,
             css_classes=["fd-spec-editor"],
-            stylesheets=[ACE_THEME_CSS, _EDITOR_CSS],
+            stylesheets=[stylesheet("ace-theme"), stylesheet("spec-gutter")],
             styles={
                 "border": "1px solid var(--mui-palette-divider, #ccc)",
                 "border-radius": "4px",
@@ -382,7 +335,7 @@ class SpecEditor(CompositeWidget):
             "css_classes": ["fd-spec-setting", f"fd-spec-{_css_name(setting.key)}"],
         }
         if setting.widget != "switch":
-            common["stylesheets"] = [_HIDDEN_LABEL_CSS]
+            common["stylesheets"] = [stylesheet("spec-hidden-label")]
         if setting.doc:
             common["description"] = setting.doc
         if setting.widget == "switch":
@@ -394,7 +347,7 @@ class SpecEditor(CompositeWidget):
                 options=[],
                 size="small",
                 sizing_mode="stretch_width",
-                **{**common, "stylesheets": [*common["stylesheets"], COLUMN_ICON_CSS]},
+                **{**common, "stylesheets": [*common["stylesheets"], stylesheet("column-icon")]},
             )
         if setting.widget == "integer":
             widget = OptionalIntInput
@@ -658,13 +611,13 @@ class SpecEditor(CompositeWidget):
                 css_classes=["fd-spec-edit-in-text"],
             )
             link.on_click(partial(self._reveal_clicked, path))
-            label = pn.pane.HTML(
+            label = AssetHTML(
                 f'<div class="fd-spec-path"><code>{html.escape(path_text(path))}</code>'
                 f"<span>{html.escape(_summary(get_path(spec, path)))}</span></div>",
                 margin=0,
                 align="center",
                 sizing_mode="stretch_width",
-                stylesheets=[_UNSHOWN_CSS],
+                stylesheets=[AssetSheet("spec-paths")],
             )
             rows.append(
                 pn.Row(

@@ -1,0 +1,23 @@
+:host {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 960px;
+  --fd-frame-surface: var(--fd-surface-card, var(--mui-palette-background-paper));
+}
+:host .MuiPaper-root {
+  padding-left: 48px;
+  padding-right: 48px;
+}
+@container (max-width: 720px) {
+  :host .MuiPaper-root {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+}
+@media (max-width: 599.95px) {
+  :host { max-width: 100%; --fd-frame-surface: var(--fd-surface-page, var(--mui-palette-background-default)); }
+  :host .MuiPaper-root {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+}

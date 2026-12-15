@@ -1,0 +1,6 @@
+.fd-report-name {
+  font: var(--fd-text-sm, 0.75rem)/20px "Roboto Mono", monospace; padding: 0 8px; border-radius: var(--fd-radius-sm, 4px);
+  white-space: nowrap;
+  color: var(--mui-palette-text-primary, #212121);
+  background: var(--mui-palette-action-selected, rgba(0, 0, 0, 0.08));
+}

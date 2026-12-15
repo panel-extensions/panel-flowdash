@@ -31,6 +31,7 @@ from panel_flowdash.component_settings import (
 )
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection, register_section
 from panel_flowdash.ui.chips import chip as role_chip, style_chip
+from panel_flowdash.ui.compiled import AssetSheet
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.gallery import (
     ROLE_FILTERS,
@@ -60,24 +61,6 @@ COMPONENT_COLUMNS = [
     {"key": "access", "label": "Access", "width": "1.1fr", "kind": "chip"},
 ]
 
-_ICON_CSS = """
-.k .comp .mi { font-family: 'Material Icons'; font-size: 1.25rem; line-height: 1; flex: 0 0 auto;
-  color: var(--mui-palette-primary-text, var(--mui-palette-primary-main)); font-style: normal; font-weight: normal;
-  -webkit-font-feature-settings: 'liga'; font-feature-settings: 'liga'; }
-"""
-
-_DETAILS_CSS = """
-.k dl { display: grid; grid-template-columns: 120px 1fr; gap: var(--fd-space-4, 12px) var(--fd-space-5, 16px); margin: 0; }
-.k dt { color: var(--mui-palette-text-secondary); font-size: 0.8125rem; letter-spacing: 0.25px; }
-.k dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.k .preset { display: flex; flex-direction: column; padding: 8px 12px;
-  border: 1px solid var(--mui-palette-divider); border-top: none; }
-.k .preset:first-child { border-top: 1px solid var(--mui-palette-divider);
-  border-radius: 4px 4px 0 0; }
-.k .preset:last-child { border-radius: 0 0 4px 4px; }
-.k .preset:only-child { border-radius: 4px; }
-.k a { color: var(--mui-palette-primary-text, var(--mui-palette-primary-main)); text-decoration: none; }
-"""
 
 _OVERLINE_SX = {
     "color": "text.secondary",
@@ -511,7 +494,9 @@ class ComponentsSettings(Viewer):
     # ------------------------------------------------------------------
 
     def _build_drawer(self):
-        self._drawer_icon = cell("", stylesheets=[_ICON_CSS], sizing_mode=None, width=28)
+        self._drawer_icon = cell(
+            "", stylesheets=[AssetSheet("admin-icon")], sizing_mode=None, width=28
+        )
         self._drawer_title = pmui.Typography("", variant="h6", margin=0, sx={"fontWeight": 400})
         self._drawer_subtitle = caption("")
         close = pmui.IconButton(icon="close", description="Close", size="small", margin=0)
@@ -519,8 +504,8 @@ class ComponentsSettings(Viewer):
         self._drawer_alert = pmui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
-        self._details = cell("", stylesheets=[_DETAILS_CSS])
-        self._presets_list = cell("", stylesheets=[_DETAILS_CSS])
+        self._details = cell("", stylesheets=[AssetSheet("admin-details")])
+        self._presets_list = cell("", stylesheets=[AssetSheet("admin-details")])
         self._placed_by = pmui.MultiChoice(
             label="Who can place it",
             placeholder="Everyone",

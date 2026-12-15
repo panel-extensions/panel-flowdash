@@ -1,0 +1,10 @@
+:host { overflow: visible; }
+:host > div:not(.fd-text-view) { padding: 0; }
+.fd-text-view,
+.fd-text-editable {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 12px;
+  min-height: 100%;
+}
+.fd-text-editable:hover { outline-offset: -1px; }

@@ -15,12 +15,12 @@ another component's size. Never add an entry for new code: use the tokens in
 
 # Font sizes in px, or in rem off the type scale (TYPE).
 FONT_SIZE = {
-    "admin/sections.py": {
+    "css/admin-theme.css": {
         # The Theme section's preview is a miniature of the app, below the scale.
         "font-size: 8px": 1,
         "font-size: 9px": 1,
     },
-    "ui/node_preview.py": {
+    "css/chart-preview.css": {
         # The chart thumbnail's axis labels, sized to fit its tick spacing in 112 px.
         "font-size: 9.5px": 1,
     },
@@ -31,7 +31,7 @@ PAGE_WIDTH = {}
 
 # Radii other than RADIUS's sm (4), md (8), lg (12) and full, or 50 %.
 RADIUS = {
-    "admin/sections.py": {
+    "css/admin-theme.css": {
         # The Theme preview's rail icons, a miniature of the app.
         "border-radius: 2px": 1,
     },
@@ -56,7 +56,11 @@ SPACING = {
         "margin=(10, 10)": 3,
         "margin=(5, 10)": 1,
     },
-    "ui/layout_panel.py": {
+    "css/inspect-reserve.css": {
+        # Reserve the width of the open inspection sheet.
+        "padding-right: 420px": 1,
+    },
+    "css/grid-edit.css": {
         # The drag grip's box fits 3 x 2 cells of its 6 px dot pattern.
         "padding: 2px 9px": 1,
     },
@@ -65,12 +69,16 @@ SPACING = {
         # limit field and its gap, clear of the 36 px remove button.
         "margin=(0, 36, 8, 128)": 1,
     },
-    "ui/report_view.py": {
+    "css/report-block.css": {
         # The block handle sits in the left margin: a 30 px small IconButton
         # plus the row's 8 px gap.
         "margin-left: -38px !important": 1,
+    },
+    "css/report-resize.css": {
         # Half the 20 px resize row, centring it on the block's bottom edge.
         "margin-top: -10px !important": 1,
+    },
+    "ui/report_view.py": {
         # The controls hint takes the widgets' 5 px vertical margin.
         "margin=(5, 8)": 1,
     },

@@ -17,8 +17,8 @@ import panel_material_ui as pmui
 from panel_agents import Mention
 
 from panel_flowdash.history import HistoryBusy
+from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.controls_bar import STICKY_CLASS
-from panel_flowdash.ui.dashboard_bar import PHONE_BREAKPOINT
 from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.value_text import error_text
 
@@ -28,15 +28,6 @@ from .highlight import TILE_CLASSES
 if t.TYPE_CHECKING:
     from .session import AgentSession
 
-# On a phone the notice clears the Layout tab's floating Arrange tiles button, whose top is
-# 108 px above the bottom edge. In the dark theme it is lighter than the tiles under it.
-_NOTICE_CSS = f"""
-@media (max-width: {PHONE_BREAKPOINT - 0.05}px) {{ :host {{ bottom: 120px !important; }} }}
-:host-context(.dark), :host-context([data-mui-color-scheme="dark"]) {{
-  background: var(--mui-palette-grey-800, #424242) !important;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-}}
-"""
 
 UNDO_BUSY = "Undo is available once the assistant finishes."
 
@@ -123,7 +114,7 @@ class AddHandover:
             visible=False,
             margin=0,
             styles={**_NOTICE_STYLES, "max-width": "calc(100vw - 32px)", "flex-wrap": "nowrap"},
-            stylesheets=[_NOTICE_CSS],
+            stylesheets=[stylesheet("handover")],
             css_classes=["fd-added-notice"],
         )
         self._scroll = pmui.Reveal(settled=True, sticky_class=STICKY_CLASS)

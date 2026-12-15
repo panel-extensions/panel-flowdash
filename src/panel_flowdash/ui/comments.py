@@ -21,32 +21,8 @@ from panel_flowdash.comments import (
     anchor_key,
     open_counts,
 )
-from panel_flowdash.ui.text_editor import TextEditor, heading_css, render_markdown_html
-
-_BODY_CSS = """
-:host { width: 100%; }
-.fd-comment-meta { color: var(--mui-palette-text-secondary); font-size: 0.75rem; }
-.fd-comment-author { color: var(--mui-palette-text-primary); font-weight: 500; }
-.fd-comment-body { font-size: 0.875rem; overflow-wrap: anywhere; margin-top: 2px; line-height: 1.5; }
-.fd-comment-body > :first-child { margin-top: 0; }
-.fd-comment-body > :last-child { margin-bottom: 0; }
-.fd-comment-body p, .fd-comment-body ul, .fd-comment-body ol, .fd-comment-body pre { margin: 4px 0; }
-.fd-comment-body ul, .fd-comment-body ol { padding-left: 24px; }
-.fd-comment-body a { color: var(--mui-palette-primary-text, var(--mui-palette-primary-main)); }
-.fd-comment-body code {
-  font-family: "Roboto Mono", monospace; font-size: 0.8125rem; padding: 0 4px;
-  border-radius: var(--fd-radius-sm, 4px); background: var(--mui-palette-action-hover, rgba(127, 127, 127, 0.12));
-}
-.fd-comment-body pre {
-  padding: 8px; overflow-x: auto; border-radius: var(--fd-radius-sm, 4px);
-  background: var(--mui-palette-action-hover, rgba(127, 127, 127, 0.12));
-}
-.fd-comment-body pre code { padding: 0; background: none; }
-{headings}
-.fd-comment-mention { color: var(--mui-palette-primary-main); font-weight: 500; }
-.fd-comment-deleted { color: var(--mui-palette-text-secondary); font-style: italic; }
-"""
-_BODY_CSS = _BODY_CSS.replace("{headings}", heading_css("small", ".fd-comment-body"))
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
+from panel_flowdash.ui.text_editor import TextEditor, render_markdown_html
 
 
 def comment_html(comment: Comment) -> str:
@@ -309,11 +285,11 @@ class CommentsPanel(Viewer):
         )
 
     def _comment(self, comment: Comment, thread: Thread) -> pn.Column:
-        text = pn.pane.HTML(
+        text = AssetHTML(
             comment_html(comment),
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[_BODY_CSS],
+            stylesheets=[AssetSheet("text-headings"), AssetSheet("comment")],
             css_classes=["fd-comment"],
         )
         own = comment.author in self.service.identity.user_names

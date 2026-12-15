@@ -21,6 +21,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash.registry import register
 from panel_flowdash.text_fill import UNAVAILABLE, Filled, Missing, names_pattern, prepare
+from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.node_card import summarize_value
 from panel_flowdash.ui.text import escape_markdown, markdown_renderer, text_typography
 from panel_flowdash.ui.text_editor import TextEditor
@@ -322,77 +323,6 @@ def check_text(config: t.Mapping[str, t.Any], inputs: t.Mapping[str, t.Any]) -> 
     return [CheckWarning(p) for p in problems]
 
 
-_MARKDOWN_CSS = """
-:host {
-  overflow: auto;
-  font-family: var(--mui-typography-fontFamily, inherit);
-  font-size: var(--fd-text-lg, 0.875rem);
-  line-height: 1.5;
-  color: var(--mui-palette-text-primary, var(--panel-on-background-color));
-}
-:host > div {
-  box-sizing: border-box;
-  padding: 0 12px;
-}
-:host > div > :first-child {
-  margin-top: 0;
-}
-h1, h2, h3, h4, h5, h6 {
-  font-weight: 500;
-  line-height: 1.25;
-  margin: 0.8em 0 0.4em;
-}
-h1 { font-size: var(--fd-title-lg, 1.75rem); }
-h2 { font-size: var(--fd-title-md, 1.25rem); }
-h3 { font-size: var(--fd-title-sm, 1rem); }
-h4, h5, h6 { font-size: 1em; }
-a {
-  color: var(--mui-palette-primary-text, var(--mui-palette-primary-main, var(--panel-primary-color)));
-}
-table {
-  border-collapse: collapse;
-  border: none;
-}
-th, td {
-  padding: 4px 12px;
-  border: none;
-  border-bottom: 1px solid var(--mui-palette-divider, rgba(127, 127, 127, 0.25));
-  text-align: left;
-}
-th {
-  font-weight: 500;
-}
-img {
-  max-width: 100%;
-}
-.fd-text-missing {
-  color: var(--mui-palette-text-secondary, inherit);
-  font-size: var(--fd-text-md, 0.8125rem);
-  font-style: italic;
-  opacity: 0.85;
-}
-"""
-
-
-# The rendered text of a tile fills it, so a click anywhere on the tile opens the editor.
-_IN_PLACE_CSS = """
-:host { overflow: visible; }
-:host > div:not(.fd-text-view) { padding: 0; }
-.fd-text-view,
-.fd-text-editable {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0 12px;
-  min-height: 100%;
-}
-.fd-text-editable:hover { outline-offset: -1px; }
-"""
-
-_TILE_CSS = """
-:host(.fd-text-tile-editing) { padding: 0 8px; box-sizing: border-box; }
-"""
-
-
 class MultilineText(param.String):
     """A String edited in a multi-line text area."""
 
@@ -485,7 +415,7 @@ class _TextTile(Viewer):
             min_rows=3,
             max_rows=None,
             label=f"Edit this {type(self).__name__.lower()}",
-            stylesheets=[_MARKDOWN_CSS, _IN_PLACE_CSS],
+            stylesheets=[stylesheet("markdown"), stylesheet("in-place")],
             css_classes=["fd-text-tile-editor"],
         )
         self._editor.param.watch(self._edited, "value")
@@ -496,7 +426,7 @@ class _TextTile(Viewer):
             margin=0,
             scroll=True,
             css_classes=["fd-text-tile"],
-            stylesheets=[_TILE_CSS],
+            stylesheets=[stylesheet("text-tile")],
         )
         from panel_flowdash.editor import current_dashboard
 

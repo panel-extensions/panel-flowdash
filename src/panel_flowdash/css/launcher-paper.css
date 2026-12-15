@@ -1,0 +1,5 @@
+:host { position: relative; }
+:host .MuiPaper-root { transition: box-shadow 0.15s; overflow: hidden; background-color: var(--fd-surface-card, var(--mui-palette-background-paper)); }
+:host(:hover) .MuiPaper-root {
+  box-shadow: 0 4px 8px 3px rgba(0, 0, 0, 0.1), 0 1px 3px rgba(0, 0, 0, 0.14);
+}

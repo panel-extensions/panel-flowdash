@@ -41,7 +41,8 @@ from panel_flowdash.home import (
     resolve,
 )
 from panel_flowdash.ui.chats import own_chats
-from panel_flowdash.ui.chips import MODEL_PILL_CSS, chip as role_chip, style_chip
+from panel_flowdash.ui.chips import chip as role_chip, style_chip
+from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.launcher import relative_time
 from panel_flowdash.ui.source_chip import SourceChip
 from panel_flowdash.ui.tokens import (
@@ -140,40 +141,6 @@ def _suggest_executor() -> ThreadPoolExecutor:
         )
     return _suggest_pool
 
-
-# The composer's footer, as in panel-agents' chat: one row below the text with the chips
-# on the left and the model picker and send button on the right. The send button sits
-# at the bottom, level with the footer's last row, rather than centred on the composer.
-# The row wraps rather than scrolls, so on a phone the picker goes to a row of its own.
-_FOOTER_CSS = """
-textarea { min-height: 3.5em; }
-textarea:has(~ div) { padding-bottom: 12px !important; }
-textarea ~ div {
-  align-items: center !important;
-  flex-wrap: wrap !important;
-  overflow: visible !important;
-  row-gap: 8px;
-}
-div:has(> textarea) { min-width: 0; }
-textarea ~ div { margin-bottom: 0 !important; }
-.MuiOutlinedInput-root:has(textarea ~ div) {
-  align-items: flex-end !important;
-  padding-bottom: 12px !important;
-}
-.MuiOutlinedInput-root:has(textarea ~ div) .MuiInputAdornment-positionEnd {
-  align-self: flex-end !important;
-  height: auto !important;
-  max-height: none !important;
-  /* The send button is taller than the footer's small chips: pull it down so it
-     centres on the chip row (checked by the footer alignment UI test). */
-  margin-bottom: calc(-1 * var(--fd-space-2, 4px)) !important;
-}
-.MuiOutlinedInput-root, .MuiOutlinedInput-notchedOutline {
-  border-radius: var(--fd-radius-lg, 12px) !important;
-}
-"""
-# The composer is a card on the page.
-_FOOTER_CSS += f".MuiOutlinedInput-root {{ background-color: {SURFACE_CARD}; }}\n"
 
 # Suggestions as outlined cards, two to a row from tablet width, the columns below each in mono.
 _SUGGESTIONS_SX = {
@@ -369,7 +336,7 @@ class AskLanding(Viewer):
             view = self.picker.__panel__()
             view.margin = 0
             view.styles = {**(view.styles or {}), "margin-left": "auto"}
-            view.stylesheets = [*view.stylesheets, MODEL_PILL_CSS]
+            view.stylesheets = [*view.stylesheets, stylesheet("model-picker")]
             if self.picker.choices:
                 footer.append(view)
         self.composer = pmui.ChatAreaInput(
@@ -377,7 +344,7 @@ class AskLanding(Viewer):
             enable_upload=False,
             footer_objects=footer,
             sizing_mode="stretch_width",
-            stylesheets=[_FOOTER_CSS],
+            stylesheets=[stylesheet("home-footer")],
             margin=(8, 0, 0, 0),
             css_classes=["flowdash-home-composer"],
         )

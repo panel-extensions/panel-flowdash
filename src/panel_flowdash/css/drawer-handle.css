@@ -1,0 +1,8 @@
+/* Overlay the handle on the border instead of pushing the content in by 8px.
+   Remove once panel-agents ships panel-agents#80. */
+:host { position: absolute; top: 0; bottom: 0; left: -4px; width: 7px; z-index: 2; cursor: col-resize; }
+.pa-drawer-handle { position: relative; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+.pa-drawer-handle::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; height: auto;
+  border-radius: 0; background: transparent; transition: background-color 120ms; }
+.pa-drawer-handle:hover::after, .pa-drawer-handle:focus-visible::after, .pa-drawer-handle.dragging::after {
+  background: var(--mui-palette-primary-main, #0072b5); }

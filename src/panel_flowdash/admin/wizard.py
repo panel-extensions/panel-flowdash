@@ -63,7 +63,7 @@ from panel_flowdash.secret_store import (
     resolve_secret,
     storage_blocked,
 )
-from panel_flowdash.ui.compiled import AssetHTML
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.tokens import SURFACE_CARD, WIDTH, m
 from panel_flowdash.value_text import error_text
 
@@ -84,15 +84,6 @@ __all__ = [
 # The admin route of the wizard, ``/admin/setup``.
 SETUP_SECTION = "setup"
 
-# Below this width the stepper gives way to a compact bar.
-NARROW_WIDTH = 900
-
-_HIDE_WHEN_NARROW = (
-    f"@media (max-width: {NARROW_WIDTH - 0.05}px) {{ :host {{ display: none !important; }} }}"
-)
-_HIDE_WHEN_WIDE = (
-    f"@media (min-width: {NARROW_WIDTH}px) {{ :host {{ display: none !important; }} }}"
-)
 
 DATA_SUFFIXES = (
     ".csv",
@@ -109,47 +100,6 @@ DATA_SUFFIXES = (
     ".sqlite",
 )
 
-_WIZARD_CSS = """
-.found { border: 1px solid var(--mui-palette-divider); border-radius: 4px; }
-.found .row { display: flex; gap: var(--fd-space-4, 12px); padding: var(--fd-space-4, 12px) var(--fd-space-5, 16px); align-items: flex-start; }
-.found .row + .row { border-top: 1px solid var(--mui-palette-divider); }
-.found svg { width: 22px; height: 22px; fill: var(--mui-palette-primary-text, var(--mui-palette-primary-main)); flex: 0 0 auto;
-  margin-top: 2px; }
-.found .what { font-size: var(--fd-text-lg, 0.875rem); letter-spacing: 0.15px; color: var(--mui-palette-text-primary); }
-.found .detail { font-size: 0.8125rem; color: var(--mui-palette-text-secondary); letter-spacing: 0.2px;
-  overflow-wrap: anywhere; }
-.files { margin: 0; padding: 0; list-style: none; border: 1px solid var(--mui-palette-divider);
-  border-radius: 4px; }
-.files li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 16px;
-  font-size: 0.875rem; color: var(--mui-palette-text-primary); }
-.files li + li { border-top: 1px solid var(--mui-palette-divider); }
-.files code, .k code, .folder { font-family: "Roboto Mono", ui-monospace, monospace;
-  font-size: 0.8125rem; }
-.files .size { color: var(--mui-palette-text-secondary); white-space: nowrap; }
-.folder { display: block; padding: var(--fd-space-4, 12px) var(--fd-space-5, 16px); border: 1px dashed var(--mui-palette-divider);
-  border-radius: 4px; color: var(--mui-palette-text-primary); overflow-wrap: anywhere; }
-"""
-
-_DIFF_CSS = """
-:host { min-width: 0; }
-.diff { border: 1px solid var(--mui-palette-divider); border-radius: 4px; overflow: hidden;
-  background: var(--mui-palette-background-paper); }
-.diff .head { display: flex; align-items: baseline; gap: var(--fd-space-3, 8px);
-  padding: var(--fd-space-4, 12px) var(--fd-space-5, 16px);
-  border-bottom: 1px solid var(--mui-palette-divider); font-size: var(--fd-text-lg, 0.875rem); }
-.diff .head b { font-family: "Roboto Mono", ui-monospace, monospace; font-weight: 500; }
-.diff .head span { font-size: 0.75rem; color: var(--mui-palette-text-secondary); }
-.diff pre { margin: 0; padding: 8px 0; font: 0.8125rem/1.55 "Roboto Mono", ui-monospace, monospace;
-  overflow-x: auto; color: var(--mui-palette-text-primary); }
-.diff pre div { padding: 0 16px; white-space: pre; }
-.diff .add { background: rgba(var(--mui-palette-success-mainChannel) / 0.14); }
-.diff .del { background: rgba(var(--mui-palette-error-mainChannel) / 0.12);
-  color: var(--mui-palette-text-secondary); text-decoration: line-through; }
-.diff .add::before { content: "+ "; color: var(--mui-palette-success-main); }
-.diff .del::before { content: "- "; color: var(--mui-palette-error-main); }
-.diff .ctx::before { content: "  "; }
-.diff .empty { padding: 16px; font-size: 0.875rem; color: var(--mui-palette-text-secondary); }
-"""
 
 _ICONS = {
     "file": "M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8zm2 16H8v-2h8zm0-4H8v-2h8zm-3-5V3.5L18.5 9z",
@@ -476,9 +426,9 @@ class WelcomeStep(WizardStep):
         where = str(path) if path else (str(directory / PROJECT_FILE) if directory else None)
         left = pn.Column(
             pmui.Typography("Project folder", variant="overline", margin=(0, 0, 4, 0)),
-            pn.pane.HTML(
+            AssetHTML(
                 f'<span class="folder">{esc(directory or "not saved to a folder")}</span>',
-                stylesheets=[_WIZARD_CSS],
+                stylesheets=[AssetSheet("admin-wizard")],
                 margin=0,
                 sizing_mode="stretch_width",
             ),
@@ -499,9 +449,9 @@ class WelcomeStep(WizardStep):
         )
         right = pn.Column(
             pmui.Typography("Found when starting", variant="overline", margin=(0, 0, 4, 0)),
-            pn.pane.HTML(
+            AssetHTML(
                 f'<div class="found">{rows}</div>' if rows else "",
-                stylesheets=[_WIZARD_CSS],
+                stylesheets=[AssetSheet("admin-wizard")],
                 margin=0,
                 sizing_mode="stretch_width",
                 visible=bool(rows),
@@ -563,15 +513,15 @@ class DataStep(WizardStep):
         )
         return pn.Column(
             pmui.Typography("Served data folder", variant="overline", margin=(0, 0, 4, 0)),
-            pn.pane.HTML(
+            AssetHTML(
                 f'<span class="folder">{esc(directory or "none")}</span>',
-                stylesheets=[_WIZARD_CSS],
+                stylesheets=[AssetSheet("admin-wizard")],
                 margin=(0, 0, 16, 0),
                 sizing_mode="stretch_width",
             ),
             AssetHTML(
                 listing,
-                stylesheets=[KIT_CSS, _WIZARD_CSS],
+                stylesheets=[KIT_CSS, AssetSheet("admin-wizard")],
                 margin=0,
                 sizing_mode="stretch_width",
                 css_classes=["flowdash-wizard-files"],
@@ -1121,7 +1071,7 @@ class SetupWizard(Viewer):
             non_linear=True,
             sizing_mode="stretch_width",
             margin=(0, 0, 0, 0),
-            stylesheets=[_HIDE_WHEN_NARROW],
+            stylesheets=[stylesheet("hide-below-md")],
             css_classes=["flowdash-wizard-stepper"],
         )
         self._compact = pmui.Typography(
@@ -1129,7 +1079,7 @@ class SetupWizard(Viewer):
             variant="body2",
             sx={"color": "text.secondary", "fontWeight": 500},
             margin=0,
-            stylesheets=[_HIDE_WHEN_WIDE],
+            stylesheets=[stylesheet("hide-above-md")],
             css_classes=["flowdash-wizard-compact"],
         )
         self._stepper.param.watch(self._on_stepper, "active")
@@ -1455,12 +1405,12 @@ class SetupWizard(Viewer):
             if lines
             else ""
         )
-        diff = pn.pane.HTML(
+        diff = AssetHTML(
             '<div class="diff"><div class="head"><b>'
             f"{esc(where)}</b><span>what will be written</span></div>"
             + (f"<pre>{body}</pre>" if body else '<div class="empty">No changes to write.</div>')
             + "</div>",
-            stylesheets=[_DIFF_CSS],
+            stylesheets=[AssetSheet("admin-diff")],
             margin=0,
             sizing_mode="stretch_width",
             styles={"flex": "1 1 420px", "min-width": "0"},

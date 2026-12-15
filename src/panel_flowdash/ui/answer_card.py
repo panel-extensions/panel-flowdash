@@ -38,9 +38,8 @@ from panel_agents.components.answer_card import (
 )
 
 from panel_flowdash.ui.add_to_menu import AddTarget, AddToMenu
-from panel_flowdash.ui.chips import chip_sx
+from panel_flowdash.ui.compiled import AssetSheet, AssetStylesheets
 from panel_flowdash.ui.controls_bar import STICKY_CLASS
-from panel_flowdash.ui.tokens import TINT
 from panel_flowdash.util import run_locked
 from panel_flowdash.value_text import is_plain, safe_frame, safe_str
 
@@ -209,37 +208,6 @@ def card_time(timestamp: float | None) -> str:
 # ----------------------------------------------------------------------
 
 
-# Placed is a status chip that also takes you to where the answer is.
-_PLACED_STATUS = chip_sx("status", tone="success")
-_PLACED_HOVER_BG = (
-    f"rgba(var(--mui-palette-success-mainChannel) / {TINT['selected'] + TINT['hover']})"
-)
-
-# ArtifactCell already frames the card with a border, radius and paper background,
-# so drop the inner frame; match FlowDash's 22 px tonal status chip on Placed.
-_FD_CARD_CSS = f"""
-:host {{ container-type: inline-size; }}
-.pa-answer-card-inner {{
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  overflow: visible;
-}}
-.pa-answer-card-status.MuiChip-root {{
-  height: {_PLACED_STATUS["height"]};
-  font-size: {_PLACED_STATUS["fontSize"]};
-  border-radius: {_PLACED_STATUS["borderRadius"]};
-  border: {_PLACED_STATUS["border"]};
-  background-color: {_PLACED_STATUS["bgcolor"]};
-  color: var(--mui-palette-success-text, var(--mui-palette-success-main));
-}}
-.pa-answer-card-status.MuiChip-root:hover,
-.pa-answer-card-status.MuiChip-root.Mui-focusVisible {{
-  background-color: {_PLACED_HOVER_BG};
-}}
-"""
-
-
 class SlotBridge(JSComponent):
     """Forward hover and focus on the card's primary button to Explore's DropSlot."""
 
@@ -313,7 +281,7 @@ class SlotBridge(JSComponent):
     """
 
 
-class AnswerCard(_BaseAnswerCard):
+class AnswerCard(AssetStylesheets, _BaseAnswerCard):
     """FlowDash's answer card built on :class:`panel_agents.AnswerCard`.
 
     Wires FlowDash's feed callbacks (*placed*, *primary*, *targets*, *add*,
@@ -392,7 +360,7 @@ class AnswerCard(_BaseAnswerCard):
         actions = (
             [AnswerAction("refine", "Refine", icon="edit_note")] if refine is not None else []
         )
-        params["stylesheets"] = [*params.get("stylesheets", []), _FD_CARD_CSS]
+        params["stylesheets"] = [*params.get("stylesheets", []), AssetSheet("answer-card")]
         params.setdefault(
             "css_classes",
             ["pa-answer-card", "answer-card", f"answer-card-kind-{kind}", *([key] if key else [])],
