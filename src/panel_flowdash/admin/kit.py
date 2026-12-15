@@ -10,46 +10,10 @@ import panel as pn
 import panel_material_ui as pmui
 from panel.util import edit_readonly
 
+from panel_flowdash.ui.compiled import AssetStylesheets
 from panel_flowdash.ui.tokens import MUI_SPACING_UNIT, SURFACE_CARD, m
 
-KIT_CSS = """
-:host { min-width: 0; }
-.k { font-family: inherit; font-size: 0.875rem; line-height: 1.43; letter-spacing: 0.15px;
-  color: var(--mui-palette-text-primary); min-width: 0; }
-.k .main { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.k .mono { display: block; font-family: "Roboto Mono", ui-monospace, monospace; font-size: 0.75rem;
-  color: var(--mui-palette-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.k code { font-family: "Roboto Mono", ui-monospace, monospace; font-size: 0.8125rem; }
-.k .muted { color: var(--mui-palette-text-secondary); }
-.k .small { font-size: 0.75rem; letter-spacing: 0.4px; }
-.k .lock { display: inline-flex; align-items: center; gap: var(--fd-space-2, 4px); font-size: 0.75rem;
-  color: var(--mui-palette-text-secondary); letter-spacing: 0.4px; white-space: nowrap; }
-.k svg { width: 14px; height: 14px; fill: currentColor; flex: 0 0 auto; }
-.k .chip { display: inline-block; padding: var(--fd-space-1, 2px) var(--fd-space-3, 8px);
-  margin: var(--fd-space-1, 2px) var(--fd-space-2, 4px) var(--fd-space-1, 2px) 0;
-  border-radius: var(--fd-radius-full, 999px);
-  font-size: 0.75rem; line-height: var(--fd-text-sm-line, 16px); letter-spacing: 0.3px; white-space: nowrap;
-  background: rgba(var(--mui-palette-text-primaryChannel) / 0.08);
-  color: var(--mui-palette-text-primary); }
-.k .chip.outlined { background: transparent; border: 1px solid var(--mui-palette-divider); }
-.k .chip.success { background: rgba(var(--mui-palette-success-mainChannel) / 0.14);
-  color: var(--mui-palette-success-dark, #1b5e20); }
-.k .chip.error { background: rgba(var(--mui-palette-error-mainChannel) / 0.12);
-  color: var(--mui-palette-error-main, #d32f2f); }
-.k .chip.warning { background: rgba(var(--mui-palette-warning-mainChannel) / 0.14);
-  color: var(--mui-palette-warning-dark, #e65100); }
-.k .chip.primary { background: rgba(var(--mui-palette-primary-mainChannel) / 0.12);
-  color: var(--mui-palette-primary-text, var(--mui-palette-primary-main)); }
-.k .spend { display: flex; justify-content: space-between; gap: 8px; font-size: 0.75rem; }
-.k .bar { height: 4px; border-radius: var(--fd-radius-full, 999px); margin-top: 4px;
-  background: rgba(var(--mui-palette-text-primaryChannel) / 0.12); overflow: hidden; }
-.k .bar i { display: block; height: 100%; background: var(--mui-palette-primary-main); }
-.k .bar i.warning { background: var(--mui-palette-warning-main); }
-.k .bar i.error { background: var(--mui-palette-error-main); }
-.k .error-text { color: var(--mui-palette-error-main, #d32f2f); }
-:host-context(.dark) .k .chip.success, :host-context([data-mui-color-scheme="dark"]) .k .chip.success {
-  color: var(--mui-palette-success-light, #81c784); }
-"""
+KIT_CSS = "flowdash:admin-kit"
 
 HEADING_SX = {
     "color": "text.secondary",
@@ -102,7 +66,7 @@ def cell(markup: str, **params) -> pn.pane.HTML:
     params.setdefault("margin", 0)
     params.setdefault("sizing_mode", "stretch_width")
     stylesheets = [KIT_CSS, *params.pop("stylesheets", [])]
-    return pn.pane.HTML(f'<div class="k">{markup}</div>', stylesheets=stylesheets, **params)
+    return KitHTML(f'<div class="k">{markup}</div>', stylesheets=stylesheets, **params)
 
 
 # Panel gives each child of a Row ``align-self: start`` (from its ``align``), which
@@ -294,3 +258,9 @@ def clear_text(widget) -> None:
     """Empty a text field, including what the browser last reported typing."""
     with edit_readonly(widget):
         widget.param.update(value="", value_input="")
+
+
+class KitHTML(AssetStylesheets, pn.pane.HTML):
+    """HTML pane for the kit and wizard, excluded from automatic pane selection."""
+
+    __abstract = True

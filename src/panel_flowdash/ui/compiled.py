@@ -3,24 +3,34 @@
 from __future__ import annotations
 
 import importlib.metadata
+import json
 import logging
 import os
 import pathlib
+import shutil
 import typing as t
+from functools import lru_cache
 
+from bokeh.document import Document
 from bokeh.embed.bundle import extension_dirs
 from bokeh.settings import settings as _settings
 from panel.config import config
 from panel.io.proxy import normalize_root_path
-from panel.io.resources import EXTENSION_CDN, notebook_extension_url
+from panel.io.reload import watch
+from panel.io.resources import (
+    EXTENSION_CDN,
+    imported_stylesheet,
+    notebook_extension_url,
+    set_resource_mode,
+)
+from panel.io.save import save
 from panel.io.state import state
+from panel.models.esm import ReactComponent
+from panel.reactive import Reactive
 from panel.util import base_version
-from panel_material_ui.base import MaterialUIComponent
-
-if t.TYPE_CHECKING:
-    from bokeh.document import Document
-    from bokeh.model import Model
-    from pyviz_comms import Comm
+from panel.viewable import Viewable
+from panel_material_ui.base import CDN_DIST as MUI_CDN_DIST, MaterialUIComponent
+from pyviz_comms import Comm
 
 logger = logging.getLogger(__name__)
 
@@ -33,33 +43,110 @@ try:
     __version__ = importlib.metadata.version("panel-flowdash")
 except importlib.metadata.PackageNotFoundError:
     __version__ = "0.0.0"
-IS_RELEASE = __version__ == base_version(__version__)
+IS_RELEASE = __version__ != "0.0.0" and __version__ == base_version(__version__)
 
 CDN_ROOT = os.environ.get("PANEL_FLOWDASH_CDN_ROOT", "https://cdn.holoviz.org/panel-flowdash/v")
 CDN_BASE = f"{CDN_ROOT}{base_version(__version__)}"
+_MUI_SIDECAR = "./static/extensions/panel-material-ui/panel-material-ui.bundle.js"
 
-#: Whether the bundles are on the CDN at ``CDN_BASE``. Nothing uploads them yet,
-#: so no mode loads them from there; once a release job uploads ``dist/``,
-#: flipping this routes the same modes to the CDN as panel-material-ui does:
-#: notebooks without the Jupyter server extension, Pyodide and a released
-#: server with ``--resources cdn``.
-CDN_ENABLED = False
+#: Opt in only for versions whose dist tree has been published.
+CDN_ENABLED = os.environ.get("PANEL_FLOWDASH_CDN", "").lower() in ("1", "true", "yes")
 
 extension_dirs["panel-flowdash"] = DIST_PATH
-if CDN_ENABLED:
+if CDN_ENABLED and IS_RELEASE:
     EXTENSION_CDN[DIST_PATH] = CDN_BASE
 
 
-def prefixed(path: str) -> str:
+def prefixed(path: str, doc: Document | None = None) -> str:
     """Return *path* anchored under the server's ``--prefix`` and ``--root-path``."""
-    base = normalize_root_path(state.base_url)
-    root = normalize_root_path(state._base_url)
+    base = normalize_root_path(
+        state._base_urls.get(doc, state._base_url) if doc else state.base_url
+    )
+    request = getattr(doc.session_context, "request", None) if doc else None
+    root = normalize_root_path(getattr(request, "proxy_root_path", None) or state._base_url)
     if root and base != root and not base.startswith(f"{root}/"):
         base = f"{root}{base}"
     return f"{base}{path if path.startswith('/') else '/' + path}"
 
 
-class CompiledComponent(MaterialUIComponent):
+@lru_cache(maxsize=1)
+def _manifest(path: pathlib.Path, modified: int) -> dict[str, str]:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _server(doc: Document | None) -> bool:
+    return bool(doc and doc.session_context and doc.session_context.server_context)
+
+
+def asset_url(path: pathlib.Path, doc: Document | None) -> str:
+    """Resolve a dist path for the document instead of the current browser route.
+
+    Without a Jupyter endpoint or a published CDN version, JavaScript needs
+    HTTP-served sidecars, as written by save_offline.
+    """
+    name = path.relative_to(DIST_PATH).as_posix()
+    endpoint = f"static/extensions/panel-flowdash/{name}"
+    mode = _settings.resources(default="server")
+    served = _server(doc)
+    offline = mode == "inline" or config.inline
+    notebook = None if served or offline else notebook_extension_url(endpoint)
+    if CDN_ENABLED and IS_RELEASE and not config.autoreload and not notebook and not offline:
+        if not served or mode == "cdn":
+            return f"{CDN_BASE}/{name}"
+    index = DIST_PATH / "manifest.json"
+    if config.autoreload:
+        watch(str(index))
+    if not path.is_file() or not index.is_file():
+        raise FileNotFoundError(
+            f"Missing FlowDash asset {name} or manifest.json. Run 'pixi run compile'."
+        )
+    digest = _manifest(index, index.stat().st_mtime_ns)[name]
+    url = prefixed(endpoint, doc) if served else notebook or f"./{endpoint}"
+    return f"{url}?v={digest}"
+
+
+def save_offline(view: Viewable, filename: pathlib.Path) -> None:
+    """Save a component with local sidecars. Serve the directory over HTTP for module imports."""
+    doc = Document()
+    # Request a URL for pmui's own components too, then point them at the same
+    # bundle as the shims. Inlining their bundle would create a second React.
+    with config.set(inline=False, notebook_resources="cdn"), set_resource_mode("inline"):
+        doc.add_root(view.get_root(doc, Comm()))
+    for model in doc.select({"type": ReactComponent}):
+        if model.esm == MUI_CDN_DIST:
+            model.update(
+                esm=_MUI_SIDECAR,
+                css_bundle=_MUI_SIDECAR.removesuffix(".js") + ".css",
+                importmap={},
+            )
+    for name in ("panel-flowdash", "panel-material-ui"):
+        shutil.copytree(
+            extension_dirs[name], filename.parent / "static/extensions" / name, dirs_exist_ok=True
+        )
+    # The default template would add CDN links for the theme and favicons.
+    links = {"material_ui": False, "app_favicon": "", "apple_icon": ""}
+    save(doc, filename, resources="inline", template_variables=links)
+
+
+class AssetStylesheets:
+    """Resolve flowdash: names in instance stylesheets before Panel shares them by URL."""
+
+    def _resolve_stylesheets(self, properties, doc):
+        for i, sheet in enumerate(properties.get("stylesheets", [])):
+            if not isinstance(sheet, str) or not sheet.startswith("flowdash:"):
+                continue
+            path = DIST_PATH / "css" / (sheet.removeprefix("flowdash:") + ".css")
+            url = asset_url(path, doc)
+            # A standalone HTML file has no server to answer extension requests.
+            properties["stylesheets"][i] = (
+                path.read_text(encoding="utf-8")
+                if url.startswith("./static/extensions/")
+                else imported_stylesheet(url)
+            )
+        super()._resolve_stylesheets(properties, doc)
+
+
+class CompiledComponent(AssetStylesheets, MaterialUIComponent):
     """A MaterialUIComponent whose import map holds in any route it is first shown on.
 
     panel-material-ui points the import map at its bundle relative to the
@@ -94,37 +181,26 @@ class CompiledComponent(MaterialUIComponent):
                     os.fspath(bundle),
                 )
 
-    @classmethod
-    def _bundle_from_cdn(cls, comm: Comm | None = None) -> bool:
-        """Whether a document loads the bundles from the CDN, see ``CDN_ENABLED``."""
-        if not CDN_ENABLED or config.autoreload:
-            return False
-        if comm is None and IS_RELEASE and _settings.resources(default="server") == "cdn":
-            return True
-        endpoint = notebook_extension_url("static/extensions/panel-flowdash/") is not None
-        return bool((comm or state._is_pyodide) and not (config.inline or endpoint))
+    def _get_properties(self, doc):
+        props = super()._get_properties(doc)
+        if self._bundle is not None:
+            props.update(bundle="url", esm=asset_url(self._bundle, doc))
+        return props
 
-    def _get_model(
-        self,
-        doc: Document,
-        root: Model | None = None,
-        parent: Model | None = None,
-        comm: Comm | None = None,
-    ) -> Model:
-        model = super()._get_model(doc, root, parent, comm)
-        bundle = self._bundle_path
-        if bundle is not None and self._bundle_from_cdn(comm):
-            model.update(bundle="url", esm=f"{CDN_BASE}/{pathlib.Path(bundle).name}")
-        return model
+    def _setup_autoreload(self):
+        # Watch the manifest instead of letting Panel send raw JSX on source edits.
+        Reactive._setup_autoreload(self)
 
     @classmethod
     def _shared_bundle_url(cls, doc: Document | None, comm: Comm | None) -> str:
         url = super()._shared_bundle_url(doc, comm)
-        if "://" in url or url.startswith("/"):
+        if not _server(doc):
+            if config.inline or _settings.resources(default="server") == "inline":
+                return _MUI_SIDECAR
             return url
-        if not (doc and doc.session_context and doc.session_context.server_context):
+        if "://" in url or url.startswith("/"):
             return url
         path = url.removeprefix("./")
         while path.startswith("../"):
             path = path[3:]
-        return prefixed(path)
+        return prefixed(path, doc)
