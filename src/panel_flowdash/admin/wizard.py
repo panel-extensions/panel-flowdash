@@ -32,7 +32,7 @@ from panel.viewable import Viewer
 from panel_flowdash.admin.access import entry_matches, has_sign_in
 from panel_flowdash.admin.ai import NOT_ADMIN, _redacted_log
 from panel_flowdash.admin.form import Group, SettingsForm, current_app, current_section, using_app
-from panel_flowdash.admin.kit import KEY_SVG, KIT_CSS, KitHTML, esc, toolbar
+from panel_flowdash.admin.kit import KEY_SVG, KIT_CSS, esc, toolbar
 from panel_flowdash.admin.permissions import POLICY_GROUPS, _clean
 from panel_flowdash.admin.sections import (
     GENERAL_SETTINGS,
@@ -63,6 +63,7 @@ from panel_flowdash.secret_store import (
     resolve_secret,
     storage_blocked,
 )
+from panel_flowdash.ui.compiled import AssetHTML
 from panel_flowdash.ui.tokens import SURFACE_CARD, WIDTH, m
 from panel_flowdash.value_text import error_text
 
@@ -568,7 +569,7 @@ class DataStep(WizardStep):
                 margin=(0, 0, 16, 0),
                 sizing_mode="stretch_width",
             ),
-            KitHTML(
+            AssetHTML(
                 listing,
                 stylesheets=[KIT_CSS, _WIZARD_CSS],
                 margin=0,
@@ -624,7 +625,7 @@ class AIStep(WizardStep):
             margin=(12, 0, 0, 0),
             visible=blocked is None,
         )
-        self._storage_note = KitHTML(
+        self._storage_note = AssetHTML(
             f'<div class="k"><span class="muted small">{esc(blocked)}</span></div>'
             if blocked
             else "",
@@ -651,14 +652,14 @@ class AIStep(WizardStep):
         # Panel's debug log records each value a widget receives; never this one's.
         self._key._log = types.MethodType(_redacted_log, self._key)
         self._pending_key: str | None = None
-        self._key_note = KitHTML(
+        self._key_note = AssetHTML(
             "", stylesheets=[KIT_CSS], margin=m(t=3), sizing_mode="stretch_width"
         )
         self._test_button = pmui.Button(
             label="Test key", variant="outlined", margin=(12, 0, 0, 0), icon="network_check"
         )
         self._test_button.on_click(lambda _event: pn.state.execute(self.test))
-        self._check = KitHTML(
+        self._check = AssetHTML(
             "",
             stylesheets=[KIT_CSS],
             margin=(8, 0, 0, 0),

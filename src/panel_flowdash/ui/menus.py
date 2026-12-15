@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import panel_material_ui as pmui
 
-from panel_flowdash.ui.compiled import css_text, stylesheet
+from panel_flowdash.ui.compiled import AssetSheet, stylesheet
 
 #: Width of the icon column, which iconless rows indent their label by.
 MENU_ICON_COLUMN = 36
@@ -30,8 +30,8 @@ MENU_ICON_COLUMN = 36
 SHORTCUT_CLASS = "fd-menu-shortcut"
 
 # Keep the raw sheets available to callers composing their own menu styles.
-MENU_CSS = css_text("menus")
-DANGER_LAST_CSS = css_text("menu-danger")
+MENU_CSS = AssetSheet("menus").text()
+DANGER_LAST_CSS = AssetSheet("menu-danger").text()
 
 
 def menu_stylesheets(*, danger_last: bool = False) -> list[str]:

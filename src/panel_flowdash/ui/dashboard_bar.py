@@ -16,7 +16,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash.asset_store import DASHBOARD_KIND
 from panel_flowdash.ui.chips import chip, chip_sx
-from panel_flowdash.ui.compiled import css_text, stylesheet
+from panel_flowdash.ui.compiled import AssetSheet, stylesheet
 from panel_flowdash.ui.dialogs import cancel_button, dialog_actions, primary_button
 from panel_flowdash.ui.health import DashboardHealth
 from panel_flowdash.ui.health_popover import HealthPopover
@@ -58,8 +58,8 @@ PHONE_BREAKPOINT = BREAKPOINTS["sm"]
 HIDE_ON_PHONE = (
     f"@media (max-width: {PHONE_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
 )
-SHOW_ON_PHONE = css_text("phone-only")
-PHONE_TOUCH_CSS = css_text("phone-touch")
+SHOW_ON_PHONE = AssetSheet("phone-only").text()
+PHONE_TOUCH_CSS = AssetSheet("phone-touch").text()
 PASSIVE_TOOLTIP_CSS = ".MuiTooltip-popper { pointer-events: none !important; }"
 
 

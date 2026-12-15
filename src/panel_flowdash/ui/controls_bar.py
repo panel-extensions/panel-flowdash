@@ -13,13 +13,13 @@ from panel.viewable import Viewer
 from panel_material_ui.widgets.base import MaterialWidget
 
 from panel_flowdash.auto_layout import TILE_GUTTER
-from panel_flowdash.ui.compiled import css_text, stylesheet
+from panel_flowdash.ui.compiled import AssetSheet, stylesheet
 from panel_flowdash.ui.tokens import BREAKPOINTS, SURFACE_EDGE, m, px, space
 
 # The report view also uses these rules for its controls and content wrappers.
-_FIT_CONTENT = css_text("control-fit")
-_INLINE = css_text("controls-inline")
-_ON_LINE = css_text("control-row")
+_FIT_CONTENT = AssetSheet("control-fit").text()
+_INLINE = AssetSheet("controls-inline").text()
+_ON_LINE = AssetSheet("control-row").text()
 
 # Controls in the row are about this wide. The panel leaves its controls the
 # width of the sidebar they were laid out for before there was a controls row.

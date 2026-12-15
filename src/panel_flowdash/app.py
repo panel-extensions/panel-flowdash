@@ -129,7 +129,7 @@ from panel_flowdash.ui.chats import (
 from panel_flowdash.ui.color_scheme import ColorSchemeFollower
 from panel_flowdash.ui.command_palette import CommandPaletteController
 from panel_flowdash.ui.comments import CommentsPanel
-from panel_flowdash.ui.compiled import AssetStylesheets, css_url, stylesheet
+from panel_flowdash.ui.compiled import AssetSheet, AssetStylesheets, stylesheet
 from panel_flowdash.ui.create_copy_dialog import open_create_copy_dialog
 from panel_flowdash.ui.dashboards import (
     DASHBOARDS_ROUTE,
@@ -344,7 +344,7 @@ class FlowDashPage(AssetStylesheets, pmui.Page):
         resources = super().resolve_resources(*args, **kwargs)
         # Panel adds its own version to css_files. Keep the manifest hash intact
         # and put the tokens before both caller links and raw overrides.
-        url = css_url("tokens", pn.state.curdoc)
+        url = AssetSheet("tokens").url(pn.state.curdoc)
         if url is None:
             resources["raw_css"].insert(0, TOKEN_CSS)
         else:
@@ -1407,7 +1407,7 @@ class FlowDashApp(Viewer):
         raw_css = self.page_options.get("raw_css") or []
         page_kwargs["raw_css"] = [raw_css] if isinstance(raw_css, str) else raw_css
         page_kwargs["stylesheets"] = [
-            "flowdash:navigation-progress",
+            AssetSheet("navigation-progress"),
             *page_kwargs.get("stylesheets", []),
         ]
         icons = page_icons(
