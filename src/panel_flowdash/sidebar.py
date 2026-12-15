@@ -13,6 +13,8 @@ bar's breadcrumb with ``crumbs``, returning :class:`BreadcrumbSegment`
 objects. Sections can also serve their own routes by setting both
 ``route`` and ``view``: FlowDash then routes ``/<route>`` and
 ``/<route>/...`` to ``view(ctx, path)`` without registering them under Pages.
+A view with its own navigation beside its pages marks it with
+:data:`SECTION_NAV_CLASS`, so it stays in view while another of its pages loads.
 Pass routed sections to :meth:`~panel_flowdash.app.FlowDashApp.build_routes`
 so direct loads and browser reloads resolve cleanly.
 
@@ -36,6 +38,7 @@ if t.TYPE_CHECKING:
 __all__ = [
     "RESERVED_ROUTE_PREFIXES",
     "RESERVED_SECTION_IDS",
+    "SECTION_NAV_CLASS",
     "BreadcrumbItem",
     "BreadcrumbSegment",
     "SidebarAction",
@@ -62,6 +65,12 @@ RESERVED_ROUTE_PREFIXES: frozenset[str] = frozenset(
         "ws",
     }
 )
+
+#: CSS class marking a routed section's own navigation, e.g. a list of its
+#: pages beside them. While another page of the section loads, the page shown
+#: is hidden but this navigation stays in view: give it to the navigation
+#: column's ``css_classes``.
+SECTION_NAV_CLASS = "flowdash-section-nav"
 
 # Valid CSS-safe identifiers for section ids (used in rail menu classes).
 _SECTION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
