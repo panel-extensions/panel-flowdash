@@ -168,16 +168,16 @@ class AssetSheet:
 
     def text(self) -> str:
         """Keep raw CSS available to standalone documents and hosts that combine sheets."""
-        return _css_text(self.name)
-
-
-@cache
-def _css_text(name: str) -> str:
-    return (DIST_PATH.parent / "css" / f"{name}.css").read_text(encoding="utf-8")
+        return (DIST_PATH / "css" / f"{self.name}.css").read_text(encoding="utf-8")
 
 
 def stylesheet(name: str) -> str:
-    """Resolve an ordinary Panel widget's instance stylesheet in the current session."""
+    """Resolve an ordinary Panel widget's stylesheet at construction time.
+
+    A server URL stays on the widget even if saved standalone later. Without
+    a current document or an external endpoint, the widget keeps inline CSS.
+    Prefer AssetSheet on asset-aware components to resolve per document.
+    """
     sheet = AssetSheet(name)
     return sheet.url(state.curdoc) or sheet.text()
 

@@ -56,10 +56,6 @@ SPACING = {
         "margin=(10, 10)": 3,
         "margin=(5, 10)": 1,
     },
-    "css/inspect-reserve.css": {
-        # Reserve the width of the open inspection sheet.
-        "padding-right: 420px": 1,
-    },
     "css/grid-edit.css": {
         # The drag grip's box fits 3 x 2 cells of its 6 px dot pattern.
         "padding: 2px 9px": 1,

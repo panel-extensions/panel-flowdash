@@ -175,6 +175,17 @@ def test_a_stale_manifest_reports_how_to_rebuild(tmp_path, monkeypatch):
         compiled.asset_url(sheet, None)
 
 
+def test_inline_styles_follow_the_built_sheet_after_a_rebuild(tmp_path, monkeypatch):
+    monkeypatch.setattr(compiled, "DIST_PATH", tmp_path)
+    path = tmp_path / "css" / "sample.css"
+    path.parent.mkdir()
+    sheet = compiled.AssetSheet("sample")
+    for color in ("red", "blue"):
+        css = f":host {{ color: {color}; }}"
+        path.write_text(css, encoding="utf-8")
+        assert sheet.text() == css
+
+
 def test_a_kit_sheet_requires_an_asset_aware_pane(monkeypatch):
     monkeypatch.setattr(compiled, "CDN_ENABLED", False)
     with pytest.raises(TypeError, match="stylesheets"):

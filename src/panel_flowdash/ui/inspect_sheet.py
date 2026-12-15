@@ -70,6 +70,7 @@ def reserve_space(layout: pn.layout.ListLike, sheet_open: bool):
     """Pad *layout* by the sheet's width on wide screens, so no tile sits under the sheet."""
     reserve = stylesheet("inspect-reserve")
     if reserve not in layout.stylesheets:
+        layout.styles = {**layout.styles, "--fd-inspect-sheet-width": f"{SHEET_WIDTH}px"}
         layout.stylesheets = [*layout.stylesheets, reserve]
     classes = [c for c in layout.css_classes if c != "flowdash-inspecting"]
     layout.css_classes = [*classes, "flowdash-inspecting"] if sheet_open else classes

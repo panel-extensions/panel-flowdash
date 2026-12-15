@@ -36,16 +36,6 @@ if t.TYPE_CHECKING:
 
 _SECTION_SX = {"color": "text.secondary", "fontWeight": 500}
 
-
-# Applied to the tile grid. TileGrid hides its handles outside edit mode, and
-# the Split tab hides them too, so only the grid in the Layout tab shows them. The handles are faint icons by
-# default; here every tile gets a dashed frame, a drag pill at the top and a
-# resize grip in the corner that stay visible. The tiles keep the padding they
-# have in view mode, where TileGrid draws no card, so content does not move
-# when the dashboard switches between arranging and viewing.
-GRID_EDIT_CSS = AssetSheet("grid-edit").text()
-
-
 # The components off the grid listed at most, so a large dashboard's list stays quick to build.
 MAX_OFF_GRID = 20
 

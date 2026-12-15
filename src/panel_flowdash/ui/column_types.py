@@ -57,7 +57,7 @@ COLUMN_TYPES: Mapping[ColumnType, tuple[str, str]] = {
 # class ``MuiIcon-colorFdmuted``, which COLUMN_ICON_CSS mutes.
 _TOKEN_COLOR = "fdmuted"
 
-#: Mutes the icons of column labels: add it to the stylesheets of a widget showing them.
+#: Raw CSS for callers that need the column icon rules inline.
 COLUMN_ICON_CSS = AssetSheet("column-icon").text()
 
 # Exact names, lowercased, as the backends spell them.
@@ -263,7 +263,7 @@ def type_icon(kind: ColumnType) -> str:
 
 
 def icon_token(kind: ColumnType) -> str:
-    """Return the panel-material-ui icon token of a column type, muted by :data:`COLUMN_ICON_CSS`."""
+    """Return the icon token for a column type, muted by ``stylesheet("column-icon")``."""
     return f":material/{type_icon(kind)}@color={_TOKEN_COLOR}:"
 
 
@@ -271,7 +271,7 @@ def column_label(name: t.Any, dtype: t.Any) -> str:
     """Return the label of the column *name*, its type's icon before it, for a select or menu.
 
     Without a known type the label is the name alone. A widget showing it
-    needs :data:`COLUMN_ICON_CSS` among its stylesheets to mute the icon.
+    needs ``stylesheet("column-icon")`` among its stylesheets to mute the icon.
     """
     kind = column_type(dtype)
     if kind == "unknown":

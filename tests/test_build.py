@@ -2,6 +2,7 @@
 
 import builtins
 import pathlib
+import re
 import shutil
 import sys
 import tarfile
@@ -154,6 +155,14 @@ def test_helpers_and_compiler_settings_invalidate_their_bundles(package, monkeyp
     assert compiler.stale() == ["DashboardCamera"]
     monkeypatch.setattr(compiler, "ESBUILD_OPTIONS", ("--bundle", "--format=esm"))
     assert compiler.stale() == list(compiler.COMPONENTS)
+
+
+def test_every_referenced_stylesheet_is_in_the_manifest():
+    reference = re.compile(r"""\b(?:AssetSheet|stylesheet)\(\s*["']([^"']+)["']\s*\)""")
+    for source in compiler.PACKAGE.rglob("*.py"):
+        names = reference.findall(source.read_text(encoding="utf-8"))
+        missing = {f"{name}.css" for name in names}.difference(compiler.STYLESHEETS)
+        assert not missing, f"{source}: {missing}"
 
 
 def test_css_is_normalized_and_rebuilt_with_a_new_hash(package):

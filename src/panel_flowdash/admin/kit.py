@@ -69,11 +69,6 @@ def cell(markup: str, **params) -> pn.pane.HTML:
     return AssetHTML(f'<div class="k">{markup}</div>', stylesheets=stylesheets, **params)
 
 
-# Panel gives each child of a Row ``align-self: start`` (from its ``align``), which
-# wins over the Row's own ``align-items``; a toolbar centres them on one line. It
-# ignores the children's own ``align``, so a child set to ``align="end"`` is centred too.
-CENTRED_CSS = AssetSheet("admin-center").text()
-
 # The inset of a control's visible part from its box: a small text button's inline
 # padding and a Switch's track. At a content edge the control is pulled out by it, so
 # a button's label lines up with the text above it and a switch's track ends on the

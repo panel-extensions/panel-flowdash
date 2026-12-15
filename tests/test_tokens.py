@@ -1,11 +1,15 @@
 import re
 
+import panel_material_ui as pmui
 import pytest
 
 import panel_flowdash.ui
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.ui import tokens
+from panel_flowdash.ui.compiled import AssetSheet
+from panel_flowdash.ui.report_view import COLUMN_WIDTH
+from panel_flowdash.ui.status_bar import _BAR_PADDING
 from panel_flowdash.ui.tokens import (
     BAR_CONTAINER,
     BREAKPOINTS,
@@ -205,6 +209,30 @@ class TestPage:
     def test_a_single_raw_css_string_is_kept(self, tmp_path):
         app = self._app(tmp_path, page_options={"raw_css": ":root { --x: 1; }"})
         assert app._page.config.raw_css == [TOKEN_CSS, ":root { --x: 1; }"]
+
+
+class TestViewStylesheets:
+    def test_media_queries_use_the_breakpoints(self):
+        widths = {width for bp in BREAKPOINTS.values() for width in (bp, bp - 0.05)}
+        for path in (_design_lint.SRC / "css").glob("*.css"):
+            for query in re.findall(r"@media\s+([^{]+)", path.read_text(encoding="utf-8")):
+                for width in re.findall(r"(?:min|max)-width\s*:\s*([\d.]+)px", query):
+                    assert float(width) in widths, f"{path.name}: {query}"
+
+    def test_report_and_export_use_the_same_reading_width(self):
+        assert COLUMN_WIDTH == WIDTH["reading"]
+        assert f"max-width: {COLUMN_WIDTH}px;" in AssetSheet("report-article").text()
+
+    def test_report_contents_fit_beside_the_rail_and_gutters(self):
+        side = AssetSheet("report-side").text()
+        assert f"@media {below('xl')}" in side
+        width = BREAKPOINTS["xl"] - pmui.Page.rail_width - 2 * GUTTER["wide"]
+        assert f"@container (max-width: {width - 0.05}px)" in side
+
+    @pytest.mark.parametrize(("name", "width"), [("keys", 780), ("toggle", 960), ("counts", 520)])
+    def test_status_queries_exclude_the_bar_padding(self, name, width):
+        sheet = AssetSheet(f"status-{name}").text()
+        assert f"@container fd-status-bar (max-width: {width - 2 * _BAR_PADDING}px)" in sheet
 
 
 class TestPx:

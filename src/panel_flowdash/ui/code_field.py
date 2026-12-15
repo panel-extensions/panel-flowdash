@@ -329,10 +329,6 @@ class AceFocus(JSComponent):
     _esm = "code_field_ace_focus.js"
 
 
-#: Ace's GitHub themes highlight the cursor line in a saturated blue; follow the page's palette.
-ACE_THEME_CSS = AssetSheet("ace-theme").text()
-
-
 class AceTools(AssetStylesheets, JSComponent):
     """Adds diagnostics, completions and a Run key to the Ace editor with :attr:`target_class`.
 

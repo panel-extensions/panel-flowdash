@@ -688,19 +688,19 @@ async def test_switching_admin_sections_keeps_the_docked_page_mounted(
     assert app._nav_row.objects == nav_row
 
 
-def test_a_toolbar_centres_its_items_and_keeps_its_own_styles():
-    from panel_flowdash.admin.kit import CENTRED_CSS, heading, toolbar
+def test_a_toolbar_centres_its_items_and_keeps_its_own_styles(served_stylesheets):
+    from panel_flowdash.admin.kit import heading, toolbar
 
     row = toolbar(
         pn.pane.HTML("a"), pmui.Button(label="b"), styles={"gap": "8px"}, margin=(0, 0, 16, 0)
     )
-    assert CENTRED_CSS in row.stylesheets
+    assert "/assets/admin-center.css" in row.stylesheets
     assert row.styles == {"align-items": "center", "flex-wrap": "wrap", "gap": "8px"}
     assert row.margin == (0, 0, 16, 0)
     assert row.sizing_mode == "stretch_width"
     assert row.min_width == 0
     # A heading's aside, such as a caption or a button, sits on the heading's line.
-    assert CENTRED_CSS in heading("Models", pn.pane.HTML("note")).stylesheets
+    assert "/assets/admin-center.css" in heading("Models", pn.pane.HTML("note")).stylesheets
 
 
 def test_admin_page_and_toolbars_do_not_inherit_child_min_widths(tmp_path):

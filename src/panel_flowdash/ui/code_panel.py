@@ -506,7 +506,7 @@ class CodePanel(Viewer):
             margin=0,
             visible=False,
             css_classes=["fd-code-definition"],
-            stylesheets=[stylesheet("ace-theme"), stylesheet("ace-diagnostics")],
+            stylesheets=[stylesheet("ace-theme")],
         )
         self._problems = pn.Column(margin=0, sizing_mode="stretch_width")
         # Why the form is disabled while the text does not parse, shown in the Form view.
