@@ -136,7 +136,9 @@ def test_overview_report_fills_its_prose_from_the_tables(page, serve_example):
         timeout=15000
     )
     # The tables' values fill the prose after the first table cells show.
-    expect(page.get_by_text("{{", exact=False).filter(visible=True)).to_have_count(0, timeout=15000)
+    expect(page.get_by_text("{{", exact=False).filter(visible=True)).to_have_count(
+        0, timeout=15000
+    )
 
 
 # The KPI labels whose text does not fit, and the boxes of the KPI tiles.

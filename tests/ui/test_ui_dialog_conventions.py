@@ -169,7 +169,9 @@ def test_menu_labels_share_one_column_and_the_destructive_entry_is_red(page):
     # panel-material-ui 0.18.0rc9 puts each icon in a ListItemIcon; earlier it is the row's first child.
     icons = page.locator(".MuiMenu-list .MuiMenuItem-root .MuiIcon-root").filter(visible=True)
     assert {round(_box(icons.nth(i))["width"]) for i in range(icons.count())} == {20}
-    colors = [icons.nth(i).evaluate("(el) => getComputedStyle(el).color") for i in range(icons.count())]
+    colors = [
+        icons.nth(i).evaluate("(el) => getComputedStyle(el).color") for i in range(icons.count())
+    ]
     assert colors[-1] == ERROR_COLOR
     assert all(color != ERROR_COLOR for color in colors[:-1])
 
