@@ -1386,8 +1386,9 @@ class FlowDashApp(Viewer):
             href=font_href(self._project_font), width=0, height=0, margin=0, visible=False
         )
         self._page_dialogs.append(self._font_loader)
-        self._navigation_progress = NavigationProgress(on_retry=self._retry_navigation)
-        self._navigation_progress.param.watch(self._on_navigation_started, "requests")
+        self._navigation_progress = NavigationProgress(
+            on_retry=self._retry_navigation, on_request=self._on_navigation_started
+        )
         self._page_dialogs.append(self._navigation_progress)
         # In the first page, so a dashboard loading can show its tiles before it has loaded.
         self._tile_code = tile_code_loader()
@@ -6321,14 +6322,13 @@ class FlowDashApp(Viewer):
         ]
         self._end_navigation(request)
 
-    def _on_navigation_started(self, event):
-        """Confirm a navigation the browser started, once the event behind it was handled.
+    def _on_navigation_started(self, request: int):
+        """Confirm navigation *request* the browser started, once the event behind it was handled.
 
         If that event navigated, the loading state now follows the page's
         load; if it did not, e.g. a click on the page already shown or one
         that asks about unsaved changes first, the browser ends it.
         """
-        request = event.new
 
         def acknowledge():
             if self._navigation_progress.acknowledged < request:

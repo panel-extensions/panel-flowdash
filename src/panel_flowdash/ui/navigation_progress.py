@@ -415,9 +415,12 @@ export function render({ model, el }) {
   }
 
   // *path* is where the navigation goes, if the browser can tell.
+  // The start also goes to the server as a message: a property change can be
+  // held back with others on the server and never reach its watchers there.
   const begin = (path) => {
     destination = path
     model.requests = model.requests + 1
+    model.send_msg({type: "request", request: model.requests})
     sync()
   }
 
@@ -559,9 +562,9 @@ class NavigationProgress(JSComponent):
     """Hides the page being left and shows the next one loading, from the click on.
 
     The browser starts it at once when a click, a key or the browser's back
-    and forward lead somewhere else in the app, and counts each start in
-    ``requests``. The server confirms each start once it has handled the event
-    behind it, in ``acknowledged``, and names the navigation whose page it builds
+    and forward lead somewhere else in the app, counts each start in
+    ``requests`` and reports it to *on_request*. The server confirms each start
+    once it has handled the event behind it, in ``acknowledged``, and names the navigation whose page it builds
     in ``loading_page``, so it ends when the latest page has shown, or at once when an
     event did not navigate after all. Retry asks to load that navigation's page again.
 
@@ -614,13 +617,25 @@ class NavigationProgress(JSComponent):
 
     _esm = _ESM
 
-    def __init__(self, on_retry: t.Callable[[int], object] | None = None, **params):
+    def __init__(
+        self,
+        on_retry: t.Callable[[int], object] | None = None,
+        on_request: t.Callable[[int], object] | None = None,
+        **params,
+    ):
         super().__init__(width=0, height=0, margin=0, styles={"display": "none"}, **params)
         self._on_retry = on_retry
+        self._on_request = on_request
 
     def _handle_msg(self, msg) -> None:
-        if not isinstance(msg, dict) or msg.get("type") != "retry" or self._on_retry is None:
+        if not isinstance(msg, dict):
             return
-        navigation = msg.get("navigation")
-        if isinstance(navigation, int) and not isinstance(navigation, bool) and navigation > 0:
-            self._on_retry(navigation)
+        kind = msg.get("type")
+        if kind == "retry":
+            callback, number = self._on_retry, msg.get("navigation")
+        elif kind == "request":
+            callback, number = self._on_request, msg.get("request")
+        else:
+            return
+        if callback is not None and isinstance(number, int) and not isinstance(number, bool) and number > 0:
+            callback(number)
