@@ -12,7 +12,6 @@ from __future__ import annotations
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
 
@@ -29,9 +28,9 @@ UNFOLD_LABEL = "Show components"
 FOLDED_CLASS = "fd-palette-folded"
 
 
-def fold_button() -> pmui.IconButton:
+def fold_button() -> pn.ui.IconButton:
     """Return the button folding the palette, for the palette's header."""
-    return pmui.IconButton(
+    return pn.ui.IconButton(
         icon="keyboard_double_arrow_left",
         description=FOLD_LABEL,
         size="small",
@@ -99,7 +98,7 @@ class PaletteDrawer(param.Parameterized):
         palette: ComponentPalette,
         *,
         width: int,
-        fold_button: pmui.IconButton,
+        fold_button: pn.ui.IconButton,
         **params,
     ):
         super().__init__(**params)
@@ -108,7 +107,7 @@ class PaletteDrawer(param.Parameterized):
         uid = f"{id(self):x}"
         self.fold_button = fold_button
         fold_button.css_classes = [*fold_button.css_classes, f"fd-palette-fold-{uid}"]
-        self.unfold_button = pmui.IconButton(
+        self.unfold_button = pn.ui.IconButton(
             icon="keyboard_double_arrow_right",
             description=UNFOLD_LABEL,
             size="small",

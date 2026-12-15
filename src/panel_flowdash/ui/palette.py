@@ -11,7 +11,6 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import Child, JSComponent
 from panel.viewable import Viewer
@@ -443,7 +442,7 @@ class ComponentPalette(Viewer):
         super().__init__(**params)
         self._items = items
         self._header_end = header_end
-        self.menu = pmui.MenuList(
+        self.menu = pn.ui.MenuList(
             draggable=True,
             drag_type=drag_type,
             highlight=False,
@@ -457,7 +456,7 @@ class ComponentPalette(Viewer):
         )
         self.menu.on_click(on_click)
         self.menu.param.watch(self._sync_empty, "items")
-        self.search = pmui.TextInput(
+        self.search = pn.ui.TextInput(
             placeholder="Search components",
             size="small",
             sizing_mode="stretch_width",
@@ -470,15 +469,15 @@ class ComponentPalette(Viewer):
             sizing_mode="stretch_width",
             margin=self._search_margin(),
         )
-        self._empty = pmui.Typography(
+        self._empty = pn.ui.Typography(
             EMPTY_MESSAGE,
             variant="body2",
             sx={"color": "text.secondary"},
             margin=(12, 16),
             visible=False,
         )
-        self._hint = pmui.Paper(
-            pmui.Typography(
+        self._hint = pn.ui.Paper(
+            pn.ui.Typography(
                 HINT,
                 variant="caption",
                 sx={

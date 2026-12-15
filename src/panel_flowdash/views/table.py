@@ -326,6 +326,71 @@ def _whole_columns_from_frame(frame: nw.DataFrame[t.Any]) -> tuple[str, ...]:
     return tuple(str(c) for c in frame.columns if frame[c].dtype.is_integer())
 
 
+#: The tag of a view that shows its input rows as they are, so an answer can show them on its Data tab.
+ROWS_TAG = "rows"
+
+
+def shows_rows(tags: t.Iterable[t.Any]) -> bool:
+    """Whether a view's component *tags* mark it as one that shows its input rows, only sorted and trimmed.
+
+    A view that reshapes its rows (groups, picks or renames columns) must not
+    carry the tag: its answer would show the rows it was fed, not its own.
+    """
+    return any(str(tag).strip().lower() == ROWS_TAG for tag in tags)
+
+
+def _lowered(values: t.Any) -> t.Any:
+    """Return a column's values to sort by: strings lower-cased, as Tabulator sorts them."""
+    if values.dtype.kind in "OSU":
+        return values.map(lambda v: v.lower() if isinstance(v, str) else v)
+    return values
+
+
+def table_frame(frame: t.Any, spec: Mapping[str, t.Any] | None) -> t.Any:
+    """Return a pandas *frame* as a Table view with *spec* shows it: sorted, without its hidden columns."""
+    try:
+        import pandas as pd
+    except ImportError:
+        return frame
+    if not spec or not isinstance(frame, pd.DataFrame):
+        return frame
+    columns = {str(c): c for c in frame.columns}
+    sorters = [
+        s
+        for s in spec.get("sorters") or ()
+        if isinstance(s, Mapping) and s.get("field") in columns
+    ]
+    if sorters:
+        try:
+            frame = frame.sort_values(
+                [columns[s["field"]] for s in sorters],
+                ascending=[s.get("dir", "asc") != "desc" for s in sorters],
+                kind="stable",
+                key=_lowered,
+            )
+        except (TypeError, ValueError):
+            pass
+    hidden = [columns[c] for c in spec.get("hidden_columns") or () if c in columns]
+    return frame.drop(columns=hidden) if hidden else frame
+
+
+def table_labels(
+    spec: Mapping[str, t.Any] | None, labels: t.Callable[[str], str | None] | None
+) -> t.Callable[[str], str | None] | None:
+    """Return the column labels of a Table view: its spec's ``titles``, else *labels*."""
+    titles = (spec or {}).get("titles")
+    if not isinstance(titles, Mapping) or not titles:
+        return labels
+
+    def label(name: str) -> str | None:
+        title = titles.get(name)
+        if isinstance(title, str) and title.strip():
+            return title
+        return labels(name) if labels is not None else None
+
+    return label
+
+
 @register_view(
     title="Table",
     icon="table_view",
@@ -335,7 +400,7 @@ def _whole_columns_from_frame(frame: nw.DataFrame[t.Any]) -> tuple[str, ...]:
         "push-down, paging, sorting, frozen/hidden columns, and typed safe formatters."
     ),
     summary="Paged, sortable table with typed column formatters.",
-    tags=["table"],
+    tags=["table", ROWS_TAG],
     config=["row_limit"],
     default_size={"height": 400},
     min_size={"height": 200},

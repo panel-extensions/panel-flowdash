@@ -5,7 +5,6 @@ import re
 from pathlib import Path
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 from bokeh.document import Document
 
@@ -29,7 +28,7 @@ _ALLOWED_TAGS = re.compile(r"</?(p|span|br)\s*/?>")
 
 def _rendered(pane) -> str:
     """The HTML the browser inserts for *pane*, after the one decode its model applies."""
-    if isinstance(pane, pmui.Alert):
+    if isinstance(pane, pn.ui.Alert):
         sent = pane._process_param_change({"object": pane.object})["object"]
     else:
         sent = pane._transform_object(pane.object)["object"]
@@ -86,14 +85,14 @@ def test_typography_turns_math_off():
 @pytest.mark.parametrize("message", ["https://evil.test/shot.png", "/etc/hosts", r"\(x\)"])
 def test_placeholder_message_is_the_alerts_own_text(message):
     view = placeholder_view(Placeholder("missing", "Title", message))
-    assert isinstance(view, pmui.Alert)
+    assert isinstance(view, pn.ui.Alert)
     assert not view.objects
     assert _shown(_rendered(view)) == message
 
 
 def test_no_pane_bypasses_the_helpers():
     # Markdown panes built directly would typeset math: Panel never sends their
-    # disable_math to the browser. Strings given to pmui.Alert positionally become
+    # disable_math to the browser. Strings given to pn.ui.Alert positionally become
     # panes chosen by pn.panel, which renders image URLs and Markdown with math.
     root = Path(panel_flowdash.__file__).parent
     offenders = []
@@ -102,7 +101,7 @@ def test_no_pane_bypasses_the_helpers():
             continue
         source = path.read_text(encoding="utf-8")
         for match in re.finditer(
-            r"pn\.pane\.(Markdown|Alert)\(|pmui\.Alert\(\s*(f?[\"']|escape_markdown)", source
+            r"pn\.pane\.(Markdown|Alert)\(|pn\.ui\.Alert\(\s*(f?[\"']|escape_markdown)", source
         ):
             line = source.count("\n", 0, match.start()) + 1
             offenders.append(f"{path.relative_to(root)}:{line}")

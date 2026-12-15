@@ -549,7 +549,6 @@ A component that needs a modal, such as a confirmation before saving or a detail
 
 ```python
 import panel as pn
-import panel_material_ui as pmui
 from panel_flowdash import register
 from panel_flowdash.util import confirm, open_dialog
 
@@ -566,8 +565,8 @@ def editor(config):
         open_dialog("Details", pn.Column(...))
 
     return pn.Row(
-        pmui.Button(label="Save", on_click=ask_to_save),
-        pmui.Button(label="Details", on_click=show_details),
+        pn.ui.Button(label="Save", on_click=ask_to_save),
+        pn.ui.Button(label="Details", on_click=show_details),
     )
 ```
 

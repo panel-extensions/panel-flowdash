@@ -3,7 +3,6 @@
 import time
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from panel.viewable import Viewer
@@ -140,7 +139,7 @@ class TestInspector:
         select_on_canvas(editor._flow, node_id=node)
         body = pn.Column(*editor._inspector._body)
         assert not list(body.select(CodeField))
-        button = next(b for b in body.select(pmui.IconButton) if "fd-edit-spec" in b.css_classes)
+        button = next(b for b in body.select(pn.ui.IconButton) if "fd-edit-spec" in b.css_classes)
         button.clicks += 1
         assert (editor.code_panel.instance_id, editor.code_panel.field) == (node, "sql")
         editor.code_panel.field_toggle.value = "notes"

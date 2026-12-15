@@ -1,7 +1,6 @@
 """A year slider for the snapshot every map, ranking and KPI shows."""
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from _energy import DEFAULT_YEAR, FIRST_YEAR, LAST_YEAR
 
@@ -41,6 +40,6 @@ class app(pn.viewable.Viewer):
         self.year = self.initial_year
 
     def __panel__(self):
-        return pmui.IntSlider.from_param(
+        return pn.ui.IntSlider.from_param(
             self.param.year, label="Year", format="0", sizing_mode="stretch_width", margin=(10, 15)
         )

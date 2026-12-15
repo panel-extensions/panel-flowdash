@@ -16,7 +16,6 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
 from panel.viewable import Viewer
@@ -561,9 +560,10 @@ def claim_admin(
     already used token, ``"taken"`` when the project already has admins
     or admin groups and the server was not started to add one
     (``--admin-link``), and ``"unreadable"`` when an admin source can't be
-    read, the token left unused. *other_admins* tells whether admins exist
-    outside the project file (``FLOWDASH_ADMINS``, the user directory);
-    raising refuses the claim. Checking, using the token and recording the user happen
+    read, the token left unused. *admin_groups* may be a callable reading
+    them, and *other_admins* tells whether admins exist outside the project
+    file (``FLOWDASH_ADMINS``, the user directory); either raising refuses
+    the claim. Checking, using the token and recording the user happen
     under one lock, so of two claims at once only one succeeds. A write
     that fails raises after the token was used.
     """
@@ -574,7 +574,7 @@ def claim_admin(
             # Every source is read before deciding, so one that can't be is never skipped,
             # and --admin-link (`adding_admins_allowed`) overrides admins, not unreadability.
             found = [
-                bool(list(admin_groups)),
+                bool(list(admin_groups() if callable(admin_groups) else admin_groups)),
                 bool(project_admins(project, fresh=True, strict=True)),
                 other_admins is not None and bool(other_admins()),
             ]
@@ -761,7 +761,7 @@ class ThemePreview(Viewer):
         super().__init__()
         self._values = form_values
         self._app_name = app_name
-        self._schemes = pmui.RadioButtonGroup(
+        self._schemes = pn.ui.RadioButtonGroup(
             options={"Both": "both", "Light": "light", "Dark": "dark"},
             value="both",
             button_style="contained",
@@ -773,7 +773,7 @@ class ThemePreview(Viewer):
             "", sizing_mode="stretch_width", margin=0, stylesheets=[_PREVIEW_CSS]
         )
         where = Path(project.path).name if project.path else "the project file"
-        self._note = pmui.Typography(
+        self._note = pn.ui.Typography(
             f"Saved to {where} under theme. Pages opened after saving use it; "
             "values set in code win.",
             variant="caption",
@@ -781,9 +781,9 @@ class ThemePreview(Viewer):
             margin=(12, 0, 0, 0),
         )
         self._schemes.param.watch(lambda _event: self.refresh(), "value")
-        self._layout = pmui.Paper(
+        self._layout = pn.ui.Paper(
             toolbar(
-                pmui.Typography("Preview", variant="subtitle1", sx={"fontWeight": 500}, margin=0),
+                pn.ui.Typography("Preview", variant="subtitle1", sx={"fontWeight": 500}, margin=0),
                 pn.layout.HSpacer(),
                 self._schemes,
                 margin=(0, 0, 12, 0),
@@ -838,7 +838,7 @@ class FaviconTools(Viewer):
         self._preview = pn.pane.HTML(
             "", margin=0, sizing_mode="stretch_width", css_classes=["flowdash-favicon-preview"]
         )
-        self._upload = pmui.FileInput(
+        self._upload = pn.ui.FileInput(
             label="Upload",
             accept=",".join(_FAVICON_TYPES),
             icon="upload_file",
@@ -846,14 +846,14 @@ class FaviconTools(Viewer):
             size="small",
             margin=0,
         )
-        self._generate = pmui.Button(
+        self._generate = pn.ui.Button(
             label="Generate from logo",
             icon="auto_fix_high",
             variant="outlined",
             size="small",
             margin=0,
         )
-        self._message = pmui.Typography("", variant="caption", visible=False, margin=0)
+        self._message = pn.ui.Typography("", variant="caption", visible=False, margin=0)
         self._upload.param.watch(self._on_upload, "value")
         self._generate.on_click(self._on_generate)
         for key in ("favicon", "logo"):

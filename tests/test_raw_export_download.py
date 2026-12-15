@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 import pandas as pd
-import panel_material_ui as pmui
+import panel as pn
 import pytest
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "wind_energy"
@@ -23,6 +23,6 @@ def raw_export(monkeypatch):
 
 def test_download_is_an_outlined_button(raw_export):
     view = raw_export.app(turbines=pd.DataFrame({"t_cap": [1500, 2000]}))
-    (download,) = view.__panel__().select(pmui.FileDownload)
+    (download,) = view.__panel__().select(pn.ui.FileDownload)
     assert download.variant == "outlined"
     assert download.visible

@@ -361,6 +361,21 @@ other `FlowDashApp` parameter, such as `comments`, `audit_sink`, `data_overview`
 or `explore_agent`, is not read from `__init__.py`: set it on `FlowDashApp` or
 `FlowDashApp.build_routes(...)` in an app you serve yourself.
 
+Serve `build_routes` on every subpath, with the trailing-slash redirect:
+
+```python
+import panel as pn
+
+from panel_flowdash import FlowDashApp
+from panel_flowdash.routing import trailing_slash_redirect
+
+pn.serve(
+    FlowDashApp.build_routes("my_project"),
+    subpaths=True,
+    extra_patterns=[trailing_slash_redirect()],
+)
+```
+
 ```python
 # my_project/__init__.py
 import param
@@ -852,7 +867,7 @@ them differently depending on which page is being served, define a
 
 ```python
 # my_project/__init__.py
-import panel_material_ui as pmui
+import panel as pn
 
 
 def configure_layout(app, content, route):
@@ -864,7 +879,7 @@ def configure_layout(app, content, route):
       route   - the current pathname, e.g. "/", "/components", "/asset/<id>"
     """
     if route.startswith("/asset/"):
-        app.sidebar = [pmui.Typography("Dashboard tools", variant="overline")]
+        app.sidebar = [pn.ui.Typography("Dashboard tools", variant="overline")]
         app.contextbar = []
     else:
         app.sidebar = []

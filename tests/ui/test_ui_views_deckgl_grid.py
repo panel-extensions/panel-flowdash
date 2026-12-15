@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import numpy as np
 import panel as pn
-import panel_material_ui as pmui
 import param
 import polars as pl
 import pytest
@@ -120,7 +119,7 @@ def test_deckgl_and_grid_views_render_with_queryable_filters(page):
     page.on("pageerror", lambda err: page_errors.append(str(err)))
     themed_inst = editor._component_instances[ops._instance("themed_map")]
     editor.mode = "dashboard"
-    serve_component(page, pmui.Page(main=[editor], theme_toggle=True, dark_theme=False))
+    serve_component(page, pn.ui.Page(main=[editor], theme_toggle=True, dark_theme=False))
 
     # Grid view renders Bokeh canvas and DeckGL mounts without error alert or page errors
     expect(page.locator(".bk-Canvas").first).to_be_visible(timeout=20000)

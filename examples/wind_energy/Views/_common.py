@@ -8,7 +8,6 @@ maps are drawn again from scratch.
 """
 
 import panel as pn
-import panel_material_ui as pmui
 
 from panel_flowdash import VIEW_HEADING_CLASS, VIEW_HEADING_STYLESHEET, current_dashboard
 
@@ -49,10 +48,10 @@ def heading(text, caption=None):
 
     *text* and *caption* may be references, e.g. ``pn.bind(...)``, to update in place.
     """
-    parts = [pmui.Typography(text, variant="subtitle2", margin=(4, 10, 0, 10))]
+    parts = [pn.ui.Typography(text, variant="subtitle2", margin=(4, 10, 0, 10))]
     if caption is not None:
         parts.append(
-            pmui.Typography(
+            pn.ui.Typography(
                 caption, variant="caption", sx={"color": "text.secondary"}, margin=(0, 10)
             )
         )
@@ -68,7 +67,7 @@ def heading(text, caption=None):
 
 def message(text, **params):
     """A muted line shown when there is nothing to draw."""
-    return pmui.Typography(
+    return pn.ui.Typography(
         text, variant="body2", sx={"color": "text.secondary"}, margin=10, **params
     )
 

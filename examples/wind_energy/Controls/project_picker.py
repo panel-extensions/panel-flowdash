@@ -1,7 +1,6 @@
 """Pick one wind project; nothing is selected until the user chooses."""
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 
 from panel_flowdash import register
@@ -37,7 +36,7 @@ class app(pn.viewable.Viewer):
             self.project = None
 
     def __panel__(self):
-        return pmui.AutocompleteInput.from_param(
+        return pn.ui.AutocompleteInput.from_param(
             self.param.project,
             options=self.param._names,
             label="Project",

@@ -518,7 +518,7 @@ def test_navigate_opens_links_externally_and_routes_in_app(app, monkeypatch, url
     opened, routed = [], []
     monkeypatch.setattr(app, "_open_external_url", opened.append)
     monkeypatch.setattr(
-        app, "_request_navigation", lambda path, search="": routed.append((path, search))
+        app, "_request_navigation", lambda path, search="", **kw: routed.append((path, search))
     )
     monkeypatch.setattr(pn.state, "_location", SimpleNamespace(pathname="/", search=""))
     app.navigate(url)

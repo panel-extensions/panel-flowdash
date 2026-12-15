@@ -4,7 +4,7 @@ import re
 import time
 from urllib.parse import urlparse
 
-import panel_material_ui as pmui
+import panel as pn
 import pytest
 from panel.tests.util import wait_until
 
@@ -32,7 +32,7 @@ def note(config):
 
 @register(page=False, component=True, title="Name field")
 def name_field(config):
-    return pmui.TextInput(label="Name", placeholder="Type a name")
+    return pn.ui.TextInput(label="Name", placeholder="Type a name")
 
 
 COMPONENTS = {"Test/note": note, "Test/name_field": name_field}

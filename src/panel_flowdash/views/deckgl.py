@@ -780,7 +780,7 @@ class DeckGL(SpecView):
             **self._style(bool(self._drawn_dark)),
         )
         self._pane = pane
-        from panel_material_ui import Column
+        from panel.ui import Column
 
         guard = WebGLGuard(margin=0)
         wrapper = Column(guard, pane, sizing_mode="stretch_both", margin=0)

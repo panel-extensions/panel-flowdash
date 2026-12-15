@@ -6,11 +6,10 @@ import typing as t
 from contextlib import contextmanager
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
+from panel.ui.base import MaterialWidget
 from panel.viewable import Viewer
-from panel_material_ui.widgets.base import MaterialWidget
 
 from panel_flowdash.auto_layout import TILE_GUTTER
 from panel_flowdash.ui.tokens import (
@@ -198,7 +197,7 @@ _NOTE_MARGIN = m(b=2, l=4)
 _LOADING_SIZES = {"kpi": (72, 2, 2), None: (40, 4, 1)}
 
 
-def _loading_control(kind: str | None = None, in_row: bool = True) -> pmui.Skeleton:
+def _loading_control(kind: str | None = None, in_row: bool = True) -> pn.ui.Skeleton:
     """Return the placeholder of a control or KPI of *kind* while its dashboard loads, about its size.
 
     A control is an outlined input below the room for its floating label. In a
@@ -209,7 +208,7 @@ def _loading_control(kind: str | None = None, in_row: bool = True) -> pmui.Skele
     # The wrapper of a control in the row is its width, the item's side margins included.
     side = _ITEM_MARGIN if in_row else space(4)
     width = _CONTROL_WIDTH - 2 * side if in_row else None
-    return pmui.Skeleton(
+    return pn.ui.Skeleton(
         pn.Spacer(height=height),
         variant="rounded",
         animation="wave",
@@ -343,7 +342,7 @@ _FILTER_CHIP_SX = {
 }
 
 
-def filter_chips(chips=(), hint: str = "", detail: str = "") -> list[pmui.Chip]:
+def filter_chips(chips=(), hint: str = "", detail: str = "") -> list[pn.ui.Chip]:
     """Return the chips noting a component's own Filter nodes, ``(instance_id, title)``, and *hint*.
 
     The same notes as a tile's (see :meth:`panel_flowdash.ui.tile.Tile.set_filters`),
@@ -353,7 +352,7 @@ def filter_chips(chips=(), hint: str = "", detail: str = "") -> list[pmui.Chip]:
     if chips:
         titles = ", ".join(title for _, title in chips)
         objects.append(
-            pmui.Chip(
+            pn.ui.Chip(
                 label=f"Filtered by {titles}",
                 icon="filter_alt",
                 color="default",
@@ -366,7 +365,7 @@ def filter_chips(chips=(), hint: str = "", detail: str = "") -> list[pmui.Chip]:
         )
     if hint:
         objects.append(
-            pmui.Chip(
+            pn.ui.Chip(
                 label=hint,
                 icon="filter_alt_off",
                 color="default",
@@ -460,7 +459,7 @@ class ControlsBar(Viewer):
             css_classes=["fd-controls-bar", f"fd-area-top-{self._uid}"],
             stylesheets=[_ROW_TOP_CSS, _STICKY_CSS],
         )
-        self._hide = pmui.IconButton(
+        self._hide = pn.ui.IconButton(
             icon="chevron_left",
             description="Hide sidebar",
             size="small",
@@ -469,7 +468,7 @@ class ControlsBar(Viewer):
             aria_expanded=True,
         )
         self._hide.on_click(lambda _event: self._toggle(collapsed=True))
-        self._show = pmui.IconButton(
+        self._show = pn.ui.IconButton(
             icon="tune",
             description="Show sidebar",
             size="small",
@@ -502,7 +501,7 @@ class ControlsBar(Viewer):
             "overflowY": "auto",
             "flexShrink": 0,
         }
-        self._panel = pmui.Paper(
+        self._panel = pn.ui.Paper(
             # No heading: what the sidebar holds can be any control, KPI or text.
             pn.Row(pn.HSpacer(), self._hide, margin=0, align="center"),
             margin=0,
@@ -514,7 +513,7 @@ class ControlsBar(Viewer):
             sx=panel_sx,
         )
         # Collapsed, the panel gives way to a strip holding the button that reopens it.
-        self._strip = pmui.Paper(
+        self._strip = pn.ui.Paper(
             self._show,
             margin=0,
             elevation=0,
