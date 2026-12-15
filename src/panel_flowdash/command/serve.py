@@ -13,11 +13,8 @@ from pathlib import Path
 
 import panel as pn
 from bokeh.command.subcommand import Argument
-from bokeh.embed.bundle import extension_dirs
-from bokeh.server.views.multi_root_static_handler import MultiRootStaticHandler
 from panel.command.serve import Serve as _PanelServe
 from panel.io.application import build_applications
-from panel.io.server import DocHandler, WSHandler
 
 from panel_flowdash._deprecated import warn_deprecated
 from panel_flowdash.admin.access import allow_adding_admins, show_admin_link
@@ -34,12 +31,14 @@ from panel_flowdash.component_library import ComponentLibraryError
 from panel_flowdash.database import DATABASE_ENV, DatabaseConfig, database_config, stores
 from panel_flowdash.project import PROJECT_FILE, ProjectError, find_project, load_project
 from panel_flowdash.registry import PackageResolutionError, build_registry
+from panel_flowdash.routing import claim_components_endpoints, trailing_slash_redirect
 from panel_flowdash.users import env_admins
 
 log = logging.getLogger(__name__)
 
 # fd's routes are tornado handlers, so Panel's ASGI servers (--server) can't serve it.
-_EXCLUDED_ARGS = ("files", "--args", "--server")
+# FlowDash is always served on every path below its root, see customize_applications.
+_EXCLUDED_ARGS = ("files", "--args", "--server", "--subpaths")
 
 # FlowDashApp parameters a project ``__init__.py`` may set by defining a module
 # attribute of the same name. Each value is validated against the parameter.
@@ -92,45 +91,6 @@ PROJECT_OPTIONS = (
 
 # Options that also have a CLI flag; an explicit flag takes precedence.
 _CLI_OPTIONS = ("home_dashboard", "nav_variant", "title")
-
-
-def _root_route_kwargs(tornado_app, kwargs: dict) -> dict:
-    """Bind a handler to the app served at ``/``, as Bokeh binds its own route handlers."""
-    prefix = tornado_app.prefix
-    return {
-        **kwargs,
-        "application_context": tornado_app._applications["/"],
-        "bokeh_websocket_path": f"{prefix}/ws",
-    }
-
-
-class _NotFoundWSHandler(WSHandler):
-    """The websocket of a page served by :class:`_NotFoundHandler`, at ``<url>/ws``."""
-
-    def __init__(self, tornado_app, *args, **kwargs):
-        super().__init__(tornado_app, *args, **_root_route_kwargs(tornado_app, kwargs))
-
-
-class _NotFoundHandler(DocHandler):
-    """Tornado's ``default_handler_class``: the app at ``/`` with a 404 status.
-
-    The app reads the browser's location, so for a URL no route matches it
-    renders its own "page does not exist" view instead of Tornado's bare 404.
-    Tornado uses one class for every unmatched request, so the page's
-    websocket, at ``<url>/ws``, is handed to :class:`_NotFoundWSHandler`.
-    """
-
-    def __new__(cls, tornado_app, request, **kwargs):
-        if request.path.endswith("/ws"):
-            return _NotFoundWSHandler(tornado_app, request, **kwargs)
-        return super().__new__(cls)
-
-    def __init__(self, tornado_app, *args, **kwargs):
-        super().__init__(tornado_app, *args, **_root_route_kwargs(tornado_app, kwargs))
-
-    async def get(self, *args, **kwargs):
-        self.set_status(404)
-        await super().get(*args, **kwargs)
 
 
 def _project_admins(project_file: Path | None, project_dir: Path) -> list[str]:
@@ -647,10 +607,15 @@ class Serve(_PanelServe):
         super().invoke(args)
 
     def customize_applications(self, args, applications):
-        return self._apps
+        # Served on every path below the root, the app reads its page from the
+        # URL, so a page can be reloaded and shared (holoviz/panel#9209).
+        args.subpaths = []
+        return super().customize_applications(args, self._apps)
 
     def customize_server(self, server):
         server = super().customize_server(server)
+        if (tornado_app := getattr(server, "_tornado", None)) is not None:
+            claim_components_endpoints(tornado_app)
         if self._schedule_params is not None:
             FlowDashApp.start_schedules(**self._schedule_params)
         if self._admin_link_prefix is not None:
@@ -669,16 +634,10 @@ class Serve(_PanelServe):
             )
         # Resolved by Bokeh from --ssl-certfile or BOKEH_SSL_CERTFILE.
         self._ssl = bool(kwargs.get("ssl_certfile"))
-        # A dashboard opened from home requests some stylesheets relative to its
-        # route, e.g. /dash/static/extensions/..., with Panel 1.11.1; the cause is not
-        # narrowed down yet. Drop this route with the xfail on
-        # test_opening_a_dashboard_from_home_loads_its_resources_from_the_root.
-        kwargs["extra_patterns"].append(
-            (r"/.+/static/extensions/(.*)", MultiRootStaticHandler, dict(root=extension_dirs))
-        )
         if self._oauth_patterns:
             kwargs["extra_patterns"].extend(self._oauth_patterns)
-        # Only requests no route matches reach the default handler, so unlike a
-        # catch-all route it cannot shadow static files or login endpoints.
-        kwargs.setdefault("default_handler_class", _NotFoundHandler)
+        kwargs["extra_patterns"] = [
+            *(kwargs.get("extra_patterns") or []),
+            trailing_slash_redirect(),
+        ]
         return kwargs

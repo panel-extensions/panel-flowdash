@@ -254,7 +254,8 @@ class TestOption:
 
     def test_explore_routes_serve_chats_dashboards_and_browse(self):
         routes = FlowDashApp.build_routes(registry={}, store=MemoryAssetStore(), home="explore")
-        assert {"/", "/browse", "/dashboards", "/chats"} <= set(routes)
+        app = routes["/"]()
+        assert all(app._is_route(path) for path in ("/", "/browse", "/dashboards", "/chats"))
 
     def test_the_rail_has_dashboards_instead_of_browse(self, store, monkeypatch):
         app = _app(store, monkeypatch)
@@ -269,8 +270,9 @@ class TestRoutes:
     def test_browse_and_dashboards_are_served(self):
         assert LAUNCHER_ROUTE == "/browse"
         assert LAUNCHER_ROUTES == ("/browse",)
-        routes = FlowDashApp.build_routes(registry={}, store=MemoryAssetStore())
-        assert {"/browse", "/dashboards"} <= set(routes)
+        app = FlowDashApp.build_routes(registry={}, store=MemoryAssetStore())["/"]()
+        assert app._is_route("/browse")
+        assert app._is_route("/dashboards")
 
     @pytest.mark.parametrize(
         ("route", "pattern"),

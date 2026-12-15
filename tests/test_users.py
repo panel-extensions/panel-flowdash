@@ -311,6 +311,7 @@ def test_the_gate_sends_the_uninvited_to_the_no_access_page(oauth, directory):
     assert gate.authorize(info, users.NO_ACCESS_ROUTE) is True
     # The invite page explains a mismatch itself.
     assert gate.authorize(info, f"{users.INVITE_ROUTE}/xyz") is True
+    assert gate.authorize(info, f"{users.INVITE_ROUTE}/xyz/other") == users.NO_ACCESS_ROUTE
     refused = [e for e in trail.entries() if e["action"] == "sign-in refused"]
     # One row per account per day.
     assert len(refused) == 1
@@ -622,6 +623,20 @@ def test_build_routes_reserves_the_sign_in_pages(oauth, tmp_path, monkeypatch):
         )
 
 
+def test_a_registry_page_cannot_take_a_sign_in_route():
+    from panel_flowdash import register
+    from panel_flowdash.app import FlowDashApp
+    from panel_flowdash.registry import RegistryEntry
+
+    @register(page=True, title="Reports")
+    def page():
+        return "Reports"
+
+    entry = RegistryEntry.from_app(page, app_id="no-access/reports")
+    with pytest.raises(ValueError, match="reserved"):
+        FlowDashApp.build_routes(registry={entry.app_id: entry})
+
+
 def test_the_gate_of_a_registry_only_app_uses_the_store_admin_writes(oauth, tmp_path, monkeypatch):
     from panel_flowdash import app as app_module
     from panel_flowdash.app import FlowDashApp
@@ -630,7 +645,7 @@ def test_the_gate_of_a_registry_only_app_uses_the_store_admin_writes(oauth, tmp_
     monkeypatch.setattr(pn.config, "authorize_callback", None)
     monkeypatch.setattr(app_module, "_working_settings_dir", lambda: tmp_path)
     routes = FlowDashApp.build_routes(registry={})
-    assert users.INVITE_ROUTE in routes
+    assert set(routes) == {"/"}
     callback = pn.config.authorize_callback
     assert callback(_info("eve@example.com"), "/") is True
     # Admin, with no project file yet, writes the directory beside the file it would make.
