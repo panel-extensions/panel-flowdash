@@ -875,6 +875,22 @@ class TestPermissions:
         field._process_events({"value_input": "eng"})
         assert button.disabled
 
+    def test_a_new_group_is_offered_to_everyone_without_being_given_to_anyone(
+        self, sections, tmp_path
+    ):
+        form = _section(_app(tmp_path), "permissions")
+        form.add_person("dana")
+        assert form._add_group.disabled
+        form._new_group._process_events({"value_input": " analysts "})
+        assert not form._add_group.disabled
+        form._add_group.clicks += 1
+        assert form._new_group.value_input == "" and form._add_group.disabled
+        row = next(row for row in form._people.object if row["id"] == "dana")
+        assert "analysts" in row["groups"]["options"] and row["groups"]["value"] == []
+        assert "people" not in form.changes()
+        form._on_person_edit("dana", "groups", ["analysts"])
+        assert form.changes()["people"] == {"dana": {"groups": ["analysts"]}}
+
     def test_saved_permissions_apply_to_new_sessions(self, sections, tmp_path, monkeypatch):
         store = MemoryAssetStore()
         app = _app(tmp_path, store=store)

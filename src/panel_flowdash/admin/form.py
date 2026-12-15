@@ -21,10 +21,9 @@ from dataclasses import dataclass
 import panel as pn
 import panel_material_ui as pmui
 import param
-from panel.util import edit_readonly
 from panel.viewable import Viewer
 
-from panel_flowdash.admin.kit import CENTRED_CSS, EDGE_INSET, toolbar
+from panel_flowdash.admin.kit import CENTRED_CSS, EDGE_INSET, clear_text, toolbar
 from panel_flowdash.project import (
     Problem,
     Project,
@@ -858,9 +857,7 @@ class SettingsForm(Viewer):
             if name and name not in chosen.value:
                 chosen.options = [*chosen.options, name]
                 chosen.value = [*chosen.value, name]
-            # The typed text may never have been committed to value, so clear both.
-            with edit_readonly(add):
-                add.param.update(value="", value_input="")
+            clear_text(add)
 
         def _sync_add(_event=None):
             add_button.disabled = add.disabled or not (add.value_input or "").strip()

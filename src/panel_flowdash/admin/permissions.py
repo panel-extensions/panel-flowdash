@@ -159,6 +159,7 @@ class PermissionsForm(SettingsForm):
     """The Permissions section, saved with the admin page's Save like the other forms."""
 
     def __init__(self, project: Project, editable: bool = True, **params):
+        self._added_groups: set[str] = set()
         super().__init__(
             project,
             "permissions",
@@ -264,9 +265,35 @@ class PermissionsForm(SettingsForm):
             sx=EDGE_BUTTON_SX,
         )
         add_person.on_click(lambda _event: self.add_person())
+        # The groups cell only offers groups it knows and makes a new one on Enter, which phone
+        # keyboards can swallow, so a new group can also be named here and then picked.
+        self._new_group = pmui.TextInput(
+            placeholder="New group", size="small", margin=0, **field_size(160)
+        )
+        self._new_group.param.watch(lambda _event: self.add_group(), "enter_pressed")
+        self._add_group = pmui.IconButton(
+            icon="group_add",
+            description="Add group",
+            size="small",
+            margin=0,
+            disabled=True,
+            css_classes=["flowdash-people-add-group"],
+        )
+        self._add_group.on_click(lambda _event: self.add_group())
+        self._new_group.param.watch(self._sync_add_group, ["value_input", "disabled"])
         people_tab = pn.Column(
             policy,
-            heading("People", self._new_person, add_person),
+            heading(
+                "People",
+                self._new_person,
+                add_person,
+                toolbar(
+                    self._new_group,
+                    self._add_group,
+                    sizing_mode="fixed",
+                    styles={"gap": "4px", "flex-wrap": "nowrap"},
+                ),
+            ),
             self._people,
             margin=0,
             sizing_mode="stretch_width",
@@ -384,6 +411,7 @@ class PermissionsForm(SettingsForm):
             groups |= set(person.get("groups") or ())
         groups |= set(self._extra["assistant_groups"] or ())
         groups |= set(self._widget_value("admin_groups") or ())
+        groups |= self._added_groups
         return sorted(groups)
 
     def people(self) -> dict[str, dict[str, t.Any]]:
@@ -652,6 +680,20 @@ class PermissionsForm(SettingsForm):
         clear_text(self._new_person)
         self._render()
         self._changed()
+
+    def _sync_add_group(self, _event=None):
+        self._add_group.disabled = (
+            self._new_group.disabled or not (self._new_group.value_input or "").strip()
+        )
+
+    def add_group(self, group: str | None = None):
+        """Offer *group* (or the one typed) in everyone's groups, without giving it to anyone yet."""
+        group = (group or self._new_group.value_input or self._new_group.value or "").strip()
+        if not group:
+            return
+        self._added_groups.add(group)
+        clear_text(self._new_group)
+        self._render()
 
     def remove_person(self, user: str):
         """Drop what the project file says about *user*."""
