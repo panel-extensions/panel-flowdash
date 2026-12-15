@@ -9,6 +9,7 @@ import os
 import weakref
 
 import panel as pn
+import panel_material_ui as pmui
 import pytest
 from bokeh.document import Document
 from panel.io.state import set_curdoc
@@ -853,6 +854,27 @@ class TestPersonLimit:
 
 
 class TestPermissions:
+    def test_a_group_is_added_with_the_button_beside_its_field(self, sections, tmp_path):
+        form = _section(_app(tmp_path), "permissions")
+        chosen = form._widgets["admin_groups"]
+        (field,) = chosen._flowdash_parts
+        button = next(
+            obj
+            for obj in chosen._flowdash_layout.select(pmui.IconButton)
+            if "flowdash-names-add" in obj.css_classes
+        )
+        assert field.placeholder == "Add a group" and button.disabled
+        field._process_events({"value_input": "  ops "})
+        assert not button.disabled
+        button.clicks += 1
+        assert chosen.value == ["ops"] and field.value_input == "" and button.disabled
+        field._process_events({"value_input": "ops"})
+        field.param.trigger("enter_pressed")
+        assert chosen.value == ["ops"]
+        form.editable = False
+        field._process_events({"value_input": "eng"})
+        assert button.disabled
+
     def test_saved_permissions_apply_to_new_sessions(self, sections, tmp_path, monkeypatch):
         store = MemoryAssetStore()
         app = _app(tmp_path, store=store)

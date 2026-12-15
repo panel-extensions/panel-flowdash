@@ -252,7 +252,7 @@ class PermissionsForm(SettingsForm):
         self._people.on_edit(self._on_person_edit)
         self._people.on_action(lambda user, _action: self.remove_person(user))
         self._new_person = pmui.TextInput(
-            placeholder="User name, then Enter", size="small", margin=0, **field_size(220)
+            placeholder="User name", size="small", margin=0, **field_size(220)
         )
         self._new_person.param.watch(lambda _event: self.add_person(), "enter_pressed")
         add_person = pmui.Button(
