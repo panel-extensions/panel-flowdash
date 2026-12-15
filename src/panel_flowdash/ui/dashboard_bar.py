@@ -16,7 +16,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash.asset_store import DASHBOARD_KIND
 from panel_flowdash.ui.chips import chip, chip_sx
-from panel_flowdash.ui.compiled import AssetSheet, stylesheet
+from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.dialogs import cancel_button, dialog_actions, primary_button
 from panel_flowdash.ui.health import DashboardHealth
 from panel_flowdash.ui.health_popover import HealthPopover
@@ -53,30 +53,6 @@ EDIT_COMPACT_BREAKPOINT = BREAKPOINTS["xl"]
 # has room for the title, the health chip or save state, Save, the toolbar
 # extras and the overflow menu, so the other actions move into that menu.
 PHONE_BREAKPOINT = BREAKPOINTS["sm"]
-
-# Raw CSS for hosts that build their own toolbar rather than using DashboardBar.
-HIDE_ON_PHONE = (
-    f"@media (max-width: {PHONE_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
-)
-SHOW_ON_PHONE = AssetSheet("phone-only").text()
-PHONE_TOUCH_CSS = AssetSheet("phone-touch").text()
-PASSIVE_TOOLTIP_CSS = ".MuiTooltip-popper { pointer-events: none !important; }"
-
-
-def hide_on_phone(css_class: str) -> str:
-    """Return a layout's stylesheet hiding its children with *css_class* on a phone.
-
-    For the editor's side panels, which the phone's bottom sheets replace. CSS,
-    so a phone never shows them before the server knows the window's width. The
-    rule belongs to the layout holding them, not to their own shadow roots:
-    WebKit can leave a host hidden by an ``@media`` ``:host`` rule after the
-    window widens again, once the styles in its shadow root change.
-    """
-    return (
-        f"@media (max-width: {PHONE_BREAKPOINT - 0.05}px) "
-        f"{{ .{css_class} {{ display: none !important; }} }}"
-    )
-
 
 _BREAKPOINT_ORDER = ("xs", "sm", "md", "lg", "xl")
 
@@ -210,7 +186,6 @@ SETTINGS_MENU_BREAKPOINT = BREAKPOINTS["md"]
 # Below this window width Full screen and Comments leave the view actions for
 # the overflow menu, so the title and its info button keep their room.
 VIEW_MENU_BREAKPOINT = BREAKPOINTS["md"]
-HIDE_BELOW_VIEW_MENU = f"@media (max-width: {VIEW_MENU_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
 
 # Icon buttons are as tall as the text buttons beside them.
 _ICON_BUTTON_SX = {"p": f"calc(({LABEL_LINE_HEIGHT} + 12px - 20px) / 2)"}
@@ -457,8 +432,7 @@ class DashboardBar(Viewer):
         doc="""
         Called with no arguments when the user asks to share the dashboard
         from a phone's overflow menu, which offers it in edit mode while this
-        is set. A host sets it while it shows a Share button, which it hides
-        on phones with `HIDE_ON_PHONE`.""",
+        is set. A host that provides a Share button should hide it on phones.""",
     )
 
     report_source = param.Callable(

@@ -9,7 +9,7 @@ stylesheet on each menu component rather than as page-wide CSS:
   without an icon line their label up with the rows that have one;
 - groups are separated by a divider (a ``None`` item);
 - a destructive entry goes last, after a divider, in the error colour
-  (:data:`DANGER_LAST_CSS`, or ``danger_last=True`` on :func:`menu_button`);
+  (``danger_last=True`` on :func:`menu_stylesheets` or :func:`menu_button`);
 - a keyboard shortcut sits at the right of its row in the muted caption style
   (:data:`SHORTCUT_CLASS`);
 - no entry repeats a button shown next to the menu.
@@ -21,17 +21,13 @@ from __future__ import annotations
 
 import panel_material_ui as pmui
 
-from panel_flowdash.ui.compiled import AssetSheet, stylesheet
+from panel_flowdash.ui.compiled import stylesheet
 
 #: Width of the icon column, which iconless rows indent their label by.
 MENU_ICON_COLUMN = 36
 
 #: CSS class of a keyboard shortcut shown at the right of a menu row.
 SHORTCUT_CLASS = "fd-menu-shortcut"
-
-# Keep the raw sheets available to callers composing their own menu styles.
-MENU_CSS = AssetSheet("menus").text()
-DANGER_LAST_CSS = AssetSheet("menu-danger").text()
 
 
 def menu_stylesheets(*, danger_last: bool = False) -> list[str]:

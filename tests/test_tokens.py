@@ -3,9 +3,15 @@ import re
 import pytest
 
 import panel_flowdash.ui
-from panel_flowdash.app import FlowDashApp
+from panel_flowdash.app import _EDIT_HEADER_CLASS, FlowDashApp
 from panel_flowdash.asset_store import MemoryAssetStore
+from panel_flowdash.auto_layout import TILE_GUTTER
+from panel_flowdash.editor import _SIDE_PANEL_CLASS
 from panel_flowdash.ui import tokens
+from panel_flowdash.ui.compiled import AssetSheet
+from panel_flowdash.ui.controls_bar import _HANDLE_LEFT, _NARROW_KNOWN, STICKY_CLASS
+from panel_flowdash.ui.dashboard_bar import LABEL_LINE_HEIGHT
+from panel_flowdash.ui.menus import MENU_ICON_COLUMN, SHORTCUT_CLASS
 from panel_flowdash.ui.tokens import (
     BAR_CONTAINER,
     BREAKPOINTS,
@@ -24,7 +30,6 @@ from panel_flowdash.ui.tokens import (
     WIDTH,
     SpacingError,
     at_least,
-    bar_below,
     below,
     css_variables,
     m,
@@ -224,12 +229,51 @@ class TestBreakpoints:
         with pytest.raises(KeyError):
             below("tablet")
 
-    def test_bar_rules_query_the_top_bar_container(self):
-        css = bar_below("lg", ":host { display: none; }")
-        assert (
-            css
-            == f"@container {BAR_CONTAINER} (max-width: 1199.95px) {{ :host {{ display: none; }} }}"
-        )
+
+class TestShellStylesheets:
+    @pytest.mark.parametrize(
+        ("name", "media", "container"),
+        [
+            (
+                "bar-actions",
+                [below(k) for k in ("sm", "md", "md", "lg", "xl")],
+                ["md", "lg", "xl"],
+            ),
+            ("assistant-toggle", [], ["lg", "xl"]),
+            ("control-row", [below("sm")], []),
+            ("controls", [below("md")], []),
+            ("phone-only", [at_least("sm")], []),
+            ("phone-touch", [below("sm")], []),
+            ("side-panel", [below("sm")], []),
+        ],
+    )
+    def test_queries_match_the_breakpoints(self, name, media, container):
+        css = AssetSheet(name).text()
+        queries = re.findall(r"@(?:media|container) [^{]+", css)
+        expected = [f"@media {condition}" for condition in media]
+        expected.extend(f"@container {BAR_CONTAINER} {below(k)}" for k in container)
+        assert sorted(query.strip() for query in queries) == sorted(expected)
+
+    def test_control_spacing_and_classes_match_the_layout(self):
+        css = AssetSheet("controls").text()
+        assert f"padding-top: {TILE_GUTTER}px;" in css
+        assert f"left: {_HANDLE_LEFT}px;" in css
+        assert f".{_NARROW_KNOWN}" in css
+        assert f".{STICKY_CLASS}" in css
+        assert f".{_SIDE_PANEL_CLASS}" in AssetSheet("side-panel").text()
+
+    def test_menu_icons_and_shortcuts_match_the_row(self):
+        css = AssetSheet("menus").text()
+        assert f"min-width: {MENU_ICON_COLUMN}px;" in css
+        assert f"  width: {MENU_ICON_COLUMN}px;" in css
+        assert f"margin-right: {MENU_ICON_COLUMN - 20}px;" in css
+        assert f".{SHORTCUT_CLASS}" in css
+
+    def test_compact_actions_match_the_header(self):
+        css = AssetSheet("bar-actions").text()
+        heights = re.findall(r"(?:^|\s)(?:line-)?height: (.+?) !important;", css)
+        assert set(heights) == {LABEL_LINE_HEIGHT}
+        assert f".{_EDIT_HEADER_CLASS}" in AssetSheet("assistant-toggle").text()
 
 
 class TestPageColumn:

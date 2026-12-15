@@ -196,15 +196,6 @@ def at_least(breakpoint: str) -> str:
     return f"(min-width: {BREAKPOINTS[breakpoint]}px)"
 
 
-def bar_below(breakpoint: str, rules: str) -> str:
-    """Return CSS applying *rules* while the top bar is narrower than *breakpoint*.
-
-    For the bar's own items: a container query on :data:`BAR_CONTAINER`,
-    which reaches through the shadow roots of the components in the bar.
-    """
-    return f"@container {BAR_CONTAINER} {below(breakpoint)} {{ {rules} }}"
-
-
 def page_column(width: str) -> dict[str, str]:
     """Return the ``styles`` of a page's one centred column, *width* ``"reading"`` or ``"wide"``.
 

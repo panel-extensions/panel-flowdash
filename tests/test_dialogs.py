@@ -3,6 +3,7 @@
 import panel as pn
 import panel_material_ui as pmui
 
+from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.dialogs import (
     DIALOG_SIZES,
     PRIMARY_CLASS,
@@ -14,13 +15,7 @@ from panel_flowdash.ui.dialogs import (
     make_dialog,
     primary_button,
 )
-from panel_flowdash.ui.menus import (
-    DANGER_LAST_CSS,
-    MENU_CSS,
-    menu_button,
-    menu_stylesheets,
-    with_danger_last,
-)
+from panel_flowdash.ui.menus import menu_button, menu_stylesheets, with_danger_last
 
 
 class TestMakeDialog:
@@ -128,12 +123,14 @@ class TestMakeDialog:
 class TestMenus:
     def test_menu_button_gets_the_shared_stylesheet(self):
         menu = menu_button(label="", items=[], stylesheets=[".x {}"])
-        assert menu.stylesheets[0] == MENU_CSS
-        assert menu.stylesheets[-1] == ".x {}"
-        assert DANGER_LAST_CSS not in menu.stylesheets
+        assert menu.stylesheets == [*menu_stylesheets(), ".x {}"]
 
     def test_danger_last(self):
-        assert menu_stylesheets(danger_last=True) == [MENU_CSS, DANGER_LAST_CSS]
+        assert menu_stylesheets() == [stylesheet("menus")]
+        assert menu_stylesheets(danger_last=True) == [
+            stylesheet("menus"),
+            stylesheet("menu-danger"),
+        ]
 
     def test_a_divider_goes_before_the_destructive_entry(self):
         a, b, delete = {"label": "A"}, {"label": "B"}, {"label": "Delete"}

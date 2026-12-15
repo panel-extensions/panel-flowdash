@@ -10,6 +10,7 @@ from bokeh.embed.bundle import extension_dirs
 from bokeh.models import ImportedStyleSheet
 from panel.io import resources
 from panel.io.resources import set_resource_mode
+from panel.io.state import set_curdoc
 from panel.models.markup import HTML
 from panel_material_ui.base import MaterialUIComponent
 from pyviz_comms import Comm
@@ -184,6 +185,22 @@ def test_a_kit_sheet_requires_an_asset_aware_pane(monkeypatch):
     pane.stylesheets = [KIT_CSS]
     assert ".k .chip" in model.stylesheets[-1]
     assert pane.stylesheets == [KIT_CSS]
+
+
+def test_widget_stylesheet_uses_the_current_server_document(monkeypatch):
+    doc = _Doc()
+    monkeypatch.setitem(pn.state._base_urls, doc, "/dash/")
+    with set_resource_mode("server"), set_curdoc(doc):
+        url = compiled.stylesheet("menus")
+        assert url.startswith("/dash/static/extensions/panel-flowdash/css/menus.css?v=")
+        assert url == compiled.AssetSheet("menus").url(doc)
+
+
+def test_widget_stylesheet_inlines_css_without_a_server():
+    sheet = compiled.AssetSheet("menus")
+    with set_resource_mode("inline"):
+        assert sheet.url(None) is None
+        assert compiled.stylesheet("menus") == sheet.text()
 
 
 def test_asset_sheet_names_cannot_escape_the_css_directory():
