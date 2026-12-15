@@ -7,10 +7,13 @@ import json
 import logging
 import os
 import pathlib
+import re
 import shutil
 import typing as t
-from functools import lru_cache
+from dataclasses import dataclass
+from functools import cache, lru_cache
 
+import param
 from bokeh.document import Document
 from bokeh.embed.bundle import extension_dirs
 from bokeh.settings import settings as _settings
@@ -27,6 +30,7 @@ from panel.io.resources import (
 from panel.io.save import save
 from panel.io.state import state
 from panel.models.esm import ReactComponent
+from panel.pane import HTML
 from panel.reactive import Reactive
 from panel.viewable import Viewable
 from panel_material_ui.base import CDN_DIST as MUI_CDN_DIST, MaterialUIComponent
@@ -85,6 +89,16 @@ def _server(doc: Document | None) -> bool:
     return bool(doc and doc.session_context and doc.session_context.server_context)
 
 
+@cache
+def _warn_unserved() -> None:
+    logger.warning(
+        "FlowDash components cannot load JavaScript without a server or local files. "
+        "Use panel_flowdash.ui.compiled.save_offline and serve the directory over HTTP, "
+        "enable Panel's Jupyter server extension, or set PANEL_FLOWDASH_CDN=1 once "
+        "the assets for this release are published."
+    )
+
+
 def asset_url(path: pathlib.Path, doc: Document | None) -> str:
     """Resolve a dist path for the document instead of the current browser route.
 
@@ -103,18 +117,22 @@ def asset_url(path: pathlib.Path, doc: Document | None) -> str:
     index = DIST_PATH / "manifest.json"
     if config.autoreload:
         watch(str(index))
-    if not path.is_file() or not index.is_file():
+    digest = _manifest(index, index.stat().st_mtime_ns).get(name) if index.is_file() else None
+    if not digest or not path.is_file():
         raise FileNotFoundError(
-            f"Missing FlowDash asset {name} or manifest.json. Run 'pixi run compile'."
+            f"Missing FlowDash asset {name} or its entry in manifest.json. Run 'pixi run compile'."
         )
-    digest = _manifest(index, index.stat().st_mtime_ns)[name]
-    url = prefixed(endpoint, doc) if served else notebook or f"./{endpoint}"
+    url = prefixed(endpoint, doc) if served else notebook
+    if not url:
+        if path.suffix == ".js" and not isinstance(doc, _OfflineDocument):
+            _warn_unserved()
+        url = f"./{endpoint}"
     return f"{url}?v={digest}"
 
 
 def save_offline(view: Viewable, filename: pathlib.Path) -> None:
     """Save a component with local sidecars. Serve the directory over HTTP for module imports."""
-    doc = Document()
+    doc = _OfflineDocument()
     # Request a URL for pmui's own components too, then point them at the same
     # bundle as the shims. Inlining their bundle would create a second React.
     with config.set(inline=False, notebook_resources="cdn"), set_resource_mode("inline"):
@@ -135,14 +153,38 @@ def save_offline(view: Viewable, filename: pathlib.Path) -> None:
     save(doc, filename, resources="inline", template_variables=links)
 
 
-class AssetStylesheets:
-    """Resolve flowdash: names in instance stylesheets before Panel shares them by URL."""
+class _OfflineDocument(Document):
+    """A document for which save_offline supplies the JavaScript sidecars."""
+
+
+@dataclass(frozen=True)
+class AssetSheet:
+    """A packaged stylesheet that only an asset-aware component can resolve."""
+
+    name: str
+
+    def __post_init__(self) -> None:
+        """Accept only file stems within dist/css, never paths or URLs."""
+        if not re.fullmatch(r"[a-z0-9-]+", self.name):
+            raise ValueError(f"Invalid FlowDash stylesheet name: {self.name!r}")
+
+
+class AssetStylesheets(param.Parameterized):
+    """Resolve packaged instance stylesheets before Panel shares them by URL."""
+
+    stylesheets = param.List(
+        default=[],
+        item_type=(str, AssetSheet),
+        allow_refs=True,
+        nested_refs=True,
+        doc="""CSS strings, stylesheet URLs or packaged FlowDash sheets.""",
+    )
 
     def _resolve_stylesheets(self, properties, doc):
         for i, sheet in enumerate(properties.get("stylesheets", [])):
-            if not isinstance(sheet, str) or not sheet.startswith("flowdash:"):
+            if not isinstance(sheet, AssetSheet):
                 continue
-            path = DIST_PATH / "css" / (sheet.removeprefix("flowdash:") + ".css")
+            path = DIST_PATH / "css" / f"{sheet.name}.css"
             url = asset_url(path, doc)
             # A standalone HTML file has no server to answer extension requests.
             properties["stylesheets"][i] = (
@@ -151,6 +193,19 @@ class AssetStylesheets:
                 else imported_stylesheet(url)
             )
         super()._resolve_stylesheets(properties, doc)
+
+
+class AssetHTML(AssetStylesheets, HTML):
+    """HTML pane for packaged stylesheets, excluded from automatic pane selection."""
+
+    __abstract = True
+
+    # Sync sheets on the pane itself, not its wrapper Row, which only accepts strings.
+    _skip_layoutable = (*HTML._skip_layoutable, "stylesheets")
+
+    @property
+    def _synced_params(self) -> list[str]:
+        return [*super()._synced_params, "stylesheets"]
 
 
 class CompiledComponent(AssetStylesheets, MaterialUIComponent):
