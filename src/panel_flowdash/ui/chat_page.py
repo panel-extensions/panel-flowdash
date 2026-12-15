@@ -15,7 +15,6 @@ import typing as t
 from datetime import UTC, datetime
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -87,7 +86,7 @@ class ChatBar(Viewer):
 
     def __init__(
         self,
-        make: pmui.Button,
+        make: pn.ui.Button,
         on_rename: t.Callable[[str], t.Any] | None = None,
         on_menu: t.Callable[[dict], t.Any] | None = None,
         on_back: t.Callable[[], t.Any] | None = None,
@@ -97,7 +96,7 @@ class ChatBar(Viewer):
         self._on_rename = on_rename
         self._on_back = on_back
         self.make = make
-        self.back = pmui.IconButton(
+        self.back = pn.ui.IconButton(
             icon="arrow_back",
             description="Back to chats",
             size="small",
@@ -106,7 +105,7 @@ class ChatBar(Viewer):
             css_classes=["fd-chat-back"],
         )
         self.back.on_click(lambda _event: self._on_back and self._on_back())
-        self.heading = pmui.Typography(
+        self.heading = pn.ui.Typography(
             "",
             variant="subtitle1",
             disable_math=True,
@@ -123,7 +122,7 @@ class ChatBar(Viewer):
             styles={"flex": "0 1 auto", "min-width": "0"},
             css_classes=["fd-chat-title"],
         )
-        self.rename = pmui.IconButton(
+        self.rename = pn.ui.IconButton(
             icon="edit",
             description="Rename the chat",
             size="small",
@@ -136,7 +135,7 @@ class ChatBar(Viewer):
             css_classes=["fd-chat-rename"],
         )
         self.rename.on_click(lambda _event: self.start_rename())
-        self.field = pmui.TextInput(
+        self.field = pn.ui.TextInput(
             visible=False,
             size="small",
             margin=0,
@@ -145,7 +144,7 @@ class ChatBar(Viewer):
             css_classes=["fd-chat-title-field"],
         )
         self.field.param.watch(self._renamed, "enter_pressed")
-        self.note = pmui.Typography(
+        self.note = pn.ui.Typography(
             "",
             variant="caption",
             margin=(0, 8),
@@ -154,7 +153,7 @@ class ChatBar(Viewer):
             stylesheets=[stylesheet("off-phone")],
             css_classes=["fd-chat-meta"],
         )
-        self.menu = pmui.MenuButton(
+        self.menu = pn.ui.MenuButton(
             label="",
             icon="more_vert",
             variant="text",
@@ -228,10 +227,10 @@ class ChatOutline(Viewer):
     def __init__(self, on_pick: t.Callable[[dict], t.Any] | None = None, **params):
         super().__init__(**params)
         self._on_pick = on_pick
-        self.list = pmui.MenuList(items=[], dense=True, margin=0, sizing_mode="stretch_width")
+        self.list = pn.ui.MenuList(items=[], dense=True, margin=0, sizing_mode="stretch_width")
         self.list.param.watch(self._picked, "active")
         self._layout = pn.Column(
-            pmui.Typography(
+            pn.ui.Typography(
                 "In this chat",
                 variant="overline",
                 margin=(0, 0, 4, 12),
@@ -294,7 +293,7 @@ class ScopeChip(Viewer):
     def __init__(self, on_change: t.Callable[[list[DataChip]], t.Any] | None = None, **params):
         super().__init__(**params)
         self._on_change = on_change
-        self.button = pmui.MenuButton(
+        self.button = pn.ui.MenuButton(
             label="",
             icon="dataset",
             variant="outlined",

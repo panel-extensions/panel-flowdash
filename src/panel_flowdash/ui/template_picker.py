@@ -6,7 +6,6 @@ import logging
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -91,7 +90,7 @@ class TemplatePicker(Viewer):
         # The data slots whose columns are being read, by the choice they are read for.
         self._loading: dict[str, str] = {}
         self._read_for: dict[str, str] = {}
-        self._list = pmui.RadioBoxGroup(
+        self._list = pn.ui.RadioBoxGroup(
             variant="card",
             label="Start from",
             value=BLANK,
@@ -123,7 +122,7 @@ class TemplatePicker(Viewer):
             sizing_mode="stretch_width",
             margin=0,
         )
-        self._intro = pmui.Typography(
+        self._intro = pn.ui.Typography(
             "", variant="body2", sx={"color": "text.secondary"}, margin=(0, 0, 8, 0)
         )
         self._form = pn.Column(
@@ -207,7 +206,7 @@ class TemplatePicker(Viewer):
             if slot.kind in ("data", "view"):
                 self._choices[slot.name] = slot_choices(self._editor, slot)
                 options = {c.label: c.key for c in self._choices[slot.name]}
-                widget = pmui.Select(
+                widget = pn.ui.Select(
                     label=label,
                     options={NOT_CHOSEN: "", **options},
                     value="",
@@ -217,7 +216,7 @@ class TemplatePicker(Viewer):
                     helper_text="" if options else "Nothing you may place fits.",
                 )
             elif slot.kind == "column":
-                widget = pmui.Select(
+                widget = pn.ui.Select(
                     label=label,
                     options={NOT_CHOSEN: ""},
                     value="",
@@ -228,7 +227,7 @@ class TemplatePicker(Viewer):
                     stylesheets=[stylesheet("column-icon")],
                 )
             else:
-                widget = pmui.TextInput(
+                widget = pn.ui.TextInput(
                     label=label, value=slot.default, sizing_mode="stretch_width"
                 )
             widget.param.watch(self._on_field, "value")

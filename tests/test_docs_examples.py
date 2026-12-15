@@ -7,7 +7,6 @@ import textwrap
 from pathlib import Path
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 
 from panel_flowdash import AssetEdge, FlowDash, MemoryAssetStore, register
@@ -113,7 +112,7 @@ def test_quickstart_selector_drives_chart(project):
     assert editor.graph.get_state(chart).company == "ACME"
     assert "ACME" in markdown_text(tile_view(editor, chart))
 
-    (select,) = tile_view(editor, selector).select(pmui.Select)
+    (select,) = tile_view(editor, selector).select(pn.ui.Select)
     select.value = "Globex"
 
     assert editor.graph.get_state(chart).company == "Globex"
@@ -134,7 +133,7 @@ def test_project_selector_publishes_its_selection(project, page):
     selector = editor.add_component("Analytics/selector")
     assert editor.graph.get_state(selector).company == "ACME"
 
-    (select,) = tile_view(editor, selector).select(pmui.Select)
+    (select,) = tile_view(editor, selector).select(pn.ui.Select)
     select.value = "Globex"
     assert editor.graph.get_state(selector).company == "Globex"
 
@@ -151,7 +150,7 @@ def test_pipeline_components(project):
     assert editor.graph.get_state(display).result == [1, 4, 9, 16, 25]
     assert "**Sum:** 55" in markdown_text(tile_view(editor, display))
 
-    (count,) = tile_view(editor, source).select(pmui.IntInput)
+    (count,) = tile_view(editor, source).select(pn.ui.IntInput)
     count.value = 3
     assert editor.graph.get_state(display).result == [1, 4, 9]
     assert "**Sum:** 14" in markdown_text(tile_view(editor, display))

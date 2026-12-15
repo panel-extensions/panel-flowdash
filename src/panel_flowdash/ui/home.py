@@ -24,7 +24,6 @@ from functools import partial
 from urllib.parse import parse_qsl, urlencode
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.io.state import set_curdoc
 from panel.viewable import Viewer
@@ -187,7 +186,7 @@ _SUBHEADING = "Ask in plain words. Each answer shows the query behind it and is 
 def _heading(title: str, line: str | None = None) -> pn.Column:
     """Return the page's heading and its one short line, centred."""
     objects = [
-        pmui.Typography(
+        pn.ui.Typography(
             title,
             variant="h4",
             margin=(24, 0, 4, 0),
@@ -202,7 +201,7 @@ def _heading(title: str, line: str | None = None) -> pn.Column:
     ]
     if line:
         objects.append(
-            pmui.Typography(
+            pn.ui.Typography(
                 line,
                 variant="body2",
                 margin=(0, 0, 12, 0),
@@ -222,11 +221,11 @@ def _reading_column(layout):
 
 def _section_title(title: str, app: FlowDashApp, all_chats: bool = False) -> pn.Row:
     """Return a section's title, with a link to all the person's chats on the right if *all_chats*."""
-    objects: list = [pmui.Typography(title, variant="subtitle2", margin=0, align="center")]
+    objects: list = [pn.ui.Typography(title, variant="subtitle2", margin=0, align="center")]
     if all_chats:
         from panel_flowdash.ui.chats import CHATS_ROUTE
 
-        button = pmui.Button(
+        button = pn.ui.Button(
             label="All chats",
             variant="text",
             size="small",
@@ -297,7 +296,7 @@ class AskLanding(Viewer):
         super().__init__(**params)
         self._app = app
         self._chips: list[DataChip] = []
-        self._chip_widgets: dict[str, pmui.Chip] = {}
+        self._chip_widgets: dict[str, pn.ui.Chip] = {}
         self._sources: dict[str, SourceChip] = {}
         self._fetching: set[asyncio.Task] = set()
         self._overview_tasks: set[asyncio.Task] = set()
@@ -339,7 +338,7 @@ class AskLanding(Viewer):
             view.stylesheets = [*view.stylesheets, stylesheet("model-picker")]
             if self.picker.choices:
                 footer.append(view)
-        self.composer = pmui.ChatAreaInput(
+        self.composer = pn.ui.ChatAreaInput(
             placeholder="Ask a question about your data…",
             enable_upload=False,
             footer_objects=footer,
@@ -349,7 +348,7 @@ class AskLanding(Viewer):
             css_classes=["flowdash-home-composer"],
         )
         self.composer.param.watch(self._on_enter, "enter_pressed")
-        self._suggestion_list = pmui.MenuList(
+        self._suggestion_list = pn.ui.MenuList(
             items=[],
             dense=False,
             highlight=False,
@@ -360,13 +359,13 @@ class AskLanding(Viewer):
             css_classes=["flowdash-home-suggestions"],
             on_click=self._on_suggestion,
         )
-        self._suggestions_title = pmui.Typography(
+        self._suggestions_title = pn.ui.Typography(
             "Suggested questions",
             variant="subtitle2",
             margin=m(t=6, b=3),
             visible=False,
         )
-        self._suggesting_note = pmui.Typography(
+        self._suggesting_note = pn.ui.Typography(
             "Finding questions to suggest…",
             variant="caption",
             sx={"color": "text.secondary"},
@@ -374,7 +373,7 @@ class AskLanding(Viewer):
             margin=(16, 0, 0, 0),
             css_classes=["flowdash-home-suggestions-loading"],
         )
-        self._recent = pmui.MenuList(
+        self._recent = pn.ui.MenuList(
             items=[],
             dense=True,
             highlight=False,
@@ -392,7 +391,7 @@ class AskLanding(Viewer):
             styles={"flex": "3 1 320px"},
             css_classes=["flowdash-home-recent"],
         )
-        self._data = pmui.Paper(
+        self._data = pn.ui.Paper(
             variant="outlined",
             sx=_DATA_SX,
             margin=0,
@@ -583,13 +582,13 @@ class AskLanding(Viewer):
             self._data.visible = False
         else:
             self._data.objects = [
-                pmui.Typography("Your data", variant="subtitle2", margin=(0, 0, 8, 0)),
+                pn.ui.Typography("Your data", variant="subtitle2", margin=(0, 0, 8, 0)),
                 pn.panel(overview, sizing_mode="stretch_width"),
             ]
             self._data.visible = True
         self._sync_lower()
 
-    def _chip(self, chip: DataChip) -> pmui.Chip:
+    def _chip(self, chip: DataChip) -> pn.ui.Chip:
         label = f"{chip.label} · {chip.detail}" if chip.detail else chip.label
         about = " · ".join(part for part in (chip.group, chip.description) if part)
         widget = role_chip(
@@ -603,7 +602,7 @@ class AskLanding(Viewer):
         widget.param.watch(lambda _event, cid=chip.id: self.toggle(cid), "clicks")
         return widget
 
-    def _action_chip(self, action: DataAction) -> pmui.Chip:
+    def _action_chip(self, action: DataAction) -> pn.ui.Chip:
         # An action, not data left out; the outlined scope look sets it apart
         # from the data chips beside it.
         widget = role_chip(
@@ -816,9 +815,9 @@ class AskLanding(Viewer):
         self._suggestion_list.disabled = asked
 
 
-def setup_model_card(app: FlowDashApp) -> pmui.Paper:
+def setup_model_card(app: FlowDashApp) -> pn.ui.Paper:
     """Return the card that points an admin at the AI section of Admin to set up a model."""
-    button = pmui.Button(
+    button = pn.ui.Button(
         label="Set up a model",
         icon="arrow_forward",
         variant="contained",
@@ -827,14 +826,14 @@ def setup_model_card(app: FlowDashApp) -> pmui.Paper:
         css_classes=["flowdash-home-setup-model"],
     )
     button.on_click(lambda _event: app._show_admin_section(AI_SECTION))
-    return pmui.Paper(
-        pmui.Typography(
+    return pn.ui.Paper(
+        pn.ui.Typography(
             "Set up a model to start asking",
             variant="h6",
             sx={"textAlign": "center"},
             sizing_mode="stretch_width",
         ),
-        pmui.Typography(
+        pn.ui.Typography(
             "Connect a model provider in Admin › AI. Until then nobody sees chat "  # noqa: RUF001
             "features, and Home opens on Browse.",
             variant="body2",
@@ -872,8 +871,8 @@ class HomePage(Viewer):
         self._app = app
         self._asking = _asks(app)
         self.ask: AskLanding | None = None
-        self.setup: pmui.Paper | None = None
-        self.switch = pmui.RadioButtonGroup(
+        self.setup: pn.ui.Paper | None = None
+        self.switch = pn.ui.RadioButtonGroup(
             options=_SWITCH_OPTIONS,
             value=self.choice,
             variant="outlined",

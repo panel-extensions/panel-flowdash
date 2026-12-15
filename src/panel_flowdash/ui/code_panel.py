@@ -40,7 +40,6 @@ import weakref
 from functools import partial
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import Child, JSComponent
 from panel.viewable import Viewer
@@ -325,7 +324,7 @@ class CodePanel(Viewer):
             stylesheets=[AssetSheet("code-header")],
             css_classes=["fd-cp-title-pane"],
         )
-        self.run_switch = pmui.Switch(
+        self.run_switch = pn.ui.Switch(
             label="Run on change",
             value=self.param.run_on_change,
             margin=(0, 8),
@@ -336,7 +335,7 @@ class CodePanel(Viewer):
             css_classes=["fd-code-run-on-change"],
         )
         self.run_switch.link(self, value="run_on_change", bidirectional=True)
-        self.run_button = pmui.Button(
+        self.run_button = pn.ui.Button(
             label="Run",
             icon="play_arrow",
             variant="contained",
@@ -348,7 +347,7 @@ class CodePanel(Viewer):
             sx={"textTransform": "none"},
         )
         self.run_button.on_click(lambda _event: self.run())
-        self.discard_button = pmui.IconButton(
+        self.discard_button = pn.ui.IconButton(
             icon="undo",
             description="Discard the draft",
             size="small",
@@ -358,7 +357,7 @@ class CodePanel(Viewer):
             css_classes=["fd-code-discard"],
         )
         self.discard_button.on_click(lambda _event: self.discard())
-        self.collapse_button = pmui.IconButton(
+        self.collapse_button = pn.ui.IconButton(
             icon="expand_more",
             description="Collapse the code panel",
             size="small",
@@ -367,7 +366,7 @@ class CodePanel(Viewer):
             css_classes=["fd-code-collapse"],
         )
         self.collapse_button.on_click(lambda _event: setattr(self, "collapsed", True))
-        self.expand_button = pmui.IconButton(
+        self.expand_button = pn.ui.IconButton(
             icon="expand_less",
             description="Expand the code panel",
             size="small",
@@ -377,7 +376,7 @@ class CodePanel(Viewer):
             css_classes=["fd-code-expand-panel"],
         )
         self.expand_button.on_click(lambda _event: setattr(self, "collapsed", False))
-        self.close_button = pmui.IconButton(
+        self.close_button = pn.ui.IconButton(
             icon="close",
             description="Close the code panel",
             size="small",
@@ -386,7 +385,7 @@ class CodePanel(Viewer):
             css_classes=["fd-code-close"],
         )
         self.close_button.on_click(lambda _event: self.on_close and self.on_close())
-        self.dock_button = pmui.IconButton(
+        self.dock_button = pn.ui.IconButton(
             icon="view_sidebar",
             description="Open in sidecar",
             size="small",
@@ -456,7 +455,7 @@ class CodePanel(Viewer):
             margin=0,
             align="center",
         )
-        self.view_toggle = pmui.RadioButtonGroup(
+        self.view_toggle = pn.ui.RadioButtonGroup(
             options=SPEC_VIEWS,
             value=self.spec_view,
             size="small",
@@ -510,7 +509,7 @@ class CodePanel(Viewer):
         )
         self._problems = pn.Column(margin=0, sizing_mode="stretch_width")
         # Why the form is disabled while the text does not parse, shown in the Form view.
-        self.fix_json_button = pmui.Button(
+        self.fix_json_button = pn.ui.Button(
             label="Fix in YAML",
             variant="text",
             size="small",
@@ -527,7 +526,7 @@ class CodePanel(Viewer):
         )
         # A held draft written against a value of the field that has changed since.
         self._stale: dict | None = None
-        self.keep_draft_button = pmui.Button(
+        self.keep_draft_button = pn.ui.Button(
             label="Keep draft",
             variant="text",
             size="small",
@@ -536,7 +535,7 @@ class CodePanel(Viewer):
             css_classes=["fd-code-keep-draft"],
         )
         self.keep_draft_button.on_click(lambda _event: self.keep_stale_draft())
-        self.discard_stale_button = pmui.Button(
+        self.discard_stale_button = pn.ui.Button(
             label="Discard",
             variant="text",
             size="small",
@@ -549,7 +548,7 @@ class CodePanel(Viewer):
             margin=0, sizing_mode="stretch_width", visible=False, css_classes=["fd-code-stale"]
         )
         # Picks the spec field shown, for a node with several.
-        self.field_toggle = pmui.RadioButtonGroup(
+        self.field_toggle = pn.ui.RadioButtonGroup(
             options={},
             size="small",
             margin=(0, 12, 0, 0),
@@ -599,7 +598,7 @@ class CodePanel(Viewer):
             sizing_mode="stretch_width",
             stylesheets=[AssetSheet("code-message")],
         )
-        self.format_button = pmui.Button(
+        self.format_button = pn.ui.Button(
             label="Format",
             icon="format_align_left",
             variant="text",
@@ -643,7 +642,7 @@ class CodePanel(Viewer):
             css_classes=["fd-code-panel-code"],
         )
 
-        self.outputs = pmui.RadioButtonGroup(
+        self.outputs = pn.ui.RadioButtonGroup(
             options=[],
             size="small",
             margin=(0, 12, 0, 0),
@@ -693,7 +692,7 @@ class CodePanel(Viewer):
             sizing_mode="stretch_width",
             stylesheets=[AssetSheet("code-message")],
         )
-        self.stale_run_button = pmui.Button(
+        self.stale_run_button = pn.ui.Button(
             label="Run",
             icon="play_arrow",
             variant="text",
@@ -750,7 +749,7 @@ class CodePanel(Viewer):
             css_classes=["fd-code-panel-result"],
         )
         self._body = self._make_body()
-        self._layout = pmui.Column(
+        self._layout = pn.ui.Column(
             self._header,
             self._body,
             margin=0,

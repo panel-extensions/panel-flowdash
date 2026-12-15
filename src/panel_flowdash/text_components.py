@@ -15,7 +15,6 @@ from collections.abc import Collection, Mapping
 from html.parser import HTMLParser
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -330,7 +329,7 @@ class MultilineText(param.String):
         return self._serializers[mode].param_schema("String", self, safe=safe, subset=subset)
 
 
-class MultilineInput(pmui.TextAreaInput):
+class MultilineInput(pn.ui.TextAreaInput):
     """The text area a `MultilineText` config param is edited in, growing with its text."""
 
     def __init__(self, **params):
@@ -673,7 +672,7 @@ class Divider(Viewer):
     def __init__(self, **params):
         super().__init__(**params)
         self._label = text_typography(self.label, variant="body2", color="text.secondary")
-        self._divider = pmui.Divider(
+        self._divider = pn.ui.Divider(
             objects=[self._label] if self.label else [],
             sizing_mode="stretch_width",
             margin=(12, 0),

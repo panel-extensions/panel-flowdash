@@ -4,7 +4,6 @@ from pathlib import Path
 
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 
 from panel_flowdash import register
 
@@ -78,12 +77,12 @@ def _chart(measure):
     description="How turbine capacity, rotor diameter and hub height grew since 1981.",
 )
 def app():
-    measure = pmui.RadioButtonGroup(
+    measure = pn.ui.RadioButtonGroup(
         options={label: key for key, label in MEASURES.items()}, value="t_cap"
     )
-    return pmui.Container(
-        pmui.Typography("Fleet growth", variant="h4", margin=(16, 0, 4, 0)),
-        pmui.Typography(
+    return pn.ui.Container(
+        pn.ui.Typography("Fleet growth", variant="h4", margin=(16, 0, 4, 0)),
+        pn.ui.Typography(
             "Median and largest turbine commissioned each year. A standalone page, "
             "outside any dashboard.",
             variant="body1",

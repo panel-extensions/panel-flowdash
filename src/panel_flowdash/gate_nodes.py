@@ -35,7 +35,6 @@ import typing as t
 import weakref
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -383,7 +382,7 @@ def _review_card(
     someone who may review.
     """
     buttons = [
-        pmui.Button(
+        pn.ui.Button(
             label=label,
             variant="outlined",
             color=color,
@@ -399,7 +398,7 @@ def _review_card(
     )
     return pn.Column(
         _text(reason, margin=(0, 0, 4, 0)),
-        pmui.Typography(note, variant="caption", sx={"color": "text.secondary"}, margin=0),
+        pn.ui.Typography(note, variant="caption", sx={"color": "text.secondary"}, margin=0),
         pn.Row(*buttons, margin=m(t=3)),
         css_classes=["fd-review"],
         stylesheets=[stylesheet("gate")],
@@ -756,14 +755,14 @@ class RowGate(_GateBase):
                 label = f"{first} · p = {fraction(p)}"
                 actions = (
                     [
-                        pmui.Button(
+                        pn.ui.Button(
                             label="Reject",
                             size="small",
                             variant="text",
                             color="error",
                             on_click=lambda _e, k=key: self.decide_row(k, "fail"),
                         ),
-                        pmui.Button(
+                        pn.ui.Button(
                             label="Approve",
                             size="small",
                             variant="text",
@@ -790,13 +789,13 @@ class RowGate(_GateBase):
             )
             objects.append(
                 pn.Column(
-                    pmui.Typography(
+                    pn.ui.Typography(
                         f"Needs review: {len(held)} row{'s' if len(held) != 1 else ''}",
                         variant="subtitle2",
                         margin=0,
                     ),
                     *rows,
-                    pmui.Typography(note, variant="caption", sx={"color": "text.secondary"}),
+                    pn.ui.Typography(note, variant="caption", sx={"color": "text.secondary"}),
                     css_classes=["fd-review"],
                     stylesheets=[stylesheet("gate")],
                     margin=(4, 0),
@@ -854,7 +853,7 @@ class AnyOf(Viewer):
 
     def __panel__(self):
         """Return a line saying how many inputs are open."""
-        return pmui.Typography(self._count, variant="body2", margin=0)
+        return pn.ui.Typography(self._count, variant="body2", margin=0)
 
 
 GATE_COMPONENTS = {

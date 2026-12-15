@@ -29,7 +29,6 @@ import typing as t
 from dataclasses import dataclass, field
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
 from panel.viewable import Viewable, Viewer
@@ -183,18 +182,18 @@ class _EditItem:
     kind: str
     key: str | None
     layout: pn.Column
-    menu: pmui.MenuButton
+    menu: pn.ui.MenuButton
     index: int = 0
     ident: t.Any = None
     page_break: Viewable | None = None
-    handle: pmui.IconButton | None = None
+    handle: pn.ui.IconButton | None = None
     body: pn.Column | None = None
-    label: pmui.Typography | None = None
-    heading: pmui.TextInput | None = None
+    label: pn.ui.Typography | None = None
+    heading: pn.ui.TextInput | None = None
     text: TextBlockEditor | None = None
-    caption: pmui.TextInput | None = None
+    caption: pn.ui.TextInput | None = None
     caption_open: bool = False
-    resize: pmui.IconButton | None = None
+    resize: pn.ui.IconButton | None = None
     resize_row: pn.FlexBox | None = None
     updating: bool = False
     extras: dict = field(default_factory=dict)
@@ -283,7 +282,7 @@ class ReportView(Viewer):
         )
         # Group and turn sections kept across syncs so moving blocks does not release
         # and recreate the views inside them.
-        self._group_sections: dict[str, tuple[pn.Column, pmui.Typography]] = {}
+        self._group_sections: dict[str, tuple[pn.Column, pn.ui.Typography]] = {}
         self._turn_sections: dict[str, dict[str, t.Any]] = {}
         # The warning each node's caption showed at the last rebuild, see `_on_provenance`.
         self._warnings: dict[str, Provenance | None] = {}
@@ -295,7 +294,7 @@ class ReportView(Viewer):
 
         self._controls = pn.FlexBox(margin=0, stylesheets=[stylesheet("controls-inline")])
         # After the last widget, on the line of its input, and right-aligned where there is room.
-        self._controls_hint = pmui.Typography(
+        self._controls_hint = pn.ui.Typography(
             "The dashboard's controls. Changing one updates the report.",
             variant="caption",
             margin=(5, 8),
@@ -323,7 +322,7 @@ class ReportView(Viewer):
             css_classes=["fd-report-controls"],
             stylesheets=[stylesheet("report-controls")],
         )
-        self._filters_chip = pmui.Button(
+        self._filters_chip = pn.ui.Button(
             label="Filters",
             icon="tune",
             variant="outlined",
@@ -356,14 +355,14 @@ class ReportView(Viewer):
             styles={"flex": "1 1 auto", "min-width": "0"},
             stylesheets=[AssetSheet("report-meta")],
         )
-        self._title = pmui.Typography(
+        self._title = pn.ui.Typography(
             "",
             variant="h4",
             margin=0,
             sx={"fontWeight": 400, "fontSize": {"xs": "1.75rem", "sm": "2.125rem"}},
             css_classes=["fd-report-title"],
         )
-        self._title_input = pmui.TextInput(
+        self._title_input = pn.ui.TextInput(
             value="",
             placeholder="Report title",
             variant="standard",
@@ -378,13 +377,13 @@ class ReportView(Viewer):
         )
         self._syncing_title = False
         self._title_input.param.watch(self._on_title, "value")
-        self._origin_prefix = pmui.Typography(
+        self._origin_prefix = pn.ui.Typography(
             "Made from the dashboard",
             variant="caption",
             margin=0,
             sx={"color": "text.secondary"},
         )
-        self._origin_link = pmui.Button(
+        self._origin_link = pn.ui.Button(
             label="",
             variant="text",
             size="small",
@@ -403,7 +402,7 @@ class ReportView(Viewer):
         # The origin line's (cache key, info), so a rebuild does not query the store.
         self._origin_cache: tuple[tuple, t.Any] | None = None
         self._origin_link.on_click(self._on_origin_click)
-        self._origin_suffix = pmui.Typography(
+        self._origin_suffix = pn.ui.Typography(
             "",
             variant="caption",
             margin=0,
@@ -421,14 +420,14 @@ class ReportView(Viewer):
             visible=False,
             css_classes=["fd-report-origin"],
         )
-        self._notice_text = pmui.Typography(
+        self._notice_text = pn.ui.Typography(
             "",
             variant="body2",
             margin=0,
             sx={"color": "inherit"},
             styles={"flex": "1 1 auto", "min-width": "0"},
         )
-        self._notice = pmui.Paper(
+        self._notice = pn.ui.Paper(
             pn.FlexBox(
                 notice_icon("info", "info"),
                 self._notice_text,
@@ -467,7 +466,7 @@ class ReportView(Viewer):
             css_classes=["fd-report-blocks"],
             stylesheets=[stylesheet("control-fit")],
         )
-        self._slots: list[tuple[pn.FlexBox, pmui.IconButton]] = []
+        self._slots: list[tuple[pn.FlexBox, pn.ui.IconButton]] = []
         self._insert_index: int | None = None
         self._ask_state: _InlineAsk | None = None
         self._ask_dashboard_id: str | None = None
@@ -480,7 +479,7 @@ class ReportView(Viewer):
             sx={"color": "inherit"},
             styles={"flex": "1 1 auto", "min-width": "0"},
         )
-        self._ask_cancel_btn = pmui.Button(
+        self._ask_cancel_btn = pn.ui.Button(
             label="Cancel",
             variant="text",
             size="small",
@@ -489,9 +488,9 @@ class ReportView(Viewer):
             css_classes=["fd-report-ask-cancel"],
         )
         self._ask_cancel_btn.on_click(lambda _event: self._cancel_ask())
-        self._ask_progress_card = pmui.Paper(
+        self._ask_progress_card = pn.ui.Paper(
             pn.FlexBox(
-                pmui.CircularProgress(size=18, margin=0),
+                pn.ui.CircularProgress(size=18, margin=0),
                 self._ask_progress_text,
                 self._ask_cancel_btn,
                 flex_wrap="nowrap",
@@ -513,7 +512,7 @@ class ReportView(Viewer):
             sx={"color": "inherit"},
             styles={"flex": "1 1 auto", "min-width": "0"},
         )
-        self._ask_retry_input = pmui.TextInput(
+        self._ask_retry_input = pn.ui.TextInput(
             placeholder="Describe what to add to the report…",
             size="small",
             margin=0,
@@ -522,7 +521,7 @@ class ReportView(Viewer):
             css_classes=["fd-report-ask-retry-input"],
         )
         self._ask_retry_input.param.watch(lambda _event: self._retry_ask(), "enter_pressed")
-        self._ask_retry_btn = pmui.Button(
+        self._ask_retry_btn = pn.ui.Button(
             label="Retry",
             icon="refresh",
             variant="contained",
@@ -532,7 +531,7 @@ class ReportView(Viewer):
             css_classes=["fd-report-ask-retry"],
         )
         self._ask_retry_btn.on_click(lambda _event: self._retry_ask())
-        self._ask_dismiss_btn = pmui.Button(
+        self._ask_dismiss_btn = pn.ui.Button(
             label="Dismiss",
             variant="text",
             size="small",
@@ -541,7 +540,7 @@ class ReportView(Viewer):
             css_classes=["fd-report-ask-dismiss"],
         )
         self._ask_dismiss_btn.on_click(lambda _event: self._dismiss_ask())
-        self._ask_error_card = pmui.Paper(
+        self._ask_error_card = pn.ui.Paper(
             pn.FlexBox(
                 notice_icon("error_outline", "error"),
                 self._ask_error_text,
@@ -573,7 +572,7 @@ class ReportView(Viewer):
         self._open_text: int | None = None
         self._authoring = False
         self._export = editor._report_export
-        self._edit_button = pmui.Button(
+        self._edit_button = pn.ui.Button(
             label="Edit report",
             icon="edit",
             variant="outlined",
@@ -608,7 +607,7 @@ class ReportView(Viewer):
             sizing_mode="stretch_width",
             styles={"gap": "12px"},
         )
-        self._article = pmui.Paper(
+        self._article = pn.ui.Paper(
             self._header,
             self._blocks,
             variant="outlined",
@@ -886,7 +885,7 @@ class ReportView(Viewer):
             objects.append(
                 text_typography(caption, variant="body2", margin=0, sx={"color": "text.secondary"})
             )
-        return pmui.Paper(
+        return pn.ui.Paper(
             *objects,
             variant="outlined",
             margin=0,
@@ -1172,7 +1171,7 @@ class ReportView(Viewer):
 
     def _sync_heading(
         self,
-        heading: pmui.Typography,
+        heading: pn.ui.Typography,
         text: str,
         contents: bool = True,
         badge=None,
@@ -1319,7 +1318,7 @@ class ReportView(Viewer):
             self._node_key(instance_id),
         ]
         if framed:
-            wrapper = pmui.Paper(
+            wrapper = pn.ui.Paper(
                 *objects,
                 variant="outlined",
                 margin=0,
@@ -1401,7 +1400,7 @@ class ReportView(Viewer):
 
     def _comments_button(self, instance_id: str, count: int) -> Viewable:
         """Return the button under a node's block that opens its open comments."""
-        button = pmui.Button(
+        button = pn.ui.Button(
             label=f"{count} open comment{'s' if count != 1 else ''}",
             icon="chat_bubble_outline",
             variant="text",
@@ -1614,8 +1613,8 @@ class ReportView(Viewer):
             section.objects = objects
         return [section]
 
-    def _how_made_button(self, instance_id: str) -> pmui.Button:
-        how = pmui.Button(
+    def _how_made_button(self, instance_id: str) -> pn.ui.Button:
+        how = pn.ui.Button(
             label="How was this made?",
             variant="text",
             size="small",
@@ -1689,7 +1688,7 @@ class ReportView(Viewer):
             section.objects = objects
         return [section]
 
-    def _run_pending(self, turn_id: str, button: pmui.Button | None = None):
+    def _run_pending(self, turn_id: str, button: pn.ui.Button | None = None):
         editor = self.editor
         if editor.run_pending is None or editor.read_only or turn_id in editor.running_pending:
             return
@@ -1730,7 +1729,7 @@ class ReportView(Viewer):
             self.editor.show_turn_how_made(turn.id, title=self._block_label(block))
 
     def _block_how_made_row(self, block: dict, turn: AssetTurn) -> Viewable:
-        button = pmui.Button(
+        button = pn.ui.Button(
             label="How was this made?",
             icon="auto_awesome",
             variant="text",
@@ -1763,7 +1762,7 @@ class ReportView(Viewer):
         editor = self.editor
         runnable = editor.run_pending is not None and not editor.read_only
         running = turn.id in editor.running_pending
-        run = pmui.Button(
+        run = pn.ui.Button(
             label="Running" if running else "Run",
             icon="play_arrow",
             variant="contained",
@@ -1789,7 +1788,7 @@ class ReportView(Viewer):
             step=1,
             styles={"flex": "1 1 220px", "min-width": "0"},
         )
-        return pmui.Paper(
+        return pn.ui.Paper(
             pn.FlexBox(
                 notice_icon("help", "warning"),
                 text,
@@ -1993,7 +1992,7 @@ class ReportView(Viewer):
         """Return the place to insert a block at *index*, after the block labelled *after*."""
         while len(self._slots) <= index:
             position = len(self._slots)
-            button = pmui.IconButton(
+            button = pn.ui.IconButton(
                 icon="add",
                 size="small",
                 margin=0,
@@ -2040,7 +2039,7 @@ class ReportView(Viewer):
         return f"question {turn.question}"[:80] if turn and turn.question else "question"
 
     def _make_item(self, kind: str, key: str | None) -> _EditItem:
-        menu = pmui.MenuButton(
+        menu = pn.ui.MenuButton(
             label="",
             icon="more_vert",
             icon_size="20px",
@@ -2062,7 +2061,7 @@ class ReportView(Viewer):
             visible=False,
             stylesheets=[AssetSheet("report-page-break")],
         )
-        handle = pmui.IconButton(
+        handle = pn.ui.IconButton(
             icon="drag_indicator",
             size="small",
             margin=(2, 0, 0, 0),
@@ -2090,7 +2089,7 @@ class ReportView(Viewer):
         )
         menu.on_click(lambda choice, item=item: self._on_menu(item, choice))
         if kind == "heading":
-            item.heading = pmui.TextInput(
+            item.heading = pn.ui.TextInput(
                 value="",
                 placeholder="Heading",
                 variant="standard",
@@ -2138,7 +2137,7 @@ class ReportView(Viewer):
             )
             layout.objects = [page_break, row]
             return item
-        item.label = pmui.Typography(
+        item.label = pn.ui.Typography(
             "",
             variant="caption",
             margin=0,
@@ -2169,7 +2168,7 @@ class ReportView(Viewer):
         )
         objects: list[Viewable] = [page_break, header, item.body]
         if kind == "node":
-            item.resize = pmui.IconButton(
+            item.resize = pn.ui.IconButton(
                 icon="drag_handle",
                 size="small",
                 margin=0,
@@ -2196,7 +2195,7 @@ class ReportView(Viewer):
                 stylesheets=[stylesheet("report-resize")],
             )
             objects.append(item.resize_row)
-            item.caption = pmui.TextInput(
+            item.caption = pn.ui.TextInput(
                 value="",
                 label="Caption",
                 placeholder="A line under the output",

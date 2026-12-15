@@ -11,7 +11,7 @@ from bokeh.models import ImportedStyleSheet
 from panel.io import resources
 from panel.io.resources import set_resource_mode
 from panel.models.markup import HTML
-from panel_material_ui.base import MaterialUIComponent
+from panel.ui.base import MaterialUIComponent
 from pyviz_comms import Comm
 from tornado.httpclient import AsyncHTTPClient
 

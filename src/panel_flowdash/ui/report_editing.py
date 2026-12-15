@@ -15,7 +15,6 @@ from __future__ import annotations
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
 from panel.viewable import Viewer
@@ -494,7 +493,7 @@ class TextBlockEditor(Viewer):
             stylesheets=list(stylesheets or []),
             css_classes=["fd-md"],
         )
-        self.insert_value = pmui.Button(
+        self.insert_value = pn.ui.Button(
             label="Insert value",
             icon="data_object",
             end_icon="arrow_drop_down",
@@ -505,7 +504,7 @@ class TextBlockEditor(Viewer):
             css_classes=["fd-insert-value"],
         )
         self.insert_value.on_click(self._open_values)
-        self.value_list = pmui.MenuList(
+        self.value_list = pn.ui.MenuList(
             items=[],
             dense=True,
             highlight=False,
@@ -515,7 +514,7 @@ class TextBlockEditor(Viewer):
             css_classes=["fd-insert-value-list"],
             on_click=self._on_value,
         )
-        self.value_popup = pmui.Popup(
+        self.value_popup = pn.ui.Popup(
             self.value_list,
             anchor_origin={"horizontal": "left", "vertical": "bottom"},
             transform_origin={"horizontal": "left", "vertical": "top"},
@@ -524,7 +523,7 @@ class TextBlockEditor(Viewer):
             css_classes=["fd-insert-value-popup"],
             stylesheets=menu_stylesheets(),
         )
-        self.done = pmui.Button(
+        self.done = pn.ui.Button(
             label="Done", size="small", variant="text", margin=0, css_classes=["fd-text-done"]
         )
         self.done.on_click(lambda _event: self.close())
@@ -720,7 +719,7 @@ class InsertBar(Viewer):
             ("group", "workspaces", "Group"),
             ("ask", "auto_awesome", "Ask AI"),
         ):
-            button = pmui.Button(
+            button = pn.ui.Button(
                 label=label,
                 icon=icon,
                 size="small",
@@ -732,11 +731,11 @@ class InsertBar(Viewer):
             button.on_click(lambda _event, kind=kind: self._pick(kind))
             kinds.append(button)
         self._kinds = dict(zip(("heading", "text", "node", "group", "ask"), kinds, strict=True))
-        close = pmui.IconButton(
+        close = pn.ui.IconButton(
             icon="close", size="small", description="Close", margin=0, sx=_TOOL_SX
         )
         close.on_click(lambda _event: self._on_close())
-        self.find = pmui.TextInput(
+        self.find = pn.ui.TextInput(
             placeholder="Find a node by title",
             label="Find a node",
             size="small",
@@ -744,13 +743,13 @@ class InsertBar(Viewer):
             sizing_mode="stretch_width",
         )
         self.find.param.watch(self._sync_nodes, "value_input")
-        self.node_list = pmui.MenuList(
+        self.node_list = pn.ui.MenuList(
             items=[], dense=True, margin=0, sizing_mode="stretch_width", on_click=self._on_node
         )
-        self.group_list = pmui.MenuList(
+        self.group_list = pn.ui.MenuList(
             items=[], dense=True, margin=0, sizing_mode="stretch_width", on_click=self._on_group
         )
-        self.question = pmui.TextInput(
+        self.question = pn.ui.TextInput(
             placeholder="Describe what to add to the report…",
             size="small",
             margin=0,
@@ -759,7 +758,7 @@ class InsertBar(Viewer):
         )
         self.question.param.watch(lambda _event: self._ask(), "enter_pressed")
         self._model_slot = pn.Row(margin=0, visible=False, css_classes=["fd-insert-ask-model"])
-        ask_cancel = pmui.Button(
+        ask_cancel = pn.ui.Button(
             label="Cancel",
             size="small",
             variant="text",
@@ -768,7 +767,7 @@ class InsertBar(Viewer):
             css_classes=["fd-insert-ask-cancel"],
         )
         ask_cancel.on_click(lambda _event: self._on_close())
-        ask = pmui.Button(
+        ask = pn.ui.Button(
             label="Ask",
             icon="auto_awesome",
             size="small",
@@ -779,7 +778,7 @@ class InsertBar(Viewer):
         )
         ask.on_click(lambda _event: self._ask())
         self.ask_keys = AskPromptKeys(on_cancel=self._on_close)
-        self.empty = pmui.Typography(
+        self.empty = pn.ui.Typography(
             "", variant="body2", margin=(4, 0), sx={"color": "text.secondary"}
         )
         self._node_panel = pn.Column(
@@ -806,9 +805,9 @@ class InsertBar(Viewer):
             styles={"gap": "8px"},
             visible=False,
         )
-        self._layout = pmui.Paper(
+        self._layout = pn.ui.Paper(
             pn.FlexBox(
-                pmui.Typography(
+                pn.ui.Typography(
                     "Insert", variant="caption", margin=0, sx={"color": "text.secondary"}
                 ),
                 *kinds,

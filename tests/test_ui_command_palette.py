@@ -5,7 +5,6 @@ import sys
 from types import SimpleNamespace
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 from panel.util import edit_readonly
 
@@ -74,7 +73,7 @@ def _item(controller, item_id):
 class TestPlacement:
     async def test_fills_the_shell_search_slot(self, app):
         palette = app._command_palette.palette
-        assert isinstance(palette, pmui.CommandPalette)
+        assert isinstance(palette, pn.ui.CommandPalette)
         assert app._shell.search_slot.objects == [palette]
         assert palette.placeholder == PLACEHOLDER == "Search dashboards, components and actions"
         assert [
@@ -681,7 +680,7 @@ class TestMessages:
 
     async def test_click_and_shortcut(self):
         commands = []
-        palette = pmui.CommandPalette(
+        palette = pn.ui.CommandPalette(
             items=[{"id": "action:home", "label": "All dashboards"}],
             shortcuts=[{"id": "save", "label": "Save", "keys": ["Mod", "S"]}],
             on_click=lambda item: commands.append(item["id"]),
@@ -698,7 +697,7 @@ class TestMessages:
         assert commands == ["action:home", "shortcut:save"]
 
     async def test_without_handlers(self):
-        palette = pmui.CommandPalette()
+        palette = pn.ui.CommandPalette()
         palette._handle_msg({"type": "open"})
         palette._handle_msg({"type": "select", "index": 0, "id": "action:home", "label": "Home"})
         assert palette.items == []

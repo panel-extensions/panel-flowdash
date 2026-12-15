@@ -26,7 +26,6 @@ from contextlib import contextmanager
 import narwhals as nw
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -930,8 +929,8 @@ class FilterBar(Viewer):
         self._widgets: dict[str, tuple[t.Any, pn.Column]] = {}
         self._syncing = False
         self._pending = False
-        self._chips: dict[tuple[str, str], pmui.Chip] = {}
-        self._add = pmui.MenuButton(
+        self._chips: dict[tuple[str, str], pn.ui.Chip] = {}
+        self._add = pn.ui.MenuButton(
             label="Add filter",
             icon="filter_alt",
             items=[],
@@ -1016,7 +1015,7 @@ class FilterBar(Viewer):
             if cached is None or getattr(cached[0], "_fd_key", None) != key:
                 widget = self._make_widget(entry, kind, dtype)
                 widget._fd_key = key
-                remove = pmui.IconButton(
+                remove = pn.ui.IconButton(
                     icon="close",
                     description=f"Remove the {filter_label(entry)} filter",
                     size="small",
@@ -1091,7 +1090,7 @@ class FilterBar(Viewer):
         if kind == "range":
             span = self.filters.span(column)
             dates = span is not None and isinstance(span[0], (dt.date, pd.Timestamp))
-            cls = pmui.DateRangeSlider if dates else pmui.RangeSlider
+            cls = pn.ui.DateRangeSlider if dates else pn.ui.RangeSlider
             # A date slider needs its bounds from the start.
             bounds = {"start": span[0], "end": span[1], "value": span} if dates else {}
             widget = cls(
@@ -1099,7 +1098,7 @@ class FilterBar(Viewer):
             )
             widget.param.watch(lambda event: self._on_widget(column, event), "value_throttled")
         else:
-            widget = pmui.MultiChoice(
+            widget = pn.ui.MultiChoice(
                 label=label,
                 placeholder="All",
                 max_items=MAX_OPTIONS,
@@ -1139,7 +1138,7 @@ class FilterBar(Viewer):
             widget.options = list(dict.fromkeys([*options, *current]))
 
     def _show_value(self, widget, value):
-        if isinstance(widget, pmui.MultiChoice):
+        if isinstance(widget, pn.ui.MultiChoice):
             value = list(value or [])
             if widget.value != value:
                 widget.value = value
@@ -1151,7 +1150,7 @@ class FilterBar(Viewer):
         if value is not None:
             try:
                 lo, hi = value
-                if isinstance(widget, pmui.DateRangeSlider):
+                if isinstance(widget, pn.ui.DateRangeSlider):
                     bounds = (_to_datetime(lo, None), _to_datetime(hi, None))
                 else:
                     bounds = (_to_number(lo), _to_number(hi))
@@ -1168,7 +1167,7 @@ class FilterBar(Viewer):
         if self._syncing:
             return
         value = event.new
-        if isinstance(event.obj, pmui.MultiChoice):
+        if isinstance(event.obj, pn.ui.MultiChoice):
             value = list(value or []) or None
         elif value is not None:
             lo, hi = value

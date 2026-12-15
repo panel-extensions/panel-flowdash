@@ -15,7 +15,7 @@ import re
 import typing as t
 import weakref
 
-import panel_material_ui as pmui
+import panel as pn
 from panel.viewable import Viewer
 
 from panel_flowdash.config_choices import columns_of
@@ -108,20 +108,20 @@ class TransformOffer(Viewer):
         self._mapping: tuple[str, str, str, str] | None = None
         self._kind: str | None = None
         self._types: dict[str, str | None] = {}
-        self._message = pmui.Typography("", variant="body2", margin=(0, 0, 8, 0))
-        self._column = pmui.Select(
+        self._message = pn.ui.Typography("", variant="body2", margin=(0, 0, 8, 0))
+        self._column = pn.ui.Select(
             label="Column",
             options={},
             sizing_mode="stretch_width",
             stylesheets=[stylesheet("column-icon")],
         )
-        self._column_text = pmui.TextInput(
+        self._column_text = pn.ui.TextInput(
             label="Column", sizing_mode="stretch_width", visible=False
         )
-        self._how = pmui.Select(
+        self._how = pn.ui.Select(
             label="Aggregate", options=AGGREGATIONS, value="sum", sizing_mode="stretch_width"
         )
-        self._result = pmui.Typography(
+        self._result = pn.ui.Typography(
             "", variant="caption", margin=(4, 0, 0, 0), css_classes=["fd-offer-result"]
         )
         self._cancel = cancel_button()

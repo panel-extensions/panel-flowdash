@@ -1,4 +1,4 @@
-import panel_material_ui as pmui
+import panel as pn
 import pytest
 
 from panel_flowdash.ui.answer_card import AnswerCard
@@ -47,7 +47,7 @@ def test_each_role_has_its_size_and_the_full_radius(role):
 @pytest.mark.parametrize(("role", "selected", "variant", "bg", "color"), LOOKS)
 def test_each_role_has_its_look(role, selected, variant, bg, color):
     widget = chip("Label", role, selected=selected)
-    assert isinstance(widget, pmui.Chip)
+    assert isinstance(widget, pn.ui.Chip)
     assert widget.variant == variant
     assert widget.color == "default"
     assert widget.sx["bgcolor"] == bg

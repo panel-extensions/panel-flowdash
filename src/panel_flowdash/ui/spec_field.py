@@ -28,7 +28,6 @@ import typing as t
 from functools import partial
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
 from panel.layout import Column
@@ -188,10 +187,10 @@ class SpecEditor(CompositeWidget):
         self._changed: list = []
         self._controls: dict[str, tuple[SpecSetting, t.Any]] = {}
         self._spans: dict = {}
-        self._label = pmui.Typography(
+        self._label = pn.ui.Typography(
             self.label or "", variant="caption", sx=_CAPTION_SX, margin=0
         )
-        self.mode_toggle = pmui.RadioButtonGroup(
+        self.mode_toggle = pn.ui.RadioButtonGroup(
             options=MODES,
             value=self.mode,
             size="small",
@@ -232,12 +231,12 @@ class SpecEditor(CompositeWidget):
                 "border-radius": "4px",
             },
         )
-        self.status = pmui.Typography(
+        self.status = pn.ui.Typography(
             variant="caption", margin=(4, 0, 0, 0), css_classes=["fd-spec-status"]
         )
         self._goto = AceGoto()
         self._labels: dict[str, dict[str, t.Any]] = {}
-        self._notes = pmui.Typography(
+        self._notes = pn.ui.Typography(
             variant="caption",
             sx=_CAPTION_SX,
             margin=m(t=3),
@@ -339,11 +338,11 @@ class SpecEditor(CompositeWidget):
         if setting.doc:
             common["description"] = setting.doc
         if setting.widget == "switch":
-            return pmui.Switch(value=False, size="small", **common)
+            return pn.ui.Switch(value=False, size="small", **common)
         if setting.widget == "radio":
-            return pmui.RadioButtonGroup(options=[], size="small", sx=_RADIO_SX, **common)
+            return pn.ui.RadioButtonGroup(options=[], size="small", sx=_RADIO_SX, **common)
         if setting.widget == "select":
-            return pmui.Select(
+            return pn.ui.Select(
                 options=[],
                 size="small",
                 sizing_mode="stretch_width",
@@ -354,7 +353,7 @@ class SpecEditor(CompositeWidget):
         elif setting.widget == "number":
             widget = OptionalFloatInput
         else:
-            return pmui.TextInput(size="small", sizing_mode="stretch_width", **common)
+            return pn.ui.TextInput(size="small", sizing_mode="stretch_width", **common)
         return widget(
             value=None,
             size="small",
@@ -365,7 +364,7 @@ class SpecEditor(CompositeWidget):
 
     def _row(self, setting: SpecSetting, control: t.Any) -> pn.Row:
         """Lay a control out beside its label, as one row of the form."""
-        label = pmui.Typography(
+        label = pn.ui.Typography(
             "" if setting.widget == "switch" else setting.title,
             variant="body2",
             width=_LABEL_WIDTH,
@@ -388,7 +387,7 @@ class SpecEditor(CompositeWidget):
         for group, rows in groups.items():
             if group:
                 objects.append(
-                    pmui.Typography(
+                    pn.ui.Typography(
                         group,
                         variant="caption",
                         sx=_GROUP_SX,
@@ -590,7 +589,7 @@ class SpecEditor(CompositeWidget):
         rows: list = []
         if unknown:
             rows.append(
-                pmui.Typography(
+                pn.ui.Typography(
                     "Not in the form",
                     variant="caption",
                     sx=_GROUP_SX,
@@ -599,7 +598,7 @@ class SpecEditor(CompositeWidget):
                 )
             )
         for path in unknown:
-            link = pmui.Button(
+            link = pn.ui.Button(
                 label=f"Edit in {self.syntax_label}",
                 icon="edit_note",
                 variant="text",

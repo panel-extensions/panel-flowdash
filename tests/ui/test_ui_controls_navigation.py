@@ -1,6 +1,6 @@
 """UI tests for a dashboard's controls after moving between dashboards inside the app."""
 
-import panel_material_ui as pmui
+import panel as pn
 import pytest
 
 from panel_flowdash import AssetItem, MemoryAssetStore, register
@@ -20,12 +20,12 @@ pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference alrea
 
 @register(page=False, component=True, sidebar=True, title="State")
 def state_select(config):
-    return pmui.Select(label="State", options=["TX", "CA"], sizing_mode="stretch_both")
+    return pn.ui.Select(label="State", options=["TX", "CA"], sizing_mode="stretch_both")
 
 
 @register(page=False, component=True, sidebar=True, title="Project")
 def project_select(config):
-    return pmui.Select(label="Project", options=["Alpha", "Beta"], sizing_mode="stretch_both")
+    return pn.ui.Select(label="Project", options=["Alpha", "Beta"], sizing_mode="stretch_both")
 
 
 @register(page=False, component=True, title="Note")

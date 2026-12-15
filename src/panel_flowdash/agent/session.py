@@ -13,7 +13,6 @@ import uuid
 from collections.abc import Mapping
 
 import panel as pn
-import panel_material_ui as pmui
 from panel_agents import AgentDrawer, ModelChoice, RunState
 from panel_agents.adapters.pydantic_ai import ActionToolset, AgentRunner
 from panel_agents.events import RunError, RunStarted, ToolCallStart
@@ -348,7 +347,7 @@ class AgentSession:
         editor.run_pending = self.run_pending
         editor.ask_report = self.ask_report
         editor.ask_report_models = self._report_ask_models
-        self.history_notice = pmui.Alert(
+        self.history_notice = pn.ui.Alert(
             text_typography("", variant="body2", margin=0),
             severity="warning",
             variant="outlined",
@@ -356,7 +355,7 @@ class AgentSession:
             margin=(8, 12, 0, 12),
         )
         # Says that the assistant's request waits for the Explore view's to finish its edits.
-        self.wait_notice = pmui.Alert(
+        self.wait_notice = pn.ui.Alert(
             text_typography("", variant="body2", margin=0),
             severity="info",
             variant="outlined",

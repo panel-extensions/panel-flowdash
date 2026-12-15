@@ -2,7 +2,7 @@
 
 import itertools
 
-import panel_material_ui as pmui
+import panel as pn
 import pytest
 from bokeh.document import Document
 from panel.io.state import set_curdoc
@@ -78,7 +78,7 @@ class TestRevokedEditRights:
         with set_curdoc(Document()):
             app._editor._dashboard_bar._confirm_leave()
             save = next(
-                b for b in page_dialog().select(pmui.Button) if b.label == "Save and leave"
+                b for b in page_dialog().select(pn.ui.Button) if b.label == "Save and leave"
             )
             save.clicks += 1
 

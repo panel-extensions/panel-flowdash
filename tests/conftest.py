@@ -335,6 +335,14 @@ def server_cleanup():
 
 
 @pytest.fixture(autouse=True)
+def fresh_usage_ledgers(monkeypatch):
+    """Give each test its own ledgers, so preferences such as a hidden rail do not carry over."""
+    from panel_flowdash import ai
+
+    monkeypatch.setattr(ai, "_LEDGERS", {})
+
+
+@pytest.fixture(autouse=True)
 def no_model_lists(monkeypatch):
     """Keep model listing off the network; a test that wants lists replaces ``_fetch_body``."""
     from panel_flowdash import ai

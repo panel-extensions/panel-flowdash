@@ -13,10 +13,10 @@ from __future__ import annotations
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 from panel_agents import Mention
 
 from panel_flowdash.history import HistoryBusy
+from panel_flowdash.ui._material import Reveal
 from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.controls_bar import STICKY_CLASS
 from panel_flowdash.ui.text import escape_markdown, text_typography
@@ -79,7 +79,7 @@ class AddHandover:
             },
             styles={"flex": "1 1 auto", "min-width": "0", "overflow": "hidden"},
         )
-        self.undo_button = pmui.Button(
+        self.undo_button = pn.ui.Button(
             label="Undo",
             variant="text",
             size="small",
@@ -88,7 +88,7 @@ class AddHandover:
             styles={"flex-shrink": "0"},
             on_click=lambda _event: self.undo(),
         )
-        self.assistant_button = pmui.Button(
+        self.assistant_button = pn.ui.Button(
             label="Assistant",
             variant="text",
             size="small",
@@ -98,11 +98,11 @@ class AddHandover:
             styles={"flex-shrink": "0"},
             on_click=lambda _event: self.open_assistant(),
         )
-        self.notice = pmui.Row(
+        self.notice = pn.ui.Row(
             self._text,
             self.undo_button,
             self.assistant_button,
-            pmui.IconButton(
+            pn.ui.IconButton(
                 icon="close",
                 description="Dismiss",
                 size="small",
@@ -117,7 +117,7 @@ class AddHandover:
             stylesheets=[stylesheet("handover")],
             css_classes=["fd-added-notice"],
         )
-        self._scroll = pmui.Reveal(settled=True, sticky_class=STICKY_CLASS)
+        self._scroll = Reveal(settled=True, sticky_class=STICKY_CLASS)
         editor = session.app._editor
         editor._view.extend([self.notice, self._scroll])
         editor.param.watch(self._on_editable, "editable")

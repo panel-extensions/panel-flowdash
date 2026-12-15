@@ -10,7 +10,6 @@ import types
 from types import SimpleNamespace
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 from panel.command.serve import Serve as PanelServe
 
@@ -248,7 +247,7 @@ class TestSections:
         self, tmp_path, sections, monkeypatch
     ):
         def limits_view(project, editable):
-            return pmui.Typography(f"Limits {editable}")
+            return pn.ui.Typography(f"Limits {editable}")
 
         module = types.ModuleType("fd_admin_ext")
         module.LIMITS = ProjectSection(
@@ -692,7 +691,7 @@ def test_a_toolbar_centres_its_items_and_keeps_its_own_styles(served_stylesheets
     from panel_flowdash.admin.kit import heading, toolbar
 
     row = toolbar(
-        pn.pane.HTML("a"), pmui.Button(label="b"), styles={"gap": "8px"}, margin=(0, 0, 16, 0)
+        pn.pane.HTML("a"), pn.ui.Button(label="b"), styles={"gap": "8px"}, margin=(0, 0, 16, 0)
     )
     assert "/assets/admin-center.css" in row.stylesheets
     assert row.styles == {"align-items": "center", "flex-wrap": "wrap", "gap": "8px"}
@@ -712,7 +711,7 @@ def test_admin_page_and_toolbars_do_not_inherit_child_min_widths(tmp_path):
     from .fake_sources import FakeRegistry
 
     # Wrapping toolbars must not sum fixed-width children into a Bokeh min_width floor.
-    filters = toolbar(*(pmui.Select(options=["a"], width=170) for _ in range(5)))
+    filters = toolbar(*(pn.ui.Select(options=["a"], width=170) for _ in range(5)))
     assert filters.get_root(Document()).min_width == 0
 
     # No section's content sets a min-width floor wider than a phone.

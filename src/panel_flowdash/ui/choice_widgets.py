@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import typing as t
 
-import panel_material_ui as pmui
+import panel as pn
 import param
 
 from panel_flowdash.component_spec import widget_hint
@@ -55,15 +55,15 @@ class _ColumnIcons:
         super().__init__(**params)
 
 
-class ChoiceSelect(_ColumnIcons, _KeepValue, pmui.Select):
+class ChoiceSelect(_ColumnIcons, _KeepValue, pn.ui.Select):
     """A dropdown of a field's choices."""
 
 
-class ChoiceMultiSelect(_ColumnIcons, _KeepValue, pmui.MultiChoice):
+class ChoiceMultiSelect(_ColumnIcons, _KeepValue, pn.ui.MultiChoice):
     """A multi-select of a list field's choices."""
 
 
-class SuggestInput(_KeepValue, pmui.AutocompleteInput):
+class SuggestInput(_KeepValue, pn.ui.AutocompleteInput):
     """A text field suggesting a field's choices."""
 
 
@@ -82,13 +82,13 @@ class _ShowsNone:
         return props
 
 
-class OptionalIntInput(_ShowsNone, pmui.IntInput):
+class OptionalIntInput(_ShowsNone, pn.ui.IntInput):
     """An integer field that may be left empty."""
 
     value = param.Integer(default=None, allow_None=True)
 
 
-class OptionalFloatInput(_ShowsNone, pmui.FloatInput):
+class OptionalFloatInput(_ShowsNone, pn.ui.FloatInput):
     """A number field that may be left empty."""
 
     value = param.Number(default=None, allow_None=True)

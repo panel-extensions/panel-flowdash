@@ -7,7 +7,6 @@ import typing as t
 from collections.abc import Sequence
 
 import panel as pn
-import panel_material_ui as pmui
 from panel.util import edit_readonly
 
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
@@ -92,7 +91,7 @@ def toolbar(*objects, **params) -> pn.Row:
 def heading(text: str, *aside, margin=(24, 0, 8, 0)) -> pn.Row:
     """Return a section heading in overline style, with *aside* on the right."""
     return toolbar(
-        pmui.Typography(text, variant="overline", sx=HEADING_SX, margin=0),
+        pn.ui.Typography(text, variant="overline", sx=HEADING_SX, margin=0),
         pn.layout.HSpacer(),
         *aside,
         margin=margin,
@@ -156,7 +155,7 @@ class Table(pn.viewable.Viewer):
         header = pn.Row(
             *(
                 _sized(
-                    pmui.Typography(title, sx=_HEADER_SX, margin=0)
+                    pn.ui.Typography(title, sx=_HEADER_SX, margin=0)
                     if isinstance(title, str)
                     else title,
                     width,
@@ -177,7 +176,7 @@ class Table(pn.viewable.Viewer):
             css_classes=["flowdash-admin-table-body"],
         )
         parts = [p for p in (toolbar, body, footer) if p is not None]
-        self._layout = pmui.Paper(
+        self._layout = pn.ui.Paper(
             *parts,
             variant="outlined",
             margin=0,
@@ -238,10 +237,10 @@ def _css(key: str) -> str:
     return "".join(c if c.isalnum() else "-" for c in key).strip("-").lower()
 
 
-def caption(text: str, **params) -> pmui.Typography:
+def caption(text: str, **params) -> pn.ui.Typography:
     """Return secondary caption text."""
     params.setdefault("margin", 0)
-    return pmui.Typography(
+    return pn.ui.Typography(
         text,
         variant="caption",
         sx={"color": "text.secondary", "letterSpacing": "0.25px"},

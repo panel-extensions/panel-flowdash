@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from functools import partial
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
 from panel.viewable import Viewer
@@ -215,7 +214,7 @@ class StatusBar(Viewer):
     def __init__(self, **params):
         super().__init__(**params)
         flow = self.editor._flow
-        self.issues_button = pmui.Button(
+        self.issues_button = pn.ui.Button(
             label="All outputs up to date",
             icon="check_circle",
             icon_size="16px",
@@ -236,7 +235,7 @@ class StatusBar(Viewer):
             stylesheets=[stylesheet("phone-touch")],
         )
         self.issues_button.on_click(self._on_issues_clicked)
-        self.counts = pmui.Typography(
+        self.counts = pn.ui.Typography(
             variant="caption",
             margin=(0, 12),
             styles={"flex": "none"},
@@ -250,21 +249,21 @@ class StatusBar(Viewer):
             styles={"flex": "none"},
             stylesheets=[AssetSheet("status-keys")],
         )
-        self.zoom = pmui.Typography(
+        self.zoom = pn.ui.Typography(
             variant="caption",
             margin=m(r=2, l=3),
             align="center",
             styles={"flex": "none"},
             sx=_NOWRAP,
         )
-        self.grid_label = pmui.Typography(
+        self.grid_label = pn.ui.Typography(
             f"{GRID_COLUMNS}-column grid",
             variant="caption",
             margin=(0, 12, 0, 0),
             styles={"flex": "none"},
             sx=_NOWRAP,
         )
-        self.minimap_toggle = pmui.ToggleIcon(
+        self.minimap_toggle = pn.ui.ToggleIcon(
             icon="map",
             active_icon="map",
             value=flow.show_minimap,
@@ -284,7 +283,7 @@ class StatusBar(Viewer):
         )
         self.minimap_toggle.link(flow, value="show_minimap", bidirectional=True)
         settings = self.editor.settings
-        self.preview_toggle = pmui.Toggle(
+        self.preview_toggle = pn.ui.Toggle(
             label="Previews",
             icon="preview",
             icon_size="18px",
@@ -306,7 +305,7 @@ class StatusBar(Viewer):
         self._syncing_collapse = False
         # Pressed while every card is collapsed. Its name stays fixed (WCAG 2.5.3, the tooltip
         # becomes the accessible name) and aria-pressed carries the state.
-        self.collapse_toggle = pmui.Toggle(
+        self.collapse_toggle = pn.ui.Toggle(
             label="Collapse all",
             icon="unfold_less",
             icon_size="18px",

@@ -1,4 +1,4 @@
-"""The top bar's breadcrumb, built on ``panel_material_ui.NestedBreadcrumbs``.
+"""The top bar's breadcrumb, built on ``panel.ui.NestedBreadcrumbs``.
 
 The shell computes the trail from FlowDash's route table and any section's
 ``crumbs()`` hook, each segment with its link and its siblings. This module
@@ -14,7 +14,6 @@ from collections.abc import Callable
 from functools import partial
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 
 from panel_flowdash.ui.compiled import stylesheet
@@ -178,7 +177,7 @@ def build_items(
 
 
 class Breadcrumb(pn.viewable.Viewer):
-    """The top bar's breadcrumb trail, backed by ``pmui.NestedBreadcrumbs``.
+    """The top bar's breadcrumb trail, backed by ``pn.ui.NestedBreadcrumbs``.
 
     Each segment is a dict with ``label``, ``path`` (the route its label opens,
     or None), ``href`` (the same route as a link, for a new tab), ``icon`` and
@@ -225,7 +224,7 @@ class Breadcrumb(pn.viewable.Viewer):
         # Bumped by every selection, click and route sync, so that a reconcile
         # scheduled before a newer one of them cannot put an old trail back.
         self._reconcile_epoch = 0
-        self._widget = pmui.NestedBreadcrumbs(
+        self._widget = pn.ui.NestedBreadcrumbs(
             items=[],
             active=None,
             auto_descend=False,
@@ -259,8 +258,8 @@ class Breadcrumb(pn.viewable.Viewer):
         return self._widget
 
     @property
-    def widget(self) -> pmui.NestedBreadcrumbs:
-        """The underlying ``pmui.NestedBreadcrumbs`` widget."""
+    def widget(self) -> pn.ui.NestedBreadcrumbs:
+        """The underlying ``pn.ui.NestedBreadcrumbs`` widget."""
         return self._widget
 
     @property

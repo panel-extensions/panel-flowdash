@@ -5,7 +5,6 @@ from dataclasses import replace
 from unittest.mock import MagicMock
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from bokeh.document import Document
@@ -45,7 +44,7 @@ class Unit(pn.viewable.Viewer):
         return self.unit
 
     def __panel__(self):
-        return pmui.Select(label="Unit", options=["kW", "MW"], value=self.unit)
+        return pn.ui.Select(label="Unit", options=["kW", "MW"], value=self.unit)
 
 
 COMPONENTS = {"t/chart": Chart, "t/unit": Unit}

@@ -7,7 +7,6 @@ import re
 import weakref
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -23,7 +22,7 @@ from panel_flowdash.ui.number_widgets import format_problem, thresholds_problems
 from panel_flowdash.views import VIEW_COMPONENTS
 
 _COMMON_CONFIG = ["label", "description", "min_widget_width"]
-_SLIDER_FORMAT = pmui.FloatSlider.param.format.default
+_SLIDER_FORMAT = pn.ui.FloatSlider.param.format.default
 _INT_FORMAT = "0"
 _COLORS = ["primary", "secondary", "success", "warning", "danger"]
 _ISO_DATE = r"^(\d{4}-\d{2}-\d{2})?$"
@@ -191,7 +190,7 @@ class Select(_OptionsWidget):
     _widget_config = ("searchable", "variant", "size")
 
     def _build_widget(self):
-        return pmui.Select(sizing_mode="stretch_width")
+        return pn.ui.Select(sizing_mode="stretch_width")
 
     @param.output(param.Parameter)
     @param.depends("value")
@@ -238,7 +237,7 @@ class MultiChoice(_OptionsWidget):
     _converted_config = ("max_items",)
 
     def _build_widget(self):
-        return pmui.MultiChoice(sizing_mode="stretch_width")
+        return pn.ui.MultiChoice(sizing_mode="stretch_width")
 
     def _sync_widget(self, *events):
         super()._sync_widget(*events)
@@ -301,12 +300,12 @@ class RadioGroup(_OptionsWidget):
 
     def _build_widget(self):
         if self.style == "buttons":
-            return pmui.RadioButtonGroup(sizing_mode="stretch_width")
-        return pmui.RadioBoxGroup(sizing_mode="stretch_width")
+            return pn.ui.RadioButtonGroup(sizing_mode="stretch_width")
+        return pn.ui.RadioBoxGroup(sizing_mode="stretch_width")
 
     def _sync_widget(self, *events):
         super()._sync_widget(*events)
-        if isinstance(self._widget, pmui.RadioButtonGroup):
+        if isinstance(self._widget, pn.ui.RadioButtonGroup):
             self._widget.orientation = self.orientation
         else:
             self._widget.inline = self.orientation == "horizontal"
@@ -440,7 +439,7 @@ class Slider(_BoundedSlider):
     value = param.Number(default=0)
 
     def _build_widget(self):
-        return pmui.FloatSlider(
+        return pn.ui.FloatSlider(
             start=min(self.default_start, self.default_end),
             end=max(self.default_start, self.default_end),
             value=self.default_value,
@@ -515,7 +514,7 @@ class RangeSlider(_BoundedSlider):
     value = param.Range(default=(0, 100))
 
     def _build_widget(self):
-        return pmui.RangeSlider(
+        return pn.ui.RangeSlider(
             start=0,
             end=100,
             value=(0, 100),
@@ -581,7 +580,7 @@ class NumberInput(_NumberWidget):
     _widget_config = ("variant", "size")
 
     def _build_widget(self):
-        return pmui.FloatInput(value=self.default_value, step=1, sizing_mode="stretch_width")
+        return pn.ui.FloatInput(value=self.default_value, step=1, sizing_mode="stretch_width")
 
     def __init__(self, **params):
         params.setdefault("value", params.get("default_value", 0))
@@ -663,7 +662,7 @@ class Toggle(_WidgetComponent):
         super().__init__(**params)
 
     def _build_widget(self):
-        widget = pmui.Checkbox if self.style == "checkbox" else pmui.Switch
+        widget = pn.ui.Checkbox if self.style == "checkbox" else pn.ui.Switch
         return widget(value=self._value, sizing_mode="stretch_width")
 
     @param.depends("default_value", watch=True)
@@ -723,7 +722,7 @@ class TextInput(_WidgetComponent):
         super().__init__(**params)
 
     def _build_widget(self):
-        return pmui.TextInput(value=self._value, sizing_mode="stretch_width")
+        return pn.ui.TextInput(value=self._value, sizing_mode="stretch_width")
 
     def _link_widget(self):
         super()._link_widget()
@@ -841,7 +840,7 @@ class DateRange(_WidgetComponent):
     _widget_config = ("variant", "size")
 
     def _build_widget(self):
-        return pmui.DateRangePicker(sizing_mode="stretch_width")
+        return pn.ui.DateRangePicker(sizing_mode="stretch_width")
 
     def __init__(self, **params):
         super().__init__(**params)

@@ -31,7 +31,6 @@ from functools import cache, partial
 from types import MappingProxyType
 
 import panel as pn
-import panel_material_ui as pmui
 import panel_reactflow as pr
 import param
 from panel.layout.base import ListLike
@@ -3449,7 +3448,7 @@ class FlowDash(Viewer):
         if value is None:
             return markdown_pane("*No value yet*", margin=0)
         if is_failure(value):
-            return pmui.Alert(
+            return pn.ui.Alert(
                 text_typography(failure_text(value), variant="body2", margin=0),
                 severity="error",
                 variant="outlined",
@@ -3476,7 +3475,7 @@ class FlowDash(Viewer):
                 head_pd = queryable.to_frame(limit=10).to_pandas()
                 cols = len(queryable.schema())
             except Exception as exc:
-                return pmui.Alert(
+                return pn.ui.Alert(
                     text_typography(
                         failure_text(param.ReactiveError(exc)), variant="body2", margin=0
                     ),
@@ -3625,7 +3624,7 @@ class FlowDash(Viewer):
             notice = f"Waiting for {', '.join(missing)}; the outputs may not be computed yet."
             objects.append(text_alert(notice, severity="info", margin=m(b=3)))
         objects.append(
-            pmui.Tabs(
+            pn.ui.Tabs(
                 *self._inspection_sections(instance_id, spec),
                 margin=0,
                 sizing_mode="stretch_width",
@@ -4228,7 +4227,7 @@ class FlowDash(Viewer):
         """Give a failure overlay a button that shows its node in the editor."""
         if not isinstance(view, FailureOverlay) or view.actions:
             return
-        button = pmui.Button(
+        button = pn.ui.Button(
             label="Show in editor",
             icon="account_tree",
             size="small",
@@ -5061,7 +5060,7 @@ class FlowDash(Viewer):
         bar.fullscreen_button.css_classes = [*bar.fullscreen_button.css_classes, toggle_class]
         # Wraps the editor's view once it is built; the bar's own button sits
         # inside it, the toolbar shows the health and an exit button.
-        self._fullscreen = pmui.Fullscreen(
+        self._fullscreen = pn.ui.Fullscreen(
             disabled=self.editable,
             placement="bottom-right",
             show_button=False,
@@ -9170,7 +9169,7 @@ class FlowDash(Viewer):
         self._popout_request = request = object()
         open_dialog(
             self.node_name(instance_id),
-            pmui.LinearProgress(variant="indeterminate", sizing_mode="stretch_width"),
+            pn.ui.LinearProgress(variant="indeterminate", sizing_mode="stretch_width"),
             width="xlarge",
         )
 
@@ -9222,7 +9221,7 @@ class FlowDash(Viewer):
         else:
             caption = summarize_value(value)
             body = self._value_preview(value)
-        header = pmui.Typography(
+        header = pn.ui.Typography(
             caption, variant="caption", margin=(0, 0, 8, 0), sx={"color": "text.secondary"}
         )
         open_dialog(
@@ -12584,7 +12583,7 @@ class FlowDash(Viewer):
     def _show_save_conflict(self):
         """Offer to reload the stored dashboard or save the canvas as a copy."""
         keep = cancel_button("Keep editing")
-        reload = pmui.Button(label="Reload", color="error", variant="text")
+        reload = pn.ui.Button(label="Reload", color="error", variant="text")
         copy = primary_button("Save as copy")
         # Under threaded Panel two clicks can be dispatched concurrently, and a
         # second "Save as copy" must not create a second copy.

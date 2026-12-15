@@ -1,6 +1,6 @@
 import time
 
-import panel_material_ui as pmui
+import panel as pn
 import pytest
 from panel.tests.util import wait_until
 from panel_agents import StepList
@@ -32,7 +32,7 @@ def _serve(page, **params):
     view.on_action(lambda kind, msg: events.append((kind, msg)))
     frames = []
     page.on("websocket", lambda ws: ws.on("framereceived", lambda f: frames.append(len(f))))
-    serve_component(page, pmui.Page(main=[view]))
+    serve_component(page, pn.ui.Page(main=[view]))
     return view, events, frames
 
 

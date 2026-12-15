@@ -16,7 +16,6 @@ import re
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel_agents.components.approval import ApprovalCard
 
@@ -87,14 +86,14 @@ class ChatApprovalCard(ApprovalCard):
             margin=(0, 4),
             css_classes=["fd-approval-status"],
         )
-        self._why = pmui.Typography(
+        self._why = pn.ui.Typography(
             why_it_asks(self.request.tool_name),
             variant="body2",
             color="text.secondary",
             margin=(0, 4, 8, 4),
             css_classes=["fd-approval-why"],
         )
-        self._note = pmui.Typography(
+        self._note = pn.ui.Typography(
             "",
             variant="body2",
             color="text.secondary",
@@ -104,7 +103,7 @@ class ChatApprovalCard(ApprovalCard):
         )
         # The note and the buttons share a line, and the buttons wrap under it when narrow.
         self._actions_row.objects = [
-            pmui.FlexBox(
+            pn.ui.FlexBox(
                 self._note,
                 pn.Row(self._deny, self._approve, margin=0, styles={"margin-left": "auto"}),
                 flex_wrap="wrap",

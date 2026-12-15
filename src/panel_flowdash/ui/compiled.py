@@ -31,10 +31,12 @@ from panel.io.state import state
 from panel.models.esm import ReactComponent
 from panel.pane import HTML
 from panel.reactive import Reactive
+from panel.ui.base import MaterialUIComponent
 from panel.util import base_version
 from panel.viewable import Viewable
-from panel_material_ui.base import CDN_DIST as MUI_CDN_DIST, MaterialUIComponent
 from pyviz_comms import Comm
+
+from panel_flowdash.ui._material import CDN_DIST as MUI_CDN_DIST
 
 logger = logging.getLogger(__name__)
 

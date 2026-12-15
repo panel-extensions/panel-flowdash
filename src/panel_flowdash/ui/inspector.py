@@ -18,7 +18,6 @@ import weakref
 from functools import partial
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.io.state import set_curdoc
 from panel.viewable import Viewer
@@ -188,8 +187,8 @@ _DENSE_SX = {
     },
 }
 
-_NUMBER_FIELDS = (pmui.IntInput, pmui.FloatInput)
-_LINE_FIELDS = (pmui.TextInput, pmui.Select, pmui.AutocompleteInput, *_NUMBER_FIELDS)
+_NUMBER_FIELDS = (pn.ui.IntInput, pn.ui.FloatInput)
+_LINE_FIELDS = (pn.ui.TextInput, pn.ui.Select, pn.ui.AutocompleteInput, *_NUMBER_FIELDS)
 
 _TABS_SX = {
     "& .MuiTabs-root": {
@@ -215,14 +214,14 @@ def _esc(text: str) -> str:
     return html.escape(text, quote=True)
 
 
-def _caption(text: str, sx: dict | None = None, **kwargs) -> pmui.Typography:
+def _caption(text: str, sx: dict | None = None, **kwargs) -> pn.ui.Typography:
     style = {"color": "text.secondary"}
     if sx:
         style.update(sx)
     return text_typography(text, variant="caption", sx=style, **kwargs)
 
 
-def _heading(text: str, margin=(16, 0, 4, 0), caps: bool = False) -> pmui.Typography:
+def _heading(text: str, margin=(16, 0, 4, 0), caps: bool = False) -> pn.ui.Typography:
     sx = _CAPS_SX if caps else _SECTION_SX
     return text_typography(text, variant="subtitle2", margin=margin, sx=sx)
 
@@ -284,7 +283,7 @@ def _port_heading(port, margin) -> Viewable:
     )
     if not port.type:
         return pn.Row(heading, margin=margin)
-    return pmui.Tooltip(
+    return pn.ui.Tooltip(
         object=heading, title=f"Type: {port.type}", placement="left", margin=margin
     )
 
@@ -702,7 +701,7 @@ class Inspector(Viewer):
         # Watchers following the shown component, released when it is replaced.
         self._releases: list[t.Callable[[], None]] = []
         self._shown: tuple[str, str] | None = None
-        self._status_dot: pmui.Tooltip | None = None
+        self._status_dot: pn.ui.Tooltip | None = None
         self._status_dot_pane: pn.pane.HTML | None = None
         self._status_line: pn.pane.HTML | None = None
         self._status_info: tuple[str, str] = ("Up to date", "success")
@@ -714,7 +713,7 @@ class Inspector(Viewer):
         self._no_settings = False
         self._data_column: pn.Column | None = None
         self._data_view: tuple[str, ComponentSpec] | None = None
-        self._node_tabs: pmui.Tabs | None = None
+        self._node_tabs: pn.ui.Tabs | None = None
         self._doc = None
         self._data_generation = 0
         self._data_pending = False
@@ -755,14 +754,14 @@ class Inspector(Viewer):
         self._choices_again = False
         self._form_key: tuple = ()
 
-        self.collapse_button = pmui.IconButton(
+        self.collapse_button = pn.ui.IconButton(
             icon="keyboard_double_arrow_right",
             description="Hide inspector",
             size="small",
             margin=(8, 4, 0, 0),
             align="end",
         )
-        self.expand_button = pmui.IconButton(
+        self.expand_button = pn.ui.IconButton(
             icon="keyboard_double_arrow_left",
             description="Show inspector",
             size="small",
@@ -775,10 +774,10 @@ class Inspector(Viewer):
         # header and tabs stay put while its tab scrolls, and any other view scrolls
         # here. In the sheet it follows its contents' height instead, so what follows
         # the tabs moves down as a form grows.
-        self._body = pmui.Column(
+        self._body = pn.ui.Column(
             sizing_mode="stretch_both", scroll="y-auto", margin=(0, 16, 16, 16)
         )
-        self._panel = pmui.Column(
+        self._panel = pn.ui.Column(
             self.collapse_button,
             self._body,
             self.expand_button,
@@ -1041,7 +1040,7 @@ class Inspector(Viewer):
             layout_panel.sync_bands()
             section = layout_panel.arrange_section
             if section.visible:
-                objects += [pmui.Divider(margin=(12, 0, 12, 0)), section]
+                objects += [pn.ui.Divider(margin=(12, 0, 12, 0)), section]
         objects.append(self._issue_list(canvas_issues(editor)))
         if layout_panel is not None and not self.sheet and editor.editable:
             layout_panel.refresh()
@@ -1137,7 +1136,7 @@ class Inspector(Viewer):
         if description:
             # A button, so keyboard focus opens its tooltip like hover does.
             sub_parts.append(
-                pmui.IconButton(
+                pn.ui.IconButton(
                     icon="info_outline",
                     icon_size="15px",
                     description=description,
@@ -1178,7 +1177,7 @@ class Inspector(Viewer):
             margin=0,
             stylesheets=[AssetSheet("inspector-header")],
         )
-        self._status_dot = pmui.Tooltip(
+        self._status_dot = pn.ui.Tooltip(
             object=self._status_dot_pane,
             title="Up to date",
             arrow=True,
@@ -1189,7 +1188,7 @@ class Inspector(Viewer):
         row_items: list[Viewable] = [_header_icon(icon), title_stack, self._status_dot]
         if edit is not None:
             edit_icon, edit_label, on_edit = edit
-            edit_btn = pmui.IconButton(
+            edit_btn = pn.ui.IconButton(
                 icon=edit_icon,
                 icon_size="18px",
                 description=edit_label,
@@ -1202,7 +1201,7 @@ class Inspector(Viewer):
             edit_btn.on_click(lambda _event: on_edit())
             row_items.append(edit_btn)
         if menu_items:
-            menu = pmui.MenuButton(
+            menu = pn.ui.MenuButton(
                 label="",
                 icon="more_vert",
                 icon_size="18px",
@@ -1221,7 +1220,7 @@ class Inspector(Viewer):
                 menu.on_click(on_menu)
             row_items.append(menu)
         if show_close:
-            close_btn = pmui.IconButton(
+            close_btn = pn.ui.IconButton(
                 icon="close",
                 icon_size="18px",
                 description="Hide inspector",
@@ -1233,7 +1232,7 @@ class Inspector(Viewer):
             )
             close_btn.on_click(lambda _event: self.fold(True))
             row_items.append(close_btn)
-        row = pmui.Row(
+        row = pn.ui.Row(
             *row_items,
             sizing_mode="stretch_width",
             margin=0,
@@ -1411,7 +1410,7 @@ class Inspector(Viewer):
                 sizing_mode="stretch_width",
             )
         ]
-        button = pmui.Button(
+        button = pn.ui.Button(
             label="Group",
             icon="workspaces",
             variant="outlined",
@@ -1422,7 +1421,7 @@ class Inspector(Viewer):
         button.on_click(lambda _event: self._group(instance_ids))
         objects.append(button)
         if editor.may_move():
-            move_button = pmui.Button(
+            move_button = pn.ui.Button(
                 label="Move to…",
                 icon="drive_file_move",
                 variant="outlined",
@@ -1430,7 +1429,7 @@ class Inspector(Viewer):
                 sx={"textTransform": "none"},
                 css_classes=["fd-selection-move"],
             )
-            copy_button = pmui.Button(
+            copy_button = pn.ui.Button(
                 label="Copy to…",
                 icon="file_copy",
                 variant="outlined",
@@ -1461,7 +1460,7 @@ class Inspector(Viewer):
         group = editor._groups[group_id]
         names = {i["instance_id"]: editor.node_name(i["instance_id"]) for i in editor._tile_items}
         inputs, outputs = editor._group_ports(group)
-        label = pmui.TextInput(
+        label = pn.ui.TextInput(
             label="Label",
             value=group.title,
             sizing_mode="stretch_width",
@@ -1502,7 +1501,7 @@ class Inspector(Viewer):
                 objects.append(_caption(f"{port.label}: {ends}", margin=(0, 0, 2, 0)))
         objects.append(_heading("Components"))
         objects.append(_caption(", ".join(names.get(n, n) for n in group.nodes), margin=0))
-        ungroup = pmui.Button(
+        ungroup = pn.ui.Button(
             label="Ungroup",
             icon="layers_clear",
             variant="text",
@@ -1511,7 +1510,7 @@ class Inspector(Viewer):
         )
         ungroup.on_click(lambda _event: editor.ungroup(group_id))
         count = len(group.nodes)
-        delete = pmui.Button(
+        delete = pn.ui.Button(
             label=f"Delete group and its {count} component{'' if count == 1 else 's'}",
             icon="delete_outline",
             color="error",
@@ -1650,7 +1649,7 @@ class Inspector(Viewer):
             self._pending_tab = None
         if tab not in self._tab_labels:
             tab = SETTINGS
-        tabs = pmui.Tabs(
+        tabs = pn.ui.Tabs(
             *((label, self._tab_page(page)) for label, page in pages),
             active=self._tab_labels.index(tab),
             dynamic=True,
@@ -1743,7 +1742,7 @@ class Inspector(Viewer):
         """Small one-line text input under the header for editing the node's description."""
         editor = self.editor
         current = editor.node_description(instance_id)
-        field = pmui.TextInput(
+        field = pn.ui.TextInput(
             value=current,
             placeholder="Add a description...",
             variant="standard",
@@ -1884,7 +1883,7 @@ class Inspector(Viewer):
             if here
             else "Specs open in the code panel under the canvas."
         )
-        move = pmui.Button(
+        move = pn.ui.Button(
             label="Open in sidecar",
             icon="view_sidebar",
             variant="outlined",
@@ -1927,7 +1926,7 @@ class Inspector(Viewer):
             self._history_release = span.release
         heading = [_caption(caption, margin=(0, 0, 8, 0), css_classes=["fd-history-caption"])]
         if self._history_turn is not None:
-            back = pmui.Button(
+            back = pn.ui.Button(
                 label="Back to how it was made",
                 variant="text",
                 size="small",
@@ -2099,8 +2098,8 @@ class Inspector(Viewer):
         return pn.Column(*objects, margin=0, sizing_mode="stretch_width")
 
     @staticmethod
-    def _choices_progress() -> pmui.LinearProgress:
-        return pmui.LinearProgress(
+    def _choices_progress() -> pn.ui.LinearProgress:
+        return pn.ui.LinearProgress(
             variant="indeterminate",
             visible=False,
             sizing_mode="stretch_width",
@@ -2165,7 +2164,7 @@ class Inspector(Viewer):
             if isinstance(widget, (CodeField, SpecEditor)):
                 continue
             widget.margin = (6, 0)
-            if not isinstance(widget, (pmui.Checkbox, pmui.Switch)):
+            if not isinstance(widget, (pn.ui.Checkbox, pn.ui.Switch)):
                 _dense(widget)
         _pair_fields(form.layout)
         self._wire_code_fields(instance_id, form, widget_names)
@@ -2558,7 +2557,7 @@ class Inspector(Viewer):
             port_type = port_spec.type if port_spec else None
             return f"{label} ({port_type})" if port_type else label
 
-        disconnect = pmui.IconButton(
+        disconnect = pn.ui.IconButton(
             icon="link_off",
             description="Remove connection",
             size="small",

@@ -10,7 +10,6 @@ from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 
 from panel_flowdash.auth import Permission
@@ -44,7 +43,7 @@ CUSTOM = "Custom"
 
 # A one-line toggle of standard height, like the admin's choices.
 _CHOICE = {
-    "type": pmui.RadioButtonGroup,
+    "type": pn.ui.RadioButtonGroup,
     "button_style": "contained",
     "color": "primary",
     "size": "small",
@@ -228,12 +227,12 @@ class SettingsDialog(param.Parameterized):
         editor.param.watch(self._on_refresh_start, "refresh")
         editor.param.watch(self._on_refresh_end, "refresh", precedence=10**6)
 
-        self._subtitle = pmui.Typography(
+        self._subtitle = pn.ui.Typography(
             variant="caption", sx={"color": "text.secondary"}, margin=(0, 0, 8, 0)
         )
-        self._nav = pmui.MenuList(items=[], dense=True, sizing_mode="stretch_width", margin=0)
+        self._nav = pn.ui.MenuList(items=[], dense=True, sizing_mode="stretch_width", margin=0)
         self._nav.param.watch(self._on_nav, "active")
-        self._delete_button = pmui.Button(
+        self._delete_button = pn.ui.Button(
             label="Delete",
             icon="delete",
             color="error",
@@ -267,7 +266,7 @@ class SettingsDialog(param.Parameterized):
             styles={"min-width": "0", "flex": "1 1 320px"},
         )
 
-        self._footer_note = pmui.Typography(
+        self._footer_note = pn.ui.Typography(
             "Changes to sharing apply when you save.",
             variant="caption",
             sx={"color": "text.secondary"},
@@ -277,7 +276,7 @@ class SettingsDialog(param.Parameterized):
         self._save_button = primary_button("Save settings", align="center")
         self._cancel_button.on_click(lambda _event: self.dialog.param.update(open=False))
         self._save_button.on_click(self._on_save)
-        body = pmui.FlexBox(
+        body = pn.ui.FlexBox(
             nav,
             content,
             flex_wrap="wrap",
@@ -304,24 +303,24 @@ class SettingsDialog(param.Parameterized):
     # ------------------------------------------------------------------
 
     def _heading(self, text: str):
-        return pmui.Typography(
+        return pn.ui.Typography(
             text, variant="subtitle1", sx={"fontWeight": 500}, margin=(0, 0, 4, 0)
         )
 
     def _build_general(self):
-        self._title_input = pmui.TextInput(label="Name", sizing_mode="stretch_width")
+        self._title_input = pn.ui.TextInput(label="Name", sizing_mode="stretch_width")
         self._title_input.param.watch(self._on_title_input, "value_input")
-        self._description_input = pmui.TextAreaInput.from_param(
+        self._description_input = pn.ui.TextAreaInput.from_param(
             self._draft.param.description,
             helper_text="Shown under the title and on the dashboard card.",
             rows=2,
             auto_grow=True,
             sizing_mode="stretch_width",
         )
-        self._inspect_switch = pmui.Switch.from_param(
+        self._inspect_switch = pn.ui.Switch.from_param(
             self._draft.param.viewers_can_inspect, margin=(10, 10, 0, 10)
         )
-        self._inspect_help = pmui.Typography(
+        self._inspect_help = pn.ui.Typography(
             "People who may only view the dashboard get the inspect button on its tiles. "
             "Editors always do.",
             variant="caption",
@@ -330,13 +329,13 @@ class SettingsDialog(param.Parameterized):
         )
         extra = [name for name in self._draft.param if name not in ("name", *DEDICATED_SETTINGS)]
         widgets = {
-            name: {"type": pmui.Switch, "name": label}
+            name: {"type": pn.ui.Switch, "name": label}
             for name, label in TILE_SETTINGS.items()
             if name in extra
         }
         if "viewers_run_models" in extra:
             widgets["viewers_run_models"] = {
-                "type": pmui.Switch,
+                "type": pn.ui.Switch,
                 "name": "Viewers can run model nodes",
             }
         if "header_layout" in extra:
@@ -378,7 +377,7 @@ class SettingsDialog(param.Parameterized):
         )
 
     def _build_refresh(self):
-        self._refresh_choice = pmui.Pill(
+        self._refresh_choice = pn.ui.Pill(
             options=[*REFRESH_PRESETS, CUSTOM],
             value="Off",
             sizing_mode="stretch_width",
@@ -391,18 +390,18 @@ class SettingsDialog(param.Parameterized):
             },
         )
         self._refresh_choice.param.watch(self._on_refresh_choice, "value")
-        self._custom_period = pmui.NumberInput.from_param(
+        self._custom_period = pn.ui.NumberInput.from_param(
             self._draft.param.refresh_period, visible=False, width=200
         )
         self._draft.param.watch(self._on_draft_period, "refresh_period")
         if "tile_cards" in self._draft.param:
             self._draft.param.watch(self._sync_tile_titles, "tile_cards")
-        self._refresh_info = pmui.Typography(
+        self._refresh_info = pn.ui.Typography(
             variant="caption", sx={"color": "text.secondary"}, margin=(4, 10)
         )
         return pn.Column(
             self._heading("Refresh"),
-            pmui.Typography(
+            pn.ui.Typography(
                 "Reload every component's data on a schedule. Viewers can still refresh by hand.",
                 variant="body2",
                 sx={"color": "text.secondary"},
@@ -416,15 +415,15 @@ class SettingsDialog(param.Parameterized):
         )
 
     def _build_sharing(self):
-        self._link_input = pmui.TextInput(label="Link", sizing_mode="stretch_width")
-        self._copy_button = pmui.Button(
+        self._link_input = pn.ui.TextInput(label="Link", sizing_mode="stretch_width")
+        self._copy_button = pn.ui.Button(
             label="Copy link", icon="link", variant="outlined", align="center", margin=(10, 10)
         )
         self._copy_button.js_on_click(
             args={"link": self._link_input},
             code="navigator.clipboard?.writeText(link.data.value)",
         )
-        self._add_input = pmui.AutocompleteInput(
+        self._add_input = pn.ui.AutocompleteInput(
             label="Add people or groups",
             placeholder="Name, login or group",
             restrict=False,
@@ -434,14 +433,14 @@ class SettingsDialog(param.Parameterized):
         )
         self._add_input.param.watch(self._on_add, "value")
         self._people = pn.Column(sizing_mode="stretch_width", margin=(4, 0))
-        self._everyone_switch = pmui.Switch(label="", margin=(0, 10), align="center")
+        self._everyone_switch = pn.ui.Switch(label="", margin=(0, 10), align="center")
         self._everyone_switch.param.watch(self._on_everyone, "value")
-        self._everyone_help = pmui.Typography(
+        self._everyone_help = pn.ui.Typography(
             variant="caption", sx={"color": "text.secondary"}, margin=(0, 10)
         )
         self._everyone_row = pn.Row(
             pn.Column(
-                pmui.Typography(
+                pn.ui.Typography(
                     "Everyone in the project can view", variant="subtitle2", margin=(0, 10)
                 ),
                 self._everyone_help,
@@ -733,20 +732,20 @@ class SettingsDialog(param.Parameterized):
 
     def _person_row(self, entry: ShareEntry):
         if entry.role == "blocked":
-            avatar = pmui.Avatar(":material/block:", sx={"bgcolor": "error.main"})
+            avatar = pn.ui.Avatar(":material/block:", sx={"bgcolor": "error.main"})
         elif entry.kind == "group":
-            avatar = pmui.Avatar(
+            avatar = pn.ui.Avatar(
                 ":material/groups:", sx={"bgcolor": "action.selected", "color": "text.primary"}
             )
         else:
-            avatar = pmui.Avatar(_initials(entry.name), sx={"bgcolor": "primary.main"})
+            avatar = pn.ui.Avatar(_initials(entry.name), sx={"bgcolor": "primary.main"})
         caption = []
         if entry.kind == "group":
             size = self._access.group_sizes.get(entry.name) if self._access else None
             caption.append(f"Group, {size} member{'s' * (size != 1)}" if size else "Group")
         if entry.role == "blocked":
             caption.append("always blocked, even if listed above")
-        role = pmui.Select(
+        role = pn.ui.Select(
             options={**{label: key for key, label in ROLE_LABELS.items()}, "Remove": REMOVE},
             value=entry.role,
             variant="standard",
@@ -794,10 +793,10 @@ class SettingsDialog(param.Parameterized):
             return
         you = " (you)" if access.owner in access.you else ""
         owner = self._row(
-            pmui.Avatar(_initials(access.owner), sx={"bgcolor": "secondary.main"}),
+            pn.ui.Avatar(_initials(access.owner), sx={"bgcolor": "secondary.main"}),
             f"{access.owner}{you}",
             "",
-            pmui.Typography(
+            pn.ui.Typography(
                 "Owner",
                 variant="body2",
                 sx={"color": "text.secondary"},

@@ -16,7 +16,6 @@ from dataclasses import dataclass
 from functools import partial
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.io.state import set_curdoc
 
@@ -79,13 +78,13 @@ def is_failure(value: t.Any) -> bool:
 # One dialog per served session. Once rendered, the dialog's models reference their
 # document, which would keep a weak key alive forever, so the entry is also dropped
 # explicitly when the session is destroyed.
-_dialogs: weakref.WeakKeyDictionary[Document, pmui.Dialog] = weakref.WeakKeyDictionary()
+_dialogs: weakref.WeakKeyDictionary[Document, pn.ui.Dialog] = weakref.WeakKeyDictionary()
 # Under threaded Panel two callbacks of one session may ask for the dialog at once.
 _dialogs_lock = threading.Lock()
 # The ``open`` watcher of the confirmation a dialog shows, until it is answered or replaced,
 # and the function that cancels it when another dialog replaces it.
 _confirmations: weakref.WeakKeyDictionary[
-    pmui.Dialog, tuple[param.parameterized.Watcher, Callable[[], None]]
+    pn.ui.Dialog, tuple[param.parameterized.Watcher, Callable[[], None]]
 ] = weakref.WeakKeyDictionary()
 
 
@@ -573,12 +572,12 @@ def notify(
         return
     # Panel's own notification area (notyf) renders messages as HTML, the
     # Material one as text; messages carry dashboard titles and file names.
-    if not isinstance(notifications, pmui.NotificationArea):
+    if not isinstance(notifications, pn.ui.NotificationArea):
         message = html.escape(message)
     getattr(notifications, severity)(message, duration=duration)
 
 
-def _forget_confirmation(dialog: pmui.Dialog, watcher=None) -> None:
+def _forget_confirmation(dialog: pn.ui.Dialog, watcher=None) -> None:
     with _dialogs_lock:
         current = _confirmations.get(dialog)
         if current is None or (watcher is not None and current[0] is not watcher):
@@ -587,7 +586,7 @@ def _forget_confirmation(dialog: pmui.Dialog, watcher=None) -> None:
     dialog.param.unwatch(current[0])
 
 
-def _replace_confirmation(dialog: pmui.Dialog) -> Callable[[], None]:
+def _replace_confirmation(dialog: pn.ui.Dialog) -> Callable[[], None]:
     """Detach the confirmation *dialog* shows, if any, because something replaces it.
 
     Returns the function that cancels it. The caller runs it once the replacement
@@ -603,7 +602,7 @@ def _replace_confirmation(dialog: pmui.Dialog) -> Callable[[], None]:
     return withdraw
 
 
-def page_dialog() -> pmui.Dialog | None:
+def page_dialog() -> pn.ui.Dialog | None:
     """Return the dialog shared by every component of the current session.
 
     The dialog is created on first use and released with the session. It must
@@ -622,7 +621,7 @@ def page_dialog() -> pmui.Dialog | None:
         if dialog is None:
             from panel_flowdash.ui.dialogs import DialogFocus, watch_open
 
-            dialog = _dialogs[doc] = pmui.Dialog(
+            dialog = _dialogs[doc] = pn.ui.Dialog(
                 open=False, show_close_button=True, sizing_mode="stretch_width"
             )
             watch_open(dialog, DialogFocus())
@@ -635,7 +634,7 @@ def _release_dialog(doc: Document) -> None:
         _dialogs.pop(doc, None)
 
 
-def _session_dialog(title: str) -> pmui.Dialog | None:
+def _session_dialog(title: str) -> pn.ui.Dialog | None:
     dialog = page_dialog()
     if dialog is None:
         logger.warning("Cannot show the dialog %r outside a served session.", title)
@@ -648,7 +647,7 @@ def _width_option(width: str | bool) -> str | bool:
     return DIALOG_SIZES.get(width, width) if isinstance(width, str) else width
 
 
-def _dialog_objects(dialog: pmui.Dialog, content: t.Any) -> list:
+def _dialog_objects(dialog: pn.ui.Dialog, content: t.Any) -> list:
     from panel_flowdash.ui.dialogs import dialog_body, focus_of
 
     objects = [] if content is None else [dialog_body(content)]
@@ -656,7 +655,7 @@ def _dialog_objects(dialog: pmui.Dialog, content: t.Any) -> list:
     return objects if focus is None else [*objects, focus]
 
 
-def _refocus(dialog: pmui.Dialog, was_open: bool) -> None:
+def _refocus(dialog: pn.ui.Dialog, was_open: bool) -> None:
     """Focus the first field of content that replaced an already open dialog's."""
     from panel_flowdash.ui.dialogs import focus_of
 

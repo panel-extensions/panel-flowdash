@@ -187,6 +187,7 @@ select = [
     "I",    # isort
     "PIE",
     "T20",
+    "TID251", # banned imports
     "RUF",
     "UP",
 ]
@@ -194,6 +195,9 @@ extend-unsafe-fixes = [
     "F401", # Unused imports
     "F841", # Unused variables
 ]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"panel_material_ui" = { msg = "Use panel.ui for Material components." }
 
 [tool.ruff.lint.pydocstyle]
 convention = "numpy"

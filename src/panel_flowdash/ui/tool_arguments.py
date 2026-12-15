@@ -12,7 +12,6 @@ import json
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.widgets.base import CompositeWidget
 
@@ -60,7 +59,7 @@ class ToolArguments(CompositeWidget):
         The field's doc, shown as a tooltip beside its name.""",
     )
 
-    _composite_type: t.ClassVar[type] = pmui.Column
+    _composite_type: t.ClassVar[type] = pn.ui.Column
 
     def __init__(self, **params):
         super().__init__(**params)
@@ -97,7 +96,7 @@ class ToolArguments(CompositeWidget):
     def _render(self):
         properties = self._properties()
         if not properties:
-            empty = pmui.Typography(
+            empty = pn.ui.Typography(
                 "Pick a tool to set its arguments."
                 if self.schema is None
                 else "The tool takes no arguments.",
@@ -116,7 +115,7 @@ class ToolArguments(CompositeWidget):
         options = dict(WIRES)
         if wired is not None and wired not in options.values():
             options[f"From {wired.strip('{} ')}"] = wired
-        wire = pmui.Select(
+        wire = pn.ui.Select(
             options=options,
             value=wired or "",
             size="small",
@@ -146,7 +145,7 @@ class ToolArguments(CompositeWidget):
 
         wire.param.watch(rewired, "value")
         title = name + (" *" if required else "")
-        return pmui.Column(
+        return pn.ui.Column(
             pn.Row(
                 _label(title, prop.get("description")),
                 pn.Spacer(sizing_mode="stretch_width"),
@@ -167,26 +166,26 @@ class ToolArguments(CompositeWidget):
         common = {"size": "small", "margin": 0, "sizing_mode": "stretch_width"}
         default = prop.get("default")
         if kind == "enum":
-            widget = pmui.Select(
+            widget = pn.ui.Select(
                 options=["", *prop["enum"]], value=current if current is not None else "", **common
             )
         elif kind == "boolean":
-            widget = pmui.Checkbox(
+            widget = pn.ui.Checkbox(
                 label=name, value=bool(current if current is not None else default), margin=0
             )
         elif kind == "integer" and (current is None or _is_int(current)):
-            widget = pmui.IntInput(value=current, placeholder=_hint(default), **common)
+            widget = pn.ui.IntInput(value=current, placeholder=_hint(default), **common)
         elif kind == "number" and (current is None or _is_number(current)):
-            widget = pmui.FloatInput(value=current, placeholder=_hint(default), **common)
+            widget = pn.ui.FloatInput(value=current, placeholder=_hint(default), **common)
         elif kind == "string":
-            widget = pmui.TextInput(
+            widget = pn.ui.TextInput(
                 value=current if isinstance(current, str) else "",
                 placeholder=_hint(default),
                 **common,
             )
         else:
             text = "" if current is None else json.dumps(current)
-            widget = pmui.TextInput(value=text, placeholder=_hint(default) or "JSON", **common)
+            widget = pn.ui.TextInput(value=text, placeholder=_hint(default) or "JSON", **common)
 
             def parsed(event):
                 try:

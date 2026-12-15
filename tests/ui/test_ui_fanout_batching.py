@@ -3,7 +3,6 @@
 import json
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from panel.tests.util import wait_until
@@ -25,7 +24,7 @@ class Amount(pn.viewable.Viewer):
     value = param.Integer(default=0)
 
     def __panel__(self):
-        return pmui.IntInput.from_param(self.param.value, label="Amount")
+        return pn.ui.IntInput.from_param(self.param.value, label="Amount")
 
 
 @register(
