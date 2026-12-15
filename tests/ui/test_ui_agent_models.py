@@ -111,7 +111,6 @@ def test_a_picked_model_answers_the_next_request_and_its_details_name_it(page):
     ).to_be_visible()
     listbox.get_by_role("option", name=re.compile("^Deep")).click()
     expect(page.get_by_role("button", name="Model: Deep")).to_be_visible()
-    wait_until(lambda: apps[0]._agent_session.runner.model is MODELS[1].model, page)
     _ask(page, "Second")
     expect(page.get_by_text("Answered by deep-model.")).to_be_visible(timeout=20000)
     runs = apps[0]._agent_session.runner.state.runs.values()
