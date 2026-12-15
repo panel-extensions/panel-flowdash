@@ -156,8 +156,15 @@ def test_opening_the_trace_keeps_the_chat_where_it_was(page):
     wait_until(scroll_to_trace, page, timeout=AGENT_RUN_TIMEOUT)
     position = log.evaluate(_WATCH_SCROLL)
 
-    trace.click()
     dialog = page.locator(".fd-answer-trace .MuiDialog-container")
+
+    def open_trace():
+        # The feed re-renders its rows while it settles, which can swallow a click on a stale button.
+        if not dialog.get_by_text("The trace of this answer").is_visible():
+            trace.click()
+        expect(dialog.get_by_text("The trace of this answer")).to_be_visible(timeout=3000)
+
+    wait_until(open_trace, page, timeout=AGENT_RUN_TIMEOUT)
     expect(dialog.get_by_text("The trace of this answer")).to_be_visible()
     expect(dialog.locator(".sv-question")).to_have_text("Write me notes")
     expect(dialog).to_have_css("opacity", "1")
