@@ -23,6 +23,7 @@ from panel_flowdash.admin.page import AdminPage
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import AuthConfig
 from panel_flowdash.project import PROJECT_FILE
+from panel_flowdash.routing import navigate
 
 ADMIN = "admin@example.com"
 KIM = "kim@example.com"
@@ -114,7 +115,10 @@ def _open(tmp_path, **params) -> Session:
         pn.panel(app).server_doc(doc)
         probe = Div(text="")
         doc.add_root(probe)
-    return Session(app=app, doc=doc, probe=probe, location=pn.state._locations.get(doc))
+    location = pn.state._locations.get(doc)
+    # The page loaded at the root, as the frontend reports; routes are relative to it.
+    location._loaded_pathname = "/"
+    return Session(app=app, doc=doc, probe=probe, location=location)
 
 
 def test_the_guard_wraps_the_handler_panel_installs_when_it_renders(sign_in, served, tmp_path):
@@ -236,7 +240,7 @@ async def test_a_group_added_reloads_the_session(
     with set_curdoc(session.doc):
         assert app._can_access_entry(await _entry(app, "Reports/denied"))
         assert not app._can_access_entry(await _entry(app, "Reports/finance"))
-        session.location.pathname = "/Reports/denied"
+        navigate("/Reports/denied")
         await app._load_page_layout()
         assert app._shown_page is not None and app._page.main
 
@@ -253,7 +257,7 @@ async def test_a_group_added_reloads_the_session(
     with set_curdoc(reopened.doc):
         assert app._can_access_entry(await _entry(app, "Reports/denied")) is denied_after
         assert app._can_access_entry(await _entry(app, "Reports/finance")) is finance_after
-        reopened.location.pathname = "/Reports/finance"
+        navigate("/Reports/finance")
         await app._load_page_layout()
     shown = " ".join(str(pane.object) for pane in app._page.main[0].select(pn.pane.PaneBase))
     assert ("finance page" in shown) is finance_after
@@ -276,7 +280,7 @@ async def test_a_page_still_loading_stays_away_once_the_session_retires(
 
     app._instantiate_entry = held_page
     with set_curdoc(session.doc):
-        session.location.pathname = "/Reports/denied"
+        navigate("/Reports/denied")
         loading = asyncio.create_task(app._load_page_layout())
         await asyncio.wait_for(started.wait(), 5)
         directory.revoke(KIM, by=ADMIN)
@@ -323,7 +327,7 @@ async def test_a_demotion_while_admin_loads_keeps_the_retired_page_empty(
 
     app._resolve_pending_entries = held_resolve
     with set_curdoc(session.doc):
-        session.location.pathname = f"{ADMIN_ROUTE}/users"
+        navigate(f"{ADMIN_ROUTE}/users")
         loading = asyncio.create_task(app._load_page_layout())
         await asyncio.wait_for(started.wait(), 5)
         directory.set_role(KIM, users.MEMBER)
@@ -373,7 +377,7 @@ async def test_a_registered_page_failing_as_the_session_retires_logs_no_secrets(
     session.app._instantiate_entry = _failing_on_cancel(started)
     caplog.set_level("DEBUG", logger="panel_flowdash")
     with set_curdoc(session.doc):
-        session.location.pathname = "/Reports/denied"
+        navigate("/Reports/denied")
         await _retire_while_loading(session, directory, started)
     assert "failed to load" in caplog.text
     assert "LATE-SECRET-MARKER" not in caplog.text
@@ -397,7 +401,7 @@ async def test_a_section_view_failing_as_the_session_retires_logs_no_secrets(
     )
     caplog.set_level("DEBUG", logger="panel_flowdash")
     with set_curdoc(session.doc):
-        session.location.pathname = "/data"
+        navigate("/data")
         await _retire_while_loading(session, directory, started)
     assert "failed to load" in caplog.text
     assert "LATE-SECRET-MARKER" not in caplog.text
@@ -433,7 +437,7 @@ async def test_a_live_sessions_page_error_still_shows(sign_in, served, tmp_path,
 
     session.app._instantiate_entry = failing
     with set_curdoc(session.doc):
-        session.location.pathname = "/Reports/denied"
+        navigate("/Reports/denied")
         await session.app._load_page_layout()
     assert not session.app._access_ended
     assert session.app._page.main

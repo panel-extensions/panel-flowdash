@@ -2,9 +2,7 @@
 
 from urllib.parse import urlparse
 
-import panel
 import pytest
-from packaging.version import Version
 from panel.tests.util import wait_until
 
 pytest.importorskip("playwright")
@@ -61,17 +59,6 @@ def test_a_dashboard_route_loads_its_resources_from_the_root(page):
     _extension_requests(responses)
 
 
-@pytest.mark.xfail(
-    Version(panel.__version__) < Version("1.12.0a0"),
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "A dashboard opened from home requests some stylesheets relative to the new "
-        "route, e.g. /asset/static/extensions/..., with Panel 1.11.1; the cause is not "
-        "narrowed down yet. `flowdash serve` answers them with a catch-all static "
-        "route; drop that route once this passes"
-    ),
-)
 def test_opening_a_dashboard_from_home_loads_its_resources_from_the_root(page):
     dash, responses = _serve(page, "/")
     page.get_by_text(TITLE, exact=True).first.click()

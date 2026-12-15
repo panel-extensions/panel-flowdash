@@ -763,7 +763,7 @@ class TestAppShell:
     async def test_switching_dashboards_goes_through_navigation(self, app):
         _open(app)
         calls = []
-        app._request_navigation = lambda path, search="": calls.append(path)
+        app._request_navigation = lambda path, search="", **kw: calls.append(path)
         app._shell.breadcrumb.widget._handle_msg({"type": "click", "item": [0], "path": [0]})
         assert calls == ["/dashboards"]
 
@@ -1181,7 +1181,7 @@ class TestSidebarSections:
         assert not app._page.sidebar_open
 
         navigated = []
-        app._request_navigation = lambda path, search="": navigated.append((path, search))
+        app._request_navigation = lambda path, search="", **kw: navigated.append((path, search))
         route_section = SidebarSection(
             id="data",
             label="Data",
@@ -1350,7 +1350,7 @@ class TestSidebarSections:
     async def test_ctx_navigate_opens_external_urls_in_browser(self, app):
         internal: list[tuple[str, str]] = []
         external: list[str] = []
-        app._request_navigation = lambda path, search="": internal.append((path, search))
+        app._request_navigation = lambda path, search="", **kw: internal.append((path, search))
         app._shell.open_url = lambda url: external.append(url)
 
         ctx = app._sidebar_context(app.sections[0])
@@ -1389,8 +1389,9 @@ class TestSidebarSections:
             routes = FlowDashApp.build_routes(
                 project_dir=tmp_path, store=store, sections=lambda: [reports]
             )
-            assert "/reports" in routes
-            assert any(pattern.startswith("/reports/") for pattern in routes)
+            app = routes["/"]()
+            assert app._is_route("/reports")
+            assert app._is_route("/reports/2026/q4")
 
             clashing = SidebarSection(
                 id="analytics_ext",
@@ -1470,11 +1471,11 @@ class TestSidebarSections:
             routes = FlowDashApp.build_routes(
                 project_dir=tmp_path, store=store, sections=[reports]
             )
-            assert "/reports" in routes
-            assert any(pattern.startswith("/reports/") for pattern in routes)
+            assert list(routes) == ["/"]
 
             pn.state.location.pathname = "/reports/q4"
-            app = routes["/reports"]()
+            app = routes["/"]()
+            assert app._is_route("/reports/q4")
             # Section routes never appear in Pages.
             pages_entry = next(i for i in app._shell.rail_items() if i["key"] == "pages")
             assert all("/reports" not in i["path"] for i in pages_entry["items"] if i)
@@ -1832,7 +1833,7 @@ class TestBreadcrumbTrail:
 
     async def test_pathless_ancestor_navigates_up_and_pathless_current_is_noop(self, app):
         calls = []
-        app._request_navigation = lambda path, search="": calls.append(path)
+        app._request_navigation = lambda path, search="", **kw: calls.append(path)
 
         pn.state.location.pathname = "/Analytics/page"
         app._shell.sync("/Analytics/page")

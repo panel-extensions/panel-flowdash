@@ -265,7 +265,7 @@ class TestRun:
     @pytest.fixture
     def navigations(self, app):
         calls = []
-        app._request_navigation = lambda path, search="": calls.append(f"{path}{search}")
+        app._request_navigation = lambda path, search="", **kw: calls.append(f"{path}{search}")
         return calls
 
     async def test_dashboard_navigates(self, app, navigations):
