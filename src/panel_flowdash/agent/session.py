@@ -25,7 +25,8 @@ from panel_flowdash.ai import (
     model_fingerprint,
     select_model,
 )
-from panel_flowdash.explore import EXPLORE_RUN_PREFIX, ask_mode_bar, is_explore_run
+from panel_flowdash.explore import EXPLORE_RUN_PREFIX, is_explore_run
+from panel_flowdash.ui.ask_mode import ask_mode_bar
 from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.move_dialog import move_approvals
 from panel_flowdash.ui.split_view import ASK_MAX_RATIO, ASK_MIN_WIDTH
@@ -225,6 +226,7 @@ class AgentSession:
                 **settings,
             },
         )
+        # An inline insert owns its cursor and request state even while the drawer is busy.
         self.insert_runner = _SessionRunner(
             self,
             agent,
@@ -386,9 +388,6 @@ class AgentSession:
             approvals, title="Insert into this report", width_option="sm"
         )
         editor._view.append(self._insert_dialog)
-        self.insert_runner.state.param.watch(
-            self._show_insert_approval, ["pending_approvals", "pending_questions"]
-        )
         # Offered on a new dashboard until its first request, see FlowDashApp.agent_starters.
         self.starters = StarterQuestions(self)
         self._place_notice(self.starters.view)
@@ -400,15 +399,26 @@ class AgentSession:
         self._workspace = None
         self._inserting_into = None
         self._drafts = {}
-        self._initial_model = self.drawer.chat.model_id
+        for runner in (self.runner, self.insert_runner):
+            runner.state.param.watch(
+                self._sync_requests, ["pending_approvals", "pending_questions"]
+            )
         editor.param.watch(self._switch_workspace, "dashboard")
         self._switch_workspace()
 
-    def _show_insert_approval(self, *_):
-        state = self.insert_runner.state
-        self._insert_dialog.open = self._inserting_into == self._workspace and bool(
-            state.pending_approvals or state.pending_questions
-        )
+    def _sync_requests(self, *_):
+        # A request can reach its approval step after the user has left. Cancelling
+        # closes its pending cards and releases the edit lock for the new workspace.
+        for runner, owner in (
+            (self.runner, self.runner._workspace),
+            (self.insert_runner, self._inserting_into),
+        ):
+            state = runner.state
+            waiting = bool(state.pending_approvals or state.pending_questions)
+            if waiting and owner != self._workspace:
+                runner.cancel()
+            if runner is self.insert_runner:
+                self._insert_dialog.open = waiting and owner == self._workspace
 
     @pn.io.hold()
     def _switch_workspace(self, *_):
@@ -422,13 +432,13 @@ class AgentSession:
         if self._workspace is not None:
             self._drafts[self._workspace] = (composer.value_input, chat.mentions, chat.model_id)
         self._workspace = key
-        self._show_insert_approval()
+        self._sync_requests()
         self.chrome.leave_workspace()
         self.drawer.param.update(open=False, tab="chat")
         self.drawer.state.select(key)
         for runner in self.runners:
             runner.select_workspace(key)
-        text, mentions, model = self._drafts.pop(key, ("", [], self._initial_model))
+        text, mentions, model = self._drafts.pop(key, ("", [], chat.model_id))
         with edit_readonly(composer):
             composer.value_input = text or ""
         chat.mentions = mentions

@@ -71,7 +71,6 @@ STYLESHEETS = (
     "answer-card.css",
     "approval.css",
     "artifact-cell.css",
-    "assistant-toggle.css",
     "bar-actions.css",
     "bar-tooltips.css",
     "breadcrumb-shrink.css",

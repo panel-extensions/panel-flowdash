@@ -10,7 +10,10 @@ from panel_agents import events as ev
 from pydantic_ai import Agent
 
 from panel_flowdash import MemoryAssetStore
+from panel_flowdash.agent.assistant import create_agent, create_explore_agent
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
+from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND
+from panel_flowdash.ui.chat_steps import AnswerChat
 
 from .test_agent_tools import _app, scripted
 
@@ -107,6 +110,45 @@ async def test_the_palette_offers_to_ask_the_assistant(session, monkeypatch):
     assert palette.palette.query_label is None
     palette.run("ask:ignored")
     assert asked == ["why is the map empty?"]
+
+
+async def test_palette_starts_one_chat_and_follows_up_in_it(monkeypatch):
+    store = MemoryAssetStore()
+    app = _app(
+        store, monkeypatch, agent=create_agent("test"), explore_agent=create_explore_agent("test")
+    )
+    app._command_palette.run("ask:How many plants?")
+    (chat,) = store.list_assets("alice", kind=CHAT_KIND)
+    assert chat.title == "How many plants?"
+    sent = asyncio.Queue()
+    monkeypatch.setattr(AnswerChat, "submit", sent.put)
+    app._load_dashboard_sync(chat.asset_id)
+    assert await asyncio.wait_for(sent.get(), timeout=5) == "How many plants?"
+    app._command_palette.run("ask:And last year?")
+    assert len(store.list_assets("alice", kind=CHAT_KIND)) == 1
+    assert await asyncio.wait_for(sent.get(), timeout=5) == "And last year?"
+
+
+@pytest.mark.parametrize(
+    "explore,reason", [(False, "Ask needs a model for Explore."), (True, "Chats are turned off.")]
+)
+async def test_palette_explains_why_it_cannot_start_a_chat(monkeypatch, explore, reason):
+    app = _app(MemoryAssetStore(), monkeypatch, agent=create_agent("test"), explore_agent=explore)
+    if explore:
+        app._asset_kinds = {DASHBOARD_KIND}
+    notices = []
+    monkeypatch.setattr(app, "_notify", lambda level, message: notices.append(message))
+    app._command_palette.run("ask:How many plants?")
+    assert notices == [reason]
+    assert not app.store.list_assets("alice", kind=CHAT_KIND)
+
+
+async def test_drawer_uses_the_current_approval_and_answer_checks(session):
+    source = session.runner.state
+    source._decision_check = lambda *args: "Cannot approve"
+    source._answer_check = lambda *args: "Cannot answer"
+    assert session.drawer.state._decision_check(None, None, {}, True) == "Cannot approve"
+    assert session.drawer.state._answer_check(None, None) == "Cannot answer"
 
 
 async def test_asking_opens_the_drawer_and_sends_the_question(session):

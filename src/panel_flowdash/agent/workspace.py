@@ -23,8 +23,10 @@ class WorkspaceState(RunState):
         self.resolve_approval = source.resolve_approval
         self.answer_question = source.answer_question
         self.cancel_question = source.cancel_question
-        self._decision_check = source._decision_check
-        self._answer_check = source._answer_check
+        # RunState initializes both hooks to None. Look up the runner's checks on
+        # each decision until panel-extensions/panel-agents#81 provides a view.
+        self._decision_check = lambda *args: self._source._decision_check(*args)
+        self._answer_check = lambda *args: self._source._answer_check(*args)
         source.param.watch(
             self._sync,
             [
@@ -74,7 +76,12 @@ class WorkspaceState(RunState):
                     for key, item in getattr(source, name).items()
                     if visible(key if name == "runs" else item.run_id)
                 }
-        self.param.update(running=source.running, **changes)
+        if not events or names & {"runs", "running"}:
+            changes["running"] = source.running and any(
+                run.parent_run_id is None and run.status == "running"
+                for run in changes.get("runs", self.runs).values()
+            )
+        self.param.update(**changes)
 
     def _sync_artifacts(self, *_):
         current = artifact_id_for(self._asset)

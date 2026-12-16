@@ -214,7 +214,7 @@ class FlowDashDeps:
     _pinned: t.Any = field(default=_UNPINNED, repr=False)
     _explicit: bool = field(default=False, repr=False)
     _run_id: str | None = field(default=None, repr=False)
-    _abandoned: bool = field(default=False, repr=False)
+    _pin_refusal: str | None = field(default=None, repr=False)
     # The revision the save approval's summary was written for, set at each model step.
     _save_revision: str | None = field(default=None, repr=False)
     _question: str | None = field(default=None, repr=False)
@@ -315,7 +315,7 @@ class FlowDashDeps:
         self._pinned = pinned
         self._explicit = False
         self._run_id = run_id
-        self._abandoned = False
+        self._pin_refusal = None
         self._question = None
         self._templated = False
 
@@ -328,14 +328,12 @@ class FlowDashDeps:
         open_id = _open_id(self.ops)
         if not self._explicit and (self._pinned is _UNPINNED or run_id != self._run_id):
             self._reset(open_id, run_id)
-        if not self._abandoned and self._pinned != open_id:
-            self._abandoned = True
-        if self._abandoned:
-            return (
+        if self._pin_refusal is None and self._pinned != open_id:
+            self._pin_refusal = (
                 f"{REFUSED} the user switched to another dashboard during this request. Stop and "
                 "ask the user what to do with the dashboard they are looking at now."
             )
-        return None
+        return self._pin_refusal
 
 
 def _canonical(value: t.Any) -> t.Any:
@@ -1821,6 +1819,14 @@ async def _after_create(ctx: RunContext[FlowDashDeps], ops: DashboardOps, messag
     return _artifact(ops, message)
 
 
+def _validate_handover(ctx: RunContext[FlowDashDeps], kind: str, **kwargs) -> None:
+    # The runner asks for approval after argument validation, before calling the tool.
+    try:
+        ctx.deps.ops.check_handover(kind)
+    except (PermissionError, OperationError) as exc:
+        raise ModelRetry(error_text(exc)) from exc
+
+
 def create_asset(
     ctx: RunContext[FlowDashDeps],
     kind: t.Literal["dashboard", "report"],
@@ -1833,7 +1839,7 @@ def create_asset(
     deps = ctx.deps
     message = deps.ops.create_asset(kind, from_current, title)
     # Navigation may complete after the next model step. No further edits on either asset.
-    deps._abandoned = True
+    deps._pin_refusal = f"{REFUSED} The new asset is open; end this request."
     return message
 
 
@@ -2277,6 +2283,7 @@ def dashboard_toolset(
             takes_ctx=True,
             name=func.__name__,
             prepare=_in_profile(func.__name__, _PREPARE.get(func)),
+            args_validator=_validate_handover if func is create_asset else None,
             sequential=func in SEQUENTIAL_TOOLS,
         )
     return toolset

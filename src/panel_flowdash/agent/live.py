@@ -118,13 +118,16 @@ class LiveDashboardOps(DashboardOps):
         target = {REPORT_KIND: DASHBOARD_KIND, DASHBOARD_KIND: REPORT_KIND}.get(source.kind)
         return target if target and app._kind_on(target) else None
 
-    def create_asset(self, kind: str, from_current: bool, title: str | None) -> str:
-        """Use the same copy or blank-asset action as the workspace menu."""
-        app = self.app
+    def check_handover(self, kind: str) -> None:
         if kind != self.handover_kind():
             raise PermissionError("You cannot create that kind of asset from this workspace.")
-        if app._has_unsaved_changes():
+        if self.app._has_unsaved_changes():
             raise OperationError("Ask the user to save or discard their changes before leaving.")
+
+    def create_asset(self, kind: str, from_current: bool, title: str | None) -> str:
+        """Use the same copy or blank-asset action as the workspace menu."""
+        self.check_handover(kind)
+        app = self.app
         default = f"{app._current_dashboard.title} {kind}" if from_current else "Untitled"
         name = unique_title(app.store, app._user_id, _clean_title(title, default=default), kind)
         if from_current:

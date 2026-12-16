@@ -4,7 +4,7 @@ import panel as pn
 import pytest
 
 import panel_flowdash.ui
-from panel_flowdash.app import _EDIT_HEADER_CLASS, FlowDashApp
+from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.auto_layout import TILE_GUTTER
 from panel_flowdash.editor import _SIDE_PANEL_CLASS
@@ -266,7 +266,6 @@ class TestShellStylesheets:
                 [below(k) for k in ("sm", "md", "md", "lg", "xl")],
                 ["md", "lg", "xl"],
             ),
-            ("assistant-toggle", [], ["lg", "xl"]),
             ("control-row", [below("sm")], []),
             ("controls", [below("md")], []),
             ("phone-only", [at_least("sm")], []),
@@ -300,7 +299,6 @@ class TestShellStylesheets:
         css = AssetSheet("bar-actions").text()
         heights = re.findall(r"(?:^|\s)(?:line-)?height: (.+?) !important;", css)
         assert set(heights) == {LABEL_LINE_HEIGHT}
-        assert f".{_EDIT_HEADER_CLASS}" in AssetSheet("assistant-toggle").text()
 
 
 class TestPageColumn:

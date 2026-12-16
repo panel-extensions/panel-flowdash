@@ -226,6 +226,30 @@ async def test_a_report_session_offers_the_report_tools_and_no_others(monkeypatc
     assert seen["tools"] == (MATRIX["report_edit"] - {"view_dashboard"}) | PALETTE
 
 
+@pytest.mark.parametrize("insert", [False, True])
+async def test_report_instructions_keep_graph_guidance_but_not_dashboard_layout(
+    monkeypatch, insert
+):
+    seen = {}
+    _, _, session = _open(monkeypatch, REPORT_KIND, agent=create_agent(_seeing(seen)))
+    runner = session.insert_runner if insert else session.runner
+    await runner.run("Make a chart")
+    instructions = seen["instructions"]
+    assert "input and output port types" in instructions
+    assert "run preview_dashboard and fix nodes that failed" in instructions
+    assert "snake_case" in instructions
+    assert not any(
+        tool in instructions
+        for tool in (
+            "place_tile",
+            "layout.tiles",
+            "arrange_tiles",
+            "replace_dashboard",
+            "validate_dashboard",
+        )
+    )
+
+
 async def test_inserting_into_a_report_offers_no_lifecycle_or_palette_tools(monkeypatch):
     seen = {}
     _, _, session = _open(monkeypatch, REPORT_KIND, agent=create_agent(_seeing(seen)))

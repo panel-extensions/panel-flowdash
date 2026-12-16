@@ -262,7 +262,7 @@ class TestDashboardBarSections:
         assert editor.ask and "Ask" in _labels(editor)
         assert "Close Ask" not in _labels(editor)
 
-    async def test_without_an_assistant_a_phone_menu_offers_none(self, editor):
+    async def test_without_an_assistant_a_phone_menu_offers_only_explore_ask(self, editor):
         bar = editor._dashboard_bar
         bar.breakpoint = "xs"
         assert _labels(editor).count("Ask") == 1

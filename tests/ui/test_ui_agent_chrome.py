@@ -9,10 +9,14 @@ expect = pytest.importorskip("playwright.sync_api").expect
 
 from pydantic_ai import Agent
 
+from panel_flowdash.agent.assistant import create_explore_agent
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
+from panel_flowdash.asset_store import CHAT_KIND
+from panel_flowdash.auth import resolve_identity
 from panel_flowdash.ui.command_palette import PLACEHOLDER
 
 from ..test_agent_tools import scripted
+from .test_ui_home import _model
 from .test_ui_shell import _serve_app, _store_with
 from .util import ask_button, open_assistant, stable_box
 
@@ -39,6 +43,29 @@ def test_a_question_typed_in_the_palette_goes_to_the_assistant(page):
 
     wait_until(lambda: apps[0]._agent_session.drawer.open, page, timeout=10000)
     expect(page.get_by_text("why is this tile empty", exact=True)).to_be_visible(timeout=20000)
+
+
+def test_palette_asks_a_follow_up_in_the_open_chat(page):
+    store, _ = _store_with("Plant")
+    user = resolve_identity().user
+    chat = store.create_asset(user, "Plant questions", kind=CHAT_KIND)
+    _serve_app(
+        page,
+        store,
+        f"/asset/{chat.asset_id}",
+        agent=_agent(),
+        explore_agent=create_explore_agent(_model()),
+    )
+    feed = page.locator(".flowdash-explore")
+    expect(feed).to_be_visible(timeout=20000)
+    page.keyboard.press("ControlOrMeta+k")
+    search = page.get_by_role("combobox", name=PLACEHOLDER)
+    question = "How many plants were there last year?"
+    search.press_sequentially(question)
+    expect(page.get_by_role("option").first).to_contain_text(question)
+    search.press("Enter")
+    expect(feed.locator(".fd-question").get_by_text(question)).to_be_visible(timeout=10000)
+    assert [c.asset_id for c in store.list_assets(user, kind=CHAT_KIND)] == [chat.asset_id]
 
 
 def test_a_short_query_that_matches_keeps_the_question_last(page):

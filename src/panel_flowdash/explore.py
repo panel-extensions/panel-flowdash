@@ -71,6 +71,7 @@ from panel_flowdash.ui.answer_card import (
 )
 from panel_flowdash.ui.answer_feedback import AnswerFeedback
 from panel_flowdash.ui.approval import ChatApprovalCard
+from panel_flowdash.ui.ask_mode import ask_mode_bar
 from panel_flowdash.ui.chat_dashboards import AddTargetDialog, MakeDashboardDialog
 from panel_flowdash.ui.chat_page import (
     READING_WIDTH,
@@ -258,67 +259,6 @@ def _answer_value(value: t.Any) -> bool:
 
 
 _UNSET = object()
-
-
-def ask_mode_bar(editor, *, editing: bool):
-    """Keep the scope visible when Ask switches between scratch answers and live edits."""
-    current = "Edit" if editing else "Explore"
-    scope = pn.ui.Typography(
-        pn.bind(
-            lambda asset: (
-                "This report" if asset and asset.kind == REPORT_KIND else "This dashboard"
-            ),
-            editor.param.dashboard,
-        ),
-        variant="body2",
-        margin=0,
-        align="center",
-        sx={"whiteSpace": "nowrap"},
-    )
-    modes = pn.ui.RadioButtonGroup(
-        options=["Explore", "Edit"],
-        value=current,
-        size="small",
-        margin=0,
-        color="primary",
-        variant="outlined",
-        visible=editor.param.read_only.rx.not_(),
-        sx={"& button": {"textTransform": "none", "py": "3px", "px": "10px"}},
-    )
-
-    def switch(mode):
-        if not mode or mode == current:
-            return
-        modes.value = current
-        if editor.read_only:
-            return
-        if editing:
-            if not editor.dirty and not editor._has_code_drafts():
-                editor._dashboard_bar.request_mode("view")
-            editor.show_ask()
-        else:
-            editor._dashboard_bar.enter_edit()
-            editor.ask = True
-
-    pn.bind(switch, modes.param.value, watch=True)
-    return pn.ui.Row(
-        scope,
-        pn.layout.HSpacer(),
-        modes,
-        pn.ui.Chip(
-            label="Explore · Read-only", size="small", visible=editor.param.read_only, margin=0
-        ),
-        sizing_mode="stretch_width",
-        margin=0,
-        css_classes=["fd-ask-mode"],
-        sx={
-            "alignItems": "center",
-            "px": 2,
-            "py": 1,
-            "borderBottom": "1px solid",
-            "borderColor": "divider",
-        },
-    )
 
 
 class _FeedChat(AnswerChat):

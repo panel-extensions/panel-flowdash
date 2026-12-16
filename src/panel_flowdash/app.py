@@ -338,9 +338,6 @@ def _without_query(search: str | None, *names: str) -> str:
     return f"?{urlencode(kept)}" if kept else ""
 
 
-_EDIT_HEADER_CLASS = "fd-edit-header"
-
-
 # Logged when an agent is configured but its dependencies are missing.
 AGENT_EXTRA_MISSING = (
     "The FlowDash agent needs the agent extra: "

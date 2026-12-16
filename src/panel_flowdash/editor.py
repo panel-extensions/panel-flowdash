@@ -5249,6 +5249,18 @@ class FlowDash(Viewer):
             and self.surface != "explore"
         )
 
+    def request_ask_mode(self, mode: str):
+        """Switch Ask modes without discarding unsaved edits or code drafts."""
+        if self.read_only:
+            return
+        if mode == "Explore":
+            if not self.dirty and not self._has_code_drafts():
+                self._dashboard_bar.request_mode("view")
+            self.show_ask()
+        elif mode == "Edit":
+            self._dashboard_bar.enter_edit()
+            self.ask = True
+
     def show_ask(self):
         """Bring the Explore view's feed on screen: Ask docked in view mode, the Explore view otherwise."""
         if self.editable or self._phone:
