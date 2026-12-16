@@ -11158,25 +11158,22 @@ class FlowDash(Viewer):
         nodes share a uid whichever versions are restored, in this session
         or a later one.
         """
-        from panel_flowdash import move
-
-        artifact = self._history.artifact if self._history.active else None
-        if self.store is None or artifact is None or not self._separate_uids:
+        if self.store is None or not self._history.active or not self._separate_uids:
             return []
         changes = []
         held: dict[str, set[str]] = {}
-        for version in artifact.versions:
-            metadata = version.metadata
-            args = metadata.get("args") or {}
-            if metadata.get("op") != move.MOVE_OP or not args.get("uids"):
-                continue
-            target_id = args.get("target")
-            if target_id not in held:
-                other = self.store._load_any(target_id)
-                held[target_id] = {i.uid for i in other.nodes()} if other is not None else set()
+        for args in self._history._move_args(model.asset_id):
+            target_id = args["target"]
             for iid, (uid, target_uid) in args["uids"].items():
                 item = model.node(iid)
-                if item is None or item.uid != uid or uid not in held[target_id]:
+                if item is None or item.uid != uid:
+                    continue
+                if target_id not in held:
+                    other = self.store._load_any(target_id)
+                    held[target_id] = (
+                        {i.uid for i in other.nodes()} if other is not None else set()
+                    )
+                if uid not in held[target_id]:
                     continue
                 item.uid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{model.asset_id}:{uid}"))
                 item.copied_from = {"asset": target_id, "uid": target_uid}
