@@ -31,6 +31,7 @@ from panel_flowdash.admin.kit import caption, cell, chip, esc, heading, toolbar
 from panel_flowdash.admin.permissions import _AVATAR_COLORS
 from panel_flowdash.admin.sections import project_admins
 from panel_flowdash.project import Project, register_section, sections
+from panel_flowdash.routing import route_url
 from panel_flowdash.ui.access_page import provider_name
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
@@ -137,15 +138,10 @@ def _role_chip(
     return label
 
 
-def invite_url(invite_id: str | None = None, prefix: str = "") -> str:
+def invite_url(invite_id: str | None = None) -> str:
     """Return the address of an invite link, or of the shared invite page without *invite_id*."""
-    location = pn.state.location
-    origin = ""
-    if location is not None and location.hostname:
-        port = f":{location.port}" if location.port else ""
-        origin = f"{location.protocol or 'https:'}//{location.hostname}{port}"
-    path = f"{prefix.rstrip('/')}{users.INVITE_ROUTE}"
-    return f"{origin}{path}/{invite_id}" if invite_id else f"{origin}{path}"
+    route = f"{users.INVITE_ROUTE}/{invite_id}" if invite_id else users.INVITE_ROUTE
+    return route_url(route, absolute=True)
 
 
 def sign_in_with() -> str:
@@ -935,10 +931,6 @@ class UsersAdmin(Viewer):
             return "FlowDash"
         return str(getattr(self._app, "title", None) or "FlowDash")
 
-    def _prefix(self) -> str:
-        gate = users.installed_gate()
-        return gate.url_prefix if gate is not None else ""
-
     # ------------------------------------------------------------------
     # Table actions
     # ------------------------------------------------------------------
@@ -1009,12 +1001,11 @@ class UsersAdmin(Viewer):
         """Open the dialog listing *invites*' links to copy."""
         if not self._guard():
             return None
-        prefix = self._prefix()
         rows = [
             pn.Row(
                 pn.ui.Typography(invite.email, margin=0, sx={"flex": "1 1 auto"}),
                 cell(chip("Admin" if invite.role == users.ADMIN else "Member"), sizing_mode=None),
-                _copy_button(invite_url(invite.id, prefix)),
+                _copy_button(invite_url(invite.id)),
                 margin=0,
                 sizing_mode="stretch_width",
                 styles={
@@ -1027,7 +1018,7 @@ class UsersAdmin(Viewer):
             )
             for invite in invites
         ]
-        message = invite_message(self._actor_name(), self._title(), invite_url(None, prefix), note)
+        message = invite_message(self._actor_name(), self._title(), invite_url(), note)
         text = pn.ui.TextAreaInput(
             label="Or copy one message for everyone",
             value=message,

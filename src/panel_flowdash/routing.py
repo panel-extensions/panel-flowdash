@@ -7,18 +7,27 @@ or a proxy's root path. In a server session these helpers read and write
 the URL through Panel's ``Location.path`` and ``Location.navigate``, which
 add one browser history entry per navigation; outside one (tests, a
 notebook) they fall back to the location's ``pathname``.
+
+The prefix is stripped in one place, :func:`route_path`, and added in one
+place, :func:`route_url`, which every link to a route goes through.
 """
 
 from __future__ import annotations
 
 import re
+import typing as t
+from urllib.parse import urlsplit
 
 import panel as pn
 import param
 from panel.io.location import Location
+from panel.io.proxy import normalize_root_path
 from panel.io.server import ComponentResourceHandler
 from tornado.routing import PathMatches, Rule
 from tornado.web import HTTPError, RequestHandler
+
+if t.TYPE_CHECKING:
+    from bokeh.document import Document
 
 # The component gallery's page, whose path Panel's component resources share.
 COMPONENTS_PAGE = "components"
@@ -66,6 +75,46 @@ def relative_route(location, pathname: str) -> str:
         if root and (pathname == root or pathname.startswith(f"{root}/")):
             pathname = pathname[len(root) :]
     return normalize_route(pathname)
+
+
+def url_prefix(doc: Document | None = None) -> str:
+    """Return the path the server and any proxy serve FlowDash under, e.g. ``/w/x``, or ``''``.
+
+    It combines the server's ``--prefix`` with the root path of a proxy that
+    strips its own path (``--root-path``, or ``X-Forwarded-Prefix`` with
+    ``--use-xheaders``), the same root ``Location`` anchors on. *doc* is the
+    session to answer for, the current one by default.
+    """
+    base = normalize_root_path(
+        pn.state._base_urls.get(doc, pn.state._base_url) if doc else pn.state.base_url
+    )
+    session = getattr(doc or pn.state.curdoc, "session_context", None)
+    root = getattr(getattr(session, "request", None), "proxy_root_path", None)
+    root = normalize_root_path(pn.state._base_url if root is None else root)
+    if root and base != root and not base.startswith(f"{root}/"):
+        base = f"{root}{base}"
+    return base
+
+
+def route_url(route: str = "/", search: str = "", location=None, absolute: bool = False) -> str:
+    """Return the URL path a link to *route* points at, under the app's prefix.
+
+    *route* is a route of the app such as ``/asset/abc``, optionally with its
+    query (``/reports/view?id=q1``); *search* adds a query, and the route
+    must be a valid app path. With *absolute* the URL starts with the scheme
+    and host of the page, e.g. for a link to share.
+    """
+    route, _, query = (route or "/").partition("?")
+    query = "&".join(q for q in (query, (search or "").lstrip("?")) if q)
+    path = normalize_route(route)
+    location = pn.state.location if location is None else location
+    url = url_prefix() + ("" if path == "/" else path) or "/"
+    url = f"{url}?{query}" if query else url
+    href = getattr(location, "href", "") if absolute and location is not None else ""
+    if href:
+        parts = urlsplit(href)
+        url = f"{parts.scheme}://{parts.netloc}{url}"
+    return url
 
 
 def sync_route(route: Route) -> bool:

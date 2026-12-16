@@ -19,7 +19,6 @@ from bokeh.embed.bundle import extension_dirs
 from bokeh.settings import settings as _settings
 from packaging.version import Version
 from panel.config import config
-from panel.io.proxy import normalize_root_path
 from panel.io.reload import watch
 from panel.io.resources import (
     EXTENSION_CDN,
@@ -28,7 +27,6 @@ from panel.io.resources import (
     set_resource_mode,
 )
 from panel.io.save import save
-from panel.io.state import state
 from panel.models.esm import ReactComponent
 from panel.pane import HTML
 from panel.reactive import Reactive
@@ -36,6 +34,7 @@ from panel.ui.base import MaterialUIComponent
 from panel.viewable import Viewable
 from pyviz_comms import Comm
 
+from panel_flowdash.routing import url_prefix
 from panel_flowdash.ui._material import CDN_DIST as MUI_CDN_DIST
 
 logger = logging.getLogger(__name__)
@@ -73,14 +72,7 @@ _register_cdn(__version__)
 
 def prefixed(path: str, doc: Document | None = None) -> str:
     """Return *path* anchored under the server's ``--prefix`` and ``--root-path``."""
-    base = normalize_root_path(
-        state._base_urls.get(doc, state._base_url) if doc else state.base_url
-    )
-    request = getattr(doc.session_context, "request", None) if doc else None
-    root = normalize_root_path(getattr(request, "proxy_root_path", None) or state._base_url)
-    if root and base != root and not base.startswith(f"{root}/"):
-        base = f"{root}{base}"
-    return f"{base}{path if path.startswith('/') else '/' + path}"
+    return f"{url_prefix(doc)}{path if path.startswith('/') else '/' + path}"
 
 
 @lru_cache(maxsize=1)
