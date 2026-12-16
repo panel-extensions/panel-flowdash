@@ -8,12 +8,12 @@ import panel as pn
 import param
 from panel.custom import Child
 
-from panel_flowdash.ui.flush_tables import FLUSH_TABLES_CLASS, FRAME_SURFACE
-from panel_flowdash.ui.tokens import SPACE, SURFACE_CARD
+from panel_flowdash.ui.flush_tables import FLUSH_TABLES_CLASS
+from panel_flowdash.ui.tokens import SPACE
 from panel_flowdash.ui.waiting import WaitingPlaceholder
 from panel_flowdash.ui.warning_note import WarningNote
 
-from .compiled import DIST_PATH, CompiledComponent
+from .compiled import DIST_PATH, AssetSheet, CompiledComponent
 
 if t.TYPE_CHECKING:
     from collections.abc import Callable
@@ -46,156 +46,6 @@ _NOTE_GAP = 2
 _HANDLE_ROOM = 18
 # The height of the tallest note, a warning note's button.
 _NOTES_HEIGHT = 24
-
-# The frame is drawn only in view mode; while arranging, TileGrid draws its own
-# card around the tile, so the tile must not add a second border. Every tile
-# keeps the frame's transparent border and inset, framed or not and in either
-# mode, so the content of unframed tiles lines up with the content of cards and
-# does not move when the frame comes and goes. Unless titles
-# are shown, the actions take no row: they float over the top-right corner, so
-# the content starts at the top edge, and appear on hover or when keyboard focus
-# is inside the tile. They stay focusable while transparent so Tab reaches and
-# reveals them.
-_TILE_CSS = """
-.fd-tile {
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-width: 0;
-  position: relative;
-  width: 100%;
-}
-.flowdash-tile-header {
-  align-items: center;
-  box-sizing: border-box;
-  display: flex;
-  flex: none;
-  min-width: 0;
-}
-.flowdash-tile-header[hidden] {
-  display: none !important;
-}
-/* Reachable while the floating bar is transparent, as Bokeh's hosts were. */
-.flowdash-tile-header button {
-  pointer-events: auto;
-}
-.flowdash-tile-titles {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-width: 0;
-}
-.flowdash-tile-filters {
-  align-items: center;
-  display: flex;
-  flex: none;
-  flex-wrap: nowrap;
-  gap: NOTE_GAPpx;
-}
-.flowdash-tile-body {
-  box-sizing: border-box;
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-height: 0;
-  min-width: 0;
-}
-:host {
-  FRAME_SURFACE: var(--fd-surface-page, var(--mui-palette-background-default));
-  border: 1px solid transparent;
-  border-radius: 12px;
-  box-sizing: border-box;
-  /* A warning note shows its label only on a tile wide enough for it. */
-  container-type: inline-size;
-  /* The grid bounds resizing by min_width; a responsive band narrower than it,
-     e.g. two to a row on a phone, still keeps the tile inside its cell. */
-  min-width: 0 !important;
-}
-/* Panel repeats min_width inline on the root it renders the tile into. That bound
-   is for TileGrid's row shares and includes the gutter (see grid_width_bounds),
-   so it must not widen the tile past its cell. */
-.tile {
-  min-width: 0 !important;
-}
-:host(.flowdash-tile-framed) {
-  FRAME_SURFACE: SURFACE_CARD;
-  background-color: SURFACE_CARD;
-  border: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
-  border-radius: 12px;
-  box-sizing: border-box;
-}
-:host(.flowdash-tile-floating) {
-  position: relative;
-}
-:host(.flowdash-tile-floating) .flowdash-tile-header {
-  background-color: SURFACE_CARD;
-  border: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
-  border-radius: 8px;
-  opacity: 0;
-  pointer-events: none;
-  position: absolute !important;
-  right: 4px;
-  top: 4px;
-  transition: opacity 120ms;
-  width: auto !important;
-  z-index: 20;
-}
-:host(.flowdash-tile-stale) {
-  position: relative;
-}
-/* Behind a closed gate: neither the red of a failure nor the amber of stale. */
-:host(.flowdash-tile-skipped) {
-  outline: 1.5px dashed var(--mui-palette-text-secondary, #666);
-  outline-offset: -1.5px;
-  background-image: repeating-linear-gradient(
-    135deg, transparent 0 8px,
-    color-mix(in srgb, var(--mui-palette-text-secondary, #666) 9%, transparent) 8px 9px);
-}
-/* The room the notes floating in an untitled tile's corner take, which a compact view,
-   e.g. a KPI, keeps free beside its first line. */
-:host(.flowdash-tile-notes-float.flowdash-tile-noted) {
-  --fd-tile-corner-width: calc(6px + var(--fd-tile-notes-width, 0px));
-}
-@container (max-width: 239.98px) {
-  :host(.flowdash-tile-notes-float.flowdash-tile-noted) {
-    --fd-tile-corner-width: calc(
-      6px + var(--fd-tile-notes-narrow-width, var(--fd-tile-notes-width, 0px))
-    );
-  }
-}
-/* An untitled tile's notes sit in its top-right corner; its hover actions open left of them. */
-:host(.flowdash-tile-notes-float) .flowdash-tile-filters {
-  position: absolute !important;
-  right: 6px;
-  top: NOTES_TOPpx;
-  width: auto !important;
-  z-index: 19;
-}
-:host(.flowdash-tile-floating.flowdash-tile-noted) .flowdash-tile-header {
-  right: calc(6px + var(--fd-tile-notes-width, 0px));
-}
-@container (max-width: 239.98px) {
-  :host(.flowdash-tile-floating.flowdash-tile-noted) .flowdash-tile-header {
-    right: calc(6px + var(--fd-tile-notes-narrow-width, var(--fd-tile-notes-width, 0px)));
-  }
-}
-/* Shown over the view's top-left corner while its result does not match its spec in the code panel. */
-.flowdash-tile-stale-mark {
-  left: 8px;
-  pointer-events: none;
-  position: absolute !important;
-  top: 8px;
-  width: auto !important;
-  z-index: 19;
-}
-:host(.flowdash-tile-floating:hover) .flowdash-tile-header,
-:host(.flowdash-tile-floating:focus-within) .flowdash-tile-header {
-  opacity: 1;
-  pointer-events: auto;
-}
-""".replace("NOTES_TOP", str(_NOTES_TOP)).replace("NOTE_GAP", str(_NOTE_GAP))
-_TILE_CSS = _TILE_CSS.replace("FRAME_SURFACE", FRAME_SURFACE).replace("SURFACE_CARD", SURFACE_CARD)
 
 _STATUS = {
     "failed": ("Failed", "error"),
@@ -367,7 +217,7 @@ class Tile(CompiledComponent):
         params["css_classes"] = [*params["css_classes"], FLUSH_TABLES_CLASS]
         params.setdefault("sizing_mode", "stretch_both")
         params.setdefault("margin", 0)
-        params["stylesheets"] = [_TILE_CSS, *params.get("stylesheets", [])]
+        params["stylesheets"] = [AssetSheet("tile"), *params.get("stylesheets", [])]
         super().__init__(object=view, title=title, subtitle=subtitle or "", label=label, **params)
         self.view = view
         self.compact = compact
