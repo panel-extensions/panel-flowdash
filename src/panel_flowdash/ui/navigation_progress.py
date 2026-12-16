@@ -29,133 +29,7 @@ NAVIGATION_TARGETS = ", ".join(
 # The class of the drawer's list, whose rows are destinations.
 NAV_LIST_CLASS = "flowdash-nav-list"
 
-# While a section's navigation stays in view, the script hides what is beside
-# it instead of the whole main view.
-_CSS = """
-.main-content {
-  transition: opacity 150ms ease-out;
-}
-:host([data-fd-navigating]:not([data-fd-keep-section-nav])) .main-content {
-  opacity: 0;
-  visibility: hidden;
-  transition: none;
-}
-.fd-nav-progress {
-  position: fixed;
-  z-index: 1150;
-  display: none;
-  cursor: progress;
-  color: var(--fd-nav-text, rgba(0, 0, 0, 0.6));
-  font-family: var(--fd-nav-font, inherit);
-}
-.fd-nav-progress.active {
-  display: block;
-}
-.fd-nav-bar {
-  position: absolute;
-  top: var(--fd-nav-bar-top, 0px);
-  left: 0;
-  right: 0;
-  height: 3px;
-  overflow: hidden;
-  background: color-mix(in srgb, var(--fd-nav-primary, #0072B5) 18%, transparent);
-}
-.fd-nav-bar::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 40%;
-  background: var(--fd-nav-primary, #0072B5);
-  animation: fd-nav-slide 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-}
-@keyframes fd-nav-slide {
-  from { transform: translateX(-100%); }
-  to { transform: translateX(250%); }
-}
-.fd-nav-indicator {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-  opacity: 0;
-  visibility: hidden;
-  font-size: 0.875rem;
-}
-.fd-nav-progress.waiting .fd-nav-indicator {
-  opacity: 1;
-  visibility: visible;
-  transition: opacity 200ms ease-out;
-}
-.fd-nav-spinner {
-  width: 32px;
-  height: 32px;
-  box-sizing: border-box;
-  border-radius: 50%;
-  border: 3px solid color-mix(in srgb, var(--fd-nav-primary, #0072B5) 18%, transparent);
-  border-top-color: var(--fd-nav-primary, #0072B5);
-  animation: fd-nav-spin 0.9s linear infinite;
-}
-@keyframes fd-nav-spin {
-  to { transform: rotate(360deg); }
-}
-.fd-nav-slow {
-  display: none;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  max-width: 320px;
-  text-align: center;
-}
-.fd-nav-progress.slow .fd-nav-slow {
-  display: flex;
-}
-.fd-nav-progress.slow .fd-nav-label {
-  display: none;
-}
-.fd-nav-slow p {
-  margin: 0;
-}
-.fd-nav-slow button {
-  cursor: pointer;
-  font: inherit;
-  font-weight: 500;
-  padding: 4px 16px;
-  border-radius: 4px;
-  border: 1px solid color-mix(in srgb, var(--fd-nav-primary, #0072B5) 50%, transparent);
-  background: transparent;
-  color: var(--fd-nav-primary-text, var(--fd-nav-primary, #0072B5));
-}
-.fd-nav-slow button:hover {
-  background: color-mix(in srgb, var(--fd-nav-primary, #0072B5) 8%, transparent);
-}
-.fd-nav-slow button:focus-visible {
-  outline: 2px solid var(--fd-nav-primary, #0072B5);
-  outline-offset: 2px;
-}
-@media (prefers-reduced-motion: reduce) {
-  .main-content,
-  .fd-nav-progress.waiting .fd-nav-indicator {
-    transition: none;
-  }
-  .fd-nav-bar::before {
-    animation: none;
-    width: 100%;
-    opacity: 0.6;
-  }
-  .fd-nav-spinner {
-    animation: none;
-  }
-}
-"""
-
 _ESM = """
-const CSS = __CSS__
-
 // Theme values copied from the page, which defines them on its own root.
 const THEME = [
   ["--fd-nav-primary", "--mui-palette-primary-main"],
@@ -243,8 +117,6 @@ export function render({ model, el }) {
   const build = (target) => {
     if (overlay !== null && overlay.getRootNode() === target) { return }
     overlay?.remove()
-    const style = document.createElement("style")
-    style.textContent = CSS
     overlay = document.createElement("div")
     overlay.className = "fd-nav-progress"
     overlay.setAttribute("role", "status")
@@ -259,7 +131,6 @@ export function render({ model, el }) {
           <button type="button">Retry</button>
         </div>
       </div>`
-    overlay.prepend(style)
     overlay.querySelector("button").addEventListener("click", retry)
     target.appendChild(overlay)
   }
@@ -550,11 +421,8 @@ export function render({ model, el }) {
   }
   attach()
 }
-"""
-_ESM = (
-    _ESM.replace("__CSS__", json.dumps(_CSS))
-    .replace("__NAV_LIST_CLASS__", json.dumps(NAV_LIST_CLASS))
-    .replace("__SECTION_NAV_CLASS__", json.dumps(SECTION_NAV_CLASS))
+""".replace("__NAV_LIST_CLASS__", json.dumps(NAV_LIST_CLASS)).replace(
+    "__SECTION_NAV_CLASS__", json.dumps(SECTION_NAV_CLASS)
 )
 
 

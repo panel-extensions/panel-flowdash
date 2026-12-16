@@ -47,10 +47,26 @@ PANEL_OPTIONS = {"minify": True}
 #: Required even if the source is missing from a checkout or sdist.
 STYLESHEETS = (
     "admin-kit.css",
+    "assistant-toggle.css",
+    "bar-actions.css",
+    "bar-tooltips.css",
     "canvas.css",
     "chart-preview.css",
+    "control-fit.css",
+    "control-input.css",
+    "control-row.css",
+    "controls.css",
+    "controls-inline.css",
+    "menu-danger.css",
+    "menus.css",
+    "navigation-progress.css",
     "node-card.css",
+    "phone-only.css",
+    "phone-touch.css",
+    "side-panel.css",
     "tile.css",
+    "tokens.css",
+    "unsaved-changes.css",
 )
 
 #: Each compiled component's class name and its source, relative to the package.

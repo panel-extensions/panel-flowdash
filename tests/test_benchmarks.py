@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import gc
 import importlib.util
 import json
@@ -47,7 +48,17 @@ def bench():
 
 
 @pytest.fixture
-def unrelated_view():
+def event_loop_set():
+    """Disposing a Document makes Panel read the current loop, which Python 3.12 warns about if unset."""
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    yield
+    asyncio.set_event_loop(None)
+    loop.close()
+
+
+@pytest.fixture
+def unrelated_view(event_loop_set):
     """A view of another session, which disposing the benchmark's documents must keep."""
     doc = Document()
     root = pn.pane.Markdown("unrelated").get_root(doc)

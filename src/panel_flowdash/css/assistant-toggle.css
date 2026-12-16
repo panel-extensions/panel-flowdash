@@ -1,0 +1,18 @@
+@container fd-bar (max-width: 1199.95px) {
+  .pa-toggle > span:not(.pa-badge) { display: none; }
+  .pa-toggle {
+    padding: 6px;
+    min-height: calc(0.8125rem * 1.75 + 12px);
+    --fd-tip: attr(aria-label);
+    --fd-arrow: "";
+  }
+}
+@container fd-bar (max-width: 1535.95px) {
+  :host(.fd-edit-header) .pa-toggle > span:not(.pa-badge) { display: none; }
+  :host(.fd-edit-header) .pa-toggle {
+    padding: 6px;
+    min-height: calc(0.8125rem * 1.75 + 12px);
+    --fd-tip: attr(aria-label);
+    --fd-arrow: "";
+  }
+}

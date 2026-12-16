@@ -164,6 +164,26 @@ class AssetSheet:
         if not re.fullmatch(r"[a-z0-9-]+", self.name):
             raise ValueError(f"Invalid FlowDash stylesheet name: {self.name!r}")
 
+    def url(self, doc: Document | None) -> str | None:
+        """Return None when a standalone document needs inline CSS."""
+        url = asset_url(DIST_PATH / "css" / f"{self.name}.css", doc)
+        return None if url.startswith("./static/extensions/") else url
+
+    def text(self) -> str:
+        """Keep raw CSS available to standalone documents and hosts that combine sheets."""
+        return _css_text(self.name)
+
+
+@cache
+def _css_text(name: str) -> str:
+    return (DIST_PATH.parent / "css" / f"{name}.css").read_text(encoding="utf-8")
+
+
+def stylesheet(name: str) -> str:
+    """Resolve an ordinary Panel widget's instance stylesheet in the current session."""
+    sheet = AssetSheet(name)
+    return sheet.url(state.curdoc) or sheet.text()
+
 
 class AssetStylesheets(param.Parameterized):
     """Resolve packaged instance stylesheets before Panel shares them by URL."""
@@ -180,14 +200,8 @@ class AssetStylesheets(param.Parameterized):
         for i, sheet in enumerate(properties.get("stylesheets", [])):
             if not isinstance(sheet, AssetSheet):
                 continue
-            path = DIST_PATH / "css" / f"{sheet.name}.css"
-            url = asset_url(path, doc)
-            # A standalone HTML file has no server to answer extension requests.
-            properties["stylesheets"][i] = (
-                path.read_text(encoding="utf-8")
-                if url.startswith("./static/extensions/")
-                else imported_stylesheet(url)
-            )
+            url = sheet.url(doc)
+            properties["stylesheets"][i] = imported_stylesheet(url) if url else sheet.text()
         super()._resolve_stylesheets(properties, doc)
 
 
