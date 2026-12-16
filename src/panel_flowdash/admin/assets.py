@@ -405,7 +405,7 @@ class AssetsAdmin(Viewer):
         if store is None:
             return ""
         if isinstance(store, RoutingAssetStore):
-            return f"Stores: {len(store.stores)}"
+            return f"Stores: {', '.join(store.stores)}"
         if isinstance(store, AssetStore):
             path = Path(store._db_path)
             try:

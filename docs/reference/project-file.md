@@ -85,6 +85,10 @@ database:
   prefix: flowdash_          # optional, starts every table's name
 ```
 
+`stores` names JSON folders and SQLite files. The ordered `store_routing`
+rules choose where new assets go without changing who can open them. See
+[Choose a store by the creator's group](../how-to/persist-dashboards.md#choose-a-store-by-the-creators-group).
+
 `title` names the app in the top bar and in the browser tab, which shows
 the page open before it: "Cell atlas · Wind Energy Explorer" on an asset,
 "Theme · Admin · Wind Energy Explorer" in the admin view and just the title

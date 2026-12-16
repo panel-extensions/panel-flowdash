@@ -226,10 +226,16 @@ store_routing:
 ```
 
 Paths are relative to the project file unless absolute. Include your current
-store in `stores` to keep its assets available. FlowDash creates missing
-folders and databases, so mount a shared drive before starting the server.
+JSON folder or SQLite file in `stores` to keep its assets available. Mount a
+shared drive before starting the server, as FlowDash creates missing folders
+and databases.
 A `store` defined in the project's `__init__.py` takes precedence over YAML.
 Without either section, the existing single-store setup still applies.
+
+If you use `database`, `FLOWDASH_DATABASE_URL` or `database_url`, the database
+still holds the usage ledger, audit log and user directory. It can't be a
+named store. If it contains assets, FlowDash refuses to start with routing
+enabled so you don't lose access to them.
 
 The first matching group wins. Signed-in admins also match `admins`.
 The last rule must be `default`, which also handles sessions without sign-in.
@@ -246,8 +252,10 @@ store name, then restart the server:
 flowdash store move a1b2c3d4e5f6 team
 ```
 
-The id and sharing settings stay the same. The move copies the asset with
-its edit history, comments and schedules before deleting the original.
+The move keeps the id, sharing settings, revision and timestamps. It copies
+the asset with its edit history, comments and schedules before deleting the
+original. A JSON folder keeps the creation time of a moved asset in
+`.flowdash/created/<id>` and uses the file's modification time for the last edit.
 If two stores contain the same id, FlowDash logs a warning and shows only
 the copy in the first store listed. Resolve the duplicate before moving it.
 The user directory, audit log, usage ledger and OAuth settings still use
@@ -268,9 +276,15 @@ store = RoutingAssetStore(
 Outside the app, pass `groups_for` to `RoutingAssetStore` to look up groups
 by user id. Without that callback, new assets go to the default store.
 
-JSON and SQLite stores keep schedules in a `.flowdash` folder inside the
-JSON folder or beside the database. For other Python backends, schedules
-live in memory unless you pass a mapping such as
+When you enable routing, FlowDash moves the schedules and delivery history
+from the project's `.flowdash/schedules.json` to the stores that hold the
+assets. JSON folders use `.flowdash/schedules.json` inside the folder.
+SQLite uses the same path beside `assets.db`, or `.flowdash/team.db.schedules.json`
+for a file named `team.db`. If a store already uses the project's schedule
+file, FlowDash reads it in place.
+
+For other Python backends, schedules live in memory and FlowDash leaves the
+old file in place with a warning unless you pass a mapping such as
 `schedule_stores={"sql": ScheduleStore("sql-schedules.json")}`, using
 `ScheduleStore` from `panel_flowdash.schedules`.
 

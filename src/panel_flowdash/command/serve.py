@@ -185,7 +185,7 @@ def _resolve_store(
     ):
         if db_path:
             raise ValueError("--db-path conflicts with the project's named stores.")
-        routed = project_store(project)
+        routed = project_store(project, database)
         return routed, f"named stores: {', '.join(routed.stores)}"
     if store is None and database is not None:
         if db_path:

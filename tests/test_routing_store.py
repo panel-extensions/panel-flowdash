@@ -1,5 +1,8 @@
 """Placement must not grant access or depend on who edits an existing asset."""
 
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import Mock
+
 import pytest
 
 from panel_flowdash import (
@@ -15,9 +18,11 @@ from panel_flowdash.asset_store import recent_changes
 from panel_flowdash.auth import AuthConfig, Identity, Permission
 from panel_flowdash.command import main
 from panel_flowdash.command.serve import _resolve_store
+from panel_flowdash.database import database_config, stores
+from panel_flowdash.lineage import lineage_index
 from panel_flowdash.project import ProjectError, load_project, parse_project
 from panel_flowdash.routing_store import project_store
-from panel_flowdash.schedules import Schedule, ScheduleStore
+from panel_flowdash.schedules import SCHEDULES_FILE, Schedule, ScheduleStore
 
 RULES = [{"group": "admins", "store": "local"}, {"default": "team"}]
 CONFIG = """\
@@ -74,6 +79,7 @@ def test_session_routing_is_per_creator_not_editor(routed, tmp_path, monkeypatch
     assert routed.store_name(asset_id) == "team"
     assert routed.store_name(named.store.create_asset("ana", "Copy").asset_id) == "local"
     assert recent_changes(user.store, 0) == recent_changes(admin.store, 0)
+    assert lineage_index(user.store) is lineage_index(admin.store) is lineage_index(routed)
     assert admin.store.can_edit(admin._identity, asset_id, frozenset({"ops"}))
     model.title = "Sales"
     admin.store.save_asset(model)
@@ -113,6 +119,42 @@ def test_index_merged_lookup_and_access(caplog):
     assert store.get_asset(new.asset_id).title == "Shadow"
 
 
+def test_filtered_reads_use_store_queries(routed, monkeypatch):
+    model = routed.create_asset("ana", "Sales")
+    team = routed.stores["team"]
+    exists = Mock(wraps=team.title_exists)
+    monkeypatch.setattr(team, "title_exists", exists)
+    monkeypatch.setattr(team, "_all_assets", lambda: pytest.fail("unfiltered scan"))
+    assert routed.title_exists("ana", "Sales")
+    exists.assert_called_once()
+    assert routed.list_assets("ana") == [model]
+    assert routed.list_accessible(Identity("ana")) == [model]
+    assert routed.find_by_id_or_title("Sales") == model
+    assert routed.load_asset("ana", model.asset_id) == model
+
+
+def test_title_ambiguity_across_and_within_stores(routed):
+    own = routed.create_asset("ana", "Home")
+    routed.create_asset("ben", "Home")
+    routed.stores["local"].create_asset("ben", "Home")
+    assert routed.find_by_id_or_title("Home", Identity("ana")) == own
+    assert routed.find_by_id_or_title("Home", Identity("cy")) is None
+
+
+def test_save_does_not_block_reads_of_another_store(routed, monkeypatch):
+    local = routed.stores["local"].create_asset("ben", "Local")
+    team = routed.stores["team"]
+    save = team.save_asset
+    with ThreadPoolExecutor(max_workers=1) as pool:
+
+        def save_while_reading(model):
+            assert pool.submit(routed.get_asset, local.asset_id).result(timeout=3) == local
+            save(model)
+
+        monkeypatch.setattr(team, "save_asset", save_while_reading)
+        routed.create_asset("ana", "Remote")
+
+
 def test_cli_move_round_trip(routed, tmp_path):
     model = routed.create_asset("ana", "Plan", kind="report")
     aid = model.asset_id
@@ -125,12 +167,20 @@ def test_cli_move_round_trip(routed, tmp_path):
     schedule = routed.schedules.save(Schedule(aid, "ana", subscribers=["ana"]))
     routed.schedules.record({"schedule": schedule.id, "status": "sent", "asset": {"id": aid}})
     before = routed.schedules.get(schedule.id)
+    with routed.stores["team"]._get_conn() as conn:
+        conn.execute(
+            "UPDATE assets SET created_at='2020-01-02 03:04:05', updated_at='2021-06-07 08:09:10'"
+        )
+    original = routed.get_asset(aid)
     for source, target in [("team", "local"), ("local", "team")]:
         main(["store", "move", aid, target, str(tmp_path)])
         old, new = routed.stores[source], routed.stores[target]
         assert old.get_asset(aid) is None
         assert not old.load_history(aid) and not old.load_comments(aid)
-        assert new.get_asset(aid).to_dict() == model.to_dict()
+        moved = new.get_asset(aid)
+        assert moved.to_dict() == model.to_dict()
+        assert moved.created_at == original.created_at
+        assert moved.updated_at == original.updated_at
         assert new.load_history(aid) == [{"v": 2}]
         assert new.load_comments(aid) == document
         assert routed.schedules.stores[source].get(schedule.id) is None
@@ -140,6 +190,43 @@ def test_cli_move_round_trip(routed, tmp_path):
     routed.delete_comments(aid)
     assert routed.delete_asset_unless_discussed("ana", aid, model.revision)
     assert routed.store_name(aid) is None
+
+
+def test_move_preserves_revision_zero_from_legacy_files(routed):
+    local = routed.stores["local"]
+    (local.path / "plan.json").write_text('{"asset_id":"plan","title":"Plan","user_id":"ana"}')
+    original = local.get_asset("plan")
+    assert original.revision == 0
+    for destination in ("team", "local"):
+        routed.move("plan", destination)
+        moved = routed.stores[destination].get_asset("plan")
+        assert moved.revision == 0
+        assert moved.updated_at == original.updated_at
+
+
+def test_move_between_python_backends_preserves_recency(sql_database):
+    from panel_flowdash.sql_store import SQLAssetStore
+
+    local = MemoryAssetStore()
+    model = local.create_asset("ana", "Sales")
+    original = local.get_asset(model.asset_id)
+    store = RoutingAssetStore({"local": local, "team": SQLAssetStore(sql_database)}, RULES)
+    for destination in ("team", "local"):
+        store.move(model.asset_id, destination)
+        moved = store.get_asset(model.asset_id)
+        assert moved.created_at == original.created_at
+        assert moved.updated_at == original.updated_at
+
+
+def test_move_refuses_a_store_that_loses_the_revision(routed, monkeypatch):
+    model = routed.create_asset("ana", "Sales")
+    routed.save_asset(model)
+    target = routed.stores["local"]
+    monkeypatch.setattr(target, "save_asset", target._write)
+    with pytest.raises(AssetStoreError, match="Could not copy"):
+        routed.move(model.asset_id, "local")
+    assert routed.get_asset(model.asset_id).revision == model.revision
+    assert target.get_asset(model.asset_id) is None
 
 
 def test_python_store_with_a_schedule_file(tmp_path):
@@ -155,9 +242,10 @@ def test_python_store_with_a_schedule_file(tmp_path):
     assert ScheduleStore(schedules).get(schedule.id) == schedule
 
 
-def test_save_discovers_an_external_move(routed, tmp_path):
+def test_save_discovers_an_external_move(routed):
     model = routed.create_asset("ana", "Fleet")
-    main(["store", "move", model.asset_id, "local", str(tmp_path)])
+    other = RoutingAssetStore(routed.stores, RULES)
+    other.move(model.asset_id, "local")
     model.title = "Forecast"
     routed.save_asset(model)
     assert routed.stores["team"].get_asset(model.asset_id) is None
@@ -242,6 +330,70 @@ def test_bad_store_path(tmp_path):
         project_store(parse_project(CONFIG, tmp_path / "flowdash.yaml"))
 
 
+@pytest.mark.parametrize("source", ["yaml", "environment", "python"])
+def test_routing_refuses_to_hide_database_assets(tmp_path, monkeypatch, source):
+    pytest.importorskip("sqlalchemy")
+    url = f"sqlite:///{tmp_path / 'main.db'}"
+    database = database_config(url)
+    main_store = stores(database)[0]
+    model = main_store.create_asset("ana", "Existing")
+    if source == "environment":
+        monkeypatch.setenv("FLOWDASH_DATABASE_URL", url)
+    config = CONFIG + (f"database: {url}\n" if source == "yaml" else "")
+    project = parse_project(config, tmp_path / "flowdash.yaml")
+    with pytest.raises(ValueError, match="database already contains assets"):
+        if source == "python":
+            FlowDashApp._without_session(registry={}, project=project, database_url=url)
+        else:
+            _resolve_store(None, tmp_path, None, database_config(None, project), project)
+    assert main_store.get_asset(model.asset_id) == model
+
+
+def test_project_schedules_follow_assets_when_enabling_routing(tmp_path):
+    local = JSONFolderAssetStore(tmp_path / "local")
+    model = local.create_asset("ana", "Report", kind="report")
+    legacy = ScheduleStore(tmp_path / SCHEDULES_FILE)
+    schedule = legacy.save(Schedule(model.asset_id, "ana", subscribers=["ana"]))
+    legacy.record({"schedule": schedule.id, "status": "sent"})
+    schedule = legacy.get(schedule.id)
+    deliveries = legacy.history(schedule.id)
+    current = ScheduleStore(local.path / SCHEDULES_FILE)
+    other = current.save(Schedule(model.asset_id, "ben", subscribers=["ben"]))
+    project = parse_project(CONFIG, tmp_path / "flowdash.yaml")
+    router = project_store(project)
+    assert router.schedules.get(schedule.id) == schedule
+    assert current.get(schedule.id) == schedule
+    assert current.get(other.id) == other
+    assert current.history(schedule.id) == deliveries
+    assert not legacy.path.exists()
+    router.stores["team"].close()
+
+
+def test_schedule_migration_failure_leaves_project_file_intact(tmp_path, monkeypatch):
+    legacy = ScheduleStore(tmp_path / SCHEDULES_FILE)
+    schedule = legacy.save(Schedule("plan", "ana", subscribers=["ana"]))
+    project = parse_project(CONFIG, tmp_path / "flowdash.yaml")
+    with monkeypatch.context() as patch:
+        patch.setattr(ScheduleStore, "_write", Mock(side_effect=OSError("disk full")))
+        with pytest.raises(OSError, match="disk full"):
+            project_store(project)
+    assert legacy.get(schedule.id) == schedule
+    router = project_store(project)
+    assert router.schedules.get(schedule.id) == schedule
+    router.stores["team"].close()
+
+
+def test_python_router_warns_before_losing_schedules_to_memory(tmp_path, caplog):
+    assets = MemoryAssetStore()
+    model = assets.create_asset("ana", "Report", kind="report")
+    legacy = ScheduleStore(tmp_path / SCHEDULES_FILE)
+    schedule = legacy.save(Schedule(model.asset_id, "ana", subscribers=["ana"]))
+    router = RoutingAssetStore({"custom": assets}, [{"default": "custom"}])
+    FlowDashApp._without_session(registry={}, project_dir=tmp_path, store=router)
+    assert str(legacy.path) in caplog.text
+    assert legacy.get(schedule.id) == schedule
+
+
 def test_main_database_still_holds_ledger_and_audit(tmp_path):
     pytest.importorskip("sqlalchemy")
     project = parse_project(CONFIG, tmp_path / "flowdash.yaml")
@@ -259,6 +411,11 @@ def test_main_database_still_holds_ledger_and_audit(tmp_path):
 def test_python_project_and_single_store(tmp_path):
     project = parse_project(CONFIG, tmp_path / "flowdash.yaml")
     app = FlowDashApp._without_session(registry={}, project=project)
+    second = FlowDashApp._without_session(
+        registry={}, project=parse_project(CONFIG, tmp_path / "flowdash.yaml")
+    )
+    assert second.store is app.store
+    assert second._schedule_store() is app._schedule_store()
     assert isinstance(app.store.stores["local"], JSONFolderAssetStore)
     assert app._schedule_store() is app.store.schedules
     assert app.store.stores["local"].path == tmp_path / "local"

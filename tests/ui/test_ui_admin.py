@@ -339,11 +339,18 @@ def _row(page, model):
     return page.locator(f".flowdash-admin-row-{model.asset_id}")
 
 
-def test_assets_show_their_store_only_with_routing(page, tmp_path):
+@pytest.mark.parametrize("routing", [True, False])
+def test_assets_show_their_store_only_with_routing(page, tmp_path, routing):
     local, (a,) = _dashboards(("ana", "Sales forecast"))
+    if not routing:
+        _serve(page, tmp_path, suffix="/admin/assets", store=local)
+        expect(_row(page, a)).to_contain_text("Sales forecast")
+        expect(_row(page, a)).not_to_contain_text("Store:")
+        return
     shared, (b,) = _dashboards(("ben", "Fleet overview"))
     store = RoutingAssetStore({"local": local, "shared": shared}, [{"default": "shared"}])
     _serve(page, tmp_path, suffix="/admin/assets", store=store)
+    expect(page.get_by_text("Stores: local, shared")).to_be_visible()
     expect(_row(page, a)).to_contain_text("Store: local")
     expect(_row(page, b)).to_contain_text("Store: shared")
 

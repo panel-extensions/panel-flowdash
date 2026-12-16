@@ -54,6 +54,7 @@ from panel_flowdash.asset_store import (
     AssetStoreError,
     BaseAssetStore,
     may_view,
+    shared_store,
 )
 from panel_flowdash.audit import AuditTrail, bind_session, trail_for
 from panel_flowdash.auth import (
@@ -1913,9 +1914,13 @@ class FlowDashApp(Viewer):
         config = database_config(self.database_url, project)
         self._database = stores(config) if config is not None else None
         if self.store is None:
-            self.store = project_store(project)
+            self.store = project_store(project, config)
             if self.store is None and self._database is not None:
                 self.store = self._database[0]
+        elif isinstance(self.store, RoutingAssetStore):
+            directory = project.directory if project and project.path else self.project_dir
+            if directory is not None:
+                self.store.schedules.migrate(pathlib.Path(directory))
 
     def _usage_ledger(self) -> UsageLedger:
         """Return the ledger of the models' spend and of who opened the app."""
@@ -2059,7 +2064,7 @@ class FlowDashApp(Viewer):
             # Scheduled again in case this is a process forked after the server started.
             return scheduler_for(scheduler.context)
         params = {name: getattr(self, name) for name in self._explicit if name in self.param}
-        params["store"] = getattr(self.store, "_shared_store", self.store)
+        params["store"] = shared_store(self.store)
         try:
             app = type(self)._without_session(self._registry, **params)
             return scheduler_for(app._schedule_context(follow_settings=True))
@@ -6817,9 +6822,13 @@ class FlowDashApp(Viewer):
             # The admin view writes the project file there when there is none yet.
             params.setdefault("project_dir", project_dir)
 
-        if params.get("store") is None and params.get("project") is not None:
-            if routed := project_store(params["project"]):
-                params["store"] = routed
+        if (
+            params.get("store") is None
+            and params.get("project") is not None
+            and "stores" in params["project"]
+        ):
+            config = database_config(params.get("database_url"), params["project"])
+            params["store"] = project_store(params["project"], config)
 
         configured_sections = params.get("sections")
         if callable(configured_sections):

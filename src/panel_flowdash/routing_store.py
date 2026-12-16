@@ -4,27 +4,35 @@ from __future__ import annotations
 
 import copy
 import logging
+import os
 import sqlite3
 import threading
+import weakref
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
 from panel_flowdash.asset_store import (
+    DASHBOARD_KIND,
     DEFAULT_DB_NAME,
     AssetModel,
     AssetStore,
     AssetStoreError,
     BaseAssetStore,
     changed,
+    shared_store,
 )
 from panel_flowdash.auth import ANONYMOUS_USER
+from panel_flowdash.database import DatabaseConfig, database_config, stores as database_stores
 from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.project import Project, SectionError, expand_env, register_section
 from panel_flowdash.schedules import HISTORY_SIZE, SCHEDULES_FILE, ScheduleStore
 
 logger = logging.getLogger(__name__)
+
+_routers: dict[tuple, RoutingAssetStore] = {}
+_routers_lock = threading.Lock()
 
 
 def _text(value):
@@ -132,16 +140,19 @@ register_section(
 )
 
 
-def project_store(project: Project | None) -> RoutingAssetStore | None:
-    """Open the named stores relative to the project file, if it declares any."""
+def project_store(
+    project: Project | None, database: DatabaseConfig | None = None
+) -> RoutingAssetStore | None:
+    """Share one router per process, resolved store configuration and routing order."""
     if project is None:
         return None
     specs = project.get("stores")
     rules = project.get("store_routing")
     if specs is None:
         return None
-    directory = project.directory or Path.cwd()
-    stores: dict[str, BaseAssetStore] = {}
+    directory = (project.directory or Path.cwd()).resolve()
+    database = database or database_config(project=project)
+    resolved = []
     paths = set()
     for name, spec in specs.items():
         try:
@@ -152,14 +163,35 @@ def project_store(project: Project | None) -> RoutingAssetStore | None:
             if path in paths:
                 raise ValueError(f"two stores use the same path: {path}")
             paths.add(path)
-            if spec["type"] == "json":
-                stores[name] = JSONFolderAssetStore(path)
-            else:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                stores[name] = AssetStore(path)
-        except (ValueError, OSError, sqlite3.Error) as exc:
+            resolved.append((name, spec["type"], path))
+        except (ValueError, OSError) as exc:
             raise ValueError(f"Cannot open store {name!r} at {spec['path']!r}: {exc}") from exc
-    return RoutingAssetStore(stores, rules)
+    order = tuple((rule.get("group"), rule.get("store", rule.get("default"))) for rule in rules)
+    key = (os.getpid(), directory, tuple(resolved), order, database)
+    with _routers_lock:
+        if key in _routers:
+            return _routers[key]
+        if database is not None and database_stores(database)[0].has_assets():
+            raise ValueError(
+                "The configured database already contains assets. Remove `stores` and "
+                "`store_routing` to keep using them. Named stores support JSON folders "
+                "and SQLite files only."
+            )
+        stores: dict[str, BaseAssetStore] = {}
+        for name, kind, path in resolved:
+            try:
+                if kind == "json":
+                    stores[name] = JSONFolderAssetStore(path)
+                else:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    stores[name] = AssetStore(path)
+            except (ValueError, OSError, sqlite3.Error) as exc:
+                raise ValueError(f"Cannot open store {name!r} at {path}: {exc}") from exc
+        router = RoutingAssetStore(stores, rules)
+        if project.directory is not None:
+            router.schedules.migrate(directory)
+        _routers[key] = router
+        return router
 
 
 def _schedule_path(store):
@@ -178,9 +210,11 @@ def _copy_asset(source, target, model):
     history = source.load_history(aid)
     comments = source.load_comments(aid)
     # Built-in stores increment the revision even on an insert.
-    if model.revision:
-        model.revision -= 1
-    target.save_asset(model)
+    incoming = copy.deepcopy(model)
+    if incoming.revision:
+        incoming.revision -= 1
+    target.save_asset(incoming)
+    target._restore_metadata(model)
     target.replace_history(aid, history)
     if comments:
         target.update_comments(aid, lambda _: comments)
@@ -226,17 +260,26 @@ class RoutingAssetStore(BaseAssetStore):
         self._rules = [(r["group"], r["store"]) for r in store_routing[:-1]]
         self._default = store_routing[-1]["default"]
         self._groups_for = groups_for
-        self._lock = threading.RLock()
+        self._lock = threading.Lock()
+        self._asset_locks = weakref.WeakValueDictionary()
         self._index: dict[str, str] = {}
-        self._duplicates: set[str] = set()
-        self._all_assets()
+        self._shadowed: set[str] = set()
+        for name, store in self.stores.items():
+            for model in store.all_assets():
+                aid = model.asset_id
+                owner = self._index.setdefault(aid, name)
+                if owner != name:
+                    self._shadowed.add(name)
+                    logger.warning(
+                        "Duplicate asset id %r in %s and %s; using %s", aid, owner, name, owner
+                    )
         self.schedules = _RoutingSchedules(self, schedule_stores or {})
 
     def for_session(self, groups_for):
         """Bind only the creator lookup to this session, sharing stores, index and locks."""
         session = copy.copy(self)
         session._groups_for = groups_for
-        session._shared_store = self
+        session._shared_store = shared_store(self)
         return session
 
     def _destination(self, user_id):
@@ -247,35 +290,53 @@ class RoutingAssetStore(BaseAssetStore):
                     return name
         return self._default
 
-    def _all_assets(self):
-        with self._lock:
-            index, models, duplicates = {}, [], set()
-            for name, store in self.stores.items():
-                for model in store.all_assets():
-                    aid = model.asset_id
-                    if aid in index:
-                        if aid not in self._duplicates:
-                            logger.warning(
-                                "Duplicate asset id %r in %s and %s; using %s",
-                                aid,
-                                index[aid],
-                                name,
-                                index[aid],
-                            )
-                        duplicates.add(aid)
+    def _merge(self, query):
+        models = []
+        for name, store in self.stores.items():
+            for model in query(store):
+                aid = model.asset_id
+                if self._index.get(aid) != name:
+                    # A shadowed id, or a create or move in another process.
+                    self._load_any(aid)
+                    if self._index.get(aid) != name:
                         continue
-                    index[aid] = name
-                    models.append(model)
-            self._index.clear()
-            self._index.update(index)
-            self._duplicates.clear()
-            self._duplicates.update(duplicates)
+                models.append(model)
 
         def recency(model):
             edited = model.updated_at or datetime.min
             return edited if edited.tzinfo else edited.replace(tzinfo=UTC)
 
         return sorted(models, key=recency, reverse=True)
+
+    def _all_assets(self):
+        return self.all_assets()
+
+    def all_assets(self, kind=None):
+        return self._merge(lambda store: store.all_assets(kind))
+
+    def list_assets(self, user_id, kind=DASHBOARD_KIND):
+        return self._merge(lambda store: store.list_assets(user_id, kind))
+
+    def title_exists(self, user_id, title, exclude_id=None, kind=DASHBOARD_KIND):
+        for name, store in self.stores.items():
+            if not store.title_exists(user_id, title, exclude_id, kind):
+                continue
+            if name not in self._shadowed or any(
+                m.title == title
+                and m.asset_id != exclude_id
+                and self.store_name(m.asset_id) == name
+                for m in store.list_assets(user_id, kind)
+            ):
+                return True
+        return False
+
+    def _titled(self, title):
+        return self._merge(lambda store: store._titled(title))
+
+    def _asset_lock(self, asset_id):
+        # Serialize placement of the same id without blocking unrelated store I/O.
+        with self._lock:
+            return self._asset_locks.setdefault(asset_id, threading.RLock())
 
     def _locate(self, asset_id):
         # An id may be new to this process, or another process may have moved it.
@@ -293,28 +354,27 @@ class RoutingAssetStore(BaseAssetStore):
 
     def store_name(self, asset_id: str) -> str | None:
         """Return the owning store, discovering assets another process created."""
-        with self._lock:
-            if asset_id not in self._index:
-                self._locate(asset_id)
-            return self._index.get(asset_id)
+        if asset_id not in self._index:
+            self._load_any(asset_id)
+        return self._index.get(asset_id)
 
     def _store(self, asset_id):
         return self.stores.get(self.store_name(asset_id))
 
     def _load_any(self, asset_id):
-        with self._lock:
+        with self._asset_lock(asset_id):
             return self._locate(asset_id)
 
     def save_asset(self, dashboard: AssetModel) -> None:
-        with self._lock:
-            aid = dashboard.asset_id
+        aid = dashboard.asset_id
+        with self._asset_lock(aid):
             self._locate(aid)
             name = self._index.get(aid) or self._destination(dashboard.user_id)
             self.stores[name].save_asset(dashboard)
             self._index[aid] = name
 
     def _delete(self, asset_id, delete):
-        with self._lock:
+        with self._asset_lock(asset_id):
             store = self._store(asset_id)
             if store is None or not delete(store):
                 return False
@@ -394,9 +454,9 @@ class RoutingAssetStore(BaseAssetStore):
 
     def move(self, asset_id: str, destination: str) -> None:
         """Copy and verify an asset before deleting the original. Stop other writers first."""
-        with self._lock:
-            if destination not in self.stores:
-                raise AssetStoreError(f"Unknown store {destination!r}.")
+        if destination not in self.stores:
+            raise AssetStoreError(f"Unknown store {destination!r}.")
+        with self.schedules._lock(), self._asset_lock(asset_id):
             owners = {
                 name: m
                 for name, store in self.stores.items()
@@ -410,30 +470,27 @@ class RoutingAssetStore(BaseAssetStore):
             if origin == destination:
                 return
             source, target = self.stores[origin], self.stores[destination]
-            with self.schedules._lock():
-                schedules = self.schedules._read()
-                try:
-                    _copy_asset(source, target, model)
-                    self._index[asset_id] = destination
-                    self.schedules._write(schedules)
-                    if not source.delete_asset(model.user_id, asset_id):
+            schedules = self.schedules._read()
+            try:
+                _copy_asset(source, target, model)
+                self._index[asset_id] = destination
+                self.schedules._write(schedules)
+                if not source.delete_asset(model.user_id, asset_id):
+                    raise AssetStoreError(f"Could not remove asset {asset_id!r} from {origin!r}.")
+            except BaseException as exc:
+                # JSON deletion can fail removing a sidecar after unlinking the model.
+                if source.get_asset(asset_id) is not None:
+                    self._index[asset_id] = origin
+                    if target.get_asset(asset_id) is not None and not target.delete_asset(
+                        model.user_id, asset_id
+                    ):
                         raise AssetStoreError(
-                            f"Could not remove asset {asset_id!r} from {origin!r}."
-                        )
-                except BaseException as exc:
-                    # JSON deletion can fail removing a sidecar after unlinking the model.
-                    if source.get_asset(asset_id) is not None:
-                        self._index[asset_id] = origin
-                        if target.get_asset(asset_id) is not None and not target.delete_asset(
-                            model.user_id, asset_id
-                        ):
-                            raise AssetStoreError(
-                                f"Could not roll back asset {asset_id!r} in {destination!r}."
-                            ) from exc
-                        self.schedules._write(schedules)
-                    raise
-                finally:
-                    changed(self, asset_id)
+                            f"Could not roll back asset {asset_id!r} in {destination!r}."
+                        ) from exc
+                    self.schedules._write(schedules)
+                raise
+            finally:
+                changed(self, asset_id)
 
 
 class _RoutingSchedules(ScheduleStore):
@@ -454,10 +511,36 @@ class _RoutingSchedules(ScheduleStore):
                 "Two stores would use the same path for schedules. Use separate folders."
             )
 
+    def migrate(self, directory: Path) -> None:
+        """Split the single-store project file once, keeping newer routed schedules."""
+        path = directory / SCHEDULES_FILE
+        if not path.is_file() or any(
+            s.path and s.path.resolve() == path.resolve() for s in self.stores.values()
+        ):
+            return
+        if any(s.path is None for s in self.stores.values()):
+            logger.warning(
+                "Not loading schedules from %s. Configure persistent schedule_stores for all named stores.",
+                path,
+            )
+            return
+        legacy = ScheduleStore(path)
+        with self._lock(legacy):
+            old = legacy._read()
+            if not old:
+                return
+            data = self._read()
+            data["schedules"] = {**old.get("schedules", {}), **data["schedules"]}
+            deliveries = data["deliveries"]
+            deliveries.extend(d for d in old.get("deliveries", []) if d not in deliveries)
+            deliveries.sort(key=lambda d: d.get("at") or "")
+            self._write(data)
+            path.unlink()
+
     @contextmanager
-    def _lock(self):
-        with self.assets._lock, ExitStack() as stack:
-            for store in sorted(self.stores.values(), key=lambda s: str(s.path)):
+    def _lock(self, *extra):
+        with ExitStack() as stack:
+            for store in sorted((*self.stores.values(), *extra), key=lambda s: str(s.path)):
                 stack.enter_context(store._lock())
             yield
 
