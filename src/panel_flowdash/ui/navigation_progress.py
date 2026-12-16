@@ -64,7 +64,7 @@ const UNRENDERED = new Set(["STYLE", "LINK", "SCRIPT", "TEMPLATE"])
 // navigation up to *content*, across shadow roots. Hiding them leaves the
 // navigations in view, which hiding an ancestor could not: `opacity` cannot be
 // undone below it, and Panel's panes set `visibility: visible` on their own.
-const besides = (navs, content, observer) => {
+const besides = (navs, content, observer = null) => {
   const path = new Set()
   for (const nav of navs) {
     let node = nav
@@ -76,7 +76,7 @@ const besides = (navs, content, observer) => {
   }
   const found = new Set()
   for (const node of path) {
-    observer.observe(node.parentNode, {childList: true})
+    observer?.observe(node.parentNode, {childList: true})
     for (const sibling of node.parentNode.children) {
       if (!path.has(sibling) && !UNRENDERED.has(sibling.tagName)) { found.add(sibling) }
     }
@@ -196,12 +196,15 @@ export function render({ model, el }) {
   // state. Watch the path to its navigation across the intervening shadow roots.
   const sectionChanges = new MutationObserver(() => {
     if (keptNav.some(nav => !nav.isConnected)) {
-      // Panel mounts the new row in stages, inside new shadow roots.
+      // Watch the whole subtree while Panel mounts the new row in stages.
+      // Once the nav reappears, keepSectionNav narrows the watch to its path.
       const content = root.querySelector(".main-content")
       if (!content) { return }
       const navs = findAll(content, SECTION_NAV_CLASS, sectionChanges)
       if (!navs.length) { return }
+      for (const nav of keptNav) { observer?.unobserve(nav) }
       keptNav = navs
+      for (const nav of keptNav) { observer?.observe(nav) }
     }
     keepSectionNav()
     place()
