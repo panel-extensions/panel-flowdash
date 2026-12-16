@@ -14,7 +14,16 @@ from panel_flowdash import (
     register,
     register_port_type,
 )
-from panel_flowdash.asset_store import AssetEdge, AssetItem, AssetModel
+from panel_flowdash.agent.validation import validate_dashboard
+from panel_flowdash.agent.yaml_format import dashboard_from_yaml, dashboard_to_yaml
+from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import (
+    AssetEdge,
+    AssetItem,
+    AssetModel,
+    AssetStore,
+    MemoryAssetStore,
+)
 from panel_flowdash.component_spec import build_component_spec
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.port_types import _ALIASES, _SUPERTYPES
@@ -234,9 +243,12 @@ class Report(Viewer):
 register(page=False, component=True, aliases=["Old/report"], config=["title"])(Report)
 
 
+COMPONENTS = {"New/ticker": ticker, "New/chart": chart, "New/report": Report}
+
+
 def _editor():
     return FlowDash(
-        {"New/ticker": ticker, "New/chart": chart, "New/report": Report},
+        COMPONENTS,
         notifications=False,
         include_builtin_components=False,
     )
@@ -260,6 +272,67 @@ def _old_model():
 
 
 class TestAliases:
+    def test_startup_migrates_all_asset_kinds_once(self, tmp_path, caplog):
+        path = tmp_path / "assets.db"
+        store = AssetStore(path)
+        for kind in ("dashboard", "report", "chat"):
+            model = _old_model()
+            model.kind = model.asset_id = kind
+            model.items.append(AssetItem("missing", "Unknown/chart"))
+            model.edges.append(AssetEdge("t1", "symbol", "missing", "ticker"))
+            if kind == "report":
+                model.report = {"blocks": [{"node": "r1"}]}
+            store.save_asset(model)
+        before = store.all_assets()
+        params = dict(registry={}, component_libraries=[f"{__name__}:COMPONENTS"])
+        with caplog.at_level("INFO", logger="panel_flowdash"):
+            FlowDashApp.build_routes(store=store, **params)
+        for old in before:
+            saved = store.get_asset(old.asset_id)
+            assert saved.revision == old.revision + 1
+            old.revision = saved.revision
+            old.items[0].component_id = "New/ticker"
+            old.items[2].component_id = "New/report"
+            old.edges[0].target_port = old.edges[1].target_port = "symbol"
+            assert saved == old
+        assert "Migrated component aliases in 3 assets" in caplog.text
+        store.close()
+        reopened = AssetStore(path)
+        FlowDashApp.build_routes(store=reopened, **params)
+        assert all(reopened.get_asset(m.asset_id) == m for m in before)
+        reopened.close()
+
+    def test_bad_asset_does_not_stop_migration(self, caplog):
+        store = MemoryAssetStore()
+        good = _old_model()
+        bad = _old_model()
+        bad.asset_id = "broken"
+        bad.edges[0].target_port = []
+        store.save_asset(bad)
+        store.save_asset(good)
+        FlowDashApp.build_routes(
+            registry={}, store=store, component_libraries=[f"{__name__}:COMPONENTS"]
+        )
+        assert "broken" in caplog.text
+        assert store.get_asset("broken").revision == bad.revision
+        assert store.get_asset("d").items[0].component_id == "New/ticker"
+
+    def test_validation_and_yaml_use_aliases_from_specs(self):
+        specs = {
+            cid: build_component_spec(RegistryEntry.from_app(app, app_id=cid))
+            for cid, app in COMPONENTS.items()
+        }
+        text = dashboard_to_yaml(_old_model())
+        assert validate_dashboard(text, specs) == []
+        data = dashboard_from_yaml(text, specs=specs)
+        assert [item["component_id"] for item in data["items"]] == list(COMPONENTS)
+        assert [edge["target_port"] for edge in data["edges"]] == ["symbol", "symbol"]
+
+    async def test_import_normalizes_the_model_before_saving(self):
+        model = _editor().import_dashboard(dashboard_to_yaml(_old_model()), keep_turns=True)
+        assert [item.component_id for item in model.items] == list(COMPONENTS)
+        assert [edge.target_port for edge in model.edges] == ["symbol", "symbol"]
+
     async def test_saved_dashboard_with_old_names_loads(self):
         editor = _editor()
         editor.load_model(_old_model())
