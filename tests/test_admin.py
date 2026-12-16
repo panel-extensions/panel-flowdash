@@ -472,6 +472,19 @@ class TestValidation:
 
 
 class TestLocked:
+    @pytest.mark.parametrize(
+        ("mode", "split", "expected"),
+        [
+            ("dashboard", True, "split"),
+            ("dashboard", False, "layout"),
+            ("wiring", True, "dataflow"),
+        ],
+    )
+    def test_locked_edit_workspace(self, tmp_path, sections, mode, split, expected):
+        app = _app(tmp_path, editor_options={"mode": mode, "split": split})
+        general = _admin(app).view("general")
+        assert general._locked_values["edit_workspace"] == expected
+
     def test_settings_given_in_code_are_read_only_with_their_source(self, tmp_path, sections):
         (tmp_path / PROJECT_FILE).write_text("general:\n  home_dashboard: other\n")
         app = _app(

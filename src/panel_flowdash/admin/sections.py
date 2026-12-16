@@ -66,6 +66,13 @@ def _admin_entry(name: str, app: t.Any) -> str:
     return namespaced_entry(name, signed_in=bool(identity and identity.oauth_user))
 
 
+def _edit_workspace(mode: str) -> str | None:
+    if mode == "dashboard":
+        app = current_app()
+        return "split" if app is not None and app.editor_options.get("split") else "layout"
+    return "dataflow" if mode == "wiring" else None
+
+
 def _home_options() -> dict[str, t.Any]:
     options: dict[str, t.Any] = {"Dashboard grid": ""}
     app = current_app()
@@ -150,7 +157,7 @@ GENERAL_GROUPS = (
                 options={"Dataflow": "dataflow", "Layout": "layout", "Split": "split"},
                 default="dataflow",
                 target="editor_options.mode",
-                from_target={"wiring": "dataflow", "dashboard": "layout"}.get,
+                from_target=_edit_workspace,
             ),
             Setting(
                 "home_dashboard",

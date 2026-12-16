@@ -1865,7 +1865,6 @@ class FlowDash(Viewer):
         params["settings"] = params.get("settings_class", type(self).settings_class)()
         # A tab or split the host asked for wins over the one remembered by the browser.
         self._restore_split = "mode" not in params and "split" not in params
-
         # The canvas's node names with the ids they are for, see `node_names`.
         self._names_cache: tuple[frozenset[str], dict[str, str]] | None = None
         # What each tile's actions and provenance were last offered for, see `_sync_edited_tiles`.

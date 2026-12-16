@@ -2168,7 +2168,7 @@ _PREPARE = {
 
 
 def dashboard_toolset(
-    tools: t.Collection[str] | None = None,
+    tools: t.Iterable[str] | None = None,
     *,
     max_retries: int | None = None,
     local_filter: t.Callable[..., t.Any] | str | None = None,
@@ -2208,9 +2208,9 @@ def dashboard_toolset(
     """
     if isinstance(tools, str):
         raise TypeError(f"tools must be a collection of tool names, not the string {tools!r}.")
-
+    tools = None if tools is None else set(tools)
     names = [func.__name__ for func in TOOLS]
-    if tools is not None and (unknown := sorted(set(tools) - set(names))):
+    if tools is not None and (unknown := sorted(tools.difference(names))):
         raise ValueError(
             f"Unknown dashboard tools: {', '.join(unknown)}. They are: {', '.join(names)}."
         )

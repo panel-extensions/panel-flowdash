@@ -170,12 +170,13 @@ editor.param.watch(lambda e: print("saved"), "saved")
 
 ## Editing, viewing and previewing
 
-Four params control what the user sees:
+These parameters control what the user sees:
 
 | Param | Default | Effect |
 |-------|---------|--------|
 | `surface` | `"workspace"` | `"workspace"` shows the canvas or tile grid, `"explore"` the Explore view of the dashboard's turns, `"report"` the Report view. |
-| `mode` | `"wiring"` | In the workspace while editing, `"wiring"` shows the ReactFlow canvas, `"dashboard"` the tile grid and `"split"` both side by side. |
+| `mode` | `"wiring"` | In the workspace while editing, `"wiring"` shows the ReactFlow canvas and `"dashboard"` shows the tile grid. |
+| `split` | `False` | Set `mode="dashboard", split=True` to show the canvas and tile grid side by side on wide screens. |
 | `editable` | `True` | When `False` the side panel is hidden and the grid is locked, giving a pure dashboard view. |
 | `preview` | `False` | Locks the grid without leaving edit mode, to see the dashboard as an end user does. |
 

@@ -173,7 +173,7 @@ def test_extension_tools_are_offered_to_runs_of_their_profiles():
     assert offered("report_insert") == {"on_reports", "everywhere"}
     assert offered("chat") == {"everywhere", "chatting"}
     assert offered("explore") == {"everywhere", "asking"}
-    # The former surface "assistant" stands for its first profile.
+    # for_run still accepts "assistant" from SURFACES in place of a run profile.
     assert offered("assistant") == offered("dashboard_edit")
 
 

@@ -12,6 +12,7 @@ from panel_flowdash.asset_store import (
     LEGACY_DB_NAME,
     AssetModel,
     AssetStore,
+    BaseAssetStore,
     MemoryAssetStore,
 )
 from panel_flowdash.command.serve import _resolve_store
@@ -54,6 +55,15 @@ def test_the_seeders_can_save_and_delete_by_the_old_names(store):
     with _deprecated("delete_dashboard.*delete_asset"):
         assert store.delete_dashboard("u", model.asset_id)
     assert store.all_assets() == []
+
+
+def test_overriding_save_dashboard_does_not_implement_save_asset():
+    class OldStore(BaseAssetStore):
+        def save_dashboard(self, dashboard):
+            pass
+
+    with pytest.raises(TypeError, match="save_asset"):
+        OldStore()
 
 
 def test_a_store_overriding_the_new_names_is_reached_through_the_old_ones():
