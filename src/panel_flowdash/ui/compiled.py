@@ -17,6 +17,7 @@ import param
 from bokeh.document import Document
 from bokeh.embed.bundle import extension_dirs
 from bokeh.settings import settings as _settings
+from packaging.version import Version
 from panel.config import config
 from panel.io.proxy import normalize_root_path
 from panel.io.reload import watch
@@ -32,7 +33,6 @@ from panel.models.esm import ReactComponent
 from panel.pane import HTML
 from panel.reactive import Reactive
 from panel.ui.base import MaterialUIComponent
-from panel.util import base_version
 from panel.viewable import Viewable
 from pyviz_comms import Comm
 
@@ -49,18 +49,26 @@ try:
     __version__ = importlib.metadata.version("panel-flowdash")
 except importlib.metadata.PackageNotFoundError:
     __version__ = "0.0.0"
-IS_RELEASE = __version__ != "0.0.0" and __version__ == base_version(__version__)
 
-CDN_ROOT = os.environ.get("PANEL_FLOWDASH_CDN_ROOT", "https://cdn.holoviz.org/panel-flowdash/v")
-CDN_BASE = f"{CDN_ROOT}{base_version(__version__)}"
 _MUI_SIDECAR = "./static/extensions/panel-material-ui/panel-material-ui.bundle.js"
 
-#: Opt in only for versions whose dist tree has been published.
-CDN_ENABLED = os.environ.get("PANEL_FLOWDASH_CDN", "").lower() in ("1", "true", "yes")
+
+def _register_cdn(version: str) -> None:
+    """Register the versioned CDN root for releases when PANEL_FLOWDASH_CDN is enabled."""
+    if os.environ.get("PANEL_FLOWDASH_CDN", "").lower() not in ("1", "true", "yes"):
+        return
+    parsed = Version(version)
+    if version == "0.0.0" or parsed.epoch or len(parsed.release) != 3:
+        return
+    if parsed.is_devrelease or parsed.is_postrelease or parsed.local:
+        return
+    # Like panel-material-ui, the override includes the tag's leading v.
+    root = os.environ.get("PANEL_FLOWDASH_CDN_ROOT", "https://cdn.holoviz.org/panel-flowdash/v")
+    EXTENSION_CDN[DIST_PATH] = f"{root}{version}"
+
 
 extension_dirs["panel-flowdash"] = DIST_PATH
-if CDN_ENABLED and IS_RELEASE:
-    EXTENSION_CDN[DIST_PATH] = CDN_BASE
+_register_cdn(__version__)
 
 
 def prefixed(path: str, doc: Document | None = None) -> str:
@@ -97,8 +105,8 @@ def _warn_unserved() -> None:
 def asset_url(path: pathlib.Path, doc: Document | None) -> str:
     """Resolve a dist path for the document instead of the current browser route.
 
-    Without a Jupyter endpoint or a published CDN version, JavaScript needs
-    HTTP-served sidecars, as written by save_offline.
+    Outside a server, JavaScript needs a Jupyter endpoint, a registered CDN
+    or HTTP-served sidecars as written by save_offline.
     """
     name = path.relative_to(DIST_PATH).as_posix()
     endpoint = f"static/extensions/panel-flowdash/{name}"
@@ -106,9 +114,10 @@ def asset_url(path: pathlib.Path, doc: Document | None) -> str:
     served = _server(doc)
     offline = mode == "inline" or config.inline
     notebook = None if served or offline else notebook_extension_url(endpoint)
-    if CDN_ENABLED and IS_RELEASE and not config.autoreload and not notebook and not offline:
+    cdn = EXTENSION_CDN.get(DIST_PATH)
+    if cdn and not config.autoreload and not notebook and not offline:
         if not served or mode == "cdn":
-            return f"{CDN_BASE}/{name}"
+            return f"{cdn}/{name}"
     index = DIST_PATH / "manifest.json"
     if config.autoreload:
         watch(str(index))

@@ -3,6 +3,7 @@
 import hashlib
 import socket
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import panel as pn
 import pytest
@@ -123,22 +124,24 @@ async def test_the_shared_bundle_is_anchored_at_the_server_root(
     assert sheet.startswith(base + "css/admin-kit.css?v=")
 
 
-def test_a_document_whose_prefix_already_includes_the_proxy_root(monkeypatch):
+@pytest.fixture
+def cdn(monkeypatch):
+    root = "https://cdn.holoviz.org/panel-flowdash/v1.2.3"
+    monkeypatch.setitem(resources.EXTENSION_CDN, DIST_PATH, root)
+    return root
+
+
+def test_a_document_whose_prefix_already_includes_the_proxy_root(monkeypatch, cdn):
     doc = _Doc()
     doc.session_context.request = SimpleNamespace(proxy_root_path="/proxy")
     monkeypatch.setitem(pn.state._base_urls, doc, "/proxy/dash/")
-    monkeypatch.setattr(compiled, "CDN_ENABLED", True)
-    monkeypatch.setattr(compiled, "IS_RELEASE", True)
     with set_resource_mode("server"):
         url = compiled.asset_url(AddToPicker._bundle, doc)
         assert url.startswith(
             "/proxy/dash/static/extensions/panel-flowdash/AddToPicker.bundle.js?v="
         )
     with set_resource_mode("cdn"):
-        assert (
-            compiled.asset_url(AddToPicker._bundle, doc)
-            == f"{compiled.CDN_BASE}/AddToPicker.bundle.js"
-        )
+        assert compiled.asset_url(AddToPicker._bundle, doc) == f"{cdn}/AddToPicker.bundle.js"
 
 
 def test_outside_a_server_session_the_shared_bundle_url_is_left_alone(monkeypatch):
@@ -166,7 +169,6 @@ def test_a_missing_bundle_is_reported_once(tmp_path, monkeypatch, caplog):
 
 def test_a_stale_manifest_reports_how_to_rebuild(tmp_path, monkeypatch):
     monkeypatch.setattr(compiled, "DIST_PATH", tmp_path)
-    monkeypatch.setattr(compiled, "CDN_ENABLED", False)
     (tmp_path / "manifest.json").write_text("{}", encoding="utf-8")
     sheet = tmp_path / "new.css"
     sheet.touch()
@@ -175,7 +177,7 @@ def test_a_stale_manifest_reports_how_to_rebuild(tmp_path, monkeypatch):
 
 
 def test_a_kit_sheet_requires_an_asset_aware_pane(monkeypatch):
-    monkeypatch.setattr(compiled, "CDN_ENABLED", False)
+    monkeypatch.delitem(resources.EXTENSION_CDN, DIST_PATH, raising=False)
     with pytest.raises(TypeError, match="stylesheets"):
         pn.pane.HTML("x", stylesheets=[KIT_CSS])
 
@@ -245,11 +247,9 @@ def _notebook_sheet():
     return root.select_one({"type": HTML}).stylesheets[-1]
 
 
-def test_a_notebook_prefers_the_jupyter_endpoint(monkeypatch):
+def test_a_notebook_prefers_the_jupyter_endpoint(monkeypatch, cdn):
     monkeypatch.setattr(resources, "NOTEBOOK_RESOURCES", True)
-    monkeypatch.setattr(compiled, "CDN_ENABLED", True)
-    monkeypatch.setattr(compiled, "IS_RELEASE", True)
-    with pn.config.set(notebook_resources="jupyter"):
+    with pn.config.set(notebook_resources="jupyter"), set_resource_mode("cdn"):
         model = AddToPicker().get_root(comm=Comm())
         sheet = _notebook_sheet()
     base = "/panel-preview/static/extensions/panel-flowdash/"
@@ -258,28 +258,66 @@ def test_a_notebook_prefers_the_jupyter_endpoint(monkeypatch):
     assert sheet.url.startswith(base + "css/admin-kit.css?v=")
 
 
-@pytest.mark.parametrize("release", [True, False])
-@pytest.mark.parametrize("enabled", [True, False])
-def test_only_published_versions_use_the_cdn(monkeypatch, release, enabled):
-    monkeypatch.setattr(compiled, "CDN_ENABLED", enabled)
-    monkeypatch.setattr(compiled, "IS_RELEASE", release)
+@pytest.mark.parametrize(
+    ("version", "enabled", "root", "expected"),
+    [
+        ("1.2.3", True, None, "https://cdn.holoviz.org/panel-flowdash/v1.2.3"),
+        ("1.2.3rc4", True, "https://mirror.test/fd/v", "https://mirror.test/fd/v1.2.3rc4"),
+        ("1.2.3", False, None, None),
+        ("1.2.3.dev5", True, None, None),
+        ("1.2.dev5", True, None, None),
+        ("1.2.3+local", True, "https://mirror.test/v", None),
+        ("0.0.0", True, None, None),
+    ],
+)
+@patch.dict(resources.EXTENSION_CDN, clear=True)
+def test_only_published_versions_register_with_panel(
+    monkeypatch, version, enabled, root, expected
+):
+    monkeypatch.delenv("PANEL_FLOWDASH_CDN", raising=False)
+    monkeypatch.delenv("PANEL_FLOWDASH_CDN_ROOT", raising=False)
+    if enabled:
+        monkeypatch.setenv("PANEL_FLOWDASH_CDN", "1")
+    if root:
+        monkeypatch.setenv("PANEL_FLOWDASH_CDN_ROOT", root)
+    compiled._register_cdn(version)
     with set_resource_mode("cdn"):
+        url = compiled.asset_url(AddToPicker._bundle, None)
+    assert resources.EXTENSION_CDN.get(DIST_PATH) == expected
+    if expected:
+        assert url == f"{expected}/AddToPicker.bundle.js"
+        assert resources.resolve_resource_cdn(DIST_PATH / "css/admin-kit.css") == (
+            f"{expected}/css/admin-kit.css"
+        )
+    else:
+        assert url.startswith("./static/extensions/panel-flowdash/AddToPicker.bundle.js?v=")
+
+
+@pytest.mark.parametrize("mode", ["server", "cdn"])
+def test_a_notebook_without_a_jupyter_endpoint_uses_the_registered_cdn(monkeypatch, cdn, mode):
+    monkeypatch.setattr(resources, "NOTEBOOK_RESOURCES", False)
+    with set_resource_mode(mode):
         model = AddToPicker().get_root(comm=Comm())
         sheet = _notebook_sheet()
     assert model.bundle == "url"
-    if enabled and release:
-        assert model.esm == f"{compiled.CDN_BASE}/AddToPicker.bundle.js"
-        assert sheet.url == f"{compiled.CDN_BASE}/css/admin-kit.css"
-    else:
-        assert model.esm.startswith("./static/extensions/panel-flowdash/AddToPicker.bundle.js?v=")
-        assert ".k .chip" in sheet
+    assert model.esm == f"{cdn}/AddToPicker.bundle.js"
+    assert sheet.url == f"{cdn}/css/admin-kit.css"
+
+
+def test_inline_mode_ignores_the_registered_cdn(cdn):
+    with set_resource_mode("inline"):
+        model = AddToPicker().get_root(comm=Comm())
+        sheet = _notebook_sheet()
+    assert model.bundle == "url"
+    assert model.esm.startswith("./static/extensions/panel-flowdash/AddToPicker.bundle.js?v=")
+    assert ".k .chip" in sheet
 
 
 @pytest.mark.parametrize("mode", ["notebook", "inline", "save"])
 def test_unserved_javascript_warns_once_about_missing_sidecars(
     mode, monkeypatch, caplog, tmp_path
 ):
-    monkeypatch.setattr(compiled, "CDN_ENABLED", False)
+    monkeypatch.delitem(resources.EXTENSION_CDN, DIST_PATH, raising=False)
     monkeypatch.setattr(resources, "NOTEBOOK_RESOURCES", False)
     compiled._warn_unserved.cache_clear()
     with (
@@ -299,11 +337,7 @@ def test_unserved_javascript_warns_once_about_missing_sidecars(
     assert "PANEL_FLOWDASH_CDN" in warning
 
 
-def test_offline_export_embeds_the_cell_sheet_and_uses_bundle_sidecars(
-    tmp_path, monkeypatch, caplog
-):
-    monkeypatch.setattr(compiled, "CDN_ENABLED", True)
-    monkeypatch.setattr(compiled, "IS_RELEASE", True)
+def test_offline_export_embeds_the_cell_sheet_and_uses_bundle_sidecars(tmp_path, cdn, caplog):
     compiled._warn_unserved.cache_clear()
     path = tmp_path / "app.html"
     compiled.save_offline(pn.Column(cell("first"), AddToPicker(), DashboardCamera()), path)
@@ -311,7 +345,7 @@ def test_offline_export_embeds_the_cell_sheet_and_uses_bundle_sidecars(
     html = path.read_text(encoding="utf-8")
     assert ".k .chip" in html
     assert "admin-kit.css" not in html
-    assert compiled.CDN_BASE not in html
+    assert cdn not in html
     assert compiled.MUI_CDN_DIST not in html
     assert 'href="https://cdn.holoviz.org/' not in html
     for name in (
