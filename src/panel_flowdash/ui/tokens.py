@@ -94,7 +94,7 @@ SURFACE_LIFT = MappingProxyType({"card": 5, "overlay": 12})
 
 # The --fd-* colour aliases that components define for themselves today, with
 # the same values, so CSS outside those components can use them too. Keep in
-# sync with node_card._CARD_CSS and inspector._CHART_CSS; the alias sweep
+# sync with css/node-card.css and inspector._CHART_CSS; the alias sweep
 # replaces all three with the MUI variables they alias.
 _ALIASES = {
     "--fd-text": "var(--mui-palette-text-primary, var(--panel-on-background-color, #1f1f1f))",

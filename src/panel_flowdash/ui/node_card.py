@@ -20,14 +20,12 @@ from functools import partial
 import param
 from panel.custom import JSComponent
 from panel.io.state import set_curdoc
-from panel.pane import HTML
 from panel.viewable import Viewer
 
 from panel_flowdash.port_types import port_type_color, port_types_compatible
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
 from panel_flowdash.ui.node_preview import (
-    CHART_COLOR,
     HEIGHTS,
-    PREVIEW_CSS,
     PREVIEW_HOOK,
     Coalescer,
     Preview,
@@ -87,257 +85,6 @@ STATUS_TEXT = {
     "unavailable": "Unavailable",
     "skipped": "Skipped",
 }
-
-_CARD_CSS = (
-    """
-:host {
-  display: block;
-  width: 100%;
-  height: 100%;
-  box-sizing: border-box;
-  --fd-text: var(--mui-palette-text-primary, var(--panel-on-background-color, #1f1f1f));
-  --fd-muted: var(--mui-palette-text-secondary, rgba(127, 127, 127, 0.95));
-  --fd-divider: var(--mui-palette-divider, rgba(127, 127, 127, 0.22));
-  --fd-primary: var(--mui-palette-primary-text, var(--mui-palette-primary-main, var(--panel-primary-color, #0072b5)));
-  --fd-surface: var(--mui-palette-action-hover, rgba(127, 127, 127, 0.08));
-  --fd-hover: var(--mui-palette-action-selected, rgba(127, 127, 127, 0.14));
-  --fd-chip-bg: var(--mui-palette-action-hover, rgba(127, 127, 127, 0.12));
-  --fd-card-bg: var(--mui-palette-background-paper, var(--panel-background-color, #ffffff));
-  --fd-viz-1: """
-    + CHART_COLOR
-    + """;
-  --fd-viz-1-soft: rgba(42, 157, 143, 0.18);
-}
-.fd-card {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  color: var(--fd-text);
-  font-size: var(--fd-text-sm, 0.75rem);
-  line-height: 16px;
-}
-.fd-card-action {
-  pointer-events: auto;
-  cursor: pointer;
-}
-.fd-ms {
-  font-family: "Material Icons";
-  font-style: normal;
-  font-weight: normal;
-  line-height: 1;
-  font-feature-settings: "liga";
-  -webkit-font-smoothing: antialiased;
-  display: inline-block;
-  vertical-align: middle;
-  user-select: none;
-}
-.fd-head {
-  height: 44px;
-  flex: none;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 var(--fd-space-3, 8px) 0 var(--fd-space-4, 12px);
-  border-bottom: 1px solid var(--fd-divider);
-}
-.fd-card.fd-collapsed .fd-head {
-  border-bottom: 0;
-}
-.fd-icon {
-  flex: none;
-  width: 20px;
-  height: 20px;
-  overflow: hidden;
-  font-family: "Material Icons";
-  font-size: 1.25rem;
-  line-height: 1;
-  color: var(--fd-primary);
-  font-feature-settings: "liga";
-  -webkit-font-smoothing: antialiased;
-}
-.fd-title-block {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-}
-.fd-title {
-  font-family: "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: var(--fd-text-sm, 0.75rem);
-  font-weight: 500;
-  line-height: 16px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.fd-subtitle {
-  color: var(--fd-muted);
-  font-size: var(--fd-text-xs, 0.6875rem);
-  line-height: 14px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.fd-dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--mui-palette-success-main, #2e7d32);
-}
-.fd-waiting .fd-dot { background: var(--mui-palette-warning-main, #ed6c02); }
-.fd-pending .fd-dot {
-  background: var(--mui-palette-info-main, #0288d1);
-  animation: fd-pulse 1.2s ease-in-out infinite;
-}
-@keyframes fd-pulse { 50% { opacity: 0.35; } }
-@media (prefers-reduced-motion: reduce) { .fd-pending .fd-dot { animation: none; } }
-.fd-stale-mark {
-  flex: none;
-  font-family: "Material Icons";
-  font-size: 1rem;
-  line-height: 1;
-  font-feature-settings: "liga";
-  -webkit-font-smoothing: antialiased;
-  color: var(--mui-palette-warning-main, #ed6c02);
-}
-.fd-failed .fd-dot { background: var(--mui-palette-error-main, #d32f2f); }
-.fd-unavailable .fd-dot { background: var(--fd-muted); }
-.fd-collapse-btn,
-.fd-edit-btn {
-  flex: none;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--fd-radius-sm, 4px);
-  background: transparent;
-  color: var(--fd-muted);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 0.72;
-}
-.fd-collapse-btn:hover,
-.fd-edit-btn:hover {
-  background: var(--fd-hover);
-  color: var(--fd-text);
-  opacity: 1;
-}
-.fd-collapse-btn .fd-ms { font-size: 1rem; }
-.fd-edit-btn {
-  opacity: 0;
-}
-.fd-edit-btn .fd-ms { font-size: 1rem; }
-.fd-card:hover .fd-edit-btn,
-.fd-edit-btn:focus-visible,
-:host-context(.react-flow__node.selected) .fd-edit-btn {
-  opacity: 0.72;
-}
-.fd-card .fd-edit-btn:hover { opacity: 1; }
-.fd-ports {
-  flex: none;
-  padding: var(--fd-space-2, 4px) 0;
-  border-bottom: 1px solid var(--fd-divider);
-  box-sizing: border-box;
-}
-.fd-port {
-  height: 22px;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  gap: var(--fd-space-2, 4px);
-  padding: 0 var(--fd-space-4, 12px);
-  font-size: var(--fd-text-sm, 0.75rem);
-  line-height: 22px;
-  white-space: nowrap;
-  overflow: hidden;
-  color: var(--fd-text);
-}
-.fd-port.fd-out {
-  justify-content: flex-end;
-}
-.fd-port.fd-card-action:hover {
-  background: var(--fd-surface);
-}
-.fd-port.fd-pv-on .fd-name {
-  color: var(--fd-primary);
-  font-weight: 500;
-}
-.fd-eye {
-  font-size: 0.875rem;
-  color: var(--fd-primary);
-  flex: none;
-}
-.fd-name {
-  color: var(--fd-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.fd-popt {
-  color: var(--fd-muted);
-  font-size: var(--fd-text-xs, 0.6875rem);
-  font-style: italic;
-  flex: none;
-}
-.fd-port-more {
-  color: var(--fd-muted);
-  font-size: var(--fd-text-xs, 0.6875rem);
-  gap: var(--fd-space-2, 4px);
-  padding: 0 var(--fd-space-4, 12px);
-}
-.fd-port-more .fd-ms {
-  font-size: 1rem;
-  flex: none;
-}
-.fd-summary {
-  margin: var(--fd-space-2, 4px) var(--fd-space-3, 8px) var(--fd-space-3, 8px);
-  height: 22px;
-  line-height: 22px;
-  padding: 0 var(--fd-space-3, 8px);
-  border-radius: var(--fd-radius-sm, 4px);
-  background: var(--fd-surface);
-  color: var(--fd-muted);
-  font-size: var(--fd-text-xs, 0.6875rem);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  box-sizing: border-box;
-}
-.fd-failed .fd-summary { color: var(--mui-palette-error-main, #d32f2f); }
-.fd-skipped {
-  outline: 1.5px dashed var(--fd-muted);
-  outline-offset: -1.5px;
-  border-radius: inherit;
-  background-image: repeating-linear-gradient(
-    135deg, transparent 0 6px, color-mix(in srgb, var(--fd-muted) 10%, transparent) 6px 7px);
-}
-.fd-skipped .fd-dot { background: var(--fd-muted); }
-.fd-skipped .fd-title-block, .fd-skipped .fd-icon, .fd-skipped .fd-preview,
-.fd-skipped .fd-summary { opacity: 0.55; }
-.fd-skip-badge {
-  margin: var(--fd-space-2, 4px) var(--fd-space-3, 8px);
-  padding: var(--fd-space-1, 2px) var(--fd-space-3, 8px);
-  border-radius: var(--fd-radius-full, 999px);
-  align-self: flex-start;
-  max-width: calc(100% - 16px);
-  box-sizing: border-box;
-  font-size: var(--fd-text-xs, 0.6875rem);
-  line-height: 16px;
-  color: var(--fd-text);
-  background: color-mix(in srgb, var(--fd-muted) 18%, transparent);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-"""
-    + PREVIEW_CSS
-)
 
 
 def card_height(n_inputs: int, n_outputs: int, *, extra_rows: int = 0) -> int:
@@ -552,12 +299,12 @@ class NodeCard(Viewer):
         self._preview: Preview | None = None
         # The shorter preview the card shrinks to once its value has settled.
         self._fitted: Preview | None = None
-        self._pane = HTML(
+        self._pane = AssetHTML(
             width=CARD_WIDTH,
             height=self.base_height,
             margin=0,
             sizing_mode="fixed",
-            stylesheets=[_CARD_CSS],
+            stylesheets=[AssetSheet("node-card"), AssetSheet("chart-preview")],
         )
         self._render_lock = threading.RLock()
         self._generation = 0

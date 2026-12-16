@@ -135,6 +135,8 @@ def test_overview_report_fills_its_prose_from_the_tables(page, serve_example):
     expect(page.get_by_text("United States", exact=True).filter(visible=True).first).to_be_visible(
         timeout=15000
     )
+    report = page.locator(".flowdash-report")
+    expect(report.get_by_text("37,048 Mt of CO₂")).to_be_visible(timeout=15000)
     expect(page.get_by_text("{{", exact=False).filter(visible=True)).to_have_count(0)
 
 

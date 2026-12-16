@@ -321,7 +321,7 @@ def test_refused_tile_says_restricted_without_the_error(page, tmp_path):
     page.screenshot(path=tmp_path / "restricted.png")
 
 
-# The models reachable from the tile's model, less those of its view.
+# Count the tile's own models, excluding its view and imported sheets shared by the page.
 _CHROME_MODELS = """() => {
   const isModel = (x) => x && typeof x === "object" && x.id && x.properties && x.type
   const reach = (root) => {
@@ -329,7 +329,7 @@ _CHROME_MODELS = """() => {
     const stack = [root]
     while (stack.length) {
       const m = stack.pop()
-      if (!isModel(m) || acc.has(m)) continue
+      if (!isModel(m) || acc.has(m) || m.type === "ImportedStyleSheet") continue
       acc.add(m)
       for (const p of Object.values(m.properties)) {
         let v
@@ -361,5 +361,5 @@ def test_a_tiles_chrome_is_one_model_around_its_view(page):
     expect(
         page.locator(".flowdash-tile-header").get_by_text("Turbines", exact=True)
     ).to_be_visible()
-    # The tile, its data model and its stylesheet; the title, status, actions and notes are data.
+    # The tile, its data model and its inline stylesheet. The title and actions are data.
     assert page.evaluate(_CHROME_MODELS) <= 3
