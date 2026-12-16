@@ -1,0 +1,346 @@
+"""JSON assets on fsspec filesystems with conditional object writes."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import logging
+from datetime import UTC, datetime
+from pathlib import Path
+from urllib.request import url2pathname
+
+from panel_flowdash.asset_store import (
+    MALFORMED_ERRORS,
+    AssetConflictError,
+    AssetModel,
+    AssetStoreError,
+    BaseAssetStore,
+    _decode_comments,
+    check_revision,
+)
+from panel_flowdash.json_store import (
+    _COMMENTS_DIR,
+    _HISTORY_DIR,
+    _SAFE_ID,
+    _decode_history,
+    _decode_model,
+    _history_line,
+    _model_json,
+)
+
+log = logging.getLogger(__name__)
+
+_EXTRAS = {"s3": "s3", "gs": "gcs", "az": "azure", "file": "object", "memory": "object"}
+
+
+def _file_path(url: str) -> Path:
+    path = Path(url2pathname(url.removeprefix("file://")))
+    if not path.is_absolute():
+        raise ValueError("Use an absolute file:// URL for a local object store.")
+    return path.resolve()
+
+
+def _filesystem(url, last_writer_wins, options):
+    protocol, _, location = url.partition("://")
+    if protocol not in _EXTRAS or not location.strip("/") or "::" in url:
+        raise ValueError("Use an s3://, gs://, az://, file:// or memory:// asset URL.")
+    if protocol in ("memory", "file") and last_writer_wins is not True:
+        raise ValueError(
+            f"{protocol}:// has no conditional updates. Set last_writer_wins: true "
+            "only if there is a single writer."
+        )
+    try:
+        from fsspec.core import url_to_fs
+
+        conflicts = (FileExistsError,)
+        if protocol == "s3":
+            # s3fs silently filters out parameters unknown to botocore.
+            from botocore.session import get_session
+
+            service = get_session().get_service_model("s3")
+            put = service.operation_model("PutObject").input_shape.members
+            delete = service.operation_model("DeleteObject").input_shape.members
+            if not {"IfMatch", "IfNoneMatch"} <= put.keys() or "IfMatch" not in delete:
+                raise ImportError("Upgrade botocore for conditional S3 writes.")
+        elif protocol == "gs":
+            # Older gcsfs accepts but silently ignores if_generation_match.
+            from gcsfs.retry import GenerationMismatchError
+
+            conflicts = (FileExistsError, GenerationMismatchError)
+        elif protocol == "az":
+            from azure.core.exceptions import ResourceModifiedError
+
+            conflicts = (FileExistsError, ResourceModifiedError)
+        if protocol == "file":
+            url = str(_file_path(url))
+        fs, root = url_to_fs(url, **{**options, "use_listings_cache": False})
+    except ImportError as exc:
+        raise ImportError(
+            f"Install 'panel-flowdash[{_EXTRAS[protocol]}]' for {protocol}:// assets."
+        ) from exc
+    return fs, root.rstrip("/"), protocol, conflicts
+
+
+async def _read_blob(fs, path):
+    from azure.core.exceptions import ResourceNotFoundError
+
+    container, blob, _ = fs.split_path(path)
+    async with fs.service_client.get_blob_client(container, blob) as client:
+        try:
+            stream = await client.download_blob()
+        except ResourceNotFoundError as exc:
+            raise FileNotFoundError(path) from exc
+        return await stream.readall(), stream.properties.etag
+
+
+async def _delete_blob(fs, path, conditions):
+    # adlfs.rm_file doesn't forward the ETag condition to delete_blob.
+    container, blob, _ = fs.split_path(path)
+    async with fs.service_client.get_blob_client(container, blob) as client:
+        await client.delete_blob(**conditions)
+
+
+class ObjectAssetStore(BaseAssetStore):
+    """Store JSON assets, comments and edit history under a bucket prefix.
+
+    Pass an ``s3://``, ``gs://`` or ``az://`` URL and optionally fsspec
+    ``storage_options``. ``memory://`` and ``file://`` are for single writers
+    and require ``last_writer_wins=True``. A model without a revision is a
+    create, never permission to overwrite an existing object.
+    """
+
+    def __init__(self, url: str, *, last_writer_wins: bool = False, storage_options=None):
+        self.fs, self.root, self._protocol, self._conflicts = _filesystem(
+            url, last_writer_wins, storage_options or {}
+        )
+
+    def _read(self, key):
+        from fsspec.asyn import sync
+
+        path = f"{self.root}/{key}"
+        # Get the token and bytes from the same response. A separate stat
+        # could pair stale content with the next writer's token.
+        try:
+            if self._protocol == "s3":
+                bucket, name, _ = self.fs.split_path(path)
+                response = self.fs.call_s3("get_object", Bucket=bucket, Key=name)
+                body = response["Body"]
+                try:
+                    return sync(self.fs.loop, body.read), response["ETag"]
+                finally:
+                    body.close()
+            if self._protocol == "gs":
+                bucket, name, _ = self.fs.split_path(path)
+                headers, data = self.fs.call("GET", "b/{}/o/{}", bucket, name, alt="media")
+                return data, int(headers["x-goog-generation"])
+            if self._protocol == "az":
+                return sync(self.fs.loop, _read_blob, self.fs, path)
+            return self.fs.cat_file(path), True
+        except FileNotFoundError:
+            return None, None
+
+    def _commit(self, key, data, token):
+        """Create if token is absent, otherwise replace or delete that exact version."""
+        path = f"{self.root}/{key}"
+        if self._protocol == "s3":
+            # One PutObject even for large histories: s3fs can switch to
+            # multipart and omit the condition on CompleteMultipartUpload.
+            bucket, name, _ = self.fs.split_path(path)
+            condition = {"IfNoneMatch": "*"} if token is None else {"IfMatch": token}
+            if data is None:
+                self.fs.call_s3("delete_object", Bucket=bucket, Key=name, **condition)
+            else:
+                self.fs.call_s3("put_object", Bucket=bucket, Key=name, Body=data, **condition)
+        elif self._protocol == "gs":
+            if data is None:
+                bucket, name, _ = self.fs.split_path(path)
+                self.fs.call("DELETE", "b/{}/o/{}", bucket, name, ifGenerationMatch=token)
+            else:
+                self.fs.pipe_file(path, data, if_generation_match=token or 0)
+        elif self._protocol == "az":
+            from azure.core import MatchConditions
+            from fsspec.asyn import sync
+
+            condition = {"etag": token, "match_condition": MatchConditions.IfNotModified}
+            if data is None:
+                sync(self.fs.loop, _delete_blob, self.fs, path, condition)
+            elif token is None:
+                self.fs.pipe_file(path, data, mode="create")
+            else:
+                self.fs.pipe_file(path, data, **condition)
+        elif data is None:
+            self.fs.rm_file(path)
+        else:
+            self.fs.makedirs(path.rsplit("/", 1)[0], exist_ok=True)
+            with self.fs.open(path, "xb" if token is None else "wb") as stream:
+                stream.write(data)
+
+    def _write(self, aid, key, data, token, revision=None):
+        try:
+            self._commit(key, data, token)
+        except (OSError, *self._conflicts) as exc:
+            # s3fs wraps botocore's ClientError in an OSError. Don't treat
+            # unrelated failures (e.g. missing write access) as conflicts.
+            if not isinstance(exc, self._conflicts):
+                response = getattr(exc.__cause__, "response", {})
+                if response.get("ResponseMetadata", {}).get("HTTPStatusCode") not in (409, 412):
+                    raise
+            current = self._load_any(aid)
+            raise AssetConflictError(aid, revision, current.revision if current else None) from exc
+
+    def _model(self, aid):
+        if not _SAFE_ID.match(aid):
+            return None, None
+        data, token = self._read(f"{aid}.json")
+        if data is None:
+            return None, None
+        try:
+            fields = json.loads(data)
+            model = _decode_model(fields, lambda msg, exc: log.warning(msg, aid, exc))
+            if model.asset_id != aid:
+                raise ValueError("asset id does not match the object name")
+            for name in ("created_at", "updated_at"):
+                if fields.get(name):
+                    value = datetime.fromisoformat(fields[name])
+                    setattr(model, name, value if value.tzinfo else value.replace(tzinfo=UTC))
+        except MALFORMED_ERRORS as exc:
+            log.warning("Skipping malformed asset %s.json (%r)", aid, exc)
+            return None, token
+        return model, token
+
+    def _load_any(self, asset_id):
+        return self._model(asset_id)[0]
+
+    def _all_assets(self):
+        try:
+            entries = self.fs.ls(self.root, detail=True)
+        except FileNotFoundError:
+            return []
+        models = []
+        for entry in entries:
+            name = entry["name"].rsplit("/", 1)[-1]
+            if entry["type"] == "file" and name.endswith(".json"):
+                if model := self._load_any(name[:-5]):
+                    models.append(model)
+        return sorted(
+            models, key=lambda m: m.updated_at or datetime.min.replace(tzinfo=UTC), reverse=True
+        )
+
+    def _put_model(self, model, token, expected=None, *, restore=False):
+        now = datetime.now(UTC)
+        created = model.created_at or now
+        updated = model.updated_at if restore and model.updated_at else now
+        data = _model_json(model, created_at=created.isoformat(), updated_at=updated.isoformat())
+        aid = model.asset_id
+        self._write(aid, f"{aid}.json", data.encode(), token, expected)
+
+    def save_asset(self, dashboard: AssetModel) -> None:
+        aid = dashboard.asset_id
+        if not _SAFE_ID.match(aid):
+            raise ValueError(f"Invalid asset id {aid!r}.")
+        stored, token = self._model(aid)
+        if stored is not None and stored.user_id != dashboard.user_id:
+            raise AssetStoreError(f"The dashboard id {aid!r} is already used by another user.")
+        if token is not None and (stored is None or dashboard.revision is None):
+            raise AssetConflictError(aid, dashboard.revision, stored.revision if stored else None)
+        revision = check_revision(dashboard, stored.revision if stored else None)
+        incoming = dataclasses.replace(dashboard, revision=revision)
+        if stored:
+            incoming.created_at = stored.created_at
+        self._put_model(incoming, token, dashboard.revision)
+        dashboard.revision = revision
+
+    def _restore_metadata(self, model):
+        _, token = self._model(model.asset_id)
+        self._put_model(model, token, restore=True)
+
+    def _change(self, aid, owner=None, **changes):
+        model, token = self._model(aid)
+        if model is None or (owner is not None and model.user_id != owner):
+            return False
+        self._put_model(dataclasses.replace(model, **changes), token, model.revision)
+        return True
+
+    def rename_asset(self, user_id, asset_id, new_title):
+        return self._change(asset_id, user_id, title=new_title)
+
+    def set_permission(self, asset_id, permission):
+        return self._change(asset_id, permission=permission)
+
+    def set_owner(self, asset_id, owner):
+        return self._change(asset_id, user_id=owner)
+
+    def delete_asset(self, user_id, asset_id):
+        return self._delete(user_id, asset_id, False, None)
+
+    def delete_asset_unless_discussed(self, user_id, asset_id, expected_revision=None):
+        return self._delete(user_id, asset_id, True, expected_revision)
+
+    def _delete(self, user_id, aid, check_comments, expected):
+        model, token = self._model(aid)
+        if model is None or model.user_id != user_id:
+            return False
+        if expected is not None and model.revision != expected:
+            return False
+        comments, comment_token = self._comments(aid)
+        if check_comments and any(not c.get("thread") for c in comments.get("comments") or []):
+            return False
+        history_key = f"{_HISTORY_DIR}/{aid}.jsonl"
+        _, history_token = self._read(history_key)
+        self._write(aid, f"{aid}.json", None, token, model.revision)
+        if comment_token is not None:
+            self._write(aid, f"{_COMMENTS_DIR}/{aid}.json", None, comment_token)
+        if history_token is not None:
+            self._write(aid, history_key, None, history_token)
+        return True
+
+    def _comments(self, aid):
+        if not _SAFE_ID.match(aid):
+            return {}, None
+        data, token = self._read(f"{_COMMENTS_DIR}/{aid}.json")
+        return _decode_comments(data.decode()) if data else {}, token
+
+    def load_comments(self, asset_id):
+        return self._comments(asset_id)[0]
+
+    def update_comments(self, asset_id, change):
+        if self._load_any(asset_id) is None:
+            return None
+        comments, token = self._comments(asset_id)
+        document = change(comments)
+        data = json.dumps(document, ensure_ascii=False, sort_keys=True, indent=1).encode()
+        self._write(asset_id, f"{_COMMENTS_DIR}/{asset_id}.json", data, token)
+        return document
+
+    def delete_comments(self, asset_id):
+        _, token = self._comments(asset_id)
+        if token is not None:
+            self._write(asset_id, f"{_COMMENTS_DIR}/{asset_id}.json", None, token)
+
+    def _history(self, aid):
+        if not _SAFE_ID.match(aid):
+            return [], None
+        data, token = self._read(f"{_HISTORY_DIR}/{aid}.jsonl")
+        return _decode_history(data.decode()) if data else [], token
+
+    def load_history(self, asset_id):
+        return self._history(asset_id)[0]
+
+    def append_history(self, asset_id, record):
+        self.rewrite_history(asset_id, lambda records: [*records, record])
+
+    def replace_history(self, asset_id, records):
+        self.rewrite_history(asset_id, lambda _: records)
+
+    def rewrite_history(self, asset_id, rewrite):
+        records, token = self._history(asset_id)
+        kept = rewrite(records)
+        if kept is not records and self._load_any(asset_id) is not None:
+            data = "".join(map(_history_line, kept)).encode()
+            self._write(asset_id, f"{_HISTORY_DIR}/{asset_id}.jsonl", data, token)
+        return kept
+
+    def delete_history(self, asset_id):
+        _, token = self._history(asset_id)
+        if token is not None:
+            self._write(asset_id, f"{_HISTORY_DIR}/{asset_id}.jsonl", None, token)

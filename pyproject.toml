@@ -111,6 +111,11 @@ Homepage = "https://github.com/panel-extensions/panel-flowdash"
 Source = "https://github.com/panel-extensions/panel-flowdash"
 
 [project.optional-dependencies]
+# Named object stores. The cloud extras include their fsspec implementation.
+object = ["fsspec>=2025.9"]
+s3 = ["s3fs>=2025.9", "botocore>=1.40"]
+gcs = ["gcsfs>=2026.12.0"]
+azure = ["adlfs>=2026.8.0"]
 # The AI agent of panel_flowdash.agent.tools, which runs on pydantic-ai.
 agent = [
     "panel-agents[pydantic-ai]>=0.2.0rc1",

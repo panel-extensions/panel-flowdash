@@ -91,6 +91,8 @@ weasyprint = "*"
 holoviews = "*"
 # Draws HoloViews charts for report exports.
 matplotlib-base = "*"
+# Object asset store tests use the in-memory filesystem.
+fsspec = ">=2025.9"
 # The SQLAlchemy store (the sql extra).
 sqlalchemy = ">=2.0"
 # Multi-backend Queryable conformance and integration tests (tests/test_queryable.py).
