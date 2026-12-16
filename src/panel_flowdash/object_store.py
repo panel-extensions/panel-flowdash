@@ -82,7 +82,11 @@ def _filesystem(url, last_writer_wins, options):
             from azure.core.exceptions import ResourceModifiedError
 
             conflicts = (FileExistsError, ResourceModifiedError)
-        if protocol == "file":
+        elif protocol == "s3":
+            # Avoid a HEAD per object when planning multipart reads. s3fs < 2026.3
+            # accepts max_concurrency on the filesystem but not on cat.
+            options = {"max_concurrency": 1, **options}
+        elif protocol == "file":
             url = str(_file_path(url))
         fs, root = url_to_fs(url, **{**options, "use_listings_cache": False})
     except ImportError as exc:
@@ -266,9 +270,7 @@ class ObjectAssetStore(BaseAssetStore):
                 missing[path] = (aid, token)
 
         if missing:
-            # s3fs otherwise makes an extra HEAD per object to plan multipart reads.
-            options = {"max_concurrency": 1} if self._protocol == "s3" else {}
-            objects = self.fs.cat(list(missing), on_error="return", **options)
+            objects = self.fs.cat(list(missing), on_error="return")
             for path, data in objects.items():
                 if isinstance(data, FileNotFoundError):
                     continue  # Deleted since ls.

@@ -231,6 +231,19 @@ def test_s3_listing_batches_only_changed_assets(s3, monkeypatch):
     assert cat.call_count == 2
 
 
+def test_s3_listing_without_multipart_reads(s3, monkeypatch):
+    """s3fs before 2026.3 doesn't accept max_concurrency on individual reads."""
+    store = ObjectAssetStore(f"s3://flowdash/{uuid4().hex}", storage_options=s3)
+    model = store.create_asset("ana", "Plan")
+    cat_file = store.fs._cat_file
+
+    async def legacy_cat_file(path, version_id=None, start=None, end=None):
+        return await cat_file(path, version_id=version_id, start=start, end=end)
+
+    monkeypatch.setattr(store.fs, "_cat_file", legacy_cat_file)
+    assert store.list_assets("ana") == [model]
+
+
 def test_listing_ignores_only_missing_objects(monkeypatch):
     store = ObjectAssetStore(f"memory://{uuid4().hex}", last_writer_wins=True)
     model = store.create_asset("ana", "Plan")
