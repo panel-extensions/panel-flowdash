@@ -1240,6 +1240,21 @@ class TestSpecTab:
             under = panel._layout in editor._code_dock.objects
             assert in_tab != under
 
+    def test_the_split_changes_only_between_docks(self, setup):
+        """The outgoing dock must not start rendering the incoming dock's editor."""
+        editor, query = setup
+        select_on_canvas(editor._flow, node_id=query)
+        editor.open_code_panel(query, "expr")
+        panel = editor.code_panel
+
+        def check_detached(event):
+            assert panel._layout not in editor._code_dock.objects
+            assert panel._layout not in spec_tab(editor).objects
+
+        panel._layout.param.watch(check_detached, "objects")
+        panel.toggle_dock()
+        panel.toggle_dock()
+
     def test_the_draft_survives_the_move(self, setup):
         editor, query = setup
         editor.open_code_panel(query, "expr")

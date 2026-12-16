@@ -807,6 +807,13 @@ class CodePanel(Viewer):
             self.collapsed = False
         if any(e.name == "dock" for e in events):
             self._keep_text()
+            # Rebuilding a mounted split starts an Ace view in the outgoing dock.
+            # It can outlive that dock and interrupt undo in the new editor.
+            editor = self._flowdash
+            if editor is not None:
+                dock = editor._code_dock if side else editor._inspector._spec_column
+                if dock is not None and self._layout in dock.objects:
+                    dock[:] = []
             self._body.objects = []
             self._body = self._make_body()
             self._layout[:] = [self._header, self._body]
@@ -818,7 +825,7 @@ class CodePanel(Viewer):
         A browser renders an editor from its applied text, so spec text typed
         but not applied is applied as leaving the editor would: a valid spec
         updates the draft and the form, invalid text stays with its problem
-        marked. Ace's undo history starts afresh in the new editor.
+        marked. AceTools restores undo history when the text matches.
         """
         self._syncing = True
         try:

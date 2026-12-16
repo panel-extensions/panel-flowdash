@@ -181,7 +181,8 @@ def test_undo_reaches_edits_made_before_a_move(page):
     code.locator(".ace_content").click()
     page.keyboard.press("ControlOrMeta+End")
     page.keyboard.type(" and p_cap > 1")
-    wait_until(lambda: editor.code_panel.dirty, page, timeout=TIMEOUT)
+    draft = "p_year > 2014 and p_cap > 1"
+    wait_until(lambda: editor.code_panel.code.value_input == draft, page, timeout=TIMEOUT)
 
     page.locator(".fd-code-dock-toggle button").click()
     moved = page.locator(".fd-spec-tab .fd-code-panel-editor")
@@ -189,5 +190,12 @@ def test_undo_reaches_edits_made_before_a_move(page):
     moved.locator(".ace_content").click()
     page.keyboard.press("ControlOrMeta+z")
     wait_until(
-        lambda: _ace_text(page, "fd-code-panel-editor") == "p_year > 2014", page, timeout=TIMEOUT
+        lambda: editor.code_panel.code.value_input == "p_year > 2014", page, timeout=TIMEOUT
     )
+    assert _ace_text(page, "fd-code-panel-editor") == "p_year > 2014"
+
+    page.locator(".fd-spec-tab .fd-code-dock-toggle button").click()
+    code.locator(".ace_content").click()
+    page.keyboard.press("ControlOrMeta+Shift+z")
+    wait_until(lambda: editor.code_panel.code.value_input == draft, page, timeout=TIMEOUT)
+    assert _ace_text(page, "fd-code-panel-editor") == draft
