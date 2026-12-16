@@ -720,6 +720,8 @@ def changed(store: BaseAssetStore, asset_id: str | None = None) -> None:
 
     With *asset_id*, only that asset changed; without it, any may have.
     """
+    # Routing views bind a creator per session, but share one change log.
+    store = getattr(store, "_shared_store", store)
     with _changes_lock:
         generation = getattr(store, "_lineage_generation", 0) + 1
         changes = getattr(store, "_lineage_changes", None)
@@ -735,6 +737,7 @@ def recent_changes(store: BaseAssetStore, since: int) -> tuple[int, set[str] | N
     The ids are None when a change named no asset or is too old to be
     remembered, so every asset has to be read again.
     """
+    store = getattr(store, "_shared_store", store)
     with _changes_lock:
         generation = getattr(store, "_lineage_generation", 0)
         changes = [

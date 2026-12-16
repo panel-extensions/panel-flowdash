@@ -9,7 +9,7 @@ import panel as pn
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import MemoryAssetStore, register
+from panel_flowdash import MemoryAssetStore, RoutingAssetStore, register
 from panel_flowdash.admin import access, kit
 from panel_flowdash.admin.ai import AISettings
 from panel_flowdash.admin.page import admin_sections
@@ -337,6 +337,15 @@ def _dashboards(*specs):
 
 def _row(page, model):
     return page.locator(f".flowdash-admin-row-{model.asset_id}")
+
+
+def test_assets_show_their_store_only_with_routing(page, tmp_path):
+    local, (a,) = _dashboards(("ana", "Sales forecast"))
+    shared, (b,) = _dashboards(("ben", "Fleet overview"))
+    store = RoutingAssetStore({"local": local, "shared": shared}, [{"default": "shared"}])
+    _serve(page, tmp_path, suffix="/admin/assets", store=store)
+    expect(_row(page, a)).to_contain_text("Store: local")
+    expect(_row(page, b)).to_contain_text("Store: shared")
 
 
 def test_bulk_delete_asks_first_and_deletes_for_everyone(page, tmp_path):

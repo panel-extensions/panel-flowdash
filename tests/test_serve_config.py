@@ -196,6 +196,17 @@ def test_cli_flags_override_project_options(project, monkeypatch):
     assert calls["title"] == "CLI Title"
 
 
+def test_serve_resolves_named_stores_before_building_routes(project, monkeypatch):
+    (project / "flowdash.yaml").write_text(
+        "stores: {team: {type: json, path: team}}\nstore_routing: [{default: team}]\n"
+    )
+    calls = _serve(project, monkeypatch)
+    store = calls["routes"]["store"]
+    assert store.stores["team"].path == project / "team"
+    assert calls["serve"]._schedule_params["store"] is store
+    assert not (project / "assets.db").exists()
+
+
 def test_defaults_without_project_init(project, monkeypatch):
     calls = _serve(project, monkeypatch)
 

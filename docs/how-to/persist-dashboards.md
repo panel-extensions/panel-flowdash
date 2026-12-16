@@ -208,6 +208,72 @@ False until it has been saved into the user's folder.
 
 ---
 
+## Choose a store by the creator's group
+
+To store admins' assets locally, analysts' assets on a shared drive and
+everyone else's in SQLite, add these sections to `flowdash.yaml` and restart
+`flowdash serve`:
+
+```yaml
+stores:
+  local: {type: json, path: ./admin-assets}
+  team: {type: json, path: /mnt/team-drive/flowdash}
+  shared: {type: sqlite, path: ./assets.db}
+store_routing:
+  - {group: admins, store: local}
+  - {group: analysts, store: team}
+  - {default: shared}
+```
+
+Paths are relative to the project file unless absolute. Include your current
+store in `stores` to keep its assets available. FlowDash creates missing
+folders and databases, so mount a shared drive before starting the server.
+A `store` defined in the project's `__init__.py` takes precedence over YAML.
+Without either section, the existing single-store setup still applies.
+
+The first matching group wins. Signed-in admins also match `admins`.
+The last rule must be `default`, which also handles sessions without sign-in.
+The rules apply only when creating an asset. Sharing still determines who can
+open or edit it across all stores. Changing owners, editing someone else's
+asset or changing the rules leaves it in place. In **Admin > Assets** the
+badge beside each title names its store.
+
+To move an existing asset, stop the server and other writers. From the project
+directory, run the following with the id from the asset's URL and the new
+store name, then restart the server:
+
+```bash
+flowdash store move a1b2c3d4e5f6 team
+```
+
+The id and sharing settings stay the same. The move copies the asset with
+its edit history, comments and schedules before deleting the original.
+If two stores contain the same id, FlowDash logs a warning and shows only
+the copy in the first store listed. Resolve the duplicate before moving it.
+The user directory, audit log, usage ledger and OAuth settings still use
+the project's existing configuration.
+
+In Python, pass a `RoutingAssetStore` as `store` to `FlowDashApp` or define
+it in the project's `__init__.py`:
+
+```python
+from panel_flowdash import AssetStore, JSONFolderAssetStore, RoutingAssetStore
+
+store = RoutingAssetStore(
+    stores={"local": JSONFolderAssetStore("admin-assets"), "shared": AssetStore("assets.db")},
+    store_routing=[{"group": "admins", "store": "local"}, {"default": "shared"}],
+)
+```
+
+Outside the app, pass `groups_for` to `RoutingAssetStore` to look up groups
+by user id. Without that callback, new assets go to the default store.
+
+JSON and SQLite stores keep schedules in a `.flowdash` folder inside the
+JSON folder or beside the database. For other Python backends, schedules
+live in memory unless you pass a mapping such as
+`schedule_stores={"sql": ScheduleStore("sql-schedules.json")}`, using
+`ScheduleStore` from `panel_flowdash.schedules`.
+
 ## Dashboard data model
 
 A persisted dashboard consists of three parts:
