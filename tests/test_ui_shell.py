@@ -702,7 +702,6 @@ class TestAppShell:
         assert menu["items"][0]["path"] == f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
         assert menu["items"][0]["href"].endswith(menu["items"][0]["path"])
         # The NestedBreadcrumbs tree starts at the top-level destinations, not Home.
-        assert shell.breadcrumb.root is None
         assert [n["label"] for n in shell.breadcrumb.items] == [
             "Dashboards",
             "Reports",
@@ -1797,7 +1796,6 @@ class TestBreadcrumbTrail:
             monkeypatch.setattr(pn.state, "_base_url", "/proxy")
             monkeypatch.setitem(pn.state._base_urls, doc, "/dash/")
             app._shell.sync(f"{ASSET_ROUTE_PREFIX}{model.asset_id}")
-            assert app._shell.breadcrumb.root is None
             dashboards, current = app._shell.breadcrumb.segments
             assert dashboards["href"] == "/proxy/dash/dashboards"
             assert dashboards["menu"]["items"][0]["href"] == "/proxy/dash/dashboards"
@@ -2058,31 +2056,6 @@ class TestBreadcrumbTrail:
         assert admin_node["label"] == "Admin"
         assert admin_node["path"] is None
         assert "href" not in admin_node
-
-    def test_deprecated_root_param_still_prepends_when_set(self):
-        from panel_flowdash.ui.breadcrumb import Breadcrumb
-
-        seg = {
-            "label": "Dashboards",
-            "path": "/dashboards",
-            "href": "/dashboards",
-            "icon": "space_dashboard",
-            "menu": None,
-        }
-        crumb = Breadcrumb(segments=[seg])
-        assert crumb.root is None
-        assert [i["label"] for i in crumb.items] == ["Dashboards"]
-        assert crumb.active == (0,)
-
-        crumb.root = {"label": "Workspace", "path": "/ws", "href": "/ws"}
-        (root_node,) = crumb.items
-        assert (root_node["label"], root_node["path"], root_node["href"]) == (
-            "Workspace",
-            "/ws",
-            "/ws",
-        )
-        assert [i["label"] for i in root_node["items"]] == ["Dashboards"]
-        assert crumb.active == (0, 0)
 
 
 class TestBreadcrumbSpec:

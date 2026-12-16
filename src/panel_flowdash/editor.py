@@ -42,7 +42,6 @@ from panel_agents import RunState
 from panel_tiles import TileGrid
 
 from panel_flowdash import auto_layout, freshness
-from panel_flowdash._deprecated import accepts_dashboard_id
 from panel_flowdash.asset_store import (
     CHAT_KIND,
     DASHBOARD_KIND,
@@ -1084,18 +1083,6 @@ class _EditorCall:
         return f"_EditorCall({self._method!r})"
 
 
-class _ModeSelector(param.Selector):
-    """Selector for ``FlowDash.mode`` ('wiring' | 'dashboard') that accepts legacy ``'split'``."""
-
-    def __set__(self, obj, val):
-        if obj is not None and val == "split":
-            with param.parameterized.batch_call_watchers(obj):
-                super().__set__(obj, "dashboard")
-                obj.split = True
-            return
-        super().__set__(obj, val)
-
-
 class _AskRow(pn.Row):
     """The row holding the open surface, with the Ask dock on its left.
 
@@ -1536,14 +1523,12 @@ class FlowDash(Viewer):
         kept. None keeps versions however large they are.""",
     )
 
-    mode = _ModeSelector(
+    mode = param.Selector(
         default="wiring",
         objects=["wiring", "dashboard"],
         doc="""
         Which workspace is shown: 'wiring' for the ReactFlow canvas or
-        'dashboard' for the tile grid. Setting 'split' is accepted as a legacy
-        alias for ``mode='dashboard'`` with ``split=True``. Only meaningful
-        while `editable`.""",
+        'dashboard' for the tile grid. Only meaningful while `editable`.""",
     )
 
     split = param.Boolean(
@@ -1880,9 +1865,7 @@ class FlowDash(Viewer):
         params["settings"] = params.get("settings_class", type(self).settings_class)()
         # A tab or split the host asked for wins over the one remembered by the browser.
         self._restore_split = "mode" not in params and "split" not in params
-        if params.get("mode") == "split":
-            params["mode"] = "dashboard"
-            params.setdefault("split", True)
+
         # The canvas's node names with the ids they are for, see `node_names`.
         self._names_cache: tuple[frozenset[str], dict[str, str]] | None = None
         # What each tile's actions and provenance were last offered for, see `_sync_edited_tiles`.
@@ -10855,7 +10838,6 @@ class FlowDash(Viewer):
             ids.append(item.instance_id)
         return ids
 
-    @accepts_dashboard_id
     def load(self, asset_id: str):
         """Load a dashboard from the configured store, by id or title."""
         if self.store is None:

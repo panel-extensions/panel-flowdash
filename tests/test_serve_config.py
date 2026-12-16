@@ -127,6 +127,17 @@ def test_project_options_reach_build_routes(project, monkeypatch):
     assert calls["title"] == "Project Title"
 
 
+@pytest.mark.parametrize(
+    "options, split", [('{"mode": "split"}', True), ('{"mode": "split", "split": False}', False)]
+)
+def test_project_split_mode_sets_the_layout_and_respects_an_explicit_split(
+    project, monkeypatch, options, split
+):
+    _write_init(project, f"editor_options = {options}\n")
+    routes = _serve(project, monkeypatch)["routes"]
+    assert routes["editor_options"] == {"mode": "dashboard", "split": split}
+
+
 async def test_project_options_reach_the_app_and_editor(project, monkeypatch):
     _write_init(project, PROJECT_INIT.replace("propagate_failures = True", ""))
 

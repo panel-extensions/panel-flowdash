@@ -25,7 +25,6 @@ from pydantic_ai import BinaryContent, FunctionToolset, ModelRetry, RunContext
 from pydantic_ai.exceptions import ApprovalRequired
 from pydantic_ai.tools import ToolDefinition
 
-from panel_flowdash._deprecated import warn_deprecated
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND
 from panel_flowdash.config_check import CheckResult
 from panel_flowdash.editor import export_model
@@ -37,7 +36,7 @@ from panel_flowdash.value_text import error_text
 
 from .camera import CaptureUnavailable, look
 from .diff import dashboard_changes
-from .extensions import PROFILES, SURFACE_PROFILES
+from .extensions import PROFILES, SURFACES
 from .live import LiveDashboardOps
 from .ops import (
     _NO_OPEN_DASHBOARD,
@@ -180,7 +179,7 @@ def run_profile(ops: t.Any, surface: str | None = None) -> str:
         surface = "explore" if getattr(ops, "dashboard", None) is not None else "assistant"
     if surface in PROFILES and surface != "explore":
         return surface
-    if surface not in SURFACE_PROFILES:
+    if surface not in SURFACES:
         raise ValueError(f"Unknown agent surface {surface!r}.")
     current = open_model(ops)
     if surface == "explore":
@@ -2167,9 +2166,6 @@ _PREPARE = {
     arrange_tiles: _offer_tiles,
 }
 
-#: Former names of tools, still accepted by `dashboard_toolset`.
-_RENAMED = {"arrange_layout": "arrange_tiles"}
-
 
 def dashboard_toolset(
     tools: t.Collection[str] | None = None,
@@ -2212,11 +2208,7 @@ def dashboard_toolset(
     """
     if isinstance(tools, str):
         raise TypeError(f"tools must be a collection of tool names, not the string {tools!r}.")
-    if tools is not None:
-        tools = list(tools)
-        for name in sorted(set(tools) & _RENAMED.keys()):
-            warn_deprecated(f"The {name!r} dashboard tool", repr(_RENAMED[name]))
-        tools = [_RENAMED.get(name, name) for name in tools]
+
     names = [func.__name__ for func in TOOLS]
     if tools is not None and (unknown := sorted(set(tools) - set(names))):
         raise ValueError(

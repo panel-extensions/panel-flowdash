@@ -28,31 +28,19 @@ AGENT_TOOLS_ATTRIBUTE = "__flowdash_agent_tools__"
 #: open asset, editing a dashboard, editing a report, and inserting at one place in a report.
 PROFILES = ("chat", "explore", "dashboard_edit", "report_edit", "report_insert")
 
-#: The former surfaces, the agents of a FlowDash session, and the profiles each stands for.
-SURFACE_PROFILES = {
-    "assistant": ("dashboard_edit", "report_edit", "report_insert"),
-    "explore": ("chat", "explore"),
-}
-
-#: The former names of what ``AgentTools.surfaces`` takes.
-SURFACES = tuple(SURFACE_PROFILES)
+#: Agents of a FlowDash session, as opposed to the profile of an individual run.
+SURFACES = ("assistant", "explore")
 
 
 def as_profiles(names: str | t.Iterable[str]) -> tuple[str, ...]:
-    """Return the profiles *names* stand for, profiles or the former surfaces, in ``PROFILES`` order.
-
-    ``"explore"`` stands for both the Explore view's profile and chats', as
-    the surface of that name did.
-    """
+    """Validate and deduplicate profile names in ``PROFILES`` order."""
     names = (names,) if isinstance(names, str) else tuple(names)
-    unknown = [n for n in names if n not in PROFILES and n not in SURFACE_PROFILES]
-    if unknown:
-        raise ValueError(
-            f"AgentTools surfaces must be among {', '.join(PROFILES)} "
-            f"(or {', '.join(SURFACES)}), not {unknown[0]!r}."
-        )
-    wanted = {p for n in names for p in SURFACE_PROFILES.get(n, (n,))}
-    return tuple(p for p in PROFILES if p in wanted)
+    for name in names:
+        if name not in PROFILES:
+            raise ValueError(
+                f"AgentTools surfaces must be among {', '.join(PROFILES)}, not {name!r}."
+            )
+    return tuple(p for p in PROFILES if p in names)
 
 
 @dataclass(frozen=True)
@@ -73,9 +61,7 @@ class AgentTools:
     surfaces
         The profiles of the runs offered the toolset, see ``PROFILES``:
         ``"chat"``, ``"explore"``, ``"dashboard_edit"``, ``"report_edit"``
-        and ``"report_insert"``. The former surfaces still name theirs:
-        ``"assistant"`` the three editing profiles and ``"explore"`` both
-        ``"chat"`` and ``"explore"``. Kept as the profiles they stand for.
+        and ``"report_insert"``.
     places
         The component each tool places, by tool name, so placing one the app
         treats as sensitive needs the person's approval, as ``add_node`` of
@@ -90,7 +76,7 @@ class AgentTools:
     places: t.Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self):
-        """Keep the profiles the surfaces stand for, and *places*, as a tuple and a dict."""
+        """Normalize the profile names and copy the placement rules."""
         object.__setattr__(self, "surfaces", as_profiles(self.surfaces))
         object.__setattr__(self, "places", dict(self.places))
 
@@ -211,7 +197,7 @@ class ExtensionTools:
         the app treats as sensitive: while a tool runs, the operations refuse
         to place one but the component it declares in ``AgentTools.places``.
         """
-        profile = surface if surface in PROFILES else SURFACE_PROFILES.get(surface, (surface,))[0]
+        profile = "dashboard_edit" if surface == "assistant" else surface
         own = _tool_names(agent)
         for toolset in offered:
             own |= _tool_names(toolset)

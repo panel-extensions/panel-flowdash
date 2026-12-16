@@ -233,10 +233,7 @@ ASSET_ROUTE_PREFIX = "/asset/"
 DASH_ROUTE_PREFIX = "/dash/"
 #: Legacy Browse route kept as a bookmark redirect to ``/?view=browse``.
 LAUNCHER_ROUTE = "/browse"
-#: Older routes of the launcher, kept empty now that ``/dashboards`` is its own asset page.
-LAUNCHER_ALIASES: tuple[str, ...] = ()
-#: Every legacy route that redirects to Home's Browse view.
-LAUNCHER_ROUTES = (LAUNCHER_ROUTE, *LAUNCHER_ALIASES)
+LAUNCHER_ROUTES = (LAUNCHER_ROUTE,)
 #: The tab title's page label for built-in routes when there is no rail
 #: breadcrumb to take it from.
 _ROUTE_LABELS = {
@@ -1283,9 +1280,7 @@ class FlowDashApp(Viewer):
         bar.may_copy = self._can_copy_dashboard
         bar.related_assets = self._related_assets
         bar.on_open_asset = self._open_related_asset
-        bar.report_source = self._report_source_title
         bar.lineage = self._asset_lineage
-        bar.on_open_source = self._open_report_source
         self._editor._report_origin = self._report_origin_info
         self._editor._on_open_asset = self._open_related_asset
         self._share_button.param.watch(self._sync_share_entry, "visible")
@@ -4715,20 +4710,6 @@ class FlowDashApp(Viewer):
             component_titles=titles,
         )
 
-    def _report_source_title(self, report: AssetModel) -> str | None:
-        """Return the title of the dashboard *report* was made from, if the current identity may open it."""
-        if report.source is None or not self._kind_on(DASHBOARD_KIND):
-            return None
-        source = self.store.load_for_access(
-            self._identity, report.source, default_allow=self._default_allow()
-        )
-        return source.title if source is not None and source.kind == DASHBOARD_KIND else None
-
-    def _open_report_source(self):
-        current = self._current_dashboard
-        if current is not None and current.source is not None:
-            self._request_navigation(f"{ASSET_ROUTE_PREFIX}{current.source}")
-
     def _start_asking(self, origin: str, template: str | None = None):
         """Turn Ask on for a new dashboard, opening the assistant with questions to start from.
 
@@ -5082,8 +5063,6 @@ class FlowDashApp(Viewer):
             pathname = ASSET_ROUTE_PREFIX + pathname[len(DASH_ROUTE_PREFIX) :]
             navigate(pathname, pn.state.location.search or "", replace=True)
         elif pathname in LAUNCHER_ROUTES:
-            if pathname in LAUNCHER_ALIASES:
-                warn_deprecated(f"The {pathname} route", HOME_BROWSE_URL, category=FutureWarning)
             pathname = "/"
             search = home_view_search(pn.state.location.search, HOME_BROWSE)
             navigate(pathname, search, replace=True)

@@ -626,9 +626,9 @@ class TestApp:
     async def test_make_a_standalone_report_is_only_offered_when_the_viewer_may_copy(self, app):
         fleet = _save_fleet(app)
         bar = app._editor._dashboard_bar
-        assert bar.may_make_standalone_report == app._can_copy_dashboard
+        assert bar.may_copy == app._can_copy_dashboard
         app._load_dashboard_sync(fleet.asset_id)
-        bar.may_make_standalone_report = lambda model: False
+        bar.may_copy = lambda model: False
         bar.sync()
         assert "create_report" not in {i["action"] for i in bar._overflow_items() if i}
 
@@ -789,7 +789,7 @@ class TestApp:
         app.store.save_asset(report)
         app._load_dashboard_sync(report.asset_id, edit=True)
         items = app._editor._dashboard_bar._overflow_items()
-        assert "open_source" not in {i["action"] for i in items if i}
+        assert f"open_sibling:{source.asset_id}" not in {i["action"] for i in items if i}
         assert not any("Secret plans" in i["label"] for i in items if i)
 
     async def test_deleting_a_report_says_report(self, app):
@@ -946,34 +946,23 @@ class TestApp:
         report = app._make_standalone_report(title="Q3 review")
         bar = app._editor._dashboard_bar
         related_calls = 0
-        source_calls = 0
         orig_related = bar.related_assets
-        orig_source = bar.report_source
 
         def _counting_related(model):
             nonlocal related_calls
             related_calls += 1
             return orig_related(model)
 
-        def _counting_source(model):
-            nonlocal source_calls
-            source_calls += 1
-            return orig_source(model)
-
         bar.related_assets = _counting_related
-        bar.report_source = _counting_source
         related_calls = 0
-        source_calls = 0
 
         app._load_dashboard_sync(report.asset_id)
         assert related_calls == 1
-        assert source_calls == 0
 
         # Repeated bar syncs reuse cached related siblings without scanning the store.
         bar.sync()
         bar.sync()
         assert related_calls == 1
-        assert source_calls == 0
 
         # Explicit refresh re-queries once.
         bar.refresh_related()

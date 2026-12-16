@@ -497,9 +497,6 @@ class TestTools:
         names = set(dashboard_toolset().tools)
         assert {"arrange_canvas", "arrange_tiles"} <= names
         assert set(dashboard_toolset(["arrange_tiles"]).tools) == {"arrange_tiles"}
-        # The former name still selects the tool until 0.2.0.
-        with pytest.warns(DeprecationWarning, match="'arrange_layout' dashboard tool.*0\\.2\\.0"):
-            assert set(dashboard_toolset(["arrange_layout"]).tools) == {"arrange_tiles"}
 
     async def test_an_agent_builds_a_laid_out_dashboard(self, ops):
         runner = _runner(ops, *GRAPH, ("arrange_canvas", {}), ("arrange_tiles", {}))

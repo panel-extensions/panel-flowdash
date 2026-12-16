@@ -359,7 +359,7 @@ class TestOpening:
 
     def test_split_tab_keeps_it(self, setup):
         editor, query = setup
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         editor.open_code_panel(query, "expr")
         assert editor._split_view.left[0] is editor._flow
         assert editor._code_dock.visible

@@ -509,7 +509,7 @@ class TestCanvasMove:
         editor.editable = True
         node = editor.add_component(SHOUTER)
         self._report(editor, [node])
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
 
         self._report(editor, [])
         assert editor._flow.selection["nodes"] == []
