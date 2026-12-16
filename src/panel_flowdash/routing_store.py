@@ -87,7 +87,17 @@ register_section(
             "type": "object",
             "required": ["type", "path"],
             "additionalProperties": False,
-            "properties": {"type": {"enum": ["json", "sqlite"]}, "path": {"type": "string"}},
+            "properties": {
+                "type": {
+                    "type": "string",
+                    "enum": ["json", "sqlite"],
+                    "description": "Use `json` for a folder of files or `sqlite` for a SQLite database.",
+                },
+                "path": {
+                    "type": "string",
+                    "description": "The folder or database file, relative to the project file unless absolute.",
+                },
+            },
         },
     },
 )
@@ -102,7 +112,20 @@ register_section(
         "items": {
             "type": "object",
             "additionalProperties": False,
-            "properties": {key: {"type": "string"} for key in ("group", "store", "default")},
+            "properties": {
+                "group": {
+                    "type": "string",
+                    "description": "Match creators in this group. Signed-in admins also match `admins`.",
+                },
+                "store": {
+                    "type": "string",
+                    "description": "The named store for new assets when this group matches.",
+                },
+                "default": {
+                    "type": "string",
+                    "description": "The final rule names the store for unmatched or anonymous creators.",
+                },
+            },
             "oneOf": [{"required": ["group", "store"]}, {"required": ["default"]}],
         },
     },
