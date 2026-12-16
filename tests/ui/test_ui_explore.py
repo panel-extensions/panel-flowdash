@@ -401,10 +401,16 @@ def test_a_long_history_shows_its_latest_page_and_loads_earlier_ones(page):
     _serve_app(page, store, f"/asset/{dash}", apps)
     expect(ask_button(page)).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     editor = apps[0]._editor
-    for i in range(60):
-        editor.end_turn()
-        with agent_edits(run=f"run-{i}", question=f"Note number {i}"):
-            editor.add_component("Test/note", instance_id=f"memo{i}")
+
+    def record():
+        for i in range(60):
+            editor.end_turn()
+            with agent_edits(run=f"run-{i}", question=f"Note number {i}"):
+                editor.add_component("Test/note", instance_id=f"memo{i}")
+
+    # From the test's thread, the session's own callbacks would run between the edits.
+    in_session(page, editor, record)
+    assert len(editor.turns) == 60
     start = time.monotonic()
     ask_button(page).click()
     page.locator(".artifact-cell", has_text="memo59").wait_for(timeout=120000)

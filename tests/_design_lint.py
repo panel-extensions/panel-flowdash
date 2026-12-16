@@ -277,11 +277,12 @@ def scan_text(text: str, path: str) -> list[Finding]:
 
 
 def source_files(root: Path = SRC) -> list[Path]:
-    """The package's Python and JavaScript sources, compiled bundles left out."""
+    """Scan Python, JavaScript and CSS sources once, excluding built copies."""
     files = [
         p
         for p in root.rglob("*")
         if p.suffix in (".py", ".js", ".jsx", ".css")
+        and not p.is_relative_to(root / "dist")
         and not p.name.endswith(".bundle.js")
         and p.relative_to(root).as_posix() not in _SKIP_FILES
     ]
