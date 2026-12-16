@@ -9,7 +9,8 @@ import typing as t
 
 import panel as pn
 
-from panel_flowdash.ui.column_types import COLUMN_ICON_CSS, column_icon_html
+from panel_flowdash.ui.column_types import column_icon_html
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tile import status_chip_sx
 from panel_flowdash.ui.tokens import m
@@ -26,36 +27,7 @@ MAX_COLUMNS = 8
 MAX_COLUMN_CHIPS = 12
 # Rows copied by "Copy as Python"; a literal of a large frame is not useful code.
 MAX_COPY_ROWS = 50
-# Below this width the sheet covers the page, so the workspace keeps its width.
-_WIDE = 900
 
-_RESERVE_CSS = f"""
-@media (min-width: {_WIDE}px) {{
-  :host(.flowdash-inspecting) {{ box-sizing: border-box; padding-right: {SHEET_WIDTH}px; }}
-}}
-"""
-
-_TABLE_CSS = """
-:host { overflow-x: auto; }
-table {
-  border: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
-  border-collapse: separate;
-  border-radius: 8px;
-  border-spacing: 0;
-  font-size: 0.8125rem;
-  width: 100%;
-}
-th, td {
-  border: none;
-  border-bottom: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
-  padding: var(--fd-space-3, 8px) var(--fd-space-4, 12px);
-  text-align: left;
-  white-space: nowrap;
-}
-tr:last-child td { border-bottom: none; }
-th { font-weight: 500; text-transform: none; }
-td.flowdash-num, th.flowdash-num { text-align: right; font-variant-numeric: tabular-nums; }
-"""
 
 _CHIP_SX = {
     "bgcolor": "action.hover",
@@ -95,8 +67,10 @@ def make_inspect_sheet() -> pn.ui.Drawer:
 
 def reserve_space(layout: pn.layout.ListLike, sheet_open: bool):
     """Pad *layout* by the sheet's width on wide screens, so no tile sits under the sheet."""
-    if _RESERVE_CSS not in layout.stylesheets:
-        layout.stylesheets = [*layout.stylesheets, _RESERVE_CSS]
+    reserve = stylesheet("inspect-reserve")
+    if reserve not in layout.stylesheets:
+        layout.styles = {**layout.styles, "--fd-inspect-sheet-width": f"{SHEET_WIDTH}px"}
+        layout.stylesheets = [*layout.stylesheets, reserve]
     classes = [c for c in layout.css_classes if c != "flowdash-inspecting"]
     layout.css_classes = [*classes, "flowdash-inspecting"] if sheet_open else classes
 
@@ -281,7 +255,7 @@ def dataframe_preview(frame, filename: str) -> pn.Column:
             variant="caption",
             margin=m(r=2, b=2),
             sx=_CHIP_SX,
-            stylesheets=[COLUMN_ICON_CSS],
+            stylesheets=[stylesheet("column-icon")],
         )
         for column in list(frame.columns)[:MAX_COLUMN_CHIPS]
     ]
@@ -322,12 +296,12 @@ def dataframe_preview(frame, filename: str) -> pn.Column:
         heading("Columns"),
         pn.FlexBox(*chips, margin=0, sizing_mode="stretch_width"),
         heading("First rows"),
-        pn.pane.HTML(
+        AssetHTML(
             _rows_html(head),
             css_classes=["flowdash-inspect-rows"],
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[_TABLE_CSS],
+            stylesheets=[AssetSheet("inspect-table")],
         ),
         pn.ui.Typography(
             shown, variant="caption", margin=(4, 0, 12, 0), sx={"color": "text.secondary"}

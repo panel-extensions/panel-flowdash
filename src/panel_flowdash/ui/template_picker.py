@@ -20,8 +20,9 @@ from panel_flowdash.templates import (
     slot_choices,
     template_model,
 )
-from panel_flowdash.ui.column_types import COLUMN_ICON_CSS, column_label
-from panel_flowdash.ui.launcher import _CARD_CSS, control_ids, thumbnail_html
+from panel_flowdash.ui.column_types import column_label
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
+from panel_flowdash.ui.launcher import control_ids, thumbnail_html
 
 logger = logging.getLogger(__name__)
 
@@ -31,14 +32,6 @@ BLANK = ""
 NOT_CHOSEN = "Not chosen"
 
 _SLOT_ICONS = {"flowdash:slot/data": "storage", "flowdash:slot/view": "insert_chart"}
-
-_PREVIEW_CSS = (
-    _CARD_CSS
-    + """
-.thumb { border-radius: 8px; border: 1px solid var(--mui-palette-divider); height: 168px; }
-.caption { margin-top: 8px; font-size: var(--fd-text-md, 0.8125rem); line-height: 18px; color: var(--mui-palette-text-secondary); }
-"""
-)
 
 
 def preview_html(
@@ -107,9 +100,13 @@ class TemplatePicker(Viewer):
             **self._list_params(),
         )
         self._list.param.watch(self._on_pick, "value")
-        self._preview = pn.pane.HTML(
+        self._preview = AssetHTML(
             preview_html(None, self._icons),
-            stylesheets=[_PREVIEW_CSS],
+            stylesheets=[
+                AssetSheet("launcher-icon"),
+                AssetSheet("launcher-card"),
+                AssetSheet("template-preview"),
+            ],
             sizing_mode="stretch_width",
             margin=0,
             css_classes=["flowdash-template-preview"],
@@ -227,7 +224,7 @@ class TemplatePicker(Viewer):
                     sizing_mode="stretch_width",
                     disabled=True,
                     helper_text=f"Choose {template.slots[slot.of].label} first.",
-                    stylesheets=[COLUMN_ICON_CSS],
+                    stylesheets=[stylesheet("column-icon")],
                 )
             else:
                 widget = pn.ui.TextInput(

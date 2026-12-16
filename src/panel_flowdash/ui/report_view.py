@@ -52,16 +52,14 @@ from panel_flowdash.report import (
     value_choices,
 )
 from panel_flowdash.ui import tile_layout
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, AssetStylesheets, stylesheet
 from panel_flowdash.ui.controls_bar import (
-    _FIT_CONTENT,
-    _INLINE,
-    _ON_LINE,
     _ROW_ALIGN,
     _ROW_GAP,
     _loading_control,
     _row_width,
 )
-from panel_flowdash.ui.flush_tables import FLUSH_TABLES_CLASS, FRAME_SURFACE
+from panel_flowdash.ui.flush_tables import FLUSH_TABLES_CLASS
 from panel_flowdash.ui.menus import menu_stylesheets, with_danger_last
 from panel_flowdash.ui.report_editing import (
     KIND_LABELS,
@@ -79,12 +77,9 @@ from panel_flowdash.ui.states import (
 )
 from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tokens import (
-    BREAKPOINTS,
-    GUTTER,
     SURFACE_CARD,
     SURFACE_OVERLAY,
     WIDTH,
-    below,
     m,
     notice_sx,
     px,
@@ -99,19 +94,6 @@ logger = logging.getLogger(__name__)
 
 #: The width of the document column, in pixels: the reading width.
 COLUMN_WIDTH = WIDTH["reading"]
-
-#: The width of the contents list beside the column, shown on wide windows only.
-CONTENTS_WIDTH = 220
-
-#: Below this window width the contents list is hidden; below the phone width it becomes a chip.
-WIDE_BREAKPOINT = BREAKPOINTS["xl"]
-PHONE_BREAKPOINT = BREAKPOINTS["sm"]
-
-# The navigation rail beside the report; without Ask beside it, the body is this much narrower than the window.
-RAIL_WIDTH = 80
-
-# The report body's padding above the column and the contents list; the gutter is either side.
-BODY_PADDING = 32
 
 #: The height of a chart, table or data block whose tile gives none.
 BLOCK_HEIGHT = 320
@@ -131,190 +113,13 @@ VALUE_CLASS = "fd-report-value"
 
 _COALESCE_MS = 50
 
-_PHONE = f"(max-width: {PHONE_BREAKPOINT - 0.05}px)"
-_NARROW = f"(max-width: {WIDE_BREAKPOINT - 0.05}px)"
-_HIDE_ON_PHONE = f"@media {_PHONE} {{ :host {{ display: none !important; }} }}"
-_PHONE_ONLY = f"@media not {_PHONE} {{ :host {{ display: none !important; }} }}"
-_HIDE_WHEN_NARROW = f"@media {_NARROW} {{ :host {{ display: none !important; }} }}"
-_HIDE_BELOW_LG = f"@media {below('lg')} {{ :host {{ display: none !important; }} }}"
-
-# A view that stretches makes its frame stretch too, to the height of the section
-# it is in; blocks, sections and frames take the height of their content instead.
-_HOST_FITS_CONTENT = ":host { height: auto !important; flex: 0 0 auto !important; }"
 
 # A block's optional frame: a line around content that sits on the sheet, not
 # a second surface on it.
 _FRAME_SX = {"p": 1, "gap": "8px", "overflow": "hidden", "bgcolor": "transparent"}
 
-_LAYOUT_CSS = """
-:host {
-  background: var(--mui-palette-background-default, #fafafa);
-  overflow: hidden;
-}
-"""
 
-# The document scrolls below the controls. Its height bounds the contents list beside it.
-_SCROLL_CSS = """
-:host {
-  flex: 1 1 auto;
-  min-height: 0;
-  container-type: size;
-}
-"""
-
-# The controls stay in view while the document scrolls under them. On a phone
-# they fold away behind the Filters chip.
-_CONTROLS_CSS = f"""
-:host {{
-  position: sticky;
-  top: 0;
-  z-index: 3;
-  background: var(--mui-palette-background-paper, #fff);
-  border-bottom: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
-  box-sizing: border-box;
-}}
-@media {_PHONE} {{
-  :host(:not(.fd-report-filters-open)) {{ display: none !important; }}
-}}
-"""
-
-_PHONE_ROW_CSS = f"""
-:host {{
-  border-bottom: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
-  background: var(--mui-palette-background-paper, #fff);
-  overflow-x: auto;
-}}
-{_PHONE_ONLY}
-"""
-
-_BODY_CSS = f"""
-:host {{
-  box-sizing: border-box;
-  padding: {BODY_PADDING}px var(--fd-gutter) 64px;
-  /* The contents list beside the column hides when the body is narrow, e.g. beside Ask. */
-  container-type: inline-size;
-}}
-@container (max-width: 720px) {{
-  :host {{ padding: 16px 12px 48px; }}
-}}
-@media {_PHONE} {{
-  :host {{ padding: 0 0 {px(8)}; }}
-}}
-"""
-
-_ARTICLE_CSS = f"""
-:host {{
-  flex: 1 1 auto;
-  min-width: 0;
-  max-width: {COLUMN_WIDTH}px;
-  {FRAME_SURFACE}: {SURFACE_CARD};
-}}
-:host .MuiPaper-root {{
-  padding-left: {px(8)};
-  padding-right: {px(8)};
-}}
-@container (max-width: 720px) {{
-  :host .MuiPaper-root {{
-    padding-left: {px(5)};
-    padding-right: {px(5)};
-  }}
-}}
-@media {_PHONE} {{
-  :host {{ max-width: 100%; {FRAME_SURFACE}: var(--fd-surface-page, var(--mui-palette-background-default)); }}
-  :host .MuiPaper-root {{
-    padding-left: {px(5)};
-    padding-right: {px(5)};
-  }}
-}}
-"""
-
-_SIDE_CSS = f"""
-:host {{ flex: 0 0 {CONTENTS_WIDTH}px; }}
-{_HIDE_WHEN_NARROW}
-@container (max-width: {WIDE_BREAKPOINT - RAIL_WIDTH - 2 * GUTTER["wide"] - 0.05}px) {{
-  :host {{ display: none !important; }}
-}}
-"""
-
-# The contents list stays in view beside the document as it scrolls, and scrolls itself if longer.
-_CONTENTS_SIDE_CSS = f"""
-:host {{
-  position: sticky;
-  top: {BODY_PADDING}px;
-  max-height: calc(100cqh - {2 * BODY_PADDING}px);
-  overflow-y: auto;
-}}
-"""
-
-# Prose: the body text of a document, with live values as small tinted chips.
-_PROSE_CSS = f"""
-:host {{
-  font-family: var(--mui-typography-fontFamily, Roboto, sans-serif);
-  font-size: 1rem;
-  line-height: 1.7;
-  letter-spacing: 0.15px;
-  color: var(--mui-palette-text-primary, #212121);
-}}
-:host > div > :first-child {{ margin-top: 0; }}
-:host > div > :last-child {{ margin-bottom: 0; }}
-p {{ margin: 0 0 0.75em; }}
-a {{ color: var(--mui-palette-primary-text, var(--mui-palette-primary-main, #0072b5)); }}
-h1, h2, h3, h4, h5, h6 {{ font-weight: 500; line-height: 1.3; margin: 1em 0 0.4em; }}
-code {{ font-family: "Roboto Mono", monospace; font-size: var(--fd-text-lg, 0.875rem); }}
-/* Fixed steps fit the 16px body; in a heading they take its size instead. */
-:is(h1, h2, h3, h4, h5, h6) :is(code, .fd-text-missing) {{ font-size: 1em; }}
-/* The primary text colour drawn towards the text colour, so the value keeps
-   at least 4.5:1 against its tint in both themes. */
-.{VALUE_CLASS} {{
-  background: rgba(var(--mui-palette-primary-mainChannel, 0 114 181) / 0.12);
-  color: color-mix(
-    in srgb,
-    var(--mui-palette-primary-text, var(--mui-palette-primary-main, #0072b5)) 70%,
-    var(--mui-palette-text-primary, #212121)
-  );
-  border-radius: var(--fd-radius-sm, 4px);
-  padding: 2px 4px;
-  font-weight: 500;
-  white-space: nowrap;
-}}
-/* A marker for a value the text cannot show: visible, but quieter than a value.
-   One step below the 16px body, as text_components.py puts it one step below its own. */
-.fd-text-missing {{
-  color: var(--mui-palette-text-secondary, #666);
-  font-size: var(--fd-text-lg, 0.875rem);
-  font-style: italic;
-}}
-"""
-
-_META_CSS = """
-:host {
-  font-family: var(--mui-typography-fontFamily, Roboto, sans-serif);
-  font-size: var(--fd-text-md, 0.8125rem);
-  color: var(--mui-palette-text-secondary, #666);
-}
-.fd-report-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
-.fd-report-live {
-  display: inline-flex; align-items: center; gap: 8px; font-weight: 500;
-  color: var(--mui-palette-success-main, #2e7d32);
-}
-.fd-report-live::before {
-  content: ""; width: 8px; height: 8px; border-radius: 50%;
-  background: var(--mui-palette-success-main, #2e7d32);
-}
-"""
-
-_ICON_CSS = """
-:host { flex: 0 0 auto; }
-.fd-report-icon {
-  font-family: "Material Icons";
-  font-size: 1.5rem;
-  line-height: 24px;
-  display: block;
-}
-"""
-
-
-class ReportContents(JSComponent):
+class ReportContents(AssetStylesheets, JSComponent):
     """The report's contents: a list of its sections, or on phones a chip opening that list.
 
     A click scrolls the section's heading into view; the list marks the
@@ -328,51 +133,7 @@ class ReportContents(JSComponent):
 
     _esm = "report_view_report_contents.js"
 
-    _stylesheets: t.ClassVar[list[str]] = [
-        """
-    :host { font-family: var(--mui-typography-fontFamily, Roboto, sans-serif); }
-    .fd-contents-list { display: flex; flex-direction: column; font-size: var(--fd-text-lg, 0.875rem); }
-    .fd-contents-label {
-      display: block; font-size: var(--fd-text-sm, 0.75rem); padding: 0 16px 8px;
-      color: var(--mui-palette-text-secondary, #666);
-    }
-    .fd-contents-item {
-      display: flex; align-items: center; gap: 8px;
-      padding: 8px 16px;
-      color: var(--mui-palette-text-secondary, #424242); text-decoration: none;
-      line-height: 1.4;
-    }
-    .fd-contents-item:hover { background: var(--mui-palette-action-hover, rgba(0, 0, 0, 0.04)); }
-    .fd-contents-item:focus-visible { outline: 2px solid var(--mui-palette-primary-main, #0072b5); }
-    .fd-contents-list .fd-active {
-      box-shadow: inset 3px 0 0 var(--mui-palette-primary-main, #0072b5);
-      background: rgba(var(--mui-palette-primary-mainChannel, 0 114 181) / 0.1);
-      color: var(--mui-palette-text-primary, #212121); font-weight: 500;
-    }
-    .fd-contents-badge {
-      font-size: var(--fd-text-xs, 0.6875rem); font-weight: 400; border-radius: var(--fd-radius-full, 999px);
-      padding: 0 8px; white-space: nowrap;
-      color: var(--mui-palette-Alert-warningColor, #663c00);
-      background: var(--mui-palette-Alert-warningStandardBg, #fff4e5);
-      border: 1px solid rgba(var(--mui-palette-warning-mainChannel, 237 108 2) / 0.4);
-    }
-    .fd-contents-chip .fd-contents-list {
-      position: fixed; z-index: 1300; min-width: 240px; max-width: calc(100vw - 16px);
-      max-height: calc(100vh - 120px); overflow-y: auto; box-sizing: border-box;
-      background: SURFACE_OVERLAY; border-radius: var(--fd-radius-sm, 4px);
-      padding: 4px 0;
-      box-shadow: var(--mui-shadows-8, 0 5px 5px -3px rgba(0,0,0,.2), 0 8px 10px 1px rgba(0,0,0,.14));
-    }
-    .fd-contents-chip .fd-contents-item { box-shadow: none; padding: 12px 16px; }
-    .fd-contents-chip .fd-contents-list[hidden] { display: none; }
-    .fd-contents-chip > button {
-      height: 32px; padding: 0 12px; border-radius: var(--fd-radius-full, 999px); white-space: nowrap;
-      cursor: pointer; font: 400 var(--fd-text-md, 0.8125rem) var(--mui-typography-fontFamily, Roboto, sans-serif);
-      color: var(--mui-palette-text-primary, #212121); background: transparent;
-      border: 1px solid var(--mui-palette-divider, #c4c4c4);
-    }
-    """.replace("SURFACE_OVERLAY", SURFACE_OVERLAY)
-    ]
+    _asset_stylesheets = (AssetSheet("report-contents"),)
 
 
 def block_height(editor, item: t.Mapping, block: t.Mapping) -> int | None:
@@ -394,10 +155,10 @@ def notice_icon(name: str, severity: str) -> pn.pane.HTML:
 
 
 def _icon(name: str, color: str) -> pn.pane.HTML:
-    return pn.pane.HTML(
+    return AssetHTML(
         f'<span class="fd-report-icon" aria-hidden="true" style="color: {color}">{name}</span>',
         margin=(2, 0, 0, 0),
-        stylesheets=[_ICON_CSS],
+        stylesheets=[AssetSheet("report-icon")],
     )
 
 
@@ -445,39 +206,6 @@ _MENU_SX = {
     "& .MuiButton-endIcon": {"display": "none"},
 }
 
-_PAGE_BREAK_CSS = """
-:host { width: 100%; }
-.fd-page-break {
-  display: flex; align-items: center; gap: 8px; font: 500 var(--fd-text-xs, 0.6875rem) var(--mui-typography-fontFamily, Roboto, sans-serif);
-  letter-spacing: 0.06em; text-transform: uppercase; color: var(--mui-palette-text-secondary, #666);
-}
-.fd-page-break::before, .fd-page-break::after {
-  content: ""; flex: 1 1 auto; border-top: 1px dashed var(--mui-palette-divider, rgba(0, 0, 0, 0.23));
-}
-"""
-
-# A block's handle sits in the margin left of the column, except on phones and narrow split panes.
-_BLOCK_CSS = """
-:host {
-  margin-left: -38px !important;
-  width: calc(100% + 38px) !important;
-  max-width: none !important;
-}
-@media (max-width: 599.95px) {
-  :host { margin-left: 0 !important; width: 100% !important; }
-}
-@container (max-width: 720px) {
-  :host { margin-left: 0 !important; width: 100% !important; }
-}
-"""
-
-_SELECTED_CSS = """
-:host(.fd-report-selected) {
-  outline: 2px solid var(--mui-palette-primary-main, #0072b5);
-  outline-offset: 4px;
-  border-radius: var(--fd-radius-md, 8px);
-}
-"""
 
 _NODE_KEY_PREFIX = "fd-report-node-key-"
 _SELECTED_CLASS = "fd-report-selected"
@@ -509,50 +237,12 @@ class ReportSelection(JSComponent):
                 self.on_select(key)
 
 
-_HANDLE_CSS = """
-:host { opacity: 0.6; }
-:host(:hover), :host(:focus-within) { opacity: 1; }
-"""
-
-# A block's resize handle: a grip centred on its bottom edge, over a line that shows on hover.
-_RESIZE_ROW_CSS = """
-:host { position: relative; z-index: 1; height: 20px; margin-top: -10px !important; }
-:host::before {
-  content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 2px solid transparent;
-  transition: border-color 0.15s;
-}
-:host(:hover)::before, :host(:focus-within)::before {
-  border-top-color: var(--mui-palette-primary-main, #0072b5);
-}
-"""
-
-# The place to insert a block shows faintly until pointed at or focused.
-_SLOT_CSS = """
-:host { min-height: 28px; opacity: 0.35; transition: opacity 0.15s; }
-:host(:hover), :host(:focus-within), :host(.fd-report-insert-last) { opacity: 1; }
-@media (hover: none) { :host { opacity: 1; } }
-"""
-
 # Text edited in place reads as text, with its underline only on hover and focus.
 _IN_PLACE_SX = {
     "& .MuiInput-underline:not(:hover):not(.Mui-focused)::before": {
         "borderBottomColor": "transparent"
     },
 }
-
-_NAME_CSS = """
-.fd-report-name {
-  font: var(--fd-text-sm, 0.75rem)/20px "Roboto Mono", monospace; padding: 0 8px; border-radius: var(--fd-radius-sm, 4px);
-  white-space: nowrap;
-  color: var(--mui-palette-text-primary, #212121);
-  background: var(--mui-palette-action-selected, rgba(0, 0, 0, 0.08));
-}
-"""
-
-
-# The blocks never scroll, and once they are replaced Panel puts the Column's scroll
-# button first among them, where the gap after it would move every block down.
-_NO_SCROLL_BUTTON = ".scroll-button { display: none !important; }"
 
 
 class ReportView(Viewer):
@@ -602,7 +292,7 @@ class ReportView(Viewer):
         self._watchers: list[tuple[t.Any, t.Any]] = []
         self._filters: list[str] = []
 
-        self._controls = pn.FlexBox(margin=0, stylesheets=[_INLINE])
+        self._controls = pn.FlexBox(margin=0, stylesheets=[stylesheet("controls-inline")])
         # After the last widget, on the line of its input, and right-aligned where there is room.
         self._controls_hint = pn.ui.Typography(
             "The dashboard's controls. Changing one updates the report.",
@@ -611,7 +301,7 @@ class ReportView(Viewer):
             styles={"margin-left": "auto"},
             # Typography pads the text by 3px, so a 34px line makes it as tall as an input.
             sx={"color": "text.secondary", "lineHeight": "34px", "display": "block"},
-            stylesheets=[_HIDE_BELOW_LG],
+            stylesheets=[stylesheet("hide-below-lg")],
         )
         from panel_flowdash.ui.global_filters import FilterBar
 
@@ -630,7 +320,7 @@ class ReportView(Viewer):
             sizing_mode="stretch_width",
             styles={"padding": "8px 24px 4px"},
             css_classes=["fd-report-controls"],
-            stylesheets=[_CONTROLS_CSS],
+            stylesheets=[stylesheet("report-controls")],
         )
         self._filters_chip = pn.ui.Button(
             label="Filters",
@@ -655,15 +345,15 @@ class ReportView(Viewer):
             sizing_mode="stretch_width",
             styles={"padding": "12px 16px", "gap": "8px"},
             css_classes=["fd-report-phone-row"],
-            stylesheets=[_PHONE_ROW_CSS],
+            stylesheets=[stylesheet("report-phone-row")],
         )
 
-        self._meta = pn.pane.HTML(
+        self._meta = AssetHTML(
             "",
             margin=0,
             sizing_mode="stretch_width",
             styles={"flex": "1 1 auto", "min-width": "0"},
-            stylesheets=[_META_CSS],
+            stylesheets=[AssetSheet("report-meta")],
         )
         self._title = pn.ui.Typography(
             "",
@@ -762,7 +452,7 @@ class ReportView(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             styles={"gap": "24px"},
-            stylesheets=[_FIT_CONTENT, _NO_SCROLL_BUTTON],
+            stylesheets=[stylesheet("control-fit"), stylesheet("report-no-scroll-button")],
         )
         # Edit mode: the blocks with handles and menus, and the bar inserting a block between them.
         self._edit_items: list[_EditItem] = []
@@ -774,7 +464,7 @@ class ReportView(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             css_classes=["fd-report-blocks"],
-            stylesheets=[_FIT_CONTENT],
+            stylesheets=[stylesheet("control-fit")],
         )
         self._slots: list[tuple[pn.FlexBox, pn.ui.IconButton]] = []
         self._insert_index: int | None = None
@@ -934,24 +624,24 @@ class ReportView(Viewer):
                 "bgcolor": {"xs": "transparent", "sm": SURFACE_CARD},
             },
             css_classes=["fd-report-article"],
-            stylesheets=[_ARTICLE_CSS],
+            stylesheets=[stylesheet("report-article")],
         )
         self._body = pn.FlexBox(
             pn.Column(
                 self._contents,
                 margin=0,
                 css_classes=["fd-report-side"],
-                stylesheets=[_SIDE_CSS, _CONTENTS_SIDE_CSS],
+                stylesheets=[stylesheet("report-side"), stylesheet("report-sticky")],
             ),
             self._article,
-            pn.Spacer(margin=0, stylesheets=[_SIDE_CSS]),
+            pn.Spacer(margin=0, stylesheets=[stylesheet("report-side")]),
             flex_wrap="nowrap",
             justify_content="center",
             align_items="flex-start",
             gap="32px",
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[_BODY_CSS],
+            stylesheets=[stylesheet("report-body")],
         )
         self._layout = pn.Column(
             self._controls_row,
@@ -966,12 +656,12 @@ class ReportView(Viewer):
                 scroll="y-auto",
                 sizing_mode="stretch_both",
                 css_classes=["fd-report-scroll"],
-                stylesheets=[_SCROLL_CSS],
+                stylesheets=[stylesheet("report-scroll")],
             ),
             margin=0,
             sizing_mode="stretch_both",
             css_classes=["flowdash-report"],
-            stylesheets=[_LAYOUT_CSS],
+            stylesheets=[stylesheet("report-layout")],
         )
         editor.param.watch(
             self.schedule,
@@ -1166,11 +856,11 @@ class ReportView(Viewer):
 
     def _loading_text(self, text: str) -> Viewable:
         """Return a text block of a report loading, its placeholders left empty until its nodes run."""
-        return pn.pane.HTML(
+        return AssetHTML(
             render_report_text(None, text, VALUE_CLASS),
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[_PROSE_CSS],
+            stylesheets=[AssetSheet("report-prose")],
             css_classes=["fd-report-text"],
         )
 
@@ -1202,7 +892,7 @@ class ReportView(Viewer):
             sizing_mode="stretch_width",
             sx=_FRAME_SX,
             css_classes=["fd-report-node"],
-            stylesheets=[_HOST_FITS_CONTENT],
+            stylesheets=[stylesheet("report-fit")],
         )
 
     @pn.io.hold()
@@ -1429,8 +1119,8 @@ class ReportView(Viewer):
                     width=_row_width(view),
                     styles={"max-width": "100%"},
                     stylesheets=[
-                        *([] if getattr(view, "height", None) else [_FIT_CONTENT]),
-                        _ON_LINE,
+                        *([] if getattr(view, "height", None) else [stylesheet("control-fit")]),
+                        stylesheet("control-row"),
                     ],
                     css_classes=["fd-report-control"],
                 )
@@ -1507,7 +1197,7 @@ class ReportView(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             styles={"gap": px(step), **(styles or {})},
-            stylesheets=[_FIT_CONTENT, *extra_sheets],
+            stylesheets=[stylesheet("control-fit"), *extra_sheets],
             **params,
         )
 
@@ -1538,11 +1228,11 @@ class ReportView(Viewer):
 
     def _text(self, text: str) -> Viewable:
         self._watch_text(text)
-        pane = pn.pane.HTML(
+        pane = AssetHTML(
             render_report_text(self.editor, text, VALUE_CLASS),
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[_PROSE_CSS],
+            stylesheets=[AssetSheet("report-prose")],
             css_classes=["fd-report-text"],
         )
         self._texts.append((pane, text))
@@ -1635,11 +1325,11 @@ class ReportView(Viewer):
                 sizing_mode="stretch_width",
                 sx=_FRAME_SX,
                 css_classes=classes,
-                stylesheets=[_HOST_FITS_CONTENT, _SELECTED_CSS],
+                stylesheets=[stylesheet("report-fit"), stylesheet("report-selected")],
             )
         else:
             wrapper = self._section(
-                *objects, step=3, css_classes=classes, stylesheets=[_SELECTED_CSS]
+                *objects, step=3, css_classes=classes, stylesheets=[stylesheet("report-selected")]
             )
         wrapper.tags = [kind]
         self._wrappers[key] = wrapper
@@ -1750,7 +1440,7 @@ class ReportView(Viewer):
             if block.get("height"):
                 sized = {"height": int(block["height"]), "scroll": "y-auto"}
             else:
-                sized = {"stylesheets": [_FIT_CONTENT]}
+                sized = {"stylesheets": [stylesheet("control-fit")]}
             return (
                 self._shown_later(
                     pn.Column(
@@ -1800,7 +1490,7 @@ class ReportView(Viewer):
                 view,
                 margin=0,
                 sizing_mode="stretch_width",
-                stylesheets=[_FIT_CONTENT],
+                stylesheets=[stylesheet("control-fit")],
             ),
             kind,
         )
@@ -2317,7 +2007,7 @@ class ReportView(Viewer):
                 margin=0,
                 sizing_mode="stretch_width",
                 css_classes=["fd-report-insert"],
-                stylesheets=[_SLOT_CSS],
+                stylesheets=[stylesheet("report-slot")],
             )
             self._slots.append((slot, button))
         slot, button = self._slots[index]
@@ -2364,12 +2054,12 @@ class ReportView(Viewer):
             stylesheets=menu_stylesheets(danger_last=True),
             css_classes=["fd-report-block-menu"],
         )
-        page_break = pn.pane.HTML(
+        page_break = AssetHTML(
             '<div class="fd-page-break">Page break</div>',
             margin=(0, 0, 8, 0),
             sizing_mode="stretch_width",
             visible=False,
-            stylesheets=[_PAGE_BREAK_CSS],
+            stylesheets=[AssetSheet("report-page-break")],
         )
         handle = pn.ui.IconButton(
             icon="drag_indicator",
@@ -2377,9 +2067,11 @@ class ReportView(Viewer):
             margin=(2, 0, 0, 0),
             sx={"cursor": "grab", "color": "text.secondary", "touchAction": "none"},
             css_classes=["fd-report-handle"],
-            stylesheets=[_HANDLE_CSS],
+            stylesheets=[stylesheet("report-handle")],
         )
-        layout = pn.Column(margin=0, sizing_mode="stretch_width", stylesheets=[_FIT_CONTENT])
+        layout = pn.Column(
+            margin=0, sizing_mode="stretch_width", stylesheets=[stylesheet("control-fit")]
+        )
         row = pn.FlexBox(
             handle,
             layout,
@@ -2389,7 +2081,7 @@ class ReportView(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             css_classes=["fd-report-block", f"fd-report-block-{kind}"],
-            stylesheets=[_BLOCK_CSS, _SELECTED_CSS],
+            stylesheets=[stylesheet("report-block"), stylesheet("report-selected")],
         )
         layout.styles = {"flex": "1 1 auto", "min-width": "0"}
         item = _EditItem(
@@ -2426,7 +2118,7 @@ class ReportView(Viewer):
                 "",
                 on_commit=lambda text, item=item: self._on_text(item, text),
                 on_open=lambda item=item: self._on_text_opened(item),
-                stylesheets=[_PROSE_CSS],
+                stylesheets=[stylesheet("report-prose")],
                 choices=lambda: value_choices(self.editor),
             )
             row = pn.FlexBox(
@@ -2452,8 +2144,12 @@ class ReportView(Viewer):
             sx={"color": "text.secondary"},
             styles={"flex": "1 1 auto", "min-width": "0"},
         )
-        name = pn.pane.HTML(
-            "", margin=0, visible=kind != "turn", stylesheets=[_NAME_CSS], styles={"flex": "none"}
+        name = AssetHTML(
+            "",
+            margin=0,
+            visible=kind != "turn",
+            stylesheets=[AssetSheet("report-name")],
+            styles={"flex": "none"},
         )
         item.extras["name"] = name
         header = pn.FlexBox(
@@ -2467,7 +2163,9 @@ class ReportView(Viewer):
             sizing_mode="stretch_width",
             css_classes=["fd-report-block-header"],
         )
-        item.body = pn.Column(margin=0, sizing_mode="stretch_width", stylesheets=[_FIT_CONTENT])
+        item.body = pn.Column(
+            margin=0, sizing_mode="stretch_width", stylesheets=[stylesheet("control-fit")]
+        )
         objects: list[Viewable] = [page_break, header, item.body]
         if kind == "node":
             item.resize = pn.ui.IconButton(
@@ -2484,7 +2182,7 @@ class ReportView(Viewer):
                     "borderRadius": "var(--fd-radius-full, 999px)",
                 },
                 css_classes=["fd-report-resize"],
-                stylesheets=[_HANDLE_CSS],
+                stylesheets=[stylesheet("report-handle")],
             )
             item.resize_row = pn.FlexBox(
                 item.resize,
@@ -2494,7 +2192,7 @@ class ReportView(Viewer):
                 sizing_mode="stretch_width",
                 visible=False,
                 css_classes=["fd-report-resize-row"],
-                stylesheets=[_RESIZE_ROW_CSS],
+                stylesheets=[stylesheet("report-resize")],
             )
             objects.append(item.resize_row)
             item.caption = pn.ui.TextInput(
@@ -2933,8 +2631,6 @@ class ReportView(Viewer):
         if self._ask_picker is None:
             from panel_agents.components.model_picker import ModelPicker
 
-            from panel_flowdash.ui.chips import MODEL_PILL_CSS
-
             picker = ModelPicker(
                 models=models,
                 value=model_id,
@@ -2944,7 +2640,7 @@ class ReportView(Viewer):
             )
             view = picker.__panel__()
             view.margin = 0
-            view.stylesheets = [*view.stylesheets, MODEL_PILL_CSS]
+            view.stylesheets = [*view.stylesheets, stylesheet("model-picker")]
             self._ask_picker = picker
             self._ask_picker_model_id = model_id
             self._insert_bar.set_model_picker(picker)

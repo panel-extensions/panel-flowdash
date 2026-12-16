@@ -32,7 +32,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
 from html.parser import HTMLParser
-from pathlib import Path
 
 import panel as pn
 from panel.io.state import set_curdoc
@@ -103,9 +102,6 @@ HEIGHTS = {
     "kpi": _PV_CHROME + 84,
     "chart": _PV_CHROME + 112,
 }
-
-# The inspector includes the chart rules in its own inline sheet.
-CHART_CSS = (Path(__file__).parents[1] / "css" / "chart-preview.css").read_text(encoding="utf-8")
 
 
 @dataclass(frozen=True)

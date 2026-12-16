@@ -31,8 +31,8 @@ from panel_flowdash.report import (
     update_block,
 )
 from panel_flowdash.turns import change_labels
+from panel_flowdash.ui.compiled import AssetSheet
 from panel_flowdash.ui.report_editing import MIN_BLOCK_HEIGHT, BlockResize
-from panel_flowdash.ui.report_view import _FIT_CONTENT
 
 SECRET = "sk-live-0123456789abcdef"
 
@@ -781,7 +781,7 @@ class TestAuthoringView:
         assert item.resize_row.visible
         [sized] = self._sized(item.layout)
         assert sized.height is None and sized.scroll != "y-auto"
-        assert _FIT_CONTENT in sized.stylesheets
+        assert AssetSheet("control-fit").text() in sized.stylesheets
         view._resize_block(index, 400)
         [sized] = self._sized(item.layout)
         assert sized.height == 400 and sized.scroll == "y-auto"

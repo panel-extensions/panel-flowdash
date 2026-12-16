@@ -39,6 +39,7 @@ from panel_flowdash.history import _size, compact
 from panel_flowdash.lineage import Dependents
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
 from panel_flowdash.ui.chips import chip as role_chip, style_chip
+from panel_flowdash.ui.compiled import AssetSheet
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.lineage import show, what_breaks_markup, what_breaks_pane
@@ -78,12 +79,6 @@ ASSET_COLUMNS = [
     {"key": "health", "label": "Health", "width": "0.8fr", "kind": "status"},
     {"key": "menu", "label": "", "width": "40px", "kind": "actions"},
 ]
-
-_LOG_CSS = """
-.k ul { margin: 0; padding: 0; list-style: none; }
-.k li { padding: 4px 0; font-size: 0.8125rem; color: var(--mui-palette-text-secondary); }
-.k li b { font-weight: 500; color: var(--mui-palette-text-primary); }
-"""
 
 
 def _when(value: dt.datetime | None) -> str:
@@ -217,7 +212,7 @@ class AssetsAdmin(Viewer):
         self._table.on_action(lambda asset_id, action: self.run(action, asset_id))
         self._table.param.watch(self._on_table_selection, "selection")
         self._table.param.watch(self._on_table_page, "page")
-        self._log = cell("", stylesheets=[_LOG_CSS])
+        self._log = cell("", stylesheets=[AssetSheet("admin-log")])
         self._build_dialog()
         self._layout = pn.Column(
             self._alert,

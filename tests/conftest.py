@@ -266,6 +266,14 @@ def pytest_collection_modifyitems(config, items):
                 item.add_marker(skip)
 
 
+@pytest.fixture
+def served_stylesheets(monkeypatch):
+    """Give ordinary widgets served URLs instead of standalone CSS during construction."""
+    from panel_flowdash.ui.compiled import AssetSheet
+
+    monkeypatch.setattr(AssetSheet, "url", lambda sheet, doc: f"/assets/{sheet.name}.css")
+
+
 @pytest.fixture(autouse=True)
 def module_cleanup():
     """Cleanup Panel extensions after each test."""

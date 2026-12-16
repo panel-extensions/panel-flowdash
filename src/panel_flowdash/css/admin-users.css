@@ -1,0 +1,5 @@
+.k { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 4px;
+  border: 1px solid var(--mui-palette-divider); background: rgba(var(--mui-palette-text-primaryChannel) / 0.03); }
+.k svg { width: 24px; height: 24px; flex: none; fill: var(--mui-palette-primary-main); }
+.k .mode { font-weight: 500; }
+.k .sep { color: var(--mui-palette-text-disabled); }

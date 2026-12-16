@@ -550,12 +550,14 @@ class TestColumnTypes:
             "year": ":material/numbers@color=fdmuted: year",
         }
 
-    def test_a_filter_on_a_typed_column_shows_its_icon(self, typed):
+    def test_a_filter_on_a_typed_column_shows_its_icon(self, typed, served_stylesheets):
         from panel_flowdash.ui.global_filters import FilterBar
 
         typed.editor.set_filters([{"column": "mw"}, {"column": "dimension"}])
         bar = FilterBar(filters=typed.editor._global_filters, editable=True)
         bar.sync()
+        assert "/assets/column-icon.css" in bar._add.stylesheets
+        assert "/assets/column-icon.css" in bar._widgets["mw"][0].stylesheets
         labels = {column: w.label for column, (w, _) in bar._widgets.items()}
         assert labels == {"mw": ":material/numbers@color=fdmuted: mw", "dimension": "dimension"}
 

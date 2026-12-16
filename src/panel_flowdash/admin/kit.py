@@ -9,7 +9,7 @@ from collections.abc import Sequence
 import panel as pn
 from panel.util import edit_readonly
 
-from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.tokens import MUI_SPACING_UNIT, SURFACE_CARD, m
 
 KIT_CSS = AssetSheet("admin-kit")
@@ -68,11 +68,6 @@ def cell(markup: str, **params) -> pn.pane.HTML:
     return AssetHTML(f'<div class="k">{markup}</div>', stylesheets=stylesheets, **params)
 
 
-# Panel gives each child of a Row ``align-self: start`` (from its ``align``), which
-# wins over the Row's own ``align-items``; a toolbar centres them on one line. It
-# ignores the children's own ``align``, so a child set to ``align="end"`` is centred too.
-CENTRED_CSS = ":host > * { align-self: center; }"
-
 # The inset of a control's visible part from its box: a small text button's inline
 # padding and a Switch's track. At a content edge the control is pulled out by it, so
 # a button's label lines up with the text above it and a switch's track ends on the
@@ -89,7 +84,7 @@ def toolbar(*objects, **params) -> pn.Row:
     params.setdefault("sizing_mode", "stretch_width")
     # Panel otherwise infers min_width as the sum of the children's widths, which stops flex-wrap from wrapping.
     params.setdefault("min_width", 0)
-    stylesheets = [CENTRED_CSS, *params.pop("stylesheets", [])]
+    stylesheets = [stylesheet("admin-center"), *params.pop("stylesheets", [])]
     return pn.Row(*objects, styles=styles, stylesheets=stylesheets, **params)
 
 

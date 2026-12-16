@@ -1,20 +1,3 @@
-const STYLE = `
-.fd-ace-error { position: absolute; border-bottom: 2px wavy var(--mui-palette-error-main, #d32f2f); }
-.fd-ace-widget-row { box-sizing: border-box; padding: 2px 8px 4px 0; }
-.fd-ace-widget {
-  display: flex; align-items: flex-start; gap: 8px; min-width: 0;
-  padding: var(--fd-space-3, 8px) var(--fd-space-4, 12px); border-left: 3px solid var(--mui-palette-error-main, #d32f2f);
-  background: rgba(211, 47, 47, 0.08); border-radius: 0 4px 4px 0;
-  font: var(--fd-text-sm, 0.75rem)/1.45 var(--mui-typography-fontFamily, sans-serif); white-space: pre-wrap;
-  color: var(--mui-palette-text-primary, inherit);
-}
-.fd-ace-widget span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.fd-ace-widget button {
-  border: none; background: none; cursor: pointer; padding: 0; font: inherit;
-  color: var(--mui-palette-primary-text, var(--mui-palette-primary-main, #1976d2)); white-space: nowrap;
-}
-`
-
 function editorsUnder(root, found = []) {
   for (const el of root.querySelectorAll("*")) {
     if (el.classList.contains("ace_editor") && el.env && el.env.editor) {
@@ -135,13 +118,6 @@ export function render({ el, model }) {
       return
     }
     editor = found[1]
-    const root = found[2].getRootNode()
-    if (root && !root.querySelector("style.fd-ace-tools")) {
-      const style = document.createElement("style")
-      style.className = "fd-ace-tools"
-      style.textContent = STYLE
-      ;(root.head || root).appendChild(style)
-    }
     try { editor.setOptions({enableLiveAutocompletion: true}) } catch (e) { console.warn(e) }
     // scroll_margin is read once here, so it is fixed when the editor is attached.
     if (model.scroll_margin) {

@@ -22,6 +22,7 @@ from panel_flowdash.sidebar import (
 )
 from panel_flowdash.ui.breadcrumb import Breadcrumb
 from panel_flowdash.ui.chats import CHATS_ROUTE, CHATS_SECTION_ID, own_chats
+from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.dashboards import (
     DASHBOARD_ICON,
     DASHBOARDS_ROUTE,
@@ -97,27 +98,6 @@ def _match_url(
     return path_fallback
 
 
-# Align iconless menu entries with entries that carry an icon (such as "+ New").
-_RAIL_MENU_ALIGN_CSS = """
-.MuiMenu-list:has(.MuiIcon-root, .MuiSvgIcon-root) .MuiMenuItem-root:not(:has(.MuiIcon-root, .MuiSvgIcon-root))::before {
-  content: "";
-  display: inline-block;
-  width: 1em;
-  font-size: 1.5rem;
-  padding-right: 1.5em;
-  box-sizing: border-box;
-  flex-shrink: 0;
-}
-"""
-
-# Align iconless drawer entries inside an expanded section with entries that carry an icon.
-_DRAWER_ALIGN_CSS = """
-.MuiCollapse-root .MuiList-root:has(.MuiListItemIcon-root) .MuiListItemButton-root:not(:has(.MuiListItemIcon-root)) .MuiListItemText-root {
-  padding-left: 32px;
-}
-"""
-
-
 # The usage ledger preference remembering whether a person keeps the rail shown.
 RAIL_PREFERENCE = "rail"
 
@@ -152,13 +132,6 @@ class UrlOpener(JSComponent):
         """Ask the browser to open *url* in a new tab."""
         self._send_msg({"type": "open_url", "url": url})
 
-
-_HIDE_WHEN_NARROW = (
-    f"@media (max-width: {NARROW_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
-)
-_HIDE_WHEN_WIDE = (
-    f"@media (min-width: {NARROW_BREAKPOINT}px) {{ :host {{ display: none !important; }} }}"
-)
 
 HEADER_SX = {
     # The items in the top bar adapt to its width, which is the window's.
@@ -270,7 +243,7 @@ class AppShell:
 
         self.rail = pn.ui.NavigationRail(
             items=[],
-            stylesheets=[_HIDE_WHEN_NARROW, _RAIL_MENU_ALIGN_CSS],
+            stylesheets=[stylesheet("off-phone"), stylesheet("rail-align")],
             on_click=self._on_rail_click,
         )
         self._section_visible_cache: dict[str, bool] = {}
@@ -282,7 +255,7 @@ class AppShell:
             items=[],
             dense=False,
             sizing_mode="stretch_width",
-            stylesheets=[_DRAWER_ALIGN_CSS],
+            stylesheets=[stylesheet("drawer-align")],
             # Marks its rows as destinations for the navigation progress.
             css_classes=[NAV_LIST_CLASS],
             on_click=self._on_nav_list_click,
@@ -293,7 +266,7 @@ class AppShell:
             self._nav_list,
             sizing_mode="stretch_width",
             margin=0,
-            stylesheets=[_HIDE_WHEN_WIDE],
+            stylesheets=[stylesheet("phone-only")],
         )
         self._url_opener = UrlOpener()
         app._editor._dashboard_bar.param.watch(lambda _event: self._render_breadcrumb(), "layout")

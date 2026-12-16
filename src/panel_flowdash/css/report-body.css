@@ -1,0 +1,12 @@
+:host {
+  box-sizing: border-box;
+  padding: 32px var(--fd-gutter) 64px;
+  /* The contents list beside the column hides when the body is narrow, e.g. beside Ask. */
+  container-type: inline-size;
+}
+@container (max-width: 720px) {
+  :host { padding: 16px 12px 48px; }
+}
+@media (max-width: 599.95px) {
+  :host { padding: 0 0 48px; }
+}

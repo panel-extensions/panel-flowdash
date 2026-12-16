@@ -1,0 +1,48 @@
+:host {
+  overflow: auto;
+  font-family: var(--mui-typography-fontFamily, inherit);
+  font-size: var(--fd-text-lg, 0.875rem);
+  line-height: 1.5;
+  color: var(--mui-palette-text-primary, var(--panel-on-background-color));
+}
+:host > div {
+  box-sizing: border-box;
+  padding: 0 12px;
+}
+:host > div > :first-child {
+  margin-top: 0;
+}
+h1, h2, h3, h4, h5, h6 {
+  font-weight: 500;
+  line-height: 1.25;
+  margin: 0.8em 0 0.4em;
+}
+h1 { font-size: var(--fd-title-lg, 1.75rem); }
+h2 { font-size: var(--fd-title-md, 1.25rem); }
+h3 { font-size: var(--fd-title-sm, 1rem); }
+h4, h5, h6 { font-size: 1em; }
+a {
+  color: var(--mui-palette-primary-text, var(--mui-palette-primary-main, var(--panel-primary-color)));
+}
+table {
+  border-collapse: collapse;
+  border: none;
+}
+th, td {
+  padding: 4px 12px;
+  border: none;
+  border-bottom: 1px solid var(--mui-palette-divider, rgba(127, 127, 127, 0.25));
+  text-align: left;
+}
+th {
+  font-weight: 500;
+}
+img {
+  max-width: 100%;
+}
+.fd-text-missing {
+  color: var(--mui-palette-text-secondary, inherit);
+  font-size: var(--fd-text-md, 0.8125rem);
+  font-style: italic;
+  opacity: 0.85;
+}

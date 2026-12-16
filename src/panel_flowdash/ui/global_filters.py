@@ -67,7 +67,7 @@ from panel_flowdash.queryable import (
     try_as_queryable,
 )
 from panel_flowdash.ui.chips import chip as role_chip
-from panel_flowdash.ui.column_types import COLUMN_ICON_CSS, column_label, column_type
+from panel_flowdash.ui.column_types import column_label, column_type
 from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.controls_bar import compact_inputs
 from panel_flowdash.ui.menus import menu_stylesheets
@@ -940,7 +940,7 @@ class FilterBar(Viewer):
             align="center",
             sx={"textTransform": "none"},
             css_classes=["fd-filter-add"],
-            stylesheets=[*menu_stylesheets(), COLUMN_ICON_CSS],
+            stylesheets=[*menu_stylesheets(), stylesheet("column-icon")],
         )
         self._add.on_click(self._on_add)
         # Its widgets are laid out in the row of controls the bar is shown in.
@@ -1110,7 +1110,7 @@ class FilterBar(Viewer):
             )
             widget.param.watch(lambda event: self._on_widget(column, event), "value")
         widget.css_classes = [*widget.css_classes, "fd-filter-widget"]
-        widget.stylesheets = [*widget.stylesheets, COLUMN_ICON_CSS]
+        widget.stylesheets = [*widget.stylesheets, stylesheet("column-icon")]
         compact_inputs(widget)
         return widget
 

@@ -27,6 +27,7 @@ from panel_flowdash.ui.dashboard_bar import PHONE_BREAKPOINT
 from panel_flowdash.ui.flush_tables import FRAME_SURFACE
 from panel_flowdash.ui.gallery import GalleryBrowser
 from panel_flowdash.ui.node_preview import CHART_COLOR
+from panel_flowdash.ui.report_view import ReportContents
 from panel_flowdash.ui.tile import _NOTE_GAP, _NOTES_TOP
 from panel_flowdash.ui.tokens import SURFACE_CARD
 
@@ -183,6 +184,13 @@ def test_a_stale_manifest_reports_how_to_rebuild(tmp_path, monkeypatch):
         compiled.asset_url(sheet, None)
 
 
+def test_inline_styles_use_source_before_the_sheet_is_built(tmp_path, monkeypatch):
+    """Modules that expose CSS constants must be importable before compilation."""
+    monkeypatch.setattr(compiled, "DIST_PATH", tmp_path)
+    source = compiler.PACKAGE / "css" / "column-icon.css"
+    assert compiled.AssetSheet("column-icon").text() == source.read_text(encoding="utf-8")
+
+
 def test_a_kit_sheet_requires_an_asset_aware_pane(monkeypatch):
     monkeypatch.delitem(resources.EXTENSION_CDN, DIST_PATH, raising=False)
     with pytest.raises(TypeError, match="stylesheets"):
@@ -193,6 +201,15 @@ def test_a_kit_sheet_requires_an_asset_aware_pane(monkeypatch):
     pane.stylesheets = [KIT_CSS]
     assert ".k .chip" in model.stylesheets[-1]
     assert pane.stylesheets == [KIT_CSS]
+
+
+def test_report_class_sheet_precedes_caller_overrides_in_a_standalone_document(monkeypatch):
+    monkeypatch.delitem(resources.EXTENSION_CDN, DIST_PATH, raising=False)
+    override = ".fd-contents-list { display: none; }"
+    contents = ReportContents(stylesheets=[override])
+    sheets = contents.get_root().stylesheets
+    assert sheets.index(compiled.AssetSheet("report-contents").text()) < sheets.index(override)
+    assert contents.stylesheets == [override]
 
 
 def test_widget_stylesheet_uses_the_current_server_document(monkeypatch):

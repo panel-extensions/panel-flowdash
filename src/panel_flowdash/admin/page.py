@@ -27,8 +27,9 @@ from panel_flowdash.admin.transfer import TRANSFER
 from panel_flowdash.admin.wizard import SETUP_SECTION
 from panel_flowdash.project import Project, ProjectSection, sections
 from panel_flowdash.sidebar import SECTION_NAV_CLASS
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.text import alert_pane, escape_markdown
-from panel_flowdash.ui.tokens import BREAKPOINTS, PAGE_COLUMN_CLASS, m, page_column
+from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, m, page_column
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
@@ -37,20 +38,6 @@ if t.TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 ADMIN_ROUTE = "/admin"
-
-# Below this width the section list gives way to the breadcrumb's menu of sections.
-NARROW_WIDTH = BREAKPOINTS["lg"]
-
-_HIDE_WHEN_NARROW = (
-    f"@media (max-width: {NARROW_WIDTH - 0.05}px) {{ :host {{ display: none !important; }} }}"
-)
-
-# On a phone the section gets narrower margins.
-PHONE_WIDTH = BREAKPOINTS["sm"]
-_CONTENT_CSS = (
-    f"@media (max-width: {PHONE_WIDTH - 0.05}px) "
-    "{ :host { padding: 16px 16px 32px 16px !important; } }"
-)
 
 _NAV_SX = {
     "py": 0,
@@ -74,13 +61,6 @@ _NAV_SX = {
 
 _GROUP_SX = {"color": "text.secondary", "fontSize": "0.8125rem", "letterSpacing": "0.4px"}
 
-_STATUS_CSS = """
-:host { align-self: flex-start; }
-.status { display: inline-flex; align-items: center; gap: var(--fd-space-2, 4px); font-size: 0.8125rem;
-  letter-spacing: 0.25px; color: var(--mui-palette-text-secondary); white-space: nowrap; }
-.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--mui-palette-warning-main, #ed6c02); }
-.status svg { width: 16px; height: 16px; fill: var(--mui-palette-success-main, #2e7d32); }
-"""
 
 _SAVED_ICON = (
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 '
@@ -161,8 +141,11 @@ class AdminPage(Viewer):
             margin=m(t=3),
             sx={"color": "text.secondary", "letterSpacing": "0.25px"},
         )
-        self._status = pn.pane.HTML(
-            "", margin=m(t=4, r=3), stylesheets=[_STATUS_CSS], styles={"flex": "0 0 auto"}
+        self._status = AssetHTML(
+            "",
+            margin=m(t=4, r=3),
+            stylesheets=[AssetSheet("admin-status")],
+            styles={"flex": "0 0 auto"},
         )
         self._discard_button = pn.ui.Button(
             label="Discard",
@@ -233,7 +216,7 @@ class AdminPage(Viewer):
             min_width=0,
             margin=0,
             styles=self._content_styles("reading"),
-            stylesheets=[_CONTENT_CSS],
+            stylesheets=[stylesheet("admin-content")],
             css_classes=["flowdash-admin-content", PAGE_COLUMN_CLASS],
         )
         self._menus: dict[str, pn.ui.MenuList] = {}
@@ -347,7 +330,7 @@ class AdminPage(Viewer):
                 "border-right": "1px solid var(--mui-palette-divider)",
                 "min-height": "calc(100vh - 56px)",
             },
-            stylesheets=[_HIDE_WHEN_NARROW],
+            stylesheets=[stylesheet("hide-below-lg")],
             css_classes=["flowdash-admin-nav", SECTION_NAV_CLASS],
         )
 

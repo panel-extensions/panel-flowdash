@@ -77,6 +77,7 @@ from panel_flowdash.decisions import (
 )
 from panel_flowdash.registry import register
 from panel_flowdash.text_components import MultilineText
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.text import escape_markdown, markdown_pane
 from panel_flowdash.util import is_failure
 
@@ -780,34 +781,6 @@ def decision_html(decision: Decision) -> str:
     return f'<div class="fd-decision">{rows}</div>{confidence}{calibrated}'
 
 
-_CSS = """
-:host { --fd-model: #7c4dff; --fd-decision: #c2185b; }
-:host(.fd-model-node) { border-left: 3px solid var(--fd-model); padding-left: 12px; }
-.fd-model-stale {
-  align-items: center; gap: 8px; flex-wrap: wrap;
-  padding: var(--fd-space-2, 4px) var(--fd-space-4, 12px); border-radius: var(--fd-radius-sm, 4px);
-  background: color-mix(in srgb, var(--mui-palette-warning-main, #ed6c02) 12%, transparent);
-  color: var(--mui-palette-warning-dark, #b45309); font-size: 0.875rem;
-}
-.fd-model-text { line-height: 1.55; }
-.fd-model-text.fd-model-faded { opacity: 0.55; }
-.fd-model-caption { color: var(--mui-palette-text-secondary, #666); font-size: 0.75rem; }
-.fd-model-caption .fd-model-spark { color: var(--fd-model); }
-.fd-decision { display: grid; grid-template-columns: max-content 1fr max-content;
-  gap: 4px 8px; align-items: center; font-size: 0.8125rem; margin: 4px 0; }
-.fd-decision .fd-bar { height: 8px; border-radius: 4px;
-  background: color-mix(in srgb, var(--fd-decision) 14%, transparent); overflow: hidden; }
-.fd-decision .fd-bar > span { display: block; height: 100%; background: var(--fd-decision); }
-.fd-decision .fd-top { font-weight: 600; }
-.fd-decision-band { font-size: 0.75rem; padding: 2px 8px; border-radius: 4px;
-  color: var(--fd-decision);
-  background: color-mix(in srgb, var(--fd-decision) 10%, transparent); }
-.fd-uncalibrated { font-size: 0.75rem; color: var(--mui-palette-text-secondary, #666); }
-.fd-model-note { color: var(--mui-palette-text-secondary, #666); font-size: 0.8125rem; }
-.fd-model-note.fd-model-error { color: var(--mui-palette-error-main, #d32f2f); }
-"""
-
-
 @register(
     page=False,
     component=True,
@@ -1509,15 +1482,21 @@ class Model(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             css_classes=["fd-model-stale"],
-            stylesheets=[_CSS],
+            stylesheets=[stylesheet("model-result")],
         )
         self._text_pane = markdown_pane(
             "", margin=0, sizing_mode="stretch_width", css_classes=["fd-model-text"]
         )
-        self._decision_pane = pn.pane.HTML(
-            "", margin=0, sizing_mode="stretch_width", stylesheets=[_CSS], visible=False
+        self._decision_pane = AssetHTML(
+            "",
+            margin=0,
+            sizing_mode="stretch_width",
+            stylesheets=[AssetSheet("model-result")],
+            visible=False,
         )
-        self._caption = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", stylesheets=[_CSS])
+        self._caption = AssetHTML(
+            "", margin=0, sizing_mode="stretch_width", stylesheets=[AssetSheet("model-result")]
+        )
         self._run_link = pn.ui.Button(
             label="Regenerate",
             icon="refresh",
@@ -1526,7 +1505,9 @@ class Model(Viewer):
             margin=0,
             on_click=self._on_regenerate,
         )
-        self._note = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", stylesheets=[_CSS])
+        self._note = AssetHTML(
+            "", margin=0, sizing_mode="stretch_width", stylesheets=[AssetSheet("model-result")]
+        )
         self._progress = pn.ui.LinearProgress(
             variant="indeterminate", visible=False, sizing_mode="stretch_width", margin=0
         )
@@ -1541,7 +1522,7 @@ class Model(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             css_classes=["fd-model-node"],
-            stylesheets=[_CSS],
+            stylesheets=[stylesheet("model-result")],
         )
         self._update_view()
 

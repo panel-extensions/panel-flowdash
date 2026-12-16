@@ -182,7 +182,7 @@ from panel_flowdash.ui.dialogs import (
     primary_button,
 )
 from panel_flowdash.ui.dock_handle import DockHandle
-from panel_flowdash.ui.drag_guard import GRID_DRAG_CSS, DragGuard
+from panel_flowdash.ui.drag_guard import DragGuard
 from panel_flowdash.ui.global_filters import GlobalFilters
 from panel_flowdash.ui.inspect_sheet import (
     dataframe_preview,
@@ -198,7 +198,6 @@ from panel_flowdash.ui.inspect_sheet import (
 from panel_flowdash.ui.inspector import DATA, HISTORY, SPEC, TILE, Inspector
 from panel_flowdash.ui.layout_panel import (
     BAND_EDGES_MARKER,
-    GRID_EDIT_CSS,
     LayoutPanel,
     band_edges_css,
 )
@@ -5710,7 +5709,11 @@ class FlowDash(Viewer):
                 min_height=320,
                 show_breakpoint_toolbar=False,
                 sizing_mode="stretch_both",
-                stylesheets=[tile_layout.GRID_CONTENT_CSS, GRID_EDIT_CSS, GRID_DRAG_CSS],
+                stylesheets=[
+                    stylesheet("grid-content"),
+                    stylesheet("grid-edit"),
+                    stylesheet("grid-drag"),
+                ],
                 css_classes=[self._grid_class],
             )
             self._tile__grid.param.watch(self._on_tile_layout, "layout")

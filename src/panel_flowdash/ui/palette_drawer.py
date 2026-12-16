@@ -15,6 +15,7 @@ import panel as pn
 import param
 from panel.custom import JSComponent
 
+from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.sidecar import FOLDED_WIDTH
 
 if t.TYPE_CHECKING:
@@ -116,7 +117,7 @@ class PaletteDrawer(param.Parameterized):
             css_classes=[f"fd-palette-unfold-{uid}"],
         )
         self._region = region = palette.__panel__()
-        region.css_classes = [*region.css_classes, f"fd-palette-region-{uid}"]
+        region.css_classes = [*region.css_classes, "fd-palette-region", f"fd-palette-region-{uid}"]
         palette.search.css_classes = [*palette.search.css_classes, f"fd-palette-search-{uid}"]
         self._attached = True
         self.bridge = PaletteFoldBridge(uid=uid, on_open=lambda: self.toggle(True, focus=True))
@@ -131,9 +132,7 @@ class PaletteDrawer(param.Parameterized):
             margin=0,
             styles={"border-right": "1px solid var(--mui-palette-divider, #e0e0e0)"},
             # Folded by a class, so the palette's own visibility stays the sheet's to use.
-            stylesheets=[
-                f":host(.{FOLDED_CLASS}) .fd-palette-region-{uid} {{ display: none !important; }}",
-            ],
+            stylesheets=[stylesheet("palette-fold")],
         )
         self._sync()
 

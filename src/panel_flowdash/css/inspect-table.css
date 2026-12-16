@@ -1,0 +1,19 @@
+:host { overflow-x: auto; }
+table {
+  border: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
+  border-collapse: separate;
+  border-radius: 8px;
+  border-spacing: 0;
+  font-size: 0.8125rem;
+  width: 100%;
+}
+th, td {
+  border: none;
+  border-bottom: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
+  padding: var(--fd-space-3, 8px) var(--fd-space-4, 12px);
+  text-align: left;
+  white-space: nowrap;
+}
+tr:last-child td { border-bottom: none; }
+th { font-weight: 500; text-transform: none; }
+td.flowdash-num, th.flowdash-num { text-align: right; font-variant-numeric: tabular-nums; }

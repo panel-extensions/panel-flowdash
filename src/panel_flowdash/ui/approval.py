@@ -22,23 +22,7 @@ from panel_agents.components.approval import ApprovalCard
 from panel_flowdash.mcp import parse_mcp_tool_name
 from panel_flowdash.ui.answer_card import MENTION_PATTERN
 from panel_flowdash.ui.chips import chip as role_chip
-
-_CSS = """
-.fd-approval-args { display: grid; grid-template-columns: minmax(80px, max-content) 1fr;
-  border: 1px solid var(--mui-palette-divider); border-radius: var(--fd-radius-sm, 4px); font-size: 0.875rem; }
-.fd-approval-args > div { padding: 8px 12px; border-bottom: 1px solid var(--mui-palette-divider);
-  min-width: 0; overflow-wrap: anywhere; }
-.fd-approval-args > div:nth-last-child(-n+2) { border-bottom: 0; }
-.fd-approval-key { color: var(--mui-palette-text-secondary);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fd-text-md, 0.8125rem);
-  background: var(--mui-palette-action-hover); }
-.fd-approval-val { color: var(--mui-palette-text-primary); white-space: pre-wrap; }
-.fd-approval-val code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fd-text-md, 0.8125rem); }
-.fd-approval-chip { display: inline-flex; align-items: center; gap: var(--fd-space-2, 4px); padding: var(--fd-space-1, 2px) var(--fd-space-4, 12px);
-  border-radius: var(--fd-radius-full, 999px); border: 1px solid var(--mui-palette-primary-main);
-  color: var(--mui-palette-primary-main); font-size: 0.8125rem; }
-.fd-approval-chip .material-icons-outlined { font-size: 1rem; }
-"""
+from panel_flowdash.ui.compiled import stylesheet
 
 _MENTION = re.compile(rf"^\s*{MENTION_PATTERN}\s*$")
 
@@ -130,7 +114,9 @@ class ChatApprovalCard(ApprovalCard):
                 margin=0,
             )
         ]
-        self._args_pane.param.update(object=self._args_markup(), stylesheets=[_CSS])
+        self._args_pane.param.update(
+            object=self._args_markup(), stylesheets=[stylesheet("approval")]
+        )
         self._layout.css_classes = [*self._layout.css_classes, "fd-chat-approval"]
         self._sync_embedded()
         self._update_controls()

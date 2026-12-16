@@ -27,6 +27,7 @@ from panel.io.resources import (
     set_resource_mode,
 )
 from panel.io.save import save
+from panel.io.state import state
 from panel.models.esm import ReactComponent
 from panel.pane import HTML
 from panel.reactive import Reactive
@@ -39,10 +40,12 @@ from panel_flowdash.ui._material import CDN_DIST as MUI_CDN_DIST
 
 logger = logging.getLogger(__name__)
 
+_PACKAGE_PATH = pathlib.Path(__file__).parents[1]
+
 #: Where ``scripts/compile_components.py`` writes the bundles. Panel serves the
 #: directory at ``static/extensions/panel-flowdash/``, and the Jupyter server
 #: extension finds it from the package name without importing it.
-DIST_PATH = pathlib.Path(__file__).parents[1] / "dist"
+DIST_PATH = _PACKAGE_PATH / "dist"
 
 try:
     __version__ = importlib.metadata.version("panel-flowdash")
@@ -195,6 +198,15 @@ class AssetStylesheets(param.Parameterized):
         nested_refs=True,
         doc="""CSS strings, stylesheet URLs or packaged FlowDash sheets.""",
     )
+
+    # Panel treats class _stylesheets as paths. Keep packaged sheets typed until
+    # the model's document is known, ahead of any caller overrides.
+    _asset_stylesheets: t.ClassVar[tuple[AssetSheet, ...]] = ()
+
+    def _process_param_change(self, params):
+        if self._asset_stylesheets and "stylesheets" in params:
+            params = {**params, "stylesheets": [*self._asset_stylesheets, *params["stylesheets"]]}
+        return super()._process_param_change(params)
 
     def _resolve_stylesheets(self, properties, doc):
         for i, sheet in enumerate(properties.get("stylesheets", [])):

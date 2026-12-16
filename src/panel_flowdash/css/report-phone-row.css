@@ -1,0 +1,6 @@
+:host {
+  border-bottom: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
+  background: var(--mui-palette-background-paper, #fff);
+  overflow-x: auto;
+}
+@media not (max-width: 599.95px) { :host { display: none !important; } }

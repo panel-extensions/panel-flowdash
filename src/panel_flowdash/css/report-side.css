@@ -1,0 +1,6 @@
+/* The container excludes the 80px rail and two 24px gutters. */
+:host { flex: 0 0 220px; }
+@media (max-width: 1535.95px) { :host { display: none !important; } }
+@container (max-width: 1407.95px) {
+  :host { display: none !important; }
+}

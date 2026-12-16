@@ -12,6 +12,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
+from panel_flowdash.ui.compiled import AssetSheet
 from panel_flowdash.ui.inspector import _table_preview
 from panel_flowdash.ui.node_preview import PREVIEW_KIND_KEY
 from panel_flowdash.ui.status_bar import select_on_canvas
@@ -291,8 +292,10 @@ async def test_text_preview_with_markdown_structure_is_markdown_without_margins(
     assert (
         '<a href="https://example.com" target="_blank" rel="noopener noreferrer">' in pane.object
     )
-    assert "h6 { margin: 0 0 4px; }" in pane.stylesheets[0]
-    assert ":last-child { margin-bottom: 0; }" in pane.stylesheets[0]
+    assert pane.stylesheets == [AssetSheet("inspector-markdown")]
+    css = AssetSheet("inspector-markdown").text()
+    assert "h6 { margin: 0 0 4px; }" in css
+    assert ":last-child { margin-bottom: 0; }" in css
 
 
 async def test_chart_preview_is_the_card_thumbnail(editor):
@@ -301,7 +304,8 @@ async def test_chart_preview_is_the_card_thumbnail(editor):
     (chart,) = [o for o in column.select(pn.pane.HTML) if "fd-data-chart-pane" in o.css_classes]
     assert chart.object.startswith('<div class="fd-data-chart"><svg viewBox="0 0 360 180"')
     assert chart.object.count('class="fd-ch-br"') == 3
-    assert ".fd-ch-br" in chart.stylesheets[0]
+    assert chart.stylesheets == [AssetSheet("inspector-chart"), AssetSheet("chart-preview")]
+    assert ".fd-ch-br" in AssetSheet("chart-preview").text()
     assert "__flowdash_preview_kind__" not in " ".join(_texts(column))
 
 
@@ -347,7 +351,7 @@ async def test_wide_table_is_capped_and_says_so():
     assert "1 row \u00d7 2,000 columns, first 50 columns shown" in _texts(objects)
     columns, table = _columns(wide)
     assert len(columns) == 50
-    assert len(table.stylesheets[0]) < 10_000
+    assert sum(map(len, table.stylesheets)) < 10_000
 
 
 async def test_numbers_are_aligned_on_the_rendered_columns():
@@ -358,7 +362,8 @@ async def test_numbers_are_aligned_on_the_rendered_columns():
     )
     columns, table = _columns(nested)
     assert columns == ["key", "a / n", "a / s", "b / f"]
-    css = table.stylesheets[0]
+    base, css = table.stylesheets
+    assert "td:nth-child" not in base
     assert "td:nth-child(2)" in css and "td:nth-child(4)" in css
     assert "td:nth-child(1)" not in css and "td:nth-child(3)" not in css
 

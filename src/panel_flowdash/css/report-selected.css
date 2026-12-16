@@ -1,0 +1,5 @@
+:host(.fd-report-selected) {
+  outline: 2px solid var(--mui-palette-primary-main, #0072b5);
+  outline-offset: 4px;
+  border-radius: var(--fd-radius-md, 8px);
+}

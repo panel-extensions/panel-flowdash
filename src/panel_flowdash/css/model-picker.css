@@ -1,0 +1,5 @@
+:host {
+  --pa-model-primary: var(--mui-palette-text-primary);
+  --pa-model-primary-rgb: var(--mui-palette-text-primaryChannel, 0 0 0);
+  --pa-model-tone: var(--mui-palette-action-selectedOpacity, 0.08);
+}

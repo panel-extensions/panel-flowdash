@@ -74,6 +74,7 @@ from panel_flowdash.secret_store import (
     resolve_secret,
     storage_blocked,
 )
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.tokens import SURFACE_CARD
@@ -94,29 +95,6 @@ _AVATAR_COLORS = {
     "ollama": "#455a64",
 }
 
-_CARD_CSS = """
-.k .card-head { display: flex; align-items: flex-start; gap: 12px; }
-.k .avatar { width: 36px; height: 36px; border-radius: 8px; color: #fff; font-weight: 500;
-  display: flex; align-items: center; justify-content: center; font-size: 1rem; flex: 0 0 auto; }
-.k .who { flex: 1 1 auto; min-width: 0; }
-.k .who b { font-weight: 500; font-size: 1rem; display: block; overflow: hidden;
-  text-overflow: ellipsis; white-space: nowrap; }
-.k .who .line { display: flex; align-items: center; flex-wrap: wrap; column-gap: 8px; row-gap: 2px; }
-.k .who .small { white-space: nowrap; }
-.k .who .chip { margin: 0; }
-.k .detail { display: flex; align-items: center; flex-wrap: wrap; column-gap: var(--fd-space-3, 8px);
-  row-gap: var(--fd-space-1, 2px); margin-top: 12px; color: var(--mui-palette-text-secondary); min-width: 0; }
-.k .detail code { overflow-wrap: anywhere; }
-.k .detail .ends { white-space: nowrap; }
-.k .detail code { color: var(--mui-palette-text-primary); }
-"""
-
-_STATUS_CSS = """
-:host { align-self: flex-end; }
-.status { display: inline-flex; align-items: center; gap: var(--fd-space-2, 4px); font-size: 0.8125rem;
-  letter-spacing: 0.25px; color: var(--mui-palette-text-secondary); white-space: nowrap; }
-.status svg { width: 16px; height: 16px; fill: var(--mui-palette-success-main, #2e7d32); }
-"""
 
 _SAVED_ICON = (
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 '
@@ -302,7 +280,7 @@ class AISettings(Viewer):
             sizing_mode="stretch_width",
             margin=(0, 0, 8, 0),
         )
-        self._status = pn.pane.HTML("", margin=0, stylesheets=[_STATUS_CSS])
+        self._status = AssetHTML("", margin=0, stylesheets=[AssetSheet("admin-connection")])
         self._cards = pn.ui.FlexBox(
             margin=0,
             sizing_mode="stretch_width",
@@ -468,7 +446,7 @@ class AISettings(Viewer):
             f'<span class="line"><span class="muted small">{esc(status.source)}</span>'
             f"{chip(status.chip, status.tone)}</span></span></div>"
             f'<div class="detail">{status.detail or "&nbsp;"}</div>',
-            stylesheets=[_CARD_CSS],
+            stylesheets=[AssetSheet("admin-provider")],
         )
         setup = not provider.local and status.source == "Not set up"
         replace = pn.ui.Button(
@@ -1077,7 +1055,7 @@ class AISettings(Viewer):
         self._key_provider: str | None = None
         self._key_was_stored = False
         self._key_rejected = False
-        self._key_head = cell("", stylesheets=[_CARD_CSS])
+        self._key_head = cell("", stylesheets=[AssetSheet("admin-provider")])
         self._use_env = pn.ui.Switch(
             label="Read the key from an environment variable", value=True, margin=0
         )

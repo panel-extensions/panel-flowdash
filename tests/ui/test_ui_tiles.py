@@ -9,6 +9,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
+from panel_flowdash.ui import inspect_sheet
 
 from .util import serve_component
 
@@ -184,7 +185,9 @@ def test_expand_shows_the_tile_full_screen_and_restores_it(page):
     expect(page.locator(".flowdash-tile").get_by_text("turbines tile")).to_be_visible()
 
 
-def test_inspect_sheet_sits_beside_the_tile_on_wide_screens(page):
+@pytest.mark.parametrize("width", [inspect_sheet.SHEET_WIDTH, 480])
+def test_inspect_sheet_sits_beside_the_tile_on_wide_screens(page, monkeypatch, width):
+    monkeypatch.setattr(inspect_sheet, "SHEET_WIDTH", width)
     page.set_viewport_size({"width": 1440, "height": 900})
     editor = _editor(inspect_outputs=True)
     editor.add_component("Test/turbines")
@@ -195,6 +198,7 @@ def test_inspect_sheet_sits_beside_the_tile_on_wide_screens(page):
 
     sheet = page.locator(".flowdash-inspect-sheet .MuiDrawer-paper")
     expect(sheet.get_by_text("30 rows, 10 columns")).to_be_visible()
+    expect(page.locator(".flowdash-inspecting")).to_have_css("padding-right", f"{width}px")
     expect(sheet.get_by_role("button", name="Download CSV")).to_be_visible()
     expect(sheet.get_by_role("button", name="Copy as Python")).to_be_visible()
     expect(sheet.locator("tbody tr")).to_have_count(10)

@@ -16,6 +16,7 @@ from functools import partial
 import panel as pn
 import param
 
+from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.menus import menu_stylesheets
 
 from .tokens import BREAKPOINTS
@@ -29,12 +30,6 @@ _SHORT_CHARS = 8
 # How long a trail the browser changed waits for the click that changed it, in ms.
 _RECONCILE_AFTER_MS = 300
 
-# On dashboard routes the dashboard lead sits right beside the trail, so the
-# breadcrumb shrinks without growing past its text; on other routes it fills
-# the free room so NestedBreadcrumbs' ResizeObserver sees siblings shrinking
-# back and steps the collapse ladder back up.
-_SHRINK = ":host { flex: 0 1 auto !important; min-width: 0 !important; }"
-_STRETCH = ":host { flex: 1 1 0 !important; min-width: 0 !important; }"
 
 _BREADCRUMB_SX: dict[str, t.Any] = {
     "fontSize": "var(--fd-text-lg, 0.875rem)",
@@ -245,7 +240,10 @@ class Breadcrumb(pn.viewable.Viewer):
             min_width=0,
             align="center",
             sx=_BREADCRUMB_SX,
-            stylesheets=[_STRETCH if self.stretch else _SHRINK, *menu_stylesheets()],
+            stylesheets=[
+                stylesheet("breadcrumb-stretch" if self.stretch else "breadcrumb-shrink"),
+                *menu_stylesheets(),
+            ],
             visible=False,
         )
         self._widget.on_click(self._on_click)
@@ -291,7 +289,10 @@ class Breadcrumb(pn.viewable.Viewer):
             self._syncing_widget = False
 
     def _sync_options(self, *_events):
-        sheet = [_STRETCH if self.stretch else _SHRINK, *menu_stylesheets()]
+        sheet = [
+            stylesheet("breadcrumb-stretch" if self.stretch else "breadcrumb-shrink"),
+            *menu_stylesheets(),
+        ]
         visible = self.visible and bool(self._widget.items)
         with pn.io.hold():
             updates: dict[str, t.Any] = {

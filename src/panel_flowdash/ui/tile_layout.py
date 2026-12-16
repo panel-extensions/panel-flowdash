@@ -19,16 +19,6 @@ from panel_flowdash.ui.tile import resolve_framed
 
 GRID_COLUMNS = 12
 
-# TileGrid measures a tile without a height from its content and measures it
-# again when the tile's view changes size. The view is as tall as its tile,
-# so content that renders after the first measure would overflow a tile that
-# never grows; a view as tall as its content, and at least its tile, resizes.
-GRID_CONTENT_CSS = """
-.muuri-grid-item[data-content-height] > div:not(.muuri-handle) > * {
-  height: auto !important;
-  min-height: 100% !important;
-}
-"""
 
 HIDDEN = "hidden"
 # The roles named in the reason a tile is hidden, as the editor hides theirs itself.

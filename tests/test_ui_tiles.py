@@ -25,6 +25,7 @@ from panel_flowdash.ui.health import DashboardHealth
 from panel_flowdash.ui.inspect_sheet import (
     MAX_COLUMNS,
     MAX_ROWS,
+    SHEET_WIDTH,
     dataframe_preview,
     describe_value,
     python_literal,
@@ -929,10 +930,14 @@ class TestInspectSheet:
         ]
 
     def test_reserve_space_adds_its_stylesheet_once(self):
-        layout = pn.Column()
+        layout = pn.Column(styles={"overflow": "hidden"})
         reserve_space(layout, True)
         reserve_space(layout, False)
         reserve_space(layout, True)
 
         assert len(layout.stylesheets) == 1
+        assert layout.styles == {
+            "overflow": "hidden",
+            "--fd-inspect-sheet-width": f"{SHEET_WIDTH}px",
+        }
         assert layout.css_classes == ["flowdash-inspecting"]

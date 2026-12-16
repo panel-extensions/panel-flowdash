@@ -1,0 +1,9 @@
+.MuiMenu-list:has(.MuiIcon-root, .MuiSvgIcon-root) .MuiMenuItem-root:not(:has(.MuiIcon-root, .MuiSvgIcon-root))::before {
+  content: "";
+  display: inline-block;
+  width: 1em;
+  font-size: 1.5rem;
+  padding-right: 1.5em;
+  box-sizing: border-box;
+  flex-shrink: 0;
+}

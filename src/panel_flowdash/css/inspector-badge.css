@@ -1,0 +1,4 @@
+:host(.fd-sidecar-badge) .MuiIconButton-root::after {
+  content: ""; position: absolute; top: 4px; right: 4px; width: 8px; height: 8px;
+  border-radius: 50%; background: var(--mui-palette-primary-main, #0072b5);
+}

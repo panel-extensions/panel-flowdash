@@ -80,10 +80,11 @@ from panel_flowdash.ui.chat_page import (
     answers_meta,
 )
 from panel_flowdash.ui.chat_steps import AnswerChat
+from panel_flowdash.ui.compiled import AssetSheet, AssetStylesheets, stylesheet
 from panel_flowdash.ui.dialogs import make_dialog
 from panel_flowdash.ui.menus import menu_stylesheets
 from panel_flowdash.ui.text import escape_markdown, text_typography
-from panel_flowdash.ui.tokens import BREAKPOINTS, SURFACE_CARD, m
+from panel_flowdash.ui.tokens import m
 from panel_flowdash.util import is_failure
 from panel_flowdash.views.table import shows_rows, table_frame, table_labels
 
@@ -131,10 +132,6 @@ _ANSWER_ICONS = {"view": "insights", "data": "table_chart", "control": "tune", "
 #: The title of a card whose node uses a component the person may not use.
 RESTRICTED_TITLE = "Restricted output"
 
-# The width of the shell's navigation rail, and the window width below which the
-# shell hides it (``panel_flowdash.ui.shell.NARROW_BREAKPOINT``, which imports the app).
-RAIL_WIDTH = 80
-NARROW_BREAKPOINT = BREAKPOINTS["sm"]
 
 #: How many entries around the visible ones the chat feed renders; more than the pages shown hold.
 FEED_LOAD_BUFFER = 100_000
@@ -143,12 +140,9 @@ FEED_LOAD_BUFFER = 100_000
 # elevation 0 MUI paints no lighter overlay on it in dark mode.
 _FEED_PARAMS = {"card_params": {"elevation": 0}, "sx": {"bgcolor": "transparent"}}
 
-# An answer's cell is a card on the page; panel-agents paints it MUI's paper,
-# which in dark mode is the page's own colour.
-_CELL_CSS = f":host {{ background: {SURFACE_CARD}; }}"
 
 #: The composer is a card on the page too, not a hole cut into it.
-COMPOSER_CSS = f".MuiOutlinedInput-root {{ background-color: {SURFACE_CARD}; }}"
+COMPOSER_CSS = AssetSheet("composer").text()
 
 #: The height of a card showing a component's view, when its size hints give none.
 CARD_HEIGHT = 320
@@ -179,21 +173,6 @@ _PAGE_FRAME = {
 _COALESCE_MS = 50
 
 
-def _narrow_css() -> str:
-    """Let the feed take the window's width on a narrow window.
-
-    The page's containers keep the minimum width of the editor's canvas and
-    its panels, so the feed is limited to the window, less the navigation
-    rail, which the shell hides below its narrow breakpoint.
-    """
-    return f"""
-@media (max-width: {NARROW_BREAKPOINT - 0.05}px) {{ :host {{ max-width: 100vw; }} }}
-@media (min-width: {NARROW_BREAKPOINT}px) and (max-width: {BREAKPOINTS["md"] - 0.05}px) {{
-  :host {{ max-width: calc(100vw - {RAIL_WIDTH}px); }}
-}}
-"""
-
-
 def _turn_time(turn: AssetTurn) -> float:
     try:
         return datetime.fromisoformat((turn.at or "").replace("Z", "+00:00")).timestamp()
@@ -216,18 +195,7 @@ def _message(run_id: str, key: str, role: str, text: str, at: float) -> list[ev.
     ]
 
 
-_SLOT_CSS = """
-.explore-drop-slot {
-  margin: 8px 16px;
-  border: 2px dashed var(--mui-palette-primary-main); border-radius: var(--fd-radius-lg, 12px);
-  padding: var(--fd-space-4, 12px) var(--fd-space-5, 16px);
-  color: var(--mui-palette-text-secondary); font-size: 0.8125rem;
-}
-.explore-drop-slot .what { color: var(--mui-palette-primary-main); font-weight: 500; font-size: 0.875rem; }
-"""
-
-
-class DropSlot(JSComponent):
+class DropSlot(AssetStylesheets, JSComponent):
     """The dashed slot below the tiles that shows where an answer lands while its Add to this dashboard is hovered.
 
     The answer card announces the hover in the browser (see ``answer_card.py``),
@@ -257,7 +225,7 @@ class DropSlot(JSComponent):
     }
     """
 
-    _stylesheets: t.ClassVar[list[str]] = [_SLOT_CSS]
+    _asset_stylesheets = (AssetSheet("drop-slot"),)
 
 
 def _card_key(answer: tuple[str, str]) -> str:
@@ -298,7 +266,7 @@ class _FeedChat(AnswerChat):
     def _make_cell(self, artifact):
         cell = super()._make_cell(artifact)
         layout = cell.__panel__()
-        layout.stylesheets = [*layout.stylesheets, _CELL_CSS]
+        layout.stylesheets = [*layout.stylesheets, stylesheet("artifact-cell")]
         if _answer_value(artifact.value):
             # panel-agents has no option to hide a cell's header, so it is found by its class.
             for row in layout.objects:
@@ -431,7 +399,7 @@ class ExploreFeed(Viewer):
             margin=0,
             min_width=0,
             css_classes=["flowdash-explore"],
-            stylesheets=[_narrow_css()],
+            stylesheets=[stylesheet("explore-feed")],
         )
         # The index of the first entry shown; None shows the latest page at the next sync.
         self._first: int | None = None
@@ -657,7 +625,7 @@ class ExploreFeed(Viewer):
         if composer:
             self._follow_model(chat)
             widget = chat.feed.active_widget
-            widget.stylesheets = [*widget.stylesheets, COMPOSER_CSS]
+            widget.stylesheets = [*widget.stylesheets, stylesheet("composer")]
         return chat
 
     def model_options(self) -> tuple[list, str | None, t.Any]:

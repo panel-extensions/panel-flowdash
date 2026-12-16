@@ -1,0 +1,14 @@
+:host { align-items: center; flex-wrap: nowrap; padding: 0 0 0 16px; box-sizing: border-box;
+  border-bottom: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
+  background: var(--mui-palette-background-paper, #fff); }
+:host { flex: none !important; }
+:host(.fd-code-panel-header) { height: 48px !important; min-height: 48px; padding-right: 8px;
+  border-top: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12)); }
+/* The controls on the right keep their size; the title and the fields give way. */
+:host(.fd-code-panel-header) > * { flex: none; }
+:host(.fd-code-panel-header) > .bk-Spacer { flex: 1 1 0; min-width: 0; width: auto !important; }
+/* In a narrow panel, e.g. in the sidecar, the node's name keeps its room. */
+:host(.fd-code-panel-header) > .fd-cp-title-pane { flex: 0 1 auto; min-width: min(150px, 35%); overflow: hidden; }
+:host(.fd-cp-footer) { border-bottom: none; padding: 0 12px;
+  border-top: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12)); }
+:host(.fd-cp-subheader) { padding: 0 12px; }

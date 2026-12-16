@@ -27,7 +27,8 @@ from panel_flowdash.transforms import (
     Transform,
     parse_transform,
 )
-from panel_flowdash.ui.column_types import COLUMN_ICON_CSS, column_label
+from panel_flowdash.ui.column_types import column_label
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.node_card import port_label
 from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tokens import SURFACE_CARD, m, notice_sx, px
@@ -74,14 +75,6 @@ _SYMBOLS = {">=": "≥", "<=": "≤", "!=": "≠"}
 
 _CHOOSE = "Choose a column"
 
-_BADGE_CSS = """
-.fd-step-badge { display: flex; align-items: center; justify-content: center;
-  width: 22px; height: 22px; border-radius: 50%; font-size: var(--fd-text-sm, 0.75rem); font-weight: 600;
-  background: var(--mui-palette-action-selected, rgba(127, 127, 127, 0.2));
-  color: var(--mui-palette-text-primary, inherit); }
-.fd-step-badge.fd-error { background: var(--mui-palette-error-main, #d32f2f);
-  color: var(--mui-palette-error-contrastText, #fff); }
-"""
 
 _SHAPE_SX = {
     "color": "text.secondary",
@@ -566,12 +559,12 @@ class TransformEditor(Viewer):
 
     def _badge(self, index: int, error: bool) -> pn.pane.HTML:
         css = "fd-step-badge fd-error" if error else "fd-step-badge"
-        return pn.pane.HTML(
+        return AssetHTML(
             f'<div class="{css}">{index + 1}</div>',
             width=22,
             height=22,
             margin=m(t=2, r=3),
-            stylesheets=[_BADGE_CSS],
+            stylesheets=[AssetSheet("transform-step")],
         )
 
     def _step_card(self, index: int, step: Transform, check: StepCheck) -> pn.ui.Paper:
@@ -680,7 +673,7 @@ class TransformEditor(Viewer):
             widget = pn.ui.Select(
                 options=options,
                 value=current or empty,
-                stylesheets=[COLUMN_ICON_CSS],
+                stylesheets=[stylesheet("column-icon")],
                 **common,
             )
         elif isinstance(step, Filter) and name == "value":

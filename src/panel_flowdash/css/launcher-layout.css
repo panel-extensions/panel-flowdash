@@ -1,0 +1,11 @@
+:host { padding-top: 24px; padding-bottom: 48px; }
+/* Auto margins on a stretched flex item shrink it to its content. */
+:host { width: 100% !important; }
+/* Bokeh caps a child at its parent's height (max-height: 100%), and the page
+   column is as tall as the window: cards taller than that overflowed their
+   box, under the Pages section below. Every part keeps its full height. */
+:host { max-height: none !important; }
+.flowdash-browse, .flowdash-launcher-pages { flex: none; max-height: none !important; }
+@media (max-width: 599.95px) {
+  :host { padding-top: 16px; padding-bottom: 48px; }
+}

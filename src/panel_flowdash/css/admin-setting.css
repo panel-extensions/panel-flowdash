@@ -1,0 +1,14 @@
+:host { width: 100%; }
+.flowdash-setting-text { font-family: inherit; min-width: 0; }
+.label { font-size: 1rem; line-height: 1.5; letter-spacing: 0.15px;
+  color: var(--mui-palette-text-primary); display: flex; align-items: center;
+  flex-wrap: wrap; column-gap: 8px; }
+.lock { display: inline-flex; align-items: center; gap: 2px; font-size: 0.75rem;
+  color: var(--mui-palette-text-secondary); letter-spacing: 0.4px; }
+.lock svg { width: 14px; height: 14px; fill: currentColor; }
+.lock code { font-family: inherit; }
+.description { font-size: 0.8125rem; line-height: 1.45; letter-spacing: 0.25px;
+  color: var(--mui-palette-text-secondary); margin-top: 2px; }
+.problem { font-size: 0.8125rem; line-height: 1.45; margin-top: 4px;
+  color: var(--mui-palette-error-main, #d32f2f); }
+.problem code { font-family: "Roboto Mono", monospace; font-size: 0.75rem; }

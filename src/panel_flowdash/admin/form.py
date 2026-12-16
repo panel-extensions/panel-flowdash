@@ -22,7 +22,7 @@ import panel as pn
 import param
 from panel.viewable import Viewer
 
-from panel_flowdash.admin.kit import CENTRED_CSS, EDGE_INSET, clear_text, toolbar
+from panel_flowdash.admin.kit import EDGE_INSET, clear_text, toolbar
 from panel_flowdash.project import (
     Problem,
     Project,
@@ -31,6 +31,7 @@ from panel_flowdash.project import (
     SectionError,
     current_section,
 )
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
@@ -250,23 +251,6 @@ def settings_loader(groups: Sequence[Group]) -> Callable:
     return load
 
 
-_ROW_CSS = """
-:host { width: 100%; }
-.flowdash-setting-text { font-family: inherit; min-width: 0; }
-.label { font-size: 1rem; line-height: 1.5; letter-spacing: 0.15px;
-  color: var(--mui-palette-text-primary); display: flex; align-items: center;
-  flex-wrap: wrap; column-gap: 8px; }
-.lock { display: inline-flex; align-items: center; gap: 2px; font-size: 0.75rem;
-  color: var(--mui-palette-text-secondary); letter-spacing: 0.4px; }
-.lock svg { width: 14px; height: 14px; fill: currentColor; }
-.lock code { font-family: inherit; }
-.description { font-size: 0.8125rem; line-height: 1.45; letter-spacing: 0.25px;
-  color: var(--mui-palette-text-secondary); margin-top: 2px; }
-.problem { font-size: 0.8125rem; line-height: 1.45; margin-top: 4px;
-  color: var(--mui-palette-error-main, #d32f2f); }
-.problem code { font-family: "Roboto Mono", monospace; font-size: 0.75rem; }
-"""
-
 _LOCK_ICON = (
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 '
     "3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2m-6 "
@@ -290,8 +274,6 @@ _ROW_STYLES = {
     "width": "100%",
 }
 
-# On a phone a row's control goes under its label rather than squeezing it.
-_NARROW_ROW_CSS = "@media (max-width: 600px) { :host { flex-wrap: wrap; } }"
 
 _CHOICE_SX = {
     "& .MuiToggleButton-root": {
@@ -625,11 +607,11 @@ class SettingsForm(Viewer):
         return pn.Column(heading, note, margin=0, sizing_mode="stretch_width")
 
     def _row(self, setting: Setting):
-        text = pn.pane.HTML(
+        text = AssetHTML(
             "",
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[_ROW_CSS],
+            stylesheets=[AssetSheet("admin-setting")],
             styles={"flex": "1 1 auto", "min-width": "0"},
         )
         self._texts[setting.key] = text
@@ -660,7 +642,7 @@ class SettingsForm(Viewer):
                 sizing_mode="stretch_width",
                 min_width=0,
                 styles=_ROW_STYLES,
-                stylesheets=[CENTRED_CSS, _NARROW_ROW_CSS],
+                stylesheets=[stylesheet("admin-center"), stylesheet("admin-wrap")],
                 css_classes=["flowdash-setting", f"flowdash-setting-{setting.key}"],
             )
         self._render_text(setting)

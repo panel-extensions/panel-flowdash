@@ -24,6 +24,7 @@ from panel.custom import JSComponent
 from panel.viewable import Viewer
 from panel_splitjs import HSplit
 
+from panel_flowdash.ui.compiled import AssetSheet, stylesheet
 from panel_flowdash.ui.sidecar import (
     CONTENT_MIN_WIDTH,
     SIDECAR_MAX_WIDTH,
@@ -34,10 +35,7 @@ from panel_flowdash.ui.sidecar import (
 STORAGE_KEY = "panel-flowdash.editor.split"
 
 # panel-splitjs draws the divider in --panel-border-color, which stays light in the dark theme.
-GUTTER_CSS = """
-.gutter > .divider { --color: var(--mui-palette-divider, var(--panel-border-color)); }
-.gutter::after { background-color: var(--mui-palette-text-disabled, var(--panel-border-color)); }
-"""
+GUTTER_CSS = AssetSheet("split-gutter").text()
 
 
 def storage_key() -> str:
@@ -359,7 +357,7 @@ class SplitView(Viewer):
             snap_size=80,
             gutter_size=8,
             sizing_mode="stretch_both",
-            stylesheets=[GUTTER_CSS],
+            stylesheets=[stylesheet("split-gutter")],
             margin=0,
         )
         self.split.param.watch(self._on_split_changed, ["sizes", "collapsed"])

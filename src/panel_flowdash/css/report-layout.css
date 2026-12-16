@@ -1,0 +1,4 @@
+:host {
+  background: var(--mui-palette-background-default, #fafafa);
+  overflow: hidden;
+}

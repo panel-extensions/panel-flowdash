@@ -36,6 +36,7 @@ from panel_flowdash.agent.step_text import (
     summary_parts,
 )
 from panel_flowdash.agent.steps import RETRIED
+from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.text import escape_markdown
 
 _STEP_TYPES = (ToolCallState, ModelCallState)
@@ -47,13 +48,6 @@ _EDITING_TOOLS = frozenset(
 
 _STATUSES = frozenset({"success", "failed", "denied", "running", "pending", "stopped"})
 _NOTICE_ICONS = {"info": "filter_alt", "warning": "lock", "error": "error_outline"}
-
-# Follow-ups stack as turns, a divider above each.
-_FOLLOW_UP_CSS = """
-.chat-message-meta .MuiTypography-caption.chat-message-hover { opacity: 1 !important; }
-:host(.fd-follow-up) { border-top: 1px solid var(--mui-palette-divider); padding-top: var(--fd-space-6, 24px);
-  margin-top: var(--fd-space-6, 24px) !important; }
-"""
 
 
 def _status(call: ToolCallState) -> str:
@@ -507,7 +501,7 @@ class AnswerChat(AgentChat):
                 max_width=self.column_width,
                 stylesheets=[
                     *widget.stylesheets,
-                    ":host { margin-left: auto !important; margin-right: auto !important; }",
+                    stylesheet("queued-question"),
                 ],
             )
         self._idle_placeholder = self.placeholder
@@ -648,7 +642,7 @@ class AnswerChat(AgentChat):
                         "fd-question",
                         *(["fd-follow-up"] if earlier else []),
                     ],
-                    stylesheets=[*message.stylesheets, _FOLLOW_UP_CSS],
+                    stylesheets=[*message.stylesheets, stylesheet("follow-up")],
                 )
             return message
         if isinstance(item, MessageState) and item.kind == "error":

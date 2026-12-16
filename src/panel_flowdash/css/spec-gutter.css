@@ -1,0 +1,10 @@
+.ace_gutter-cell.fd-spec-only {
+  box-shadow: inset 3px 0 0 var(--mui-palette-warning-main, #ed6c02);
+}
+.ace_gutter-cell.fd-spec-changed-row {
+  box-shadow: inset 3px 0 0 var(--mui-palette-success-main, #2e7d32);
+}
+.fd-spec-changed {
+  position: absolute;
+  background: rgba(46, 125, 50, 0.16);
+}

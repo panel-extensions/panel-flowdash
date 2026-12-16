@@ -1,0 +1,15 @@
+:host { min-width: 0; }
+.fd-cp-bar { display: flex; align-items: center; gap: var(--fd-space-3, 8px); height: 100%;
+  font-size: var(--fd-text-sm, 0.75rem); line-height: 18px; color: var(--mui-palette-text-secondary); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; }
+.fd-cp-bar b { font-weight: 600; color: var(--mui-palette-text-primary); }
+.fd-cp-origin { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fd-cp-ok { color: var(--mui-palette-success-main, #2e7d32); }
+.fd-cp-error { color: var(--mui-palette-error-main, #d32f2f); }
+.fd-cp-warn { color: var(--mui-palette-warning-main, #ed6c02); }
+.fd-cp-ok, .fd-cp-error, .fd-cp-warn { display: inline-flex; align-items: center; gap: 4px; }
+.fd-cp-icon { font-family: "Material Icons"; font-size: 1rem; line-height: 1; width: 16px;
+  font-feature-settings: "liga"; flex: none; }
+.fd-cp-empty { display: flex; flex-direction: column; gap: 4px; padding: 16px;
+  font-size: var(--fd-text-md, 0.8125rem); line-height: 20px; color: var(--mui-palette-text-secondary); white-space: normal; }
+.fd-cp-empty b { font-weight: 600; color: var(--mui-palette-text-primary); }

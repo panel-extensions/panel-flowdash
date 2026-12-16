@@ -1,0 +1,3 @@
+:host { min-height: 360px; }
+:host(.fd-in-sheet) { height: max(320px, calc(85dvh - 120px)); }
+.fd-code-panel { min-width: 0 !important; }

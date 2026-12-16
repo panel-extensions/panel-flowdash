@@ -1,0 +1,41 @@
+:host { font-family: var(--mui-typography-fontFamily, Roboto, sans-serif); }
+.fd-contents-list { display: flex; flex-direction: column; font-size: var(--fd-text-lg, 0.875rem); }
+.fd-contents-label {
+  display: block; font-size: var(--fd-text-sm, 0.75rem); padding: 0 16px 8px;
+  color: var(--mui-palette-text-secondary, #666);
+}
+.fd-contents-item {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 16px;
+  color: var(--mui-palette-text-secondary, #424242); text-decoration: none;
+  line-height: 1.4;
+}
+.fd-contents-item:hover { background: var(--mui-palette-action-hover, rgba(0, 0, 0, 0.04)); }
+.fd-contents-item:focus-visible { outline: 2px solid var(--mui-palette-primary-main, #0072b5); }
+.fd-contents-list .fd-active {
+  box-shadow: inset 3px 0 0 var(--mui-palette-primary-main, #0072b5);
+  background: rgba(var(--mui-palette-primary-mainChannel, 0 114 181) / 0.1);
+  color: var(--mui-palette-text-primary, #212121); font-weight: 500;
+}
+.fd-contents-badge {
+  font-size: var(--fd-text-xs, 0.6875rem); font-weight: 400; border-radius: var(--fd-radius-full, 999px);
+  padding: 0 8px; white-space: nowrap;
+  color: var(--mui-palette-Alert-warningColor, #663c00);
+  background: var(--mui-palette-Alert-warningStandardBg, #fff4e5);
+  border: 1px solid rgba(var(--mui-palette-warning-mainChannel, 237 108 2) / 0.4);
+}
+.fd-contents-chip .fd-contents-list {
+  position: fixed; z-index: 1300; min-width: 240px; max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 120px); overflow-y: auto; box-sizing: border-box;
+  background: var(--fd-surface-overlay, var(--mui-palette-background-paper)); border-radius: var(--fd-radius-sm, 4px);
+  padding: 4px 0;
+  box-shadow: var(--mui-shadows-8, 0 5px 5px -3px rgba(0,0,0,.2), 0 8px 10px 1px rgba(0,0,0,.14));
+}
+.fd-contents-chip .fd-contents-item { box-shadow: none; padding: 12px 16px; }
+.fd-contents-chip .fd-contents-list[hidden] { display: none; }
+.fd-contents-chip > button {
+  height: 32px; padding: 0 12px; border-radius: var(--fd-radius-full, 999px); white-space: nowrap;
+  cursor: pointer; font: 400 var(--fd-text-md, 0.8125rem) var(--mui-typography-fontFamily, Roboto, sans-serif);
+  color: var(--mui-palette-text-primary, #212121); background: transparent;
+  border: 1px solid var(--mui-palette-divider, #c4c4c4);
+}

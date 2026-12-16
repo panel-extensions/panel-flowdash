@@ -1,0 +1,2 @@
+/* Allow the dashboard lead to sit immediately beside the trail. */
+:host { flex: 0 1 auto !important; min-width: 0 !important; }

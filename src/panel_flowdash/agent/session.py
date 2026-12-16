@@ -24,7 +24,8 @@ from panel_flowdash.ai import (
     model_fingerprint,
     select_model,
 )
-from panel_flowdash.explore import COMPOSER_CSS, EXPLORE_RUN_PREFIX, is_explore_run
+from panel_flowdash.explore import EXPLORE_RUN_PREFIX, is_explore_run
+from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.move_dialog import move_approvals
 from panel_flowdash.ui.split_view import ASK_MAX_RATIO, ASK_MIN_WIDTH
 from panel_flowdash.ui.text import text_typography
@@ -110,27 +111,6 @@ def resolve_explore_agent(
     return explore_agent
 
 
-# panel-agents 0.2.0rc1 lays the drawer's resize handle beside its content, an 8px
-# strip that offsets the content from the drawer's border. This lays it over the
-# edge instead, as panel-agents#80 does; drop it once a release has that. The strip
-# straddles the drawer's 1px border, 3px either side, with its line over the border.
-_HANDLE_OVERLAY = """
-:host { position: absolute; top: 0; bottom: 0; left: -4px; width: 7px; z-index: 2; cursor: col-resize; }
-.pa-drawer-handle { position: relative; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
-.pa-drawer-handle::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; height: auto;
-  border-radius: 0; background: transparent; transition: background-color 120ms; }
-.pa-drawer-handle:hover::after, .pa-drawer-handle:focus-visible::after, .pa-drawer-handle.dragging::after {
-  background: var(--mui-palette-primary-main, #0072b5); }
-"""
-
-# The inline drawer's wrapper hides the paper as it slides in and out; clipping a
-# few pixels outside the wrapper instead keeps that and lets the handle reach past
-# the border, where `overflow: hidden` would cut its outer half off.
-_DRAWER_CLIP = (
-    "div:has(> .MuiDrawer-root) { overflow: clip !important; overflow-clip-margin: 4px; }"
-)
-
-
 def _overlay_resize_handle(drawer: AgentDrawer):
     """Lay the drawer's resize handle over its edge, so its content starts at its border."""
     handle = getattr(drawer, "_handle", None)
@@ -138,12 +118,12 @@ def _overlay_resize_handle(drawer: AgentDrawer):
     mui_drawer = getattr(drawer, "_drawer", None)
     if handle is None or frame is None or mui_drawer is None:
         return
-    handle.stylesheets = [*handle.stylesheets, _HANDLE_OVERLAY]
+    handle.stylesheets = [*handle.stylesheets, stylesheet("drawer-handle")]
     frame.styles = {**frame.styles, "position": "relative"}
     # The drawer's paper scrolls nothing itself (its content does), so it need not clip the handle.
     mui_drawer.param.update(
         sx={**(mui_drawer.sx or {}), "overflow": "visible"},
-        stylesheets=[*mui_drawer.stylesheets, _DRAWER_CLIP],
+        stylesheets=[*mui_drawer.stylesheets, stylesheet("drawer-clip")],
     )
 
 
@@ -300,7 +280,7 @@ class AgentSession:
             chat_params=chat_params,
         )
         composer = self.drawer.chat.feed.active_widget
-        composer.stylesheets = [*composer.stylesheets, COMPOSER_CSS]
+        composer.stylesheets = [*composer.stylesheets, stylesheet("composer")]
         _overlay_resize_handle(self.drawer)
         if self.explore_runner is not None:
             if explore_models is not None:
