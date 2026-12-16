@@ -11169,7 +11169,7 @@ class FlowDash(Viewer):
             return []
         changes = []
         held: dict[str, set[str]] = {}
-        for args in self._history._move_args(model.asset_id):
+        for args in self._history.move_args(model.asset_id):
             target_id = args["target"]
             for iid, (uid, target_uid) in args["uids"].items():
                 item = model.node(iid)

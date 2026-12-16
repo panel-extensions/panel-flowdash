@@ -516,7 +516,7 @@ class EditHistory:
         self._recorders: dict[str, HistoryRecorder] = {}
         # Per dashboard, how many versions its stored history holds and about how many bytes.
         self._stored: dict[str, tuple[int, int]] = {}
-        self._moves: dict[str, list[dict[str, t.Any]]] = {}
+        self._move_records: dict[str, list[dict[str, t.Any]]] = {}
         self._unheaded: dict[str, bool] = {}
         self._timer = False
         self._requests: dict[tuple[str, str | None], _Request] = {}
@@ -1696,7 +1696,7 @@ class EditHistory:
     def _count_stored(self, asset_id: str, records: list[dict[str, t.Any]]):
         published = [r for r in records if r.get("type") == "ARTIFACT_PUBLISHED"]
         self._stored[asset_id] = (len(published), sum(map(_size, published)))
-        self._moves[asset_id] = []
+        self._move_records[asset_id] = []
         for record in published:
             self._remember_move(asset_id, record)
 
@@ -1711,11 +1711,11 @@ class EditHistory:
             and args.get("target")
             and args.get("uids")
         ):
-            self._moves[asset_id].append(args)
+            self._move_records.setdefault(asset_id, []).append(args)
 
-    def _move_args(self, asset_id: str) -> list[dict[str, t.Any]]:
+    def move_args(self, asset_id: str) -> list[dict[str, t.Any]]:
         """Return retained moves, including those outside the undo stack."""
-        return self._moves.get(asset_id, [])
+        return self._move_records.get(asset_id, [])
 
     def _redact(self, record: dict[str, t.Any], restricts: bool | None = None) -> dict[str, t.Any]:
         """Return a stored version as the editor's user may see it.
