@@ -337,10 +337,10 @@ class TestModels:
         view = _section(app, "ai")
         rows = {row["id"]: row for row in view._table.object}
         assert rows["openai:b"]["default"]["disabled"]
-        assert "Offer openai:b to the assistant" in rows["openai:b"]["default"]["title"]
+        assert "Offer openai:b to Ask" in rows["openai:b"]["default"]["title"]
         assert not rows["openai:a"]["default"]["disabled"]
         assert not view.set_default("openai:b")
-        assert "Offer openai:b to the assistant" in view._alert.object
+        assert "Offer openai:b to Ask" in view._alert.object
         assert "default" not in load_project(tmp_path / PROJECT_FILE).get("ai")
         assert view.set_default("openai:a")
 

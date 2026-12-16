@@ -108,9 +108,9 @@ See [Report](../how-to/enable-the-agent.md#report),
 [the report format](../reference/dashboard-yaml.md#report) and
 [Reports](../how-to/persist-dashboards.md#reports).
 
-## 10. Ask the assistant to do it for you
+## 10. Ask for a change
 
-**Ask** in edit mode opens the assistant's drawer: "add a table of the ten
+Choose **Ask** in edit mode and describe the change: "add a table of the ten
 largest projects next to the map". Its edits land on your canvas as unsaved
 changes, outlined until your next request, and each request can be undone as
 a whole. Saving, deleting and sharing always ask you first.

@@ -52,9 +52,9 @@ def ask_button(page):
     In view mode it docks the Explore feed beside the dashboard or the
     report; in edit mode it opens and closes the assistant's drawer.
     """
-    return page.get_by_role("button", name="Ask about this dashboard", exact=True).filter(
-        visible=True
-    )
+    return page.get_by_role(
+        "button", name=re.compile(r"^Ask about this (dashboard|report)$")
+    ).filter(visible=True)
 
 
 def open_assistant(page):
@@ -66,7 +66,11 @@ def open_assistant(page):
     """
     from playwright.sync_api import expect
 
-    edit = page.get_by_role("button", name="Edit", exact=True).filter(visible=True)
+    edit = (
+        page.locator("header.MuiAppBar-root")
+        .get_by_role("button", name="Edit", exact=True)
+        .filter(visible=True)
+    )
     done = page.get_by_role("button", name="Done", exact=True).filter(visible=True)
     expect(edit.or_(done).first).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     if edit.count():
@@ -80,12 +84,12 @@ def open_assistant(page):
 
 
 def ask_from_palette(page, text):
-    """Ask the assistant *text* from the command palette, which opens its drawer in view mode too."""
+    """Ask *text* from the command palette, which opens its drawer in view mode too."""
     from panel_flowdash.ui.command_palette import PLACEHOLDER
 
     page.keyboard.press("ControlOrMeta+k")
     page.get_by_role("combobox", name=PLACEHOLDER).press_sequentially(text)
-    page.get_by_role("option", name=re.compile("^Ask the assistant")).click()
+    page.get_by_role("option", name=re.compile("^Ask")).click()
 
 
 def as_served_app(app, kwargs):

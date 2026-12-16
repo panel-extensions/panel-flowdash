@@ -62,6 +62,7 @@ APPROVAL_TOOLS = (
     "delete_dashboard",
     "share_dashboard",
     "export_report",
+    "create_asset",
     "new_dashboard",
     "new_dashboard_from_template",
 )
@@ -1352,7 +1353,8 @@ def set_title(ctx: RunContext[FlowDashDeps], title: str, description: str | None
     ops = ctx.deps.ops
     title = ops.set_title(title, description)
     described = " and changed its description" if description is not None else ""
-    return _artifact(ops, f"Titled the dashboard {title!r}{described}.")
+    kind = "report" if ops.editor.is_report else "dashboard"
+    return _artifact(ops, f"Titled the {kind} {title!r}{described}.")
 
 
 #: How the toolset running ``add_filter(scope="local")`` answers it, see :func:`dashboard_toolset`.
@@ -1659,7 +1661,7 @@ def save_dashboard(ctx: RunContext[FlowDashDeps]) -> str:
             "The dashboard changed after the user was shown what saving stores. Call "
             "save_dashboard again, on its own, so the user approves what is saved now."
         )
-    return f"Saved dashboard '{deps.ops.save()}'."
+    return f"Saved {deps.ops.editor.dashboard.kind} '{deps.ops.save()}'."
 
 
 def unsaved_changes(ops: DashboardOps) -> list[str]:
@@ -1819,6 +1821,22 @@ async def _after_create(ctx: RunContext[FlowDashDeps], ops: DashboardOps, messag
     return _artifact(ops, message)
 
 
+def create_asset(
+    ctx: RunContext[FlowDashDeps],
+    kind: t.Literal["dashboard", "report"],
+    from_current: bool = True,
+    title: str | None = None,
+) -> str:
+    """Create and open the other kind of asset after approval."""
+    if not ctx.tool_call_approved:
+        raise ApprovalRequired()
+    deps = ctx.deps
+    message = deps.ops.create_asset(kind, from_current, title)
+    # Navigation may complete after the next model step. No further edits on either asset.
+    deps._abandoned = True
+    return message
+
+
 async def new_dashboard(
     ctx: RunContext[FlowDashDeps],
     title: str | None = None,
@@ -1920,6 +1938,7 @@ EDIT_TOOLS = (
 #: The tools that wait for another agent request's edits of the dashboard to end, see AgentEditLock.
 LOCKED_TOOLS = (
     *EDIT_TOOLS,
+    create_asset,
     new_dashboard,
     new_dashboard_from_template,
     run_pending,
@@ -1971,6 +1990,7 @@ TOOLS = (
     save_dashboard,
     delete_dashboard,
     share_dashboard,
+    create_asset,
     new_dashboard,
     list_templates,
     new_dashboard_from_template,
@@ -2003,6 +2023,7 @@ LAYOUT_TOOLS = (
     "set_title",
     "add_filter",
     "remove_filter",
+    "create_asset",
     *REPORT_TOOLS,
 )
 
@@ -2031,7 +2052,7 @@ _DASHBOARD_ONLY = (
     "replace_dashboard",
 )
 
-# What opens or creates another asset, which an agent editing a report does not do.
+# Unscoped navigation tools. An open workspace offers only the approved handover.
 _OTHER_ASSETS = (
     "list_dashboards",
     "open_dashboard",
@@ -2126,6 +2147,15 @@ def in_profile(deps: t.Any, name: str) -> bool:
     if not isinstance(deps, FlowDashDeps):
         return True
     profile = deps.profile
+    if name == "create_asset":
+        return (
+            profile in PALETTE_PROFILES
+            and deps.surface is not None
+            and isinstance(deps.ops, LiveDashboardOps)
+            and deps.ops.handover_kind() is not None
+        )
+    if name in _OTHER_ASSETS and deps.surface is not None and open_model(deps.ops) is not None:
+        return False
     if name not in PROFILE_TOOLS[profile]:
         return False
     return not (profile == "dashboard_edit" and name in REPORT_TOOLS and not _has_report(deps.ops))
@@ -2157,7 +2187,23 @@ async def _offer_tiles(
     return None if ctx.deps.ops.editor.is_report else tool_def
 
 
+async def _describe_handover(ctx: RunContext[FlowDashDeps], tool_def: ToolDefinition):
+    if not isinstance(ctx.deps, FlowDashDeps):
+        return tool_def
+    ops = ctx.deps.ops
+    target = ops.handover_kind()
+    if target is None:
+        return None
+    source = ops.editor.dashboard.kind
+    description = (
+        f"Create a new {target} and navigate away from this {source}. "
+        f"Copy this {source}'s graph and views unless from_current is false, which starts blank."
+    )
+    return replace(tool_def, description=description)
+
+
 _PREPARE = {
+    create_asset: _describe_handover,
     save_dashboard: _describe_save,
     view_dashboard: _offer_view,
     list_dashboards: _while_dashboards_on,

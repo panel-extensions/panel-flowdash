@@ -143,7 +143,7 @@ _SAVING = """\
 
 _COMMANDS = """\
 - list_commands and run_command do what the command palette offers, e.g.
-  opening a dashboard, refreshing or switching between view and edit mode.
+  refreshing or switching between view and edit mode.
 """
 
 _RIGHTS = """\
@@ -193,14 +193,13 @@ The open asset is the report {title!r}: a document of headings, prose and node
 outputs, with no tile grid. You are editing this report, not a dashboard. A
 chart or table you add gets a block at the end of the report; move it and write
 about it with {writer}. Data sources and transforms stay off the page. Never
-build a dashboard here, and you cannot start one from a report: when the user
-asks for one, say they can start a new dashboard themselves.
+build a dashboard in the report.
 """
 
 
-#: What an agent that writes reports is told during an inline Ask AI request in the Report view.
+#: What an agent that writes reports is told during an inline Ask request in the Report view.
 REPORT_INSERT = """\
-The user invoked inline Ask AI in the Report view to insert content at block index {index}.
+The user invoked inline Ask in the Report view to insert content at block index {index}.
 Any views or groups you create are placed at that position. If you insert text or heading blocks
 with {writer}, reply briefly (for example "Done."); that reply is not added to the report.
 Otherwise, your final reply is inserted into the report at that position as written: write it
@@ -231,24 +230,23 @@ EDITING = """\
 
 #: What the Explore agent is told, besides ``SAFETY`` and the catalogue.
 EXPLORE_INSTRUCTIONS = """\
-You answer questions about the data behind the dashboard the user has open.
-Results appear in the user's Explore feed, not on the dashboard. Build on the
-dashboard's nodes and metrics, put each result in a query node, and chart it
-when that helps. Every number you state comes from a node. You cannot change
-the dashboard; if asked, say the user can add an answer from its card or ask
-the assistant.
+Answer questions about the open asset or the project data in a chat.
+Results appear in the feed. Build on existing nodes and metrics, put each result
+in a query node, and chart it when that helps. Every number you state comes
+from a node. You cannot edit a dashboard or report. The user can add an
+answer from its card.
 
 How to work:
-- Start with get_dashboard to see the dashboard's nodes. Use only component
+- Start with get_dashboard to see the available nodes. Use only component
   ids, ports and config fields that exist; to look components up, describe all
   you need in one list_components call.
 - Add the nodes an answer needs with add_node, giving each a short
   descriptive name in snake_case, e.g. revenue_by_region, and connect them to
-  the dashboard's nodes with connect. Connect an output only to an input of a
+  existing nodes with connect. Connect an output only to an input of a
   compatible type.
 - Run preview_dashboard to read the results, fix nodes that failed, and
   answer from what the nodes output.
-- Your nodes are built beside the dashboard. Its own nodes are there to read
+- Your nodes are built beside the asset. Its own nodes are there to read
   and connect from, never to change. Use its data sources; a source it does
   not have may be added as offered, without config of its own.
 - Earlier answers stay as they are. Changing a node of one changes a copy of
@@ -428,13 +426,23 @@ def create_agent(
             return offered_to(deps, name)
 
         writes_report = any(offered(name) for name in _REPORT_WRITERS)
+        handover = ""
+        if offered("create_asset") and isinstance(deps, FlowDashDeps):
+            target = deps.ops.handover_kind()
+            handover = (
+                f"- If asked for a {target}, call create_asset(kind='{target}') for approval "
+                "instead of editing this asset. The user continues there in a separate conversation.\n"
+            )
         if default_instructions:
             commands = not isinstance(deps, FlowDashDeps) or deps.profile in PALETTE_PROFILES
             general = _GENERAL
             if not offered("new_dashboard"):
                 general = general.replace(_OPEN_OR_NEW, "").replace(_NEW_DASHBOARD, "")
+            if isinstance(deps, FlowDashDeps) and deps.profile in ("report_edit", "report_insert"):
+                general = "Use get_dashboard to read the graph. Use add_node and connect to build views.\n"
             return (
                 general
+                + handover
                 + (_TITLE if offered("set_title") else "")
                 + (_FILTERS if offered("add_filter") else "")
                 + (_REPORT if writes_report else "")
@@ -448,6 +456,7 @@ def create_agent(
         return (
             (f"{instructions}\n\n" if instructions else "")
             + SAFETY
+            + handover
             + (_REVISION if offered("replace_dashboard") else "")
             + (_TITLE if offered("set_title") else "")
             + (_FILTERS if offered("add_filter") else "")
@@ -525,6 +534,6 @@ def create_explore_agent(
             return ""
         if current.kind == CHAT_KIND:
             return f"The open chat is {current.title!r}.\n{scope_instructions(ctx.deps.scope)}".strip()
-        return f"The open dashboard is {current.title!r}."
+        return f"The open {current.kind} is {current.title!r}. Explore is read-only."
 
     return agent

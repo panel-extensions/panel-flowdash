@@ -539,8 +539,8 @@ class AIStep(WizardStep):
         params.setdefault("heading", "Connect an AI provider")
         params.setdefault(
             "description",
-            "The assistant builds and edits dashboards and Explore answers questions about the "
-            "data. Without a provider both are off and the rest of the app works as usual.",
+            "Ask edits dashboards and reports in Edit mode and answers questions about the "
+            "data in Explore. Without a provider, Ask is off and the rest of the app works as usual.",
         )
         params.setdefault("icon", "smart_toy")
         super().__init__(project, **params)

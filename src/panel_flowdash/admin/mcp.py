@@ -878,7 +878,7 @@ class MCPSettings(Viewer):
         )
         self._enabled = pn.ui.Switch(label="Enabled", value=True, margin=0)
         self._offered = pn.ui.CheckButtonGroup(
-            options={"Assistant": "assistant", "Explore": "explore"},
+            options={"Ask": "assistant", "Explore": "explore"},
             value=list(SURFACES),
             size="small",
             margin=0,
@@ -1116,7 +1116,7 @@ class MCPSettings(Viewer):
             framed=False,
             show_title=False,
             show_actions=False,
-            caption_text="Leave empty to allow everyone who has access to the assistant.",
+            caption_text="Leave empty to allow everyone who has access to Ask.",
             app=self._app,
             project=self.project,
             lockout_check=self._access_lockout_reason,
@@ -1844,7 +1844,7 @@ MCP = ProjectSection(
     title="MCP",
     icon="hub",
     description=(
-        "Connect Model Context Protocol (MCP) servers to give the assistant and Explore "
+        "Connect Model Context Protocol (MCP) servers to give Ask and Explore "
         "extra tools. MCP tools require user approval by default."
     ),
     dump=dump_mcp,

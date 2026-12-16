@@ -363,11 +363,11 @@ async def test_the_catalogue_lists_a_summary_and_the_lookup_the_description(stor
     assert [c["component"] for c in session.ops.list_components("short")] == ["T/summed"]
 
 
-async def test_the_drawer_docks_beside_every_page(store, monkeypatch):
+async def test_the_drawer_has_no_top_bar_toggle(store, monkeypatch):
     monkeypatch.setenv("FLOWDASH_AGENT_MODEL", "test")
     app = _app(store, monkeypatch)
     drawer = app._agent_session.drawer
-    assert drawer.toggle in app._shell.search_slot
+    assert drawer.toggle not in app._shell.search_slot
     page = app._nav_content("content")
     assert page is drawer and drawer.main is not None
 

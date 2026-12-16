@@ -628,7 +628,7 @@ class TextBlockEditor(Viewer):
 
 
 class AskPromptKeys(AssetStylesheets, JSComponent):
-    """Focuses the inline Ask AI field when opened and cancels the insert bar on Escape."""
+    """Focuses the inline Ask field when opened and cancels the insert bar on Escape."""
 
     active = param.Boolean(default=False)
 
@@ -685,7 +685,7 @@ class InsertBar(Viewer):
     """The kinds of block that can be inserted at a place in a report, and the pickers for them.
 
     ``on_insert(block)`` inserts a block; ``on_ask(prompt, model_id)`` runs an
-    inline Ask AI prompt at this position; ``on_close()`` closes the bar.
+    inline Ask prompt at this position; ``on_close()`` closes the bar.
     ``nodes`` lists the nodes the picker offers, each a dict with ``id``,
     ``title``, ``name``, ``kind`` and ``on_dashboard``; ``groups`` the groups,
     with ``id``, ``label`` and ``size``.
@@ -696,7 +696,7 @@ class InsertBar(Viewer):
     groups = param.List(default=[])
 
     ask_enabled = param.Boolean(
-        default=True, doc="Whether Ask AI is enabled (requires an assistant)."
+        default=True, doc="Whether Ask is enabled (requires an assistant)."
     )
 
     def __init__(
@@ -717,7 +717,7 @@ class InsertBar(Viewer):
             ("text", "notes", "Text"),
             ("node", "insert_chart", "Node"),
             ("group", "workspaces", "Group"),
-            ("ask", "auto_awesome", "Ask AI"),
+            ("ask", "auto_awesome", "Ask"),
         ):
             button = pn.ui.Button(
                 label=label,
@@ -845,12 +845,16 @@ class InsertBar(Viewer):
     def _sync_ask_enabled(self):
         button = self._kinds["ask"]
         button.disabled = not self.ask_enabled
-        button.description = None if self.ask_enabled else "Ask AI requires an assistant"
+        button.description = (
+            "Ask to insert a chart or text here"
+            if self.ask_enabled
+            else "Ask requires a configured model"
+        )
         if not self.ask_enabled and self._ask_panel.visible:
             self._show(None)
 
     def set_model_picker(self, picker: t.Any | None):
-        """Show *picker* in the inline Ask AI panel when the app offers several models."""
+        """Show *picker* in the inline Ask panel when the app offers several models."""
         self._picker = picker
         if picker is None:
             self._model_slot.objects = []

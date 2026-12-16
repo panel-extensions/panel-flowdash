@@ -33,7 +33,7 @@ def test_a_question_typed_in_the_palette_goes_to_the_assistant(page):
     search = page.get_by_role("combobox", name=PLACEHOLDER)
     search.press_sequentially("why is this tile empty")
     first = page.get_by_role("option").first
-    expect(first).to_contain_text("Ask the assistant: “why is this tile empty”")
+    expect(first).to_contain_text("Ask: “why is this tile empty”")
     expect(first).to_have_attribute("aria-selected", "true")
     search.press("Enter")
 
@@ -49,8 +49,8 @@ def test_a_short_query_that_matches_keeps_the_question_last(page):
     page.keyboard.press("ControlOrMeta+k")
     page.get_by_role("combobox", name=PLACEHOLDER).press_sequentially("plant")
     options = page.get_by_role("option")
-    expect(options.last).to_contain_text("Ask the assistant: “plant”")
-    expect(options.first).not_to_contain_text("Ask the assistant")
+    expect(options.last).to_contain_text("Ask: “plant”")
+    expect(options.first).not_to_contain_text("Ask")
 
 
 def test_ask_looks_like_the_buttons_beside_it(page):
@@ -69,7 +69,10 @@ def test_ask_looks_like_the_buttons_beside_it(page):
         box = stable_box(button, page)
         return style, box["height"], round(box["y"] + box["height"] / 2)
 
-    ask, edit = look(ask_button(page)), look(page.get_by_role("button", name="Edit", exact=True))
+    ask, edit = (
+        look(ask_button(page)),
+        look(page.locator("header.MuiAppBar-root").get_by_role("button", name="Edit", exact=True)),
+    )
     assert ask[0]["textTransform"] == "none"
     assert ask == edit
 
@@ -177,10 +180,10 @@ def test_asking_from_the_palette_in_view_mode_leaves_ask_off_after_editing(page)
     expect(page.locator(".flowdash-explore")).to_be_hidden()
 
     # Editing and leaving edit mode without asking keeps it off.
-    page.get_by_role("button", name="Edit", exact=True).click()
+    page.locator("header.MuiAppBar-root").get_by_role("button", name="Edit", exact=True).click()
     done = page.get_by_role("button", name="Done", exact=True).filter(visible=True)
     done.click()
-    page.get_by_role("button", name="Edit", exact=True).wait_for()
+    page.locator("header.MuiAppBar-root").get_by_role("button", name="Edit", exact=True).wait_for()
     expect(ask_button(page)).to_have_attribute("aria-pressed", "false")
     expect(page.locator(".flowdash-explore")).to_be_hidden()
     assert not apps[0]._editor.ask_docked and not drawer.open

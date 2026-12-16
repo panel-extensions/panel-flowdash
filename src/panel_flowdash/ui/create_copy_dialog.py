@@ -52,7 +52,7 @@ def build_create_copy_dialog(
         }
         descriptions = {
             "seeded": (
-                "One section per group, in tile order. You can reorder, write and ask AI from there."
+                "One section per group, in tile order. You can reorder, write and use Ask from there."
             ),
             "empty": "The dataflow is there to place charts from.",
         }

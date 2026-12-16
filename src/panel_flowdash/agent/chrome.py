@@ -87,6 +87,7 @@ TOOL_LABELS: dict[str, str | t.Callable[[dict], str]] = {
     "save_dashboard": "Save the dashboard",
     "delete_dashboard": lambda a: f"Delete {a['title']}",
     "share_dashboard": "Change who can see the dashboard",
+    "create_asset": lambda a: f"Create {a['kind']}",
     "new_dashboard": lambda a: (
         f"Start a blank dashboard {title}"
         if (title := str(a.get("title") or "").strip())
@@ -173,7 +174,7 @@ class SessionChrome:
         drawer.chat.tool_labels = TOOL_LABELS
         mark_refusals(session.runner.state)
         drawer.param.watch(self._on_open, "open")
-        state = session.runner.state
+        state = drawer.state
         state.param.watch(self._on_pending, "pending_approvals")
         state.param.watch(self._on_running, "running")
         explore = session.explore_runner
@@ -233,12 +234,21 @@ class SessionChrome:
         text = text.strip()
         if not text:
             return
+        app = self.session.app
+        if turn is None and (app._current_dashboard is None or app._open_chat_id() is not None):
+            if self.session.explore_runner is not None:
+                app._ask_from_home(text)
+            return
         drawer = self.session.drawer
         drawer.param.update(open=True, tab="chat")
         if self.session.runner.state.running:
             self._queued.append((text, turn))
             return
         self._submit(text, turn)
+
+    def leave_workspace(self):
+        self._queued.clear()
+        self.dismiss()
 
     def _submit(self, text: str, turn: str | None = None):
         chat = self.session.drawer.chat
@@ -300,7 +310,7 @@ class SessionChrome:
         self.notice.visible = False
 
     def _show_notice(self, waiting: list, target: str = "drawer"):
-        who = "The assistant" if target == "drawer" else "Explore"
+        who = "Ask" if target == "drawer" else "Explore"
         self._review_target = target
         self._shown = {request.tool_call_id for request in waiting}
         n = len(waiting)
@@ -314,14 +324,14 @@ class SessionChrome:
 
     def _refresh_notice(self):
         """Show the notice for approvals waiting out of sight and not dismissed, or hide it."""
-        pending = {request.tool_call_id for request in self._waiting(self.session.runner)}
+        pending = {request.tool_call_id for request in self._waiting(self.session.drawer)}
         explore = self.session.explore_runner
         if explore is not None:
             pending |= {request.tool_call_id for request in self._waiting(explore)}
         # Decided approvals are forgotten, so their ids never hide a later notice.
         self._dismissed &= pending
         drawer = [
-            r for r in self._waiting(self.session.runner) if r.tool_call_id not in self._dismissed
+            r for r in self._waiting(self.session.drawer) if r.tool_call_id not in self._dismissed
         ]
         others = (
             [r for r in self._waiting(explore) if r.tool_call_id not in self._dismissed]

@@ -146,7 +146,7 @@ def test_the_full_screen_notice_shows_a_tools_description_as_text(page):
     session = apps[0]._agent_session
     wait_until(lambda: bool(session.runner.state.pending_approvals), page, timeout=30000)
     page.get_by_role("button", name="Full screen").first.click()
-    notice = page.get_by_text(re.compile("^The assistant is waiting for your approval"))
+    notice = page.get_by_text(re.compile("^Ask is waiting for your approval"))
     expect(notice).to_be_visible(timeout=10000)
     expect(notice).to_contain_text("<img")
     page.wait_for_timeout(500)

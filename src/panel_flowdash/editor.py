@@ -1738,10 +1738,10 @@ class FlowDash(Viewer):
         default=None,
         allow_None=True,
         doc="""
-        Called when an editor submits an inline Ask AI prompt in the Report
+        Called when an editor submits an inline Ask prompt in the Report
         view: ``ask_report(prompt, index, model_id=..., on_progress=...,
         on_done=..., on_error=..., on_cancel=...)``, returning an optional
-        cancel callable. None, the default without an agent, disables Ask AI
+        cancel callable. None, the default without an agent, disables Ask
         in the report insert bar.""",
     )
 
@@ -1979,6 +1979,7 @@ class FlowDash(Viewer):
         self._turn_how_made_shown: tuple[str, str | None] | None = None
         self._how_made_caption: str | None = None
         self._own_runs: set[str] = set()
+        self._insert_state: RunState | None = None
         # Responsive grid settings waiting to be applied; empty values must also be
         # applied so a loaded dashboard doesn't inherit the previous one's overrides.
         self._pending_grid_config: dict | None = None
@@ -3763,7 +3764,9 @@ class FlowDash(Viewer):
         self._render_how_made(instance_id, turn_id, open_sheet=True)
 
     def _run_state(self, run_id: str | None) -> RunState:
-        """Return the ``RunState`` holding the steps of run *run_id*: the Explore view's or :attr:`agent_state`."""
+        """Find the steps of an inline insertion, Explore question or drawer request."""
+        if self._insert_state is not None and run_id in self._insert_state.runs:
+            return self._insert_state
         runner = self.explore_feed.runner if self._explore_feed is not None else None
         if runner is not None and run_id is not None and run_id in runner.state.runs:
             return runner.state
@@ -4921,7 +4924,7 @@ class FlowDash(Viewer):
             edge="end",
             min_size=ASK_MIN_WIDTH,
             max_ratio=ASK_MAX_RATIO,
-            label="Resize Ask",
+            label="Resize Ask in Explore",
             region="Ask",
             margin=0,
             sizing_mode="stretch_height",

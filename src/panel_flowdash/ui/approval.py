@@ -41,7 +41,7 @@ def why_it_asks(tool_name: str) -> str:
             f"The {server} MCP server's tools act outside FlowDash, "
             "so the project asks before each one."
         )
-    return "The project asks before the assistant does this."
+    return "This project requires approval for this action."
 
 
 class ChatApprovalCard(ApprovalCard):

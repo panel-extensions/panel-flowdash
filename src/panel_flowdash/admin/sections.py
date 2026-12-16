@@ -247,7 +247,7 @@ GENERAL_GROUPS = (
         ),
     ),
     Group(
-        "Explore and the assistant",
+        "Ask and Explore",
         (
             Setting(
                 "explore",
@@ -261,7 +261,7 @@ GENERAL_GROUPS = (
             ),
             Setting(
                 "agent_palette",
-                "Assistant may run commands",
+                "Ask may run commands",
                 "Give the agent the command palette, e.g. to open or refresh a dashboard.",
                 default=True,
                 target="agent_palette",

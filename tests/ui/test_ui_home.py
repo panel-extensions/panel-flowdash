@@ -95,6 +95,9 @@ def test_asking_on_home_starts_a_chat_listed_under_chats(page, ledger):
 
     chips = page.locator(".flowdash-home-chips")
     expect(chips.get_by_text("turbines", exact=True)).to_be_visible()
+    expect(page.locator("header.MuiAppBar-root").get_by_role("button", name="Ask")).to_have_count(
+        0
+    )
     expect(chips.get_by_text("Add a file", exact=True)).to_be_visible()
     suggestions = page.locator(".flowdash-home-suggestions")
     expect(suggestions.get_by_text("What data is there?")).to_be_visible()

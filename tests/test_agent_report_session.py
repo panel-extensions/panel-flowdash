@@ -1,5 +1,7 @@
 """The assistant on a standalone report: it edits the report and never builds a dashboard."""
 
+import asyncio
+
 import pytest
 
 pytest.importorskip("pydantic_ai")
@@ -68,6 +70,88 @@ def _open(monkeypatch, kind, **agents):
     return store, app, app._agent_session
 
 
+async def test_switching_assets_restores_each_drawer_and_its_model_history(monkeypatch):
+    requests = []
+
+    async def stream(messages, info):
+        requests.append(str(messages))
+        yield "Noted."
+
+    store, app, session = _open(
+        monkeypatch, DASHBOARD_KIND, agent=create_agent(FunctionModel(stream_function=stream))
+    )
+    first = app._current_dashboard.asset_id
+    second = store.create_asset("alice", "Weekly", kind=REPORT_KIND).asset_id
+    drawer = session.drawer
+    await session.runner.run("Dashboard question")
+    first_runs = set(drawer.state.runs)
+    assert first_runs
+    app._load_dashboard_sync(second)
+    assert not drawer.state.runs and not drawer.state.items
+    await session.runner.run("Report question")
+    assert "Dashboard question" not in requests[-1]
+    app._load_dashboard_sync(first)
+    assert set(drawer.state.runs) == first_runs
+    await session.runner.run("Follow up")
+    assert "Dashboard question" in requests[-1] and "Report question" not in requests[-1]
+
+
+async def test_a_pending_approval_is_only_visible_in_its_workspace(monkeypatch):
+    agent = create_agent(scripted(("create_asset", {"kind": REPORT_KIND})))
+    store, app, session = _open(monkeypatch, DASHBOARD_KIND, agent=agent)
+    first = app._current_dashboard.asset_id
+    second = store.create_asset("alice", "Weekly", kind=REPORT_KIND).asset_id
+    state = session.drawer.state
+    waiting = asyncio.Event()
+    state.param.watch(lambda e: waiting.set() if e.new else None, "pending_approvals")
+    task = asyncio.create_task(session.runner.run("Make a report"))
+    await waiting.wait()
+    (request,) = state.pending_approvals
+    app._load_dashboard_sync(second)
+    assert not state.pending_approvals and not session.drawer.open
+    app._load_dashboard_sync(first)
+    assert state.pending_approvals == [request]
+    state.resolve_approval(request.tool_call_id, approved=False)
+    await task
+    assert not state.pending_approvals
+
+
+async def test_an_inflight_response_stays_with_its_workspace(monkeypatch):
+    started, finish = asyncio.Event(), asyncio.Event()
+
+    async def stream(messages, info):
+        started.set()
+        await finish.wait()
+        yield "Dashboard answer"
+
+    store, app, session = _open(
+        monkeypatch, DASHBOARD_KIND, agent=create_agent(FunctionModel(stream_function=stream))
+    )
+    first = app._current_dashboard.asset_id
+    second = store.create_asset("alice", "Weekly", kind=REPORT_KIND).asset_id
+    task = asyncio.create_task(session.runner.run("Dashboard question"))
+    await started.wait()
+    app._load_dashboard_sync(second)
+    finish.set()
+    await task
+    assert not session.drawer.state.items and not session.runner.messages
+    app._load_dashboard_sync(first)
+    assert session.drawer.state.items and "Dashboard answer" in str(session.runner.messages)
+
+
+@pytest.mark.parametrize(
+    "source,target", [(REPORT_KIND, DASHBOARD_KIND), (DASHBOARD_KIND, REPORT_KIND)]
+)
+async def test_declining_a_handover_keeps_the_workspace(monkeypatch, source, target):
+    agent = create_agent(scripted(("create_asset", {"kind": target, "from_current": False})))
+    store, app, session = _open(monkeypatch, source, agent=agent)
+    _resolve(session.runner.state, False)
+    await session.runner.run("Start a new asset")
+    assert session.runner.state.approvals
+    assert not store.list_assets("alice", kind=target)
+    assert app._current_dashboard.kind == source
+
+
 async def test_what_a_report_session_builds_is_shown_in_the_report(monkeypatch):
     # Asked for a chart, the agent adds a source and a view, as on a dashboard.
     agent = create_agent(
@@ -115,7 +199,7 @@ async def test_an_explore_agent_is_not_told_about_the_report(monkeypatch):
         explore_agent=create_explore_agent(_seeing(seen)),
     )
     await session.explore_runner.run("How many rows?")
-    assert "The open dashboard is 'Notes'" in seen["instructions"]
+    assert "The open report is 'Notes'" in seen["instructions"]
     assert "The open asset is the report" not in seen["instructions"]
 
 

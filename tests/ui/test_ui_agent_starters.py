@@ -137,7 +137,7 @@ _CONTRAST = """(el) => {
 
 def _open_assistant_on_phone(page):
     page.get_by_role("button", name="More actions").filter(visible=True).first.click()
-    page.get_by_role("menuitem", name="Assistant").click()
+    page.get_by_role("menuitem", name="Ask").click()
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
@@ -213,8 +213,12 @@ def test_the_starters_leave_with_edit_mode_and_do_not_come_back(page):
     expect(_starters(page)).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
 
     page.get_by_role("button", name="Done", exact=True).filter(visible=True).click()
-    page.get_by_role("button", name="Edit", exact=True).filter(visible=True).wait_for()
-    page.get_by_role("button", name="Edit", exact=True).filter(visible=True).click()
+    page.locator("header.MuiAppBar-root").get_by_role("button", name="Edit", exact=True).filter(
+        visible=True
+    ).wait_for()
+    page.locator("header.MuiAppBar-root").get_by_role("button", name="Edit", exact=True).filter(
+        visible=True
+    ).click()
     page.get_by_role("button", name="Done", exact=True).filter(visible=True).wait_for()
     page.wait_for_timeout(500)
     expect(_starters(page)).to_have_count(0)

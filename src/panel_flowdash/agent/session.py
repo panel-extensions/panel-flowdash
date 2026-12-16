@@ -13,7 +13,8 @@ import uuid
 from collections.abc import Mapping
 
 import panel as pn
-from panel_agents import AgentDrawer, ModelChoice, RunState
+from panel.util import edit_readonly
+from panel_agents import AgentDrawer, ApprovalQueue, ModelChoice, RunState
 from panel_agents.adapters.pydantic_ai import ActionToolset, AgentRunner
 from panel_agents.events import RunError, RunStarted, ToolCallStart
 
@@ -24,7 +25,7 @@ from panel_flowdash.ai import (
     model_fingerprint,
     select_model,
 )
-from panel_flowdash.explore import EXPLORE_RUN_PREFIX, is_explore_run
+from panel_flowdash.explore import EXPLORE_RUN_PREFIX, ask_mode_bar, is_explore_run
 from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.move_dialog import move_approvals
 from panel_flowdash.ui.split_view import ASK_MAX_RATIO, ASK_MIN_WIDTH
@@ -56,6 +57,7 @@ from .tools import (
     _sensitive_matcher,
     approval_policy,
 )
+from .workspace import WorkspaceState
 
 if t.TYPE_CHECKING:
     from panel_agents import Artifact, ArtifactVersion
@@ -202,7 +204,7 @@ class AgentSession:
         #: Lets the agent see the dashboard as the user's browser shows it; on the app's page.
         self.camera = self.ops.camera = DashboardCamera()
         # With the Explore view's agent too, one request at a time edits the dashboard.
-        self.edit_lock = AgentEditLock() if explore_agent is not None else None
+        self.edit_lock = AgentEditLock()
         deps = FlowDashDeps(
             self.ops,
             edit_lock=self.edit_lock,
@@ -223,6 +225,19 @@ class AgentSession:
                 **settings,
             },
         )
+        self.insert_runner = _SessionRunner(
+            self,
+            agent,
+            RunState(),
+            deps=FlowDashDeps(
+                LiveDashboardOps(app), edit_lock=self.edit_lock, surface="report_insert"
+            ),
+            approval_policy=self.approval_policy(),
+            run_kwargs=dict(settings),
+        )
+        editor._insert_state = self.insert_runner.state
+        editor.edit_history.follow(self.insert_runner.state)
+        self.insert_runner.state.subscribe(self._note_run)
         editor.agent_state = self.runner.state
         # Runs applied live are this person's requests; a stored history is restored without notifying.
         self.runner.state.subscribe(self._note_run)
@@ -248,7 +263,7 @@ class AgentSession:
         trail = app._audit_trail()
         self._audit_stops = [
             trail.watch(runner.state, person=lambda: app._identity.user, asset=app._audit_asset)
-            for runner in self.runners
+            for runner in [*self.runners, self.insert_runner]
         ]
         if (doc := pn.state.curdoc) is not None:
             stops = self._audit_stops
@@ -270,7 +285,8 @@ class AgentSession:
         bounds = {"min_resize_width": ASK_MIN_WIDTH, "max_resize_ratio": ASK_MAX_RATIO}
         self.drawer = AgentDrawer(
             self.runner,
-            title="Assistant",
+            state=WorkspaceState(self.runner.state),
+            title="Ask",
             variant="persistent",
             width=preferences.assistant_width,
             **bounds,
@@ -363,7 +379,16 @@ class AgentSession:
             margin=(8, 12, 0, 12),
             css_classes=["flowdash-agent-waiting"],
         )
+        self._place_notice(ask_mode_bar(editor, editing=True))
         self._place_notice(self.wait_notice)
+        approvals = ApprovalQueue(self.insert_runner.state)
+        self._insert_dialog = pn.ui.Dialog(
+            approvals, title="Insert into this report", width_option="sm"
+        )
+        editor._view.append(self._insert_dialog)
+        self.insert_runner.state.param.watch(
+            self._show_insert_approval, ["pending_approvals", "pending_questions"]
+        )
         # Offered on a new dashboard until its first request, see FlowDashApp.agent_starters.
         self.starters = StarterQuestions(self)
         self._place_notice(self.starters.view)
@@ -371,6 +396,54 @@ class AgentSession:
             editor.edit_history.on_load = self._on_history_loaded
             self.drawer.param.watch(self._on_drawer_open, "open")
             self._place_notice(self.history_notice)
+
+        self._workspace = None
+        self._inserting_into = None
+        self._drafts = {}
+        self._initial_model = self.drawer.chat.model_id
+        editor.param.watch(self._switch_workspace, "dashboard")
+        self._switch_workspace()
+
+    def _show_insert_approval(self, *_):
+        state = self.insert_runner.state
+        self._insert_dialog.open = self._inserting_into == self._workspace and bool(
+            state.pending_approvals or state.pending_questions
+        )
+
+    @pn.io.hold()
+    def _switch_workspace(self, *_):
+        editor = self.app._editor
+        asset = editor.dashboard
+        key = asset.asset_id if asset is not None else None
+        if self._workspace == key:
+            return
+        chat = self.drawer.chat
+        composer = chat.feed.active_widget
+        if self._workspace is not None:
+            self._drafts[self._workspace] = (composer.value_input, chat.mentions, chat.model_id)
+        self._workspace = key
+        self._show_insert_approval()
+        self.chrome.leave_workspace()
+        self.drawer.param.update(open=False, tab="chat")
+        self.drawer.state.select(key)
+        for runner in self.runners:
+            runner.select_workspace(key)
+        text, mentions, model = self._drafts.pop(key, ("", [], self._initial_model))
+        with edit_readonly(composer):
+            composer.value_input = text or ""
+        chat.mentions = mentions
+        if model and model in {choice.id for choice in chat.models}:
+            chat.model_id = model
+        chat.tool_labels = TOOL_LABELS
+        if editor.is_report:
+            chat.tool_labels = {
+                **TOOL_LABELS,
+                "get_dashboard": "Read the report",
+                "preview_dashboard": "Preview the report",
+                "set_title": lambda a: f"Title the report {a.get('title')}",
+                "save_dashboard": "Save the report",
+                "share_dashboard": "Change who can see the report",
+            }
 
     def set_models(
         self,
@@ -696,13 +769,14 @@ class AgentSession:
             return
         self.ledger.add(model_id, run.cost_usd, user=self.app._user_id)
 
+    @pn.io.hold()
     def _on_explore(self, *events):
         """Open the drawer as Ask in edit mode, close it while the feed is Ask, and bring back a pending approval."""
         editor = self.app._editor
         names = {event.name for event in events}
         exploring = editor.explore or (editor.ask and not editor.editable)
         self.drawer.open_on_approval = not exploring
-        pending = self.runner.state.pending_approvals
+        pending = self.drawer.state.pending_approvals
         if exploring:
             self.drawer.open = False
         elif editor.editable:
@@ -824,7 +898,7 @@ class AgentSession:
         on_error: t.Callable[[str], None] | None = None,
         on_cancel: t.Callable[[], None] | None = None,
     ) -> t.Callable[[], None]:
-        """Run an inline Ask AI prompt in the Report view, inserting ordinary blocks at *index*.
+        """Run an inline Ask prompt in the Report view, inserting ordinary blocks at *index*.
 
         Returns a zero-argument callable that cancels the in-flight request.
         The prompt is kept as the blocks' turn provenance, never shown in the
@@ -832,26 +906,28 @@ class AgentSession:
         """
         editor = self.app._editor
         if editor.read_only:
-            raise PermissionError("Only editors can ask AI in the report.")
+            raise PermissionError("Only editors can use Ask in the report.")
         prompt = prompt.strip()
         if not prompt:
             if on_error is not None:
                 on_error("Enter a prompt first.")
             return lambda: None
-        if self.runner.state.running or self.runner.running:
+        runner = self.insert_runner
+        if self._inserting_into is not None:
             if on_error is not None:
-                on_error("The assistant is busy with another request. Try again once it finishes.")
+                on_error("Ask is busy with another request. Try again once it finishes.")
             return lambda: None
 
         run_id = f"run-{uuid.uuid4().hex[:16]}"
+        self._inserting_into = self._workspace
         cancelled = False
         task_ref: list[asyncio.Task] = []
 
         def cancel():
             nonlocal cancelled
             cancelled = True
-            if self.runner.run_id == run_id:
-                self.runner.cancel()
+            if runner.run_id == run_id:
+                runner.cancel()
             for task in task_ref:
                 if not task.done():
                     task.cancel()
@@ -866,27 +942,33 @@ class AgentSession:
                 on_progress(f"{label}…")
 
         async def run():
-            if cancelled:
+            if cancelled or self._inserting_into != self._workspace:
+                self._inserting_into = None
                 if on_cancel is not None:
                     on_cancel()
                 return
             task = asyncio.current_task()
             if task is not None:
                 task_ref.append(task)
-            unsubscribe = self.runner.state.subscribe(on_event)
-            self.runner.report_insert = ReportInsertion(index=index)
+            # Keep completed runs for How was this made?, but not as model context.
+            runner.clear()
+            runner.transcript = []
+            runner.agent = self.runner.agent
+            runner.model = self.runner.model
+            unsubscribe = runner.state.subscribe(on_event)
+            runner.report_insert = ReportInsertion(index=index)
             kwargs: dict[str, t.Any] = {"run_id": run_id}
             if model_id is not None:
                 choice = self._choices.get(model_id)
                 kwargs["model"] = choice.target if choice is not None else model_id
             try:
-                await self.runner.run(prompt, **kwargs)
+                await runner.run(prompt, **kwargs)
             except asyncio.CancelledError:
                 if on_cancel is not None:
                     on_cancel()
                 return
             except Exception as exc:
-                logger.exception("Inline Ask AI in the report failed")
+                logger.exception("Inline Ask in the report failed")
                 if cancelled:
                     if on_cancel is not None:
                         on_cancel()
@@ -895,13 +977,14 @@ class AgentSession:
                 return
             finally:
                 unsubscribe()
-                self.runner.report_insert = None
+                self._inserting_into = None
+                runner.report_insert = None
 
-            if cancelled or self.runner._last_cancelled:
+            if cancelled or runner._last_cancelled:
                 if on_cancel is not None:
                     on_cancel()
                 return
-            failure = self.runner._last_refusal or self.runner.error
+            failure = runner._last_refusal or runner.error
             if failure:
                 if on_error is not None:
                     on_error(str(failure))
@@ -1156,6 +1239,20 @@ class _SessionRunner(AgentRunner):
         self.report_insert: ReportInsertion | None = None
         self._last_refusal: str | None = None
         self._last_cancelled: bool = False
+        self._workspace = None
+        self._threads = {}
+
+    def select_workspace(self, key):
+        # A running request still owns its transcript until the adapter has
+        # recorded its last model response, even if navigation finished first.
+        if self.running or self._workspace == key:
+            return
+        if self._workspace is not None:
+            self._threads[self._workspace] = (self.messages, self.transcript, self._notes)
+        self._workspace = key
+        messages, transcript, self._notes = self._threads.pop(key, ([], [], []))
+        self.messages = messages
+        self.transcript = transcript
 
     def _note_artifact_change(self, event):
         # A request's own version is published as its run ends; the model made those edits.
@@ -1176,7 +1273,7 @@ class _SessionRunner(AgentRunner):
         self._last_cancelled = False
         app = self._session.app
         if not app._assistant_still_allowed():
-            self._last_refusal = "You no longer have access to the assistant."
+            self._last_refusal = "You no longer have access to Ask."
             app._notify("error", self._last_refusal, duration=8000)
             return None
         # Approval rules, MCP servers and sensitive components changed in Admin apply on this run.
@@ -1244,7 +1341,15 @@ class _SessionRunner(AgentRunner):
                 self.deps.end_request()
                 self._session.publish_agent_layout(run_id)
                 self._session.record_spend(model_id, self, run_id)
+                self.select_workspace(self._session._workspace)
 
+        try:
+            refusal = await self.deps.wait_to_edit(run_id) or self.deps.check_pin(run_id)
+            if refusal:
+                raise OperationError(refusal)
+        except BaseException:
+            self.deps.end_request()
+            raise
         before = editor.edit_history.snapshot()
         artifact_id = editor.edit_history.artifact_id
         dirty = editor.dirty
@@ -1401,7 +1506,7 @@ def _run_was_cancelled(state: RunState, run_id: str) -> bool:
     )
 
 
-#: Bare acknowledgements never pasted into the report as prose by inline Ask AI.
+#: Bare acknowledgements never pasted into the report as prose by inline Ask.
 _REPORT_INSERT_NO_PROSE = frozenset({"done", "ok", "okay", "none"})
 
 

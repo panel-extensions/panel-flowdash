@@ -82,8 +82,7 @@ async def test_an_approval_in_full_screen_shows_a_notice_that_leads_to_the_drawe
     chrome = session.chrome
     assert chrome.notice.visible
     assert (
-        chrome._notice_text.object
-        == r"The assistant is waiting for your approval\: Save the open dashboard"
+        chrome._notice_text.object == r"Ask is waiting for your approval\: Save the open dashboard"
     )
     chrome.review()
     assert not editor.fullscreen and not chrome.notice.visible
@@ -98,7 +97,7 @@ async def test_no_notice_outside_full_screen(session):
 async def test_the_palette_offers_to_ask_the_assistant(session, monkeypatch):
     palette = session.app._command_palette
     assert palette is not None
-    assert palette.palette.query_label == "Ask the assistant"
+    assert palette.palette.query_label == "Ask"
     asked = []
     monkeypatch.setattr(session.chrome, "ask", asked.append)
     palette.ask = session.chrome.ask

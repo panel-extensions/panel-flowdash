@@ -104,7 +104,7 @@ SIZED_CLASS = "fd-report-sized"
 DERIVED_NOTICE = "Built from this dashboard's groups and tile layout."
 CUSTOMIZE_HINT = "Drag, insert, or edit any block to customize it."
 EDIT_HINT = "Click Edit report to customize it."
-PENDING_NOTE = "Not answered yet. Running it asks the assistant to build the answer here."
+PENDING_NOTE = "Not answered yet. Run this question to add the answer here."
 RUN_UNAVAILABLE = "Only editors can run a question, in an app with an assistant."
 EMPTY_TEXT = "This dashboard has nothing to show in a report yet."
 RESTRICTED_TEXT = "This output uses a component you may not see."
@@ -164,7 +164,7 @@ def _icon(name: str, color: str) -> pn.pane.HTML:
 
 @dataclass
 class _InlineAsk:
-    """State of an inline Ask AI prompt running or failed at a slot in the report."""
+    """State of an inline Ask prompt running or failed at a slot in the report."""
 
     index: int
     prompt: str
@@ -1636,7 +1636,7 @@ class ReportView(Viewer):
             return []
         self._used_turns.add(turn_id)
         redacted = editor.run_redacted(turn.run) if turn.run is not None else editor.read_only
-        who = "Answered by the assistant" if turn.actor == "agent" else "Edited by hand"
+        who = "Answered by Ask" if turn.actor == "agent" else "Edited by hand"
         title = turn.question if turn.question and not redacted else who
         outputs = turn_outputs(editor, turn.id)
         made_by_agent = next((iid for iid in outputs if editor.made_by_agent(iid)), None)
@@ -2776,7 +2776,7 @@ class ReportView(Viewer):
                 on_cancel=on_cancel,
             )
         except Exception as exc:
-            logger.exception("Inline Ask AI in the report failed to start")
+            logger.exception("Inline Ask in the report failed to start")
             on_error(str(exc) or "The request could not be started.")
 
     def _cancel_ask(self, *, relayout: bool = True):
@@ -2791,7 +2791,7 @@ class ReportView(Viewer):
             try:
                 cancel()
             except Exception:
-                logger.exception("Could not cancel inline Ask AI request")
+                logger.exception("Could not cancel inline Ask request")
 
     def _retry_ask(self):
         state = self._ask_state

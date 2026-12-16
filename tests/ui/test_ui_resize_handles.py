@@ -21,7 +21,7 @@ pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference alrea
 TIMEOUT = 10000
 CLEAR = "rgba(0, 0, 0, 0)"
 
-# The Assistant drawer's edge (the outside of its border), the inside of its
+# The Ask drawer's edge (the outside of its border), the inside of its
 # border, the left edge of its content (the frame's child other than the handle)
 # and the colour of the handle's line.
 _DRAWER = """() => {
@@ -32,7 +32,7 @@ _DRAWER = """() => {
     })
     return out
   }
-  const bar = all("[role=separator]").find((el) => el.getAttribute("aria-label") === "Resize Assistant")
+  const bar = all("[role=separator]").find((el) => el.getAttribute("aria-label") === "Resize Ask")
   const host = bar.getRootNode().host
   let paper = host
   while (paper && !(paper.classList && paper.classList.contains("MuiDrawer-paper"))) {
@@ -79,7 +79,7 @@ def test_the_assistant_drawers_content_starts_at_its_border(page, scheme):
     _serve_app(page, store, f"/asset/{dash}?edit=true", apps, agent=agent)
     open_assistant(page)
     drawer = apps[0]._agent_session.drawer
-    handle = page.get_by_role("separator", name="Resize Assistant")
+    handle = page.get_by_role("separator", name="Resize Ask", exact=True)
     expect(handle).to_be_visible(timeout=TIMEOUT)
     # Once the drawer has slid in.
     wait_until(
@@ -97,8 +97,8 @@ def test_the_assistant_drawers_content_starts_at_its_border(page, scheme):
     assert abs(box["x"] + box["width"] / 2 - (edge + edges["border"]) / 2) <= 1
     assert box["width"] <= 8
     y = box["y"] + box["height"] / 2
-    wait_until(lambda: _hit(page, edge, y) == "Resize Assistant", page, timeout=TIMEOUT)
-    assert _hit(page, edge - 2, y) == _hit(page, edge + 2, y) == "Resize Assistant"
+    wait_until(lambda: _hit(page, edge, y) == "Resize Ask", page, timeout=TIMEOUT)
+    assert _hit(page, edge - 2, y) == _hit(page, edge + 2, y) == "Resize Ask"
 
     # Hovered, it shows a line and the resize cursor, and dragging it from the
     # drawer's edge moves that edge as far as the pointer.

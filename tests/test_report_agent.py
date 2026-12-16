@@ -703,6 +703,8 @@ async def test_inline_ask_report_inserts_prose_and_nodes_at_index_without_prompt
     assert errors == [] and done == [True]
     blocks = editor.report["blocks"]
     assert [next(iter(b)) for b in blocks] == ["heading", "text", "node", "heading"]
+    assert not app._agent_session.drawer.state.items
+    assert not app._agent_session.runner.messages
     assert blocks[1]["text"] == "Output doubled cleanly."
     # The prompt never appears in the report body, only on the turn's provenance.
     assert "Show the summary view" not in str(blocks)
@@ -886,7 +888,7 @@ async def test_inline_ask_report_refuses_read_only_and_busy_runner(monkeypatch):
     # While a request is running, a second ask_report reports busy and does not mutate the report.
     first_done = []
     editor.ask_report("First request", 1, on_done=lambda: first_done.append(True))
-    await _wait_for(lambda: app._agent_session.runner.state.running)
+    await _wait_for(lambda: app._agent_session.insert_runner.state.running)
     busy_errors = []
     editor.ask_report("Second request", 1, on_error=busy_errors.append)
     assert busy_errors and "busy" in busy_errors[0].lower()
@@ -1118,7 +1120,7 @@ async def test_inline_ask_report_cancel_reverts_unpublished_tail_after_user_edit
 
     cancelled = []
     cancel = editor.ask_report("Edit after user", 1, on_cancel=lambda: cancelled.append(True))
-    await _wait_for(lambda: app._agent_session.runner.state.running)
+    await _wait_for(lambda: app._agent_session.insert_runner.state.running)
 
     # Person edits before the agent makes any tool edit; then agent adds temp and cancels.
     editor.set_report(
@@ -1337,7 +1339,9 @@ async def test_inline_ask_report_abandoned_pin_same_artifact_rolls_back(monkeypa
     )
     await _wait_for(lambda: "temp_pin" in {i["instance_id"] for i in editor._tile_items})
     # Simulate pin abandoned while the same artifact remains open.
-    monkeypatch.setattr(app._agent_session.runner.deps, "check_pin", lambda _run_id: "abandoned")
+    monkeypatch.setattr(
+        app._agent_session.insert_runner.deps, "check_pin", lambda _run_id: "abandoned"
+    )
     gate.set()
     await _wait_for(lambda: bool(cancelled or done))
     assert done == [] and cancelled == [True]

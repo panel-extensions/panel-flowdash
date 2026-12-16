@@ -157,7 +157,7 @@ def test_an_answer_added_from_the_dock_is_handed_to_the_assistant(page, scheme):
     notice = _notice(page)
     expect(notice).to_contain_text("Added memo to the dashboard")
     expect(notice.get_by_role("button", name="Undo")).to_be_visible()
-    expect(notice.get_by_role("button", name="Assistant")).to_have_count(0)
+    expect(notice.get_by_role("button", name="Ask")).to_have_count(0)
     # The notice sits over the tiles, clear of the drawer.
     drawer_left = assistant.bounding_box()["x"]
     box = notice.bounding_box()
@@ -176,7 +176,7 @@ def test_an_answer_added_from_the_dock_is_handed_to_the_assistant(page, scheme):
     # Done brings Ask back beside the dashboard, where the card says where the answer went.
     page.get_by_role("button", name="Done").first.click()
     page.get_by_role("button", name="Save and leave").click()
-    page.get_by_role("button", name="Edit", exact=True).wait_for()
+    page.locator("header.MuiAppBar-root").get_by_role("button", name="Edit", exact=True).wait_for()
     expect(page.locator(".flowdash-explore")).to_be_visible()
     expect(card.locator(".pa-answer-card-status")).to_contain_text(
         "On this dashboard", timeout=DASHBOARD_LOAD_TIMEOUT
@@ -198,7 +198,9 @@ def test_undo_takes_the_answer_back_and_returns_to_the_docked_feed(page):
     _notice(page).get_by_role("button", name="Undo").click()
 
     # Straight back to view mode, with no unsaved changes to ask about.
-    page.get_by_role("button", name="Edit", exact=True).wait_for(timeout=DASHBOARD_LOAD_TIMEOUT)
+    page.locator("header.MuiAppBar-root").get_by_role("button", name="Edit", exact=True).wait_for(
+        timeout=DASHBOARD_LOAD_TIMEOUT
+    )
     expect(page.get_by_role("button", name="Save and leave")).to_have_count(0)
     expect(page.locator(".flowdash-explore")).to_be_visible()
     expect(card.get_by_role("button", name="Add to this dashboard")).to_be_visible()
@@ -229,7 +231,7 @@ def test_a_phone_keeps_the_new_tile_in_sight_and_opens_the_assistant_from_the_no
     notice = _notice(page)
     expect(notice).to_have_text(re.compile(f"^Added {name[:10]}"))
     # A long name gives way to the actions, which stay on the screen.
-    for label in ("Undo", "Assistant", "Dismiss"):
+    for label in ("Undo", "Ask", "Dismiss"):
         action = notice.get_by_role("button", name=label)
         expect(action).to_be_visible()
         action_box = action.bounding_box()
@@ -244,7 +246,7 @@ def test_a_phone_keeps_the_new_tile_in_sight_and_opens_the_assistant_from_the_no
     assert not session.drawer.open
     _shot(page, f"phone-added-{scheme}" + ("-long" if name == LONG_NAME else ""))
 
-    notice.get_by_role("button", name="Assistant").click()
+    notice.get_by_role("button", name="Ask").click()
     assistant = page.get_by_placeholder("Ask the agent…")
     expect(assistant).to_be_visible()
     # The notice makes way for the drawer, whose input it would cover.
