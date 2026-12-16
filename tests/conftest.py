@@ -6,8 +6,11 @@ import statistics
 import uuid
 from pathlib import Path
 
+import panel as pn
 import pytest
+from bokeh.document import Document
 from panel.config import panel_extension
+from panel.io.document import set_curdoc
 from panel.io.reload import _local_modules, _modules, _watched_files
 from panel.io.state import state
 from panel.theme import Design
@@ -392,3 +395,18 @@ def sql_database(tmp_path):
     yield db
     db.metadata.drop_all(db.engine)
     db.dispose()
+
+
+@pytest.fixture
+def served_under(monkeypatch):
+    """Serve the current document under a server prefix and a proxy's root path."""
+    monkeypatch.setattr(pn.state.param._base_url, "readonly", False)
+    monkeypatch.setattr(pn.state.param._base_url, "constant", False)
+    doc = Document()
+
+    def serve(prefix, root="/"):
+        monkeypatch.setattr(pn.state, "_base_url", root)
+        monkeypatch.setitem(pn.state._base_urls, doc, f"{prefix}/")
+
+    with set_curdoc(doc):
+        yield serve

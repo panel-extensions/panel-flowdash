@@ -14,7 +14,7 @@ import param
 from panel.viewable import Viewable, Viewer
 
 from panel_flowdash.auth import ANONYMOUS_USER
-from panel_flowdash.ui.compiled import stylesheet
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tokens import RADIUS, SURFACE_CARD, WIDTH, m, px
@@ -792,8 +792,10 @@ class UnsavedChangesDialog(Viewer):
         self.leave_button.on_click(self._answer_with("on_leave"))
         self.stay_button.on_click(self._answer_with("on_stay"))
         self.save_button.on_click(self._answer_with("on_save"))
-        self._changes = pn.pane.HTML(
-            margin=(0, 0, 8, 0), sizing_mode="stretch_width", stylesheets=[_CHANGES_CSS]
+        self._changes = AssetHTML(
+            margin=(0, 0, 8, 0),
+            sizing_mode="stretch_width",
+            stylesheets=[AssetSheet("unsaved-changes")],
         )
         self.changes: list[tuple[str, str]] = []
         self.dialog = make_dialog(
@@ -849,15 +851,3 @@ class UnsavedChangesDialog(Viewer):
     def __panel__(self):
         """Render the dialog."""
         return self.dialog
-
-
-_CHANGES_CSS = """
-.changes { list-style: none; margin: 0; padding: 0; font-size: var(--fd-text-lg, 0.875rem);
-  color: var(--mui-palette-text-secondary); }
-.changes li { display: flex; gap: 8px; align-items: center; padding: 4px 0; }
-.changes li.more { padding-left: 24px; }
-.changes .material-icons { font-family: 'Material Icons'; font-size: 1rem; line-height: 1;
-  font-style: normal; font-weight: normal; letter-spacing: normal; text-transform: none;
-  white-space: nowrap; direction: ltr; -webkit-font-smoothing: antialiased;
-  font-feature-settings: 'liga'; }
-"""

@@ -174,7 +174,6 @@ from panel_flowdash.ui.dashboard_bar import (
     DashboardBar,
     breakpoint_for_width,
     fullscreen_toolbar,
-    hide_on_phone,
 )
 from panel_flowdash.ui.dialogs import (
     cancel_button,
@@ -4914,7 +4913,7 @@ class FlowDash(Viewer):
             self._workspace_area,
             self._panel_slot,
             sizing_mode="stretch_both",
-            stylesheets=[hide_on_phone(_SIDE_PANEL_CLASS)],
+            stylesheets=[stylesheet("side-panel")],
         )
         # Ask docked left of the dashboard or the report in view mode, resized by its right edge.
         self._ask_handle = DockHandle(

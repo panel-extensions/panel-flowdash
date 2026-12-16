@@ -116,7 +116,9 @@ from panel_flowdash.routing import (
     navigate,
     relative_route,
     route_path,
+    route_url,
     sync_route,
+    url_prefix,
 )
 from panel_flowdash.schedules import (
     ReportScheduler,
@@ -139,18 +141,8 @@ from panel_flowdash.ui.chats import (
 from panel_flowdash.ui.color_scheme import ColorSchemeFollower
 from panel_flowdash.ui.command_palette import CommandPaletteController
 from panel_flowdash.ui.comments import CommentsPanel
+from panel_flowdash.ui.compiled import AssetSheet, AssetStylesheets, stylesheet
 from panel_flowdash.ui.create_copy_dialog import open_create_copy_dialog
-from panel_flowdash.ui.dashboard_bar import (
-    COMPACT_BREAKPOINT,
-    EDIT_COMPACT_BREAKPOINT,
-    HIDE_BELOW_VIEW_MENU,
-    HIDE_ON_PHONE,
-    ICON_ONLY_WHEN_COMPACT,
-    LABEL_LINE_HEIGHT,
-    PASSIVE_TOOLTIP_CSS,
-    TOOLTIP_KEYFRAMES,
-    tooltip_css,
-)
 from panel_flowdash.ui.dashboards import (
     DASHBOARDS_ROUTE,
     DASHBOARDS_SECTION_ID,
@@ -213,7 +205,7 @@ from panel_flowdash.ui.text import (
     markdown_pane,
 )
 from panel_flowdash.ui.tile import tile_code_loader
-from panel_flowdash.ui.tokens import BAR_CONTAINER, TOKEN_CSS, m
+from panel_flowdash.ui.tokens import TOKEN_CSS, m
 from panel_flowdash.util import notify, page_dialog, panel_call, panel_viewer, watch_models
 from panel_flowdash.value_text import (
     RESTRICTED_ERROR_TEXT,
@@ -346,33 +338,7 @@ def _without_query(search: str | None, *names: str) -> str:
     return f"?{urlencode(kept)}" if kept else ""
 
 
-# The assistant's header toggle drops its label where the other top bar actions
-# do: below COMPACT_BREAKPOINT, and below EDIT_COMPACT_BREAKPOINT beside the edit
-# actions. It sits at the end of the bar, so its tooltip opens to its left.
 _EDIT_HEADER_CLASS = "fd-edit-header"
-_TOGGLE_ICON_ONLY = f"""
-  .pa-toggle > span:not(.pa-badge) {{ display: none; }}
-  .pa-toggle {{ padding: 6px; min-height: calc({LABEL_LINE_HEIGHT} + 12px); }}
-  {tooltip_css(".pa-toggle{state}", "attr(aria-label)", placement="left")}
-"""
-_TOGGLE_ICON_ONLY_WHEN_COMPACT = f"""
-{TOOLTIP_KEYFRAMES}
-@container {BAR_CONTAINER} (max-width: {COMPACT_BREAKPOINT - 0.05}px) {{ {_TOGGLE_ICON_ONLY} }}
-@container {BAR_CONTAINER} (max-width: {EDIT_COMPACT_BREAKPOINT - 0.05}px) {{
-  :host(.{_EDIT_HEADER_CLASS}) {{ {_TOGGLE_ICON_ONLY} }}
-}}
-"""
-
-_COMPONENT_PALETTE_CARD_CSS = """
-:host {
-  cursor: pointer;
-  border-radius: var(--fd-radius-sm, 4px);
-  transition: background-color 0.15s;
-}
-:host(:hover) {
-  background-color: rgba(0, 114, 181, 0.08);
-}
-"""
 
 
 # Logged when an agent is configured but its dependencies are missing.
@@ -381,6 +347,21 @@ AGENT_EXTRA_MISSING = (
     "pip install 'panel-flowdash[agent]', plus the client of your model provider, "
     "e.g. 'pydantic-ai-slim[openai]'"
 )
+
+
+class FlowDashPage(AssetStylesheets, pn.ui.Page):
+    """Keep document tokens in the head and navigation progress in the page shadow root."""
+
+    def resolve_resources(self, *args, **kwargs):
+        resources = super().resolve_resources(*args, **kwargs)
+        # Panel adds its own version to css_files. Keep the manifest hash intact
+        # and put the tokens before both caller links and raw overrides.
+        url = AssetSheet("tokens").url(pn.state.curdoc)
+        if url is None:
+            resources["raw_css"].insert(0, TOKEN_CSS)
+        else:
+            resources["css"] = {"fd-tokens": url, **resources["css"]}
+        return resources
 
 
 def _group_policy(config: AuthConfig, in_code: t.Mapping[str, str], proxies: tuple) -> tuple:
@@ -1274,7 +1255,8 @@ class FlowDashApp(Viewer):
             description="Share",
             visible=False,
             # On a phone the overflow menu offers it, so the title keeps its room.
-            stylesheets=[PASSIVE_TOOLTIP_CSS, ICON_ONLY_WHEN_COMPACT, HIDE_ON_PHONE],
+            css_classes=["fd-passive", "fd-view-action", "fd-hide-phone"],
+            stylesheets=[stylesheet("bar-actions")],
         )
         self._share_button.on_click(lambda _event: self._share_current_dashboard())
         self._build_comments()
@@ -1378,7 +1360,11 @@ class FlowDashApp(Viewer):
             )
         if self._agent_session is not None and self._shell is not None:
             toggle = self._agent_session.drawer.toggle
-            toggle.stylesheets = [*toggle.stylesheets, _TOGGLE_ICON_ONLY_WHEN_COMPACT]
+            toggle.stylesheets = [
+                *toggle.stylesheets,
+                stylesheet("assistant-toggle"),
+                stylesheet("bar-tooltips"),
+            ]
             self._shell.search_slot.append(toggle)
         self._build_dialog()
         self._build_unsaved_dialog()
@@ -1409,7 +1395,7 @@ class FlowDashApp(Viewer):
                 and not self._admins_may_exist()
             ):
                 # Served some other way than `flowdash serve`, which prints it at startup.
-                show_admin_link()
+                show_admin_link(url_prefix())
             self._token_exchange = AdminTokenExchange(
                 width=0, height=0, margin=0, styles={"display": "none"}
             )
@@ -1430,6 +1416,7 @@ class FlowDashApp(Viewer):
         page_kwargs = {
             "title": self.title,
             "site": self.title,
+            "site_url": route_url("/"),
             "leave_confirmation": self._has_unsaved_changes(),
             "theme_config": _merged(
                 {"palette": {"primary": {"main": "#0072B5"}}}, self._project_theme_config
@@ -1458,7 +1445,11 @@ class FlowDashApp(Viewer):
         page_kwargs.update(self.page_options)
         page_kwargs["theme_config"] = theme_config
         raw_css = self.page_options.get("raw_css") or []
-        page_kwargs["raw_css"] = [TOKEN_CSS, *([raw_css] if isinstance(raw_css, str) else raw_css)]
+        page_kwargs["raw_css"] = [raw_css] if isinstance(raw_css, str) else raw_css
+        page_kwargs["stylesheets"] = [
+            AssetSheet("navigation-progress"),
+            *page_kwargs.get("stylesheets", []),
+        ]
         icons = page_icons(
             page_kwargs.pop("favicon", None),
             page_kwargs.pop("apple_touch_icon", None),
@@ -1486,7 +1477,7 @@ class FlowDashApp(Viewer):
             **page_kwargs.get("sx", {}),
             **self.page_options.get("sx", {}),
         }
-        self._page = pn.ui.Page(**{**page_kwargs, "sx": self._header_sx()})
+        self._page = FlowDashPage(**{**page_kwargs, "sx": self._header_sx()})
         self._color_scheme = ColorSchemeFollower(
             page=self._page, following=not self._explicit_color_scheme()
         )
@@ -6060,8 +6051,8 @@ class FlowDashApp(Viewer):
             # The badge's margin: it drops its child's once rendered, which would then move the actions beside it.
             margin=0,
             description="Comments",
-            stylesheets=[PASSIVE_TOOLTIP_CSS, ICON_ONLY_WHEN_COMPACT],
-            css_classes=["fd-comments-button"],
+            stylesheets=[stylesheet("bar-actions")],
+            css_classes=["fd-comments-button", "fd-passive", "fd-view-action"],
         )
         self._comments_button.on_click(lambda _event: self._open_comments(None))
         self._comments_offered = False
@@ -6072,9 +6063,9 @@ class FlowDashApp(Viewer):
             offset=(4, 6),
             margin=m(2, 1),
             visible=False,
-            css_classes=["fd-comments-badge"],
+            css_classes=["fd-comments-badge", "fd-in-menu"],
             # Below this width Comments is in the overflow menu.
-            stylesheets=[HIDE_BELOW_VIEW_MENU],
+            stylesheets=[stylesheet("bar-actions")],
         )
 
     def _on_comment_hook(self, event):
@@ -6529,7 +6520,7 @@ class FlowDashApp(Viewer):
                             "icon": None,
                             "label": page_entry.title,
                             "path": page_entry.page_path,
-                            "href": page_entry.page_path,
+                            "href": route_url(page_entry.page_path),
                             "disable_link": True,
                         }
                         for page_entry in sorted(section_apps, key=lambda e: e.name)

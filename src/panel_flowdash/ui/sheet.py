@@ -6,7 +6,7 @@ import panel as pn
 import param
 from panel.custom import JSComponent
 
-from panel_flowdash.ui.dashboard_bar import SHOW_ON_PHONE
+from panel_flowdash.ui.compiled import stylesheet
 
 # A sheet scrolls as a whole; the panels in it take their natural height.
 SHEET_SX = {"borderTopLeftRadius": 12, "borderTopRightRadius": 12, "overflowY": "auto"}
@@ -98,6 +98,6 @@ def sheet_button(icon: str, label: str, css_class: str) -> pn.ui.Fab:
         color="primary",
         visible=False,
         margin=0,
-        stylesheets=[_BUTTON_CSS, SHOW_ON_PHONE],
+        stylesheets=[_BUTTON_CSS, stylesheet("phone-only")],
         css_classes=[css_class],
     )

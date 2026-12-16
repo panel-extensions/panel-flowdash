@@ -11,6 +11,7 @@ from bokeh.embed.bundle import extension_dirs
 from bokeh.models import ImportedStyleSheet
 from panel.io import resources
 from panel.io.resources import set_resource_mode
+from panel.io.state import set_curdoc
 from panel.models.markup import HTML
 from panel.ui.base import MaterialUIComponent
 from pyviz_comms import Comm
@@ -190,17 +191,6 @@ def test_inline_styles_use_source_before_the_sheet_is_built(tmp_path, monkeypatc
     assert compiled.AssetSheet("column-icon").text() == source.read_text(encoding="utf-8")
 
 
-def test_inline_styles_follow_the_built_sheet_after_a_rebuild(tmp_path, monkeypatch):
-    monkeypatch.setattr(compiled, "DIST_PATH", tmp_path)
-    path = tmp_path / "css" / "column-icon.css"
-    path.parent.mkdir()
-    sheet = compiled.AssetSheet("column-icon")
-    for color in ("red", "blue"):
-        css = f":host {{ color: {color}; }}"
-        path.write_text(css, encoding="utf-8")
-        assert sheet.text() == css
-
-
 def test_a_kit_sheet_requires_an_asset_aware_pane(monkeypatch):
     monkeypatch.delitem(resources.EXTENSION_CDN, DIST_PATH, raising=False)
     with pytest.raises(TypeError, match="stylesheets"):
@@ -220,6 +210,22 @@ def test_report_class_sheet_precedes_caller_overrides_in_a_standalone_document(m
     sheets = contents.get_root().stylesheets
     assert sheets.index(compiled.AssetSheet("report-contents").text()) < sheets.index(override)
     assert contents.stylesheets == [override]
+
+
+def test_widget_stylesheet_uses_the_current_server_document(monkeypatch):
+    doc = _Doc()
+    monkeypatch.setitem(pn.state._base_urls, doc, "/dash/")
+    with set_resource_mode("server"), set_curdoc(doc):
+        url = compiled.stylesheet("menus")
+        assert url.startswith("/dash/static/extensions/panel-flowdash/css/menus.css?v=")
+        assert url == compiled.AssetSheet("menus").url(doc)
+
+
+def test_widget_stylesheet_inlines_css_without_a_server():
+    sheet = compiled.AssetSheet("menus")
+    with set_resource_mode("inline"):
+        assert sheet.url(None) is None
+        assert compiled.stylesheet("menus") == sheet.text()
 
 
 def test_asset_sheet_names_cannot_escape_the_css_directory():

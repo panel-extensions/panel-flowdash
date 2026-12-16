@@ -29,6 +29,7 @@ from panel_flowdash.component_settings import (
     load_components,
 )
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection, register_section
+from panel_flowdash.routing import route_url
 from panel_flowdash.ui.chips import chip as role_chip, style_chip
 from panel_flowdash.ui.compiled import AssetSheet
 from panel_flowdash.ui.data_table import DataTable
@@ -650,7 +651,10 @@ class ComponentsSettings(Viewer):
             '<span class="muted">None</span>'
         )
         used_links = (
-            ", ".join(f'<a href="{esc(ref.path)}?edit=true">{esc(ref.title)}</a>' for ref in used)
+            ", ".join(
+                f'<a href="{esc(route_url(ref.path, "edit=true"))}">{esc(ref.title)}</a>'
+                for ref in used
+            )
             or '<span class="muted">No dashboard yet</span>'
         )
         details = [

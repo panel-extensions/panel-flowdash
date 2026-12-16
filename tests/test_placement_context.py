@@ -3,6 +3,7 @@
 import asyncio
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import panel as pn
 import param
@@ -408,7 +409,7 @@ def test_saving_before_the_next_tick_leaves_the_dashboard_saved(monkeypatch, rew
 class _Doc(Document):
     """A served session's document, collecting the callbacks scheduled on its event loop."""
 
-    session_context = object()
+    session_context = SimpleNamespace(server_context=object())
 
     def __init__(self):
         super().__init__()

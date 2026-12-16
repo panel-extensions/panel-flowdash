@@ -19,7 +19,6 @@ from bokeh.embed.bundle import extension_dirs
 from bokeh.settings import settings as _settings
 from packaging.version import Version
 from panel.config import config
-from panel.io.proxy import normalize_root_path
 from panel.io.reload import watch
 from panel.io.resources import (
     EXTENSION_CDN,
@@ -36,6 +35,7 @@ from panel.ui.base import MaterialUIComponent
 from panel.viewable import Viewable
 from pyviz_comms import Comm
 
+from panel_flowdash.routing import url_prefix
 from panel_flowdash.ui._material import CDN_DIST as MUI_CDN_DIST
 
 logger = logging.getLogger(__name__)
@@ -75,14 +75,7 @@ _register_cdn(__version__)
 
 def prefixed(path: str, doc: Document | None = None) -> str:
     """Return *path* anchored under the server's ``--prefix`` and ``--root-path``."""
-    base = normalize_root_path(
-        state._base_urls.get(doc, state._base_url) if doc else state.base_url
-    )
-    request = getattr(doc.session_context, "request", None) if doc else None
-    root = normalize_root_path(getattr(request, "proxy_root_path", None) or state._base_url)
-    if root and base != root and not base.startswith(f"{root}/"):
-        base = f"{root}{base}"
-    return f"{base}{path if path.startswith('/') else '/' + path}"
+    return f"{url_prefix(doc)}{path if path.startswith('/') else '/' + path}"
 
 
 @lru_cache(maxsize=1)
@@ -180,21 +173,17 @@ class AssetSheet:
         return None if url.startswith("./static/extensions/") else url
 
     def text(self) -> str:
-        """Use the built CSS, or the source for modules imported before compilation."""
-        path = f"css/{self.name}.css"
-        try:
-            return (DIST_PATH / path).read_text(encoding="utf-8")
-        except FileNotFoundError:
-            return (_PACKAGE_PATH / path).read_text(encoding="utf-8")
+        """Keep raw CSS available to standalone documents and hosts that combine sheets."""
+        return _css_text(self.name)
+
+
+@cache
+def _css_text(name: str) -> str:
+    return (DIST_PATH.parent / "css" / f"{name}.css").read_text(encoding="utf-8")
 
 
 def stylesheet(name: str) -> str:
-    """Resolve an ordinary Panel widget's stylesheet at construction time.
-
-    A server URL stays on the widget even if saved standalone later. Without
-    a current document or an external endpoint, the widget keeps inline CSS.
-    Prefer AssetSheet on asset-aware components to resolve per document.
-    """
+    """Resolve an ordinary Panel widget's instance stylesheet in the current session."""
     sheet = AssetSheet(name)
     return sheet.url(state.curdoc) or sheet.text()
 
