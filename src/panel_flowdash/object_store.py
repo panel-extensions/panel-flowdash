@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import logging
+import random
+import time
 from datetime import UTC, datetime
+from functools import wraps
+from glob import has_magic
 from pathlib import Path
 from urllib.request import url2pathname
 
@@ -33,6 +38,21 @@ log = logging.getLogger(__name__)
 _EXTRAS = {"s3": "s3", "gs": "gcs", "az": "azure", "file": "object", "memory": "object"}
 
 
+def _retry_conflicts(operation):
+    """Only replay changes that can be applied to a newer document, never a save."""
+
+    @wraps(operation)
+    def retry(*args, **kwargs):
+        for attempt in range(4):
+            try:
+                return operation(*args, **kwargs)
+            except AssetConflictError:
+                time.sleep(random.uniform(0, 0.005 * 2**attempt))
+        return operation(*args, **kwargs)
+
+    return retry
+
+
 def _file_path(url: str) -> Path:
     path = Path(url2pathname(url.removeprefix("file://")))
     if not path.is_absolute():
@@ -53,16 +73,7 @@ def _filesystem(url, last_writer_wins, options):
         from fsspec.core import url_to_fs
 
         conflicts = (FileExistsError,)
-        if protocol == "s3":
-            # s3fs silently filters out parameters unknown to botocore.
-            from botocore.session import get_session
-
-            service = get_session().get_service_model("s3")
-            put = service.operation_model("PutObject").input_shape.members
-            delete = service.operation_model("DeleteObject").input_shape.members
-            if not {"IfMatch", "IfNoneMatch"} <= put.keys() or "IfMatch" not in delete:
-                raise ImportError("Upgrade botocore for conditional S3 writes.")
-        elif protocol == "gs":
+        if protocol == "gs":
             # Older gcsfs accepts but silently ignores if_generation_match.
             from gcsfs.retry import GenerationMismatchError
 
@@ -78,6 +89,15 @@ def _filesystem(url, last_writer_wins, options):
         raise ImportError(
             f"Install 'panel-flowdash[{_EXTRAS[protocol]}]' for {protocol}:// assets."
         ) from exc
+    if protocol == "s3":
+        # s3fs silently filters out parameters unknown to botocore.
+        from botocore.session import get_session
+
+        service = get_session().get_service_model("s3")
+        put = service.operation_model("PutObject").input_shape.members
+        delete = service.operation_model("DeleteObject").input_shape.members
+        if not {"IfMatch", "IfNoneMatch"} <= put.keys() or "IfMatch" not in delete:
+            raise ImportError("Upgrade botocore for conditional S3 writes.")
     return fs, root.rstrip("/"), protocol, conflicts
 
 
@@ -106,13 +126,15 @@ class ObjectAssetStore(BaseAssetStore):
     Pass an ``s3://``, ``gs://`` or ``az://`` URL and optionally fsspec
     ``storage_options``. ``memory://`` and ``file://`` are for single writers
     and require ``last_writer_wins=True``. A model without a revision is a
-    create, never permission to overwrite an existing object.
+    create, never permission to overwrite an existing object. Listings share
+    cached models; use ``load_asset`` for a private copy before editing.
     """
 
     def __init__(self, url: str, *, last_writer_wins: bool = False, storage_options=None):
         self.fs, self.root, self._protocol, self._conflicts = _filesystem(
             url, last_writer_wins, storage_options or {}
         )
+        self._listing = {}
 
     def _read(self, key):
         from fsspec.asyn import sync
@@ -182,7 +204,9 @@ class ObjectAssetStore(BaseAssetStore):
             # s3fs wraps botocore's ClientError in an OSError. Don't treat
             # unrelated failures (e.g. missing write access) as conflicts.
             if not isinstance(exc, self._conflicts):
-                response = getattr(exc.__cause__, "response", {})
+                response = getattr(exc.__cause__, "response", None)
+                if not isinstance(response, dict):
+                    raise
                 if response.get("ResponseMetadata", {}).get("HTTPStatusCode") not in (409, 412):
                     raise
             current = self._load_any(aid)
@@ -194,6 +218,10 @@ class ObjectAssetStore(BaseAssetStore):
         data, token = self._read(f"{aid}.json")
         if data is None:
             return None, None
+        return self._parse_model(aid, data), token
+
+    @staticmethod
+    def _parse_model(aid, data):
         try:
             fields = json.loads(data)
             model = _decode_model(fields, lambda msg, exc: log.warning(msg, aid, exc))
@@ -205,8 +233,8 @@ class ObjectAssetStore(BaseAssetStore):
                     setattr(model, name, value if value.tzinfo else value.replace(tzinfo=UTC))
         except MALFORMED_ERRORS as exc:
             log.warning("Skipping malformed asset %s.json (%r)", aid, exc)
-            return None, token
-        return model, token
+            return None
+        return model
 
     def _load_any(self, asset_id):
         return self._model(asset_id)[0]
@@ -215,15 +243,44 @@ class ObjectAssetStore(BaseAssetStore):
         try:
             entries = self.fs.ls(self.root, detail=True)
         except FileNotFoundError:
-            return []
-        models = []
+            entries = []
+        previous = self._listing
+        listing = {}
+        missing = {}
         for entry in entries:
-            name = entry["name"].rsplit("/", 1)[-1]
-            if entry["type"] == "file" and name.endswith(".json"):
-                if model := self._load_any(name[:-5]):
-                    models.append(model)
+            path = entry["name"]
+            name = path.rsplit("/", 1)[-1]
+            if entry["type"] != "file" or not name.endswith(".json"):
+                continue
+            aid = name[:-5]
+            if not _SAFE_ID.match(aid):
+                continue
+            token = entry.get("ETag") or entry.get("generation") or entry.get("etag")
+            cached = previous.get(path)
+            if token is not None and cached and cached[0] == token:
+                listing[path] = cached
+            elif has_magic(path):
+                # cat expands globs even in a list of literal paths.
+                listing[path] = (token, self._load_any(aid))
+            else:
+                missing[path] = (aid, token)
+
+        if missing:
+            # s3fs otherwise makes an extra HEAD per object to plan multipart reads.
+            options = {"max_concurrency": 1} if self._protocol == "s3" else {}
+            objects = self.fs.cat(list(missing), on_error="return", **options)
+            for path, data in objects.items():
+                if isinstance(data, FileNotFoundError):
+                    continue  # Deleted since ls.
+                if isinstance(data, Exception):
+                    raise data
+                aid, token = missing[path]
+                listing[path] = (token, self._parse_model(aid, data))
+        self._listing = listing
         return sorted(
-            models, key=lambda m: m.updated_at or datetime.min.replace(tzinfo=UTC), reverse=True
+            (model for _, model in listing.values() if model is not None),
+            key=lambda m: m.updated_at or datetime.min.replace(tzinfo=UTC),
+            reverse=True,
         )
 
     def _put_model(self, model, token, expected=None, *, restore=False):
@@ -254,6 +311,7 @@ class ObjectAssetStore(BaseAssetStore):
         _, token = self._model(model.asset_id)
         self._put_model(model, token, restore=True)
 
+    @_retry_conflicts
     def _change(self, aid, owner=None, **changes):
         model, token = self._model(aid)
         if model is None or (owner is not None and model.user_id != owner):
@@ -282,16 +340,15 @@ class ObjectAssetStore(BaseAssetStore):
             return False
         if expected is not None and model.revision != expected:
             return False
-        comments, comment_token = self._comments(aid)
-        if check_comments and any(not c.get("thread") for c in comments.get("comments") or []):
-            return False
-        history_key = f"{_HISTORY_DIR}/{aid}.jsonl"
-        _, history_token = self._read(history_key)
+        if check_comments:
+            comments = self.load_comments(aid)
+            if any(not c.get("thread") for c in comments.get("comments") or []):
+                return False
         self._write(aid, f"{aid}.json", None, token, model.revision)
-        if comment_token is not None:
-            self._write(aid, f"{_COMMENTS_DIR}/{aid}.json", None, comment_token)
-        if history_token is not None:
-            self._write(aid, history_key, None, history_token)
+        # Remove even a side document written just before the model disappeared.
+        for key in (f"{_COMMENTS_DIR}/{aid}.json", f"{_HISTORY_DIR}/{aid}.jsonl"):
+            with contextlib.suppress(FileNotFoundError):
+                self.fs.rm_file(f"{self.root}/{key}")
         return True
 
     def _comments(self, aid):
@@ -303,6 +360,7 @@ class ObjectAssetStore(BaseAssetStore):
     def load_comments(self, asset_id):
         return self._comments(asset_id)[0]
 
+    @_retry_conflicts
     def update_comments(self, asset_id, change):
         if self._load_any(asset_id) is None:
             return None
@@ -332,6 +390,7 @@ class ObjectAssetStore(BaseAssetStore):
     def replace_history(self, asset_id, records):
         self.rewrite_history(asset_id, lambda _: records)
 
+    @_retry_conflicts
     def rewrite_history(self, asset_id, rewrite):
         records, token = self._history(asset_id)
         kept = rewrite(records)

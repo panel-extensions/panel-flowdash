@@ -4,6 +4,7 @@ import dataclasses
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
+from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
@@ -132,18 +133,113 @@ def test_s3_conditional_write(s3, monkeypatch, create):
     assert first.get_asset("plan") == winning
 
 
-def test_s3_concurrent_comments(s3):
-    store = ObjectAssetStore(f"s3://flowdash/{uuid4().hex}", storage_options=s3)
+@pytest.fixture
+def s3_race(s3, monkeypatch):
+    """Let another session write once between the read and the first commit."""
+    url = f"s3://flowdash/{uuid4().hex}"
+    store = ObjectAssetStore(url, storage_options=s3)
+    other = ObjectAssetStore(url, storage_options=s3)
+    model = store.create_asset("ana", "Plan")
+    commit = store._commit
+
+    def before_commit(action):
+        def interleave(*args):
+            monkeypatch.setattr(store, "_commit", commit)
+            action(other)
+            commit(*args)
+
+        monkeypatch.setattr(store, "_commit", interleave)
+
+    return store, model, before_commit
+
+
+def test_s3_concurrent_comments(s3_race):
+    store, model, before_commit = s3_race
+    aid = model.asset_id
+
+    def add(body):
+        return lambda doc: {"comments": [*doc.get("comments", []), {"body": body}]}
+
+    before_commit(lambda other: other.update_comments(aid, add("First")))
+    result = store.update_comments(aid, add("Second"))
+    expected = {"comments": [{"body": "First"}, {"body": "Second"}]}
+    assert result == store.load_comments(aid) == expected
+
+
+def test_s3_concurrent_history(s3_race):
+    store, model, before_commit = s3_race
+    aid = model.asset_id
+    store.append_history(aid, {"version": 1})
+    before_commit(lambda other: other.append_history(aid, {"version": 2}))
+    store.append_history(aid, {"version": 3})
+    assert store.load_history(aid) == [{"version": 1}, {"version": 2}, {"version": 3}]
+
+
+def test_s3_rename_preserves_concurrent_save(s3_race):
+    store, model, before_commit = s3_race
+    model.settings = {"refresh_period": 30}
+    before_commit(lambda other: other.save_asset(model))
+    assert store.rename_asset("ana", model.asset_id, "New title")
+    assert store.get_asset(model.asset_id) == dataclasses.replace(model, title="New title")
+
+
+def test_s3_delete_cleans_up_concurrent_writes(s3_race):
+    store, model, before_commit = s3_race
+    aid = model.asset_id
+    store.update_comments(aid, lambda _: {"count": 1})
+
+    def discuss(other):
+        other.update_comments(aid, lambda _: {"count": 2})
+        other.append_history(aid, {"version": 1})
+
+    before_commit(discuss)
+    assert store.delete_asset("ana", aid)
+    assert store.get_asset(aid) is None
+    assert store.load_comments(aid) == {}
+    assert store.load_history(aid) == []
+
+
+def test_comment_retries_are_bounded(monkeypatch):
+    store = ObjectAssetStore(f"memory://{uuid4().hex}", last_writer_wins=True)
     aid = store.create_asset("ana", "Plan").asset_id
-    store.update_comments(aid, lambda _: {"count": 0})
-
-    def concurrent_update(document):
-        store.update_comments(aid, lambda _: {"count": 1})
-        return dict(document, count=2)
-
+    commit = Mock(side_effect=FileExistsError)
+    monkeypatch.setattr(store, "_commit", commit)
     with pytest.raises(AssetConflictError):
-        store.update_comments(aid, concurrent_update)
-    assert store.load_comments(aid) == {"count": 1}
+        store.update_comments(aid, lambda _: {"count": 1})
+    assert commit.call_count == 5
+
+
+def test_s3_listing_batches_only_changed_assets(s3, monkeypatch):
+    url = f"s3://flowdash/{uuid4().hex}"
+    store = ObjectAssetStore(url, storage_options=s3)
+    other = ObjectAssetStore(url, storage_options=s3)
+    first = other.create_asset("ana", "First")
+    second = other.create_asset("ana", "Second")
+    cat = Mock(wraps=store.fs.cat)
+    monkeypatch.setattr(store.fs, "cat", cat)
+    assert store.all_assets() == [second, first]
+    paths = {f"{store.root}/{m.asset_id}.json" for m in (first, second)}
+    assert set(cat.call_args.args[0]) == paths
+    assert store.list_assets("ana") == [second, first]
+    assert cat.call_count == 1
+    assert other.rename_asset("ana", first.asset_id, "Renamed")
+    assert store.all_assets() == [dataclasses.replace(first, title="Renamed"), second]
+    assert cat.call_count == 2
+    assert cat.call_args.args[0] == [f"{store.root}/{first.asset_id}.json"]
+    assert other.delete_asset("ana", first.asset_id)
+    assert store.all_assets() == [second]
+    assert cat.call_count == 2
+
+
+def test_listing_ignores_only_missing_objects(monkeypatch):
+    store = ObjectAssetStore(f"memory://{uuid4().hex}", last_writer_wins=True)
+    model = store.create_asset("ana", "Plan")
+    path = f"{store.root}/{model.asset_id}.json"
+    cat = Mock(side_effect=[{path: FileNotFoundError()}, {path: PermissionError()}])
+    monkeypatch.setattr(store.fs, "cat", cat)
+    assert store.all_assets() == []
+    with pytest.raises(PermissionError):
+        store.all_assets()
 
 
 @pytest.mark.parametrize("protocol", ["gs", "az"])
@@ -211,7 +307,7 @@ def test_cloud_preconditions_on_the_wire(protocol):
 
 
 def test_folder_compatibility_and_bad_objects(tmp_path):
-    directory = tmp_path / "project assets"
+    directory = tmp_path / "project assets [local]"
     store = ObjectAssetStore(directory.as_uri(), last_writer_wins=True)
     folder = JSONFolderAssetStore(directory)
     asset = folder.create_asset("ana", "Plan")
@@ -245,12 +341,24 @@ def test_write_failure_is_not_a_conflict(monkeypatch):
     model = store.create_asset("ana", "Plan")
 
     def denied(*args):
-        raise PermissionError("read only")
+        cause = OSError()
+        cause.response = object()
+        raise PermissionError("read only") from cause
 
     monkeypatch.setattr(store, "_commit", denied)
     with pytest.raises(PermissionError, match="read only"):
         store.save_asset(model)
     assert model.revision == 1
+
+
+def test_outdated_botocore(monkeypatch):
+    pytest.importorskip("s3fs")
+    session = pytest.importorskip("botocore.session")
+    service = Mock()
+    service.operation_model.return_value.input_shape.members = {}
+    monkeypatch.setattr(session.Session, "get_service_model", Mock(return_value=service))
+    with pytest.raises(ImportError, match="Upgrade botocore"):
+        ObjectAssetStore("s3://flowdash/team")
 
 
 def test_missing_extra(monkeypatch):
@@ -265,10 +373,16 @@ def test_missing_extra(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "spec", ["path: team", "url: ''", "url: memory://team, last_writer_wins: 'false'"]
+    ("spec", "message"),
+    [
+        ("path: team", "url"),
+        ("url: ''", "url"),
+        ("url: memory://team, last_writer_wins: 'false'", "true or false"),
+        ("url: s3://team, storage_options: {}", "storage_options"),
+    ],
 )
-def test_invalid_object_config(spec, tmp_path):
-    with pytest.raises(ProjectError):
+def test_invalid_object_config(spec, message, tmp_path):
+    with pytest.raises(ProjectError, match=message):
         parse_project(
             f"stores:\n  team: {{type: object, {spec}}}\nstore_routing: [{{default: team}}]",
             tmp_path / "flowdash.yaml",

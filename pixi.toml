@@ -91,8 +91,16 @@ weasyprint = "*"
 holoviews = "*"
 # Draws HoloViews charts for report exports.
 matplotlib-base = "*"
-# Object asset store tests use the in-memory filesystem.
+# Object stores: local Moto S3 server and SDK requests to a local HTTP server.
 fsspec = ">=2025.9"
+s3fs = ">=2025.9"
+botocore = ">=1.40"
+moto = ">=5.2.7"
+flask = "*"
+flask-cors = "*"
+adlfs = ">=2026.8.0"
+# Azure pulls in PyJWT via conda. Keep it compatible with MCP on PyPI.
+pyjwt = ">=2.10.1"
 # The SQLAlchemy store (the sql extra).
 sqlalchemy = ">=2.0"
 # Multi-backend Queryable conformance and integration tests (tests/test_queryable.py).
@@ -107,6 +115,8 @@ geopandas = "*"
 
 [feature.test.pypi-dependencies]
 pytest-asyncio = ">=0.23"
+# Conditional writes need a newer gcsfs than conda-forge provides.
+gcsfs = ">=2026.12.0"
 
 [feature.test.tasks]
 test = { cmd = "pytest", depends-on = ["compile"] }

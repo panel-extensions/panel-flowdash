@@ -311,16 +311,23 @@ set `AZURE_STORAGE_ACCOUNT_NAME` too. In Python, pass the URL to
 | `az://container/prefix` | `panel-flowdash[azure]` | Azure Blob Storage checks the ETag and refuses to replace a blob on create. |
 | `file:///absolute/path` or `memory://prefix` | `panel-flowdash[object]` | No conditional updates. For single-writer use only, set `last_writer_wins: true` on the store or startup fails. |
 
-Use a dedicated prefix. FlowDash lists and reads its top-level `<id>.json`
-objects on each listing. It uses the JSON folder format with creation and
-update timestamps, `.history/<id>.jsonl` for edit history and
-`.comments/<id>.json` for comments. Each history append rewrites that
-asset's history. A concurrent change to the same object raises
-`AssetConflictError`. The checks apply to individual objects, not to all
-three as a transaction. Stop writers before moving an asset. For a named
-object store, schedules and delivery history stay in a file under the
-project's `.flowdash/` directory keyed by the URL. Keep that directory
-on persistent storage.
+Use a dedicated prefix. When listing assets in a bucket, FlowDash downloads
+only top-level `<id>.json` objects with a new ETag or generation.
+It uses the JSON folder format with creation and update timestamps,
+`.history/<id>.jsonl` for edit history and `.comments/<id>.json` for comments.
+Each history append rewrites that asset's history.
+
+A concurrent save raises `AssetConflictError`. For comments, history, renames
+and changes to sharing or ownership, FlowDash reapplies the change to the
+latest version, trying up to five times before raising the same error.
+These checks apply to individual objects, not to all three as a transaction.
+Stop writers before moving an asset.
+
+Schedules and delivery history stay in a file keyed by the store URL in the
+project's `.flowdash/` directory. Hosts sharing a bucket don't see each
+other's schedules. Copying the file to each host can send duplicate deliveries.
+Keep the directory on persistent storage and run the scheduler on one host,
+or share `.flowdash/` on a network volume that supports file locking.
 
 ## Dashboard data model
 

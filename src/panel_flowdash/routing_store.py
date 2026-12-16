@@ -76,8 +76,10 @@ def _load_stores(section):
         if not _text(name) or not isinstance(spec, dict):
             raise SectionError("Give each named store a name and configuration.", (name,))
         if spec.get("type") == "object":
-            if not _text(spec.get("url")) or spec.keys() - {"type", "url", "last_writer_wins"}:
+            if not _text(spec.get("url")):
                 raise SectionError("Give an object store a `url` instead of a `path`.", (name,))
+            for key in spec.keys() - {"type", "url", "last_writer_wins"}:
+                raise SectionError(f"Unknown object store option {key!r}.", (name, key))
             if not isinstance(spec.get("last_writer_wins", False), bool):
                 raise SectionError("Use true or false for last_writer_wins.", (name,))
             continue

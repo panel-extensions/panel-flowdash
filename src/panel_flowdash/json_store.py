@@ -65,6 +65,14 @@ _HISTORY_DIR = ".history"
 _COMMENTS_DIR = ".comments"
 
 
+class _ReadOnlyError(AssetStoreError, PermissionError):
+    pass
+
+
+class _MissingFolderError(AssetStoreError, FileNotFoundError):
+    pass
+
+
 def _model_json(model: AssetModel, **metadata) -> str:
     fields = model.to_dict()
     fields.update(metadata)
@@ -162,14 +170,6 @@ def _claim(tmp: str, target: Path) -> None:
     else:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
-
-
-class _ReadOnlyError(AssetStoreError, PermissionError):
-    pass
-
-
-class _MissingFolderError(AssetStoreError, FileNotFoundError):
-    pass
 
 
 class JSONFolderAssetStore(BaseAssetStore):
