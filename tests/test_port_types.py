@@ -1,5 +1,7 @@
 """Tests for port type normalization, subtype rules and component/port aliases."""
 
+from unittest.mock import Mock
+
 import param
 import pytest
 from panel.viewable import Viewer
@@ -18,6 +20,7 @@ from panel_flowdash.agent.validation import validate_dashboard
 from panel_flowdash.agent.yaml_format import dashboard_from_yaml, dashboard_to_yaml
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import (
+    AssetConflictError,
     AssetEdge,
     AssetItem,
     AssetModel,
@@ -26,6 +29,7 @@ from panel_flowdash.asset_store import (
 )
 from panel_flowdash.component_spec import build_component_spec
 from panel_flowdash.editor import FlowDash
+from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.port_types import _ALIASES, _SUPERTYPES
 from panel_flowdash.registry import RegistryEntry, build_registry
 
@@ -246,9 +250,10 @@ register(page=False, component=True, aliases=["Old/report"], config=["title"])(R
 COMPONENTS = {"New/ticker": ticker, "New/chart": chart, "New/report": Report}
 
 
-def _editor():
+def _editor(*, store=None):
     return FlowDash(
         COMPONENTS,
+        store=store,
         notifications=False,
         include_builtin_components=False,
     )
@@ -302,6 +307,70 @@ class TestAliases:
         assert all(reopened.get_asset(m.asset_id) == m for m in before)
         reopened.close()
 
+    async def test_embedded_sessions_scan_a_file_only_once(self, tmp_path, monkeypatch):
+        path = tmp_path / "assets.db"
+        first = AssetStore(path)
+        first.save_asset(_old_model())
+        _editor(store=first)
+        assert first.get_asset("d").items[0].component_id == "New/ticker"
+        first.close()
+
+        second = AssetStore(path)
+        listing = Mock(wraps=second.all_assets)
+        monkeypatch.setattr(second, "all_assets", listing)
+        _editor(store=second)
+        listing.assert_not_called()
+
+        monkeypatch.setitem(chart.__panel_app_metadata__.port_aliases, "code", "symbol")
+        revision = second.get_asset("d").revision
+        _editor(store=second)
+        listing.assert_called_once()
+        assert second.get_asset("d").revision == revision
+        second.close()
+
+    async def test_distinct_in_memory_databases_each_migrate(self):
+        for _ in range(2):
+            store = AssetStore(":memory:")
+            store.save_asset(_old_model())
+            _editor(store=store)
+            assert store.get_asset("d").items[0].component_id == "New/ticker"
+            store.close()
+
+    async def test_read_only_folder_is_not_scanned_for_migration(
+        self, tmp_path, caplog, monkeypatch
+    ):
+        JSONFolderAssetStore(tmp_path).save_asset(_old_model())
+        store = JSONFolderAssetStore(tmp_path, read_only=True)
+        listing = Mock(wraps=store.all_assets)
+        monkeypatch.setattr(store, "all_assets", listing)
+        _editor(store=store)
+        assert not [record for record in caplog.records if record.levelname == "ERROR"]
+        listing.assert_not_called()
+        assert store.get_asset("d").items[0].component_id == "Old/ticker"
+
+    async def test_migration_skips_conflicts_and_summarizes_denied_saves(
+        self, caplog, monkeypatch
+    ):
+        store = MemoryAssetStore()
+        for asset_id in ("denied1", "denied2", "conflict", "ok"):
+            model = _old_model()
+            model.asset_id = asset_id
+            store.save_asset(model)
+        save = store.save_asset
+
+        def refuse_save(model):
+            if model.asset_id == "conflict":
+                raise AssetConflictError(model.asset_id, 1, 2)
+            if model.asset_id.startswith("denied"):
+                raise PermissionError
+            save(model)
+
+        monkeypatch.setattr(store, "save_asset", refuse_save)
+        with caplog.at_level("WARNING", logger="panel_flowdash"):
+            _editor(store=store)
+        assert store.get_asset("ok").items[0].component_id == "New/ticker"
+        assert caplog.messages == ["Skipped alias migration for 2 assets: permission denied"]
+
     def test_bad_asset_does_not_stop_migration(self, caplog):
         store = MemoryAssetStore()
         good = _old_model()
@@ -316,6 +385,12 @@ class TestAliases:
         assert "broken" in caplog.text
         assert store.get_asset("broken").revision == bad.revision
         assert store.get_asset("d").items[0].component_id == "New/ticker"
+
+    def test_cached_spec_keeps_its_own_aliases(self):
+        entry = RegistryEntry.from_app(ticker, app_id="New/ticker")
+        spec = build_component_spec(entry)
+        assert spec.aliases == entry.metadata.aliases
+        assert spec.aliases is not entry.metadata.aliases
 
     def test_validation_and_yaml_use_aliases_from_specs(self):
         specs = {

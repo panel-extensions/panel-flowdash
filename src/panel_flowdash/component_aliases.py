@@ -5,8 +5,17 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from dataclasses import replace
+from pathlib import Path
+from threading import Lock
+from weakref import WeakKeyDictionary
 
-from panel_flowdash.asset_store import AssetEdge, AssetModel, BaseAssetStore
+from panel_flowdash.asset_store import (
+    AssetConflictError,
+    AssetEdge,
+    AssetModel,
+    AssetStore,
+    BaseAssetStore,
+)
 from panel_flowdash.component_spec import (
     ComponentSpec,
     InputPort,
@@ -14,10 +23,14 @@ from panel_flowdash.component_spec import (
     declared_port_aliases,
 )
 from panel_flowdash.dataflow_engine import connection_type
+from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.port_types import ANY, normalize_port_type
 from panel_flowdash.registry import RegistryEntry
 
 logger = logging.getLogger("panel_flowdash")
+
+_file_migrations: dict[tuple[type, Path], _Migration] = {}
+_store_migrations: WeakKeyDictionary = WeakKeyDictionary()
 
 
 def component_aliases(components: Mapping[str, RegistryEntry | ComponentSpec]) -> dict[str, str]:
@@ -65,6 +78,30 @@ def resolve_edge(
         else:
             transform = form_transform(form, port, transform)
     return replace(edge, source_port=source_port, target_port=target_port, transform=transform)
+
+
+def _migration_for(store: BaseAssetStore) -> _Migration:
+    # Embedded editors may reopen the same file in every session.
+    path = None
+    if isinstance(store, AssetStore) and store._db_path not in ("", ":memory:"):
+        path = Path(store._db_path)
+    elif isinstance(store, JSONFolderAssetStore):
+        path = store.path
+    try:
+        if path is not None:
+            return _file_migrations.setdefault((type(store), path.resolve()), _Migration())
+        # SQLAssetStore shares a Database per URL and table prefix. Don't retain
+        # session-local stores or conflate independent in-memory databases.
+        return _store_migrations.setdefault(getattr(store, "db", store), _Migration())
+    except (OSError, TypeError):
+        # A custom store may not support weak references or hashing.
+        return _Migration()
+
+
+class _Migration:
+    def __init__(self):
+        self.lock = Lock()
+        self.signature: tuple | None = None
 
 
 class ComponentAliases:
@@ -121,23 +158,37 @@ class ComponentAliases:
 
     def migrate(self, store: BaseAssetStore) -> None:
         """Scan once per store and alias set, not once per browser session."""
+        if not (self.ids or self.ports) or getattr(store, "read_only", False):
+            return
         signature = (self.ids, self.ports)
-        if not (self.ids or self.ports) or getattr(store, "_migrated_aliases", None) == signature:
-            return
-        try:
-            models = store.all_assets()
-        except Exception:
-            logger.exception("Could not list assets for component alias migration")
-            return
-        count = 0
-        # Stores list the most recently saved asset first.
+        migration = _migration_for(store)
+        with migration.lock:
+            if migration.signature == signature:
+                return
+            try:
+                models = store.all_assets()
+            except Exception:
+                logger.exception("Could not list assets for component alias migration")
+                return
+            self._migrate_assets(store, models)
+            migration.signature = signature
+
+    def _migrate_assets(self, store: BaseAssetStore, models: list[AssetModel]) -> None:
+        count = denied = 0
+        # Save oldest first to preserve relative order where timestamps are precise enough.
         for model in reversed(models):
             try:
                 updated = self.resolve(model)
                 if updated is not model:
                     store.save_asset(updated)
                     count += 1
+            except AssetConflictError:
+                # Another writer saved a newer revision. Never overwrite it.
+                continue
+            except PermissionError:
+                denied += 1
             except Exception:
                 logger.exception("Could not migrate component aliases in asset %r", model.asset_id)
-        store._migrated_aliases = signature
+        if denied:
+            logger.warning("Skipped alias migration for %d assets: permission denied", denied)
         logger.info("Migrated component aliases in %d assets", count)

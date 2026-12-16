@@ -861,7 +861,7 @@ def build_component_spec(entry: RegistryEntry) -> ComponentSpec:
         title=entry.title,
         description=metadata.description,
         summary=metadata.summary,
-        aliases=metadata.aliases,
+        aliases=list(metadata.aliases),
         icon=metadata.icon,
         tags=metadata.tags,
         outputs=outputs,
