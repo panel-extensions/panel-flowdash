@@ -853,6 +853,43 @@ class TestPersonLimit:
 
 
 class TestPermissions:
+    def test_a_group_is_added_with_the_button_beside_its_field(self, sections, tmp_path):
+        form = _section(_app(tmp_path), "permissions")
+        chosen = form._widgets["admin_groups"]
+        (field,) = chosen._flowdash_parts
+        button = next(
+            obj
+            for obj in chosen._flowdash_layout.select(pn.ui.IconButton)
+            if "flowdash-names-add" in obj.css_classes
+        )
+        assert field.placeholder == "Add a group" and button.disabled
+        field._process_events({"value_input": "  ops "})
+        assert not button.disabled
+        button.clicks += 1
+        assert chosen.value == ["ops"] and field.value_input == "" and button.disabled
+        field._process_events({"value_input": "ops"})
+        field.param.trigger("enter_pressed")
+        assert chosen.value == ["ops"]
+        form.editable = False
+        field._process_events({"value_input": "eng"})
+        assert button.disabled
+
+    def test_a_new_group_is_offered_to_everyone_without_being_given_to_anyone(
+        self, sections, tmp_path
+    ):
+        form = _section(_app(tmp_path), "permissions")
+        form.add_person("dana")
+        assert form._add_group.disabled
+        form._new_group._process_events({"value_input": " analysts "})
+        assert not form._add_group.disabled
+        form._add_group.clicks += 1
+        assert form._new_group.value_input == "" and form._add_group.disabled
+        row = next(row for row in form._people.object if row["id"] == "dana")
+        assert "analysts" in row["groups"]["options"] and row["groups"]["value"] == []
+        assert "people" not in form.changes()
+        form._on_person_edit("dana", "groups", ["analysts"])
+        assert form.changes()["people"] == {"dana": {"groups": ["analysts"]}}
+
     def test_saved_permissions_apply_to_new_sessions(self, sections, tmp_path, monkeypatch):
         store = MemoryAssetStore()
         app = _app(tmp_path, store=store)

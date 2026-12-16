@@ -20,7 +20,7 @@ FONT_SIZE = {
         "font-size: 8px": 1,
         "font-size: 9px": 1,
     },
-    "ui/node_preview.py": {
+    "css/chart-preview.css": {
         # The chart thumbnail's axis labels, sized to fit its tick spacing in 112 px.
         "font-size: 9.5px": 1,
     },

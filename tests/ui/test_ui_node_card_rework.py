@@ -11,6 +11,7 @@ from panel.tests.util import wait_until
 from panel.viewable import Viewer
 
 from panel_flowdash.editor import FlowDash
+from panel_flowdash.ui.tile import Tile
 from tests.test_node_card_rework import COMPONENTS, _card
 from tests.ui.util import serve_component
 
@@ -42,6 +43,32 @@ _ALIGN_VISIBLE = """() => {
   }
   return results;
 }"""
+
+
+def test_canvas_cards_and_tiles_load_stylesheets_in_their_own_roots(page):
+    editor = FlowDash(COMPONENTS, notifications=False, node_previews=True)
+    editor.add_component("Demo/vega")
+    editor.add_component("Demo/src")
+    tile = Tile(pn.Spacer(), title="Production", label="Production", height=100)
+    serve_component(
+        page,
+        {"app": pn.Column(editor._flow, tile, sizing_mode="stretch_both")},
+        prefix="/dash",
+        suffix="/dash/app",
+    )
+
+    def sheets(selector):
+        return page.locator(selector).evaluate_all("""elements => elements.map(el =>
+            [...el.getRootNode().styleSheets].map(s => s.href).filter(url =>
+                url?.includes('/dash/static/extensions/panel-flowdash/css/')
+            ).map(url => new URL(url).pathname.split('/').pop()))""")
+
+    expect(page.locator(".fd-card")).to_have_count(2)
+    expect(page.locator(".fd-pv-chart")).to_have_css("display", "flex")
+    expect(page.locator(".fd-tile")).to_have_css("display", "flex")
+    assert sheets(".react-flow__pane") == [["canvas.css"]]
+    assert sheets(".fd-card") == [["node-card.css", "chart-preview.css"]] * 2
+    assert sheets(".fd-tile") == [["tile.css"]]
 
 
 def _selected(editor):

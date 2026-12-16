@@ -730,6 +730,18 @@ def test_the_title_is_renamed_in_place():
     assert not bar.rename.visible
 
 
+def test_the_check_beside_the_title_field_keeps_the_new_title():
+    renamed = []
+    bar = ChatBar(pn.ui.Button(label="Make a dashboard"), on_rename=renamed.append, title="Old")
+    assert not bar.save_title.visible
+    bar.start_rename()
+    assert bar.save_title.visible
+    bar.field._process_events({"value_input": "New title"})
+    bar.save_title.clicks += 1
+    assert renamed == ["New title"] and bar.heading.visible
+    assert not bar.field.visible and not bar.save_title.visible
+
+
 def test_the_outline_lists_answers_and_reports_the_one_picked():
     picked = []
     outline = ChatOutline(on_pick=picked.append)
