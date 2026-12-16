@@ -1251,6 +1251,7 @@ class _SessionRunner(AgentRunner):
         self._last_cancelled: bool = False
         self._workspace = None
         self._threads = {}
+        self._run_lock = asyncio.Lock()
 
     def select_workspace(self, key):
         # A running request still owns its transcript until the adapter has
@@ -1276,6 +1277,19 @@ class _SessionRunner(AgentRunner):
         return given or f"run-{uuid.uuid4().hex[:16]}"
 
     async def run(self, prompt=None, **kwargs):
+        # The drawer can accept a question while another workspace still owns
+        # the runner. Wait for its transcript to be saved before pinning this turn.
+        workspace = self._session._workspace
+        answering, self.answering = self.answering, None
+        async with self._run_lock:
+            if workspace != self._session._workspace:
+                self._session.app._notify(
+                    "info", "Ask cancelled the queued question because you switched workspaces."
+                )
+                return None
+            return await self._run_request(prompt, answering, kwargs)
+
+    async def _run_request(self, prompt, answering, kwargs):
         # The id is known before the run starts, so its turn, version and tile layout are
         # kept apart from those of the other surface's runner if both run at once.
         run_id = kwargs["run_id"] = self._run_id(kwargs.get("run_id"))
@@ -1336,7 +1350,6 @@ class _SessionRunner(AgentRunner):
         editor.end_turn()
         self._session.publish_user_edits()
         self.deps.start_request(prompt if isinstance(prompt, str) else None, run_id)
-        answering, self.answering = self.answering, None
         if answering is not None:
             try:
                 editor.answer_pending(answering, run_id)

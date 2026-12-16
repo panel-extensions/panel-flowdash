@@ -180,6 +180,48 @@ async def test_an_inflight_response_stays_with_its_workspace(monkeypatch):
     assert session.drawer.state.items and "Dashboard answer" in str(session.runner.messages)
 
 
+@pytest.mark.parametrize("leave_report", [False, True])
+async def test_drawer_waits_for_a_response_in_another_workspace(monkeypatch, leave_report):
+    """A queued question belongs to the report even if the user navigates again."""
+    started, finish = asyncio.Event(), asyncio.Event()
+    requests = []
+
+    async def stream(messages, info):
+        requests.append(str(messages))
+        if len(requests) == 1:
+            started.set()
+            await finish.wait()
+            yield "Dashboard answer"
+        else:
+            yield "Report answer"
+
+    store, app, session = _open(
+        monkeypatch, DASHBOARD_KIND, agent=create_agent(FunctionModel(stream_function=stream))
+    )
+    dashboard = app._current_dashboard.asset_id
+    report = store.create_asset("alice", "Weekly", kind=REPORT_KIND).asset_id
+    first = asyncio.create_task(session.runner.run("Dashboard question"))
+    await started.wait()
+    app._load_dashboard_sync(report)
+    second = asyncio.create_task(session.drawer.chat.submit("Report question"))
+    await asyncio.sleep(0)
+    assert len(requests) == 1
+    if leave_report:
+        app._load_dashboard_sync(dashboard)
+    finish.set()
+    await first
+    await second
+
+    if leave_report:
+        assert len(requests) == 1
+        assert "Report question" not in str(session.runner.messages)
+    else:
+        assert len(requests) == 2
+        assert "Report question" in requests[1]
+        assert "Dashboard question" not in requests[1] and "Dashboard answer" not in requests[1]
+        assert "Report answer" in str(session.runner.messages)
+
+
 @pytest.mark.parametrize(
     "source,target", [(REPORT_KIND, DASHBOARD_KIND), (DASHBOARD_KIND, REPORT_KIND)]
 )
