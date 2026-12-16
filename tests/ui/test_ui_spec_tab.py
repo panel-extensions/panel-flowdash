@@ -150,6 +150,23 @@ def test_narrowing_the_window_moves_the_panel_into_the_spec_tab(page):
     expect(page.locator(".fd-spec-tab .fd-code-panel")).to_have_count(0)
 
 
+def test_narrowing_after_close_replaces_the_spec_note_with_the_editor(page):
+    editor, query = make_editor()
+    page.set_viewport_size(WIDE)
+    serve_component(page, editor)
+    _select(page, editor, query)
+    page.locator(".fd-edit-spec").first.click(timeout=TIMEOUT)
+    _sidecar_tab(page, "Spec").click(timeout=TIMEOUT)
+    page.locator(".fd-code-close").click()
+    expect(page.locator(".fd-code-dock")).to_be_hidden(timeout=TIMEOUT)
+    expect(page.locator(".fd-spec-elsewhere")).to_be_visible(timeout=TIMEOUT)
+
+    page.set_viewport_size(NARROW)
+    code = page.locator(".fd-spec-tab .fd-code-panel-editor")
+    expect(code.locator(".ace_content")).to_contain_text("p_year > 2014", timeout=TIMEOUT)
+    expect(page.locator(".fd-spec-elsewhere")).to_have_count(0)
+
+
 def test_a_definition_only_node_shows_its_definition_read_only(page):
     editor, _query = make_editor()
     defined = editor.add_component("D/defined", position=(0, 300))
@@ -180,7 +197,7 @@ def test_undo_reaches_edits_made_before_a_move(page):
     expect(code.locator(".ace_content")).to_contain_text("p_year > 2014", timeout=TIMEOUT)
     code.locator(".ace_content").click()
     page.keyboard.press("ControlOrMeta+End")
-    page.keyboard.type(" and p_cap > 1")
+    page.keyboard.insert_text(" and p_cap > 1")
     draft = "p_year > 2014 and p_cap > 1"
     wait_until(lambda: editor.code_panel.code.value_input == draft, page, timeout=TIMEOUT)
 

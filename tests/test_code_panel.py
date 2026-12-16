@@ -1174,6 +1174,17 @@ class TestSpecTab:
         editor._split_view.storage.window_width = 1440
         assert panel.dock == "bottom" and editor._code_dock.visible
 
+    def test_narrowing_after_close_clears_the_spec_tab_note(self, setup):
+        editor, query = setup
+        select_on_canvas(editor._flow, node_id=query)
+        editor.open_code_panel(query, "expr")
+        editor.close_code_panel()
+        assert "fd-spec-elsewhere" in spec_tab(editor)[0].css_classes
+
+        editor._split_view.storage.window_width = 800
+        assert not editor.code_panel_open
+        assert not spec_tab(editor).objects
+
     def test_the_layout_tab_moves_it_into_the_spec_tab_and_back(self, setup):
         editor, query = setup
         select_on_canvas(editor._flow, node_id=query)
@@ -1241,7 +1252,7 @@ class TestSpecTab:
             assert in_tab != under
 
     def test_the_split_changes_only_between_docks(self, setup):
-        """The outgoing dock must not start rendering the incoming dock's editor."""
+        """Starting an Ace view in the outgoing dock can interrupt undo in the new editor."""
         editor, query = setup
         select_on_canvas(editor._flow, node_id=query)
         editor.open_code_panel(query, "expr")
