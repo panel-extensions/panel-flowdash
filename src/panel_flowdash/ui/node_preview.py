@@ -104,7 +104,6 @@ HEIGHTS = {
 }
 
 
-
 @dataclass(frozen=True)
 class Preview:
     """A rendered preview: its *kind*, its fixed *height* in px and its escaped *html*."""
