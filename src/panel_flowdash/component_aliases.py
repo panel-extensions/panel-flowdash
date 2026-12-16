@@ -88,15 +88,17 @@ class ComponentAliases:
 
     def resolve(self, model: AssetModel) -> AssetModel:
         """Copy only changed nodes and edges. Store listings can return shared models."""
+        nodes = model.nodes()
+        original_edges = model.all_edges()
         items = [
             replace(item, component_id=self.ids[item.component_id])
             if item.component_id in self.ids
             else item
-            for item in model.items
+            for item in nodes
         ]
         ids = {item.instance_id: item.component_id for item in items}
         edges = []
-        for edge in model.edges:
+        for edge in original_edges:
             source, target = ids.get(edge.source), ids.get(edge.target)
             # Don't import lazy project modules just to inspect unrelated edges.
             output = self.ports.get(source, {}).get(edge.source_port)
@@ -111,9 +113,11 @@ class ComponentAliases:
                     self._spec(target) if renamed or isinstance(output, tuple) else None,
                 )
             )
-        if items == model.items and edges == model.edges:
+        if items == nodes and edges == original_edges:
             return model
-        return replace(model, items=items, edges=edges)
+        updated = replace(model)
+        updated.replace_nodes(items, edges)
+        return updated
 
     def migrate(self, store: BaseAssetStore) -> None:
         """Scan once per store and alias set, not once per browser session."""
