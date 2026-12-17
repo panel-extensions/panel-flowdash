@@ -1082,18 +1082,30 @@ def _highlight_spec(spec):
     encoding = spec.setdefault("encoding", {})
     if not aggregate and _get_mark_type(spec) not in ("line", "area", "trail"):
         spec["transform"].extend(transforms)
-        opacity = encoding.get("opacity", {})
-        if "param" in opacity.get("condition", {}):
-            opacity = {}
-        encoding["opacity"] = {
-            **(opacity or {"value": 1}),
-            "condition": {"test": f"!({selected})", "value": 0.25},
-        }
+        # Leave the fallback to Vega-Lite so mark and theme opacity still apply.
+        opacity = encoding.setdefault("opacity", {})
+        dim = {"test": f"!({selected})", "value": 0.25}
+        condition = opacity.get("condition")
+        if condition:
+            conditions = condition if isinstance(condition, list) else [condition]
+            opacity["condition"] = [dim, *conditions]
+        else:
+            opacity["condition"] = dim
         return
     # Filter before reducing rows into aggregates or a single line path.
-    encoding.pop("opacity", None)
     mark = spec.pop("mark")
-    base = {"mark": mark, "encoding": {"opacity": {"value": 0.25}}, "transform": transforms}
+    # Do not darken translucent marks by painting the same rows twice.
+    active = (
+        f"(length(data('{_BRUSHES}')) && data('{_BRUSHES}')[0].active) || "
+        f"(length(data('{_SHAPES}')) && data('{_SHAPES}')[0].mask)"
+    )
+    # Keep any opacity field in the group-by, even on the hidden layer, so
+    # its totals do not change the shared axis domain.
+    background = {
+        **encoding.get("opacity", {}),
+        "condition": [{"test": active, "value": 0.25}, {"test": "true", "value": 0}],
+    }
+    base = {"mark": mark, "encoding": {"opacity": background}, "transform": transforms}
     foreground = {"mark": mark, "transform": [{"filter": selected}, *transforms]}
     if params := spec.pop("params", None):
         base["params"] = params

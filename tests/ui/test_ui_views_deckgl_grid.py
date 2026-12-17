@@ -23,6 +23,15 @@ expect = pytest.importorskip("playwright.sync_api").expect
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
 
+def _check_lasso_toggle(page, check):
+    page.locator(".vega-embed canvas, .vega-embed svg.marks").first.wait_for(timeout=15000)
+    # evaluate awaits the SVG promise before wait_until checks the result.
+    wait_until(lambda: page.evaluate(check, False), page, timeout=10000)
+    for active in (True, False):
+        page.get_by_text("Lasso", exact=True).click()
+        wait_until(lambda active=active: page.evaluate(check, active), page, timeout=10000)
+
+
 @pytest.mark.parametrize(
     "projected,geometry",
     [
@@ -76,7 +85,6 @@ def test_lasso_highlights_resident_charts_and_clears_in_place(page, projected, g
     serve_component(
         page, pn.Column(button, pn.Row(chart, deck, grid, height=350, sizing_mode="stretch_width"))
     )
-    page.locator(".vega-embed canvas, .vega-embed svg.marks").first.wait_for(timeout=15000)
     check = """async active => {
       const models = [...Bokeh.documents[0].all_models]
       const map = models.find(m => m.type.endsWith('DeckGLPlot'))
@@ -87,15 +95,44 @@ def test_lasso_highlights_resident_charts_and_clears_in_place(page, projected, g
       window.chartView ??= view
       const svg = new DOMParser().parseFromString(await view.toSVG(), 'image/svg+xml')
       const marks = [...svg.querySelectorAll('.role-mark [aria-label]')]
-      const count = marks.filter(m => +m.getAttribute('opacity') === 1).length
+      const count = marks.filter(m => +(m.getAttribute('opacity') ?? 1) > 0.25).length
       return view === window.chartView && marks.length === 5 && map.layers[0].data.length === 5 &&
         (active ? count === 2 && mask.data.left.length > 0 && map.layers[1]?.data.length === 2
                 : count === 5 && mask.data.left.length === 0 && map.layers.length === 1)
     }"""
-    page.wait_for_function(check, arg=False)
-    for active in (True, False):
-        page.get_by_text("Lasso", exact=True).click()
-        page.wait_for_function(check, arg=active, timeout=10000)
+    _check_lasso_toggle(page, check)
+
+
+def test_lasso_alone_dims_the_full_line_behind_the_selected_segment(page):
+    from panel_flowdash import from_geometry
+    from panel_flowdash.views import VegaLite
+
+    chart = VegaLite(
+        data=pl.DataFrame({"x": range(5), "y": range(5)}),
+        spec={
+            "mark": "line",
+            "encoding": {axis: {"field": axis, "type": "quantitative"} for axis in ("x", "y")},
+        },
+    )
+    lasso = from_geometry({"type": "poly", "x": [-1, -1, 6], "y": [-1, 6, -1]}, "x", "y")
+    button = pn.widgets.Toggle(label="Lasso")
+
+    def brush(event):
+        chart.__flowdash_apply_selections__([lasso] if event.new else [])
+
+    button.param.watch(brush, "value")
+    serve_component(page, pn.Column(button, chart))
+    check = """async active => {
+      const model = [...Bokeh.documents[0].all_models].find(m => m.type.endsWith('VegaPlot'))
+      const view = Bokeh.index.find_one_by_id(model.id)?.vega_view
+      if (!view) return false
+      const svg = new DOMParser().parseFromString(await view.toSVG(), 'image/svg+xml')
+      const [base, selected] = svg.querySelectorAll('.role-mark path')
+      return +base.getAttribute('opacity') === (active ? 0.25 : 0) &&
+        base.getAttribute('d').split('L').length === 5 &&
+        selected.getAttribute('d').split('L').length === (active ? 3 : 5)
+    }"""
+    _check_lasso_toggle(page, check)
 
 
 def test_brush_updates_resident_map_and_grid_without_resending_data(page):
