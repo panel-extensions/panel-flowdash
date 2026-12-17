@@ -203,9 +203,12 @@ def _check_v4_after_rename(store):
 
 
 class TestModel:
-    def test_an_old_dict_reads_its_dashboard_id(self):
-        model = AssetModel.from_dict({**WIND, "dashboard_id": "fleet", "user_id": "alice"})
+    @pytest.mark.parametrize("version", [3, 4])
+    def test_an_old_dict_reads_its_dashboard_id(self, version):
+        data = {**WIND, "version": version, "dashboard_id": "fleet", "user_id": "alice"}
+        model = AssetModel.from_dict(data)
         assert model.asset_id == "fleet"
+        assert model.version == MODEL_VERSION
         assert "dashboard_id" not in model.to_dict()
 
     def test_the_new_key_wins_over_the_old(self):

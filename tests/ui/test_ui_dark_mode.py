@@ -43,7 +43,7 @@ def _serve(page, editor, dark):
 
 
 def test_split_and_canvas_follow_the_dark_theme(page):
-    editor, _query = make_editor(mode="split")
+    editor, _query = make_editor(mode="dashboard", split=True)
     _serve(page, editor, dark=True)
     expect(page.locator(".react-flow__edge-path").first).to_be_attached(timeout=15000)
     # Light lines on the dark page, not React Flow's #3e3e3e or splitjs's #e0e0e0.

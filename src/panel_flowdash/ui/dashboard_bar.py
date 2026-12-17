@@ -434,20 +434,6 @@ class DashboardBar(Viewer):
         is set. A host that provides a Share button should hide it on phones.""",
     )
 
-    report_source = param.Callable(
-        default=None,
-        doc="""
-        Legacy callback called with an opened report; returns the title of the
-        dashboard it was made from, or None. Used when ``related_assets`` is unset.""",
-    )
-
-    on_open_source = param.Callable(
-        default=None,
-        doc="""
-        Legacy callback called with no arguments when the user follows a
-        report's link back to its source dashboard.""",
-    )
-
     lineage = param.Callable(
         default=None,
         doc="""
@@ -483,7 +469,6 @@ class DashboardBar(Viewer):
         super().__init__(**params)
         editor = self.editor
         self._saved_at: str | None = None
-        self._source_title: str | None = None
         self._related: list[RelatedAsset] = []
         # The asset `_related` was loaded for, and a count of loads, so the report
         # view and the breadcrumb can reuse it instead of scanning the store again.
@@ -838,24 +823,6 @@ class DashboardBar(Viewer):
         self.health.param.watch(self._sync_view_meta, ["tiles"])
 
     @property
-    def on_standalone_report(self):
-        """Legacy alias for :attr:`on_create_report`."""
-        return self.on_create_report
-
-    @on_standalone_report.setter
-    def on_standalone_report(self, callback):
-        self.on_create_report = callback
-
-    @property
-    def may_make_standalone_report(self):
-        """Legacy alias for :attr:`may_copy`."""
-        return self.may_copy
-
-    @may_make_standalone_report.setter
-    def may_make_standalone_report(self, callback):
-        self.may_copy = callback
-
-    @property
     def in_header(self) -> bool:
         """Whether a host header shows the lead and actions in place of the bar's own row."""
         return self.placement == "header" and self.layout == "compact"
@@ -1051,25 +1018,16 @@ class DashboardBar(Viewer):
 
     def _related_menu_items(self) -> list[dict]:
         """Entries navigating to related dashboards and reports linked by source/copied_from."""
-        editor = self.editor
-        if self._related and self.on_open_asset is not None:
-            return [
-                {
-                    "label": rel.label,
-                    "icon": rel.icon,
-                    "action": f"open_sibling:{rel.asset_id}",
-                }
-                for rel in self._related
-            ]
-        if self._source_title and self.on_open_source is not None and editor.is_report:
-            return [
-                {
-                    "label": f"Dashboard: {self._source_title}",
-                    "icon": "dashboard",
-                    "action": "open_source",
-                }
-            ]
-        return []
+        if self.on_open_asset is None:
+            return []
+        return [
+            {
+                "label": rel.label,
+                "icon": rel.icon,
+                "action": f"open_sibling:{rel.asset_id}",
+            }
+            for rel in self._related
+        ]
 
     def _menu_items(self) -> list[dict]:
         """Entries of the overflow menu on every screen."""
@@ -1153,9 +1111,7 @@ class DashboardBar(Viewer):
             self.editor._clear_dialog.open = True
         elif action == "settings":
             self.editor._settings_view.show("general")
-        elif (
-            action in ("create_report", "standalone_report") and self.on_create_report is not None
-        ):
+        elif action == "create_report" and self.on_create_report is not None:
             self.on_create_report()
         elif action == "create_dashboard" and self.on_create_dashboard is not None:
             self.on_create_dashboard()
@@ -1165,8 +1121,6 @@ class DashboardBar(Viewer):
             self.on_embedded_report()
         elif action == "back_to_dashboard":
             self.editor.surface = "workspace"
-        elif action == "open_source" and self.on_open_source is not None:
-            self.on_open_source()
 
     # ------------------------------------------------------------------
     # State
@@ -1316,20 +1270,12 @@ class DashboardBar(Viewer):
 
     def _sync_sibling_chip(self):
         """Update the top-bar sibling link chip from the cached related siblings."""
-        editor = self.editor
         if self._related and self.on_open_asset is not None:
             primary = self._related[0]
             self._primary_sibling_id = primary.asset_id
             self.sibling_chip.param.update(
                 label=primary.label,
                 icon=primary.icon,
-                visible=True,
-            )
-        elif self._source_title and self.on_open_source is not None and editor.is_report:
-            self._primary_sibling_id = None
-            self.sibling_chip.param.update(
-                label=f"Dashboard: {self._source_title}",
-                icon="dashboard",
                 visible=True,
             )
         else:
@@ -1339,8 +1285,6 @@ class DashboardBar(Viewer):
     def _on_sibling_chip_click(self, _event):
         if self._primary_sibling_id and self.on_open_asset is not None:
             self.on_open_asset(self._primary_sibling_id)
-        elif self.on_open_source is not None:
-            self.on_open_source()
 
     def _sync_lead(self):
         row = not self.in_header
@@ -1440,12 +1384,6 @@ class DashboardBar(Viewer):
 
     def _on_dashboard_changed(self, _event):
         self._saved_at = None
-        editor = self.editor
-        self._source_title = (
-            self.report_source(editor.dashboard)
-            if editor.is_report and self.related_assets is None and self.report_source is not None
-            else None
-        )
         self._load_related()
         self.sync()
 

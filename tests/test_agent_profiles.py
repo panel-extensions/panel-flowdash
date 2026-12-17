@@ -134,11 +134,9 @@ def test_the_profile_of_a_run_follows_the_agent_and_the_open_asset(ops, surface,
     assert run_profile(ops, surface) == profile
 
 
-def test_the_former_surfaces_stand_for_their_profiles():
-    assert as_profiles("assistant") == ("dashboard_edit", "report_edit", "report_insert")
-    assert as_profiles(["explore"]) == ("chat", "explore")
-    assert as_profiles(["report_insert", "chat"]) == ("chat", "report_insert")
-    assert AgentTools(surfaces=("assistant", "explore")).surfaces == PROFILES
+def test_agent_tools_validate_and_order_profiles():
+    assert as_profiles(["report_insert", "chat", "chat"]) == ("chat", "report_insert")
+    assert AgentTools(surfaces="explore").surfaces == ("explore",)
     assert AgentTools().surfaces == PROFILES
     with pytest.raises(ValueError, match="surfaces must be among"):
         AgentTools(surfaces=("drawer",))
@@ -173,9 +171,9 @@ def test_extension_tools_are_offered_to_runs_of_their_profiles():
 
     assert offered("dashboard_edit") == {"on_dashboards", "everywhere"}
     assert offered("report_insert") == {"on_reports", "everywhere"}
-    assert offered("chat") == {"everywhere", "asking", "chatting"}
+    assert offered("chat") == {"everywhere", "chatting"}
     assert offered("explore") == {"everywhere", "asking"}
-    # The former surface "assistant" stands for its first profile.
+    # for_run still accepts "assistant" from SURFACES in place of a run profile.
     assert offered("assistant") == offered("dashboard_edit")
 
 

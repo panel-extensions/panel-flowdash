@@ -437,7 +437,7 @@ def test_every_control_is_reachable_with_the_inspector_open(page, width):
 
 def test_split_tab_keeps_the_header_in_the_window(page):
     editor, query = make_editor()
-    editor.mode = "split"
+    editor.param.update(mode="dashboard", split=True)
     page.set_viewport_size({"width": 1440, "height": 900})
     serve_component(page, editor)
     page.locator(f".react-flow__node[data-id='{query}']").click()

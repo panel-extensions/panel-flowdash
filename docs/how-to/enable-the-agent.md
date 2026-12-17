@@ -246,9 +246,9 @@ chat or the Ask home), `explore` (questions about the open dashboard or report),
 `dashboard_edit`, `report_edit` and `report_insert` (inserting at one place in a
 report). `AgentTools` adds instructions that are given only where the toolset is
 offered, `surfaces` naming the profiles to offer it in, e.g. `("dashboard_edit",)`
-for a filter control only a dashboard has (`"assistant"` still names the three editing
-profiles and `"explore"` both `chat` and `explore`), and `places`, the component each tool places: calling one
-whose component is sensitive needs the person's approval, as `add_node` of it does.
+for a filter control only a dashboard has. Use `("chat", "explore")` for both kinds of
+questions. In `places`, name the component each tool places. Calling a tool that places
+a sensitive component needs the person's approval, as `add_node` of it does.
 A tool may place a sensitive component only if it declares it there: the operations
 refuse any other sensitive component it tries to place, or to bring in by replacing
 the dashboard's YAML, so an undeclared placement never skips the approval.

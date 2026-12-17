@@ -460,7 +460,7 @@ class TestCanvasViewCommands:
         app._editor.mode = "dashboard"
         assert "action:previews" not in _ids(controller)
         assert "action:collapse_all" not in _ids(controller)
-        app._editor.mode = "split"
+        app._editor.param.update(mode="dashboard", split=True)
         assert "action:collapse_all" in _ids(controller)
 
     async def test_collapse_all_needs_nodes(self, app):

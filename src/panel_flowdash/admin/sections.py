@@ -66,6 +66,13 @@ def _admin_entry(name: str, app: t.Any) -> str:
     return namespaced_entry(name, signed_in=bool(identity and identity.oauth_user))
 
 
+def _edit_workspace(mode: str) -> str | None:
+    if mode == "dashboard":
+        app = current_app()
+        return "split" if app is not None and app.editor_options.get("split") else "layout"
+    return "dataflow" if mode == "wiring" else None
+
+
 def _home_options() -> dict[str, t.Any]:
     options: dict[str, t.Any] = {"Dashboard grid": ""}
     app = current_app()
@@ -150,7 +157,7 @@ GENERAL_GROUPS = (
                 options={"Dataflow": "dataflow", "Layout": "layout", "Split": "split"},
                 default="dataflow",
                 target="editor_options.mode",
-                from_target={"wiring": "dataflow", "dashboard": "layout", "split": "split"}.get,
+                from_target=_edit_workspace,
             ),
             Setting(
                 "home_dashboard",
@@ -471,7 +478,7 @@ def _font_stack(name: str) -> str:
 
 # How a setting's value becomes its target parameter's value; others are used as they are.
 CONVERT: dict[str, Callable[[t.Any], t.Any]] = {
-    "edit_workspace": {"dataflow": "wiring", "layout": "dashboard", "split": "split"}.get,
+    "edit_workspace": {"dataflow": "wiring", "layout": "dashboard", "split": "dashboard"}.get,
     "live_values": lambda value: "none" if value == "off" else value,
     "history_max_mb": lambda value: None if value is None else int(value * _MB),
     "explore": lambda value: False if value == "read_only" else None,
@@ -510,6 +517,12 @@ def project_overrides(project: Project | None, in_code: Callable[[str], bool]) -
                 value = resolve_image(value, _project_directory(project))
                 if value is None:
                     continue
+            if (
+                key == "edit_workspace"
+                and value == "split"
+                and not in_code("editor_options.split")
+            ):
+                overrides["editor_options.split"] = True
             overrides[setting.target] = CONVERT.get(key, lambda v: v)(value)
     return overrides
 
