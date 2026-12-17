@@ -49,10 +49,11 @@ const LEAVING = "\0"
 const sectionOf = (path) => (path ?? "").split("/").filter(Boolean)[0] ?? ""
 
 // The elements under *node* with *className*, looking into shadow roots.
-const findAll = (node, className, found = []) => {
+const findAll = (node, className, observer = null, found = []) => {
+  observer?.observe(node, {childList: true, subtree: true})
   for (const el of node.querySelectorAll("*")) {
     if (el.classList.contains(className)) { found.push(el) }
-    if (el.shadowRoot) { findAll(el.shadowRoot, className, found) }
+    if (el.shadowRoot) { findAll(el.shadowRoot, className, observer, found) }
   }
   return found
 }
@@ -63,7 +64,7 @@ const UNRENDERED = new Set(["STYLE", "LINK", "SCRIPT", "TEMPLATE"])
 // navigation up to *content*, across shadow roots. Hiding them leaves the
 // navigations in view, which hiding an ancestor could not: `opacity` cannot be
 // undone below it, and Panel's panes set `visibility: visible` on their own.
-const besides = (navs, content) => {
+const besides = (navs, content, observer = null) => {
   const path = new Set()
   for (const nav of navs) {
     let node = nav
@@ -75,6 +76,7 @@ const besides = (navs, content) => {
   }
   const found = new Set()
   for (const node of path) {
+    observer?.observe(node.parentNode, {childList: true})
     for (const sibling of node.parentNode.children) {
       if (!path.has(sibling) && !UNRENDERED.has(sibling.tagName)) { found.add(sibling) }
     }
@@ -190,6 +192,24 @@ export function render({ model, el }) {
     return findAll(content, SECTION_NAV_CLASS)
   }
 
+  // A section can replace its whole row before the server ends the loading
+  // state. Watch the path to its navigation across the intervening shadow roots.
+  const sectionChanges = new MutationObserver(() => {
+    if (keptNav.some(nav => !nav.isConnected)) {
+      // Watch the whole subtree while Panel mounts the new row in stages.
+      // Once the nav reappears, keepSectionNav narrows the watch to its path.
+      const content = root.querySelector(".main-content")
+      if (!content) { return }
+      const navs = findAll(content, SECTION_NAV_CLASS, sectionChanges)
+      if (!navs.length) { return }
+      for (const nav of keptNav) { observer?.unobserve(nav) }
+      keptNav = navs
+      for (const nav of keptNav) { observer?.observe(nav) }
+    }
+    keepSectionNav()
+    place()
+  })
+
   // A section's own navigation stays in view while another of its pages loads,
   // so only the page beside it is hidden.
   const keepSectionNav = () => {
@@ -197,7 +217,8 @@ export function render({ model, el }) {
     const content = root?.querySelector(".main-content")
     const within = next !== null && content != null && sectionOf(next) === sectionOf(shownPath)
     const navs = !within ? [] : keptNav.length && keptNav.every((nav) => nav.isConnected) ? keptNav : navSearched ? [] : search(content)
-    const hide = navs.length ? besides(navs, content) : []
+    sectionChanges.disconnect()
+    const hide = navs.length ? besides(navs, content, sectionChanges) : []
     keptNav = hide.length ? navs : []
     for (const el of [...hiddenBeside.keys()]) {
       if (!hide.includes(el)) { restore(el) }
@@ -261,6 +282,7 @@ export function render({ model, el }) {
     clearTimeout(spinnerTimer)
     clearTimeout(slowTimer)
     observer?.disconnect()
+    sectionChanges.disconnect()
     observer = null
     window.removeEventListener("resize", place)
     for (const el of [...hiddenBeside.keys()]) { restore(el) }

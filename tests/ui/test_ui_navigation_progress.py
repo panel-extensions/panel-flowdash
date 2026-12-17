@@ -540,6 +540,36 @@ def test_a_sections_navigation_stays_in_view_while_another_of_its_pages_loads(
     assert all(frame["nav"] for frame in frames)
 
 
+def test_a_replacement_section_stays_covered_until_loading_ends(page, tmp_path, monkeypatch):
+    """The new row can reach the browser before the end of loading."""
+    _serve_sections(page, tmp_path, "/data/turbines")
+    end = FlowDashApp._end_navigation
+    pending = []
+
+    def hold(app, request):
+        pending.append((pn.state.curdoc, app, request))
+
+    monkeypatch.setattr(FlowDashApp, "_end_navigation", hold)
+    _SECTIONS["data"]["next"](page)
+    title = page.locator(".data-title", has_text="sites")
+    title.wait_for(state="attached")
+    bar = page.locator(".fd-nav-bar")
+    expect(bar).to_be_visible()
+    nav = page.locator(".data-nav")
+    expect(nav).to_be_visible()
+    # The Markdown pane sets visibility on its own children. Opacity covers them too.
+    expect(title).to_have_css("opacity", "0")
+    wait_until(lambda: bool(pending), page)
+    # The bar must follow the replacement navigation even without a window resize.
+    nav.evaluate("el => el.style.minWidth = '320px'")
+    expect(nav).to_have_css("width", "320px")
+    right = nav.evaluate("el => el.getBoundingClientRect().right")
+    wait_until(lambda: bar.bounding_box()["x"] == pytest.approx(right, abs=0.5), page)
+    doc, app, request = pending.pop()
+    doc.add_next_tick_callback(lambda: end(app, request))
+    expect(title).to_have_css("opacity", "1")
+
+
 @pytest.mark.parametrize("section", list(_SECTIONS))
 def test_a_sections_navigation_shows_once_and_stays_when_entering_it(
     page, tmp_path, slow_pages, section
