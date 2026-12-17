@@ -5,8 +5,10 @@ from __future__ import annotations
 import base64
 import html
 import itertools
+import math
 from string import Template
 
+from panel_flowdash.auto_layout import TILE_GUTTER
 from panel_flowdash.export.document import (
     KPI,
     Block,
@@ -77,8 +79,8 @@ figcaption, .fd-caption { color: var(--fd-muted); font-size: ${small}; margin-to
   break-inside: avoid;
 }
 .fd-compact { container-type: inline-size; margin: 16px 0; }
-.fd-compact > div { display: flex; flex-wrap: wrap; gap: 12px; }
-.fd-compact > div > div { flex: 1 1 160px; min-width: 0; }
+.fd-compact > div { display: grid; gap: ${tile_gap}px; }
+.fd-compact > div > div { min-width: 0; overflow-wrap: anywhere; }
 .fd-compact .fd-kpis { margin: 0; }
 .fd-kpi-label { color: var(--fd-muted); font-size: ${small}; }
 .fd-kpi-value { font-size: ${title_lg}; line-height: 1.2; }
@@ -106,6 +108,7 @@ pre { background: var(--fd-panel); padding: 12px; border-radius: ${radius_sm}px;
 }
 """).substitute(
     main_width=WIDTH["reading"] + 2 * GUTTER["wide"],
+    tile_gap=TILE_GUTTER,
     gutter=GUTTER["wide"],
     title_lg=TYPE["title-lg"].size,
     title_md=TYPE["title-md"].size,
@@ -255,14 +258,38 @@ def provenance_html(document: ExportDocument) -> str:
     )
 
 
+def _compact_css(group: CompactGroup) -> str:
+    """Match TileGrid's compactRows at each width of the reading column."""
+    selector = f".fd-group-{group.index}"
+    gap = TILE_GUTTER
+    rules = []
+    # Report blocks span the reading column. Saved dashboard percentages
+    # determine which tiles share a row, not how wide the report draws them.
+    columns = math.ceil((WIDTH["reading"] + gap) / (group.maximum + gap))
+    for n in range(1, columns + 1):
+        lower = max(group.maximum, (n - 1) * (group.maximum + gap) - gap)
+        minimum = n * (group.minimum + gap) - gap
+        # Counting from the end starts each full line in column one, so
+        # only the first line can be short.
+        rules.append(f"""
+@container (width > {lower:g}px) and (width >= {minimum}px) {{
+  {selector} {{
+    grid-template-columns: repeat({n}, minmax(0, {group.maximum}px));
+    justify-content: space-between;
+  }}
+  {selector} > * {{ grid-column: auto; }}
+  {selector} > :where(:nth-last-child({n}n)) {{ grid-column: 1; }}
+}}""")
+    return "".join(rules)
+
+
 def write_html(document: ExportDocument) -> str:
     """Return *document* as one self-contained HTML page, with a print stylesheet."""
     body = _blocks(document.blocks, 1, document.compact_groups)
     styles = STYLESHEET
     if document.compact_groups:
         css = "".join(
-            group.css(f".fd-group-{group.index}")
-            for group in dict.fromkeys(document.compact_groups.values())
+            _compact_css(group) for group in dict.fromkeys(document.compact_groups.values())
         )
         styles += f"@media screen {{{css}}}"
     return (

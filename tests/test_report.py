@@ -567,6 +567,10 @@ layout:
         view.sync()
         (row,) = view._blocks.objects
         assert row.objects == [view._node_wrappers[i] for i in "abc"]
+        assert row.compact_rows
+        assert all("max_width" not in entry for entry in row.layout)
+        view.sync()
+        assert view._blocks.objects == [row]
 
     def test_values_are_marked_as_chips_and_stay_literal(self, editor):
         html = render_report_text(editor, "In {{ m.label }} x", value_class="v")

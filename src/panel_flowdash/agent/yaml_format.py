@@ -83,7 +83,7 @@ GROUP_KEYS = ("label", "collapsed")
 TURN_KEYS = ("id", "actor", "at", "run", "question", "summary", "status")
 EDGE_KEYS = ("from", "to", "transform")
 LAYOUT_KEYS = ("tiles", "reference_width", "breakpoints", "responsive")
-TILE_KEYS = ("node", "width", "height", "visible", "framed", "area")
+TILE_KEYS = ("node", "width", "max_width", "height", "visible", "framed", "area")
 # The report's keys, and those of its blocks: one kind key, the keys of that
 # kind and the keys every block may have, see panel_flowdash.report.
 REPORT_BLOCK_KEYS = {kind: (kind, *keys, *COMMON_BLOCK_KEYS) for kind, keys in BLOCK_KEYS.items()}
@@ -855,7 +855,7 @@ def _layout_entries(
             _fail(f"{tile_path}.node", f"names no node: {name!r}.")
         _unknown_keys(tile, keys, tile_path)
         entry = {k: copy.deepcopy(v) for k, v in tile.items() if k in keys and k != "node"}
-        for key in ("width", "height"):
+        for key in ("width", "max_width", "height"):
             if key in entry and entry[key] is not None:
                 _number(entry[key], f"{tile_path}.{key}")
         if entry.get("framed", False) is None:

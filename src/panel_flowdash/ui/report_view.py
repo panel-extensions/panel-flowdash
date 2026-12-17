@@ -32,7 +32,9 @@ import panel as pn
 import param
 from panel.custom import JSComponent
 from panel.viewable import Viewable, Viewer
+from panel_tiles import TileGrid
 
+from panel_flowdash.auto_layout import TILE_GUTTER
 from panel_flowdash.global_filters import filter_label
 from panel_flowdash.report import (
     CompactGroup,
@@ -1298,6 +1300,7 @@ class ReportView(Viewer):
             warning,
             block.get("height"),
             tile_layout.tile_entry(editor, instance_id).get("height"),
+            instance_id in self._compact_groups,
         )
         cached = self._wrappers.get(key)
         if cached is not None:
@@ -1335,6 +1338,18 @@ class ReportView(Viewer):
         else:
             wrapper = self._section(
                 *objects, step=3, css_classes=classes, stylesheets=[stylesheet("report-selected")]
+            )
+        if instance_id in self._compact_groups:
+            # Paper and Column inherit horizontal stretching from their children.
+            # Give TileGrid a cell it can measure independently of that sizing.
+            minimum = editor._tile_box(item).min_size.get("width")
+            wrapper = pn.FlexBox(
+                wrapper,
+                margin=0,
+                sizing_mode=None,
+                min_width=minimum + TILE_GUTTER if minimum else None,
+                css_classes=["fd-report-cell"],
+                stylesheets=[stylesheet("report-selected")],
             )
         wrapper.tags = [kind]
         self._wrappers[key] = wrapper
@@ -1544,9 +1559,9 @@ class ReportView(Viewer):
     def _rows(
         self, objects: list[Viewable], existing: list[Viewable] | None = None
     ) -> list[Viewable]:
-        """Group capped rows and keep the usual KPI strips everywhere else."""
-        groups = {
-            wrapper: self._compact_groups[iid]
+        """Keep the usual KPI strips outside compact groups."""
+        nodes = {
+            wrapper: iid
             for iid, wrapper in self._node_wrappers.items()
             if iid in self._compact_groups
         }
@@ -1554,12 +1569,12 @@ class ReportView(Viewer):
         existing_rows = {
             tuple(id(child) for child in obj.objects): obj
             for obj in (existing or ())
-            if isinstance(obj, pn.FlexBox) and "fd-report-kpis" in obj.css_classes
+            if isinstance(obj, (pn.FlexBox, TileGrid)) and "fd-report-kpis" in obj.css_classes
         }
 
         def row_kind(obj):
-            if obj in groups:
-                return groups[obj]
+            if obj in nodes:
+                return self._compact_groups[nodes[obj]]
             if "kpi" in obj.tags:
                 return "kpi"
             return None
@@ -1569,11 +1584,39 @@ class ReportView(Viewer):
             if kind is None or (kind == "kpi" and len(run) == 1):
                 rows.extend(run)
                 continue
+            key = tuple(id(obj) for obj in run)
+            row = existing_rows.get(key)
+            if isinstance(kind, CompactGroup):
+                # The report starts with one block per line, regardless of the
+                # percentages that determined group membership on the dashboard.
+                layout = []
+                for obj in run:
+                    entry = tile_layout.tile_entry(self.editor, nodes[obj])
+                    spec = {"width": 100}
+                    if "max_width" in entry:
+                        spec["max_width"] = entry["max_width"]
+                    layout.append(spec)
+                if row is None:
+                    row = TileGrid(
+                        objects=run,
+                        layout=layout,
+                        layout_mode="rows",
+                        compact_rows=True,
+                        card=False,
+                        editable=False,
+                        gap=TILE_GUTTER,
+                        margin=0,
+                        sizing_mode="stretch_width",
+                        stylesheets=[stylesheet("grid-content")],
+                        css_classes=["fd-report-kpis"],
+                    )
+                elif row.layout != layout:
+                    row.layout = layout
+                rows.append(row)
+                continue
             for obj in run:
                 if obj.styles.get("flex") != "1 1 140px" or obj.styles.get("min-width") != "0":
                     obj.styles = {**obj.styles, "flex": "1 1 140px", "min-width": "0"}
-            key = tuple(id(obj) for obj in run)
-            row = existing_rows.get(key)
             if row is None:
                 row = pn.FlexBox(
                     *run,
@@ -1584,13 +1627,6 @@ class ReportView(Viewer):
                     sizing_mode="stretch_width",
                     css_classes=["fd-report-kpis"],
                 )
-            stylesheets = []
-            if isinstance(kind, CompactGroup):
-                stylesheets = [
-                    ":host { container-type: inline-size; }" + kind.css('[id^="flexbox"]')
-                ]
-            if row.stylesheets != stylesheets:
-                row.stylesheets = stylesheets
             rows.append(row)
         return rows
 

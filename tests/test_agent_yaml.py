@@ -339,7 +339,17 @@ class TestValidate:
             "flowdash: 1\nnodes:\n  a: {component: T/number}\n"
             "layout:\n  tiles:\n    - {node: a, colour: red}\n"
         ) == [
-            "layout.tiles[0]: unknown key 'colour'; expected node, width, height, visible, framed, area."
+            "layout.tiles[0]: unknown key 'colour'; expected node, width, max_width, height, visible, framed, area."
+        ]
+
+    def test_compact_limit_is_in_pixels_not_percent(self):
+        doc = (
+            "flowdash: 1\nnodes:\n  a: {component: T/number}\n"
+            "layout:\n  tiles:\n    - node: a\n      max_width: "
+        )
+        assert _validate(doc + "240") == []
+        assert _validate(doc + "-5") == [
+            "layout.tiles[0].max_width: must be a positive pixel width, got -5."
         ]
 
     def test_unknown_component_suggests_a_close_match(self):

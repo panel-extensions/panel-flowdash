@@ -35,8 +35,11 @@ def _items(page):
     return page.locator(".muuri-grid-item").evaluate_all(_ITEMS)
 
 
-def _assert_compact_lines(boxes, left, width, columns, counts):
-    step = (width + TILE_GUTTER) / columns
+def _assert_compact_lines(boxes, left, width, tile_width):
+    columns = int((width + TILE_GUTTER) // (tile_width + TILE_GUTTER))
+    full, first = divmod(len(boxes), columns)
+    counts = ([first] if first else []) + [columns] * full
+    step = (width - tile_width) / (columns - 1) if columns > 1 else 0
     top = -1
     start = 0
     for count in counts:
@@ -46,7 +49,7 @@ def _assert_compact_lines(boxes, left, width, columns, counts):
         for i, box in enumerate(line):
             assert box["y"] == pytest.approx(top, abs=1)
             assert box["x"] == pytest.approx(left + i * step, abs=1)
-            assert box["width"] == pytest.approx(step - TILE_GUTTER, abs=1)
+            assert box["width"] == pytest.approx(tile_width, abs=1)
         start += count
     assert start == len(boxes)
 
@@ -82,8 +85,9 @@ def test_compact_groups_restart_after_a_mixed_row_in_dashboard_report_and_html(p
     wait_until(lambda: frames[0].bounding_box()["width"] <= KPI_MAX_WIDTH, page)
     after = stable_boxes(frames, page)
     left, width = before[0]["x"], before[7]["width"] * 2 + TILE_GUTTER
-    _assert_compact_lines(after[:7], left, width, 6, [1, 6])
-    _assert_compact_lines(after[9:], left, width, 6, [4])
+    # The KPI's 150 px minimum is wider than its short label and value.
+    _assert_compact_lines(after[:7], left, width, 150)
+    _assert_compact_lines(after[9:], left, width, 150)
     for i in (7, 8):
         assert after[i]["width"] == before[i]["width"]
         assert after[i]["x"] == before[i]["x"]
@@ -104,14 +108,65 @@ def test_compact_groups_restart_after_a_mixed_row_in_dashboard_report_and_html(p
         boxes = stable_boxes(cards, page)
         left, width = boxes[7]["x"], boxes[7]["width"]
         assert width > 800
-        _assert_compact_lines(boxes[:7], left, width, 3, [1, 3, 3])
-        _assert_compact_lines(boxes[8:], left, width, 3, [1, 3])
+        # The live report measures each card; HTML uses the declared KPI width.
+        tile_width = boxes[0]["width"] if selector == ".fd-report-kpi" else 280
+        assert 150 <= tile_width <= 280
+        _assert_compact_lines(boxes[:7], left, width, tile_width)
+        _assert_compact_lines(boxes[8:], left, width, tile_width)
         if selector == ".fd-report-kpi":
             page.set_content(export_report(editor, "html").data.decode())
 
     page.set_viewport_size({"width": 640, "height": 1000})
     boxes = stable_boxes(cards[:8], page)
-    _assert_compact_lines(boxes[:7], boxes[7]["x"], boxes[7]["width"], 2, [1, 2, 2, 2])
+    _assert_compact_lines(boxes[:7], boxes[7]["x"], boxes[7]["width"], 280)
+
+
+@pytest.mark.parametrize("surface", ["workspace", "report"])
+@pytest.mark.parametrize(
+    "note", ["Preliminary", "Preliminary results for the current financial quarter"]
+)
+def test_compact_rows_measure_the_widest_view_without_a_layout_cap(page, surface, note):
+    @register(page=False, component=True, title="Reading", tags=["indicator"])
+    def fixed(config):
+        return pn.pane.Markdown("42", width=210, margin=0)
+
+    page.set_viewport_size({"width": 1320, "height": 1200})
+    editor = FlowDash(
+        {"Test/Reading": fixed}, notifications=False, editable=False, compact_rows=True
+    )
+    items = [
+        AssetItem("a", KPI),
+        AssetItem("b", "Text/Markdown", config={"text": "This quarter"}),
+        AssetItem("c", "Test/Reading"),
+        AssetItem("d", "Text/Notes", config={"text": note}),
+        *(AssetItem(i, KPI) for i in "efg"),
+    ]
+    editor.load_model(
+        AssetModel(
+            asset_id="d1",
+            user_id="alice",
+            title="Results",
+            items=items,
+            tile_layout=[
+                {"instance_id": item.instance_id, "width": 100, "height": 110} for item in items
+            ],
+        )
+    )
+    editor.surface = surface
+    serve_component(page, editor)
+    grid = page.locator(".muuri-grid.muuri-compact")
+    tiles = grid.locator(".muuri-grid-item")
+    boxes = stable_boxes([tiles.nth(i) for i in range(7)], page)
+    if note == "Preliminary":
+        assert 210 <= boxes[0]["width"] < 260
+    else:
+        assert 300 < boxes[0]["width"] < 500
+    bounds = grid.bounding_box()
+    _assert_compact_lines(
+        boxes, bounds["x"] + TILE_GUTTER, bounds["width"] - 2 * TILE_GUTTER, boxes[0]["width"]
+    )
+    assert page.get_by_text("This quarter", exact=True).first.is_visible()
+    assert page.get_by_text(note, exact=True).first.is_visible()
 
 
 def test_narrow_rows_keep_their_saved_columns(page):
@@ -123,7 +178,10 @@ def test_narrow_rows_keep_their_saved_columns(page):
             user_id="alice",
             title="KPIs",
             items=[AssetItem(str(i), KPI) for i in range(4)],
-            tile_layout=[{"index": i, "width": 25, "instance_id": str(i)} for i in range(4)],
+            tile_layout=[
+                {"index": i, "width": 25, "max_width": 320, "instance_id": str(i)}
+                for i in range(4)
+            ],
         )
     )
     serve_component(page, editor)

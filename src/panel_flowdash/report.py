@@ -38,7 +38,7 @@ import typing as t
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 
-from panel_flowdash.auto_layout import TILE_GUTTER, pack_rows
+from panel_flowdash.auto_layout import pack_rows
 from panel_flowdash.groups import GroupError, check_group_id
 from panel_flowdash.port_types import conversion, convert_value, table_conversion
 from panel_flowdash.text_fill import (
@@ -57,7 +57,6 @@ from panel_flowdash.text_fill import (
     segments,
 )
 from panel_flowdash.turns import TURN_ID_PATTERN
-from panel_flowdash.ui.tokens import WIDTH
 
 if t.TYPE_CHECKING:
     from panel_flowdash.editor import FlowDash
@@ -512,44 +511,21 @@ def shows_table(editor: FlowDash, item: dict, block: Mapping) -> bool:
 
 @dataclass(frozen=True)
 class CompactGroup:
-    """The width constraints shared by a run of capped report rows, excluding gaps."""
+    """Declared width constraints for a group of report tiles, excluding gaps."""
 
     index: int
     minimum: int
     maximum: int
 
-    def css(self, selector: str) -> str:
-        """Match TileGrid's compactRows at each width of the reading column."""
-        gap = TILE_GUTTER
-        rules = []
-        # Report blocks span the reading column. Saved dashboard percentages
-        # determine which tiles share a row, not how wide the report draws them.
-        columns = math.ceil((WIDTH["reading"] + gap) / (self.maximum + gap))
-        for n in range(1, columns + 1):
-            lower = max(self.maximum, (n - 1) * (self.maximum + gap) - gap)
-            minimum = n * (self.minimum + gap) - gap
-            # Counting from the end starts each full line in column one, so
-            # only the first line can be short. FlexBox uses display: contents
-            # on its item wrappers, which must become grid items here.
-            rules.append(f"""
-@container (width > {lower:g}px) and (width >= {minimum}px) {{
-  {selector} {{
-    display: grid !important;
-    grid-template-columns: repeat({n}, minmax(0, {self.maximum}px));
-    justify-content: space-between !important;
-    gap: {gap}px;
-  }}
-  {selector} > * {{ display: block !important; min-width: 0; grid-column: auto; }}
-  {selector} > :where(:nth-last-child({n}n)) {{ grid-column: 1; }}
-}}""")
-        return "".join(rules)
-
 
 def compact_groups(editor: FlowDash, report: ResolvedReport) -> dict[str, CompactGroup]:
-    """Group consecutive capped rows within each run of nodes, group or turn."""
+    """Group consecutive width-limited rows within each run of nodes, group or turn."""
     if not editor.settings.compact_rows:
         return {}
-    items = {item["instance_id"]: item for item in editor._tile_items}
+    items = {
+        item["instance_id"]: (item, view)
+        for item, view in zip(editor._tile_items, editor._tile_objects, strict=True)
+    }
     layout = {entry["instance_id"]: entry for entry in editor.layout}
     groups = {}
     seen = set()
@@ -561,22 +537,38 @@ def compact_groups(editor: FlowDash, report: ResolvedReport) -> dict[str, Compac
             if iid in seen or iid not in items:
                 continue
             seen.add(iid)
-            item = items[iid]
+            item, view = items[iid]
             entry = layout.get(iid, {"instance_id": iid})
             entries.append(entry)
-            bounds = editor._compact_bounds(item)
-            if bounds is not None and not shows_table(editor, item, block):
-                limits[iid] = bounds
+            box = editor._tile_box(item)
+            minimum = max(100, box.min_size.get("width", 0))
+            if "max_width" in entry:
+                cap = entry["max_width"]
+                if isinstance(cap, (int, float)) and 0 < cap < math.inf:
+                    limits[iid] = (minimum, cap)
+            elif editor._has_natural_width(item, view) and not shows_table(editor, item, block):
+                # Static HTML has no live pane to measure. Use its declared width,
+                # falling back to the component's hints or the HTML card basis.
+                width = (
+                    view.width
+                    or view.max_width
+                    or box.default_size.get("width")
+                    or box.max_size.get("width")
+                    or 160
+                )
+                width = min(width, box.max_size.get("width", width))
+                limits[iid] = (max(minimum, width), None)
 
         rows = [[entry["instance_id"] for entry, _ in row] for row in pack_rows(entries)]
         for capped, run in itertools.groupby(rows, key=lambda row: all(i in limits for i in row)):
             if not capped:
                 continue
             ids = [iid for row in run for iid in row]
-            mins, caps = zip(*(limits[iid] for iid in ids), strict=True)
-            # TileGrid enforces a 100 px minimum unless the cap is smaller.
-            cap = min(caps)
-            group = CompactGroup(len(groups), min(cap, max(100, *mins)), cap)
+            bounds = [limits[iid] for iid in ids]
+            natural = max((w for w, cap in bounds if cap is None), default=math.inf)
+            ceiling = min((cap for _, cap in bounds if cap is not None), default=math.inf)
+            cap = min(natural, ceiling)
+            group = CompactGroup(len(groups), min(cap, max(w for w, _ in bounds)), cap)
             groups.update(dict.fromkeys(ids, group))
 
     nodes = {}

@@ -379,21 +379,11 @@ _SPLIT_PREVIEW = "fd-split-preview"
 _TILE_OPTIONS = ("framed", "area")
 
 
-def _without_width_limits(layout: list[dict]) -> list[dict]:
-    """Keep display-only limits out of saved layouts and component size hints."""
-    if not any("max_width" in entry for entry in layout):
-        return layout
-    entries = [{k: v for k, v in entry.items() if k != "max_width"} for entry in layout]
-    while entries and not entries[-1]:
-        entries.pop()
-    return entries
-
-
 def _key_layout(layout: list, instance_ids: list[str]) -> list[dict]:
     """Tag the entries of a TileGrid layout with the instance id of their tile."""
     return [
         {**spec, "instance_id": instance_id}
-        for spec, instance_id in zip(_without_width_limits(layout), instance_ids, strict=False)
+        for spec, instance_id in zip(layout, instance_ids, strict=False)
         if isinstance(spec, dict)
     ]
 
@@ -5978,9 +5968,18 @@ class FlowDash(Viewer):
         fills = []
         for instance_id in self._grid_ids:
             tile = self._inspect_tiles.get(instance_id)
-            fills.append(
-                tile is not None and _fills_tile(self._sized_view(instance_id, tile), lazy)
+            if tile is None:
+                fills.append(False)
+                continue
+            view = self._sized_view(instance_id, tile)
+            fills.append(_fills_tile(view, lazy))
+            # TileGrid measures the frame, not the view inside it.
+            natural = self.settings.compact_rows and self._has_natural_width(
+                items[instance_id], view
             )
+            sizing = "stretch_height" if natural else "stretch_both"
+            if tile.sizing_mode != sizing:
+                tile.sizing_mode = sizing
         content = self._content_sized_flags(items, lazy)
         for pane in lazy:
             if pane not in self._fill_watched:
@@ -5991,20 +5990,13 @@ class FlowDash(Viewer):
                     pane.param.watch(self._refill_tiles_later, "sizing_mode")
         grid = self._tile_grid
         width = reference_width(grid.reference_width, grid.breakpoints)
-        layout = self._without_content_heights(_without_width_limits(layout), content)
+        layout = self._without_content_heights(layout, content)
         hinted = _size_layout(layout, specs, width)
         sized = _size_layout(layout, specs, width, fills)
         # Heights given only for display, so a layout without them is saved without them.
         for i, (instance_id, entry) in enumerate(zip(self._grid_ids, sized, strict=False)):
             if "height" in entry and (i >= len(hinted) or "height" not in hinted[i]):
                 self._fill_heights[instance_id] = entry["height"]
-        if self.settings.compact_rows:
-            for i, iid in enumerate(self._grid_ids):
-                if iid not in items or (bounds := self._compact_bounds(items[iid])) is None:
-                    continue
-                while len(sized) <= i:
-                    sized.append({})
-                sized[i]["max_width"] = bounds[1]
         return self._without_content_heights(sized, content)
 
     def _follows_content(
@@ -9595,25 +9587,18 @@ class FlowDash(Viewer):
             lead=_is_title(item),
         )
 
-    def _compact_bounds(self, item: dict) -> tuple[int, int] | None:
-        """Minimum and maximum content width in compact rows, excluding the grid gap."""
-        box = self._tile_box(item)
-        kind = box.kind
-        if kind == "text":
-            text = str((item.get("config") or {}).get("text", ""))
-            if item["component_id"] == "Text/Divider" or len(text) > 100 or "\n" in text:
-                return None
-        if entry := self._component_entries.get(item["component_id"]):
-            tags = {str(tag).lower() for tag in entry.metadata.tags}
-            if tags & {"chart", "map", "table"}:
-                return None
-            if "number" in tags:
-                kind = "number"
-        limit = auto_layout.TILE_MAX_WIDTH.get(kind)
-        if limit is None or (kind == "control" and (box.default_size.get("width") or 0) > limit):
-            return None
-        minimum = box.min_size.get("width") or 0
-        return minimum, _bounded(limit, minimum, box.max_size.get("width"))
+    @staticmethod
+    def _has_natural_width(item: dict, view: Viewable) -> bool:
+        # These components stretch their outer Panel pane to frame the text,
+        # but the text itself has an intrinsic width.
+        if item["component_id"] in ("Widgets/KPI", "Text/Markdown", "Text/Notes", "Text/Heading"):
+            return True
+        return view.sizing_mode not in (
+            "stretch_width",
+            "stretch_both",
+            "scale_width",
+            "scale_both",
+        )
 
     def _tile_bands(self) -> tuple[int, dict[str, float]]:
         """Return the width the layout is arranged at and the width each band is laid out for."""

@@ -36,6 +36,7 @@ from panel_flowdash.export import (
 from panel_flowdash.export.build import PENDING_TEXT, RESTRICTED_TEXT
 from panel_flowdash.node_actions import Provenance
 from panel_flowdash.ui.report_view import BLOCK_HEIGHT
+from panel_flowdash.ui.tile_layout import update_tile
 
 SECRET = "sk-live-0123456789abcdef"
 
@@ -105,6 +106,7 @@ class bars(pn.viewable.Viewer):
         return pn.Column(
             pn.ui.Typography("Sales by region", variant="subtitle2"),
             pn.pane.Vega(pn.bind(_spec, self.param.frame)),
+            sizing_mode="stretch_width",
         )
 
 
@@ -657,11 +659,37 @@ report:
     caption: Preliminary
 """)
         document = build_document(editor, "html")
-        assert document.compact_groups["title"].maximum == 480
+        assert set(document.compact_groups) == {"title"}
         assert {block.node for block in document.blocks} == {"title"}
         page = export_report(editor, "html").data.decode()
         assert page.count('class="fd-compact"') == 1
         assert "Revenue" in page and "Monthly" in page and "Preliminary" in page
+
+    def test_static_html_uses_the_widest_declared_width_unless_capped(self):
+        @register(page=False, component=True)
+        def fixed(config):
+            return pn.pane.Markdown("42", width=315)
+
+        editor = FlowDash({"Test/Fixed": fixed}, notifications=False, compact_rows=True)
+        editor.import_dashboard("""\
+flowdash: 1
+title: Results
+nodes:
+  a: {component: Widgets/KPI, position: [0, 0]}
+  b: {component: Test/Fixed, position: [300, 0]}
+  c: {component: Text/Notes, position: [600, 0]}
+layout:
+  tiles:
+  - {node: a, width: 100}
+  - {node: b, width: 100}
+  - {node: c, width: 100}
+""")
+        groups = build_document(editor, "html").compact_groups
+        assert groups["a"] == groups["b"] == groups["c"]
+        assert groups["a"].minimum == groups["a"].maximum == 315
+        update_tile(editor, "c", max_width=200)
+        groups = build_document(editor, "html").compact_groups
+        assert groups["a"].minimum == groups["a"].maximum == 200
 
     def test_compact_groups_restart_after_a_chart_in_static_html(self, editor):
         editor.set_report({"blocks": [{"node": "note"}, {"node": "bars"}, {"node": "kpi"}]})

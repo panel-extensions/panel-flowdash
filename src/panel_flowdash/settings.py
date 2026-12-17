@@ -70,9 +70,9 @@ class DashboardSettings(param.Parameterized):
         default=False,
         label="Compact rows",
         doc="""
-        Reflow consecutive rows of numbers, small controls and short text.
-        Only the first line of each group can end short. Rows with charts
-        or tables keep their original widths.""",
+        Fit tiles to their content or layout width limit. Each group starts
+        with any short line, aligned left. Rows with stretching charts or
+        tables keep their original widths.""",
     )
 
     tile_cards = param.Boolean(

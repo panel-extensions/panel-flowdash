@@ -659,16 +659,6 @@ WHOLE_ROW_KINDS = frozenset({"table", "text"})
 HIDDEN_KINDS = frozenset({"data"})
 #: A view whose default width is at most this many pixels is laid out as a KPI.
 KPI_MAX_WIDTH = 320
-#: Natural content widths in pixels for compact rows. Maps use the chart kind.
-TILE_MAX_WIDTH = {
-    "kpi": KPI_MAX_WIDTH,
-    "number": KPI_MAX_WIDTH,
-    "control": 360,
-    "text": 480,
-    "chart": None,
-    "table": None,
-    "data": None,
-}
 #: Tags that make a view a KPI or a table, or a tile text.
 KPI_TAGS = frozenset({"kpi", "metric", "indicator"})
 TABLE_TAGS = frozenset({"table"})

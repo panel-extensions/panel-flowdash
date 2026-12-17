@@ -235,7 +235,8 @@ class TestTileFrame:
         assert "compact_rows" in editor._settings_view._extra_form._widgets
         editor.settings.compact_rows = True
         assert editor._tile_grid.compact_rows
-        assert editor._tile_grid.layout[0]["max_width"] == 320
+        assert tile.sizing_mode == "stretch_height"
+        assert "max_width" not in editor._tile_grid.layout[0]
         assert "max_width" not in editor.layout[0]
         assert not tile.titled
         other = FlowDash(notifications=False)
@@ -245,70 +246,48 @@ class TestTileFrame:
         assert not other.settings.compact_rows
 
     @pytest.mark.parametrize(
-        ("tag", "minimum", "maximum", "limit"),
+        ("sizing", "width", "natural"),
         [
-            ("indicator", 150, None, 320),
-            ("indicator", 400, None, 400),
-            ("indicator", 150, 240, 240),
-            ("number", 200, None, 320),
-            ("map", 150, None, None),
-            ("table", 150, None, None),
+            (None, None, True),
+            ("fixed", 195, True),
+            ("stretch_height", 190, True),
+            ("stretch_width", None, False),
+            ("scale_both", 180, False),
         ],
     )
-    def test_compact_limits_respect_bounds_and_exclude_the_gutter(
-        self, tag, minimum, maximum, limit
-    ):
-        @register(
-            page=False,
-            component=True,
-            tags=[tag],
-            min_size={"width": minimum},
-            max_size={"width": maximum} if maximum else {},
-        )
-        def indicator(config):
-            return pn.pane.Markdown("42")
+    def test_compact_frame_follows_content_sizing(self, sizing, width, natural):
+        @register(page=False, component=True)
+        def output(config):
+            return pn.pane.Markdown("42", sizing_mode=sizing, width=width)
 
-        editor = FlowDash(
-            {"Test/indicator": indicator, "Test/chart": Chart},
-            notifications=False,
-            compact_rows=True,
-        )
-        editor.load_model(
-            AssetModel(
-                asset_id="d",
-                user_id="u",
-                title="Indicators",
-                items=[AssetItem("a", "Test/indicator"), AssetItem("b", "Test/chart")],
-                tile_layout=[{"instance_id": iid, "width": 50} for iid in ("a", "b")],
-            )
-        )
-        editor.editable = False
-        indicator_entry, chart_entry = editor._tile_grid.layout
-        assert indicator_entry.get("max_width") == limit
-        assert "max_width" not in chart_entry
+        editor = FlowDash({"Test/output": output}, notifications=False, compact_rows=True)
+        editor.add_component("Test/output")
+        (tile,) = _view_tiles(editor).values()
+        assert tile.sizing_mode == ("stretch_height" if natural else "stretch_both")
+        assert all("max_width" not in entry for entry in editor.layout)
 
-    @pytest.mark.parametrize(
-        ("component", "config", "limit"),
-        [
-            ("Widgets/NumberInput", {}, 360),
-            ("Text/Markdown", {"text": "Last quarter"}, 480),
-            ("Text/Markdown", {"text": "Long report " * 20}, None),
-            ("Text/Divider", {}, None),
-        ],
-    )
-    def test_compact_width_by_content(self, component, config, limit):
+    @pytest.mark.parametrize("component", ["Text/Markdown", "Text/Notes", "Text/Heading"])
+    def test_compact_text_has_no_synthetic_cap(self, component):
+        editor = FlowDash(notifications=False, compact_rows=True)
+        editor.add_component(component)
+        (tile,) = _view_tiles(editor).values()
+        assert tile.sizing_mode == "stretch_height"
+        assert "max_width" not in editor._tile_grid.layout[0]
+
+    def test_explicit_compact_limit_survives_saving_and_toggling(self):
         editor = FlowDash(notifications=False, editable=False, compact_rows=True)
-        editor.load_model(
-            AssetModel(
-                asset_id="d",
-                user_id="u",
-                title="Report",
-                items=[AssetItem("a", component, config=config)],
-                tile_layout=[{"instance_id": "a", "area": "grid", "width": 100}],
-            )
-        )
-        assert editor._tile_grid.layout[0].get("max_width") == limit
-        assert "max_width" not in editor.to_model().tile_layout[0]
+        editor.import_dashboard("""\
+flowdash: 1
+title: Totals
+nodes:
+  a: {component: Widgets/KPI, position: [0, 0]}
+layout:
+  tiles:
+  - {node: a, width: 100, max_width: 210}
+""")
+        assert editor._tile_grid.layout[0]["max_width"] == 210
+        editor.settings.compact_rows = False
+        assert editor.to_model().tile_layout[0]["max_width"] == 210
 
     def test_arranging_leaves_the_frame_to_the_grid(self, editor):
         instance_id = editor.add_component("Test/source")

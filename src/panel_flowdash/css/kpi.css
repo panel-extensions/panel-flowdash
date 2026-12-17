@@ -1,5 +1,5 @@
 :host {
-  container-type: inline-size;
+  container-type: var(--fd-kpi-container, inline-size);
   --fd-kpi-muted: var(--mui-palette-text-secondary, color-mix(in srgb, currentColor 65%, transparent));
 }
 .fd-kpi {
