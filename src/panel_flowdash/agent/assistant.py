@@ -80,6 +80,7 @@ How to work:
   a selection param on the fields to select. FlowDash highlights rows matching
   every brush on all linked charts, including the brushed chart. It filters
   tables, KPIs and text to the same rows. Omit the selection opacity condition.
+  Set filter_selections: true in a chart's config to filter by other charts' brushes instead.
   Do not build Filter nodes or filtered copies for views.
 """
 

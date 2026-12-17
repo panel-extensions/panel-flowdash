@@ -415,7 +415,7 @@ class SpecView(Viewer):
                 ):
                     self._refresh(from_selections=True)
                 else:
-                    self._highlight_errors = self._highlight(predicates)
+                    self._update_highlights()
             else:
                 self._selection_changed()
         errors = self._highlight_errors if self.highlight_selections else self._unapplied_filters
@@ -424,7 +424,7 @@ class SpecView(Viewer):
     def _selection_changed(self):
         self._refresh(from_selections=True)
 
-    def _highlight(self, predicates: Sequence[Predicate]) -> Mapping[str, str]:
+    def _update_highlights(self) -> None:
         raise NotImplementedError
 
     def _query(self, source, fetch, apply):
@@ -616,9 +616,7 @@ class SpecView(Viewer):
             self._error = ""
             self._rendered = pane
             if self.highlight_selections and self._linked_selections:
-                self._highlight_errors = self._highlight(
-                    selection_predicates(self._linked_selections)
-                )
+                self._update_highlights()
         except Exception as exc:
             self._error = str(exc)
             self._rendered = None
@@ -742,3 +740,35 @@ class SpecView(Viewer):
     def __panel__(self) -> pn.Column:
         """Return the stable container holding this view's rendered output."""
         return self._container
+
+
+class ChartView(SpecView):
+    """A chart with independent controls for peer selections and its own brush."""
+
+    __abstract = True
+
+    filter_selections = param.Boolean(
+        default=False,
+        label="Filter instead of highlight",
+        doc="""Filter the chart by other views' selections. Its own brush still highlights.""",
+    )
+
+    highlight_selections = True
+
+    @param.depends("filter_selections", watch=True)
+    def _update_highlights(self) -> None:
+        highlights, filters = [], []
+        own = self.node_id()
+        for selection in self._linked_selections:
+            if self.filter_selections and (own is None or selection.source != own):
+                filters.append(selection)
+            else:
+                highlights.append(selection)
+        self._highlight_errors = self._highlight(
+            selection_predicates(highlights), selection_predicates(filters)
+        )
+
+    def _highlight(
+        self, predicates: Sequence[Predicate], filters: Sequence[Predicate]
+    ) -> Mapping[str, str]:
+        raise NotImplementedError

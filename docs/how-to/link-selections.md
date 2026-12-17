@@ -46,6 +46,18 @@ both sending and receiving selections. In YAML, use the
 views or define independent groups. The dashboard saves the groups, not
 the current brushes.
 
+## Show a small selection on its own scale
+
+If a few selected ships barely show up on the histogram, open its **Tile**
+tab and turn on **Filter instead of highlight** under **Linked selections**.
+The histogram now counts only ships in the region you brushed on the map.
+It still shows the whole speed distribution for that region when you brush
+10 to 20 knots on the histogram itself. Clear the map brush to see all ships
+again, with 10 to 20 knots still highlighted.
+
+The dashboard saves this choice per chart as `filter_selections: true` in
+its `config`. Leave it off to keep the other rows visible but dimmed.
+
 ## The value
 
 A `Selection` holds predicates on fields of the chart's data and the id of

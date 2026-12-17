@@ -119,6 +119,28 @@ def test_each_brush_highlights_every_chart_and_filters_the_table(linked):
     pd.testing.assert_frame_equal(node(linked, "rows").data, FRAME)
 
 
+def test_chart_filters_other_brushes_and_keeps_its_own_highlight(linked):
+    chart = node(linked, "b")
+    pane = chart._pane
+    node(linked, "a")._pane.selection.brush = {"price": [10, 30]}
+    pane.selection.brush = {"price": [0, 20]}
+    linked.set_config("b", {"filter_selections": True})
+    assert chart._pane is pane
+    assert pane.filters["values"] == [[[10, 30]]]
+    assert ranges(linked, "b") == [[0, 20]]
+    assert ranges(linked, "a") == [[10, 30], [0, 20]]
+    assert prices(linked, "table") == [15]
+    assert prices(linked, "b") == FRAME.price.tolist()
+    saved = linked.get_dashboard()
+    assert yaml.safe_load(saved)["nodes"]["b"]["config"]["filter_selections"] is True
+    linked.editor.exclude_from_selections("b")
+    assert not pane.filters["active"][0] and not ranges(linked, "b")
+    linked.editor.import_dashboard(saved)
+    node(linked, "a")._pane.selection.brush = {"price": [20, 40]}
+    assert node(linked, "b")._pane.filters["values"] == [[[20, 40]]]
+    assert not ranges(linked, "b")
+
+
 def test_brush_cancels_only_affected_reads_before_filtering(linked, monkeypatch):
     filters = linked.editor._global_filters
     linked.editor.exclude_from_selections("c")

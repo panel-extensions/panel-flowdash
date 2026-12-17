@@ -23,7 +23,8 @@ expect = pytest.importorskip("playwright.sync_api").expect
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
 
-def test_brush_updates_resident_map_and_grid_without_resending_data(page):
+@pytest.mark.parametrize("filtered", [False, True])
+def test_brush_updates_resident_map_and_grid_without_resending_data(page, filtered):
     xr = pytest.importorskip("xarray")
     pytest.importorskip("holoviews")
     from panel_flowdash.views import DeckGL, Grid, VegaLite
@@ -41,6 +42,7 @@ def test_brush_updates_resident_map_and_grid_without_resending_data(page):
         },
     )
     deck = DeckGL(
+        filter_selections=filtered,
         data=points,
         spec={
             "mapStyle": None,
@@ -50,10 +52,11 @@ def test_brush_updates_resident_map_and_grid_without_resending_data(page):
         },
     )
     grid = Grid(
+        filter_selections=filtered,
         data=xr.Dataset(
             {"z": (("y", "x"), np.arange(100).reshape(10, 10))},
             coords={"x": np.arange(10), "y": np.arange(10)},
-        )
+        ),
     )
 
     def brush(event):
@@ -71,17 +74,37 @@ def test_brush_updates_resident_map_and_grid_without_resending_data(page):
     page.mouse.move(box["x"] + box["width"] * 0.7, y, steps=6)
     page.mouse.up()
     page.wait_for_function(
-        """() => {
+        """filtered => {
       const models = [...Bokeh.documents[0].all_models]
       const map = models.find(m => m.type.endsWith('DeckGLPlot'))
       const mask = models.find(m => m.type === 'ColumnDataSource' && m.data.left)
+      if (filtered) {
+        const plot = models.find(m => m.type.endsWith('Figure'))
+        const count = map.layers[0].data.length
+        return map.layers.length === 1 && count > 0 && count < 10 &&
+          mask.data.alpha.length && mask.data.alpha.every(a => a === 1) &&
+          plot.x_range.end - plot.x_range.start === count
+      }
       return map.layers.length === 2 && map.layers[0].data.length === 10 &&
         map.layers[1].data.length > 0 && map.layers[1].data.length < 10 && mask.data.left.length > 0
     }""",
+        arg=filtered,
         timeout=10000,
     )
     assert len(deck._pane.object["layers"]) == 1
     assert not len(grid._mask.data["left"])
+    page.mouse.click(box["x"] + box["width"] * 0.85, y)
+    page.wait_for_function(
+        """() => {
+      const models = [...Bokeh.documents[0].all_models]
+      const map = models.find(m => m.type.endsWith('DeckGLPlot'))
+      const plot = models.find(m => m.type.endsWith('Figure'))
+      const mask = models.find(m => m.type === 'ColumnDataSource' && m.data.left)
+      return map.layers.length === 1 && map.layers[0].data.length === 10 &&
+        !mask.data.left.length && plot.x_range.end - plot.x_range.start === 10
+    }""",
+        timeout=10000,
+    )
 
 
 def test_deckgl_and_grid_views_render_with_queryable_filters(page):

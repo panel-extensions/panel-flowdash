@@ -298,7 +298,7 @@ class SelectionRows(Viewer):
         return pn.pane.Str("rows")
 
 
-_HIGHLIGHTS = """async ([count, brushes]) => {
+_HIGHLIGHTS = """async ([count, brushes, priceRows]) => {
   const charts = {}
   for (const model of Bokeh.documents[0].all_models) {
     if (!model.type.endsWith("VegaPlot")) continue
@@ -307,6 +307,7 @@ _HIGHLIGHTS = """async ([count, brushes]) => {
     const svg = new DOMParser().parseFromString(await view.toSVG(), 'image/svg+xml')
     const marks = [...svg.querySelectorAll('.role-mark [aria-label]')]
     const name = model.data.title
+    if (name === 'Prices' && priceRows && marks.length !== priceRows) return false
     charts[name] = marks.filter(m => +m.getAttribute('opacity') === 1).length
     if (brushes.includes(name)) {
       const brush = svg.querySelector('.brush_brush path')
@@ -317,8 +318,8 @@ _HIGHLIGHTS = """async ([count, brushes]) => {
 }"""
 
 
-@pytest.mark.parametrize("brush_second", [False, True])
-def test_brushing_and_clearing_two_charts_independently(page, brush_second):
+@pytest.mark.parametrize("brush_second, filtered", [(False, False), (True, False), (True, True)])
+def test_brushing_and_clearing_two_charts_independently(page, brush_second, filtered):
     editor = FlowDash({ROWS: SelectionRows}, notifications=False, editable=False)
     ops = DashboardOps(editor)
     ops.add_node(ROWS, {}, name="sales")
@@ -330,7 +331,8 @@ def test_brushing_and_clearing_two_charts_independently(page, brush_second):
             "params": SPEC["params"],
             "encoding": SPEC["encoding"],
         }
-        ops.add_node("Views/VegaLite", {"spec": spec}, name=name)
+        config = {"spec": spec, "filter_selections": filtered and name == "Prices"}
+        ops.add_node("Views/VegaLite", config, name=name)
         ops.connect("sales.data", f"{name}.data")
         ops.place_tile(name, width=33, height=320)
     ops.add_node("Views/Table", {}, name="Matching")
@@ -356,28 +358,34 @@ def test_brushing_and_clearing_two_charts_independently(page, brush_second):
     selected = list(chart.selection.predicates[0].values)
     assert 0 < len(selected) < len(FRAME)
     wait_until(lambda: len(table._last_frame) == len(selected), page)
-    page.wait_for_function(_HIGHLIGHTS, arg=[len(selected), ["Revenue"]], timeout=8000)
+    visible = len(selected) if filtered else len(FRAME)
+    page.wait_for_function(_HIGHLIGHTS, arg=[len(selected), ["Revenue"], visible], timeout=8000)
     assert all(len(v._last_frame) == len(FRAME) for v in (chart, trend, prices))
     if brush_second:
-        second = stable_box(plots.nth(1), page)
+        second_chart = prices if filtered else trend
+        second = stable_box(plots.nth(2 if filtered else 1), page)
         y = second["y"] + second["height"] / 2
         page.mouse.move(second["x"] + second["width"] * 0.45, y)
         page.mouse.down()
         page.mouse.move(second["x"] + second["width"] * 0.95, y, steps=10)
         page.mouse.up()
-        wait_until(lambda: not trend.selection.empty, page, timeout=8000)
-        subset = trend.selection.predicates[0].values
+        wait_until(lambda: not second_chart.selection.empty, page, timeout=8000)
+        subset = second_chart.selection.predicates[0].values
         overlap = set(selected).intersection(subset)
         assert 0 < len(overlap) < len(selected)
-        page.wait_for_function(_HIGHLIGHTS, arg=[len(overlap), ["Revenue", "Trend"]], timeout=8000)
+        page.wait_for_function(
+            _HIGHLIGHTS,
+            arg=[len(overlap), ["Revenue", "Prices" if filtered else "Trend"], visible],
+            timeout=8000,
+        )
         assert set(table._last_frame["category"].to_list()) == overlap
         assert chart._pane is pane and original.is_visible()
         page.mouse.click(second["x"] + second["width"] * 0.25, y)
-        wait_until(lambda: trend.selection.empty, page)
+        wait_until(lambda: second_chart.selection.empty, page)
         page.wait_for_function(_HIGHLIGHTS, arg=[len(selected), ["Revenue"]], timeout=8000)
-    page.mouse.click(plot["x"] + plot["width"] * 0.9, y)
+    page.mouse.click(plot["x"] + plot["width"] * 0.9, plot["y"] + plot["height"] / 2)
     wait_until(lambda: chart.selection.empty and len(table._last_frame) == len(FRAME), page)
-    page.wait_for_function(_HIGHLIGHTS, arg=[len(FRAME), []], timeout=8000)
+    page.wait_for_function(_HIGHLIGHTS, arg=[len(FRAME), [], len(FRAME)], timeout=8000)
 
 
 @pytest.mark.parametrize(
@@ -418,7 +426,8 @@ def test_rebuilding_a_chart_keeps_both_fields_of_a_clicked_point(page, projectio
     )
 
 
-def test_brushing_duckdb_histogram_updates_bins_table_and_kpi_in_place(page):
+@pytest.mark.parametrize("filtered", [False, True])
+def test_brushing_duckdb_histogram_updates_bins_table_and_kpi_in_place(page, filtered):
     rows = duckdb.sql("SELECT i % 30 AS speed, i % 7 AS kind FROM range(3000) t(i)")
 
     @register(component=True, page=False, provides=[{"key": "data", "type": "Queryable"}])
@@ -444,7 +453,7 @@ def test_brushing_duckdb_histogram_updates_bins_table_and_kpi_in_place(page):
             "params": SPEC["params"],
             "encoding": {"x": x, "y": {"aggregate": "count", "type": "quantitative"}},
         }
-        ops.add_node("Views/VegaLite", {"spec": spec}, name=name)
+        ops.add_node("Views/VegaLite", {"spec": spec, "filter_selections": filtered}, name=name)
         ops.place_tile(name, width=50, height=300)
     ops.add_node("Views/Table", {"spec": {"page_size": 5}}, name="Matching")
     ops.add_node("Widgets/KPI", {"column": "speed", "aggregation": "count"}, name="Count")
@@ -474,10 +483,12 @@ def test_brushing_duckdb_histogram_updates_bins_table_and_kpi_in_place(page):
         wait_until(
             lambda chart=chart: sum(chart._last_frame["__selected"].to_list()) == expected, page
         )
-        assert sum(chart._last_frame["__total"].to_list()) == 3000
+        total = expected if filtered and chart is kind else 3000
+        assert sum(chart._last_frame["__total"].to_list()) == total
     assert original.is_visible()
     page.mouse.click(box["x"] + box["width"] * 0.85, y)
     wait_until(lambda: speed.selection.empty and table._rendered.count == 3000, page)
+    wait_until(lambda: sum(kind._last_frame["__total"].to_list()) == 3000, page)
 
 
 def test_brushing_filters_a_kpi_and_clearing_restores_it(page):

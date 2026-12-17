@@ -470,10 +470,11 @@ class TestVegaLiteView:
             view.__flowdash_apply_selections__([])
         assert spy.log == [("select", ("state", "year")), ("to_frame", view.row_limit + 1)]
 
-    def test_resident_brush_only_changes_the_predicate_dataset(self):
+    @pytest.mark.parametrize("filtered", [False, True])
+    def test_resident_brush_only_changes_the_predicate_dataset(self, filtered):
         spy = SpyQueryable(nw.from_native(_sample_pandas()))
         spec = {"mark": "point", "encoding": {"x": {"field": "state", "type": "nominal"}}}
-        view = VegaLite(data=spy, spec=spec)
+        view = VegaLite(data=spy, spec=spec, filter_selections=filtered)
         pane = view._pane
         model = pane.get_root()
         rows = model.data_sources["data"].data
@@ -482,7 +483,8 @@ class TestVegaLiteView:
         assert spy.log == []
         assert view._pane is pane
         assert model.data_sources["data"].data is rows
-        assert model.data_sources["__flowdash_brushes"].data["values"] == [[["TX"]]]
+        dataset = "__flowdash_filters" if filtered else "__flowdash_brushes"
+        assert model.data_sources[dataset].data["values"] == [[["TX"]]]
         assert "vlSelectionTest" in pane.object["encoding"]["opacity"]["condition"]["test"]
 
     def test_temporal_brush_matches_vega_epoch_milliseconds(self):
@@ -594,6 +596,32 @@ class TestVegaLiteView:
         assert view._last_frame["__total"].to_list() == [2500] * 4
         assert collected == [4, 4]
         assert view._pane is pane and not view.truncation_note
+
+    def test_filter_selections_pushes_peer_filters_below_histogram(self):
+        data = duckdb.sql("SELECT i % 20 AS speed, i % 2 AS kind FROM range(10000) t(i)")
+        spec = {
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "speed", "bin": {"step": 5}, "type": "quantitative"},
+                "y": {"aggregate": "count", "type": "quantitative"},
+            },
+        }
+        view = VegaLite(data=data, spec=spec, row_limit=8, filter_selections=True)
+        view._node_id = "speed"
+        pane = view._pane
+        peer = Selection((Predicate("speed", "range", (6, 12)),), source="map")
+        own = Selection((Predicate("speed", "range", (8, 10)),), source="speed")
+        view.__flowdash_apply_selections__([peer, own])
+        assert view._last_frame["speed"].to_list() == [5, 10]
+        assert view._last_frame["__total"].to_list() == [2000, 1500]
+        assert view._last_frame["__selected"].to_list() == [1000, 500]
+        view.__flowdash_apply_selections__(
+            [peer, Selection((Predicate("kind", "eq", 2),), "other")]
+        )
+        assert not len(view._last_frame)
+        view.__flowdash_apply_selections__([own])
+        assert view._last_frame["__total"].to_list() == [2500] * 4
+        assert view._pane is pane
 
     def test_vegalite_export_and_narwhals_inline_frames(self):
         pl_df = pl.DataFrame({"state": ["TX", "CA"], "capacity": [100.0, 80.0]})

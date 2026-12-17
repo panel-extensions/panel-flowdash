@@ -23,7 +23,7 @@ from panel_flowdash.views._bins import Bins, plan_bins
 from panel_flowdash.views._geo import geometry_to_geojson, is_geodataframe
 from panel_flowdash.views.base import (
     PREVIEW_ROWS,
-    SpecView,
+    ChartView,
     _clean_cell,
     frame_to_records,
     register_view,
@@ -41,6 +41,7 @@ from panel_flowdash.views.chart_design import (
 
 VEGALITE_ID = "Views/VegaLite"
 _BRUSHES = "__flowdash_brushes"
+_FILTERS = "__flowdash_filters"
 
 COLOR_SCHEMES = [
     "tableau10",
@@ -1055,12 +1056,19 @@ def _selection_tuple(predicates, geo, temporal=()):
 
 def _highlight_spec(spec):
     # Vega-Lite drops unreferenced datasets at compile time. Look up the active
-    # bit so a change to the single selection tuple also invalidates the marks.
+    # bits so each predicate update invalidates the marks. Filter before any
+    # chart transforms so both the domain and any aggregates use matching rows.
     selected = f"!datum.__fd_active || vlSelectionTest('{_BRUSHES}', datum)"
     aggregate = _aggregates(spec)
     transforms = spec.pop("transform", [])
     spec["transform"] = [
         {"calculate": "0", "as": "__fd_key"},
+        {
+            "lookup": "__fd_key",
+            "from": {"data": {"name": _FILTERS}, "key": "unit", "fields": ["active"]},
+            "as": ["__fd_filter"],
+        },
+        {"filter": f"!datum.__fd_filter || vlSelectionTest('{_FILTERS}', datum)"},
         {
             "lookup": "__fd_key",
             "from": {"data": {"name": _BRUSHES}, "key": "unit", "fields": ["active"]},
@@ -1142,16 +1150,26 @@ def _restore_brush(spec, previous):
 
 class _LinkedVega(pn.pane.Vega):
     brushes = None
+    filters = None
 
     def _get_sources(self, json, sources=None):
         sources = super()._get_sources(json, sources)
         if self.brushes is not None and _BRUSHES not in sources:
             sources[_BRUSHES] = ColumnDataSource(data=self.brushes)
+            sources[_FILTERS] = ColumnDataSource(data=self.filters)
         return sources
 
     def update_dataset(self, name, data):
         # Panel patches changed sources into the existing Vega View. Replacing
         # pane.object would reset the selection signals and redraw both axes.
+        if name == _BRUSHES:
+            if self.brushes == data:
+                return
+            self.brushes = data
+        elif name == _FILTERS:
+            if self.filters == data:
+                return
+            self.filters = data
         for model, _ in self._models.values():
             model.data_sources[name].data = data
 
@@ -1166,15 +1184,14 @@ class _LinkedVega(pn.pane.Vega):
         "linking."
     ),
     summary="Vega-Lite chart with linked highlighting and a selection output.",
-    config=["debounce", "row_limit"],
+    config=["debounce", "row_limit", "filter_selections"],
     provides=[{"key": "selection", "type": SELECTION_TYPE}],
     default_size={"height": 380},
     min_size={"height": 200},
 )
-class VegaLite(SpecView):
+class VegaLite(ChartView):
     """Built-in Vega-Lite chart view over any Narwhals frame or :class:`Queryable`."""
 
-    highlight_selections = True
     labelled = True
 
     spec = spec_param(
@@ -1230,24 +1247,27 @@ class VegaLite(SpecView):
         self._last_spec = self._bins.layers(checked_spec)
         return self._build_pane(self._last_spec, self._last_frame, filtered_q)
 
-    def _highlight(self, predicates):
+    def _highlight(self, predicates, filters):
         if self._pane is None or self.highlight_fallback or self._last_frame is None:
             return {}
         if self._bins is None:
             resident = NarwhalsQueryable(self._last_frame)
-            prepared, errors = resident._prepare_predicates(predicates)
             temporal = {
                 channel.get("field")
                 for channel in self._last_spec.get("encoding", {}).values()
                 if isinstance(channel, dict) and channel.get("type") == "temporal"
             }
-            data, missed = _selection_tuple(
-                [p for p, _ in prepared], is_geodataframe(resident.to_native()), temporal
-            )
-            self._pane.brushes = data
-            self._pane.update_dataset(_BRUSHES, data)
-            return {**missed, **{e.column: e.reason for e in errors}}
+            geo = is_geodataframe(resident.to_native())
+            missed = {}
+            for name, items in ((_FILTERS, filters), (_BRUSHES, predicates)):
+                prepared, errors = resident._prepare_predicates(items)
+                data, unsupported = _selection_tuple([p for p, _ in prepared], geo, temporal)
+                missed.update(unsupported)
+                missed.update({e.column: e.reason for e in errors})
+                self._pane.update_dataset(name, data)
+            return missed
         source, bins, limit = self._last_queryable, self._bins, self.row_limit
+        source, unapplied = source.apply_filters(filters)
         prepared, errors = source._prepare_predicates(predicates)
         selected = (
             nw.all_horizontal([expr for _, expr in prepared], ignore_nulls=False)
@@ -1255,13 +1275,17 @@ class VegaLite(SpecView):
             else None
         )
         self._query(source, lambda: bins.collect(source, selected, limit), self._update_bins)
-        return {e.column: e.reason for e in errors}
+        return {e.column: e.reason for e in (*unapplied, *errors)}
 
     def _update_bins(self, frame):
+        truncated = self.row_limit if len(frame) > self.row_limit else None
+        if self._truncated != truncated:
+            self._truncated = truncated
+            self._sync_container()
         self._last_frame = frame.head(self.row_limit)
         records = frame_to_records(self._last_frame)
         self._pane.object["data"]["values"] = records
-        self._pane.update_dataset("data", ds_as_cds(records))
+        self._pane.update_dataset("data", ds_as_cds(records) or {k: [] for k in frame.columns})
 
     def _needed_columns(
         self, spec: dict[str, t.Any], schema: Mapping[str, ColumnMeta]
@@ -1341,6 +1365,7 @@ class VegaLite(SpecView):
             self._link.clear()
         if self._bins is None and not self.highlight_fallback:
             pane.brushes, _ = _selection_tuple([], False)
+            pane.filters, _ = _selection_tuple([], False)
         self._pane = pane
         self._link = link_selection(
             self,
