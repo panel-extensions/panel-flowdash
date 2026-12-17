@@ -989,8 +989,6 @@ def dashboard_from_dict(
         for j, step in enumerate(transform):
             if not isinstance(step, dict) or "op" not in step:
                 _fail(f"{path}.transform[{j}]", "must be a mapping with an 'op'.")
-        if legacy_selection_edge(_component(nodes, target), source_port, target_port):
-            continue
         wiring.append((source, target))
         if (source_port is None or target_port is None) and transform:
             _fail(
@@ -1099,12 +1097,15 @@ def dashboard_from_dict(
                 AssetEdge.from_dict(edge), by_node[edge["source"]], by_node[edge["target"]]
             ).to_dict()
             for edge in edges
+            if not legacy_selection_edge(
+                by_node[edge["target"]], edge["source_port"], edge["target_port"]
+            )
         ]
     parameters = _parameters(doc.get("parameters"), ids)
     groups = _groups(doc.get("groups"), nodes, ids)
     report = _report(doc.get("report"), ids, {group["id"] for group in groups}, turn_ids)
-    filters = _filters(doc.get("filters"), ids)
-    selections = _filters(doc.get("selections"), ids, "selections")
+    filters = _filters(doc, ids, "filters", FILTER_KEYS, check_filters)
+    selections = _filters(doc, ids, "selections", SELECTION_KEYS, check_selections)
 
     layout = _mapping(doc.get("layout"), "layout")
     _unknown_keys(layout, LAYOUT_KEYS, "layout")
@@ -1190,13 +1191,17 @@ def _groups(value: t.Any, nodes: dict, ids: dict[str, str]) -> list[dict]:
     return [group.to_dict() for group in groups.values()]
 
 
-def _filters(value: t.Any, ids: dict[str, str], key: str = "filters") -> list[dict]:
+def _filters(
+    doc: dict,
+    ids: dict[str, str],
+    key: str,
+    keys: tuple[str, ...],
+    check: t.Callable[[t.Any], list[dict]],
+) -> list[dict]:
     """Check filters or selection groups and map exclusions to instance ids."""
+    value = doc.get(key)
     if value is None:
         return []
-    keys, check = (
-        (SELECTION_KEYS, check_selections) if key == "selections" else (FILTER_KEYS, check_filters)
-    )
     for i, entry in enumerate(_sequence(value, key)):
         _unknown_keys(_mapping(entry, f"{key}[{i}]"), keys, f"{key}[{i}]")
     try:

@@ -12,6 +12,7 @@ from panel_flowdash.agent import DashboardOps, OperationError
 from panel_flowdash.agent.yaml_format import DashboardYAMLError, dashboard_from_yaml
 from panel_flowdash.asset_store import AssetModel
 from panel_flowdash.selection import EMPTY, SelectionFilter
+from panel_flowdash.views import Table, register_view
 
 FILTER = "Data/FilterBySelection"
 
@@ -53,9 +54,24 @@ def filtered(ops):
     return ops.editor.graph.get_state(ops._instance("brushed")).filtered
 
 
+@register_view()
+class CustomTable(Table):
+    pass
+
+
+@register_view(requires=[{"key": "filter_selection", "type": SELECTION_TYPE, "required": False}])
+class SelectionInput(Table):
+    filter_selection = param.ClassSelector(class_=Selection, default=None, allow_None=True)
+
+
 @pytest.fixture
 def linked():
-    editor = FlowDash({"Test/Rows": Rows}, notifications=False, user="alice")
+    components = {
+        "Test/Rows": Rows,
+        "Test/CustomTable": CustomTable,
+        "Test/SelectionInput": SelectionInput,
+    }
+    editor = FlowDash(components, notifications=False, user="alice")
     ops = DashboardOps(editor)
     ops.add_node("Test/Rows", {}, name="rows")
     for name in ("a", "b", "c"):
@@ -104,6 +120,20 @@ def test_brushes_intersect_with_each_other_and_a_global_filter(linked):
     assert prices(linked, "table") == [15]
 
 
+def test_brushing_the_redrawn_chart_replaces_the_selection_chip(linked):
+    a, b = node(linked, "a"), node(linked, "b")
+    a._pane.selection.brush = {"price": [0, 20]}
+    b._pane.selection.brush = {"price": [10, 40]}
+    (chip,) = a.__panel__().select(pn.ui.Chip)
+    assert chip.label == "Selected: 0 <= price <= 20"
+    a._pane.selection.brush = {"price": [20, 30]}
+    assert not a.__panel__().select(pn.ui.Chip)
+    assert prices(linked, "table") == [25]
+    b._pane.selection.brush = {"price": [0, 30]}
+    (chip,) = a.__panel__().select(pn.ui.Chip)
+    assert chip.label == "Selected: 20 <= price <= 30"
+
+
 @pytest.mark.parametrize(("field", "reason"), [("depth", "no column"), ("category", "range")])
 def test_unapplied_selection_names_the_source_and_reason(linked, field, reason):
     node(linked, "a").selection = Selection((Predicate(field, "range", (0, 1)),))
@@ -148,6 +178,33 @@ def test_legacy_view_selection_edges_become_group_links(linked):
     )
     node(linked, "a")._pane.selection.brush = {"price": [10, 30]}
     assert prices(linked, "table") == [15, 25]
+
+
+def test_migration_respects_registered_view_inputs(linked):
+    linked.add_node("Test/CustomTable", {}, name="custom")
+    linked.connect("rows.data", "custom.data")
+    linked.add_node("Test/SelectionInput", {}, name="sink")
+    doc = yaml.safe_load(linked.get_dashboard())
+    for target in ("custom", "sink"):
+        doc["edges"].append({"from": "a.selection", "to": f"{target}.filter_selection"})
+    text = yaml.safe_dump(doc)
+    editor = linked.editor
+    data = dashboard_from_yaml(text, specs=editor.component_specs)
+    assert [e["target"] for e in data["edges"] if e["target_port"] == "filter_selection"] == [
+        "sink"
+    ]
+    linked.replace_yaml(text, revision=linked.revision())
+    assert "custom.filter_selection" not in linked.get_dashboard()
+    assert "sink.filter_selection" in linked.get_dashboard()
+
+    saved = dashboard_from_yaml(text)
+    model = AssetModel.from_dict({**saved, "asset_id": "legacy", "user_id": "alice"})
+    editor.load_model(model)
+    assert not editor._unresolved_edges
+    assert [e.target for e in model.edges if e.target_port == "filter_selection"] == ["sink"]
+    node(linked, "a")._pane.selection.brush = {"price": [10, 30]}
+    assert prices(linked, "custom") == [15, 25]
+    assert node(linked, "sink").filter_selection == node(linked, "a").selection
 
 
 def test_saved_legacy_edge_is_removed_without_touching_data_edges(linked):

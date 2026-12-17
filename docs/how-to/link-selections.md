@@ -4,6 +4,11 @@ Brush a chart to filter the other charts, tables and KPIs on the dashboard.
 The chart you brush keeps its rows so you can change the selection. Clearing
 the brush removes its filter. Other selections and global filters still apply.
 
+If you brush a second chart, the first chart redraws with fewer rows. Its
+**Selected** chip shows the original selection, even if some of those rows
+are now out of view. Click the chip to clear that selection or brush the
+chart again to replace it.
+
 ## The pattern
 
 Connect each view directly to its data. For example, connect three Vega-Lite
@@ -21,8 +26,8 @@ encoding:
   opacity: {condition: {param: brush, value: 1}, value: 0.2}
 ```
 
-Every view on the dashboard receives the other charts' selections without
-any edges between charts. A view that cannot apply a selection shows
+FlowDash links views by default, including on saved dashboards. You don't
+need edges between charts. A linked view that cannot apply a selection shows
 *Not filtered by* with the source and a reason, for example if its data
 has no `price` column.
 
@@ -75,7 +80,8 @@ ops.connect("brushed.filtered", "calculate_revenue.data")
 ```
 
 A view that implements the [global filter protocol](filter-dashboards.md)
-can also implement `__flowdash_apply_selections__(selections)`. Push the
+opts into linked selections by implementing
+`__flowdash_apply_selections__(selections)`. Push the
 predicates from all the selections into the same query as the global
 filters. Return `{source: reason}` for selections the query could not apply.
 An empty sequence clears the linked selections.

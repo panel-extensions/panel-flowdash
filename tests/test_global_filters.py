@@ -207,6 +207,19 @@ def test_linked_selection_filters_view_inputs_but_not_transforms(ops):
     assert rows(ops, "latest") == [3.0, 4.0, 5.0]
 
 
+def test_filter_target_without_selection_support_does_not_report_skips(ops):
+    ops.add_node("Views/VegaLite", {}, name="map")
+    ops.add_node("T/Query", {}, name="query")
+    ops.editor.set_filters([{"column": "state", "value": ["TX"]}])
+    query = ops.editor._component_instances["query"]
+    received = query.received
+    ops.editor._component_instances["map"].selection = Selection(
+        (Predicate("year", "in", (2001,)),)
+    )
+    assert notes(ops, "query") == ([], "", "")
+    assert query.received is received
+
+
 def test_selection_target_receives_one_selection_per_source_and_reports_skips(ops):
     ops.add_node("Views/VegaLite", {}, name="map")
     ops.connect("fleet.data", "map.data")

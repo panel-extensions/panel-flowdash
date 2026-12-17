@@ -56,6 +56,7 @@ from panel_flowdash.asset_store import (
     BaseAssetStore,
     decode_output_schema,
     extract_frame_schema,
+    legacy_selection_edge,
     new_node_uid,
     normalize_description,
 )
@@ -10695,6 +10696,15 @@ class FlowDash(Viewer):
                         )
                 self._place_placeholder(item, placeholder)
             placeholders = self._placeholders()
+            if any(edge.target_port == "filter_selection" for edge in model.edges):
+                targets = {item["instance_id"]: self._tile_spec(item) for item in self._tile_items}
+                model.edges = [
+                    edge
+                    for edge in model.edges
+                    if not legacy_selection_edge(
+                        targets.get(edge.target), edge.source_port, edge.target_port
+                    )
+                ]
             for edge in model.all_edges():
                 if edge.source in placeholders or edge.target in placeholders:
                     result = "One of its components could not be restored."

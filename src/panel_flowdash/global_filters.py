@@ -154,7 +154,7 @@ def accepts_filters(component: t.Any) -> bool:
     return callable(getattr(component, "__flowdash_apply_filters__", None))
 
 
-def filter_selection_inputs(component: t.Any) -> bool:
+def needs_input_filtering(component: t.Any) -> bool:
     """Filter incoming frames only for views that do not handle filtering themselves."""
     return not accepts_filters(component) and not callable(
         getattr(component, "__flowdash_apply_selections__", None)

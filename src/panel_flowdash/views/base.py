@@ -242,6 +242,7 @@ class SpecView(Viewer):
     )
 
     _link: SelectionLink | None = None
+    _selection_chip: pn.ui.Chip | None = None
     _linked_selections: tuple[Selection, ...] = ()
     _global_filters = param.Dict(default={}, precedence=-1)
     _unapplied_filters = param.Dict(default={}, precedence=-1)
@@ -652,6 +653,10 @@ class SpecView(Viewer):
             escape_markdown(self._error), alert_type="danger", sizing_mode="stretch_width"
         )
 
+    def _remove_selection_chip(self, _event) -> None:
+        if self._selection_chip in self._container.objects:
+            self._container.remove(self._selection_chip)
+
     def _sync_container(self) -> None:
         if self._error:
             body = self._error_state()
@@ -668,16 +673,31 @@ class SpecView(Viewer):
             )
         else:
             body = self._empty_state()
+        objects = [body]
+        # A peer can narrow the domain past the original brush. Show the full
+        # selection until the user clears it or brushes the replacement pane.
+        if self._link is not None and not self._link.value.empty:
+            if self._selection_chip is None:
+                from panel_flowdash.ui.chips import chip
+
+                self._selection_chip = chip(
+                    "",
+                    selected=True,
+                    icon="close",
+                    description="Clear selection",
+                    on_click=lambda _: self._link.clear(),
+                )
+                self._link.param.watch(self._remove_selection_chip, "value")
+            self._selection_chip.label = f"Selected: {self._link.value}"
+            objects.insert(0, self._selection_chip)
         note = self.truncation_note if body is self._rendered else None
         if note:
             from panel_flowdash.ui.text import alert_pane
 
-            self._container.objects = [
-                body,
-                alert_pane(note, alert_type="warning", sizing_mode="stretch_width", margin=0),
-            ]
-        else:
-            self._container.objects = [body]
+            objects.append(
+                alert_pane(note, alert_type="warning", sizing_mode="stretch_width", margin=0)
+            )
+        self._container.objects = objects
 
     def _summary(self, spec: dict[str, t.Any], frame: nw.DataFrame[t.Any] | None) -> str:
         title = (

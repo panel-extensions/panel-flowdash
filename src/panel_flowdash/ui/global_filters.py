@@ -42,10 +42,10 @@ from panel_flowdash.global_filters import (
     comparable_span,
     filter_frame_checked,
     filter_label,
-    filter_selection_inputs,
     frame_columns,
     hint_detail,
     hint_text,
+    needs_input_filtering,
     plain_value,
     predicate,
     resolve_view,
@@ -589,10 +589,6 @@ class GlobalFilters(param.Parameterized):
         self._selection_errors.pop(iid, None)
         apply = getattr(instance, "__flowdash_apply_selections__", None)
         if not callable(apply):
-            if accepts_filters(instance) and incoming:
-                self._selection_errors[iid] = {
-                    s.source: "this view does not support linked selections" for s in incoming
-                }
             return
         sources = [sel.source for sel in incoming]
         try:
@@ -621,7 +617,7 @@ class GlobalFilters(param.Parameterized):
         spec = editor._component_specs.get(item["component_id"]) if item and editor else None
         extra = (
             selection_predicates(self._linked.get(instance_id, ()))
-            if filter_selection_inputs(instance)
+            if needs_input_filtering(instance)
             else ()
         )
         cache = self._batch_filter_cache
@@ -768,7 +764,7 @@ class GlobalFilters(param.Parameterized):
             self._applied.pop(instance_id, None)
         self._handing.add(instance_id)
         try:
-            if filters_changed or filter_selection_inputs(instance):
+            if filters_changed or needs_input_filtering(instance):
                 self._hand_over(instance_id, instance, reaching)
             if linked_changed:
                 self._apply_selections(instance_id, instance, incoming)
@@ -986,7 +982,7 @@ class GlobalFilters(param.Parameterized):
                 detail = hint_detail(self.filters, skipped, mismatched, reported)
             missed = self._selection_errors.get(instance_id, {})
             linked = self._linked.get(instance_id)
-            if linked and filter_selection_inputs(instance):
+            if linked and needs_input_filtering(instance):
                 if summary:
                     missed = {
                         s.source: "this view shows a number worked out before the filters"

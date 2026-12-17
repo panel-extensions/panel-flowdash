@@ -297,7 +297,8 @@ class SelectionRows(Viewer):
         return pn.pane.Str("rows")
 
 
-def test_brushing_one_chart_filters_both_peers_and_keeps_the_brush(page):
+@pytest.mark.parametrize("brush_second", [False, True])
+def test_brushing_and_clearing_two_charts_independently(page, brush_second):
     editor = FlowDash({ROWS: SelectionRows}, notifications=False, editable=False)
     ops = DashboardOps(editor)
     ops.add_node(ROWS, {}, name="sales")
@@ -338,8 +339,32 @@ def test_brushing_one_chart_filters_both_peers_and_keeps_the_brush(page):
     assert chart._pane is pane
     assert len(chart._last_frame) == len(FRAME)
     assert not chart.selection.empty
-    page.mouse.click(plot["x"] + plot["width"] * 0.9, y)
-    wait_until(lambda: all(len(v._last_frame) == len(FRAME) for v in others), page)
+    if not brush_second:
+        page.mouse.click(plot["x"] + plot["width"] * 0.9, y)
+        wait_until(lambda: all(len(v._last_frame) == len(FRAME) for v in others), page)
+        return
+
+    trend, prices = others
+    second = plots.nth(1).bounding_box()
+    y = second["y"] + second["height"] / 2
+    page.mouse.move(second["x"] + second["width"] * 0.55, y)
+    page.mouse.down()
+    page.mouse.move(second["x"] + second["width"] * 0.95, y, steps=10)
+    page.mouse.up()
+    wait_until(lambda: not trend.selection.empty and chart._pane is not pane, page, timeout=8000)
+    subset = trend.selection.predicates[0].values
+    assert 0 < len(subset) < len(selected)
+    wait_until(lambda: len(prices._last_frame) == len(chart._last_frame) == len(subset), page)
+    assert len(trend._last_frame) == len(selected)
+    first_chip = page.get_by_text(f"Selected: category in [{', '.join(selected)}]", exact=True)
+    first_chip.click(timeout=8000)
+    wait_until(lambda: chart.selection.empty and len(trend._last_frame) == len(FRAME), page)
+    assert len(prices._last_frame) == len(subset)
+    first_chip.wait_for(state="hidden")
+    page.get_by_text(f"Selected: category in [{', '.join(subset)}]", exact=True).click(
+        timeout=8000
+    )
+    wait_until(lambda: all(len(v._last_frame) == len(FRAME) for v in (chart, trend, prices)), page)
 
 
 def test_brushing_filters_a_kpi_and_clearing_restores_it(page):

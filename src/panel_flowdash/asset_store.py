@@ -23,7 +23,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from panel_flowdash._deprecated import warn_deprecated
 from panel_flowdash.auth import Identity, Permission, can_administer, can_edit, is_authorized
@@ -32,6 +32,9 @@ from panel_flowdash.groups import DashboardGroup, decode_groups
 from panel_flowdash.parameters import DashboardParameter, decode_parameters
 from panel_flowdash.report import decode_report
 from panel_flowdash.turns import AssetTurn, _clone_turn, decode_turns
+
+if TYPE_CHECKING:
+    from panel_flowdash.component_spec import ComponentSpec
 
 logger = logging.getLogger(__name__)
 
@@ -401,14 +404,25 @@ class AssetEdge:
         )
 
 
-def legacy_selection_edge(component: str, source_port: str, target_port: str) -> bool:
+def legacy_selection_edge(
+    target: ComponentSpec | str | None, source_port: str | None, target_port: str | None
+) -> bool:
     """Identify saved view links now supplied by the default selection group."""
-    return (
-        target_port == "filter_selection"
-        and source_port == "selection"
-        and component
-        in ("Views/VegaLite", "Views/Table", "Views/Grid", "Views/DeckGL", "Views/Perspective")
-    )
+    if source_port != "selection" or target_port != "filter_selection":
+        return False
+    if isinstance(target, str):
+        # AssetModel has no registry. Leave custom components for the editor to resolve.
+        return target in (
+            "Views/VegaLite",
+            "Views/Table",
+            "Views/Grid",
+            "Views/DeckGL",
+            "Views/Perspective",
+        )
+    if target is None or "view" not in target.tags:
+        return False
+    port = target.resolve_name(target_port)
+    return not any(p.name == port for p in target.inputs)
 
 
 @dataclass
@@ -2087,8 +2101,12 @@ class AssetStore(BaseAssetStore):
             parameters=self._row_parameters(row) if "parameters_json" in keys else {},
             groups=self._row_groups(row) if "groups_json" in keys else [],
             report=self._row_report(row) if "report_json" in keys else None,
-            filters=self._row_filters(row, "filters") if "filters_json" in keys else [],
-            selections=self._row_filters(row, "selections") if "selections_json" in keys else [],
+            filters=self._row_filters(row, "filters", decode_filters)
+            if "filters_json" in keys
+            else [],
+            selections=self._row_filters(row, "selections", check_selections)
+            if "selections_json" in keys
+            else [],
             revision=row["revision"] if "revision" in keys else 0,
             created_at=_parse_sqlite_time(row["created_at"]) if "created_at" in keys else None,
             updated_at=_parse_sqlite_time(row["updated_at"]),
@@ -2186,13 +2204,14 @@ class AssetStore(BaseAssetStore):
                 )
             return None
 
-    def _row_filters(self, row: sqlite3.Row, name: str) -> list[dict[str, Any]]:
+    def _row_filters(
+        self, row: sqlite3.Row, name: str, decode: Callable[[Any], list[dict[str, Any]]]
+    ) -> list[dict[str, Any]]:
         """Decode filters or linked selections, logging malformed entries once per revision."""
         raw = row[f"{name}_json"]
         if raw == "[]" or raw == "null":
             return []
         try:
-            decode = check_selections if name == "selections" else decode_filters
             return decode(json.loads(raw))
         except MALFORMED_ERRORS as exc:
             key = (row["asset_id"], row["updated_at"], name)

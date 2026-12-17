@@ -1,6 +1,7 @@
 """The assistant's tools for the dashboard as a whole: global filters, the title, the step labels and parallel calls."""
 
 import asyncio
+import os
 
 import panel as pn
 import param
@@ -91,12 +92,18 @@ def ops(store):
     editor.dispose()
 
 
-async def eval_three_chart_crossfilter(model):
-    """Run the same scenario with a live model or the scripted tool calls used in CI."""
+@pytest.fixture
+def crossfilter_ops():
     editor = FlowDash({"T/Fleet": FILTER_COMPONENTS["T/Fleet"]}, notifications=False, user="alice")
     ops = DashboardOps(editor)
     ops.new_dashboard("Fleet")
     ops.add_node("T/Fleet", {}, name="fleet")
+    yield ops
+    editor.dispose()
+
+
+async def _check_three_chart_crossfilter(ops, model):
+    editor = ops.editor
     prompt = (
         "Make three Vega-Lite charts (a scatter, line and bar chart) of year against mw "
         "from fleet.data. Put mw on x and give each an x interval brush. "
@@ -124,10 +131,16 @@ async def eval_three_chart_crossfilter(model):
         for view in charts:
             assert len(view._last_frame) == (5 if view is chart else 3)
         setattr(chart._pane.selection, brush, None)
-    editor.dispose()
 
 
-async def test_brushing_any_chart_filters_the_other_two():
+async def test_live_three_chart_crossfilter(crossfilter_ops):
+    """Set FLOWDASH_CROSSFILTER_MODEL to a provider:model name to evaluate the assistant."""
+    if not (model := os.environ.get("FLOWDASH_CROSSFILTER_MODEL")):
+        pytest.skip("Set FLOWDASH_CROSSFILTER_MODEL to run the live crossfilter scenario")
+    await _check_three_chart_crossfilter(crossfilter_ops, model)
+
+
+async def test_brushing_any_chart_filters_the_other_two(crossfilter_ops):
     calls = []
     for mark in ("point", "line", "bar"):
         spec = {
@@ -143,7 +156,7 @@ async def test_brushing_any_chart_filters_the_other_two():
             ("add_node", {"component": "Views/VegaLite", "name": mark, "config": {"spec": spec}})
         )
         calls.append(("connect", {"source": "fleet.data", "target": f"{mark}.data"}))
-    await eval_three_chart_crossfilter(scripted(*calls))
+    await _check_three_chart_crossfilter(crossfilter_ops, scripted(*calls))
 
 
 class TestAddFilter:
