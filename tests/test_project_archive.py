@@ -858,6 +858,19 @@ class TestAdminSection:
         assert "Only admins" in view._alert.object
 
 
+def test_an_import_cannot_redirect_asset_writes(sections, tmp_path):
+    source = _project(
+        tmp_path / "dev",
+        "stores: {dev: {type: json, path: dev}}\nstore_routing: [{default: dev}]\n",
+    )
+    data = export_project(source, MemoryAssetStore())
+    prod = _project(tmp_path / "prod", "{}\n")
+    plan = plan_import(data, prod, MemoryAssetStore(), policy="overwrite")
+    assert apply_import(plan, prod, MemoryAssetStore()).ok
+    written = load_project(tmp_path / "prod" / PROJECT_FILE)
+    assert "stores" not in written and "store_routing" not in written
+
+
 def test_an_import_keeps_who_can_sign_in(sections, tmp_path):
     pytest.importorskip("sqlalchemy")
     import panel_flowdash.users  # noqa: F401

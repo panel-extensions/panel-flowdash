@@ -107,6 +107,7 @@ from panel_flowdash.registry import (
     panel_app,
     register,
 )
+from panel_flowdash.routing_store import RoutingAssetStore
 from panel_flowdash.selection import (
     SELECTION_TYPE,
     Selection,
@@ -231,6 +232,7 @@ __all__: list[str] = [
     "Queryable",
     "Registration",
     "RegistryEntry",
+    "RoutingAssetStore",
     "Selection",
     "SelectionLink",
     "SidebarAction",

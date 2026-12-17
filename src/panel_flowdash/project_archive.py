@@ -136,10 +136,9 @@ _ACCESS_KEYS = {name: key for name, key in ACCESS if key is not None}
 _ACCESS_SECTIONS = {name for name, key in ACCESS if key is None}
 _ACCESS_LABELS = {"general": "Admins", "permissions": "Permissions"}
 
-#: Sections an import never changes: who may sign in (``users``), and the database,
-#: which holds the user directory unless one is named apart from it.
-KEPT_SECTIONS = ("users", "database")
-_KEPT_DETAIL = "Kept: it decides who can sign in, which an import doesn't change"
+#: An archive must not redirect a deployment's user directory or asset writes.
+KEPT_SECTIONS = ("users", "database", "stores", "store_routing")
+_KEPT_DETAIL = "Kept: imports never change who can sign in or where assets are stored"
 
 _REFERENCE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}$")
 _REMOVED = object()
@@ -979,8 +978,8 @@ def plan_import(
     The access settings (`ACCESS`: ``general.admins`` and the
     ``permissions`` section) are rows of their own, naming the people and
     groups they would add and remove, and keep the project's values unless
-    *include_access* is true. The ``users`` and ``database`` sections
-    (`KEPT_SECTIONS`) are always kept: they decide who can sign in.
+    *include_access* is true. The ``users``, ``database``, ``stores`` and ``store_routing`` sections
+    (`KEPT_SECTIONS`) always keep the destination project's settings.
     """
     if policy not in POLICIES:
         raise ArchiveError(

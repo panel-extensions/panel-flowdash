@@ -217,6 +217,23 @@ class JSONFolderAssetStore(BaseAssetStore):
             self._write(dataclasses.replace(dashboard, revision=revision))
         dashboard.revision = revision
 
+    def _created_path(self, asset_id: str) -> Path:
+        return self.path / ".flowdash" / "created" / asset_id
+
+    def _restore_metadata(self, model: AssetModel) -> None:
+        # Only moved assets have a creation time. Keep it outside the model JSON.
+        with self._locked():
+            if model.revision == 0:
+                self._write(model)
+            if model.created_at is not None:
+                created = self._created_path(model.asset_id)
+                created.parent.mkdir(parents=True, exist_ok=True)
+                created.write_text(model.created_at.isoformat(), encoding="utf-8")
+            if model.updated_at is not None:
+                path = self.path / f"{model.asset_id}.json"
+                stamp = model.updated_at.timestamp()
+                os.utime(path, (stamp, stamp))
+
     def load(self, asset_id: str) -> AssetModel | None:
         """Load a dashboard by id whoever owns it, or None if it is missing or unusable.
 
@@ -296,9 +313,7 @@ class JSONFolderAssetStore(BaseAssetStore):
             model = self._load_any(asset_id)
             if model is None or model.user_id != user_id:
                 return False
-            (self.path / f"{asset_id}.json").unlink(missing_ok=True)
-            self._history_path(asset_id).unlink(missing_ok=True)
-            self._comments_path(asset_id).unlink(missing_ok=True)
+            self._delete_files(asset_id)
         return True
 
     def delete_asset_unless_discussed(
@@ -314,10 +329,14 @@ class JSONFolderAssetStore(BaseAssetStore):
             document = self.load_comments(asset_id)
             if any(not c.get("thread") for c in document.get("comments") or []):
                 return False
-            (self.path / f"{asset_id}.json").unlink(missing_ok=True)
-            self._history_path(asset_id).unlink(missing_ok=True)
-            self._comments_path(asset_id).unlink(missing_ok=True)
+            self._delete_files(asset_id)
         return True
+
+    def _delete_files(self, asset_id):
+        (self.path / f"{asset_id}.json").unlink(missing_ok=True)
+        self._history_path(asset_id).unlink(missing_ok=True)
+        self._comments_path(asset_id).unlink(missing_ok=True)
+        self._created_path(asset_id).unlink(missing_ok=True)
 
     def _comments_path(self, asset_id: str) -> Path:
         return self.path / _COMMENTS_DIR / f"{asset_id}.json"
@@ -643,6 +662,13 @@ class JSONFolderAssetStore(BaseAssetStore):
                 path.stem,
             )
             return None
+        try:
+            created = self._created_path(model.asset_id).read_text(encoding="utf-8")
+            model.created_at = datetime.fromisoformat(created)
+        except FileNotFoundError:
+            return model
+        except (OSError, ValueError) as exc:
+            self._warn_once(path, mtime, "Ignoring invalid creation time for %s (%r)", exc)
         return model
 
     @staticmethod

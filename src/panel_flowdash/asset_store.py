@@ -685,11 +685,17 @@ _CHANGES_KEPT = 64
 _changes_lock = threading.Lock()
 
 
+def shared_store(store: BaseAssetStore) -> BaseAssetStore:
+    """Return the underlying store for caches shared by all session views."""
+    return getattr(store, "_shared_store", store)
+
+
 def changed(store: BaseAssetStore, asset_id: str | None = None) -> None:
     """Note that *store*'s assets changed, so what is derived from them is worked out again.
 
     With *asset_id*, only that asset changed; without it, any may have.
     """
+    store = shared_store(store)
     with _changes_lock:
         generation = getattr(store, "_lineage_generation", 0) + 1
         changes = getattr(store, "_lineage_changes", None)
@@ -705,6 +711,7 @@ def recent_changes(store: BaseAssetStore, since: int) -> tuple[int, set[str] | N
     The ids are None when a change named no asset or is too old to be
     remembered, so every asset has to be read again.
     """
+    store = shared_store(store)
     with _changes_lock:
         generation = getattr(store, "_lineage_generation", 0)
         changes = [
@@ -818,6 +825,10 @@ class BaseAssetStore(ABC):
         the stored revision. Renaming a dashboard or changing its permission
         does not change its revision.
         """
+
+    def _restore_metadata(self, model: AssetModel) -> None:
+        """Restore timestamps and legacy revision zero after a move, if supported."""
+        return None
 
     @abstractmethod
     def _load_any(self, asset_id: str) -> AssetModel | None:
@@ -1082,13 +1093,13 @@ class BaseAssetStore(ABC):
         model = self._load_any(ref)
         if model is not None:
             return model
-        match = self._pick_titled(
-            [m for m in self.all_assets(DASHBOARD_KIND) if m.title == ref],
-            identity,
-            default_allow,
-        )
+        match = self._pick_titled(self._titled(ref), identity, default_allow)
         # Listings may hand out shared, cached models; return a private copy.
         return None if match is None else self._load_any(match.asset_id)
+
+    def _titled(self, title: str) -> list[AssetModel]:
+        """Return all candidates so ambiguity can be checked across stores."""
+        return [m for m in self.all_assets(DASHBOARD_KIND) if m.title == title]
 
     @staticmethod
     def _pick_titled(
@@ -1220,6 +1231,13 @@ class MemoryAssetStore(BaseAssetStore):
         dashboard.revision = revision
         if dashboard.created_at is None:
             dashboard.created_at = created_at
+
+    def _restore_metadata(self, model: AssetModel) -> None:
+        with self._lock:
+            saved = self._dashboards[model.asset_id]
+            saved.revision = model.revision
+            saved.created_at = model.created_at or saved.created_at
+            saved.updated_at = model.updated_at or saved.updated_at
 
     def _load_any(self, asset_id: str) -> AssetModel | None:
         model = self._dashboards.get(asset_id)
@@ -1808,12 +1826,15 @@ class AssetStore(BaseAssetStore):
         model = self._load_any(ref)
         if model is not None:
             return model
+        return self._pick_titled(self._titled(ref), identity, default_allow)
+
+    def _titled(self, title: str) -> list[AssetModel]:
         with self._get_conn() as conn:
             rows = conn.execute(
                 "SELECT * FROM assets WHERE title = ? AND kind = ? ORDER BY updated_at DESC",
-                (ref, DASHBOARD_KIND),
+                (title, DASHBOARD_KIND),
             ).fetchall()
-        return self._pick_titled(self._rows_to_models(rows), identity, default_allow)
+        return self._rows_to_models(rows)
 
     def set_permission(self, asset_id: str, permission: Permission) -> bool:
         """Persist a new permission set on a dashboard. Returns success."""
@@ -1876,6 +1897,25 @@ class AssetStore(BaseAssetStore):
                 )
         self._invalidate_cache(dashboard.asset_id)
         dashboard.revision = revision
+
+    def _restore_metadata(self, model: AssetModel) -> None:
+        def timestamp(value):
+            if value and value.tzinfo:
+                value = value.astimezone(UTC).replace(tzinfo=None)
+            return value.isoformat(" ") if value else None
+
+        with self._get_conn() as conn:
+            conn.execute(
+                "UPDATE assets SET created_at = coalesce(?, created_at), "
+                "updated_at = coalesce(?, updated_at), revision = coalesce(?, revision) WHERE asset_id = ?",
+                (
+                    timestamp(model.created_at or model.updated_at),
+                    timestamp(model.updated_at),
+                    model.revision,
+                    model.asset_id,
+                ),
+            )
+        self._invalidate_cache(model.asset_id)
 
     def delete_asset(self, user_id: str, asset_id: str) -> bool:
         with self._get_conn() as conn:

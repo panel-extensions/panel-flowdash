@@ -29,9 +29,10 @@ from panel_flowdash.asset_store import (
 from panel_flowdash.auth import AuthConfig, make_authorize_callback, wrap_auth_provider
 from panel_flowdash.component_library import ComponentLibraryError
 from panel_flowdash.database import DATABASE_ENV, DatabaseConfig, database_config, stores
-from panel_flowdash.project import PROJECT_FILE, ProjectError, find_project, load_project
+from panel_flowdash.project import PROJECT_FILE, Project, ProjectError, find_project, load_project
 from panel_flowdash.registry import PackageResolutionError, build_registry
 from panel_flowdash.routing import claim_components_endpoints, trailing_slash_redirect
+from panel_flowdash.routing_store import project_store
 from panel_flowdash.users import env_admins
 
 log = logging.getLogger(__name__)
@@ -167,15 +168,25 @@ def _resolve_store(
     project_dir: Path,
     db_path: str | None,
     database: DatabaseConfig | None = None,
+    project: Project | None = None,
 ) -> tuple[BaseAssetStore, str]:
     """Return the project's dashboard store and a description for the log.
 
     A project ``__init__.py`` selects the backend by defining ``store``;
-    otherwise the *database* is used if one is configured, else a SQLite
+    otherwise the named stores or *database* are used if configured, else a SQLite
     database, at *db_path* if given. A project folder holding a database
     from before dashboards became assets keeps it until 0.2.0.
     """
     store = getattr(init_mod, "store", None)
+    if (
+        store is None
+        and project is not None
+        and ("stores" in project or "store_routing" in project)
+    ):
+        if db_path:
+            raise ValueError("--db-path conflicts with the project's named stores.")
+        routed = project_store(project, database)
+        return routed, f"named stores: {', '.join(routed.stores)}"
     if store is None and database is not None:
         if db_path:
             print(  # noqa: T201
@@ -505,7 +516,7 @@ class Serve(_PanelServe):
             )
             database = database_config(options.get("database_url"), project)
             store, store_description = _resolve_store(
-                init_mod, project_dir, args.db_path, database
+                init_mod, project_dir, args.db_path, database, project
             )
         except (ImportError, ProjectError, ValueError, AssetStoreError) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)  # noqa: T201

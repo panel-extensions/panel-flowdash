@@ -74,12 +74,14 @@ def _open(directory: str, project_file: str | None, db_path: str | None, create:
         if (
             not create
             and database is None
+            and "stores" not in project
+            and "store_routing" not in project
             and getattr(init_mod, "store", None) is None
             and not Path(db_path or project_dir / DEFAULT_DB_NAME).exists()
         ):
             return project_dir, project, MemoryAssetStore(), registry, audit
-        store, _ = _resolve_store(init_mod, project_dir, db_path, database)
-    except (ImportError, AssetStoreError) as exc:
+        store, _ = _resolve_store(init_mod, project_dir, db_path, database, project)
+    except (ImportError, AssetStoreError, ValueError) as exc:
         _fail(str(exc))
     return project_dir, project, store, registry, audit
 

@@ -54,6 +54,7 @@ from panel_flowdash.asset_store import (
     AssetStoreError,
     BaseAssetStore,
     may_view,
+    shared_store,
 )
 from panel_flowdash.audit import AuditTrail, bind_session, trail_for
 from panel_flowdash.auth import (
@@ -121,6 +122,7 @@ from panel_flowdash.routing import (
     sync_route,
     url_prefix,
 )
+from panel_flowdash.routing_store import RoutingAssetStore, project_store
 from panel_flowdash.schedules import (
     ReportScheduler,
     ScheduleContext,
@@ -1238,6 +1240,8 @@ class FlowDashApp(Viewer):
         # Whether this session is admin through the admin link alone, having no user
         # name to record in `general.admins`.
         self._admin_by_token = False
+        if isinstance(self.store, RoutingAssetStore):
+            self.store = self.store.for_session(self._routing_groups if signed_in else None)
         # Views of the open dashboard's sidebar components, shown after `sidebar`.
         self._sidebar_views: list = []
         self._sidebar_open_before_fullscreen: bool | None = None
@@ -1563,9 +1567,7 @@ class FlowDashApp(Viewer):
             )
         self._registry = registry
         self._apply_project_settings()
-        self._database = self._database_stores()
-        if self._database is not None and self.store is None:
-            self.store = self._database[0]
+        self._configure_stores()
 
     @classmethod
     def _without_session(
@@ -1883,8 +1885,8 @@ class FlowDashApp(Viewer):
             return False
         return self._permissions_error is None and self._assistant_allowed()
 
-    def _database_stores(self) -> tuple[t.Any, UsageLedger, AuditTrail] | None:
-        """Return the asset store, ledger and audit log of the configured database, if any."""
+    def _configure_stores(self) -> None:
+        """Keep the project database for the ledger and audit log even with named stores."""
         project = self.project if isinstance(self.project, Project) else None
         if project is None and self._settings_file_path().is_file():
             try:
@@ -1892,7 +1894,15 @@ class FlowDashApp(Viewer):
             except (ProjectError, OSError) as exc:
                 logger.warning("Not reading the project file's database: %s", exc)
         config = database_config(self.database_url, project)
-        return stores(config) if config is not None else None
+        self._database = stores(config) if config is not None else None
+        if self.store is None:
+            self.store = project_store(project, config)
+            if self.store is None and self._database is not None:
+                self.store = self._database[0]
+        elif isinstance(self.store, RoutingAssetStore):
+            directory = project.directory if project and project.path else self.project_dir
+            if directory is not None:
+                self.store.schedules.migrate(pathlib.Path(directory))
 
     def _usage_ledger(self) -> UsageLedger:
         """Return the ledger of the models' spend and of who opened the app."""
@@ -1939,7 +1949,9 @@ class FlowDashApp(Viewer):
         )
 
     def _schedule_store(self) -> ScheduleStore:
-        """Return the store of the scheduled reports, beside the usage ledger."""
+        """Return the scheduled reports for the configured asset stores."""
+        if isinstance(self.store, RoutingAssetStore):
+            return self.store.schedules
         if (
             self.project_dir is None
             and not isinstance(self.project, Project)
@@ -2034,7 +2046,7 @@ class FlowDashApp(Viewer):
             # Scheduled again in case this is a process forked after the server started.
             return scheduler_for(scheduler.context)
         params = {name: getattr(self, name) for name in self._explicit if name in self.param}
-        params["store"] = self.store
+        params["store"] = shared_store(self.store)
         try:
             app = type(self)._without_session(self._registry, **params)
             return scheduler_for(app._schedule_context(follow_settings=True))
@@ -3078,6 +3090,11 @@ class FlowDashApp(Viewer):
         if self._agent_session is not None:
             content = self._agent_session.dock(content)
         return content
+
+    def _routing_groups(self, user_id: str) -> frozenset[str]:
+        """Use the signed-in creator even when creating on another user's behalf."""
+        groups = self._fresh_identity(self._fresh_auth_config()).groups
+        return groups | {"admins"} if self._still_admin() else groups
 
     def _resolve_user_id(self) -> str:
         return self._identity.user
@@ -6765,6 +6782,14 @@ class FlowDashApp(Viewer):
         if project_dir is not None and pathlib.Path(project_dir).is_dir():
             # The admin view writes the project file there when there is none yet.
             params.setdefault("project_dir", project_dir)
+
+        if (
+            params.get("store") is None
+            and params.get("project") is not None
+            and "stores" in params["project"]
+        ):
+            config = database_config(params.get("database_url"), params["project"])
+            params["store"] = project_store(params["project"], config)
 
         configured_sections = params.get("sections")
         if callable(configured_sections):

@@ -1,10 +1,12 @@
-"""The `flowdash store` subcommand: copy a project's files into a database."""
+"""Move assets between named stores or migrate a project's files to a database."""
 
 from __future__ import annotations
 
 import argparse
+import sqlite3
 import sys
 import typing as t
+from contextlib import chdir
 from pathlib import Path
 
 from panel_flowdash.ai import USAGE_FILE
@@ -17,6 +19,7 @@ from panel_flowdash.asset_store import (
 from panel_flowdash.audit import AUDIT_FILE
 from panel_flowdash.database import DATABASE_ENV, database_config
 from panel_flowdash.project import ProjectError, find_project, load_project
+from panel_flowdash.routing_store import RoutingAssetStore, project_store
 
 HELP = "Manage where a project keeps its assets, usage ledger and audit log."
 
@@ -36,6 +39,13 @@ def add_parser(subs) -> None:
     """Add ``flowdash store`` and its subcommands to *subs*."""
     parser = subs.add_parser("store", help=HELP, description=HELP)
     commands = parser.add_subparsers(help="Sub-commands")
+    move = commands.add_parser(
+        "move", help="Move an asset by id to a named store. Stop writers first."
+    )
+    move.add_argument("asset", help="The asset id.")
+    move.add_argument("store", help="The destination store name.")
+    move.add_argument("directory", nargs="?", default=".", help="The project directory.")
+    move.set_defaults(invoke=_move)
     migrate = commands.add_parser(
         "migrate",
         help="Copy a project's assets, usage ledger and audit log into a database.",
@@ -78,6 +88,27 @@ def add_parser(subs) -> None:
 def _fail(message: str) -> t.NoReturn:
     print(f"ERROR: {message}", file=sys.stderr)  # noqa: T201
     raise SystemExit(1)
+
+
+def _move(args: argparse.Namespace) -> None:
+    from panel_flowdash.command.serve import _load_project_init
+
+    directory = Path(args.directory).resolve()
+    if not directory.is_dir():
+        _fail(f"'{args.directory}' is not a directory.")
+    try:
+        # Resolve paths in a Python store definition just as flowdash serve does.
+        with chdir(directory):
+            init_mod = _load_project_init(directory, None)
+            store = getattr(init_mod, "store", None)
+            if store is None and (path := find_project(cwd=directory)):
+                store = project_store(load_project(path, lazy=True))
+            if not isinstance(store, RoutingAssetStore):
+                _fail("Configure named stores and store_routing before moving an asset.")
+            store.move(args.asset, args.store)
+    except (ValueError, AssetStoreError, OSError, sqlite3.Error) as exc:
+        _fail(str(exc))
+    print(f"Asset {args.asset} is in {args.store}.")  # noqa: T201
 
 
 def _migrate(args: argparse.Namespace) -> None:

@@ -26,14 +26,20 @@ from panel_flowdash.asset_store import (
 )
 from panel_flowdash.auth import Identity, Permission
 from panel_flowdash.json_store import JSONFolderAssetStore
+from panel_flowdash.routing_store import RoutingAssetStore
 
 
 def _identity(user, *, groups=()):
     return Identity(user=user, oauth_user=user, groups=frozenset(groups))
 
 
-@pytest.fixture(params=["sqlite", "memory", "json", "sql"])
+@pytest.fixture(params=["sqlite", "memory", "json", "sql", "routing"])
 def store(request, tmp_path):
+    if request.param == "routing":
+        return RoutingAssetStore(
+            {"local": MemoryAssetStore(), "shared": JSONFolderAssetStore(tmp_path)},
+            [{"default": "shared"}],
+        )
     if request.param == "sqlite":
         return AssetStore(tmp_path / "test.db")
     if request.param == "sql":

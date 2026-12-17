@@ -38,6 +38,7 @@ from panel_flowdash.component_settings import TURNED_OFF, placement_refusal
 from panel_flowdash.history import _size, compact
 from panel_flowdash.lineage import Dependents
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
+from panel_flowdash.routing_store import RoutingAssetStore
 from panel_flowdash.ui.chips import chip as role_chip, style_chip
 from panel_flowdash.ui.compiled import AssetSheet
 from panel_flowdash.ui.data_table import DataTable
@@ -403,6 +404,8 @@ class AssetsAdmin(Viewer):
         store = self._store()
         if store is None:
             return ""
+        if isinstance(store, RoutingAssetStore):
+            return f"Stores: {', '.join(store.stores)}"
         if isinstance(store, AssetStore):
             path = Path(store._db_path)
             try:
@@ -427,6 +430,10 @@ class AssetsAdmin(Viewer):
             badge = {"label": "Home", "tone": "primary"}
         else:
             badge = None
+        badges = [badge] if badge else []
+        store = self._store()
+        if isinstance(store, RoutingAssetStore):
+            badges.append({"label": f"Store: {store.store_name(row.id)}", "tone": "outlined"})
         description = (model.settings or {}).get("description") or ""
         owner = model.owner
         updated = model.updated_at
@@ -445,7 +452,7 @@ class AssetsAdmin(Viewer):
             "asset": {
                 "text": model.title,
                 "secondary": description,
-                "badges": [badge] if badge else None,
+                "badges": badges or None,
             },
             "owner": {
                 "name": owner,

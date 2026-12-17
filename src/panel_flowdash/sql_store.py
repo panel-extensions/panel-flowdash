@@ -548,8 +548,15 @@ class SQLAssetStore(BaseAssetStore):
         model = self._load_any(ref)
         if model is not None:
             return model
-        titled = self._select(self._assets.c.title == ref, self._assets.c.kind == DASHBOARD_KIND)
-        return self._pick_titled(titled, identity, default_allow)
+        return self._pick_titled(self._titled(ref), identity, default_allow)
+
+    def _titled(self, title: str) -> list[AssetModel]:
+        return self._select(self._assets.c.title == title, self._assets.c.kind == DASHBOARD_KIND)
+
+    def has_assets(self) -> bool:
+        """Check for existing assets without loading their models."""
+        with self.db.begin() as conn:
+            return conn.execute(sa.select(self._assets.c.asset_id).limit(1)).first() is not None
 
     # -- writing -----------------------------------------------------------
 
@@ -598,6 +605,15 @@ class SQLAssetStore(BaseAssetStore):
             return revision
 
         dashboard.revision = self.db.run(save)
+
+    def _restore_metadata(self, model: AssetModel) -> None:
+        values = {
+            "created_at": model.created_at or model.updated_at,
+            "updated_at": model.updated_at,
+            "revision": model.revision,
+        }
+        if fields := {key: value for key, value in values.items() if value is not None}:
+            self._update(fields, self._assets.c.asset_id == model.asset_id)
 
     def _update(self, values: dict[str, t.Any], *where: t.Any) -> bool:
         def update(conn: Connection) -> bool:

@@ -42,6 +42,7 @@ from panel_flowdash.asset_store import (
     BaseAssetStore,
     changed,
     recent_changes,
+    shared_store,
 )
 
 if t.TYPE_CHECKING:
@@ -528,6 +529,7 @@ def lineage_index(
     session (a closure over the app, or one of its methods) is fine, but
     one function for every session shares one index between them.
     """
+    store = shared_store(store)
     key = (_hook_key(reads), tuple(sorted((aliases or {}).items())))
     with _lock:
         per_store = _indexes.setdefault(store, {})
