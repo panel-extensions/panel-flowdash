@@ -19,8 +19,10 @@ draws a card, so tables are flush in unframed tiles and blocks too.
 from __future__ import annotations
 
 import typing as t
+from urllib.parse import urlsplit
 
-from panel.io.resources import imported_stylesheet
+from bokeh.models import ImportedStyleSheet
+from panel.io import resources
 from panel.io.state import state
 from panel.viewable import Viewable
 from panel.widgets import Tabulator
@@ -29,6 +31,7 @@ from panel_flowdash.ui.compiled import AssetSheet
 
 if t.TYPE_CHECKING:
     from bokeh.model import Model
+    from bokeh.models import StyleSheet
 
 #: The CSS class of a frame whose tables are drawn flush.
 FLUSH_TABLES_CLASS = "fd-flush-tables"
@@ -42,6 +45,26 @@ FRAME_SURFACE = "--fd-frame-surface"
 
 def _is_frame(viewable: Viewable) -> bool:
     return FLUSH_TABLES_CLASS in (getattr(viewable, "css_classes", None) or ())
+
+
+def _table_stylesheet(sheet: str | StyleSheet) -> str | StyleSheet:
+    """Use Panel's npm URL inside the shadow root if the local Tabulator theme is missing."""
+    if not isinstance(sheet, ImportedStyleSheet):
+        return sheet
+    local = urlsplit(sheet.url)
+    if local.netloc:
+        return sheet
+
+    # Keep Panel's Tabulator model lazy until a table is rendered.
+    from panel.models.tabulator import CSS_URLS, THEME_PATH, THEME_URL
+
+    prefix = f"{resources.LOCAL_DIST}bundled/datatabulator/{THEME_PATH}"
+    filename = local.path.partition(prefix)[2]
+    if not filename or THEME_URL + filename not in CSS_URLS:
+        return sheet
+    if not (resources.BUNDLE_DIR / "datatabulator" / THEME_PATH / filename).is_file():
+        return resources.imported_stylesheet(THEME_URL + filename)
+    return sheet
 
 
 def flush_table(table: Tabulator, root: Model | None = None) -> None:
@@ -65,14 +88,13 @@ def flush_table(table: Tabulator, root: Model | None = None) -> None:
         updates = {k: v for k, v in props.items() if getattr(model, k) != v}
         # Appended to the model's own list: processing ``stylesheets`` would drop
         # the ones the design injects, such as panel-material-ui's tabulator.css.
+        sheets = [_table_stylesheet(sheet) for sheet in model.stylesheets]
         if not any(
-            getattr(sheet, "url", getattr(sheet, "css", sheet)) == surface
-            for sheet in model.stylesheets
+            getattr(sheet, "url", getattr(sheet, "css", sheet)) == surface for sheet in sheets
         ):
-            updates["stylesheets"] = [
-                *model.stylesheets,
-                imported_stylesheet(url) if url else surface,
-            ]
+            sheets.append(resources.imported_stylesheet(url) if url else surface)
+        if sheets != model.stylesheets:
+            updates["stylesheets"] = sheets
         if updates:
             model.update(**updates)
 

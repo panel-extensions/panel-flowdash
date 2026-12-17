@@ -3,6 +3,9 @@
 import pandas as pd
 import panel as pn
 import param
+import pytest
+from bokeh.document import Document
+from panel.io.resources import LOCAL_DIST
 
 from panel_flowdash.ui.flush_tables import BORDERLESS_CLASS, FLUSH_TABLES_CLASS, FRAME_SURFACE
 
@@ -28,6 +31,34 @@ def test_a_table_in_a_frame_is_flush_and_one_outside_keeps_its_frame():
     assert outside.margin == (5, 10)
     assert outside.theme_classes == []
     assert _model(outside, root).theme_classes == []
+
+
+@pytest.mark.parametrize("bundled", [True, False])
+def test_framed_table_uses_the_cdn_only_for_a_missing_tabulator_theme(
+    monkeypatch, tmp_path, bundled
+):
+    """An editable Panel install may not have bundled the current version of Tabulator yet."""
+    from panel.models.tabulator import THEME_PATH, THEME_URL
+
+    monkeypatch.setattr("panel.io.resources.BUNDLE_DIR", tmp_path)
+    doc = Document()
+    doc.template_variables["dist_url"] = f"/prefix/{LOCAL_DIST}"
+    filename = "tabulator_midnight.min.css"
+    theme = tmp_path / "datatabulator" / THEME_PATH / filename
+    if bundled:
+        theme.parent.mkdir(parents=True)
+        theme.touch()
+    table = pn.widgets.Tabulator(ROWS, theme="midnight")
+    root = pn.Column(table, css_classes=[FLUSH_TABLES_CLASS]).get_root(doc)
+
+    urls = [
+        getattr(sheet, "url", "").partition("?")[0] for sheet in _model(table, root).stylesheets
+    ]
+    (url,) = [url for url in urls if url.endswith(filename)]
+    if bundled:
+        assert url == f"/prefix/{LOCAL_DIST}bundled/datatabulator/{THEME_PATH}{filename}"
+    else:
+        assert url == f"{THEME_URL}{filename}"
 
 
 def test_a_table_a_view_draws_anew_inside_a_frame_is_flush():

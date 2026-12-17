@@ -123,6 +123,26 @@ def test_overview_kpis_follow_the_year_slider(page, serve_example):
     expect(shown(page, "CO₂ per person, 2022, highest first")).to_be_visible()
 
 
+def test_overview_table_lays_out_headers_and_values_side_by_side(page, serve_example):
+    """The table can show every value yet stack each row if its Tabulator theme is missing."""
+    page.set_viewport_size({"width": 2560, "height": 1440})
+    serve_example("energy-overview")
+    tile = page.locator(".flowdash-tile").filter(has_text="Largest cuts in CO₂")
+    header = tile.locator(".tabulator-col:visible")
+    first_row = tile.locator(".tabulator-row").first.locator(".tabulator-cell:visible")
+    expect(first_row).to_have_count(6, timeout=LOAD_TIMEOUT)
+    wait_for_stylesheets(page)
+
+    for cells in (header, first_row):
+        boxes = cells.evaluate_all(
+            "cells => cells.map(cell => cell.getBoundingClientRect().toJSON())"
+        )
+        assert len(boxes) == 6
+        for left, right in pairwise(boxes):
+            assert left["top"] == right["top"]
+            assert left["left"] < left["right"] <= right["left"]
+
+
 def test_overview_report_fills_its_prose_from_the_tables(page, serve_example):
     serve_example("energy-overview")
     expect(shown(page, "37,048 Mt")).to_be_visible(timeout=LOAD_TIMEOUT)
