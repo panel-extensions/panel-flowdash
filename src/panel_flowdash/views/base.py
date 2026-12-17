@@ -18,12 +18,11 @@ from panel.viewable import Viewer
 
 from panel_flowdash.config_check import CheckDiagnostic, CheckWarning
 from panel_flowdash.dataflow_engine import failure_text
-from panel_flowdash.global_filters import request_filters
+from panel_flowdash.global_filters import request_filters, selection_predicates, skipped_selections
 from panel_flowdash.queryable import (
     ColumnMeta,
     Predicate,
     Queryable,
-    UnappliedFilter,
     _unwrap_scalar,
     queryable_frame,
     queryable_span,
@@ -31,7 +30,7 @@ from panel_flowdash.queryable import (
 )
 from panel_flowdash.registry import register
 from panel_flowdash.report import PlaceholderHint
-from panel_flowdash.selection import EMPTY, SELECTION_TYPE, Selection
+from panel_flowdash.selection import Selection, SelectionLink
 from panel_flowdash.spec_settings import problems as spec_settings_problems
 from panel_flowdash.util import is_failure
 
@@ -199,13 +198,6 @@ def register_view(
             if requires is not None
             else [
                 {"key": "data", "label": "Data", "type": "Queryable", "required": False},
-                {
-                    "key": "filter_selection",
-                    "label": "Selection",
-                    "type": SELECTION_TYPE,
-                    "required": False,
-                    "blocking": False,
-                },
             ]
         )
         return register(
@@ -240,13 +232,6 @@ class SpecView(Viewer):
         doc="Tabular or gridded input: any Narwhals-compatible frame or Queryable.",
     )
 
-    filter_selection = param.ClassSelector(
-        class_=Selection,
-        default=EMPTY,
-        allow_None=True,
-        doc="Optional incoming cross-filter Selection pushed down alongside global filters.",
-    )
-
     spec = spec_param("The view specification, without inline data.")
 
     row_limit = param.Integer(
@@ -256,6 +241,8 @@ class SpecView(Viewer):
         doc="Maximum rows materialized from the input Queryable.",
     )
 
+    _link: SelectionLink | None = None
+    _linked_selections: tuple[Selection, ...] = ()
     _global_filters = param.Dict(default={}, precedence=-1)
     _unapplied_filters = param.Dict(default={}, precedence=-1)
     _error = param.String(default="", precedence=-1)
@@ -409,7 +396,20 @@ class SpecView(Viewer):
             self._global_filters = incoming
         else:
             self._refresh()
-        return dict(self._unapplied_filters) if self._unapplied_filters else None
+        return {k: v for k, v in self._unapplied_filters.items() if k in incoming} or None
+
+    def __flowdash_apply_selections__(
+        self, selections: Iterable[Selection]
+    ) -> Mapping[str, str] | None:
+        """Push other charts' selections down together with the active global filters."""
+        incoming = tuple(selections)
+        if self._linked_selections != incoming:
+            self._linked_selections = incoming
+            # Replacing a peer's pane must not publish a clear back to the chart being brushed.
+            if self._link is not None:
+                self._link.unlink()
+            self._refresh(from_selections=True)
+        return skipped_selections(incoming, self._unapplied_filters) or None
 
     # ------------------------------------------------------------------
     # Subclass hooks
@@ -488,29 +488,15 @@ class SpecView(Viewer):
     # Filtering, defaulting, and rendering
     # ------------------------------------------------------------------
 
-    def _effective_predicates(self) -> tuple[list[Predicate], set[str]]:
-        """Combine global filters and incoming cross-filter selection predicates."""
-        preds: list[Predicate] = []
-        global_cols: set[str] = set()
-        for col, pred in (self._global_filters or {}).items():
-            preds.append(pred)
-            global_cols.add(col)
-        sel = self.filter_selection
-        if sel is not None and not sel.empty:
-            sel.check_filterable()
-            preds.extend(sel.predicates)
-        return preds, global_cols
-
-    def _apply_effective_filters(
-        self, q: Queryable
-    ) -> tuple[Queryable, list[UnappliedFilter], dict[str, str]]:
-        """Apply global and cross-filter predicates to *q* without mutating it."""
-        preds, global_cols = self._effective_predicates()
-        if not preds:
-            return q, [], {}
-        filtered_q, unapplied = q.apply_filters(preds)
-        reported = {u.column: u.reason for u in unapplied if u.column in global_cols}
-        return filtered_q, unapplied, reported
+    def _apply_effective_filters(self, q: Queryable) -> tuple[Queryable, dict[str, str]]:
+        predicates = [
+            *self._global_filters.values(),
+            *selection_predicates(self._linked_selections),
+        ]
+        if not predicates:
+            return q, {}
+        filtered, unapplied = q.apply_filters(predicates)
+        return filtered, {u.column: u.reason for u in unapplied}
 
     def _apply_default(self, q: Queryable) -> bool:
         """Populate a default spec on new placement if none is configured."""
@@ -540,8 +526,8 @@ class SpecView(Viewer):
         self.spec = default
         return True
 
-    @param.depends("data", "spec", "filter_selection", "row_limit", "_global_filters", watch=True)
-    def _refresh(self, *_events: t.Any) -> None:
+    @param.depends("data", "spec", "row_limit", "_global_filters", watch=True)
+    def _refresh(self, *_events: t.Any, from_selections: bool = False) -> None:
         raw = self.data
         self._truncated = None
         self._connected = raw is not None
@@ -585,7 +571,7 @@ class SpecView(Viewer):
             schema = q.schema()
             columns = schema_to_columns(schema)
             checked = self.check_spec(self.spec or {}, columns)
-            filtered_q, _unapplied, reported = self._apply_effective_filters(q)
+            filtered_q, reported = self._apply_effective_filters(q)
             self._unapplied_filters = reported
             self._last_queryable = filtered_q
             pane = self._resolve_view(checked, filtered_q, schema)
@@ -594,7 +580,11 @@ class SpecView(Viewer):
         except Exception as exc:
             self._error = str(exc)
             self._rendered = None
-        if self._unapplied_filters != prev_unapplied and self._global_filters:
+        if (
+            not from_selections
+            and self._unapplied_filters != prev_unapplied
+            and (self._global_filters or self._linked_selections)
+        ):
             request_filters(self)
         self._sync_container()
 

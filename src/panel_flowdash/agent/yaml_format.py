@@ -24,12 +24,20 @@ from panel_flowdash.asset_store import (
     AssetEdge,
     AssetModel,
     default_node_uid,
+    legacy_selection_edge,
     normalize_description,
 )
 from panel_flowdash.auto_layout import NodeBox, arrange_graph
 from panel_flowdash.component_aliases import component_aliases, resolve_edge
 from panel_flowdash.component_spec import ComponentSpec
-from panel_flowdash.global_filters import FILTER_KEYS, FilterError, check_filters, map_filters
+from panel_flowdash.global_filters import (
+    FILTER_KEYS,
+    SELECTION_KEYS,
+    FilterError,
+    check_filters,
+    check_selections,
+    map_filters,
+)
 from panel_flowdash.groups import DashboardGroup, GroupError, check_group_id
 from panel_flowdash.parameters import DashboardParameter, ParameterError, check_name
 from panel_flowdash.report import (
@@ -59,6 +67,7 @@ TOP_LEVEL_KEYS = (
     "settings",
     "parameters",
     "filters",
+    "selections",
     "turns",
     "groups",
     "nodes",
@@ -321,6 +330,8 @@ def dashboard_to_dict(
         doc["parameters"] = parameters
     if filters := map_filters(data.get("filters"), names):
         doc["filters"] = filters
+    if selections := map_filters(data.get("selections"), names):
+        doc["selections"] = selections
     turns = [
         {key: turn[key] for key in TURN_KEYS if turn.get(key) is not None}
         for turn in data.get("turns") or []
@@ -978,6 +989,8 @@ def dashboard_from_dict(
         for j, step in enumerate(transform):
             if not isinstance(step, dict) or "op" not in step:
                 _fail(f"{path}.transform[{j}]", "must be a mapping with an 'op'.")
+        if legacy_selection_edge(_component(nodes, target), source_port, target_port):
+            continue
         wiring.append((source, target))
         if (source_port is None or target_port is None) and transform:
             _fail(
@@ -1091,6 +1104,7 @@ def dashboard_from_dict(
     groups = _groups(doc.get("groups"), nodes, ids)
     report = _report(doc.get("report"), ids, {group["id"] for group in groups}, turn_ids)
     filters = _filters(doc.get("filters"), ids)
+    selections = _filters(doc.get("selections"), ids, "selections")
 
     layout = _mapping(doc.get("layout"), "layout")
     _unknown_keys(layout, LAYOUT_KEYS, "layout")
@@ -1122,6 +1136,7 @@ def dashboard_from_dict(
         "groups": groups,
         **({"report": report} if report is not None else {}),
         **({"filters": filters} if filters else {}),
+        **({"selections": selections} if selections else {}),
         **({"kind": kind} if kind not in (None, DASHBOARD_KIND) else {}),
     }
 
@@ -1175,20 +1190,23 @@ def _groups(value: t.Any, nodes: dict, ids: dict[str, str]) -> list[dict]:
     return [group.to_dict() for group in groups.values()]
 
 
-def _filters(value: t.Any, ids: dict[str, str]) -> list[dict]:
-    """Check the global filters of a document and return them as stored, views by instance id."""
+def _filters(value: t.Any, ids: dict[str, str], key: str = "filters") -> list[dict]:
+    """Check filters or selection groups and map exclusions to instance ids."""
     if value is None:
         return []
-    for i, entry in enumerate(_sequence(value, "filters")):
-        _unknown_keys(_mapping(entry, f"filters[{i}]"), FILTER_KEYS, f"filters[{i}]")
+    keys, check = (
+        (SELECTION_KEYS, check_selections) if key == "selections" else (FILTER_KEYS, check_filters)
+    )
+    for i, entry in enumerate(_sequence(value, key)):
+        _unknown_keys(_mapping(entry, f"{key}[{i}]"), keys, f"{key}[{i}]")
     try:
-        filters = check_filters(value)
+        filters = check(value)
     except FilterError as exc:
         _fail(exc.key, exc.reason)
     for i, entry in enumerate(filters):
         for name in entry.get("exclude", ()):
             if name not in ids:
-                _fail(f"filters[{i}].exclude", f"names no node: {name!r}.")
+                _fail(f"{key}[{i}].exclude", f"names no node: {name!r}.")
     return map_filters(filters, ids)
 
 

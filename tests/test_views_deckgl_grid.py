@@ -251,7 +251,9 @@ class TestDeckGLView:
         editor.set_filters([{"column": "state", "label": "State", "value": ["TX"]}])
         assert len(map_inst._pane.object["layers"][0]["data"]) == 2
 
-        map_inst.filter_selection = Selection(predicates=(Predicate("capacity", "ge", 150),))
+        map_inst.__flowdash_apply_selections__(
+            [Selection(predicates=(Predicate("capacity", "ge", 150),))]
+        )
         assert len(map_inst._pane.object["layers"][0]["data"]) == 1
         editor.dispose()
 

@@ -12,7 +12,14 @@ import pytest
 import yaml
 from panel.viewable import Viewer
 
-from panel_flowdash import FlowDash, MemoryAssetStore, Predicate, register, request_filters
+from panel_flowdash import (
+    FlowDash,
+    MemoryAssetStore,
+    Predicate,
+    Selection,
+    register,
+    request_filters,
+)
 from panel_flowdash.agent import DashboardOps
 from panel_flowdash.agent.yaml_format import (
     DashboardYAMLError,
@@ -182,6 +189,48 @@ def rows(ops, name):
 
 def notes(ops, name):
     return ops.editor._global_filters.notes(ops._instance(name))
+
+
+def test_linked_selection_filters_view_inputs_but_not_transforms(ops):
+    ops.add_node("Views/VegaLite", {}, name="map")
+    ops.connect("fleet.data", "map.data")
+    ops.editor.set_filters([{"column": "mw", "value": [2, 5]}])
+    chart = ops.editor._component_instances["map"]
+    chart.selection = Selection((Predicate("state", "in", ("TX",)),))
+    assert rows(ops, "by_state") == [3.0]
+    assert notes(ops, "regional")[1] == "Not filtered by map selection"
+    assert "no column 'state'" in notes(ops, "regional")[2]
+    assert len(ops.editor._component_instances["recent"].data) == 5
+    ops.editor.exclude_from_selections("by_state")
+    assert rows(ops, "by_state") == [2.0, 3.0, 4.0, 5.0]
+    chart.selection = Selection()
+    assert rows(ops, "latest") == [3.0, 4.0, 5.0]
+
+
+def test_selection_target_receives_one_selection_per_source_and_reports_skips(ops):
+    ops.add_node("Views/VegaLite", {}, name="map")
+    ops.connect("fleet.data", "map.data")
+    ops.add_node("T/Query", {}, name="query")
+    query = ops.editor._component_instances["query"]
+    received = []
+
+    def apply(selections):
+        received.append(tuple(selections))
+        return {s.source: "unsupported by backend" for s in selections}
+
+    query.__flowdash_apply_selections__ = apply
+    ops.editor.set_selections([{"group": "a"}, {"group": "b"}])
+    chart = ops.editor._component_instances["map"]
+    selection = Selection((Predicate("state", "in", ("TX",)),), source="map")
+    chart.selection = selection
+    assert received == [(selection,)]
+    assert notes(ops, "query")[1:] == (
+        "Not filtered by map selection",
+        "map selection: unsupported by backend",
+    )
+    chart.selection = Selection()
+    assert received[-1] == ()
+    assert not notes(ops, "query")[1]
 
 
 class TestMatching:
@@ -769,6 +818,21 @@ class TestStores:
         data = {"asset_id": "d", "user_id": "u", "title": "T", "version": 3, "items": []}
         assert AssetModel.from_dict(data).filters == []
         assert "filters" not in AssetModel.from_dict(data).to_dict()
+
+    @pytest.mark.parametrize("kind", ["memory", "sqlite", "json"])
+    def test_selection_groups_survive_storage(self, kind, tmp_path):
+        store = {
+            "memory": MemoryAssetStore,
+            "sqlite": lambda: AssetStore(tmp_path / "db.sqlite"),
+            "json": lambda: JSONFolderAssetStore(tmp_path),
+        }[kind]()
+        model = self._model()
+        model.selections = [{"group": "ships", "exclude": ["n1"]}]
+        store.save_asset(model)
+        model.selections[0]["exclude"].append("n2")
+        assert store.load_asset("alice", "d1").selections == [
+            {"group": "ships", "exclude": ["n1"]}
+        ]
 
     def test_memory_store(self):
         store = MemoryAssetStore()

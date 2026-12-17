@@ -446,10 +446,15 @@ class TestVegaLiteView:
             },
         }
         sel = Selection(predicates=(Predicate("state", "in", ("CA", "NY")),))
-        view = VegaLite(data=spy, spec=spec, filter_selection=sel)
+        view = VegaLite(data=spy, spec=spec)
+        year = Predicate("year", "range", (2020, 2021))
+        view.__flowdash_apply_filters__({"year": year})
+        spy.log.clear()
+        view.__flowdash_apply_selections__([sel])
         rows = view._rendered.object["data"]["values"]
         assert {r["state"] for r in rows} == {"CA", "NY"}
-        assert any(op == "apply_filters" for op, _ in spy.log)
+        assert spy.log[0] == ("apply_filters", (year, *sel.predicates))
+        assert sum(op == "apply_filters" for op, _ in spy.log) == 1
 
     def test_vegalite_export_and_narwhals_inline_frames(self):
         pl_df = pl.DataFrame({"state": ["TX", "CA"], "capacity": [100.0, 80.0]})

@@ -93,6 +93,7 @@ layout:
 | `edges` | no | The connections between ports, a list. |
 | `layout` | no | How the tiles are arranged on the dashboard. |
 | `filters` | no | Global filters: each filters every view the dashboard shows whose data has its column, a list. |
+| `selections` | no | Linked selection groups. Without this list, every dashboard view participates. |
 | `report` | no | The dashboard read as a document: a title and an ordered list of blocks. |
 
 Keys not listed here are rejected, except keys starting with `x-`, which are accepted
@@ -342,6 +343,24 @@ filters:
 `exclude` must name nodes of the file. Other keys are rejected, except `x-` keys,
 which are ignored. What a viewer chooses in the filter bar is not saved; only
 `value` is.
+
+## Selections
+
+A brush or click filters the other views in the same group. With no
+`selections` or an empty list, all views on the dashboard share one group.
+
+```yaml
+selections:
+  - group: ships
+    exclude: [fleet_total]
+```
+
+Each entry has an optional, unique `group` name and an optional `exclude`
+list of node names. Excluded views neither send nor receive selections in
+that group. To keep two groups independent, exclude each group's views
+from the other. A view in both groups receives each selection only once.
+Current selection values are not saved. Older connections to a built-in
+view's `filter_selection` input are replaced by default linking on load.
 
 ## Report
 

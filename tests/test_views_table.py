@@ -210,7 +210,9 @@ class TestTableView:
         assert "rejected by backend" in detail
 
         # Incoming cross-filter selection composes with global filters
-        tbl.filter_selection = Selection(predicates=(Predicate("turbines", "ge", 80),))
+        tbl.__flowdash_apply_selections__(
+            [Selection(predicates=(Predicate("turbines", "ge", 80),))]
+        )
         assert list(tbl._rendered.value["turbines"]) == [100]
 
         # Export drops hidden_columns and applies titles

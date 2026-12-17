@@ -1,11 +1,10 @@
 # Filter Dashboards
 
-A dashboard can filter its views in two ways. **Global filters** sit in a bar
-above the tiles and filter every view whose data has the filtered column, with
-no wiring. **Filter nodes** are ordinary nodes on the canvas that filter what
-they feed, for one view or a group of views, for filters driven by a chart's
-selection, or for side-by-side comparisons such as this year against last
-year. Both can apply to the same view: it gets the global filters and its own.
+**Global filters** sit in a bar above the tiles and filter every view whose
+data has the filtered column. A [chart selection](link-selections.md)
+filters the other views, never the chart itself. Neither needs wiring.
+Use **Filter nodes** to filter a particular branch of the dataflow, for
+example to compare this year's sales with last year's side by side.
 
 ---
 

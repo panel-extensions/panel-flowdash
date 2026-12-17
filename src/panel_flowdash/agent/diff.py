@@ -211,16 +211,14 @@ def dashboard_changes(old: str | _Doc | None, new: str | _Doc | None) -> list[Da
         ("settings",),
         lambda key: f"Setting {key}",
     )
-    if (before.get("filters") or []) != (after.get("filters") or []):
-        changes.append(
-            DashboardChange(
-                "change",
-                ("filters",),
-                "Filters changed",
-                before.get("filters"),
-                after.get("filters"),
+    for key, label in (
+        ("filters", "Filters changed"),
+        ("selections", "Linked selections changed"),
+    ):
+        if (before.get(key) or []) != (after.get(key) or []):
+            changes.append(
+                DashboardChange("change", (key,), label, before.get(key), after.get(key))
             )
-        )
     if before.get("report") != after.get("report"):
         changes.append(
             DashboardChange(

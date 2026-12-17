@@ -866,12 +866,11 @@ def _set(ref, name, value):
     title="Filter by selection",
     icon="filter_alt",
     description=(
-        "Keeps the rows of a DataFrame that match a chart's selection, wired from the chart's "
-        "selection output: within each brushed range and among the clicked values. An empty "
-        "selection keeps every row. Feed the chart itself the unfiltered data, so it keeps "
-        "showing everything with its selection highlighted."
+        "Filter a DataFrame for a transform or Python function using a chart's selection output. "
+        "An empty selection keeps every row. Do not use this node for views: dashboard views "
+        "already follow other charts' selections."
     ),
-    summary="Keeps a DataFrame's rows that match a chart's selection; feed the chart the unfiltered data.",
+    summary="Filter a DataFrame by selection for a transform or Python function, not for views.",
     tags=["transform", "filter"],
     requires=[
         {"key": "data", "type": "DataFrame", "required": True},

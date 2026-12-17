@@ -1,26 +1,36 @@
 # Link Selections
 
-A brush, click or lasso on a chart can drive the rest of a dashboard: the
-chart outputs what is selected, a filter keeps the matching rows, and KPIs,
-tables and other charts read the filter. The selection travels as one value,
-a `Selection`, on ports of type `Selection`.
-
----
+Brush a chart to filter the other charts, tables and KPIs on the dashboard.
+The chart you brush keeps its rows so you can change the selection. Clearing
+the brush removes its filter. Other selections and global filters still apply.
 
 ## The pattern
 
-The chart you select on reads the **unfiltered** data and draws its own
-selection, as Vega-Lite and HoloViews do by dimming what is not selected. Only
-the other views read the filtered data:
+Connect each view directly to its data. For example, connect three Vega-Lite
+charts to the same table and give each chart an interval selection on its x
+axis. Use the selection to dim the marks outside the brush:
 
-```
-data --> chart (selection) --> filter <-- data
-                                  |
-                                  +--> KPI, table, other charts
+```yaml
+params:
+  - name: brush
+    select: {type: interval, encodings: [x]}
+mark: point
+encoding:
+  x: {field: price, type: quantitative}
+  y: {field: category, type: nominal}
+  opacity: {condition: {param: brush, value: 1}, value: 0.2}
 ```
 
-Feeding the chart from the filter its own selection drives would be a cycle,
-and the editor refuses that connection.
+Every view on the dashboard receives the other charts' selections without
+any edges between charts. A view that cannot apply a selection shows
+*Not filtered by* with the source and a reason, for example if its data
+has no `price` column.
+
+In the **Tile** tab, turn off **Linked selections** to stop a view from
+both sending and receiving selections. In YAML, use the
+[`selections` list](../reference/dashboard-yaml.md#selections) to exclude
+views or define independent groups. The dashboard saves the groups, not
+the current brushes.
 
 ## The value
 
@@ -48,7 +58,8 @@ on fields instead.
 
 ## Filter a DataFrame by a selection
 
-The built-in **Filter by selection** node (`Data/FilterBySelection`) takes a
+Use **Filter by selection** (`Data/FilterBySelection`) for a transform or
+Python function that needs selected rows, not to link views. It takes a
 DataFrame on `data` and a selection on `selection`, and outputs the matching
 rows on `filtered`. Until a selection arrives, and whenever it is empty, every
 row passes. Its tile says how many rows the selection keeps, such as
@@ -60,15 +71,14 @@ ops.add_node("Data/FilterBySelection", {}, name="brushed")
 ops.connect("sales.data", "chart.data")
 ops.connect("sales.data", "brushed.data")
 ops.connect("chart.selection", "brushed.selection")
-ops.connect("brushed.filtered", "revenue.value", [
-    {"op": "column", "column": "price"},
-    {"op": "aggregate", "how": "sum"},
-])
+ops.connect("brushed.filtered", "calculate_revenue.data")
 ```
 
-A data source with its own query engine can do better than filtering fetched
-rows: Lumen's filter node, for example, turns a selection into a `WHERE`
-clause its source runs.
+A view that implements the [global filter protocol](filter-dashboards.md)
+can also implement `__flowdash_apply_selections__(selections)`. Push the
+predicates from all the selections into the same query as the global
+filters. Return `{source: reason}` for selections the query could not apply.
+An empty sequence clears the linked selections.
 
 ## Give a component a selection output
 
@@ -87,6 +97,7 @@ from panel_flowdash.selection import EMPTY
 @register(
     component=True,
     page=False,
+    tags=["view"],
     requires=[{"key": "data", "type": "DataFrame", "required": True}],
     provides=[{"key": "selection", "type": SELECTION_TYPE}],
 )
@@ -109,6 +120,7 @@ class BrushChart(Viewer):
             "encoding": {
                 "x": {"field": "category", "type": "nominal"},
                 "y": {"aggregate": "sum", "field": "price", "type": "quantitative"},
+                "opacity": {"condition": {"param": "brush", "value": 1}, "value": 0.2},
             },
         }
 

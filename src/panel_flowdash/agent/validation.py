@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 import param
 
+from panel_flowdash.asset_store import legacy_selection_edge
 from panel_flowdash.component_aliases import component_aliases
 from panel_flowdash.component_spec import ComponentSpec
 from panel_flowdash.dataflow_engine import _is_list_port, connection_type
@@ -310,6 +311,8 @@ class _Checker:
             path = f"edges[{i}]"
             source, source_port = split_ref(edge["from"], f"{path}.from")
             target, target_port = split_ref(edge["to"], f"{path}.to")
+            if legacy_selection_edge(components[target], source_port, target_port):
+                continue
             key = (source, source_port, target, target_port)
             if key in seen:
                 self.error(path, f"Duplicate of an earlier edge {edge['from']} -> {edge['to']}.")

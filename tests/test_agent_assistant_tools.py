@@ -17,6 +17,7 @@ from pydantic_ai.models.function import FunctionModel
 
 from panel_flowdash import FlowDash, MemoryAssetStore, register
 from panel_flowdash.agent import DashboardOps, OperationError
+from panel_flowdash.agent.assistant import create_agent
 from panel_flowdash.agent.chrome import TOOL_LABELS
 from panel_flowdash.agent.live import LiveDashboardOps
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
@@ -88,6 +89,61 @@ def ops(store):
     ops.connect("count.count", "total.value")
     yield ops
     editor.dispose()
+
+
+async def eval_three_chart_crossfilter(model):
+    """Run the same scenario with a live model or the scripted tool calls used in CI."""
+    editor = FlowDash({"T/Fleet": FILTER_COMPONENTS["T/Fleet"]}, notifications=False, user="alice")
+    ops = DashboardOps(editor)
+    ops.new_dashboard("Fleet")
+    ops.add_node("T/Fleet", {}, name="fleet")
+    prompt = (
+        "Make three Vega-Lite charts (a scatter, line and bar chart) of year against mw "
+        "from fleet.data. Put mw on x and give each an x interval brush. "
+        "Brushing any chart filters the other two. Dim the unselected marks."
+    )
+    deps = FlowDashDeps(ops)
+    deps.start_request(prompt)
+    try:
+        await create_agent(model).run(prompt, deps=deps)
+    finally:
+        deps.end_request()
+    doc = yaml.safe_load(ops.get_dashboard())
+    nodes = doc["nodes"]
+    assert all("Filter" not in n["component"] for n in nodes.values())
+    charts = [
+        editor._component_instances[ops._instance(name)]
+        for name, n in nodes.items()
+        if n["component"] == "Views/VegaLite"
+    ]
+    assert len(charts) == 3
+    for chart in charts:
+        (brush,) = [name for name in chart._pane.selection.param if name != "name"]
+        assert chart.spec["encoding"]["opacity"]["condition"]["param"] == brush
+        setattr(chart._pane.selection, brush, {"mw": [2, 4]})
+        for view in charts:
+            assert len(view._last_frame) == (5 if view is chart else 3)
+        setattr(chart._pane.selection, brush, None)
+    editor.dispose()
+
+
+async def test_brushing_any_chart_filters_the_other_two():
+    calls = []
+    for mark in ("point", "line", "bar"):
+        spec = {
+            "mark": mark,
+            "params": [{"name": "brush", "select": {"type": "interval", "encodings": ["x"]}}],
+            "encoding": {
+                "x": {"field": "mw", "type": "quantitative"},
+                "y": {"field": "year", "type": "quantitative"},
+                "opacity": {"condition": {"param": "brush", "value": 1}, "value": 0.2},
+            },
+        }
+        calls.append(
+            ("add_node", {"component": "Views/VegaLite", "name": mark, "config": {"spec": spec}})
+        )
+        calls.append(("connect", {"source": "fleet.data", "target": f"{mark}.data"}))
+    await eval_three_chart_crossfilter(scripted(*calls))
 
 
 class TestAddFilter:

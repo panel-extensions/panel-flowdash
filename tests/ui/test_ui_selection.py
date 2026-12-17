@@ -12,6 +12,7 @@ from panel.tests.util import wait_until
 from panel.viewable import Viewer
 
 from panel_flowdash import SELECTION_TYPE, FlowDash, Selection, link_selection, register
+from panel_flowdash.agent import DashboardOps
 from panel_flowdash.selection import EMPTY
 
 from .util import serve_component
@@ -294,6 +295,51 @@ class SelectionRows(Viewer):
 
     def __panel__(self):
         return pn.pane.Str("rows")
+
+
+def test_brushing_one_chart_filters_both_peers_and_keeps_the_brush(page):
+    editor = FlowDash({ROWS: SelectionRows}, notifications=False, editable=False)
+    ops = DashboardOps(editor)
+    ops.add_node(ROWS, {}, name="sales")
+    ops.place_tile("sales", visible=False)
+    for name, mark in (("Revenue", "bar"), ("Trend", "line"), ("Prices", "point")):
+        spec = {
+            "mark": mark,
+            "title": name,
+            "params": SPEC["params"],
+            "encoding": {
+                **SPEC["encoding"],
+                "opacity": {"condition": {"param": "brush", "value": 1}, "value": 0.2},
+            },
+        }
+        ops.add_node("Views/VegaLite", {"spec": spec}, name=name)
+        ops.connect("sales.data", f"{name}.data")
+        ops.place_tile(name, width=33, height=320)
+    page.set_viewport_size({"width": 1700, "height": 800})
+    serve_component(page, editor)
+    plots = page.locator(".vega-embed canvas, .vega-embed svg.marks")
+    plots.nth(2).wait_for(state="visible", timeout=15000)
+    chart, *others = [editor._component_instances[n] for n in ("Revenue", "Trend", "Prices")]
+    pane = chart._pane
+    original = plots.nth(1).element_handle()
+    plot = plots.first.bounding_box()
+    y = plot["y"] + plot["height"] / 2
+    page.mouse.move(plot["x"] + plot["width"] * 0.2, y)
+    page.mouse.down()
+    page.mouse.move(plot["x"] + plot["width"] * 0.65, y, steps=10)
+    page.mouse.up()
+    wait_until(lambda: not chart.selection.empty, page, timeout=8000)
+    page.mouse.move(10, 10)
+    selected = list(chart.selection.predicates[0].values)
+    assert 0 < len(selected) < len(FRAME)
+    wait_until(lambda: all(len(v._last_frame) == len(selected) for v in others), page)
+    original.wait_for_element_state("hidden")
+    plots.nth(2).wait_for(state="visible")
+    assert chart._pane is pane
+    assert len(chart._last_frame) == len(FRAME)
+    assert not chart.selection.empty
+    page.mouse.click(plot["x"] + plot["width"] * 0.9, y)
+    wait_until(lambda: all(len(v._last_frame) == len(FRAME) for v in others), page)
 
 
 def test_brushing_filters_a_kpi_and_clearing_restores_it(page):

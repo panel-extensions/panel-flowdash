@@ -4,10 +4,13 @@ import pandas as pd
 import panel as pn
 import param
 import pytest
+import yaml
 from panel.viewable import Viewer
 
 from panel_flowdash import SELECTION_TYPE, FlowDash, Predicate, Selection, register
 from panel_flowdash.agent import DashboardOps, OperationError
+from panel_flowdash.agent.yaml_format import DashboardYAMLError, dashboard_from_yaml
+from panel_flowdash.asset_store import AssetModel
 from panel_flowdash.selection import EMPTY, SelectionFilter
 
 FILTER = "Data/FilterBySelection"
@@ -48,6 +51,159 @@ def node(ops, name):
 
 def filtered(ops):
     return ops.editor.graph.get_state(ops._instance("brushed")).filtered
+
+
+@pytest.fixture
+def linked():
+    editor = FlowDash({"Test/Rows": Rows}, notifications=False, user="alice")
+    ops = DashboardOps(editor)
+    ops.add_node("Test/Rows", {}, name="rows")
+    for name in ("a", "b", "c"):
+        spec = {
+            "params": [{"name": "brush", "select": {"type": "interval", "encodings": ["x"]}}],
+            "mark": "point",
+            "encoding": {
+                "x": {"field": "price", "type": "quantitative"},
+                "y": {"field": "category", "type": "nominal"},
+            },
+        }
+        ops.add_node("Views/VegaLite", {"spec": spec}, name=name)
+        ops.connect("rows.data", f"{name}.data")
+    ops.add_node("Views/Table", {}, name="table")
+    ops.connect("rows.data", "table.data")
+    yield ops
+    editor.dispose()
+
+
+def prices(ops, name):
+    return node(ops, name)._last_frame["price"].to_list()
+
+
+def test_each_brush_filters_its_peers_but_never_its_own_chart(linked):
+    for name in ("a", "b", "c"):
+        chart = node(linked, name)
+        pane = chart._pane
+        pane.selection.brush = {"price": [10, 30]}
+        assert chart._pane is pane
+        assert not chart.selection.empty
+        for other in ("a", "b", "c", "table"):
+            assert prices(linked, other) == (FRAME.price.tolist() if other == name else [15, 25])
+        pane.selection.brush = None
+        assert prices(linked, "table") == FRAME.price.tolist()
+    pd.testing.assert_frame_equal(node(linked, "rows").data, FRAME)
+
+
+def test_brushes_intersect_with_each_other_and_a_global_filter(linked):
+    linked.editor.set_filters([{"column": "price", "value": [5, 25]}])
+    node(linked, "a")._pane.selection.brush = {"price": [0, 20]}
+    pane = node(linked, "b")._pane
+    pane.selection.brush = {"price": [10, 40]}
+    assert node(linked, "b")._pane is pane
+    assert prices(linked, "a") == [15, 25]
+    assert prices(linked, "b") == [5, 15]
+    assert prices(linked, "table") == [15]
+
+
+@pytest.mark.parametrize(("field", "reason"), [("depth", "no column"), ("category", "range")])
+def test_unapplied_selection_names_the_source_and_reason(linked, field, reason):
+    node(linked, "a").selection = Selection((Predicate(field, "range", (0, 1)),))
+    _, hint, detail = linked.editor._global_filters.shown_notes("table")
+    assert hint == "Not filtered by a selection"
+    assert reason in detail
+    assert prices(linked, "table") == FRAME.price.tolist()
+    node(linked, "a").selection = EMPTY
+    assert not linked.editor._global_filters.shown_notes("table")[1]
+
+
+def test_selection_groups_round_trip_without_brush_values(linked):
+    doc = yaml.safe_load(linked.get_dashboard())
+    assert "selections" not in doc
+    doc["selections"] = [
+        {"group": "left", "exclude": ["c", "table"]},
+        {"group": "right", "exclude": ["a", "b"]},
+    ]
+    linked.replace_yaml(yaml.safe_dump(doc), revision=linked.revision())
+    node(linked, "a")._pane.selection.brush = {"price": [10, 30]}
+    assert prices(linked, "b") == [15, 25]
+    assert prices(linked, "c") == prices(linked, "table") == FRAME.price.tolist()
+    node(linked, "c")._pane.selection.brush = {"price": [0, 10]}
+    assert prices(linked, "table") == [5]
+    assert prices(linked, "a") == FRAME.price.tolist()
+    saved = linked.get_dashboard()
+    assert yaml.safe_load(saved)["selections"] == doc["selections"]
+    linked.editor.import_dashboard(saved)
+    assert prices(linked, "b") == prices(linked, "table") == FRAME.price.tolist()
+    node(linked, "a")._pane.selection.brush = {"price": [10, 30]}
+    assert prices(linked, "b") == [15, 25]
+    assert prices(linked, "table") == FRAME.price.tolist()
+
+
+def test_legacy_view_selection_edges_become_group_links(linked):
+    doc = yaml.safe_load(linked.get_dashboard())
+    doc["edges"].append({"from": "a.selection", "to": "table.filter_selection"})
+    linked.replace_yaml(yaml.safe_dump(doc), revision=linked.revision())
+    assert "filter_selection" not in linked.get_dashboard()
+    assert all(
+        p.name != "filter_selection" for p in linked.editor.component_specs["Views/Table"].inputs
+    )
+    node(linked, "a")._pane.selection.brush = {"price": [10, 30]}
+    assert prices(linked, "table") == [15, 25]
+
+
+def test_saved_legacy_edge_is_removed_without_touching_data_edges(linked):
+    data = linked.editor.export_dashboard()
+    data["edges"].append(
+        {
+            "source": "a",
+            "source_port": "selection",
+            "target": "table",
+            "target_port": "filter_selection",
+        }
+    )
+    model = AssetModel.from_dict({**data, "asset_id": "legacy", "user_id": "alice"})
+    linked.editor.load_model(model)
+    assert len(model.edges) == 4
+    node(linked, "a")._pane.selection.brush = {"price": [10, 30]}
+    assert prices(linked, "table") == [15, 25]
+
+
+def test_excluding_a_chart_stops_both_directions_and_is_undoable(linked):
+    editor = linked.editor
+    editor.exclude_from_selections("a")
+    node(linked, "a")._pane.selection.brush = {"price": [0, 10]}
+    assert prices(linked, "b") == FRAME.price.tolist()
+    node(linked, "b")._pane.selection.brush = {"price": [10, 30]}
+    assert prices(linked, "a") == FRAME.price.tolist()
+    assert prices(linked, "table") == [15, 25]
+    editor.undo(whole_runs=False)
+    assert not editor.selections
+    node(linked, "b")._pane.selection.brush = {"price": [0, 10]}
+    assert prices(linked, "a") == [5]
+
+
+def test_removing_a_chart_releases_its_selection(linked):
+    chart = node(linked, "a")
+    chart._pane.selection.brush = {"price": [10, 30]}
+    assert prices(linked, "table") == [15, 25]
+    linked.remove_node("a")
+    assert prices(linked, "table") == FRAME.price.tolist()
+    chart.selection = Selection((Predicate("price", "ge", 30),))
+    assert prices(linked, "table") == FRAME.price.tolist()
+
+
+@pytest.mark.parametrize(
+    "groups",
+    [
+        [{"exclude": ["missing"]}],
+        [{"exclude": "a"}],
+        [{"group": " "}],
+        [{"group": "x"}, {"group": "x"}],
+        [{"value": {}}],
+    ],
+)
+def test_invalid_selection_groups_are_rejected(groups):
+    with pytest.raises(DashboardYAMLError, match="selections"):
+        dashboard_from_yaml(yaml.safe_dump({"flowdash": 1, "nodes": {}, "selections": groups}))
 
 
 def test_without_a_selection_every_row_passes():

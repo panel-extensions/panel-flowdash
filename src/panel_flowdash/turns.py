@@ -563,11 +563,11 @@ def change_labels(old: t.Any, new: t.Any) -> list[str]:
             label = "Changed the tile layout"
         elif path[0] == "settings":
             label = "Changed the settings"
-        elif path[0] == "filters":
+        elif path[0] in ("filters", "selections"):
             # A removed node stops being excluded with it.
             if _without_excluded(change.old, placed) == (change.new or []):
                 continue
-            label = "Changed the filters"
+            label = "Changed the filters" if path[0] == "filters" else "Changed linked selections"
         elif path[0] == "report":
             # The blocks of a removed node go with it.
             if _without_removed(change.old, placed) == change.new:
