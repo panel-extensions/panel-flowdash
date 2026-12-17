@@ -10696,16 +10696,18 @@ class FlowDash(Viewer):
                         )
                 self._place_placeholder(item, placeholder)
             placeholders = self._placeholders()
-            if any(edge.target_port == "filter_selection" for edge in model.edges):
+            edges = model.all_edges()
+            if any(edge.target_port == "filter_selection" for edge in edges):
                 targets = {item["instance_id"]: self._tile_spec(item) for item in self._tile_items}
-                model.edges = [
+                edges = [
                     edge
-                    for edge in model.edges
+                    for edge in edges
                     if not legacy_selection_edge(
                         targets.get(edge.target), edge.source_port, edge.target_port
                     )
                 ]
-            for edge in model.all_edges():
+                model.replace_nodes(nodes, edges)
+            for edge in edges:
                 if edge.source in placeholders or edge.target in placeholders:
                     result = "One of its components could not be restored."
                 else:
