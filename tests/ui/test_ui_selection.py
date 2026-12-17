@@ -1,5 +1,6 @@
 """UI tests for a chart's selection output: brushing, debouncing a drag and clearing."""
 
+import io
 import itertools
 import time
 
@@ -11,6 +12,7 @@ import param
 import pytest
 from panel.tests.util import wait_until
 from panel.viewable import Viewer
+from PIL import Image
 
 from panel_flowdash import SELECTION_TYPE, FlowDash, Selection, VegaLite, link_selection, register
 from panel_flowdash.agent import DashboardOps
@@ -309,7 +311,7 @@ _HIGHLIGHTS = """async ([count, brushes, priceRows]) => {
     const name = model.data.title
     if (name === 'Prices' && priceRows && marks.length !== priceRows) return false
     if (name === 'Layered' && marks.length !== count) return false
-    charts[name] = marks.filter(m => +m.getAttribute('opacity') === 1).length
+    charts[name] = marks.filter(m => +(m.getAttribute('opacity') ?? 1) > 0.25).length
     if (brushes.includes(name)) {
       const brush = svg.querySelector('.brush_brush path')
       if (!brush || !/h[1-9]/.test(brush.getAttribute('d'))) return false
@@ -431,7 +433,10 @@ def test_rebuilding_a_chart_keeps_both_fields_of_a_clicked_point(page, projectio
 
 @pytest.mark.parametrize("filtered", [False, True])
 def test_brushing_duckdb_histogram_updates_bins_table_and_kpi_in_place(page, filtered):
-    rows = duckdb.sql("SELECT i % 30 AS speed, i % 7 AS kind FROM range(3000) t(i)")
+    rows = duckdb.sql(
+        "SELECT i % 30 + 0.5::DOUBLE AS speed, i % 7 AS kind FROM range(3000) t(i) "
+        "WHERE i < 1500 OR i % 2 = 0"
+    )
 
     @register(component=True, page=False, provides=[{"key": "data", "type": "Queryable"}])
     class Ships(Viewer):
@@ -451,10 +456,10 @@ def test_brushing_duckdb_histogram_updates_bins_table_and_kpi_in_place(page, fil
         ("Kind", {"field": "kind", "type": "nominal"}),
     ):
         spec = {
-            "mark": "bar",
+            "mark": {"type": "bar", "color": "#0066ff"},
             "title": name,
             "params": SPEC["params"],
-            "encoding": {"x": x, "y": {"aggregate": "count", "type": "quantitative"}},
+            "encoding": {"x": x, "y": {"aggregate": "count", "title": "Vessels"}},
         }
         ops.add_node("Views/VegaLite", {"spec": spec, "filter_selections": filtered}, name=name)
         ops.place_tile(name, width=50, height=300)
@@ -467,6 +472,16 @@ def test_brushing_duckdb_histogram_updates_bins_table_and_kpi_in_place(page, fil
     plots.nth(1).wait_for(state="visible", timeout=15000)
     original = plots.first.element_handle()
     box = stable_box(plots.first, page)
+
+    def tall_blue_bars():
+        # Every other bin is full height. A categorical count axis draws floating boxes.
+        image = Image.open(io.BytesIO(plots.first.screenshot())).convert("RGB")
+        pixels = np.asarray(image, dtype=int)
+        blue = pixels[:, :, 2] - pixels[:, :, 0] > 150
+        return np.mean(blue.sum(axis=0) > image.height * 0.6)
+
+    before = tall_blue_bars()
+    assert before > 0.3
     y = box["y"] + box["height"] * 0.5
     page.mouse.move(box["x"] + box["width"] * 0.3, y)
     page.mouse.down()
@@ -478,20 +493,22 @@ def test_brushing_duckdb_histogram_updates_bins_table_and_kpi_in_place(page, fil
     wait_until(lambda: not speed.selection.empty, page, timeout=8000)
     (predicate,) = speed.selection.predicates
     lo, hi = predicate.values
-    expected = int(hi - lo) * 100
-    assert 0 < expected < 3000
+    expected = sum(100 if i % 2 == 0 else 50 for i in range(int(lo), int(hi)))
+    assert 0 < expected < 2250
     wait_until(lambda: table._rendered.count == expected, page)
     wait_until(lambda: f"{expected:,}" in count._pane.object, page)
     for chart in (speed, kind):
         wait_until(
             lambda chart=chart: sum(chart._last_frame["__selected"].to_list()) == expected, page
         )
-        total = expected if filtered and chart is kind else 3000
+        total = expected if filtered and chart is kind else 2250
         assert sum(chart._last_frame["__total"].to_list()) == total
     assert original.is_visible()
+    page.mouse.move(10, 10)
+    wait_until(lambda: 0.25 * before < tall_blue_bars() < 0.6 * before, page)
     page.mouse.click(box["x"] + box["width"] * 0.85, y)
-    wait_until(lambda: speed.selection.empty and table._rendered.count == 3000, page)
-    wait_until(lambda: sum(kind._last_frame["__total"].to_list()) == 3000, page)
+    wait_until(lambda: speed.selection.empty and table._rendered.count == 2250, page)
+    wait_until(lambda: sum(kind._last_frame["__total"].to_list()) == 2250, page)
 
 
 def test_brushing_filters_a_kpi_and_clearing_restores_it(page):
