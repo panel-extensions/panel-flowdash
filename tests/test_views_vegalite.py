@@ -554,6 +554,22 @@ class TestVegaLiteView:
                 {"field": "speed", "bin": {"step": 1}, "type": "quantitative"},
                 {"aggregate": "count"},
             ),
+            (
+                {"field": "speed", "bin": {"step": 0.1}, "type": "quantitative"},
+                {"aggregate": "count"},
+            ),
+            (
+                {"field": "offset", "bin": {"step": 0.1}, "type": "quantitative"},
+                {"aggregate": "count"},
+            ),
+            (
+                {"field": "speed", "bin": {"step": 0.2}, "type": "quantitative"},
+                {"aggregate": "count"},
+            ),
+            (
+                {"field": "speed", "bin": {"step": 2.5, "anchor": 0.3}, "type": "quantitative"},
+                {"aggregate": "count"},
+            ),
             ({"field": "kind", "type": "nominal", "sort": "-y"}, {"aggregate": "count"}),
             (
                 {
@@ -564,21 +580,39 @@ class TestVegaLiteView:
                 {"aggregate": "sum", "field": "amount"},
             ),
         ],
-        ids=["histogram", "fixed-step", "sorted-count", "sum"],
+        ids=[
+            "histogram",
+            "fixed-step",
+            "tenths",
+            "offset",
+            "fifths",
+            "anchored",
+            "sorted-count",
+            "sum",
+        ],
     )
     @pytest.mark.parametrize("brushed", [False, True])
-    def test_pushed_bars_match_vega_lite(self, x, y, brushed):
-        """An aggregate implies a quantitative scale even when the assistant omits type."""
-        data = pd.DataFrame(
-            {
-                "speed": [1.1, 1.3, 1.5, 2.1, 2.6, 4.0],
-                "kind": list("CCCBBA"),
-                "amount": [1, 3, 4, 2, 1, 1],
-                "keep": [True, True, True, True, False, True],
-            }
-        )
+    @pytest.mark.parametrize("backend", ["pandas", "duckdb"])
+    def test_pushed_bars_match_vega_lite(self, x, y, brushed, backend):
+        """Both layers should match Vega-Lite's bin edges, counts, sorting and scale."""
+        if "bin" in x:
+            data = pd.DataFrame(
+                {
+                    "speed": [i / 10 for i in range(31)] + [0.1],
+                    "offset": [i / 10 for i in range(17, 48)] + [1.8],
+                    "keep": [True] * 31 + [False],
+                }
+            )
+        else:
+            data = pd.DataFrame(
+                {
+                    "kind": list("CCCBBA"),
+                    "amount": [1, 3, 4, 2, 1, 1],
+                    "keep": [True, True, True, True, False, True],
+                }
+            )
         spec = {"mark": "bar", "encoding": {"x": x, "y": {**y, "title": "Vessels"}}}
-        view = VegaLite(data=data, spec=spec)
+        view = VegaLite(data=duckdb.from_df(data) if backend == "duckdb" else data, spec=spec)
         if brushed:
             view.__flowdash_apply_selections__([Selection((Predicate("keep", "eq", True),))])
         rendered = view._pane.object
@@ -598,8 +632,9 @@ class TestVegaLiteView:
         total, selected = bars(rendered)
         for actual, rows in ((total, data), (selected, data[data.keep] if brushed else data)):
             (expected,) = bars({**spec, "data": {"values": rows.to_dict("records")}})
-            assert actual == expected
-            assert all(bottom == 200 for _, _, bottom, _ in actual)
+            for bar, reference in zip(actual, expected, strict=True):
+                assert bar == pytest.approx(reference, abs=1e-10)
+                assert bar[2] == 200
 
     @pytest.mark.parametrize(
         ("mark", "opacity"),
@@ -670,6 +705,20 @@ class TestVegaLiteView:
         view = VegaLite(data=native(_sample_pandas()), spec=spec)
         view.__flowdash_apply_selections__([Selection((Predicate("year", "eq", 2020),))])
         assert view._last_frame["__selected"].to_list() == expected
+
+    def test_decimal_histogram_counts_all_rows_in_duckdb(self):
+        """DECIMAL prices must be binned before the row limit applies."""
+        data = duckdb.sql("SELECT ((i % 300) / 10)::DECIMAL(10,2) AS price FROM range(3000) t(i)")
+        spec = {
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "price", "bin": True, "type": "quantitative"},
+                "y": {"aggregate": "count"},
+            },
+        }
+        view = VegaLite(data=data, spec=spec, row_limit=8)
+        assert view._last_frame["price"].to_list() == [0, 5, 10, 15, 20, 25]
+        assert view._last_frame["__total"].to_list() == [500] * 6
 
     def test_histogram_only_collects_bins_and_tests_rows_before_binning(self, monkeypatch):
         data = duckdb.sql("SELECT i % 20 AS speed FROM range(10000) t(i)")
