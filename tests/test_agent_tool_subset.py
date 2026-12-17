@@ -127,6 +127,11 @@ async def test_agent_without_catalogue():
     assert "Components you may place" not in seen["instructions"]
 
 
+def test_toolset_accepts_a_one_shot_iterable():
+    tools = iter(["set_config", "get_dashboard", "set_config"])
+    assert list(dashboard_toolset(tools).tools) == ["get_dashboard", "set_config"]
+
+
 def test_unknown_tool_string_or_catalogue_is_refused():
     with pytest.raises(ValueError, match="Unknown dashboard tools: nope"):
         dashboard_toolset(["get_dashboard", "nope"])

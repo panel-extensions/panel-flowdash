@@ -35,7 +35,7 @@ general:
   chats: true                # kinds of asset people may open and make; at least one stays on
   dashboards: true
   reports: false
-  edit_workspace: split      # dataflow, layout or split (FlowDash.mode)
+  edit_workspace: split      # dataflow, layout or split (FlowDash.mode and FlowDash.split)
   home_dashboard: fleet      # a dashboard id or title (home_dashboard)
   live_values: hover         # click, hover or off (popup_trigger)
   history: true

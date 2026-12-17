@@ -15,7 +15,7 @@ from panel_flowdash import (
     register_converter,
     register_port_type,
 )
-from panel_flowdash.asset_store import AssetEdge, AssetItem, AssetModel
+from panel_flowdash.asset_store import AssetEdge, AssetItem, AssetModel, MemoryAssetStore
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.port_types import _CONVERTERS, conversion_targets, single_number
 from panel_flowdash.transforms import parse_transform, summarize_transform
@@ -322,9 +322,10 @@ for component in (Number, Table, Anything):
     register(page=False, component=True)(component)
 
 
-def _editor():
+def _editor(**params):
     return FlowDash(
         {"T/query": Query, "T/number": Number, "T/table": Table, "T/anything": Anything},
+        **params,
         notifications=False,
         include_builtin_components=False,
     )
@@ -350,6 +351,16 @@ def _old_model():
 
 
 class TestFormerForms:
+    async def test_startup_keeps_the_form_an_untyped_input_received(self):
+        store = MemoryAssetStore()
+        store.save_asset(_old_model())
+        _editor(store=store)
+        assert [(e.source_port, e.transform) for e in store.get_asset("d").edges] == [
+            ("result", []),
+            ("result", []),
+            ("result", [{"op": "as", "type": "Number"}]),
+        ]
+
     async def test_saved_edges_from_former_forms_keep_their_values(self):
         editor = _editor()
         editor.load_model(_old_model())

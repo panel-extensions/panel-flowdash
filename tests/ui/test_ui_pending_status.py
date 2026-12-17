@@ -61,7 +61,11 @@ COMPONENTS = {"Test/counter": Counter, "Test/slow": SlowDouble, "Test/echo": Ech
 
 def test_a_computing_node_shows_updating_on_its_card_and_tile(page):
     editor = FlowDash(
-        COMPONENTS, notifications=False, include_builtin_components=False, mode="split"
+        COMPONENTS,
+        notifications=False,
+        include_builtin_components=False,
+        mode="dashboard",
+        split=True,
     )
     editor.new_dashboard("Pending")
     ops = DashboardOps(editor)

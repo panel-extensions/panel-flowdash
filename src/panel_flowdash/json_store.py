@@ -21,7 +21,6 @@ except ImportError:  # Windows
     fcntl = None
     import msvcrt
 
-from panel_flowdash._deprecated import module_getattr, old_names
 from panel_flowdash.asset_store import (
     DASHBOARD_KIND,
     MALFORMED_ERRORS,
@@ -710,6 +709,3 @@ class JSONFolderAssetStore(BaseAssetStore):
             with contextlib.suppress(OSError):
                 os.unlink(tmp)
             raise
-
-
-__getattr__ = module_getattr(__name__, old_names(globals()))

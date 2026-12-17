@@ -806,7 +806,7 @@ def test_a_control_keeps_its_provenance_while_the_code_panel_reruns_it():
     editor = FlowDash({"T/filter": LabelledFilter}, notifications=False)
     control = editor.add_component("T/filter")
     editor.editable = True
-    editor.mode = "split"
+    editor.param.update(mode="dashboard", split=True)
     controls = editor._view_controls
     note = controls._provenance[control][1]
     assert [c.label for c in note] == ["Metric: states"]
@@ -822,7 +822,7 @@ def test_a_control_warning_cleared_while_the_code_panel_is_open_disappears_at_on
     editor = FlowDash({"T/filter": LabelledFilter}, notifications=False)
     control = editor.add_component("T/filter")
     editor.editable = True
-    editor.mode = "split"
+    editor.param.update(mode="dashboard", split=True)
     instance = editor._component_instances[control]
     instance.level, instance.label = "warning", "Row limit cut the numbers"
     editor.refresh_provenance([control])

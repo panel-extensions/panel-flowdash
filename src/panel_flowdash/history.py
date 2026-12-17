@@ -45,7 +45,6 @@ from panel_agents import (
 )
 from panel_agents.events import ArtifactPublished, RunError, RunFinished
 
-from panel_flowdash._deprecated import accepts_dashboard_id
 from panel_flowdash.move import MOVE_OP
 from panel_flowdash.turns import _agent_source, summarize
 
@@ -107,7 +106,6 @@ def revision_of(text: str) -> str:
     return hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
 
 
-@accepts_dashboard_id
 def artifact_id_for(asset_id: str | None) -> str:
     """Return the id of the document artifact a dashboard's versions are published under."""
     return f"dashboard:{asset_id}" if asset_id else "dashboard:unsaved"

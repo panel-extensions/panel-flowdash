@@ -76,7 +76,7 @@ class TestPreferences:
 
 class TestSplitTab:
     async def test_shows_canvas_and_grid_in_a_splitter(self, editor):
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         split = editor._workspace_area[0]
         assert isinstance(split, HSplit)
         left, right = split.objects
@@ -114,14 +114,14 @@ class TestSplitTab:
         assert not bar.split_button.disabled and bar.split_button.value
 
     async def test_view_mode_shows_only_the_grid(self, editor):
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         editor.editable = False
         assert editor._workspace_area[1] is editor._tile_grid
         assert not editor._side_panel.visible
         assert not editor._split_view.events.active
 
     async def test_added_and_removed_components_reach_the_grid(self, editor):
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         map_id = editor.add_component(MAP)
         assert editor._grid_ids == [map_id]
         chart_id = editor.add_component(CHART)
@@ -131,7 +131,7 @@ class TestSplitTab:
         assert len(editor._tile_grid.objects) == 1
 
     async def test_tile_layout_survives_leaving_the_split(self, editor):
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         map_id = editor.add_component(MAP)
         editor.add_component(CHART)
         editor._tile_grid.layout = [
@@ -139,11 +139,11 @@ class TestSplitTab:
         ]
         editor.mode = "wiring"
         assert {e["instance_id"]: e["width"] for e in editor.layout}[map_id] == 50.0
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         assert editor._tile_grid.layout[0]["width"] == 50.0
 
     async def test_canvas_selection_selects_its_tile(self, editor):
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         map_id, chart_id = editor.add_component(MAP), editor.add_component(CHART)
         select_on_canvas(editor._flow, node_id=chart_id)
         assert _selected_tile(editor) == chart_id
@@ -153,7 +153,7 @@ class TestSplitTab:
         assert _selected_tile(editor) is None
 
     async def test_clicked_tile_selects_its_component(self, editor):
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         editor.add_component(MAP)
         chart_id = editor.add_component(CHART)
         _click_tile(editor, chart_id)
@@ -164,7 +164,7 @@ class TestSplitTab:
     async def test_canvas_fits_its_view_when_shown_and_resized(self, editor, monkeypatch):
         fits = []
         monkeypatch.setattr(editor._flow, "fit_view", lambda *a, **k: fits.append((a, k)))
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         editor._split_view.events._handle_msg({"type": "resize"})
         fit = ((), {"max_zoom": 1})
         assert fits == [fit]
@@ -228,7 +228,7 @@ class TestRevealingTheNodeOfAClickedTile:
         _click_tile(editor, instance_id)
 
     async def test_off_screen_node_is_panned_to_at_the_same_zoom(self, editor, fits):
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         map_id = editor.add_component(MAP, position=(2000, 1500))
         editor._split_view.events.pane_size = [500, 600]
         editor._flow.viewport = {"x": 0, "y": 0, "zoom": 0.5}
@@ -236,7 +236,7 @@ class TestRevealingTheNodeOfAClickedTile:
         assert fits == [((map_id,), {"min_zoom": 0.5, "max_zoom": 0.5, "duration": 300})]
 
     async def test_node_in_view_stays_put(self, editor, fits):
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         map_id = editor.add_component(MAP, position=(100, 100))
         editor._split_view.events.pane_size = [500, 600]
         editor._flow.viewport = {"x": 0, "y": 0, "zoom": 1}
@@ -245,7 +245,7 @@ class TestRevealingTheNodeOfAClickedTile:
         assert editor._flow.selection["nodes"] == [map_id]
 
     async def test_panned_viewport_puts_a_near_node_off_screen(self, editor, fits):
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         map_id = editor.add_component(MAP, position=(100, 100))
         editor._split_view.events.pane_size = [500, 600]
         editor._flow.viewport = {"x": -900, "y": 0, "zoom": 1}
@@ -253,7 +253,7 @@ class TestRevealingTheNodeOfAClickedTile:
         assert [a for a, _ in fits] == [(map_id,)]
 
     async def test_unknown_pane_size_leaves_the_viewport(self, editor, fits):
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         map_id = editor.add_component(MAP, position=(5000, 5000))
         self._click(editor, map_id)
         assert fits == []
@@ -263,7 +263,7 @@ class TestSidecarInNarrowWindows:
     async def test_folded_where_the_split_has_no_room(self, editor):
         map_id = editor.add_component(MAP)
         editor._split_view.storage.window_width = 1280
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         assert editor._inspector.collapsed
         # A selection opens it, as the person wants to see it.
         select_on_canvas(editor._flow, node_id=map_id)
@@ -283,18 +283,18 @@ class TestSidecarInNarrowWindows:
 
     async def test_opened_again_when_leaving_the_split(self, editor):
         editor._split_view.storage.window_width = 1280
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         assert editor._inspector.collapsed
         editor.mode = "wiring"
         assert not editor._inspector.collapsed
 
     async def test_opened_by_the_person_it_stays_open(self, editor):
         editor._split_view.storage.window_width = 1280
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         editor._inspector.expand_button.clicks += 1
         assert not editor._inspector.collapsed
         editor.mode = "wiring"
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         assert not editor._inspector.collapsed
         # Until the window is resized, when the budget decides again.
         editor._split_view.storage.window_width = 1300
@@ -302,7 +302,7 @@ class TestSidecarInNarrowWindows:
 
     async def test_left_as_the_user_set_it(self, editor):
         editor._split_view.storage.window_width = 1280
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         editor._inspector.collapsed = False
         editor._inspector.collapsed = True
         editor.mode = "wiring"
@@ -312,7 +312,7 @@ class TestSidecarInNarrowWindows:
 
     async def test_open_in_wide_windows(self, editor):
         editor._split_view.storage.window_width = 1920
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         assert not editor._inspector.collapsed
 
     async def test_folded_where_the_canvas_would_get_too_little(self, editor):
@@ -341,7 +341,7 @@ class TestToggleAndCollapse:
         assert (editor.mode, editor.split) == ("dashboard", False)
 
     async def test_collapsing_the_grid_falls_back_to_dataflow(self, editor):
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         split = editor._split_view.split
         split.param.update(collapsed=1, sizes=(100.0, 0.0))
         assert (editor.mode, editor.split) == ("wiring", False)
@@ -349,13 +349,13 @@ class TestToggleAndCollapse:
         assert split.sizes == DEFAULT_SIZES
 
     async def test_collapsing_the_canvas_falls_back_to_layout(self, editor):
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         editor._split_view.split.sizes = (2.0, 98.0)
         assert (editor.mode, editor.split) == ("dashboard", False)
         assert editor._split_view.preferences.sizes == DEFAULT_SIZES
 
     async def test_resizing_is_remembered(self, editor):
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         split_view = editor._split_view
         split_view.split.sizes = (70.0, 30.0)
         assert split_view.preferences.sizes == (70.0, 30.0)
@@ -375,25 +375,6 @@ class TestToggleAndCollapse:
         assert json.loads(split_view.storage.value)["split"] is False
         editor.split = True
         assert split_view.split.sizes == (70.0, 30.0)
-
-
-class TestLegacyModeMapping:
-    async def test_constructor_maps_mode_split_to_layout_and_split(self):
-        ed = FlowDash({MAP: MapView, CHART: ChartView}, notifications=False, mode="split")
-        assert (ed.mode, ed.split) == ("dashboard", True)
-        assert ed._is_split
-
-    async def test_runtime_assignment_maps_mode_split(self, editor):
-        assert "split" not in editor.param.mode.objects
-        editor.mode = "split"
-        assert (editor.mode, editor.split) == ("dashboard", True)
-        assert editor._is_split
-
-    async def test_param_update_maps_mode_split(self, editor):
-        editor.editable = False
-        editor.param.update(editable=True, mode="split")
-        assert (editor.mode, editor.split) == ("dashboard", True)
-        assert editor._is_split
 
 
 class TestSplitAcrossSurfaces:
@@ -712,14 +693,14 @@ class TestCommandPalette:
 
     async def test_show_in_editor_keeps_the_split(self, app):  # noqa: F811
         _open(app)
-        app._editor.mode = "split"
+        app._editor.param.update(mode="dashboard", split=True)
         app._show_in_editor("anything")
         assert (app._editor.mode, app._editor.split) == ("dashboard", True)
         assert app._editor.editable
 
     async def test_show_in_editor_on_phone_switches_to_wiring_even_with_split(self, app):  # noqa: F811
         _open(app)
-        app._editor.mode = "split"
+        app._editor.param.update(mode="dashboard", split=True)
         app._editor._on_phone_changed(True)
         app._show_in_editor("anything")
         assert app._editor.mode == "wiring"

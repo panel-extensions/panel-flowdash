@@ -262,6 +262,8 @@ def _project_options(init_mod, project_dir: Path) -> dict:
                 file=sys.stderr,
             )
             raise SystemExit(1) from None
+        if name == "editor_options" and value.get("mode") == "split":
+            value = {"split": True, **value, "mode": "dashboard"}
         options[name] = value
     return options
 

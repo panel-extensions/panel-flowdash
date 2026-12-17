@@ -26,8 +26,6 @@ from datetime import UTC, datetime
 
 from panel_agents import current_run_id, current_tool_call_id
 
-from panel_flowdash._deprecated import module_getattr, old_names
-
 # Who makes the edits of a turn.
 TURN_ACTORS = ("agent", "user")
 
@@ -596,6 +594,3 @@ __all__ = [
     "strip_questions",
     "summary_cut_short",
 ]
-
-
-__getattr__ = module_getattr(__name__, old_names(globals()))

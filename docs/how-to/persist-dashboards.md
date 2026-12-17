@@ -42,15 +42,10 @@ when there is no `assets.db`, with a `FutureWarning`, until 0.2.0; rename it to
 `assets.db` before upgrading to 0.2.0. Stored model version 3 files, written by
 0.1.0rc2 and earlier, still load.
 
-The names from before the rename still work until 0.2.0, each warning once per
-process with a `DeprecationWarning`: `DashboardStore`, `JSONFolderDashboardStore`,
-`MemoryDashboardStore`, `BaseDashboardStore`, `DashboardModel`, `DashboardItem`,
-`DashboardEdge`, `DashboardTurn`, `DashboardStoreError` and
-`DashboardConflictError`, the `panel_flowdash.dashboard_store` module, and the
-store methods `save_dashboard`, `load_dashboard`, `list_dashboards`,
-`all_dashboards`, `create_dashboard`, `delete_dashboard` and
-`rename_dashboard`. A custom store that overrides an old method name, such as
-`save_dashboard`, has it serve as the new one too.
+In Python, import `AssetModel` and the stores from `panel_flowdash`.
+Use `asset_id` for the identifier. A custom store
+must implement the current method names, e.g. `save_asset` instead of
+`save_dashboard`.
 
 ---
 

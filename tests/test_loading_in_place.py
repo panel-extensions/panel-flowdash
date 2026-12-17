@@ -305,7 +305,7 @@ def test_a_dashboard_that_fails_to_load_leaves_no_tiles_loading_on_the_grid():
         assert not editor._loading_tiles
         assert not any(is_view_loading(tile.view) for tile in editor._tile_grid.objects)
         editor.new_dashboard("fresh")
-        editor.param.update(editable=True, mode="split")
+        editor.param.update(editable=True, mode="dashboard", split=True)
         instance_id = editor.add_component("t/chart")
         doc.run_ticks()
         assert editor._grid_ids == [instance_id]
