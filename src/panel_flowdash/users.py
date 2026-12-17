@@ -291,6 +291,7 @@ class Person:
     last_seen: dt.datetime | None = None
     disabled_at: dt.datetime | None = None
     role: str | None = None
+    groups: tuple[str, ...] = ()
     invited_by: str | None = None
     created_at: dt.datetime | None = None
     revoked_at: dt.datetime | None = None
@@ -306,12 +307,13 @@ class Person:
 
 @dataclass(frozen=True)
 class Invite:
-    """An invite of an email address to the workspace, with the role it gives."""
+    """An invite of an email address to the workspace, with the role and groups it gives."""
 
     id: str
     email: str
     workspace: str = WORKSPACE
     role: str = MEMBER
+    groups: tuple[str, ...] = ()
     note: str | None = None
     invited_by: str | None = None
     created_at: dt.datetime | None = None
@@ -331,6 +333,22 @@ class AccessSettings:
     domains: tuple[str, ...] = ()
     contact: str = ""
     locked: frozenset[str] = field(default_factory=frozenset)
+
+
+def clean_groups(groups: Iterable[t.Any]) -> tuple[str, ...]:
+    """Return the group names in *groups*, stripped, without blanks or repeats, sorted."""
+    return tuple(sorted(dict.fromkeys(str(g).strip() for g in groups or () if str(g).strip())))
+
+
+def _groups(value: t.Any, whose: str) -> tuple[str, ...]:
+    """Return the groups saved as *value*, raising `DirectoryUnavailable` when they aren't a list."""
+    try:
+        value = json.loads(value or "[]") if isinstance(value, str) else value
+    except ValueError:
+        value = None
+    if not isinstance(value, list) or not all(isinstance(g, str) for g in value):
+        raise DirectoryUnavailable(f"The saved groups of {whose} are not a list of names.")
+    return clean_groups(value)
 
 
 class UserDirectory:
@@ -364,6 +382,7 @@ class UserDirectory:
             last_seen=_utc(row.last_seen_at),
             disabled_at=_utc(row.disabled_at),
             role=row.role,
+            groups=_groups(row.groups_json, row.email) if row.role is not None else (),
             invited_by=row.invited_by,
             created_at=_utc(row.member_since),
             revoked_at=_utc(row.revoked_at),
@@ -388,6 +407,7 @@ class UserDirectory:
             users.c.disabled_at,
             users.c.login,
             members.c.role,
+            members.c.groups_json,
             members.c.invited_by,
             members.c.created_at.label("member_since"),
             members.c.revoked_at,
@@ -500,11 +520,12 @@ class UserDirectory:
         self,
         email: str,
         role: str = MEMBER,
+        groups: Iterable[str] = (),
         *,
         invited_by: str | None = None,
         name: str | None = None,
     ) -> None:
-        """Make *email* a member with *role*, unless they are one already (revoked or not)."""
+        """Make *email* a member with *role* and *groups*, unless they are one already (revoked or not)."""
         import sqlalchemy as sa
 
         members = self._members
@@ -523,7 +544,7 @@ class UserDirectory:
                         user_id=user_id,
                         workspace=self.workspace,
                         role=_role(role),
-                        groups_json="[]",
+                        groups_json=json.dumps(list(clean_groups(groups))),
                         invited_by=invited_by,
                         created_at=_now(),
                     )
@@ -700,8 +721,12 @@ class UserDirectory:
 
         return bool(self.db.run(work))
 
+    def set_groups(self, email: str, groups: Iterable[str]) -> bool:
+        """Give the member *email* *groups* in place of theirs; False if they are not a member."""
+        return self._update_member(email, groups_json=json.dumps(list(clean_groups(groups))))
+
     def restore(self, email: str) -> bool:
-        """Give the member *email* their access back, with the role they had."""
+        """Give the member *email* their access back, with the role and groups they had."""
         return self._update_member(email, revoked_at=None, revoked_by=None, removed_at=None)
 
     def remove(self, email: str, by: str | None = None) -> bool:
@@ -752,6 +777,7 @@ class UserDirectory:
             email=row.email,
             workspace=row.workspace,
             role=row.role,
+            groups=_groups(row.groups_json, f"the invite of {row.email}"),
             note=row.note,
             invited_by=row.invited_by,
             created_at=_utc(row.created_at),
@@ -763,11 +789,12 @@ class UserDirectory:
         self,
         emails: Iterable[str],
         role: str = MEMBER,
+        groups: Iterable[str] = (),
         *,
         note: str | None = None,
         invited_by: str | None = None,
     ) -> list[Invite]:
-        """Invite each of *emails* with *role*, replacing an open invite of theirs.
+        """Invite each of *emails* with *role* and *groups*, replacing an open invite of theirs.
 
         Returns the invites made. Addresses are compared ignoring case.
         """
@@ -775,6 +802,7 @@ class UserDirectory:
 
         invites = self._invites
         role = _role(role)
+        groups = clean_groups(groups)
         addresses = list(dict.fromkeys(normalize_email(e) for e in emails if is_email(e)))
 
         def work(conn):
@@ -788,7 +816,7 @@ class UserDirectory:
                     "email": email,
                     "workspace": self.workspace,
                     "role": role,
-                    "groups_json": "[]",
+                    "groups_json": json.dumps(list(groups)),
                     "note": note or None,
                     "invited_by": invited_by,
                     "created_at": _now(),
@@ -804,6 +832,7 @@ class UserDirectory:
                 email=row["email"],
                 workspace=row["workspace"],
                 role=row["role"],
+                groups=groups,
                 note=row["note"],
                 invited_by=row["invited_by"],
                 created_at=row["created_at"],
@@ -878,10 +907,10 @@ class UserDirectory:
         return self.db.run(work)
 
     def consume(self, email: str, *, name: str | None = None) -> Invite | None:
-        """Use up the open invite of *email*: make them a member with its role.
+        """Use up the open invite of *email*: make them a member with its role and groups.
 
         A revoked or removed member invited again gets their access back
-        with the invite's role. Someone whose membership became active since
+        with the invite's role and groups. Someone whose membership became active since
         the invite was made (made admin or restored meanwhile) keeps it: the
         invite is retired unused and None returned, as when *email* has no
         open invite. Of two sign-ins at once, only one uses it.
@@ -928,7 +957,9 @@ class UserDirectory:
                 return None
             values = {
                 "role": row.role,
-                "groups_json": "[]",
+                "groups_json": json.dumps(
+                    list(_groups(row.groups_json, f"the invite of {email}"))
+                ),
                 "invited_by": row.invited_by,
                 "revoked_at": None,
                 "revoked_by": None,
@@ -1415,10 +1446,15 @@ INVITE_ROUTE = "/invite"
 #: The routes the gate lets anyone signed in open: its own pages.
 RESERVED_ROUTES = (NO_ACCESS_ROUTE, INVITE_ROUTE, f"{INVITE_ROUTE}/[^/]+")
 
-_EXEMPT = re.compile(rf"(?:{NO_ACCESS_ROUTE}|{INVITE_ROUTE}(?:/[^/]+)?)/?")
+_EXEMPT = re.compile(rf"(?:{'|'.join(RESERVED_ROUTES)})/?")
 
 _REFUSED: dict[tuple[str, str], dt.date] = {}
 _REFUSED_LOCK = threading.Lock()
+
+
+def sign_in_route(path: str) -> str | None:
+    """Return the route to serve without admitting the visitor to the app, if any."""
+    return path.rstrip("/") if _EXEMPT.fullmatch(path) else None
 
 
 def _refused_today(workspace: str, email: str) -> bool:
@@ -1468,8 +1504,8 @@ class AccessGate:
 
     *directory* returns the `UserDirectory` (None when nowhere is configured)
     and is called with ``create``, *settings_section* the project file's ``users``
-    section, *is_admin* whether the current request's person is an admin the
-    project file or the server names, and *audit* the audit log. Each is
+    section, *is_admin* whether the current request's person is an admin (named by the
+    project file or the server, or in an admin group), and *audit* the audit log. Each is
     called on every request, so changes apply to the next one. *is_admin*
     raising refuses everyone; any other of them failing refuses everyone but
     those admins (``unavailable``). *key* names what the decision depends on
@@ -1544,6 +1580,30 @@ class AccessGate:
                 raise DirectoryUnavailable(f"The access settings can't be read: {exc}") from exc
         return access_settings(section, saved)
 
+    def groups_for(
+        self, user_info: Mapping[str, t.Any] | None, user: str | None, *, strict: bool = False
+    ) -> frozenset[str]:
+        """Return the groups the directory gives the account signed in as *user*.
+
+        Only an active member has any. When the directory can't be read none
+        are given, logged, or with *strict* `DirectoryUnavailable` is raised.
+        """
+        info = user_info or {}
+        if email_unverified(info):
+            return frozenset()
+        email = signed_in_email(info, user, str(self.oauth_provider() or "").strip().lower())
+        if not email or self.conflict:
+            return frozenset()
+        try:
+            directory = self.directory()
+            person = directory.person(email) if directory is not None else None
+        except Exception as exc:
+            if strict:
+                raise DirectoryUnavailable(f"The groups of {email} can't be read: {exc}") from exc
+            logger.exception("Could not read %s's groups from the user directory", email)
+            return frozenset()
+        return frozenset(person.groups) if person is not None and person.active else frozenset()
+
     def check(self, user_info: Mapping[str, t.Any] | None, user: str | None) -> Decision:
         """Decide whether the person signed in as *user* gets in, changing nothing."""
         info = user_info or {}
@@ -1559,8 +1619,9 @@ class AccessGate:
             logger.exception("Could not read who is an admin; refusing %s", user)
             return Decision(False, "unavailable", email=email)
         if admin:
-            # Named in the project file or FLOWDASH_ADMINS, both read without the
-            # directory, so an admin can get in to repair one that can't be read.
+            # Named admins are checked before any group, without the directory, so
+            # they get in to repair one that can't be read; a directory read error
+            # refuses only those an admin group would have let in.
             return Decision(True, "admin", ADMIN, email=email)
         if not email and provider in EMAIL_REQUIRED_PROVIDERS:
             return Decision(False, "no_email")
@@ -1710,7 +1771,7 @@ class AccessGate:
 
         if not pn.config.oauth_provider:
             return True if host is None else host()
-        if _EXEMPT.fullmatch(self.route(path)):
+        if sign_in_route(self.route(path)) is not None:
             # The gate's own pages; they change nothing and explain a refusal themselves.
             return True
         user = pn.state.user

@@ -16,7 +16,6 @@ from numbers import Number
 
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -28,7 +27,8 @@ from panel_flowdash.transforms import (
     Transform,
     parse_transform,
 )
-from panel_flowdash.ui.column_types import COLUMN_ICON_CSS, column_label
+from panel_flowdash.ui.column_types import column_label
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.node_card import port_label
 from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tokens import SURFACE_CARD, m, notice_sx, px
@@ -75,14 +75,6 @@ _SYMBOLS = {">=": "≥", "<=": "≤", "!=": "≠"}
 
 _CHOOSE = "Choose a column"
 
-_BADGE_CSS = """
-.fd-step-badge { display: flex; align-items: center; justify-content: center;
-  width: 22px; height: 22px; border-radius: 50%; font-size: var(--fd-text-sm, 0.75rem); font-weight: 600;
-  background: var(--mui-palette-action-selected, rgba(127, 127, 127, 0.2));
-  color: var(--mui-palette-text-primary, inherit); }
-.fd-step-badge.fd-error { background: var(--mui-palette-error-main, #d32f2f);
-  color: var(--mui-palette-error-contrastText, #fff); }
-"""
 
 _SHAPE_SX = {
     "color": "text.secondary",
@@ -320,7 +312,7 @@ def _filter_value(text: str, comparison: str, series: pd.Series | None) -> t.Any
     return _coerce(text, series) if text.strip() else None
 
 
-def _caption(text: str, **kwargs) -> pmui.Typography:
+def _caption(text: str, **kwargs) -> pn.ui.Typography:
     kwargs.setdefault("sx", {"color": "text.secondary"})
     return text_typography(text, variant="caption", **kwargs)
 
@@ -532,11 +524,11 @@ class TransformEditor(Viewer):
         self._body[:] = rows
 
     @staticmethod
-    def _shape_line(text: str) -> pmui.Typography:
+    def _shape_line(text: str) -> pn.ui.Typography:
         return text_typography(text, variant="caption", sx=_SHAPE_SX, margin=0)
 
-    def _consequence(self, rejected: bool) -> pmui.Paper:
-        revert = pmui.Button(
+    def _consequence(self, rejected: bool) -> pn.ui.Paper:
+        revert = pn.ui.Button(
             label="Revert to the applied steps",
             variant="text",
             size="small",
@@ -556,7 +548,7 @@ class TransformEditor(Viewer):
                 sx={"color": "error.main"},
             )
         )
-        return pmui.Paper(
+        return pn.ui.Paper(
             *lines,
             revert,
             elevation=0,
@@ -567,18 +559,18 @@ class TransformEditor(Viewer):
 
     def _badge(self, index: int, error: bool) -> pn.pane.HTML:
         css = "fd-step-badge fd-error" if error else "fd-step-badge"
-        return pn.pane.HTML(
+        return AssetHTML(
             f'<div class="{css}">{index + 1}</div>',
             width=22,
             height=22,
             margin=m(t=2, r=3),
-            stylesheets=[_BADGE_CSS],
+            stylesheets=[AssetSheet("transform-step")],
         )
 
-    def _step_card(self, index: int, step: Transform, check: StepCheck) -> pmui.Paper:
+    def _step_card(self, index: int, step: Transform, check: StepCheck) -> pn.ui.Paper:
         expanded = id(step) in self._expanded
         detail = step_detail(step)
-        title = pmui.Typography(
+        title = pn.ui.Typography(
             f"**{escape_markdown(step.label)}** {escape_markdown(detail)}".rstrip(),
             disable_math=True,
             variant="body2",
@@ -588,7 +580,7 @@ class TransformEditor(Viewer):
         )
 
         def button(icon, description, action, disabled=False):
-            widget = pmui.IconButton(
+            widget = pn.ui.IconButton(
                 icon=icon, description=description, size="small", margin=0, disabled=disabled
             )
             widget.on_click(lambda _event: action())
@@ -629,7 +621,7 @@ class TransformEditor(Viewer):
                 )
             )
             if check.suggestion:
-                use = pmui.Button(
+                use = pn.ui.Button(
                     label=f"Use {check.suggestion}",
                     variant="outlined",
                     size="small",
@@ -641,7 +633,7 @@ class TransformEditor(Viewer):
                 content.append(use)
         elif check.missing:
             content.append(_caption(check.missing, margin=m(t=2)))
-        return pmui.Paper(
+        return pn.ui.Paper(
             *content,
             variant="outlined",
             sizing_mode="stretch_width",
@@ -678,33 +670,33 @@ class TransformEditor(Viewer):
             # first column although none is chosen yet.
             empty = None if parameter.allow_None else ""
             options = {_CHOOSE: empty, **{column_label(n, dtypes.get(n)): n for n in names}}
-            widget = pmui.Select(
+            widget = pn.ui.Select(
                 options=options,
                 value=current or empty,
-                stylesheets=[COLUMN_ICON_CSS],
+                stylesheets=[stylesheet("column-icon")],
                 **common,
             )
         elif isinstance(step, Filter) and name == "value":
-            widget = pmui.TextInput(
+            widget = pn.ui.TextInput(
                 value=_value_text(current),
                 placeholder="comma separated" if step.comparison == "in" else "",
                 **common,
             )
         elif isinstance(parameter, param.Selector):
-            widget = pmui.Select(options=list(parameter.objects), value=current, **common)
+            widget = pn.ui.Select(options=list(parameter.objects), value=current, **common)
         elif isinstance(parameter, param.Boolean):
-            widget = pmui.Switch(value=current, label=label, margin=m(y=2))
+            widget = pn.ui.Switch(value=current, label=label, margin=m(y=2))
         elif isinstance(parameter, param.Integer):
             start = (parameter.bounds or (None, None))[0]
-            widget = pmui.IntInput(value=current, start=start, **common)
+            widget = pn.ui.IntInput(value=current, start=start, **common)
         else:
-            widget = pmui.TextInput(value=_value_text(current), **common)
+            widget = pn.ui.TextInput(value=_value_text(current), **common)
         widget.param.watch(lambda event: self._set_argument(index, name, event.new), "value")
         return widget
 
     def _add_section(self, value, blocked: bool) -> list[t.Any]:
         """Build the Add step button and, while it is open, every step with what it needs."""
-        add = pmui.Button(
+        add = pn.ui.Button(
             label="Add step",
             icon="add",
             variant="outlined",
@@ -721,13 +713,13 @@ class TransformEditor(Viewer):
             objects.append(self._operations(value))
         return objects
 
-    def _operations(self, value) -> pmui.Paper:
+    def _operations(self, value) -> pn.ui.Paper:
         items = []
         for cls in TRANSFORMS.values():
             reason = needs(cls, value)
             doc = (cls.__doc__ or "").strip().splitlines()
             description = _DESCRIPTIONS.get(cls.op) or (doc[0].rstrip(".") if doc else "")
-            option = pmui.Button(
+            option = pn.ui.Button(
                 label=cls.label or cls.op,
                 icon=_ICONS.get(cls.op, "tune"),
                 variant="text",
@@ -747,7 +739,7 @@ class TransformEditor(Viewer):
                 ),
             ]
         # In the flow of the inspector, so outlined rather than raised.
-        return pmui.Paper(
+        return pn.ui.Paper(
             *items,
             variant="outlined",
             sizing_mode="stretch_width",

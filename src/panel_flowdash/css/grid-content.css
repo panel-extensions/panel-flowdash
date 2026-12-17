@@ -1,0 +1,6 @@
+/* TileGrid remeasures on resize. Late content must grow the view rather than
+   overflow a view fixed at the tile height. */
+.muuri-grid-item[data-content-height] > div:not(.muuri-handle) > * {
+  height: auto !important;
+  min-height: 100% !important;
+}

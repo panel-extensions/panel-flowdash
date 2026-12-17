@@ -55,7 +55,6 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -68,6 +67,7 @@ from panel_flowdash.model_node import (
 )
 from panel_flowdash.registry import register
 from panel_flowdash.ui.choice_widgets import ARGUMENTS_WIDGET
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.text import escape_markdown, markdown_pane
 from panel_flowdash.util import is_failure
 
@@ -943,26 +943,6 @@ async def _tool_choices(config: Mapping[str, t.Any], inputs: Mapping[str, t.Any]
     return choices
 
 
-_CSS = """
-:host { --fd-tool: #00897b; }
-:host(.fd-tool-node) { border-left: 3px solid var(--fd-tool); padding-left: 12px;
-  max-height: 100%; overflow-y: auto; }
-.fd-tool-caption { color: var(--mui-palette-text-secondary, #666); font-size: 0.75rem; }
-.fd-tool-caption .fd-tool-mark { color: var(--fd-tool); }
-.fd-tool-stale {
-  align-items: center; gap: 8px; flex-wrap: wrap;
-  padding: var(--fd-space-2, 4px) var(--fd-space-4, 12px); border-radius: var(--fd-radius-sm, 4px);
-  background: color-mix(in srgb, var(--mui-palette-warning-main, #ed6c02) 12%, transparent);
-  color: var(--mui-palette-warning-dark, #b45309); font-size: 0.875rem;
-}
-.fd-tool-note { color: var(--mui-palette-text-secondary, #666); font-size: 0.8125rem; }
-.fd-tool-note.fd-tool-error { color: var(--mui-palette-error-main, #d32f2f); }
-.fd-tool-log { margin: 4px 0 0; padding: 0; list-style: none; font-size: 0.75rem;
-  color: var(--mui-palette-text-secondary, #666); }
-.fd-tool-log li { padding: var(--fd-space-1, 2px) 0; }
-.fd-tool-log .fd-denied { color: var(--mui-palette-error-main, #d32f2f); }
-"""
-
 _APPROVAL_LABELS = {"approve": "Approve and run", "approved": "Approved"}
 _ids = itertools.count()
 
@@ -1562,7 +1542,7 @@ class Tool(Viewer):
             require_reason="deny",
         )
         card._edit_toggle.visible = False
-        standing = pmui.Button(
+        standing = pn.ui.Button(
             label="Approve for this dashboard",
             variant="text",
             size="small",
@@ -1601,7 +1581,7 @@ class Tool(Viewer):
 
     def _build_view(self):
         self._stale_text = pn.pane.HTML("", margin=0, sizing_mode="stretch_width")
-        self._stale_button = pmui.Button(
+        self._stale_button = pn.ui.Button(
             label="Run again",
             icon="refresh",
             variant="outlined",
@@ -1616,15 +1596,17 @@ class Tool(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             css_classes=["fd-tool-stale"],
-            stylesheets=[_CSS],
+            stylesheets=[stylesheet("tool-result")],
         )
         self._approval_holder = pn.Column(margin=0, sizing_mode="stretch_width", visible=False)
-        self._progress = pmui.LinearProgress(
+        self._progress = pn.ui.LinearProgress(
             variant="indeterminate", visible=False, sizing_mode="stretch_width", margin=0
         )
         self._body = pn.Column(margin=0, sizing_mode="stretch_width")
-        self._caption = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", stylesheets=[_CSS])
-        self._run_button = pmui.Button(
+        self._caption = AssetHTML(
+            "", margin=0, sizing_mode="stretch_width", stylesheets=[AssetSheet("tool-result")]
+        )
+        self._run_button = pn.ui.Button(
             label="Run",
             icon="play_arrow",
             variant="text",
@@ -1632,15 +1614,19 @@ class Tool(Viewer):
             margin=0,
             on_click=self._on_run,
         )
-        self._revoke_button = pmui.Button(
+        self._revoke_button = pn.ui.Button(
             label="Revoke approval",
             variant="text",
             size="small",
             margin=0,
             on_click=lambda _e: self.revoke(),
         )
-        self._note = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", stylesheets=[_CSS])
-        self._log = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", stylesheets=[_CSS])
+        self._note = AssetHTML(
+            "", margin=0, sizing_mode="stretch_width", stylesheets=[AssetSheet("tool-result")]
+        )
+        self._log = AssetHTML(
+            "", margin=0, sizing_mode="stretch_width", stylesheets=[AssetSheet("tool-result")]
+        )
         self._view = pn.Column(
             self._stale_bar,
             self._approval_holder,
@@ -1659,7 +1645,7 @@ class Tool(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             css_classes=["fd-tool-node"],
-            stylesheets=[_CSS],
+            stylesheets=[stylesheet("tool-result")],
         )
         self._shown_value = None
         self._update_view()

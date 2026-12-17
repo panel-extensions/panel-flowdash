@@ -1,0 +1,6 @@
+.fd-step-badge { display: flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; border-radius: 50%; font-size: var(--fd-text-sm, 0.75rem); font-weight: 600;
+  background: var(--mui-palette-action-selected, rgba(127, 127, 127, 0.2));
+  color: var(--mui-palette-text-primary, inherit); }
+.fd-step-badge.fd-error { background: var(--mui-palette-error-main, #d32f2f);
+  color: var(--mui-palette-error-contrastText, #fff); }

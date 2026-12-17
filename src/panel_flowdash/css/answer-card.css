@@ -1,0 +1,19 @@
+:host { container-type: inline-size; }
+.pa-answer-card-inner {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+.pa-answer-card-status.MuiChip-root {
+  height: 22px;
+  font-size: 0.75rem;
+  border-radius: var(--fd-radius-full, 999px);
+  border: 1px solid transparent;
+  background-color: rgba(var(--mui-palette-success-mainChannel) / 0.12);
+  color: var(--mui-palette-success-text, var(--mui-palette-success-main));
+}
+.pa-answer-card-status.MuiChip-root:hover,
+.pa-answer-card-status.MuiChip-root.Mui-focusVisible {
+  background-color: rgba(var(--mui-palette-success-mainChannel) / 0.2);
+}

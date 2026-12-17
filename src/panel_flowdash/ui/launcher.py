@@ -11,7 +11,6 @@ from functools import partial
 from html import escape
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -28,9 +27,10 @@ from panel_flowdash.editor import export_filename, export_model, export_text
 from panel_flowdash.home import chat_scope
 from panel_flowdash.ui import roles
 from panel_flowdash.ui.asset_browser import OPEN, AssetBrowser
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.dialogs import make_dialog
 from panel_flowdash.ui.settings_dialog import entries_from_permission
-from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, SURFACE_CARD, below, m, page_column, px
+from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, m, page_column
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -40,8 +40,6 @@ if t.TYPE_CHECKING:
 # The app's component catalog route; not imported from the app, which imports this module.
 COMPONENTS_ROUTE = "/components"
 
-# Height of a template preview's thumbnail in the template picker.
-_THUMB_HEIGHT = 148
 
 # Tile sizes TileGrid falls back to for a tile without a saved layout entry.
 _DEFAULT_TILE_WIDTH = 50
@@ -53,138 +51,6 @@ _MIN_TILE_HEIGHT = 120.0
 _SIDEBAR_WIDTH = 18.0
 _CONTROL_HEIGHT = 96.0
 _CONTROL_WIDTH = 20.0
-
-_ICON_CSS = """
-.mi {
-  font-family: 'Material Icons';
-  font-weight: normal;
-  font-style: normal;
-  font-size: 1.25rem;
-  line-height: 1;
-  letter-spacing: normal;
-  text-transform: none;
-  display: inline-block;
-  white-space: nowrap;
-  word-wrap: normal;
-  direction: ltr;
-  -webkit-font-smoothing: antialiased;
-  font-feature-settings: 'liga';
-}
-"""
-
-_CARD_CSS = (
-    _ICON_CSS
-    + f"""
-:host {{ display: block; width: 100%; }}
-.card {{ cursor: pointer; color: var(--mui-palette-text-primary); }}
-.thumb {{
-  position: relative;
-  height: {_THUMB_HEIGHT}px;
-  overflow: hidden;
-  box-sizing: border-box;
-  border-bottom: 1px solid var(--mui-palette-divider);
-  background: var(--mui-palette-action-hover);
-  border-radius: 4px 4px 0 0;
-}}
-.thumb .inner {{ position: absolute; inset: 10px; }}
-.thumb .tile {{ position: absolute; box-sizing: border-box; padding: {px(2)}; }}
-.thumb .tile.control > div {{ background: var(--mui-palette-action-selected); border-color: transparent; }}
-.thumb .tile > div {{
-  width: 100%;
-  height: 100%;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--mui-palette-background-paper);
-  border: 1px solid var(--mui-palette-divider);
-  border-radius: var(--fd-radius-sm, 4px);
-  color: var(--mui-palette-text-secondary);
-  overflow: hidden;
-}}
-.thumb.empty {{
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: {px(3)};
-  font-size: var(--fd-text-sm, 0.75rem);
-  color: var(--mui-palette-text-secondary);
-}}
-.thumb.empty .mi {{ font-size: 1.75rem; }}
-"""
-)
-
-_LAYOUT_CSS = f"""
-:host {{ padding-top: {px(6)}; padding-bottom: {px(8)}; }}
-/* Auto margins on a stretched flex item shrink it to its content. */
-:host {{ width: 100% !important; }}
-/* Bokeh caps a child at its parent's height (max-height: 100%), and the page
-   column is as tall as the window: cards taller than that overflowed their
-   box, under the Pages section below. Every part keeps its full height. */
-:host {{ max-height: none !important; }}
-.flowdash-browse, .flowdash-launcher-pages {{ flex: none; max-height: none !important; }}
-@media {below("sm")} {{
-  :host {{ padding-top: 16px; padding-bottom: 48px; }}
-}}
-"""
-
-_PAPER_CSS = f"""
-:host {{ position: relative; }}
-:host .MuiPaper-root {{ transition: box-shadow 0.15s; overflow: hidden; background-color: {SURFACE_CARD}; }}
-:host(:hover) .MuiPaper-root {{
-  box-shadow: 0 4px 8px 3px rgba(0, 0, 0, 0.1), 0 1px 3px rgba(0, 0, 0, 0.14);
-}}
-"""
-
-_GRID_CSS = """
-:host {
-  display: grid !important;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 16px;
-  align-items: start;
-}
-"""
-
-_ITEM_CSS = (
-    _ICON_CSS
-    + """
-:host { display: block; width: 100%; }
-.item {
-  display: flex;
-  align-items: center;
-  gap: var(--fd-space-4, 12px);
-  padding: var(--fd-space-4, 12px) var(--fd-space-5, 16px);
-  cursor: pointer;
-  color: var(--mui-palette-text-primary);
-}
-.icon {
-  flex: none;
-  width: 40px;
-  height: 40px;
-  border-radius: var(--fd-radius-md, 8px);
-  display: grid;
-  place-items: center;
-  background: var(--mui-palette-action-selected);
-  color: var(--mui-palette-primary-text, var(--mui-palette-primary-main));
-}
-.text { min-width: 0; }
-.name {
-  font-size: var(--fd-text-lg, 0.875rem);
-  font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.caption {
-  font-size: var(--fd-text-sm, 0.75rem);
-  color: var(--mui-palette-text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-"""
-)
 
 
 def relative_time(when: datetime | None, now: datetime | None = None) -> str | None:
@@ -300,9 +166,9 @@ def parse_dashboard_file(content: str | bytes, user: str) -> AssetModel:
         raise ValueError(f"Malformed dashboard export: {exc!r}") from exc
 
 
-def build_downloader() -> pmui.FileDownload:
+def build_downloader() -> pn.ui.FileDownload:
     """Build a hidden file download that :func:`send_download` drives from the server."""
-    return pmui.FileDownload(
+    return pn.ui.FileDownload(
         auto=True,
         filename="dashboard.json",
         label="Download",
@@ -312,7 +178,7 @@ def build_downloader() -> pmui.FileDownload:
 
 
 def send_download(
-    downloader: pmui.FileDownload,
+    downloader: pn.ui.FileDownload,
     model: AssetModel,
     restricted: t.Collection[str] = (),
     extension: str = "json",
@@ -546,7 +412,9 @@ def thumbnail_html(
 
 
 def _grid(cards: list) -> pn.Column:
-    return pn.Column(*cards, margin=0, sizing_mode="stretch_width", stylesheets=[_GRID_CSS])
+    return pn.Column(
+        *cards, margin=0, sizing_mode="stretch_width", stylesheets=[stylesheet("launcher-grid")]
+    )
 
 
 def _tile_icon(icons: dict[str, str | None], component_id: str, role: str | None) -> str:
@@ -747,7 +615,7 @@ class Launcher(Viewer):
         self._browser.on_new(self._on_new)
         self._import_input = self._make_import_input("Choose a file")
         self._import_dialog = make_dialog(
-            pmui.Typography(
+            pn.ui.Typography(
                 "A dashboard or report file, as Download as file or Download as YAML writes it.",
                 variant="body2",
                 sx={"color": "text.secondary"},
@@ -763,7 +631,7 @@ class Launcher(Viewer):
             sizing_mode="stretch_width",
             margin=0,
             styles=page_column("wide"),
-            stylesheets=[_LAYOUT_CSS],
+            stylesheets=[stylesheet("launcher-layout")],
             css_classes=["flowdash-launcher", PAGE_COLUMN_CLASS],
         )
         self.refresh()
@@ -971,7 +839,7 @@ class Launcher(Viewer):
         return pn.Column(
             self._section_heading(
                 "Pages",
-                pmui.Typography(
+                pn.ui.Typography(
                     "Written in code for this project",
                     variant="caption",
                     sx={"color": "text.secondary"},
@@ -986,7 +854,7 @@ class Launcher(Viewer):
 
     def _section_heading(self, title: str, aside) -> pn.Row:
         return pn.Row(
-            pmui.Typography(
+            pn.ui.Typography(
                 title, variant="h6", margin=0, sx={"fontSize": "1.25rem", "fontWeight": 500}
             ),
             pn.HSpacer(),
@@ -997,27 +865,27 @@ class Launcher(Viewer):
         )
 
     def _item_card(self, icon: str, title: str, caption: str, on_click, css_class: str):
-        html = pn.pane.HTML(
+        html = AssetHTML(
             f'<div class="item"><span class="icon">{_icon(icon)}</span>'
             f'<div class="text"><div class="name">{escape(title)}</div>'
             f'<div class="caption">{escape(caption)}</div></div></div>',
             sizing_mode="stretch_width",
             margin=0,
-            stylesheets=[_ITEM_CSS],
+            stylesheets=[AssetSheet("launcher-icon"), AssetSheet("launcher-item")],
         )
-        clickable = pmui.Clickable(object=html, sizing_mode="stretch_width", margin=0)
+        clickable = pn.ui.Clickable(object=html, sizing_mode="stretch_width", margin=0)
         clickable.on_click(lambda *_: on_click())
-        return pmui.Paper(
+        return pn.ui.Paper(
             clickable,
             variant="outlined",
             sizing_mode="stretch_width",
             margin=0,
-            stylesheets=[_PAPER_CSS],
+            stylesheets=[stylesheet("launcher-paper")],
             css_classes=[css_class],
         )
 
-    def _make_import_input(self, label: str) -> pmui.FileInput:
-        file_input = pmui.FileInput(
+    def _make_import_input(self, label: str) -> pn.ui.FileInput:
+        file_input = pn.ui.FileInput(
             label=label,
             icon="upload_file",
             accept=".json,.yaml,.yml,application/json",

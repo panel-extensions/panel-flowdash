@@ -1,4 +1,4 @@
-"""Compile panel-flowdash's component bundles when a wheel, sdist or editable install is built."""
+"""Build FlowDash's static assets for wheels, sdists and editable installs."""
 
 from __future__ import annotations
 
@@ -38,14 +38,14 @@ class BuildHook(BuildHookInterface):
         compiler = load_compiler()
         # Skipping is for rebuilds from an sdist, which ships the bundles, in an
         # environment without esbuild, such as a conda recipe.
-        if not skip_compile() and compiler.stale():
-            self.app.display_info("[panel-flowdash] Compiling component bundles")
+        if not skip_compile() and (compiler.stale() or compiler.missing()):
+            self.app.display_info("[panel-flowdash] Building component assets")
             compiler.main()
         # hatch packages an artifact pattern that matches nothing without complaint,
         # which would make a package whose components never render.
         if missing := compiler.missing():
             raise RuntimeError(
-                f"panel-flowdash's component bundles are missing ({', '.join(missing)}). "
+                f"panel-flowdash's assets are missing ({', '.join(missing)}). "
                 "PANEL_FLOWDASH_SKIP_COMPILE only works for a build from an sdist, which ships "
                 "them; otherwise build with esbuild and npm on the PATH and without it."
             )

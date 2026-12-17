@@ -3,7 +3,6 @@
 import asyncio
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from panel.viewable import Viewer
@@ -30,7 +29,7 @@ class Counter(Viewer):
         return self.n
 
     def __panel__(self):
-        button = pmui.Button(label="Bump")
+        button = pn.ui.Button(label="Bump")
         button.on_click(lambda _event: setattr(self, "n", self.n + 1))
         return button
 
@@ -62,7 +61,11 @@ COMPONENTS = {"Test/counter": Counter, "Test/slow": SlowDouble, "Test/echo": Ech
 
 def test_a_computing_node_shows_updating_on_its_card_and_tile(page):
     editor = FlowDash(
-        COMPONENTS, notifications=False, include_builtin_components=False, mode="split"
+        COMPONENTS,
+        notifications=False,
+        include_builtin_components=False,
+        mode="dashboard",
+        split=True,
     )
     editor.new_dashboard("Pending")
     ops = DashboardOps(editor)

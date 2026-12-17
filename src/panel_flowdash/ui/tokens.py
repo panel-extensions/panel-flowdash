@@ -8,6 +8,7 @@ dicts and component stylesheets all draw from the same scale.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from types import MappingProxyType
 
 #: The spacing scale in px, indexed by step: ``SPACE[5] == 16``.
@@ -94,7 +95,7 @@ SURFACE_LIFT = MappingProxyType({"card": 5, "overlay": 12})
 
 # The --fd-* colour aliases that components define for themselves today, with
 # the same values, so CSS outside those components can use them too. Keep in
-# sync with node_card._CARD_CSS and inspector._CHART_CSS; the alias sweep
+# sync with css/node-card.css and inspector._CHART_CSS; the alias sweep
 # replaces all three with the MUI variables they alias.
 _ALIASES = {
     "--fd-text": "var(--mui-palette-text-primary, var(--panel-on-background-color, #1f1f1f))",
@@ -195,15 +196,6 @@ def at_least(breakpoint: str) -> str:
     return f"(min-width: {BREAKPOINTS[breakpoint]}px)"
 
 
-def bar_below(breakpoint: str, rules: str) -> str:
-    """Return CSS applying *rules* while the top bar is narrower than *breakpoint*.
-
-    For the bar's own items: a container query on :data:`BAR_CONTAINER`,
-    which reaches through the shadow roots of the components in the bar.
-    """
-    return f"@container {BAR_CONTAINER} {below(breakpoint)} {{ {rules} }}"
-
-
 def page_column(width: str) -> dict[str, str]:
     """Return the ``styles`` of a page's one centred column, *width* ``"reading"`` or ``"wide"``.
 
@@ -295,15 +287,5 @@ def css_variables() -> dict[str, str]:
     return props
 
 
-def _token_css() -> str:
-    body = "\n".join(f"  {name}: {value};" for name, value in css_variables().items())
-    return (
-        f":root {{\n{body}\n}}\n"
-        f"@media (min-width: {BREAKPOINTS['md']}px) {{\n"
-        f"  :root {{ --fd-gutter: {GUTTER['wide']}px; }}\n"
-        "}\n"
-    )
-
-
-#: The token stylesheet, global CSS for the document head.
-TOKEN_CSS = _token_css()
+#: The document stylesheet as text for hosts that supply raw CSS.
+TOKEN_CSS = (Path(__file__).parents[1] / "css/tokens.css").read_text(encoding="utf-8")

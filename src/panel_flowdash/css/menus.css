@@ -1,0 +1,32 @@
+.MuiMenu-list .MuiMenuItem-root {
+  min-height: 36px;
+}
+.MuiMenu-list .MuiMenuItem-root > .MuiIcon-root:first-child,
+.MuiMenu-list .MuiMenuItem-root > .MuiSvgIcon-root:first-child {
+  font-size: 1.25rem !important;
+  width: 20px;
+  height: 20px;
+  padding-right: 0 !important;
+  margin-right: 16px;
+  flex-shrink: 0;
+  color: var(--mui-palette-action-active);
+}
+.MuiMenu-list .MuiListItemIcon-root {
+  min-width: 36px;
+}
+.MuiMenu-list .MuiListItemIcon-root > .MuiIcon-root,
+.MuiMenu-list .MuiListItemIcon-root > .MuiSvgIcon-root {
+  font-size: 1.25rem !important;
+}
+.MuiMenu-list:has(.MuiMenuItem-root > .MuiIcon-root:first-child, .MuiMenuItem-root > .MuiSvgIcon-root:first-child)
+  .MuiMenuItem-root:not(:has(> .MuiIcon-root:first-child, > .MuiSvgIcon-root:first-child))::before {
+  content: "";
+  width: 36px;
+  flex-shrink: 0;
+}
+.MuiMenu-list .fd-menu-shortcut {
+  margin-left: auto;
+  padding-left: 24px;
+  color: var(--mui-palette-text-secondary);
+  font-size: 0.75rem;
+}

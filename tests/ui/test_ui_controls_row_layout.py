@@ -4,7 +4,6 @@ import dataclasses
 import itertools
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from panel.viewable import Viewer
@@ -37,7 +36,7 @@ class StatePicker(Viewer):
 
     def __panel__(self):
         return _wrapped(
-            pmui.Select.from_param(
+            pn.ui.Select.from_param(
                 self.param.state, label="State", searchable=True, sizing_mode="stretch_width"
             )
         )
@@ -49,7 +48,7 @@ class ProjectPicker(Viewer):
 
     def __panel__(self):
         return _wrapped(
-            pmui.AutocompleteInput.from_param(
+            pn.ui.AutocompleteInput.from_param(
                 self.param.project,
                 options=["Alpha", "Beta"],
                 label="Project",
@@ -67,7 +66,7 @@ def note(config):
 COMPONENTS = {"Test/state": StatePicker, "Test/project": ProjectPicker, "Test/note": note}
 
 
-def _serve(page, width, header_layout, copies=1):
+def _serve(page, width, header_layout, copies=1, **params):
     page.set_viewport_size({"width": width, "height": 900})
     store = MemoryAssetStore()
     model = store.create_asset(resolve_identity().user, "Plant")
@@ -87,12 +86,32 @@ def _serve(page, width, header_layout, copies=1):
             store=store,
             notifications=False,
             header_layout=header_layout,
+            **params,
         )
 
     serve_component(
         page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}"
     )
     page.locator(".flowdash-tile").filter(visible=True).first.wait_for()
+
+
+def test_the_shell_loads_its_stylesheets_in_their_own_roots(page):
+    """Only the tokens belong to the document, before the host's overrides."""
+    _serve(page, 1440, "compact", page_options={"raw_css": [":root { --fd-gutter: 30px; }"]})
+
+    def sheets(selector):
+        return page.locator(selector).first.evaluate("""el => [...el.getRootNode().styleSheets]
+            .map(sheet => sheet.href)
+            .filter(url => url?.includes('/static/extensions/panel-flowdash/css/'))
+            .map(url => new URL(url).pathname.split('/').pop())""")
+
+    assert sheets("html") == ["tokens.css"]
+    expect(page.locator("html")).to_have_css("--fd-gutter", "30px")
+    assert sheets(".fd-nav-progress") == ["navigation-progress.css"]
+    assert sheets(".fd-edit-button button") == ["bar-actions.css"]
+    assert sheets(".fd-more-actions button") == ["menus.css"]
+    assert sheets(".fd-controls-bar .MuiOutlinedInput-root") == ["control-input.css"]
+    assert sheets(".fd-control-handle") == ["controls.css"]
 
 
 @pytest.mark.parametrize("header_layout", ["compact", "full"])

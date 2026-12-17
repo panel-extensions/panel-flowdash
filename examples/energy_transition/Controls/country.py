@@ -1,6 +1,6 @@
 """Pick one country; the options are the countries of the data it is given."""
 
-import panel_material_ui as pmui
+import panel as pn
 import param
 from panel.viewable import Viewer
 
@@ -57,6 +57,6 @@ class app(Viewer):
             self.country = self.initial_country
 
     def __panel__(self):
-        return pmui.Select.from_param(
+        return pn.ui.Select.from_param(
             self.param.country, label="Country", searchable=True, sizing_mode="stretch_width"
         )

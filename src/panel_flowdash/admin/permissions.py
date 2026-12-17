@@ -15,7 +15,6 @@ import fnmatch
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 
 from panel_flowdash.admin.access import admin_names
 from panel_flowdash.admin.form import Group, Setting, SettingsForm, current_app
@@ -159,6 +158,7 @@ class PermissionsForm(SettingsForm):
     """The Permissions section, saved with the admin page's Save like the other forms."""
 
     def __init__(self, project: Project, editable: bool = True, **params):
+        self._added_groups: set[str] = set()
         super().__init__(
             project,
             "permissions",
@@ -251,11 +251,11 @@ class PermissionsForm(SettingsForm):
         )
         self._people.on_edit(self._on_person_edit)
         self._people.on_action(lambda user, _action: self.remove_person(user))
-        self._new_person = pmui.TextInput(
-            placeholder="User name, then Enter", size="small", margin=0, **field_size(220)
+        self._new_person = pn.ui.TextInput(
+            placeholder="User name", size="small", margin=0, **field_size(220)
         )
         self._new_person.param.watch(lambda _event: self.add_person(), "enter_pressed")
-        add_person = pmui.Button(
+        add_person = pn.ui.Button(
             label="Add person",
             icon="person_add",
             variant="text",
@@ -264,15 +264,41 @@ class PermissionsForm(SettingsForm):
             sx=EDGE_BUTTON_SX,
         )
         add_person.on_click(lambda _event: self.add_person())
+        # The groups cell only offers groups it knows and makes a new one on Enter, which phone
+        # keyboards can swallow, so a new group can also be named here and then picked.
+        self._new_group = pn.ui.TextInput(
+            placeholder="New group", size="small", margin=0, **field_size(160)
+        )
+        self._new_group.param.watch(lambda _event: self.add_group(), "enter_pressed")
+        self._add_group = pn.ui.IconButton(
+            icon="group_add",
+            description="Add group",
+            size="small",
+            margin=0,
+            disabled=True,
+            css_classes=["flowdash-people-add-group"],
+        )
+        self._add_group.on_click(lambda _event: self.add_group())
+        self._new_group.param.watch(self._sync_add_group, ["value_input", "disabled"])
         people_tab = pn.Column(
             policy,
-            heading("People", self._new_person, add_person),
+            heading(
+                "People",
+                self._new_person,
+                add_person,
+                toolbar(
+                    self._new_group,
+                    self._add_group,
+                    sizing_mode="fixed",
+                    styles={"gap": "4px", "flex-wrap": "nowrap"},
+                ),
+            ),
             self._people,
             margin=0,
             sizing_mode="stretch_width",
         )
         # Who gets the assistant.
-        self._assistant_groups = pmui.MultiChoice(
+        self._assistant_groups = pn.ui.MultiChoice(
             options=[],
             value=[],
             placeholder="Everyone",
@@ -291,11 +317,11 @@ class PermissionsForm(SettingsForm):
             css_classes=["flowdash-admin-table", "flowdash-admin-sensitive"],
         )
         self._sensitive.on_action(lambda pattern, _action: self.remove_pattern(pattern))
-        self._new_pattern = pmui.TextInput(
+        self._new_pattern = pn.ui.TextInput(
             placeholder="Id or pattern, e.g. Sources/*", size="small", margin=0, **field_size(240)
         )
         self._new_pattern.param.watch(lambda _event: self.add_pattern(), "enter_pressed")
-        add_pattern = pmui.Button(
+        add_pattern = pn.ui.Button(
             label="Add pattern", icon="add", variant="text", size="small", margin=0
         )
         add_pattern.on_click(lambda _event: self.add_pattern())
@@ -307,18 +333,18 @@ class PermissionsForm(SettingsForm):
         )
         self._rules.on_edit(self._on_rule_edit)
         self._rules.on_action(self._on_rule_action)
-        self._new_tool = pmui.TextInput(
+        self._new_tool = pn.ui.TextInput(
             placeholder="Tool, e.g. run_sql", size="small", margin=0, **field_size(180)
         )
-        self._new_when = pmui.TextInput(
+        self._new_when = pn.ui.TextInput(
             placeholder="Optional: argument=value", size="small", margin=0, **field_size(200)
         )
         self._new_tool.param.watch(lambda _event: self.add_rule(), "enter_pressed")
-        add_rule = pmui.Button(
+        add_rule = pn.ui.Button(
             label="Add rule", icon="add", variant="text", size="small", margin=0
         )
         add_rule.on_click(lambda _event: self.add_rule())
-        self._agent_alert = pmui.Alert(
+        self._agent_alert = pn.ui.Alert(
             object="",
             severity="error",
             visible=False,
@@ -362,7 +388,7 @@ class PermissionsForm(SettingsForm):
             margin=0,
             sizing_mode="stretch_width",
         )
-        self._tabs = pmui.Tabs(
+        self._tabs = pn.ui.Tabs(
             ("People and groups", people_tab),
             ("Agent", agent_tab),
             margin=0,
@@ -384,6 +410,7 @@ class PermissionsForm(SettingsForm):
             groups |= set(person.get("groups") or ())
         groups |= set(self._extra["assistant_groups"] or ())
         groups |= set(self._widget_value("admin_groups") or ())
+        groups |= self._added_groups
         return sorted(groups)
 
     def people(self) -> dict[str, dict[str, t.Any]]:
@@ -652,6 +679,20 @@ class PermissionsForm(SettingsForm):
         clear_text(self._new_person)
         self._render()
         self._changed()
+
+    def _sync_add_group(self, _event=None):
+        self._add_group.disabled = (
+            self._new_group.disabled or not (self._new_group.value_input or "").strip()
+        )
+
+    def add_group(self, group: str | None = None):
+        """Offer *group* (or the one typed) in everyone's groups, without giving it to anyone yet."""
+        group = (group or self._new_group.value_input or self._new_group.value or "").strip()
+        if not group:
+            return
+        self._added_groups.add(group)
+        clear_text(self._new_group)
+        self._render()
 
     def remove_person(self, user: str):
         """Drop what the project file says about *user*."""

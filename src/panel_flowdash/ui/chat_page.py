@@ -15,16 +15,15 @@ import typing as t
 from datetime import UTC, datetime
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
 from panel_flowdash.home import DataChip
 from panel_flowdash.ui.chips import chip_sx
-from panel_flowdash.ui.dashboard_bar import PHONE_BREAKPOINT
+from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.menus import menu_stylesheets
 from panel_flowdash.ui.text import escape_markdown
-from panel_flowdash.ui.tokens import BREAKPOINTS, WIDTH, at_least, px
+from panel_flowdash.ui.tokens import BREAKPOINTS, WIDTH, px
 
 #: The width of the chat page's reading column, in pixels.
 READING_WIDTH = WIDTH["reading"]
@@ -34,11 +33,6 @@ READING_WIDTH = WIDTH["reading"]
 #: outline with its margins (264), and its full width from about 1350.
 OUTLINE_BREAKPOINT = BREAKPOINTS["lg"]
 
-_ON_PHONE_ONLY = f"@media {at_least('sm')} {{ :host {{ display: none !important; }} }}"
-_OFF_PHONE = (
-    f"@media (max-width: {PHONE_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
-)
-_OUTLINE_CSS = f"@media (max-width: {OUTLINE_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
 
 # A scope chip's look on a MenuButton: chip_sx's hover and icon rules target
 # MUI Chip classes, so the Button's are spelled out here.
@@ -60,10 +54,6 @@ _OVERFLOW_SX = {
     "& .MuiButton-startIcon": {"m": 0},
     "& .MuiButton-endIcon": {"display": "none"},
 }
-
-_BAR_CSS = """
-:host { border-bottom: 1px solid var(--mui-palette-divider); box-sizing: border-box; }
-"""
 
 
 def answers_meta(
@@ -96,7 +86,7 @@ class ChatBar(Viewer):
 
     def __init__(
         self,
-        make: pmui.Button,
+        make: pn.ui.Button,
         on_rename: t.Callable[[str], t.Any] | None = None,
         on_menu: t.Callable[[dict], t.Any] | None = None,
         on_back: t.Callable[[], t.Any] | None = None,
@@ -106,16 +96,16 @@ class ChatBar(Viewer):
         self._on_rename = on_rename
         self._on_back = on_back
         self.make = make
-        self.back = pmui.IconButton(
+        self.back = pn.ui.IconButton(
             icon="arrow_back",
             description="Back to chats",
             size="small",
             margin=(0, 4, 0, 0),
-            stylesheets=[_ON_PHONE_ONLY],
+            stylesheets=[stylesheet("phone-only")],
             css_classes=["fd-chat-back"],
         )
         self.back.on_click(lambda _event: self._on_back and self._on_back())
-        self.heading = pmui.Typography(
+        self.heading = pn.ui.Typography(
             "",
             variant="subtitle1",
             disable_math=True,
@@ -132,7 +122,7 @@ class ChatBar(Viewer):
             styles={"flex": "0 1 auto", "min-width": "0"},
             css_classes=["fd-chat-title"],
         )
-        self.rename = pmui.IconButton(
+        self.rename = pn.ui.IconButton(
             icon="edit",
             description="Rename the chat",
             size="small",
@@ -141,11 +131,11 @@ class ChatBar(Viewer):
                 "color": "text.secondary",
                 "& .MuiSvgIcon-root, & .material-icons": {"fontSize": "1rem"},
             },
-            stylesheets=[_OFF_PHONE],
+            stylesheets=[stylesheet("off-phone")],
             css_classes=["fd-chat-rename"],
         )
         self.rename.on_click(lambda _event: self.start_rename())
-        self.field = pmui.TextInput(
+        self.field = pn.ui.TextInput(
             visible=False,
             size="small",
             margin=0,
@@ -154,16 +144,26 @@ class ChatBar(Viewer):
             css_classes=["fd-chat-title-field"],
         )
         self.field.param.watch(self._renamed, "enter_pressed")
-        self.note = pmui.Typography(
+        # Phone keyboards can swallow Enter mid-word, so the field has a visible confirm.
+        self.save_title = pn.ui.IconButton(
+            icon="check",
+            description="Save the title",
+            size="small",
+            margin=(0, 4),
+            visible=False,
+            css_classes=["fd-chat-title-save"],
+        )
+        self.save_title.on_click(self._renamed)
+        self.note = pn.ui.Typography(
             "",
             variant="caption",
             margin=(0, 8),
             align="center",
             sx={"color": "text.secondary", "whiteSpace": "nowrap"},
-            stylesheets=[_OFF_PHONE],
+            stylesheets=[stylesheet("off-phone")],
             css_classes=["fd-chat-meta"],
         )
-        self.menu = pmui.MenuButton(
+        self.menu = pn.ui.MenuButton(
             label="",
             icon="more_vert",
             variant="text",
@@ -177,11 +177,12 @@ class ChatBar(Viewer):
         )
         if on_menu is not None:
             self.menu.on_click(on_menu)
-        make.stylesheets = [*make.stylesheets, _OFF_PHONE]
+        make.stylesheets = [*make.stylesheets, stylesheet("off-phone")]
         self._layout = pn.Row(
             self.back,
             self.heading,
             self.field,
+            self.save_title,
             self.rename,
             self.note,
             pn.layout.HSpacer(),
@@ -193,7 +194,7 @@ class ChatBar(Viewer):
             styles={"padding": f"{px(4)} {px(5)} {px(4)} {px(6)}", "align-items": "center"},
             sizing_mode="stretch_width",
             css_classes=["fd-chat-bar"],
-            stylesheets=[_BAR_CSS],
+            stylesheets=[stylesheet("chat-bar")],
         )
         self._sync()
 
@@ -206,17 +207,19 @@ class ChatBar(Viewer):
         )
 
     def start_rename(self):
-        """Swap the title for a field to type the new one in; Enter keeps it."""
+        """Swap the title for a field to type the new one in; Enter or the check keeps it."""
         if not self.editable or self._on_rename is None:
             return
         self.field.value = self.title
         self.field.visible = True
+        self.save_title.visible = True
         self.heading.visible = False
         self.rename.visible = False
 
     def _renamed(self, _event):
         title = (self.field.value_input or self.field.value or "").strip()
         self.field.visible = False
+        self.save_title.visible = False
         self.heading.visible = True
         if title and title != self.title and self._on_rename is not None:
             self._on_rename(title)
@@ -237,10 +240,10 @@ class ChatOutline(Viewer):
     def __init__(self, on_pick: t.Callable[[dict], t.Any] | None = None, **params):
         super().__init__(**params)
         self._on_pick = on_pick
-        self.list = pmui.MenuList(items=[], dense=True, margin=0, sizing_mode="stretch_width")
+        self.list = pn.ui.MenuList(items=[], dense=True, margin=0, sizing_mode="stretch_width")
         self.list.param.watch(self._picked, "active")
         self._layout = pn.Column(
-            pmui.Typography(
+            pn.ui.Typography(
                 "In this chat",
                 variant="overline",
                 margin=(0, 0, 4, 12),
@@ -251,7 +254,7 @@ class ChatOutline(Viewer):
             margin=(24, 16, 0, 8),
             visible=False,
             css_classes=["fd-chat-outline"],
-            stylesheets=[_OUTLINE_CSS],
+            stylesheets=[stylesheet("hide-below-lg")],
         )
         self._syncing = False
         self._sync()
@@ -303,7 +306,7 @@ class ScopeChip(Viewer):
     def __init__(self, on_change: t.Callable[[list[DataChip]], t.Any] | None = None, **params):
         super().__init__(**params)
         self._on_change = on_change
-        self.button = pmui.MenuButton(
+        self.button = pn.ui.MenuButton(
             label="",
             icon="dataset",
             variant="outlined",

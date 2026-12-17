@@ -103,7 +103,7 @@ def _show(page, editor, tab, mode):
 def test_a_container_sized_chart_fills_its_tile_in_the_split(page):
     page.set_viewport_size({"width": 1440, "height": 900})
     editor = _editor()
-    editor.mode = "split"
+    editor.param.update(mode="dashboard", split=True)
     serve_component(page, editor)
     expect(page.locator(".gutter")).to_be_visible()
 
@@ -128,7 +128,7 @@ def test_a_container_sized_chart_fills_its_tile_after_switching_to_the_split(pag
 def test_a_chart_a_method_renders_later_fills_its_tile(page):
     page.set_viewport_size({"width": 1440, "height": 900})
     editor = _editor(METHOD_CHART)
-    editor.mode = "split"
+    editor.param.update(mode="dashboard", split=True)
     serve_component(page, editor)
     expect(page.get_by_text("Waiting for data")).to_be_visible()
 

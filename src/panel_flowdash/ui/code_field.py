@@ -19,7 +19,6 @@ import re
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
 from panel.layout import Column
@@ -27,6 +26,12 @@ from panel.widgets import CodeEditor
 from panel.widgets.base import CompositeWidget
 
 from panel_flowdash.component_spec import widget_hint
+from panel_flowdash.ui.compiled import (
+    AssetHTML,
+    AssetSheet,
+    AssetStylesheets,
+    stylesheet,
+)
 from panel_flowdash.ui.dialogs import make_dialog, primary_button
 
 #: The ``widget`` metadata value that asks for a code editor.
@@ -154,89 +159,6 @@ _YAML_TOKEN = re.compile(
     r"|(?P<number>\b\d+(?:\.\d+)?\b)"
     r"|(?P<literal>\b(?:true|false|null)\b)"
 )
-
-_SNIPPET_CSS = """
-.fd-snip-wrap {
-  padding: var(--fd-space-3, 8px) 0;
-  overflow: hidden;
-}
-.fd-snip-label {
-  font-family: Roboto, sans-serif;
-  font-size: var(--fd-text-xs, 0.6875rem);
-  font-weight: 500;
-  line-height: 14px;
-  color: var(--mui-palette-text-secondary, #666);
-  padding: 0 var(--fd-space-3, 8px) var(--fd-space-2, 4px);
-}
-.fd-snip-lines {
-  font-family: "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: var(--fd-text-sm, 0.75rem);
-  line-height: 19px;
-  overflow: hidden;
-  user-select: text;
-}
-.fd-snip-ln {
-  display: flex;
-  min-height: 19px;
-}
-.fd-snip-no {
-  width: 30px;
-  flex: none;
-  text-align: right;
-  padding-right: var(--fd-space-3, 8px);
-  color: var(--mui-palette-text-disabled, #9e9e9e);
-  user-select: none;
-}
-.fd-snip-tx {
-  white-space: pre;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  flex: 1;
-  min-width: 0;
-  padding-right: var(--fd-space-3, 8px);
-  color: var(--mui-palette-text-primary, inherit);
-}
-.fd-snip-empty {
-  color: var(--mui-palette-text-disabled, #9e9e9e);
-  font-style: italic;
-}
-.fd-hk { color: var(--mui-palette-primary-text, var(--mui-palette-primary-main, #0072b5)); font-weight: 500; }
-.fd-hn { color: var(--mui-palette-warning-main, #b35c00); }
-.fd-hs { color: var(--mui-palette-success-main, #2e7d32); }
-.fd-hc { color: var(--mui-palette-text-disabled, #9e9e9e); font-style: italic; }
-"""
-
-_FOOTER_CSS = """
-.fd-code-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--fd-text-sm, 0.75rem);
-  line-height: 16px;
-  color: var(--mui-palette-text-secondary, #666);
-  white-space: nowrap;
-  overflow: hidden;
-}
-.fd-code-st {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-weight: 500;
-}
-.fd-st-ok { color: var(--mui-palette-success-main, #2e7d32); }
-.fd-st-err { color: var(--mui-palette-error-main, #d32f2f); }
-.fd-st-warn { color: var(--mui-palette-warning-main, #ed6c02); }
-.fd-mi {
-  font-family: "Material Icons";
-  font-size: 1rem;
-  line-height: 1;
-  font-feature-settings: "liga";
-}
-.fd-code-unsent {
-  color: var(--mui-palette-warning-main, #ed6c02);
-  font-weight: 500;
-}
-"""
 
 
 def _esc(text: str) -> str:
@@ -407,19 +329,7 @@ class AceFocus(JSComponent):
     _esm = "code_field_ace_focus.js"
 
 
-#: Ace's GitHub themes highlight the cursor line in a saturated blue; follow the page's palette.
-ACE_THEME_CSS = """
-.ace_editor .ace_marker-layer .ace_active-line,
-.ace_editor .ace_gutter-active-line {
-  background: var(--mui-palette-action-hover, rgba(0, 0, 0, 0.04)) !important;
-}
-.ace_editor .ace_marker-layer .ace_selection {
-  background: rgba(var(--mui-palette-primary-mainChannel, 0 114 181) / 0.3) !important;
-}
-"""
-
-
-class AceTools(JSComponent):
+class AceTools(AssetStylesheets, JSComponent):
     """Adds diagnostics, completions and a Run key to the Ace editor with :attr:`target_class`.
 
     Each diagnostic, ``{"row", "column", "end_column", "text", "suggestion"}``
@@ -454,12 +364,7 @@ class AceTools(JSComponent):
         default=0, doc="Pixels the editor scrolls past its last line, so it clears what is below."
     )
 
-    _stylesheets: t.ClassVar[list[str]] = [
-        """
-        :host { color: var(--mui-palette-text-secondary); font-size: var(--fd-text-sm, 0.75rem); line-height: 18px;
-          white-space: nowrap; }
-        """
-    ]
+    _asset_stylesheets = (AssetSheet("ace-position"),)
 
     _esm = "code_field_ace_tools.js"
 
@@ -525,21 +430,21 @@ class CodeField(CompositeWidget):
     def __init__(self, **params):
         super().__init__(**params)
         self._syncing = False
-        self._snippet = pn.pane.HTML(
+        self._snippet = AssetHTML(
             _render_snippet(self.value, self.language, self.label or ""),
             sizing_mode="stretch_width",
             margin=0,
-            stylesheets=[_SNIPPET_CSS],
+            stylesheets=[AssetSheet("code-snippet")],
             css_classes=["fd-code-field", "fd-code-snippet"],
         )
-        self._status_html = pn.pane.HTML(
+        self._status_html = AssetHTML(
             _render_footer_status(self.value, self.check_status, self.unsent),
             sizing_mode="stretch_width",
             margin=0,
-            stylesheets=[_FOOTER_CSS],
+            stylesheets=[AssetSheet("code-footer")],
             css_classes=["fd-code-status"],
         )
-        self.edit_button = pmui.Button(
+        self.edit_button = pn.ui.Button(
             label="Edit",
             icon="edit",
             variant="text",
@@ -569,7 +474,7 @@ class CodeField(CompositeWidget):
             close_on_click=True,
             css_classes=["fd-code-dialog"],
         )
-        footer = pmui.Row(
+        footer = pn.ui.Row(
             self._status_html,
             self.edit_button,
             sizing_mode="stretch_width",
@@ -585,7 +490,7 @@ class CodeField(CompositeWidget):
             },
             css_classes=["fd-code-footer"],
         )
-        self._card = pmui.Column(
+        self._card = pn.ui.Column(
             self._snippet,
             footer,
             sizing_mode="stretch_width",
@@ -622,7 +527,7 @@ class CodeField(CompositeWidget):
             sizing_mode="stretch_width",
             margin=0,
             css_classes=css_classes,
-            stylesheets=[ACE_THEME_CSS],
+            stylesheets=[stylesheet("ace-theme")],
             styles={
                 "border": "1px solid var(--mui-palette-divider, #ccc)",
                 "border-radius": "4px",

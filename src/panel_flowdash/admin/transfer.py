@@ -16,7 +16,6 @@ import re
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 from panel.viewable import Viewer
 
 from panel_flowdash.admin.access import is_admin
@@ -88,13 +87,13 @@ class ProjectTransfer(Viewer):
         self._app: FlowDashApp | None = current_app()
         self._archive = None
         self.plan: ImportPlan | None = None
-        self._source_selects: dict[str, pmui.Select] = {}
-        self._alert = pmui.Alert(
+        self._source_selects: dict[str, pn.ui.Select] = {}
+        self._alert = pn.ui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
-        self._chats = pmui.Checkbox(label="Include chats", value=False, margin=0)
-        self._history = pmui.Checkbox(label="Include edit history", value=False, margin=0)
-        self._export_button = pmui.Button(
+        self._chats = pn.ui.Checkbox(label="Include chats", value=False, margin=0)
+        self._history = pn.ui.Checkbox(label="Include edit history", value=False, margin=0)
+        self._export_button = pn.ui.Button(
             label="Export project",
             icon="download",
             variant="contained",
@@ -103,7 +102,7 @@ class ProjectTransfer(Viewer):
             css_classes=["flowdash-export-project"],
         )
         self._export_button.on_click(lambda _event: self.export())
-        self._upload = pmui.FileInput(
+        self._upload = pn.ui.FileInput(
             label="Choose archive",
             accept=".zip",
             icon="upload_file",
@@ -113,7 +112,7 @@ class ProjectTransfer(Viewer):
             css_classes=["flowdash-import-archive"],
         )
         self._upload.param.watch(self._on_upload, "value")
-        self._policy = pmui.RadioButtonGroup(
+        self._policy = pn.ui.RadioButtonGroup(
             options={label: key for key, label in POLICIES.items()},
             value="skip",
             margin=0,
@@ -126,7 +125,7 @@ class ProjectTransfer(Viewer):
             "beside it (for settings, both are merged and the project's values win)."
         )
         self._policy.param.watch(lambda _event: self.replan(), "value")
-        self._include_access = pmui.Checkbox(
+        self._include_access = pn.ui.Checkbox(
             label="Include access settings (admins and permissions)",
             value=False,
             margin=0,
@@ -134,7 +133,7 @@ class ProjectTransfer(Viewer):
         )
         self._include_access.param.watch(lambda _event: self.replan(), "value")
         self._sources = pn.Column(margin=0, sizing_mode="stretch_width")
-        self._summary = pmui.Alert(
+        self._summary = pn.ui.Alert(
             object="", severity="info", visible=False, sizing_mode="stretch_width", margin=0
         )
         self._table = DataTable(
@@ -147,7 +146,7 @@ class ProjectTransfer(Viewer):
             row_class="flowdash-admin-row",
             css_classes=["flowdash-admin-table", "flowdash-import-plan"],
         )
-        self._import_button = pmui.Button(
+        self._import_button = pn.ui.Button(
             label="Import",
             icon="upload",
             variant="contained",
@@ -306,7 +305,7 @@ class ProjectTransfer(Viewer):
             return
         options = [_NO_SOURCE, *sorted(s.name for s in registry.sources())]
         for name in names:
-            select = pmui.Select(
+            select = pn.ui.Select(
                 label=f"Source {name}",
                 options=options,
                 value=name if name in options else _NO_SOURCE,

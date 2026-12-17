@@ -7,7 +7,6 @@ import html
 from collections.abc import Callable
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -21,32 +20,8 @@ from panel_flowdash.comments import (
     anchor_key,
     open_counts,
 )
-from panel_flowdash.ui.text_editor import TextEditor, heading_css, render_markdown_html
-
-_BODY_CSS = """
-:host { width: 100%; }
-.fd-comment-meta { color: var(--mui-palette-text-secondary); font-size: 0.75rem; }
-.fd-comment-author { color: var(--mui-palette-text-primary); font-weight: 500; }
-.fd-comment-body { font-size: 0.875rem; overflow-wrap: anywhere; margin-top: 2px; line-height: 1.5; }
-.fd-comment-body > :first-child { margin-top: 0; }
-.fd-comment-body > :last-child { margin-bottom: 0; }
-.fd-comment-body p, .fd-comment-body ul, .fd-comment-body ol, .fd-comment-body pre { margin: 4px 0; }
-.fd-comment-body ul, .fd-comment-body ol { padding-left: 24px; }
-.fd-comment-body a { color: var(--mui-palette-primary-text, var(--mui-palette-primary-main)); }
-.fd-comment-body code {
-  font-family: "Roboto Mono", monospace; font-size: 0.8125rem; padding: 0 4px;
-  border-radius: var(--fd-radius-sm, 4px); background: var(--mui-palette-action-hover, rgba(127, 127, 127, 0.12));
-}
-.fd-comment-body pre {
-  padding: 8px; overflow-x: auto; border-radius: var(--fd-radius-sm, 4px);
-  background: var(--mui-palette-action-hover, rgba(127, 127, 127, 0.12));
-}
-.fd-comment-body pre code { padding: 0; background: none; }
-{headings}
-.fd-comment-mention { color: var(--mui-palette-primary-main); font-weight: 500; }
-.fd-comment-deleted { color: var(--mui-palette-text-secondary); font-style: italic; }
-"""
-_BODY_CSS = _BODY_CSS.replace("{headings}", heading_css("small", ".fd-comment-body"))
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
+from panel_flowdash.ui.text_editor import TextEditor, render_markdown_html
 
 
 def comment_html(comment: Comment) -> str:
@@ -76,8 +51,8 @@ def _when(timestamp: str) -> str:
     return f"{moment.day} {moment:%b %Y, %H:%M} UTC"
 
 
-def _button(label: str, icon: str | None = None, **params) -> pmui.Button:
-    return pmui.Button(
+def _button(label: str, icon: str | None = None, **params) -> pn.ui.Button:
+    return pn.ui.Button(
         label=label,
         icon=icon,
         variant="text",
@@ -124,17 +99,17 @@ class CommentsPanel(Viewer):
         self._editing: Comment | None = None
         self._access = CommentAccess()
 
-        self._title = pmui.Typography("Comments", variant="h6", margin=0)
-        self.close_button = pmui.IconButton(
+        self._title = pn.ui.Typography("Comments", variant="h6", margin=0)
+        self.close_button = pn.ui.IconButton(
             icon="close", description="Close comments", size="small", margin=0
         )
-        self._scope_text = pmui.Typography(variant="body2", margin=0, visible=False)
+        self._scope_text = pn.ui.Typography(variant="body2", margin=0, visible=False)
         self._all_button = _button("Show all", visible=False)
         self._all_button.on_click(lambda _event: self.param.update(scope=None))
-        self._resolved_switch = pmui.Switch.from_param(
+        self._resolved_switch = pn.ui.Switch.from_param(
             self.param.show_resolved, label="Show resolved", margin=(0, 0)
         )
-        self._viewers_switch = pmui.Switch(
+        self._viewers_switch = pn.ui.Switch(
             label="Viewers can comment", margin=(0, 0), visible=False
         )
         self._viewers_switch.param.watch(self._on_viewers_switch, "value")
@@ -144,10 +119,10 @@ class CommentsPanel(Viewer):
             styles={"gap": "8px"},
             css_classes=["fd-comment-threads"],
         )
-        self._empty = pmui.Typography(
+        self._empty = pn.ui.Typography(
             "No comments yet.", variant="body2", margin=(8, 0), sx={"color": "text.secondary"}
         )
-        self._context = pmui.Typography(variant="caption", margin=0, visible=False)
+        self._context = pn.ui.Typography(variant="caption", margin=0, visible=False)
         self._cancel_button = _button("Cancel", visible=False)
         self._cancel_button.on_click(lambda _event: self._reset_composer())
         self.input = TextEditor(
@@ -159,7 +134,7 @@ class CommentsPanel(Viewer):
             headings="small",
             css_classes=["fd-comment-input"],
         )
-        self.mention = pmui.AutocompleteInput(
+        self.mention = pn.ui.AutocompleteInput(
             placeholder="Mention",
             options=[],
             restrict=True,
@@ -169,11 +144,11 @@ class CommentsPanel(Viewer):
             css_classes=["fd-comment-mention-picker"],
         )
         self.mention.param.watch(self._on_mention, "value")
-        self.post_button = pmui.Button(
+        self.post_button = pn.ui.Button(
             label="Comment", icon="send", variant="contained", size="small", margin=0
         )
         self.post_button.on_click(lambda _event: self.post())
-        self._read_only = pmui.Typography(
+        self._read_only = pn.ui.Typography(
             "You can read the comments here. The owner has not opened commenting to viewers.",
             variant="caption",
             margin=0,
@@ -253,11 +228,11 @@ class CommentsPanel(Viewer):
         if self._reply_to is not None and all(th.id != self._reply_to.id for th in threads):
             self._reset_composer()
 
-    def _thread(self, thread: Thread) -> pmui.Paper:
+    def _thread(self, thread: Thread) -> pn.ui.Paper:
         objects: list = []
         if self.scope is None and thread.anchor:
             objects.append(
-                pmui.Typography(
+                pn.ui.Typography(
                     f"On {html.escape(self._anchor_label(thread.anchor))}",
                     variant="caption",
                     margin=0,
@@ -282,7 +257,7 @@ class CommentsPanel(Viewer):
             actions.append(toggle)
         if thread.resolved:
             objects.append(
-                pmui.Typography(
+                pn.ui.Typography(
                     f"Resolved by {html.escape(thread.root.resolved_by or '')}",
                     variant="caption",
                     margin=0,
@@ -294,7 +269,7 @@ class CommentsPanel(Viewer):
         classes = ["fd-comment-thread"]
         if thread.resolved:
             classes.append("fd-comment-resolved")
-        return pmui.Paper(
+        return pn.ui.Paper(
             *objects,
             variant="outlined",
             margin=0,
@@ -309,11 +284,11 @@ class CommentsPanel(Viewer):
         )
 
     def _comment(self, comment: Comment, thread: Thread) -> pn.Column:
-        text = pn.pane.HTML(
+        text = AssetHTML(
             comment_html(comment),
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[_BODY_CSS],
+            stylesheets=[AssetSheet("text-headings"), AssetSheet("comment")],
             css_classes=["fd-comment"],
         )
         own = comment.author in self.service.identity.user_names

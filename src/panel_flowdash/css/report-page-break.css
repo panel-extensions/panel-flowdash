@@ -1,0 +1,8 @@
+:host { width: 100%; }
+.fd-page-break {
+  display: flex; align-items: center; gap: 8px; font: 500 var(--fd-text-xs, 0.6875rem) var(--mui-typography-fontFamily, Roboto, sans-serif);
+  letter-spacing: 0.06em; text-transform: uppercase; color: var(--mui-palette-text-secondary, #666);
+}
+.fd-page-break::before, .fd-page-break::after {
+  content: ""; flex: 1 1 auto; border-top: 1px dashed var(--mui-palette-divider, rgba(0, 0, 0, 0.23));
+}

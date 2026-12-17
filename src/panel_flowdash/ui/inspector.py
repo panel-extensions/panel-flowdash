@@ -18,7 +18,6 @@ import weakref
 from functools import partial
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.io.state import set_curdoc
 from panel.viewable import Viewer
@@ -38,8 +37,8 @@ from panel_flowdash.transforms import parse_transform, summarize_transform
 from panel_flowdash.ui.choice_widgets import form_widgets, setting_choices, widgets_key
 from panel_flowdash.ui.code_field import CodeField
 from panel_flowdash.ui.column_types import column_icon_html
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.config_draft import ConfigDraft
-from panel_flowdash.ui.dashboard_bar import PHONE_TOUCH_CSS
 from panel_flowdash.ui.dock_handle import DockHandle
 from panel_flowdash.ui.input_editor import LiteralEditor
 from panel_flowdash.ui.input_rows import InputRows, IssueList
@@ -52,8 +51,6 @@ from panel_flowdash.ui.node_card import (
     summarize_value,
 )
 from panel_flowdash.ui.node_preview import (
-    CHART_COLOR,
-    CHART_CSS,
     PREVIEW_HOOK,
     PREVIEW_KIND_KEY,
     PreviewCaller,
@@ -100,13 +97,6 @@ INSPECTOR_WIDTH = SIDECAR_WIDTH
 
 SETTINGS, SPEC, DATA, TILE, HISTORY = "Settings", "Spec", "Data", "Tile", "History"
 
-# A dot on the folded strip's button while something is selected.
-_BADGE_CSS = """
-:host(.fd-sidecar-badge) .MuiIconButton-root::after {
-  content: ""; position: absolute; top: 4px; right: 4px; width: 8px; height: 8px;
-  border-radius: 50%; background: var(--mui-palette-primary-main, #0072b5);
-}
-"""
 
 _STATUS_COLOR = {
     "ok": "success",
@@ -128,56 +118,10 @@ _DATA_ROWS = 15
 _DATA_COLUMNS = 50
 # A component whose preview arrives later, e.g. once its rows are fetched, bumps this parameter.
 PREVIEW_REVISION = "_preview_rev"
-_MAX_CELL_WIDTH = 220
 _MAX_TEXT = 2000
 # The height of a HoloViews chart drawn in the Data tab.
 _CHART_HEIGHT = 260
 
-# Columns sized to their content, scrolling sideways inside the table only. Every
-# rule starts at :host to override the Material design's own table styles.
-_TABLE_CSS = f"""
-:host {{
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
-  border: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
-  border-radius: var(--fd-radius-sm, 4px);
-}}
-:host table.panel-df {{
-  width: max-content;
-  min-width: 100%;
-  margin: 0;
-  border: none;
-  border-radius: 0;
-  border-collapse: collapse;
-  font: inherit;
-  font-size: var(--fd-text-sm, 0.75rem);
-  line-height: 18px;
-}}
-:host table.panel-df th, :host table.panel-df td {{
-  max-width: {_MAX_CELL_WIDTH}px;
-  padding: var(--fd-space-2, 4px) var(--fd-space-3, 8px);
-  overflow: hidden;
-  border: none;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}}
-:host table.panel-df thead th {{
-  font: inherit;
-  font-size: var(--fd-text-sm, 0.75rem);
-  font-weight: 600;
-  letter-spacing: normal;
-  text-transform: none;
-  color: var(--mui-palette-text-secondary, inherit);
-  background: var(--mui-palette-action-hover, rgba(0, 0, 0, 0.04));
-  border-bottom: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
-}}
-:host table.panel-df tbody tr:nth-child(even) {{
-  background: var(--mui-palette-action-hover, rgba(0, 0, 0, 0.04));
-}}
-:host table.panel-df tbody tr:hover {{ background: var(--mui-palette-action-selected, rgba(0, 0, 0, 0.08)); }}
-"""
 
 # A component's own text preview: as tight as a caption, from the left edge of the tables.
 _TEXT_SX = {"whiteSpace": "pre-wrap", "overflowWrap": "anywhere", "lineHeight": 1.45}
@@ -191,109 +135,6 @@ _MARKDOWN_RE = re.compile(
 
 _MARKDOWN = markdown_renderer().enable("table")
 
-_MARKDOWN_CSS = """
-:host { font-size: var(--fd-text-sm, 0.75rem); line-height: 1.45; color: var(--mui-palette-text-secondary, inherit);
-  overflow-wrap: anywhere; }
-p, ul, ol, pre, table, h1, h2, h3, h4, h5, h6 { margin: 0 0 4px; }
-:is(p, ul, ol, pre, table, h1, h2, h3, h4, h5, h6):last-child { margin-bottom: 0; }
-ul, ol { padding-left: var(--fd-space-5, 16px); }
-h1, h2, h3, h4, h5, h6 { font-size: var(--fd-text-md, 0.8125rem); font-weight: 600;
-  color: var(--mui-palette-text-primary, inherit); }
-code, pre { font-size: var(--fd-text-xs, 0.6875rem); }
-pre { white-space: pre-wrap; }
-table { border-collapse: collapse; }
-th, td {
-  padding: var(--fd-space-1, 2px) var(--fd-space-3, 8px) var(--fd-space-1, 2px) 0;
-  text-align: left;
-}
-"""
-
-# A chart thumbnail as the node card draws it, as wide as the tab.
-_CHART_CSS = (
-    """
-:host {
-  display: block;
-  --fd-muted: var(--mui-palette-text-secondary, rgba(127, 127, 127, 0.95));
-  --fd-divider: var(--mui-palette-divider, rgba(127, 127, 127, 0.22));
-  --fd-card-bg: var(--mui-palette-background-paper, #ffffff);
-  --fd-viz-1: """
-    + CHART_COLOR
-    + """;
-  --fd-viz-1-soft: rgba(42, 157, 143, 0.18);
-}
-.fd-data-chart {
-  box-sizing: border-box;
-  max-width: 480px;
-  border: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
-  border-radius: var(--fd-radius-sm, 4px);
-  padding: var(--fd-space-3, 8px);
-}
-.fd-data-chart svg { display: block; width: 100%; height: auto; }
-"""
-    + CHART_CSS
-)
-
-_ICON_CSS = """
-.fd-avatar { display: flex; align-items: center; justify-content: center; width: 36px;
-  height: 36px; border-radius: 8px;
-  background: var(--mui-palette-primary-main, #0072b5);
-  color: var(--mui-palette-primary-contrastText, #fff); }
-.fd-avatar span { font-family: "Material Icons"; font-size: 1.25rem; line-height: 1;
-  font-feature-settings: "liga"; }
-"""
-
-_HEADER_CSS = """
-.fd-insp-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  color: var(--mui-palette-primary-text, var(--mui-palette-primary-main, #0072b5));
-}
-.fd-insp-icon span {
-  font-family: "Material Icons";
-  font-size: 1.25rem;
-  line-height: 1;
-  font-feature-settings: "liga";
-}
-.fd-status-wrap {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-}
-.fd-status-dot {
-  display: block;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-}
-.fd-status-success { background: var(--mui-palette-success-main, #2e7d32); }
-.fd-status-warning { background: var(--mui-palette-warning-main, #ed6c02); }
-.fd-status-error { background: var(--mui-palette-error-main, #d32f2f); }
-.fd-status-default { background: var(--mui-palette-text-disabled, #9e9e9e); }
-.fd-status-dot:focus-visible {
-  outline: 2px solid var(--mui-palette-primary-main, #0072b5);
-  outline-offset: 2px;
-}
-.fd-status-text {
-  /* Under the title: the header's inset, the icon and the gap after it. */
-  padding: 0 var(--fd-space-5, 16px) var(--fd-space-3, 8px)
-    calc(var(--fd-space-5, 16px) + 24px + var(--fd-space-2, 4px));
-  font-size: var(--fd-text-sm, 0.75rem);
-  line-height: var(--fd-text-sm-line, 16px);
-  color: var(--mui-palette-text-secondary, #666);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  max-height: 96px;
-  overflow-y: auto;
-}
-.fd-status-text-error { color: var(--mui-palette-error-main, #d32f2f); }
-.fd-status-text-warning { color: var(--mui-palette-warning-dark, #b35c00); }
-.fd-status-text-info { color: var(--mui-palette-info-dark, #01579b); }
-"""
 
 _OVERFLOW_SX = {
     "minWidth": 0,
@@ -322,12 +163,6 @@ _SHEET_TARGET_SX = {"width": "44px", "height": "44px", "minWidth": "44px"}
 
 _SECTION_SX = {"color": "text.secondary", "fontWeight": 500}
 
-# The code panel in the Spec tab fills the tab; below 360px the tab scrolls instead of squeezing the editor.
-_SPEC_TAB_CSS = """
-:host { min-height: 360px; }
-:host(.fd-in-sheet) { height: max(320px, calc(85dvh - 120px)); }
-.fd-code-panel { min-width: 0 !important; }
-"""
 
 # The section headings of a component's settings, as small capitals.
 _CAPS_SX = {
@@ -352,8 +187,8 @@ _DENSE_SX = {
     },
 }
 
-_NUMBER_FIELDS = (pmui.IntInput, pmui.FloatInput)
-_LINE_FIELDS = (pmui.TextInput, pmui.Select, pmui.AutocompleteInput, *_NUMBER_FIELDS)
+_NUMBER_FIELDS = (pn.ui.IntInput, pn.ui.FloatInput)
+_LINE_FIELDS = (pn.ui.TextInput, pn.ui.Select, pn.ui.AutocompleteInput, *_NUMBER_FIELDS)
 
 _TABS_SX = {
     "& .MuiTabs-root": {
@@ -379,36 +214,36 @@ def _esc(text: str) -> str:
     return html.escape(text, quote=True)
 
 
-def _caption(text: str, sx: dict | None = None, **kwargs) -> pmui.Typography:
+def _caption(text: str, sx: dict | None = None, **kwargs) -> pn.ui.Typography:
     style = {"color": "text.secondary"}
     if sx:
         style.update(sx)
     return text_typography(text, variant="caption", sx=style, **kwargs)
 
 
-def _heading(text: str, margin=(16, 0, 4, 0), caps: bool = False) -> pmui.Typography:
+def _heading(text: str, margin=(16, 0, 4, 0), caps: bool = False) -> pn.ui.Typography:
     sx = _CAPS_SX if caps else _SECTION_SX
     return text_typography(text, variant="subtitle2", margin=margin, sx=sx)
 
 
 def _avatar(icon: str) -> pn.pane.HTML:
-    return pn.pane.HTML(
+    return AssetHTML(
         f'<div class="fd-avatar"><span aria-hidden="true">{_esc(icon)}</span></div>',
         width=36,
         height=36,
         margin=(2, 12, 0, 0),
-        stylesheets=[_ICON_CSS],
+        stylesheets=[AssetSheet("inspector-avatar")],
     )
 
 
 def _header_icon(icon: str) -> pn.pane.HTML:
-    return pn.pane.HTML(
+    return AssetHTML(
         f'<div class="fd-insp-icon"><span aria-hidden="true">{_esc(icon)}</span></div>',
         width=22,
         height=22,
         margin=0,
         align="center",
-        stylesheets=[_HEADER_CSS],
+        stylesheets=[AssetSheet("inspector-header")],
         styles={"flex": "0 0 auto"},
     )
 
@@ -448,7 +283,7 @@ def _port_heading(port, margin) -> Viewable:
     )
     if not port.type:
         return pn.Row(heading, margin=margin)
-    return pmui.Tooltip(
+    return pn.ui.Tooltip(
         object=heading, title=f"Type: {port.type}", placement="left", margin=margin
     )
 
@@ -526,11 +361,11 @@ def value_preview(editor: t.Any, value: t.Any, hooked: bool = False) -> list[Vie
 def _markdown(text: str) -> pn.pane.HTML:
     """Render a component's Markdown with no outer margins, and its HTML shown as typed."""
     rendered = _MARKDOWN.render(text)
-    return pn.pane.HTML(
+    return AssetHTML(
         rendered,
         margin=0,
         sizing_mode="stretch_width",
-        stylesheets=[_MARKDOWN_CSS],
+        stylesheets=[AssetSheet("inspector-markdown")],
         css_classes=["fd-data-markdown"],
     )
 
@@ -538,11 +373,11 @@ def _markdown(text: str) -> pn.pane.HTML:
 def _chart_preview(payload: t.Mapping) -> list[Viewable]:
     """Draw a component's chart preview as the thumbnail its node card shows, under its caption."""
     svg, caption = chart_svg(payload, width=360, height=180)
-    chart = pn.pane.HTML(
+    chart = AssetHTML(
         f'<div class="fd-data-chart">{svg}</div>',
         margin=0,
         sizing_mode="stretch_width",
-        stylesheets=[_CHART_CSS],
+        stylesheets=[AssetSheet("inspector-chart"), AssetSheet("chart-preview")],
         css_classes=["fd-data-chart-pane"],
     )
     if not caption:
@@ -642,7 +477,7 @@ def _table_preview(value: t.Any) -> list[Viewable]:
         index=False,
         sizing_mode="stretch_width",
         margin=0,
-        stylesheets=[_TABLE_CSS + align],
+        stylesheets=[stylesheet("inspector-table"), *([align] if align else [])],
         css_classes=["fd-data-table"],
     )
     objects: list[Viewable] = [caption, table]
@@ -866,7 +701,7 @@ class Inspector(Viewer):
         # Watchers following the shown component, released when it is replaced.
         self._releases: list[t.Callable[[], None]] = []
         self._shown: tuple[str, str] | None = None
-        self._status_dot: pmui.Tooltip | None = None
+        self._status_dot: pn.ui.Tooltip | None = None
         self._status_dot_pane: pn.pane.HTML | None = None
         self._status_line: pn.pane.HTML | None = None
         self._status_info: tuple[str, str] = ("Up to date", "success")
@@ -878,7 +713,7 @@ class Inspector(Viewer):
         self._no_settings = False
         self._data_column: pn.Column | None = None
         self._data_view: tuple[str, ComponentSpec] | None = None
-        self._node_tabs: pmui.Tabs | None = None
+        self._node_tabs: pn.ui.Tabs | None = None
         self._doc = None
         self._data_generation = 0
         self._data_pending = False
@@ -919,30 +754,30 @@ class Inspector(Viewer):
         self._choices_again = False
         self._form_key: tuple = ()
 
-        self.collapse_button = pmui.IconButton(
+        self.collapse_button = pn.ui.IconButton(
             icon="keyboard_double_arrow_right",
             description="Hide inspector",
             size="small",
             margin=(8, 4, 0, 0),
             align="end",
         )
-        self.expand_button = pmui.IconButton(
+        self.expand_button = pn.ui.IconButton(
             icon="keyboard_double_arrow_left",
             description="Show inspector",
             size="small",
             margin=(8, 4),
         )
-        self.expand_button.stylesheets = [_BADGE_CSS]
+        self.expand_button.stylesheets = [stylesheet("inspector-badge")]
         self.collapse_button.on_click(lambda _event: self.fold(True))
         self.expand_button.on_click(lambda _event: self.fold(False))
         # Beside the canvas the column fills the panel's height: a component's
         # header and tabs stay put while its tab scrolls, and any other view scrolls
         # here. In the sheet it follows its contents' height instead, so what follows
         # the tabs moves down as a form grows.
-        self._body = pmui.Column(
+        self._body = pn.ui.Column(
             sizing_mode="stretch_both", scroll="y-auto", margin=(0, 16, 16, 16)
         )
-        self._panel = pmui.Column(
+        self._panel = pn.ui.Column(
             self.collapse_button,
             self._body,
             self.expand_button,
@@ -1205,7 +1040,7 @@ class Inspector(Viewer):
             layout_panel.sync_bands()
             section = layout_panel.arrange_section
             if section.visible:
-                objects += [pmui.Divider(margin=(12, 0, 12, 0)), section]
+                objects += [pn.ui.Divider(margin=(12, 0, 12, 0)), section]
         objects.append(self._issue_list(canvas_issues(editor)))
         if layout_panel is not None and not self.sheet and editor.editable:
             layout_panel.refresh()
@@ -1301,7 +1136,7 @@ class Inspector(Viewer):
         if description:
             # A button, so keyboard focus opens its tooltip like hover does.
             sub_parts.append(
-                pmui.IconButton(
+                pn.ui.IconButton(
                     icon="info_outline",
                     icon_size="15px",
                     description=description,
@@ -1312,7 +1147,7 @@ class Inspector(Viewer):
                     sx={"p": 0, "color": "text.disabled", "cursor": "default"},
                     css_classes=["fd-inspector-info"],
                     # The tooltip renders inside the 16px button, which would wrap it.
-                    stylesheets=[".MuiTooltip-tooltip { width: max-content; max-width: 280px; }"],
+                    stylesheets=[stylesheet("inspector-tooltip")],
                 )
             )
         if sub_parts:
@@ -1335,14 +1170,14 @@ class Inspector(Viewer):
             # Not clipped, so the description's tooltip can reach past it.
             styles={"min-width": "0", "flex": "1 1 0%"},
         )
-        self._status_dot_pane = pn.pane.HTML(
+        self._status_dot_pane = AssetHTML(
             _status_dot_html(STATUS_TEXT["ok"], "success"),
             width=18,
             height=18,
             margin=0,
-            stylesheets=[_HEADER_CSS],
+            stylesheets=[AssetSheet("inspector-header")],
         )
-        self._status_dot = pmui.Tooltip(
+        self._status_dot = pn.ui.Tooltip(
             object=self._status_dot_pane,
             title="Up to date",
             arrow=True,
@@ -1353,7 +1188,7 @@ class Inspector(Viewer):
         row_items: list[Viewable] = [_header_icon(icon), title_stack, self._status_dot]
         if edit is not None:
             edit_icon, edit_label, on_edit = edit
-            edit_btn = pmui.IconButton(
+            edit_btn = pn.ui.IconButton(
                 icon=edit_icon,
                 icon_size="18px",
                 description=edit_label,
@@ -1366,7 +1201,7 @@ class Inspector(Viewer):
             edit_btn.on_click(lambda _event: on_edit())
             row_items.append(edit_btn)
         if menu_items:
-            menu = pmui.MenuButton(
+            menu = pn.ui.MenuButton(
                 label="",
                 icon="more_vert",
                 icon_size="18px",
@@ -1385,7 +1220,7 @@ class Inspector(Viewer):
                 menu.on_click(on_menu)
             row_items.append(menu)
         if show_close:
-            close_btn = pmui.IconButton(
+            close_btn = pn.ui.IconButton(
                 icon="close",
                 icon_size="18px",
                 description="Hide inspector",
@@ -1397,7 +1232,7 @@ class Inspector(Viewer):
             )
             close_btn.on_click(lambda _event: self.fold(True))
             row_items.append(close_btn)
-        row = pmui.Row(
+        row = pn.ui.Row(
             *row_items,
             sizing_mode="stretch_width",
             margin=0,
@@ -1411,12 +1246,12 @@ class Inspector(Viewer):
             },
             css_classes=["fd-inspector-header"],
         )
-        self._status_line = pn.pane.HTML(
+        self._status_line = AssetHTML(
             "",
             visible=False,
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[_HEADER_CSS],
+            stylesheets=[AssetSheet("inspector-header")],
             css_classes=["fd-inspector-status-text"],
         )
         return pn.Column(row, self._status_line, margin=0, sizing_mode="stretch_width")
@@ -1575,7 +1410,7 @@ class Inspector(Viewer):
                 sizing_mode="stretch_width",
             )
         ]
-        button = pmui.Button(
+        button = pn.ui.Button(
             label="Group",
             icon="workspaces",
             variant="outlined",
@@ -1586,7 +1421,7 @@ class Inspector(Viewer):
         button.on_click(lambda _event: self._group(instance_ids))
         objects.append(button)
         if editor.may_move():
-            move_button = pmui.Button(
+            move_button = pn.ui.Button(
                 label="Move to…",
                 icon="drive_file_move",
                 variant="outlined",
@@ -1594,7 +1429,7 @@ class Inspector(Viewer):
                 sx={"textTransform": "none"},
                 css_classes=["fd-selection-move"],
             )
-            copy_button = pmui.Button(
+            copy_button = pn.ui.Button(
                 label="Copy to…",
                 icon="file_copy",
                 variant="outlined",
@@ -1625,7 +1460,7 @@ class Inspector(Viewer):
         group = editor._groups[group_id]
         names = {i["instance_id"]: editor.node_name(i["instance_id"]) for i in editor._tile_items}
         inputs, outputs = editor._group_ports(group)
-        label = pmui.TextInput(
+        label = pn.ui.TextInput(
             label="Label",
             value=group.title,
             sizing_mode="stretch_width",
@@ -1666,7 +1501,7 @@ class Inspector(Viewer):
                 objects.append(_caption(f"{port.label}: {ends}", margin=(0, 0, 2, 0)))
         objects.append(_heading("Components"))
         objects.append(_caption(", ".join(names.get(n, n) for n in group.nodes), margin=0))
-        ungroup = pmui.Button(
+        ungroup = pn.ui.Button(
             label="Ungroup",
             icon="layers_clear",
             variant="text",
@@ -1675,7 +1510,7 @@ class Inspector(Viewer):
         )
         ungroup.on_click(lambda _event: editor.ungroup(group_id))
         count = len(group.nodes)
-        delete = pmui.Button(
+        delete = pn.ui.Button(
             label=f"Delete group and its {count} component{'' if count == 1 else 's'}",
             icon="delete_outline",
             color="error",
@@ -1797,7 +1632,7 @@ class Inspector(Viewer):
                 margin=0,
                 sizing_mode="stretch_width" if self.sheet else "stretch_both",
                 css_classes=["fd-spec-tab", "fd-in-sheet"] if self.sheet else ["fd-spec-tab"],
-                stylesheets=[_SPEC_TAB_CSS],
+                stylesheets=[stylesheet("inspector-spec")],
             )
             pages.insert(1, (SPEC, self._spec_column))
         if editor.made_by_agent(instance_id):
@@ -1814,7 +1649,7 @@ class Inspector(Viewer):
             self._pending_tab = None
         if tab not in self._tab_labels:
             tab = SETTINGS
-        tabs = pmui.Tabs(
+        tabs = pn.ui.Tabs(
             *((label, self._tab_page(page)) for label, page in pages),
             active=self._tab_labels.index(tab),
             dynamic=True,
@@ -1822,7 +1657,7 @@ class Inspector(Viewer):
             margin=0,
             sx=_TABS_SX,
             css_classes=["fd-sidecar-tabs"],
-            stylesheets=[PHONE_TOUCH_CSS],
+            stylesheets=[stylesheet("phone-touch")],
         )
         # The Data tab runs the components' preview hooks, which may query, only while it is shown.
         self._node_tabs = tabs
@@ -1907,7 +1742,7 @@ class Inspector(Viewer):
         """Small one-line text input under the header for editing the node's description."""
         editor = self.editor
         current = editor.node_description(instance_id)
-        field = pmui.TextInput(
+        field = pn.ui.TextInput(
             value=current,
             placeholder="Add a description...",
             variant="standard",
@@ -2048,7 +1883,7 @@ class Inspector(Viewer):
             if here
             else "Specs open in the code panel under the canvas."
         )
-        move = pmui.Button(
+        move = pn.ui.Button(
             label="Open in sidecar",
             icon="view_sidebar",
             variant="outlined",
@@ -2091,7 +1926,7 @@ class Inspector(Viewer):
             self._history_release = span.release
         heading = [_caption(caption, margin=(0, 0, 8, 0), css_classes=["fd-history-caption"])]
         if self._history_turn is not None:
-            back = pmui.Button(
+            back = pn.ui.Button(
                 label="Back to how it was made",
                 variant="text",
                 size="small",
@@ -2263,8 +2098,8 @@ class Inspector(Viewer):
         return pn.Column(*objects, margin=0, sizing_mode="stretch_width")
 
     @staticmethod
-    def _choices_progress() -> pmui.LinearProgress:
-        return pmui.LinearProgress(
+    def _choices_progress() -> pn.ui.LinearProgress:
+        return pn.ui.LinearProgress(
             variant="indeterminate",
             visible=False,
             sizing_mode="stretch_width",
@@ -2329,7 +2164,7 @@ class Inspector(Viewer):
             if isinstance(widget, (CodeField, SpecEditor)):
                 continue
             widget.margin = (6, 0)
-            if not isinstance(widget, (pmui.Checkbox, pmui.Switch)):
+            if not isinstance(widget, (pn.ui.Checkbox, pn.ui.Switch)):
                 _dense(widget)
         _pair_fields(form.layout)
         self._wire_code_fields(instance_id, form, widget_names)
@@ -2722,7 +2557,7 @@ class Inspector(Viewer):
             port_type = port_spec.type if port_spec else None
             return f"{label} ({port_type})" if port_type else label
 
-        disconnect = pmui.IconButton(
+        disconnect = pn.ui.IconButton(
             icon="link_off",
             description="Remove connection",
             size="small",

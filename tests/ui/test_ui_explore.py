@@ -12,10 +12,10 @@ expect = pytest.importorskip("playwright.sync_api").expect
 from pydantic_ai import Agent
 from pydantic_ai.models.function import FunctionModel
 
-from panel_flowdash import FlowDash
+from panel_flowdash import AssetItem, FlowDash
 from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
 from panel_flowdash.agent.highlight import TILE_CLASSES
-from panel_flowdash.turns import agent_edits
+from panel_flowdash.turns import AssetTurn, agent_edits
 from panel_flowdash.ui import tile_layout
 
 from ..test_agent_tools import scripted
@@ -396,15 +396,25 @@ def test_a_long_history_shows_its_latest_page_and_loads_earlier_ones(page):
     import time
 
     store, (dash,) = _store_with("Plant")
+    # Load a saved history rather than rebuilding the live dashboard for every turn.
+    model = store.get_asset(dash)
+    for i in range(60):
+        turn = AssetTurn(
+            f"t{i}",
+            "agent",
+            f"2026-11-17T20:14:{i:02}Z",
+            run=f"run-{i}",
+            question=f"Note number {i}",
+        )
+        model.turns.append(turn)
+        model.add_node(AssetItem(f"memo{i}", "Test/note", origin=turn.id))
+    store.save_asset(model)
     apps = []
     page.set_viewport_size({"width": 1400, "height": 1000})
     _serve_app(page, store, f"/asset/{dash}", apps)
     expect(ask_button(page)).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     editor = apps[0]._editor
-    for i in range(60):
-        editor.end_turn()
-        with agent_edits(run=f"run-{i}", question=f"Note number {i}"):
-            editor.add_component("Test/note", instance_id=f"memo{i}")
+    assert len(editor.turns) == 60
     start = time.monotonic()
     ask_button(page).click()
     page.locator(".artifact-cell", has_text="memo59").wait_for(timeout=120000)
@@ -415,22 +425,23 @@ def test_a_long_history_shows_its_latest_page_and_loads_earlier_ones(page):
     questions = page.get_by_text(re.compile(r"^Note number \d+$"))
     expect(questions).to_have_count(20)
     expect(page.get_by_text("Note number 39", exact=True)).to_have_count(0)
-    page.wait_for_timeout(1000)
+    latest = page.get_by_text("Note number 59", exact=True)
+    expect(latest).to_be_in_viewport(timeout=DASHBOARD_LOAD_TIMEOUT)
+    before = stable_box(latest, page)["y"]
     one_page = page.evaluate(_FEED_COUNT)
     # A loose budget for slow runners; the page held is what bounds the feed.
     assert switched < 120, switched
 
     # The entry on screen stays where it is while older ones go in above it.
-    latest = page.get_by_text("Note number 59", exact=True)
-    before = latest.bounding_box()["y"]
     feed = editor.explore_feed
     page.get_by_role("button", name=re.compile(r"Show earlier requests \(41 more\)")).click()
     # The server adds the page at once; a slow browser then takes a while to draw it.
     wait_until(lambda: len(feed.state.runs) == 40, page, timeout=60000)
     expect(cells).to_have_count(40, timeout=120000)
     page.get_by_text("Note number 20", exact=True).wait_for(state="attached")
-    page.wait_for_timeout(1500)
-    assert abs(latest.bounding_box()["y"] - before) < 50, (before, latest.bounding_box())
+    wait_until(
+        lambda: abs(latest.bounding_box()["y"] - before) < 50, page, timeout=DASHBOARD_LOAD_TIMEOUT
+    )
     expect(
         page.get_by_role("button", name=re.compile(r"Show earlier requests \(21 more\)"))
     ).to_be_visible()
@@ -439,15 +450,16 @@ def test_a_long_history_shows_its_latest_page_and_loads_earlier_ones(page):
     page.mouse.move(*center(stable_box(page.locator(".flowdash-explore"), page)))
     for _ in range(40):
         page.mouse.wheel(0, -2000)
-    page.wait_for_timeout(1000)
     top = page.get_by_text("Note number 20", exact=True)
-    before = top.bounding_box()["y"]
+    expect(top).to_be_in_viewport(timeout=DASHBOARD_LOAD_TIMEOUT)
+    before = stable_box(top, page)["y"]
     assert 0 <= before <= 1000, before
     page.get_by_role("button", name=re.compile(r"Show earlier requests \(21 more\)")).click()
     wait_until(lambda: len(feed.state.runs) == 60, page, timeout=60000)
     expect(cells).to_have_count(60, timeout=120000)
-    page.wait_for_timeout(1500)
-    assert abs(top.bounding_box()["y"] - before) < 50, (before, top.bounding_box())
+    wait_until(
+        lambda: abs(top.bounding_box()["y"] - before) < 50, page, timeout=DASHBOARD_LOAD_TIMEOUT
+    )
 
     # The feed's elements grow with the entries shown, not with the history: the first
     # page of three is about a third of them (7.7k of 23k in Chromium), so under half

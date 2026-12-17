@@ -74,8 +74,8 @@ class Choices:
     def labelled(self) -> dict[str, t.Any]:
         """Return the options as ``{label: value}``, each label showing the value's type if known.
 
-        A widget showing the labels needs
-        :data:`~panel_flowdash.ui.column_types.COLUMN_ICON_CSS` to mute their icons.
+        Add ``stylesheet("column-icon")`` from :mod:`panel_flowdash.ui.compiled` to
+        the widget's stylesheets to mute the icons.
         """
         if isinstance(self.options, dict):
             return dict(self.options)

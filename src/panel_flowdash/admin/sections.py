@@ -16,7 +16,6 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
 from panel.viewable import Viewer
@@ -54,6 +53,7 @@ from panel_flowdash.project import (
     ProjectSection,
     register_section,
 )
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
 from panel_flowdash.ui.tokens import SURFACE_CARD
 
 logger = logging.getLogger(__name__)
@@ -64,6 +64,13 @@ _MB = 2**20
 def _admin_entry(name: str, app: t.Any) -> str:
     identity = getattr(app, "_identity", None)
     return namespaced_entry(name, signed_in=bool(identity and identity.oauth_user))
+
+
+def _edit_workspace(mode: str) -> str | None:
+    if mode == "dashboard":
+        app = current_app()
+        return "split" if app is not None and app.editor_options.get("split") else "layout"
+    return "dataflow" if mode == "wiring" else None
 
 
 def _home_options() -> dict[str, t.Any]:
@@ -150,7 +157,7 @@ GENERAL_GROUPS = (
                 options={"Dataflow": "dataflow", "Layout": "layout", "Split": "split"},
                 default="dataflow",
                 target="editor_options.mode",
-                from_target={"wiring": "dataflow", "dashboard": "layout", "split": "split"}.get,
+                from_target=_edit_workspace,
             ),
             Setting(
                 "home_dashboard",
@@ -471,7 +478,7 @@ def _font_stack(name: str) -> str:
 
 # How a setting's value becomes its target parameter's value; others are used as they are.
 CONVERT: dict[str, Callable[[t.Any], t.Any]] = {
-    "edit_workspace": {"dataflow": "wiring", "layout": "dashboard", "split": "split"}.get,
+    "edit_workspace": {"dataflow": "wiring", "layout": "dashboard", "split": "dashboard"}.get,
     "live_values": lambda value: "none" if value == "off" else value,
     "history_max_mb": lambda value: None if value is None else int(value * _MB),
     "explore": lambda value: False if value == "read_only" else None,
@@ -510,6 +517,12 @@ def project_overrides(project: Project | None, in_code: Callable[[str], bool]) -
                 value = resolve_image(value, _project_directory(project))
                 if value is None:
                     continue
+            if (
+                key == "edit_workspace"
+                and value == "split"
+                and not in_code("editor_options.split")
+            ):
+                overrides["editor_options.split"] = True
             overrides[setting.target] = CONVERT.get(key, lambda v: v)(value)
     return overrides
 
@@ -561,9 +574,10 @@ def claim_admin(
     already used token, ``"taken"`` when the project already has admins
     or admin groups and the server was not started to add one
     (``--admin-link``), and ``"unreadable"`` when an admin source can't be
-    read, the token left unused. *other_admins* tells whether admins exist
-    outside the project file (``FLOWDASH_ADMINS``, the user directory);
-    raising refuses the claim. Checking, using the token and recording the user happen
+    read, the token left unused. *admin_groups* may be a callable reading
+    them, and *other_admins* tells whether admins exist outside the project
+    file (``FLOWDASH_ADMINS``, the user directory); either raising refuses
+    the claim. Checking, using the token and recording the user happen
     under one lock, so of two claims at once only one succeeds. A write
     that fails raises after the token was used.
     """
@@ -574,7 +588,7 @@ def claim_admin(
             # Every source is read before deciding, so one that can't be is never skipped,
             # and --admin-link (`adding_admins_allowed`) overrides admins, not unreadability.
             found = [
-                bool(list(admin_groups)),
+                bool(list(admin_groups() if callable(admin_groups) else admin_groups)),
                 bool(project_admins(project, fresh=True, strict=True)),
                 other_admins is not None and bool(other_admins()),
             ]
@@ -612,40 +626,6 @@ class FontLoader(JSComponent):
 # ---------------------------------------------------------------------------
 
 _BARS = (18, 30, 24, 38, 48, 42, 70, 60, 44, 30, 54, 66)
-
-# A miniature of the app: its 8 and 9 px labels and 2 px icon corners are below
-# the type and radius scales on purpose, so they stay in the lint allowlist.
-_PREVIEW_CSS = """
-:host { width: 100%; }
-.previews { display: flex; flex-direction: column; gap: 16px; }
-.app { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden;
-  background: var(--bg); color: var(--text); font-family: var(--font); }
-.top { display: flex; align-items: center; gap: 8px; padding: 8px 12px;
-  border-bottom: 1px solid var(--line); font-size: var(--fd-text-md, 0.8125rem); }
-.top b { font-weight: 600; white-space: nowrap; }
-.top .crumb { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.top .search { margin-left: auto; width: 120px; height: 18px; border-radius: var(--fd-radius-full, 999px);
-  background: var(--fill); }
-.body { display: flex; }
-.rail { width: 44px; display: flex; flex-direction: column; align-items: center; gap: 12px;
-  padding: 12px 0; border-right: 1px solid var(--line); }
-.rail i { display: block; width: 10px; height: 10px; border-radius: 2px; background: var(--muted); opacity: .7; }
-.rail .on { width: 26px; height: 14px; border-radius: var(--fd-radius-full, 999px); background: var(--tint);
-  display: flex; align-items: center; justify-content: center; }
-.rail .on i { background: var(--primary); opacity: 1; }
-.main { flex: 1; padding: var(--fd-space-3, 8px); display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.card { border: 1px solid var(--line); border-radius: var(--radius);
-  padding: var(--fd-space-2, 4px) var(--fd-space-3, 8px); background: var(--paper); }
-.kpi small { display: block; font-size: 8px; letter-spacing: .6px; color: var(--muted); text-transform: uppercase; }
-.kpi span { font-size: var(--fd-title-sm, 1rem); }
-.actions { display: flex; gap: var(--fd-space-2, 4px); margin-bottom: var(--fd-space-3, 8px); }
-.btn { font-size: 9px; padding: var(--fd-space-1, 2px) var(--fd-space-3, 8px); border-radius: var(--radius); border: 1px solid var(--primary);
-  color: var(--link); white-space: nowrap; }
-.btn.fill { background: var(--primary); color: #fff; }
-.chart { display: flex; align-items: flex-end; gap: var(--fd-space-2, 4px); height: 72px; }
-.chart b { flex: 1; background: var(--primary); border-radius: min(var(--radius), 3px) min(var(--radius), 3px) 0 0; }
-"""
 
 
 def _rgb(color: str) -> list[int]:
@@ -761,7 +741,7 @@ class ThemePreview(Viewer):
         super().__init__()
         self._values = form_values
         self._app_name = app_name
-        self._schemes = pmui.RadioButtonGroup(
+        self._schemes = pn.ui.RadioButtonGroup(
             options={"Both": "both", "Light": "light", "Dark": "dark"},
             value="both",
             button_style="contained",
@@ -769,11 +749,11 @@ class ThemePreview(Viewer):
             size="small",
             margin=0,
         )
-        self._html = pn.pane.HTML(
-            "", sizing_mode="stretch_width", margin=0, stylesheets=[_PREVIEW_CSS]
+        self._html = AssetHTML(
+            "", sizing_mode="stretch_width", margin=0, stylesheets=[AssetSheet("admin-theme")]
         )
         where = Path(project.path).name if project.path else "the project file"
-        self._note = pmui.Typography(
+        self._note = pn.ui.Typography(
             f"Saved to {where} under theme. Pages opened after saving use it; "
             "values set in code win.",
             variant="caption",
@@ -781,9 +761,9 @@ class ThemePreview(Viewer):
             margin=(12, 0, 0, 0),
         )
         self._schemes.param.watch(lambda _event: self.refresh(), "value")
-        self._layout = pmui.Paper(
+        self._layout = pn.ui.Paper(
             toolbar(
-                pmui.Typography("Preview", variant="subtitle1", sx={"fontWeight": 500}, margin=0),
+                pn.ui.Typography("Preview", variant="subtitle1", sx={"fontWeight": 500}, margin=0),
                 pn.layout.HSpacer(),
                 self._schemes,
                 margin=(0, 0, 12, 0),
@@ -838,7 +818,7 @@ class FaviconTools(Viewer):
         self._preview = pn.pane.HTML(
             "", margin=0, sizing_mode="stretch_width", css_classes=["flowdash-favicon-preview"]
         )
-        self._upload = pmui.FileInput(
+        self._upload = pn.ui.FileInput(
             label="Upload",
             accept=",".join(_FAVICON_TYPES),
             icon="upload_file",
@@ -846,14 +826,14 @@ class FaviconTools(Viewer):
             size="small",
             margin=0,
         )
-        self._generate = pmui.Button(
+        self._generate = pn.ui.Button(
             label="Generate from logo",
             icon="auto_fix_high",
             variant="outlined",
             size="small",
             margin=0,
         )
-        self._message = pmui.Typography("", variant="caption", visible=False, margin=0)
+        self._message = pn.ui.Typography("", variant="caption", visible=False, margin=0)
         self._upload.param.watch(self._on_upload, "value")
         self._generate.on_click(self._on_generate)
         for key in ("favicon", "logo"):

@@ -8,7 +8,6 @@ import types
 
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from panel.viewable import Viewer
@@ -360,7 +359,7 @@ class TestOpening:
 
     def test_split_tab_keeps_it(self, setup):
         editor, query = setup
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         editor.open_code_panel(query, "expr")
         assert editor._split_view.left[0] is editor._flow
         assert editor._code_dock.visible
@@ -645,7 +644,7 @@ class TestInspector:
         select_on_canvas(editor._flow, node_id=query)
         body = pn.Column(*editor._inspector._body)
         assert not list(body.select(CodeField))
-        button = next(b for b in body.select(pmui.IconButton) if "fd-edit-spec" in b.css_classes)
+        button = next(b for b in body.select(pn.ui.IconButton) if "fd-edit-spec" in b.css_classes)
         assert button.description == "Edit spec"
         button.clicks += 1
         assert editor.code_panel_open
@@ -661,7 +660,7 @@ class TestInspector:
         def header_button(node):
             select_on_canvas(editor._flow, node_id=node)
             body = pn.Column(*editor._inspector._body)
-            found = [b for b in body.select(pmui.IconButton) if "fd-edit-spec" in b.css_classes]
+            found = [b for b in body.select(pn.ui.IconButton) if "fd-edit-spec" in b.css_classes]
             return found[0].description if found else None
 
         assert header_button(query) == "Edit spec"
@@ -707,7 +706,7 @@ class TestInspector:
         select_on_canvas(editor._flow, node_id=query)
         body = pn.Column(*editor._inspector._body)
         assert not list(body.select(CodeField))
-        button = next(b for b in body.select(pmui.IconButton) if "fd-edit-spec" in b.css_classes)
+        button = next(b for b in body.select(pn.ui.IconButton) if "fd-edit-spec" in b.css_classes)
         button.clicks += 1
         assert editor.mode == "wiring"
         assert active_tab(editor) == "Spec"
@@ -1175,6 +1174,17 @@ class TestSpecTab:
         editor._split_view.storage.window_width = 1440
         assert panel.dock == "bottom" and editor._code_dock.visible
 
+    def test_narrowing_after_close_clears_the_spec_tab_note(self, setup):
+        editor, query = setup
+        select_on_canvas(editor._flow, node_id=query)
+        editor.open_code_panel(query, "expr")
+        editor.close_code_panel()
+        assert "fd-spec-elsewhere" in spec_tab(editor)[0].css_classes
+
+        editor._split_view.storage.window_width = 800
+        assert not editor.code_panel_open
+        assert not spec_tab(editor).objects
+
     def test_the_layout_tab_moves_it_into_the_spec_tab_and_back(self, setup):
         editor, query = setup
         select_on_canvas(editor._flow, node_id=query)
@@ -1222,7 +1232,7 @@ class TestSpecTab:
         editor._inspector.open_tab(query, "Spec")
         assert not editor.code_panel_open
         note = spec_tab(editor)[0]
-        buttons = {b.label: b for b in note.select(pmui.Button)}
+        buttons = {b.label: b for b in note.select(pn.ui.Button)}
         # The header's edit button opens it below.
         assert set(buttons) == {"Open in sidecar"}
         buttons["Open in sidecar"].clicks += 1
@@ -1240,6 +1250,21 @@ class TestSpecTab:
             in_tab = panel._layout in spec_tab(editor).objects
             under = panel._layout in editor._code_dock.objects
             assert in_tab != under
+
+    def test_the_split_changes_only_between_docks(self, setup):
+        """Starting an Ace view in the outgoing dock can interrupt undo in the new editor."""
+        editor, query = setup
+        select_on_canvas(editor._flow, node_id=query)
+        editor.open_code_panel(query, "expr")
+        panel = editor.code_panel
+
+        def check_detached(event):
+            assert panel._layout not in editor._code_dock.objects
+            assert panel._layout not in spec_tab(editor).objects
+
+        panel._layout.param.watch(check_detached, "objects")
+        panel.toggle_dock()
+        panel.toggle_dock()
 
     def test_the_draft_survives_the_move(self, setup):
         editor, query = setup

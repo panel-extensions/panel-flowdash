@@ -1,0 +1,4 @@
+/* The container width excludes 12px of padding on each side of the bar. */
+@container fd-status-bar (max-width: 936px) {
+  .MuiToggleButton-root { font-size: 0 !important; gap: 0 !important; }
+}

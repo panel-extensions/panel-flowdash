@@ -6,45 +6,24 @@ import typing as t
 from contextlib import contextmanager
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
+from panel.ui.base import MaterialWidget
 from panel.viewable import Viewer
-from panel_material_ui.widgets.base import MaterialWidget
 
 from panel_flowdash.auto_layout import TILE_GUTTER
-from panel_flowdash.ui.tokens import (
-    BREAKPOINTS,
-    SHADOW,
-    SHADOW_OVERLAY,
-    SURFACE_EDGE,
-    SURFACE_OVERLAY,
-    m,
-    px,
-    space,
-)
+from panel_flowdash.ui.compiled import AssetSheet, stylesheet
+from panel_flowdash.ui.tokens import BREAKPOINTS, SURFACE_EDGE, m, px, space
+
+# The report view also uses these rules for its controls and content wrappers.
+_FIT_CONTENT = AssetSheet("control-fit").text()
+_INLINE = AssetSheet("controls-inline").text()
+_ON_LINE = AssetSheet("control-row").text()
 
 # Controls in the row are about this wide. The panel leaves its controls the
 # width of the sidebar they were laid out for before there was a controls row.
 _CONTROL_WIDTH = 240
 _PANEL_WIDTH = 320
-
-# Below MUI's sm breakpoint, a phone's width, two controls don't fit side by
-# side, so each control in the row takes the whole row instead of a select's width.
-_FULL_ROW_BREAKPOINT = BREAKPOINTS["sm"]
-# Each full-row sheet by the px of side margin it leaves, so a wrapper's old one can be found.
-_FULL_ROW_SHEETS: dict[int, str] = {}
-
-
-def _full_row_on_phone(sides: int) -> str:
-    """Return a stylesheet giving an item of the row its full width on a phone, less its *sides* px of margin."""
-    if sides not in _FULL_ROW_SHEETS:
-        _FULL_ROW_SHEETS[sides] = (
-            f"@media (max-width: {_FULL_ROW_BREAKPOINT - 0.05}px) "
-            f"{{ :host {{ width: calc(100% - {sides}px) !important; }} }}"
-        )
-    return _FULL_ROW_SHEETS[sides]
-
 
 # Below this window width, MUI's md breakpoint where the dashboard bar moves
 # actions into its menu too, the sidebar starts collapsed and, opened, lies
@@ -56,24 +35,6 @@ NARROW_BREAKPOINT = BREAKPOINTS["md"]
 # found narrow (the row then carries _NARROW_KNOWN) the panel is not painted
 # there, as it would be open for a round trip before it collapses.
 _NARROW_KNOWN = "fd-narrow-known"
-_NARROW_CSS = f"""
-@media (max-width: {NARROW_BREAKPOINT - 0.05}px) {{
-  :host(:not(.{_NARROW_KNOWN})) .fd-controls-panel {{
-    display: none !important;
-  }}
-  .fd-controls-panel {{
-    position: absolute !important;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 5;
-    max-width: 85vw;
-    background: {SURFACE_OVERLAY};
-    background-image: var(--mui-overlays-{SHADOW["overlay"]}, none);
-    box-shadow: {SHADOW_OVERLAY};
-  }}
-}}
-"""
 
 
 class NarrowQuery(JSComponent):
@@ -100,73 +61,12 @@ class NarrowQuery(JSComponent):
         self._send_msg({"focus": True})
 
 
-# Views are laid out for a tile, which most fill with stretch_both. Inside the
-# bar there is no height to fill, so the stretched view (and the wrapper, which
-# Panel makes stretch to match) would collapse to nothing and the content
-# would spill onto the tiles below; in the left panel's column each wrapper
-# would instead take an equal share of the height. Sizing the wrapper and the
-# view to their content keeps the controls as tall as they are. Widths go the
-# other way: a stretched widget keeps its default width as a minimum, which
-# would spill out of the wrapper onto the next control, so the view may not
-# get wider than the wrapper.
-_FIT_CONTENT = """
-:host {
-  height: auto;
-  max-height: none;
-  flex: 0 0 auto;
-}
-[class*="bk-"] {
-  height: auto;
-  max-height: none;
-  flex: 0 0 auto;
-  min-width: 0 !important;
-  max-width: 100% !important;
-}
-"""
-
-# Material UI shows an outlined input's label inside the empty box and hides
-# its placeholder, and moves the label into the notch once there is a value,
-# so in a row of controls an empty one looks unlike its neighbours. These rules
-# keep every label in the notch, with the placeholder shown while empty. A
-# select's height also follows its font's line height, which differs from a
-# text input's with some fonts, so small outlined inputs get MUI's 40px.
-_NOTCHED_LABEL = """
-.MuiOutlinedInput-root.MuiInputBase-sizeSmall {
-  min-height: 40px;
-}
-.MuiInputLabel-outlined[data-shrink="false"] {
-  transform: translate(14px, -9px) scale(0.75);
-  max-width: calc(133% - 32px);
-}
-.MuiOutlinedInput-notchedOutline > legend {
-  max-width: 100% !important;
-}
-:host label[data-shrink="false"] + .MuiInputBase-formControl .MuiInputBase-input::placeholder {
-  opacity: 0.6 !important;
-}
-"""
-
-# The filter bar and the controls are each a flex box of their own, but on the
-# page their widgets share one row, which wraps as a whole: the boxes give way
-# to their children in the row they are in.
-_INLINE = """
-:host, [id^="flexbox-"] {
-  display: contents !important;
-}
-"""
-
 # Inputs, switches and sliders differ in height. Aligned at the bottom, a
 # slider's track lines up with the middle of the inputs beside it, where
 # centred they would sit halfway down the slider's label and value. A control
 # shorter than an input with its margins, such as a switch, is centred in that
 # height, so it too sits on the inputs' middle.
 _ROW_ALIGN = "flex-end"
-_ON_LINE = """
-:host {
-  min-height: 50px;
-  justify-content: center;
-}
-"""
 
 # The widgets' own margins space them as far apart as the tiles across the
 # row; the rows a narrow window wraps it into get as much room between them.
@@ -180,14 +80,6 @@ _ROW_GAP = "6px 0px"
 _ITEM_MARGIN = pn.widgets.Widget.param.margin.default[1]
 _ROW_INSET = TILE_GUTTER - _ITEM_MARGIN
 
-# The items start a gutter below the top, as the tiles start a gutter below the row.
-# Padding rather than margin, so the sticky row's background covers it.
-_ROW_TOP_CSS = f"""
-:host {{
-  padding-top: {TILE_GUTTER}px;
-}}
-"""
-
 POSITIONS = ("top", "left")
 
 # The margin of the notes above a control, clear of the floating label Material UI fits into the input's top margin.
@@ -198,7 +90,7 @@ _NOTE_MARGIN = m(b=2, l=4)
 _LOADING_SIZES = {"kpi": (72, 2, 2), None: (40, 4, 1)}
 
 
-def _loading_control(kind: str | None = None, in_row: bool = True) -> pmui.Skeleton:
+def _loading_control(kind: str | None = None, in_row: bool = True) -> pn.ui.Skeleton:
     """Return the placeholder of a control or KPI of *kind* while its dashboard loads, about its size.
 
     A control is an outlined input below the room for its floating label. In a
@@ -209,7 +101,7 @@ def _loading_control(kind: str | None = None, in_row: bool = True) -> pmui.Skele
     # The wrapper of a control in the row is its width, the item's side margins included.
     side = _ITEM_MARGIN if in_row else space(4)
     width = _CONTROL_WIDTH - 2 * side if in_row else None
-    return pmui.Skeleton(
+    return pn.ui.Skeleton(
         pn.Spacer(height=height),
         variant="rounded",
         animation="wave",
@@ -217,14 +109,16 @@ def _loading_control(kind: str | None = None, in_row: bool = True) -> pmui.Skele
         width=width,
         margin=(space(top), side, space(bottom), side),
         sizing_mode="fixed" if width else "stretch_width",
-        stylesheets=[_full_row_on_phone(2 * side)] if in_row else [],
+        stylesheets=[stylesheet("control-row")] if in_row else [],
+        css_classes=["fd-control-full"] if in_row else [],
+        styles={"--fd-control-sides": f"{2 * side}px"} if in_row else {},
     )
 
 
 def _row_width(view) -> int:
     """Return the width of *view* in the row: a select's, or a widget's minimum and margins if wider.
 
-    A layout gets a select's width whatever its minimum, since _FIT_CONTENT lets
+    A layout gets a select's width whatever its minimum, since the fit rules let
     it shrink, but a widget's minimum also sizes its input, which would spill
     out of a narrower wrapper onto the next control.
     """
@@ -258,16 +152,6 @@ def _side_margins(view) -> tuple[int, int]:
         view = view[0]
 
 
-def _on_line(stylesheets: list, sides: int | None) -> list:
-    """Return *stylesheets* with :data:`_ON_LINE` and the phone's full row width, less *sides* px, or neither for None."""
-    rest = [
-        sheet
-        for sheet in stylesheets
-        if sheet != _ON_LINE and sheet not in _FULL_ROW_SHEETS.values()
-    ]
-    return rest if sides is None else [*rest, _ON_LINE, _full_row_on_phone(sides)]
-
-
 def compact_inputs(view):
     """Switch the Material UI widgets in *view* to their small size, where they have one.
 
@@ -275,9 +159,10 @@ def compact_inputs(view):
     """
     if not hasattr(view, "select"):
         return
+    sheet = stylesheet("control-input")
     for widget in view.select(MaterialWidget):
-        if _NOTCHED_LABEL not in widget.stylesheets:
-            widget.stylesheets = [*widget.stylesheets, _NOTCHED_LABEL]
+        if sheet not in widget.stylesheets:
+            widget.stylesheets = [*widget.stylesheets, sheet]
         # Selects keep the number of visible rows in `size` and the MUI size in `visual_size`.
         for name in ("visual_size", "size"):
             size = widget.param[name] if name in widget.param else None
@@ -292,44 +177,9 @@ def compact_inputs(view):
 # distance before its content, clear of the nav rail.
 _HANDLE_LEFT = -6
 
-_HANDLE_CSS = f"""
-:host {{
-  position: absolute;
-  left: {_HANDLE_LEFT}px;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 2;
-}}
-.fd-control-handle {{
-  font-family: "Material Icons";
-  font-size: 1rem;
-  line-height: 24px;
-  width: 16px;
-  height: 24px;
-  overflow: hidden;
-  cursor: grab;
-  color: var(--mui-palette-text-secondary, #666);
-  opacity: 0.6;
-  user-select: none;
-  touch-action: none;
-}}
-.fd-control-handle:hover {{
-  opacity: 1;
-}}
-"""
-
-
 # While tiles are arranged the top bar stays in view as the grid scrolls, so a
 # tile dragged down a long dashboard, which scrolls it, can still be dropped there.
 STICKY_CLASS = "fd-controls-sticky"
-_STICKY_CSS = """
-:host(.fd-controls-sticky) {
-  position: sticky;
-  top: 0;
-  z-index: 3;
-  background: var(--mui-palette-background-default, #fff);
-}
-"""
 
 
 # A note beside the grid has the room to say itself, so its label shows, quietly.
@@ -343,7 +193,7 @@ _FILTER_CHIP_SX = {
 }
 
 
-def filter_chips(chips=(), hint: str = "", detail: str = "") -> list[pmui.Chip]:
+def filter_chips(chips=(), hint: str = "", detail: str = "") -> list[pn.ui.Chip]:
     """Return the chips noting a component's own Filter nodes, ``(instance_id, title)``, and *hint*.
 
     The same notes as a tile's (see :meth:`panel_flowdash.ui.tile.Tile.set_filters`),
@@ -353,7 +203,7 @@ def filter_chips(chips=(), hint: str = "", detail: str = "") -> list[pmui.Chip]:
     if chips:
         titles = ", ".join(title for _, title in chips)
         objects.append(
-            pmui.Chip(
+            pn.ui.Chip(
                 label=f"Filtered by {titles}",
                 icon="filter_alt",
                 color="default",
@@ -366,7 +216,7 @@ def filter_chips(chips=(), hint: str = "", detail: str = "") -> list[pmui.Chip]:
         )
     if hint:
         objects.append(
-            pmui.Chip(
+            pn.ui.Chip(
                 label=hint,
                 icon="filter_alt_off",
                 color="default",
@@ -436,7 +286,7 @@ class ControlsBar(Viewer):
         self.keys: dict[str, str] = {}
         self._uid = f"fd{id(self):x}"
         self._key_count = 0
-        self._controls = pn.FlexBox(margin=0, stylesheets=[_INLINE])
+        self._controls = pn.FlexBox(margin=0, stylesheets=[stylesheet("controls-inline")])
         from panel_flowdash.ui.global_filters import FilterBar
 
         # The dashboard's global filters, first in the row.
@@ -458,9 +308,9 @@ class ControlsBar(Viewer):
             sizing_mode="stretch_width",
             visible=False,
             css_classes=["fd-controls-bar", f"fd-area-top-{self._uid}"],
-            stylesheets=[_ROW_TOP_CSS, _STICKY_CSS],
+            stylesheets=[stylesheet("controls")],
         )
-        self._hide = pmui.IconButton(
+        self._hide = pn.ui.IconButton(
             icon="chevron_left",
             description="Hide sidebar",
             size="small",
@@ -469,7 +319,7 @@ class ControlsBar(Viewer):
             aria_expanded=True,
         )
         self._hide.on_click(lambda _event: self._toggle(collapsed=True))
-        self._show = pmui.IconButton(
+        self._show = pn.ui.IconButton(
             icon="tune",
             description="Show sidebar",
             size="small",
@@ -502,7 +352,7 @@ class ControlsBar(Viewer):
             "overflowY": "auto",
             "flexShrink": 0,
         }
-        self._panel = pmui.Paper(
+        self._panel = pn.ui.Paper(
             # No heading: what the sidebar holds can be any control, KPI or text.
             pn.Row(pn.HSpacer(), self._hide, margin=0, align="center"),
             margin=0,
@@ -514,7 +364,7 @@ class ControlsBar(Viewer):
             sx=panel_sx,
         )
         # Collapsed, the panel gives way to a strip holding the button that reopens it.
-        self._strip = pmui.Paper(
+        self._strip = pn.ui.Paper(
             self._show,
             margin=0,
             elevation=0,
@@ -537,7 +387,7 @@ class ControlsBar(Viewer):
             margin=0,
             sizing_mode="stretch_both",
             styles={"position": "relative"},
-            stylesheets=[_NARROW_CSS],
+            stylesheets=[stylesheet("controls")],
         )
         self._side = False
         # Whether the grid sits beside the sidebar on the page, which only
@@ -596,7 +446,8 @@ class ControlsBar(Viewer):
                 f'<div class="fd-control-handle" data-fd-key="{key}" '
                 'title="Drag to move">drag_indicator</div>',
                 margin=0,
-                stylesheets=[_HANDLE_CSS],
+                css_classes=["fd-control-drag"],
+                stylesheets=[stylesheet("controls")],
             )
         return handle
 
@@ -612,13 +463,16 @@ class ControlsBar(Viewer):
                 margin=_NOTE_MARGIN, visible=False, css_classes=["fd-control-provenance"]
             )
             self._provenance[instance_id] = ((None, None), note)
+            sheets = [stylesheet("control-row")]
+            if not getattr(view, "height", None):
+                sheets.insert(0, stylesheet("control-fit"))
             wrapper = pn.Column(
                 self._handle(key),
                 note,
                 view,
                 margin=0,
                 styles={"max-width": "100%", "position": "relative"},
-                stylesheets=[] if getattr(view, "height", None) else [_FIT_CONTENT],
+                stylesheets=sheets,
                 css_classes=[f"fd-control-{self._uid}", f"fd-key-{key}"],
             )
         wrapper[0].visible = self.editing
@@ -707,7 +561,9 @@ class ControlsBar(Viewer):
                 width=_row_width(wrapper[-1]) - left - right,
                 margin=(0, right, 0, left),
                 sizing_mode="fixed",
-                stylesheets=_on_line(wrapper.stylesheets, left + right),
+                styles={**wrapper.styles, "--fd-control-sides": f"{left + right}px"},
+                css_classes=[c for c in wrapper.css_classes if c != "fd-control-row"]
+                + ["fd-control-row"],
             )
         for wrapper in side:
             wrapper[1].margin = _NOTE_MARGIN
@@ -716,7 +572,7 @@ class ControlsBar(Viewer):
                 width=None,
                 margin=0,
                 sizing_mode="stretch_width",
-                stylesheets=_on_line(wrapper.stylesheets, None),
+                css_classes=[c for c in wrapper.css_classes if c != "fd-control-row"],
             )
         if list(self._controls) != top:
             self._controls[:] = top

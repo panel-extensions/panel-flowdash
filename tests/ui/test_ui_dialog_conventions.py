@@ -8,7 +8,6 @@ destructive last entry in the error colour.
 """
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 from panel.tests.util import wait_until
 
@@ -90,15 +89,15 @@ def _assert_footer_layout(dialog, primary_name, cancel_name="Cancel"):
 
 
 def _serve_dialog(page):
-    name = pmui.TextInput(label="Name")
-    note = pmui.Typography("Name the copy.", margin=0)
+    name = pn.ui.TextInput(label="Name")
+    note = pn.ui.Typography("Name the copy.", margin=0)
     create = primary_button("Create copy")
     cancel = cancel_button()
     created = []
     create.on_click(lambda _event: (created.append(name.value), dialog.param.update(open=False)))
     cancel.on_click(lambda _event: dialog.param.update(open=False))
     dialog = make_dialog(note, name, title="Copy the dashboard", primary=create, cancel=cancel)
-    opener = pmui.Button(label="Open dialog")
+    opener = pn.ui.Button(label="Open dialog")
     opener.on_click(lambda _event: dialog.param.update(open=True))
     serve_component(page, pn.Column(opener, dialog))
     page.get_by_role("button", name="Open dialog").click()
@@ -166,8 +165,15 @@ def test_menu_labels_share_one_column_and_the_destructive_entry_is_red(page):
     assert max(lefts) - min(lefts) <= 1
     assert rows[-1]["color"] == ERROR_COLOR
     assert all(row["color"] != ERROR_COLOR for row in rows[:-1])
-    icons = page.locator(".MuiMenu-list .MuiMenuItem-root > .MuiIcon-root").filter(visible=True)
+    # panel-material-ui 0.18.0rc9 puts each icon in a ListItemIcon; earlier it is the row's first child.
+    icons = page.locator(".MuiMenu-list .MuiMenuItem-root .MuiIcon-root").filter(visible=True)
+    expect(icons).to_have_count(3)
     assert {round(_box(icons.nth(i))["width"]) for i in range(icons.count())} == {20}
+    colors = [
+        icons.nth(i).evaluate("(el) => getComputedStyle(el).color") for i in range(icons.count())
+    ]
+    assert colors[-1] == ERROR_COLOR
+    assert all(color != ERROR_COLOR for color in colors[:-1])
 
 
 def _serve_app(page, suffix=lambda _model: ""):

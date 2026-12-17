@@ -1,11 +1,13 @@
 """UI tests for the loading state a navigation shows from the click on, while the server builds the next page."""
 
 import asyncio
+import getpass
 import re
 import threading
 import time
 from urllib.parse import urlparse
 
+import panel as pn
 import pytest
 from panel.tests.util import wait_until
 
@@ -14,6 +16,8 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
+from panel_flowdash.project import PROJECT_FILE
+from panel_flowdash.sidebar import SECTION_NAV_CLASS, SidebarSection
 from panel_flowdash.ui.chats import CHATS_SECTION_ID
 from panel_flowdash.ui.navigation_progress import NavigationProgress
 
@@ -42,26 +46,6 @@ _FIND = """(selector, root = document) => {
     }
     return null;
 }"""
-
-# Records, in the browser, how long after the next click the page being left
-# was hidden with the progress bar showing in its place.
-_TIME_THE_NEXT_CLICK = f"""() => {{
-    const find = {_FIND};
-    const content = find(".main-content");
-    const bar = find(".fd-nav-bar");
-    window.__navigation = {{}};
-    document.addEventListener("click", () => {{
-        const start = performance.now();
-        const tick = () => {{
-            if (getComputedStyle(content).visibility === "hidden" && bar.offsetHeight > 0) {{
-                window.__navigation.hidden = performance.now() - start;
-            }} else if (performance.now() - start < 1000) {{
-                requestAnimationFrame(tick);
-            }}
-        }};
-        tick();
-    }}, {{capture: true, once: true}});
-}}"""
 
 
 @register(page=True, title="About the data")
@@ -119,19 +103,20 @@ def _chats_rail_item(page):
 
 
 def test_the_page_being_left_hides_at_once_and_the_next_one_shows_loading(page, store, slow_chats):
+    socket = HeldSocket(page)
     _serve(page, store)
     expect(_browse_card(page)).to_be_visible()
     progress = page.locator(".fd-nav-progress")
     expect(progress).to_be_hidden()
 
-    page.evaluate(_TIME_THE_NEXT_CLICK)
+    # Nothing from the server reaches the page, so the browser hides it on its own.
+    socket.hold("server")
     _chats_rail_item(page).click()
-    wait_until(lambda: page.evaluate("window.__navigation.hidden") is not None, page, timeout=2000)
-    assert page.evaluate("window.__navigation.hidden") < 100
-    expect(_browse_card(page)).to_be_hidden()
-    expect(page.locator(".fd-nav-bar")).to_be_visible()
+    expect(_browse_card(page)).to_be_hidden(timeout=1000)
+    expect(page.locator(".fd-nav-bar")).to_be_visible(timeout=1000)
     # The rail stays in reach while the next page loads.
     expect(_chats_rail_item(page)).to_be_visible()
+    socket.release()
 
     # After a moment, while the server still builds the page, a spinner says it is loading.
     expect(progress.get_by_text("Loading…")).to_be_visible(timeout=HOLD * 1000)
@@ -300,6 +285,30 @@ def test_every_kind_of_destination_starts_loading_without_the_server(page, store
     expect(progress).to_be_hidden(timeout=10000)
 
 
+@pytest.fixture
+def requests_held_on_the_server(monkeypatch):
+    """Drop the browser's ``requests`` changes on the server, as a held patch would."""
+    process = NavigationProgress._process_property_change
+
+    def without_requests(self, props):
+        return {k: v for k, v in process(self, props).items() if k != "requests"}
+
+    monkeypatch.setattr(NavigationProgress, "_process_property_change", without_requests)
+
+
+def test_a_navigation_ends_when_its_start_never_reaches_the_server_as_a_property(
+    page, store, requests_held_on_the_server
+):
+    _serve(page, store)
+    _show_browse(page)
+    path = urlparse(page.url).path
+
+    _activate_page_card(page)
+
+    wait_until(lambda: urlparse(page.url).path != path, page)
+    expect(page.locator(".fd-nav-progress")).to_be_hidden(timeout=10000)
+
+
 OPENERS = {
     "rail menu": (
         None,
@@ -355,3 +364,294 @@ def test_clicking_the_page_already_shown_does_not_start_loading(page, store, des
     page.wait_for_timeout(400)
     expect(page.locator(".fd-nav-progress")).to_be_hidden()
     expect(page.locator(".main-content")).to_be_visible()
+
+
+@pytest.mark.parametrize("rail", ["expanded", "collapsed"])
+def test_the_progress_bar_is_flush_with_the_top_bar_and_the_main_view(page, store, rail):
+    socket = HeldSocket(page)
+    _serve(page, store)
+    expect(_browse_card(page)).to_be_visible()
+    if rail == "collapsed":
+        page.get_by_role("button", name="Collapse navigation").click()
+        wait_until(lambda: page.locator(".main-scroll").bounding_box()["x"] == 0, page)
+    socket.hold("server")
+    _browse_card(page).click()
+    bar = page.locator(".fd-nav-bar")
+    expect(bar).to_be_visible()
+
+    bar_box = bar.bounding_box()
+    header = page.locator(".MuiAppBar-root").bounding_box()
+    main = page.locator(".main-scroll").bounding_box()
+    assert bar_box["y"] == pytest.approx(header["y"] + header["height"], abs=0.5)
+    assert bar_box["x"] == pytest.approx(main["x"], abs=0.5)
+    assert bar_box["x"] + bar_box["width"] == pytest.approx(main["x"] + main["width"], abs=0.5)
+    socket.release()
+    expect(page.locator(".fd-nav-progress")).to_be_hidden(timeout=10000)
+
+
+TABLES = ("turbines", "sites")
+
+
+def _data_view(ctx, path):
+    """A section with its own navigation beside its pages, as Lumen's Data section has."""
+    table = path.strip("/") or TABLES[0]
+    tables = pn.ui.MenuList(
+        items=[{"label": name} for name in TABLES],
+        active=(TABLES.index(table),),
+        sizing_mode="stretch_width",
+        margin=0,
+    )
+    tables.on_click(lambda item: ctx.navigate(f"/data/{item['label']}"))
+    nav = pn.Column(
+        tables,
+        width=240,
+        margin=0,
+        sizing_mode="stretch_height",
+        css_classes=["data-nav", SECTION_NAV_CLASS],
+    )
+    content = pn.pane.Markdown(f"# {table}", css_classes=["data-title"])
+    return pn.Row(nav, content, sizing_mode="stretch_both", margin=0)
+
+
+@pytest.fixture
+def slow_pages(monkeypatch):
+    """Hold the server for a while before it builds the page navigated to."""
+
+    def hold():
+        load_page_layout = FlowDashApp._load_page_layout
+
+        async def slow_load_page_layout(self):
+            await asyncio.sleep(HOLD)
+            return await load_page_layout(self)
+
+        monkeypatch.setattr(FlowDashApp, "_load_page_layout", slow_load_page_layout)
+
+    return hold
+
+
+def _serve_sections(page, tmp_path, suffix):
+    (tmp_path / PROJECT_FILE).write_text(f"general:\n  admins: [{getpass.getuser()}]\n")
+    data = SidebarSection(id="data", label="Data", icon="storage", route="data", view=_data_view)
+
+    def factory():
+        return FlowDashApp(
+            registry={},
+            project_dir=tmp_path,
+            store=MemoryAssetStore(),
+            notifications=False,
+            include_builtin_components=False,
+            sections=[data],
+        )
+
+    routes = {
+        "/": factory,
+        "/admin": factory,
+        "/admin/[^/]+": factory,
+        "/data": factory,
+        "/data/[^/]+": factory,
+    }
+    page.set_viewport_size({"width": 1280, "height": 800})
+    serve_component(page, routes, suffix=suffix)
+    page.locator(".fd-nav-progress").wait_for(state="attached")
+
+
+# Samples, on every frame from now on, whether the loading state shows and
+# whether the section's navigation and the page beside it are on screen.
+_SAMPLE_FRAMES = f"""([nav, content]) => {{
+    const find = {_FIND};
+    const shown = (el) => {{
+        if (el === null || !el.isConnected || el.getBoundingClientRect().width === 0) return false;
+        if (getComputedStyle(el).visibility !== "visible") return false;
+        for (let node = el; node; node = node.parentElement ?? node.getRootNode().host) {{
+            if (getComputedStyle(node).opacity === "0") return false;
+        }}
+        return true;
+    }};
+    const progress = find(".fd-nav-progress");
+    window.__frames = [];
+    const sample = () => {{
+        window.__frames.push({{
+            loading: progress.classList.contains("active"),
+            nav: shown(find(nav)),
+            content: shown(find(content)),
+        }});
+        requestAnimationFrame(sample);
+    }};
+    sample();
+}}"""
+
+
+def _frames(page):
+    return page.evaluate("window.__frames")
+
+
+_SECTIONS = {
+    "admin": {
+        "start": "/admin/general",
+        "nav": ".flowdash-admin-nav",
+        "content": ".flowdash-admin-content",
+        "rail": "Admin",
+        "next": lambda page: (
+            page.locator(".flowdash-admin-nav").get_by_role("button", name="Theme").click()
+        ),
+        "arrived": lambda page: expect(
+            page.locator(".flowdash-admin-content h5").first
+        ).to_have_text("Theme", timeout=HOLD * 5000),
+    },
+    "data": {
+        "start": "/data/turbines",
+        "nav": ".data-nav",
+        "content": ".data-title",
+        "rail": "Data",
+        "next": lambda page: page.locator(".data-nav").get_by_text("sites", exact=True).click(),
+        "arrived": lambda page: expect(
+            page.locator(".data-title").get_by_role("heading", name="sites")
+        ).to_be_visible(timeout=HOLD * 5000),
+    },
+}
+
+
+@pytest.mark.parametrize("section", list(_SECTIONS))
+def test_a_sections_navigation_stays_in_view_while_another_of_its_pages_loads(
+    page, tmp_path, slow_pages, section
+):
+    spec = _SECTIONS[section]
+    _serve_sections(page, tmp_path, spec["start"])
+    expect(page.locator(spec["nav"])).to_be_visible()
+    slow_pages()
+
+    page.evaluate(_SAMPLE_FRAMES, [spec["nav"], spec["content"]])
+    spec["next"](page)
+    bar = page.locator(".fd-nav-bar")
+    expect(bar).to_be_visible()
+    # The loading state takes the place of the page beside the navigation.
+    nav = page.locator(spec["nav"]).bounding_box()
+    main = page.locator(".main-scroll").bounding_box()
+    bar_box = bar.bounding_box()
+    assert bar_box["x"] == pytest.approx(nav["x"] + nav["width"], abs=0.5)
+    assert bar_box["x"] + bar_box["width"] == pytest.approx(main["x"] + main["width"], abs=0.5)
+    spec["arrived"](page)
+    expect(page.locator(".fd-nav-progress")).to_be_hidden()
+
+    frames = _frames(page)
+    loading = [frame for frame in frames if frame["loading"]]
+    assert loading
+    assert not any(frame["content"] for frame in loading)
+    assert all(frame["nav"] for frame in frames)
+
+
+def test_a_replacement_section_stays_covered_until_loading_ends(page, tmp_path, monkeypatch):
+    """The new row can reach the browser before the end of loading."""
+    _serve_sections(page, tmp_path, "/data/turbines")
+    end = FlowDashApp._end_navigation
+    pending = []
+
+    def hold(app, request):
+        pending.append((pn.state.curdoc, app, request))
+
+    monkeypatch.setattr(FlowDashApp, "_end_navigation", hold)
+    _SECTIONS["data"]["next"](page)
+    title = page.locator(".data-title", has_text="sites")
+    title.wait_for(state="attached")
+    bar = page.locator(".fd-nav-bar")
+    expect(bar).to_be_visible()
+    nav = page.locator(".data-nav")
+    expect(nav).to_be_visible()
+    # The Markdown pane sets visibility on its own children. Opacity covers them too.
+    expect(title).to_have_css("opacity", "0")
+    wait_until(lambda: bool(pending), page)
+    # The bar must follow the replacement navigation even without a window resize.
+    nav.evaluate("el => el.style.minWidth = '320px'")
+    expect(nav).to_have_css("width", "320px")
+    right = nav.evaluate("el => el.getBoundingClientRect().right")
+    wait_until(lambda: bar.bounding_box()["x"] == pytest.approx(right, abs=0.5), page)
+    doc, app, request = pending.pop()
+    doc.add_next_tick_callback(lambda: end(app, request))
+    expect(title).to_have_css("opacity", "1")
+
+
+@pytest.mark.parametrize("section", list(_SECTIONS))
+def test_a_sections_navigation_shows_once_and_stays_when_entering_it(
+    page, tmp_path, slow_pages, section
+):
+    spec = _SECTIONS[section]
+    _serve_sections(page, tmp_path, "/")
+    expect(page.locator(".pmui-rail-item").get_by_text(spec["rail"], exact=True)).to_be_visible()
+    slow_pages()
+
+    page.evaluate(_SAMPLE_FRAMES, [spec["nav"], spec["content"]])
+    page.locator(".pmui-rail-item").get_by_text(spec["rail"], exact=True).click()
+    expect(page.locator(".fd-nav-bar")).to_be_visible()
+    expect(page.locator(spec["nav"])).to_be_visible(timeout=HOLD * 5000)
+    expect(page.locator(".fd-nav-progress")).to_be_hidden()
+    page.wait_for_timeout(500)
+
+    navs = [frame["nav"] for frame in _frames(page)]
+    assert navs[-1]
+    first = navs.index(True)
+    assert all(navs[first:])
+
+
+@pytest.mark.parametrize("section", list(_SECTIONS))
+def test_a_sections_navigation_hides_with_its_page_when_leaving_it(
+    page, tmp_path, slow_pages, section
+):
+    spec = _SECTIONS[section]
+    _serve_sections(page, tmp_path, spec["start"])
+    expect(page.locator(spec["nav"])).to_be_visible()
+    slow_pages()
+
+    page.locator(".pmui-rail-item").get_by_text("Home", exact=True).click()
+    expect(page.locator(".fd-nav-bar")).to_be_visible()
+    expect(page.locator(spec["nav"])).to_be_hidden()
+    expect(page.locator(".fd-nav-progress")).to_be_hidden(timeout=HOLD * 5000)
+
+
+@pytest.mark.parametrize("section", list(_SECTIONS))
+def test_a_click_leaving_the_section_overrides_a_pending_move_within_it(
+    page, tmp_path, slow_pages, section, monkeypatch
+):
+    spec = _SECTIONS[section]
+    _serve_sections(page, tmp_path, spec["start"])
+    expect(page.locator(spec["nav"])).to_be_visible()
+    slow_pages()
+
+    spec["next"](page)
+    expect(page.locator(".fd-nav-bar")).to_be_visible()
+    expect(page.locator(spec["nav"])).to_be_visible()
+
+    # A busy server: it blocks before it names where the click goes.
+    navigate_to = FlowDashApp._navigate_to
+
+    def busy_navigate_to(self, path, *args, **kwargs):
+        if path == "/":
+            time.sleep(1.5)
+        return navigate_to(self, path, *args, **kwargs)
+
+    monkeypatch.setattr(FlowDashApp, "_navigate_to", busy_navigate_to)
+    page.evaluate(
+        f"""() => {{
+            const find = {_FIND};
+            const host = find(".fd-nav-progress").getRootNode().host;
+            window.__kept = [];
+            document.addEventListener("click", () => {{
+                const start = performance.now();
+                const sample = () => {{
+                    window.__kept.push({{
+                        at: performance.now() - start,
+                        kept: host.hasAttribute("data-fd-keep-section-nav"),
+                    }});
+                    if (performance.now() - start < 1000) requestAnimationFrame(sample);
+                }};
+                requestAnimationFrame(sample);
+            }}, {{once: true}});
+        }}"""
+    )
+    page.locator(".pmui-rail-item").get_by_text("Home", exact=True).click()
+    page.wait_for_timeout(1200)
+    # From the frame after the click is seen, which is when the browser knows it.
+    samples = [sample for sample in page.evaluate("window.__kept") if sample["at"] > 100]
+    assert len(samples) > 5
+    assert not any(sample["kept"] for sample in samples)
+    expect(page.locator(spec["nav"])).to_be_hidden()
+    expect(page.locator(".fd-nav-progress")).to_be_hidden(timeout=HOLD * 10000)

@@ -7,7 +7,6 @@ import logging
 from types import SimpleNamespace
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 
 from panel_flowdash import ai as ai_module, project as project_module
@@ -121,10 +120,10 @@ class TestFirstVisit:
         app = _app(tmp_path)
         assert app._is_admin and app._wizard_due
         visited = []
-        app._navigate_to = visited.append
+        app._navigate_to = lambda path, search="", replace=False: visited.append((path, replace))
         _at(monkeypatch, path)
         asyncio.run(app._load_page_layout())
-        assert visited == ["/admin/setup"] and not app._wizard_due
+        assert visited == [("/admin/setup", True)] and not app._wizard_due
 
     def test_the_wizard_opens_only_on_the_first_visit(self, tmp_path, sections):
         ai_module.ledger_for(tmp_path).see(getpass.getuser())
@@ -446,7 +445,7 @@ class TestSecrets:
 class _LimitsStep(WizardStep):
     def __init__(self, project):
         super().__init__(project, title="Limits", heading="Row limits")
-        self.rows = pmui.IntInput(value=1000, label="Rows")
+        self.rows = pn.ui.IntInput(value=1000, label="Rows")
 
     def changes(self):
         return {"limits": {"rows": self.rows.value}}

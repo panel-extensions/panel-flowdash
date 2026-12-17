@@ -21,6 +21,7 @@ from markdown_it import MarkdownIt
 from panel.custom import JSComponent
 from panel.viewable import Viewer
 
+from panel_flowdash.ui.compiled import AssetSheet, AssetStylesheets, stylesheet
 from panel_flowdash.ui.text import markdown_renderer
 
 #: The formatting actions a :class:`TextEditor` toolbar offers, by FlowDash's names.
@@ -96,33 +97,7 @@ def render_markdown_html(
     return md.renderer.render(tokens, md.options, {})
 
 
-_HEADING_SCALES = {
-    "body": (1.5, 1.3, 1.15, 1.0),
-    "small": (1.25, 1.15, 1.08, 1.0),
-}
-
-
-def heading_css(scale: str, rendered: str, editing: str = "") -> str:
-    """CSS for a restrained heading scale: *rendered* selects the HTML headings, *editing* the CodeMirror ones.
-
-    Sizes are in em so they follow the body text, and the editing and rendered
-    views share them so the text does not jump when the editor opens.
-    """
-    sizes = _HEADING_SCALES[scale]
-    levels = (*sizes, sizes[3], sizes[3])
-    rules = []
-    for n, size in enumerate(levels, 1):
-        rules.append(
-            f"{rendered} h{n} {{ font-size: {size}em; font-weight: 600; line-height: 1.3; margin: 0.6em 0 0.3em; }}"
-        )
-        if editing:
-            rules.append(
-                f"{editing} .cm-header-{n} {{ font-size: {size}em; font-weight: 600; line-height: 1.3; margin-bottom: 0; }}"
-            )
-    return "\n".join(rules)
-
-
-class RenderedText(JSComponent):
+class RenderedText(AssetStylesheets, JSComponent):
     """The rendered text an inline :class:`TextEditor` shows until it is clicked or entered."""
 
     html = param.String(default="")
@@ -133,7 +108,7 @@ class RenderedText(JSComponent):
 
     label = param.String(default="Edit this text")
 
-    headings = param.Selector(default="body", objects=list(_HEADING_SCALES))
+    headings = param.Selector(default="body", objects=["body", "small"])
 
     _esm = """
     export function render({ model, el }) {
@@ -190,37 +165,7 @@ class RenderedText(JSComponent):
     }
     """
 
-    _stylesheets: t.ClassVar[list[str]] = [
-        heading_css("body", ".fd-text-view"),
-        heading_css("small", '.fd-text-view[data-headings="small"]'),
-        """
-    :host { display: block; width: 100%; }
-    .fd-text-view { border-radius: var(--fd-radius-sm, 4px); min-height: 1.5em; outline: 1px solid transparent; }
-    .fd-text-view > :first-child { margin-top: 0; }
-    .fd-text-view > :last-child { margin-bottom: 0; }
-    .fd-text-editable { position: relative; cursor: text; margin: -4px -8px; padding: 4px 8px; transition: background-color 120ms, outline-color 120ms; }
-    .fd-text-editable:hover {
-      background: var(--mui-palette-action-hover, rgba(127, 127, 127, 0.08));
-      outline: 1px dashed var(--mui-palette-primary-main, var(--panel-primary-color, #0072b5));
-    }
-    .fd-text-editable:focus-visible {
-      background: var(--mui-palette-action-hover, rgba(127, 127, 127, 0.08));
-      outline: 2px solid var(--mui-palette-primary-main, var(--panel-primary-color, #0072b5));
-    }
-    .fd-text-editable::after {
-      content: "Click to edit";
-      position: absolute; top: 4px; right: 8px; padding: 0 4px;
-      border-radius: var(--fd-radius-sm, 4px);
-      font-family: var(--mui-typography-fontFamily, Roboto, sans-serif);
-      font-size: var(--fd-text-xs, 0.6875rem); line-height: 1.6;
-      color: var(--mui-palette-text-secondary, #666);
-      background: var(--mui-palette-background-paper, #fff);
-      opacity: 0; pointer-events: none; transition: opacity 120ms;
-    }
-    .fd-text-editable:hover::after, .fd-text-editable:focus-visible::after { opacity: 1; }
-    .fd-text-empty { color: var(--mui-palette-text-secondary, rgba(127, 127, 127, 0.9)); font-style: italic; }
-    """,
-    ]
+    _asset_stylesheets = (AssetSheet("text-headings"), AssetSheet("rendered-text"))
 
     def __init__(self, on_open: Callable[[], None], **params):
         super().__init__(**params)
@@ -229,22 +174,6 @@ class RenderedText(JSComponent):
     def _handle_msg(self, msg):
         if isinstance(msg, dict) and msg.get("open"):
             self._on_open()
-
-
-_EDITOR_CSS = """
-:host { width: 100%; }
-.pnmde-root, .pnmde-root.pnmde-compact { font-size: FONT_SIZE; --pnmde-font-size: FONT_SIZE; }
-/* panel-mde paints the paper colour, a darker well on a raised card in dark mode; show the host's surface. */
-.pnmde-root:not(.pnmde-disabled) .pnmde-editor .EasyMDEContainer .CodeMirror,
-.pnmde-root .pnmde-editor .editor-toolbar { background: transparent; }
-"""
-
-
-def _editor_css(headings: str, font_size: str = "", line_height: str = "") -> str:
-    css = _EDITOR_CSS.replace("FONT_SIZE", font_size or "var(--fd-text-lg, 0.875rem)")
-    if line_height:
-        css += f".pnmde-root.pnmde-root .CodeMirror, .pnmde-root.pnmde-root .editor-preview {{ line-height: {line_height}; }}\n"
-    return css + heading_css(headings, ".pnmde-root .editor-preview", ".pnmde-root .cm-s-easymde")
 
 
 class TextEditor(Viewer):
@@ -275,7 +204,7 @@ class TextEditor(Viewer):
     headings = param.Selector(
         default="body",
         constant=True,
-        objects=list(_HEADING_SCALES),
+        objects=["body", "small"],
         doc="The heading scale relative to the body text; 'small' suits comments.",
     )
 
@@ -357,6 +286,15 @@ class TextEditor(Viewer):
     def _make_editor(self):
         from panel_mde import MarkdownEditor
 
+        styles = {}
+        classes = []
+        if self.headings == "small":
+            classes.append("fd-headings-small")
+        if self.font_size:
+            styles["--fd-editor-font-size"] = self.font_size
+        if self.line_height:
+            classes.append("fd-editor-line-height")
+            styles["--fd-editor-line-height"] = self.line_height
         self._editor = MarkdownEditor(
             value=self.value,
             compact=self.compact,
@@ -371,7 +309,9 @@ class TextEditor(Viewer):
             spellcheck=True,
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[_editor_css(self.headings, self.font_size, self.line_height)],
+            styles=styles,
+            css_classes=classes,
+            stylesheets=[stylesheet("text-editor"), stylesheet("text-headings")],
         )
         self._editor.on_key("submit", lambda event: self._key(event, self._on_submit))
         self._editor.on_key("cancel", lambda event: self._key(event, self._on_cancel))

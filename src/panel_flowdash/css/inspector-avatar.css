@@ -1,0 +1,6 @@
+.fd-avatar { display: flex; align-items: center; justify-content: center; width: 36px;
+  height: 36px; border-radius: 8px;
+  background: var(--mui-palette-primary-main, #0072b5);
+  color: var(--mui-palette-primary-contrastText, #fff); }
+.fd-avatar span { font-family: "Material Icons"; font-size: 1.25rem; line-height: 1;
+  font-feature-settings: "liga"; }

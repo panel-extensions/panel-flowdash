@@ -1,0 +1,14 @@
+:host { font-size: var(--fd-text-sm, 0.75rem); line-height: 1.45; color: var(--mui-palette-text-secondary, inherit);
+  overflow-wrap: anywhere; }
+p, ul, ol, pre, table, h1, h2, h3, h4, h5, h6 { margin: 0 0 4px; }
+:is(p, ul, ol, pre, table, h1, h2, h3, h4, h5, h6):last-child { margin-bottom: 0; }
+ul, ol { padding-left: var(--fd-space-5, 16px); }
+h1, h2, h3, h4, h5, h6 { font-size: var(--fd-text-md, 0.8125rem); font-weight: 600;
+  color: var(--mui-palette-text-primary, inherit); }
+code, pre { font-size: var(--fd-text-xs, 0.6875rem); }
+pre { white-space: pre-wrap; }
+table { border-collapse: collapse; }
+th, td {
+  padding: var(--fd-space-1, 2px) var(--fd-space-3, 8px) var(--fd-space-1, 2px) 0;
+  text-align: left;
+}

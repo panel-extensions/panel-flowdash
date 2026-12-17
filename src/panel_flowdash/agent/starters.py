@@ -11,9 +11,7 @@ import typing as t
 from dataclasses import dataclass
 
 import panel as pn
-import panel_material_ui as pmui
 
-from panel_flowdash._deprecated import warn_renamed
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tokens import m, px
 from panel_flowdash.util import call_locked
@@ -74,12 +72,6 @@ class StarterContext:
     template: str | None
     #: The titles of the tables the person may place, see `data_tables`.
     tables: tuple[str, ...]
-
-    @property
-    def dashboard_id(self) -> str:
-        """Deprecated alias of :attr:`asset_id`."""
-        warn_renamed("StarterContext.dashboard_id", "asset_id")
-        return self.asset_id
 
 
 def data_tables(editor) -> list[str]:
@@ -175,8 +167,8 @@ class StarterQuestions:
         self._awaiting = False
         self._interrupted = False
         self._docs: set[int] = set()
-        self._list = pmui.Column(margin=0, sizing_mode="stretch_width")
-        self.view = pmui.Column(
+        self._list = pn.ui.Column(margin=0, sizing_mode="stretch_width")
+        self.view = pn.ui.Column(
             text_typography(
                 "Start with a question",
                 variant="caption",
@@ -333,8 +325,8 @@ class StarterQuestions:
         self._list.objects = [self._button(question) for question in questions]
         self._sync()
 
-    def _button(self, question: str) -> pmui.Button:
-        button = pmui.Button(
+    def _button(self, question: str) -> pn.ui.Button:
+        button = pn.ui.Button(
             label=question,
             icon="chat_bubble_outline",
             variant="outlined",

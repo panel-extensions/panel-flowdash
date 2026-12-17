@@ -7,49 +7,12 @@ import typing as t
 from collections.abc import Sequence
 
 import panel as pn
-import panel_material_ui as pmui
 from panel.util import edit_readonly
 
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.tokens import MUI_SPACING_UNIT, SURFACE_CARD, m
 
-KIT_CSS = """
-:host { min-width: 0; }
-.k { font-family: inherit; font-size: 0.875rem; line-height: 1.43; letter-spacing: 0.15px;
-  color: var(--mui-palette-text-primary); min-width: 0; }
-.k .main { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.k .mono { display: block; font-family: "Roboto Mono", ui-monospace, monospace; font-size: 0.75rem;
-  color: var(--mui-palette-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.k code { font-family: "Roboto Mono", ui-monospace, monospace; font-size: 0.8125rem; }
-.k .muted { color: var(--mui-palette-text-secondary); }
-.k .small { font-size: 0.75rem; letter-spacing: 0.4px; }
-.k .lock { display: inline-flex; align-items: center; gap: var(--fd-space-2, 4px); font-size: 0.75rem;
-  color: var(--mui-palette-text-secondary); letter-spacing: 0.4px; white-space: nowrap; }
-.k svg { width: 14px; height: 14px; fill: currentColor; flex: 0 0 auto; }
-.k .chip { display: inline-block; padding: var(--fd-space-1, 2px) var(--fd-space-3, 8px);
-  margin: var(--fd-space-1, 2px) var(--fd-space-2, 4px) var(--fd-space-1, 2px) 0;
-  border-radius: var(--fd-radius-full, 999px);
-  font-size: 0.75rem; line-height: var(--fd-text-sm-line, 16px); letter-spacing: 0.3px; white-space: nowrap;
-  background: rgba(var(--mui-palette-text-primaryChannel) / 0.08);
-  color: var(--mui-palette-text-primary); }
-.k .chip.outlined { background: transparent; border: 1px solid var(--mui-palette-divider); }
-.k .chip.success { background: rgba(var(--mui-palette-success-mainChannel) / 0.14);
-  color: var(--mui-palette-success-dark, #1b5e20); }
-.k .chip.error { background: rgba(var(--mui-palette-error-mainChannel) / 0.12);
-  color: var(--mui-palette-error-main, #d32f2f); }
-.k .chip.warning { background: rgba(var(--mui-palette-warning-mainChannel) / 0.14);
-  color: var(--mui-palette-warning-dark, #e65100); }
-.k .chip.primary { background: rgba(var(--mui-palette-primary-mainChannel) / 0.12);
-  color: var(--mui-palette-primary-text, var(--mui-palette-primary-main)); }
-.k .spend { display: flex; justify-content: space-between; gap: 8px; font-size: 0.75rem; }
-.k .bar { height: 4px; border-radius: var(--fd-radius-full, 999px); margin-top: 4px;
-  background: rgba(var(--mui-palette-text-primaryChannel) / 0.12); overflow: hidden; }
-.k .bar i { display: block; height: 100%; background: var(--mui-palette-primary-main); }
-.k .bar i.warning { background: var(--mui-palette-warning-main); }
-.k .bar i.error { background: var(--mui-palette-error-main); }
-.k .error-text { color: var(--mui-palette-error-main, #d32f2f); }
-:host-context(.dark) .k .chip.success, :host-context([data-mui-color-scheme="dark"]) .k .chip.success {
-  color: var(--mui-palette-success-light, #81c784); }
-"""
+KIT_CSS = AssetSheet("admin-kit")
 
 HEADING_SX = {
     "color": "text.secondary",
@@ -102,13 +65,8 @@ def cell(markup: str, **params) -> pn.pane.HTML:
     params.setdefault("margin", 0)
     params.setdefault("sizing_mode", "stretch_width")
     stylesheets = [KIT_CSS, *params.pop("stylesheets", [])]
-    return pn.pane.HTML(f'<div class="k">{markup}</div>', stylesheets=stylesheets, **params)
+    return AssetHTML(f'<div class="k">{markup}</div>', stylesheets=stylesheets, **params)
 
-
-# Panel gives each child of a Row ``align-self: start`` (from its ``align``), which
-# wins over the Row's own ``align-items``; a toolbar centres them on one line. It
-# ignores the children's own ``align``, so a child set to ``align="end"`` is centred too.
-CENTRED_CSS = ":host > * { align-self: center; }"
 
 # The inset of a control's visible part from its box: a small text button's inline
 # padding and a Switch's track. At a content edge the control is pulled out by it, so
@@ -126,14 +84,14 @@ def toolbar(*objects, **params) -> pn.Row:
     params.setdefault("sizing_mode", "stretch_width")
     # Panel otherwise infers min_width as the sum of the children's widths, which stops flex-wrap from wrapping.
     params.setdefault("min_width", 0)
-    stylesheets = [CENTRED_CSS, *params.pop("stylesheets", [])]
+    stylesheets = [stylesheet("admin-center"), *params.pop("stylesheets", [])]
     return pn.Row(*objects, styles=styles, stylesheets=stylesheets, **params)
 
 
 def heading(text: str, *aside, margin=(24, 0, 8, 0)) -> pn.Row:
     """Return a section heading in overline style, with *aside* on the right."""
     return toolbar(
-        pmui.Typography(text, variant="overline", sx=HEADING_SX, margin=0),
+        pn.ui.Typography(text, variant="overline", sx=HEADING_SX, margin=0),
         pn.layout.HSpacer(),
         *aside,
         margin=margin,
@@ -197,7 +155,7 @@ class Table(pn.viewable.Viewer):
         header = pn.Row(
             *(
                 _sized(
-                    pmui.Typography(title, sx=_HEADER_SX, margin=0)
+                    pn.ui.Typography(title, sx=_HEADER_SX, margin=0)
                     if isinstance(title, str)
                     else title,
                     width,
@@ -218,7 +176,7 @@ class Table(pn.viewable.Viewer):
             css_classes=["flowdash-admin-table-body"],
         )
         parts = [p for p in (toolbar, body, footer) if p is not None]
-        self._layout = pmui.Paper(
+        self._layout = pn.ui.Paper(
             *parts,
             variant="outlined",
             margin=0,
@@ -279,10 +237,10 @@ def _css(key: str) -> str:
     return "".join(c if c.isalnum() else "-" for c in key).strip("-").lower()
 
 
-def caption(text: str, **params) -> pmui.Typography:
+def caption(text: str, **params) -> pn.ui.Typography:
     """Return secondary caption text."""
     params.setdefault("margin", 0)
-    return pmui.Typography(
+    return pn.ui.Typography(
         text,
         variant="caption",
         sx={"color": "text.secondary", "letterSpacing": "0.25px"},

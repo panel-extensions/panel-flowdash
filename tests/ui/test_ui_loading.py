@@ -4,7 +4,6 @@ import threading
 import time
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from panel.tests.util import wait_until
@@ -68,7 +67,7 @@ class Picker(Viewer):
         return self.unit
 
     def __panel__(self):
-        return pmui.Select(label="picker control", options=["kW", "MW"], value=self.unit)
+        return pn.ui.Select(label="picker control", options=["kW", "MW"], value=self.unit)
 
 
 @register(page=False, component=True, title="Slow chart")
@@ -111,7 +110,7 @@ class CaptionedChart(Viewer):
             "width": "container",
             "height": "container",
         }
-        caption = pmui.Typography("", variant="caption", margin=0)
+        caption = pn.ui.Typography("", variant="caption", margin=0)
 
         def fill():
             caption.object = " ".join(["Output in kW."] * 30)

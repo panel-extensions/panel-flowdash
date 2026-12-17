@@ -1,0 +1,18 @@
+:host { min-width: 0; }
+.diff { border: 1px solid var(--mui-palette-divider); border-radius: 4px; overflow: hidden;
+  background: var(--mui-palette-background-paper); }
+.diff .head { display: flex; align-items: baseline; gap: var(--fd-space-3, 8px);
+  padding: var(--fd-space-4, 12px) var(--fd-space-5, 16px);
+  border-bottom: 1px solid var(--mui-palette-divider); font-size: var(--fd-text-lg, 0.875rem); }
+.diff .head b { font-family: "Roboto Mono", ui-monospace, monospace; font-weight: 500; }
+.diff .head span { font-size: 0.75rem; color: var(--mui-palette-text-secondary); }
+.diff pre { margin: 0; padding: 8px 0; font: 0.8125rem/1.55 "Roboto Mono", ui-monospace, monospace;
+  overflow-x: auto; color: var(--mui-palette-text-primary); }
+.diff pre div { padding: 0 16px; white-space: pre; }
+.diff .add { background: rgba(var(--mui-palette-success-mainChannel) / 0.14); }
+.diff .del { background: rgba(var(--mui-palette-error-mainChannel) / 0.12);
+  color: var(--mui-palette-text-secondary); text-decoration: line-through; }
+.diff .add::before { content: "+ "; color: var(--mui-palette-success-main); }
+.diff .del::before { content: "- "; color: var(--mui-palette-error-main); }
+.diff .ctx::before { content: "  "; }
+.diff .empty { padding: 16px; font-size: 0.875rem; color: var(--mui-palette-text-secondary); }

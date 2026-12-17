@@ -1341,6 +1341,10 @@ def _uids(editor):
 
 
 def test_source_only_undo_keeps_distinct_uids_across_history_and_sessions(editor, store):
+    # Give undo a version containing double before the one the move took it from,
+    # even when the initial edits were quick enough to make a single version.
+    editor.add_component("M/num", instance_id="extra")
+    editor.save()
     target = store.create_asset("alice", "Existing")
     original = _uids(editor)["double"]
     editor.move_to(["double"], target.asset_id)

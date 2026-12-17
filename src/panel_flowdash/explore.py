@@ -43,7 +43,6 @@ from datetime import datetime
 from functools import partial
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
 from panel.viewable import Viewable, Viewer
@@ -81,11 +80,13 @@ from panel_flowdash.ui.chat_page import (
     answers_meta,
 )
 from panel_flowdash.ui.chat_steps import AnswerChat
+from panel_flowdash.ui.compiled import AssetSheet, AssetStylesheets, stylesheet
 from panel_flowdash.ui.dialogs import make_dialog
 from panel_flowdash.ui.menus import menu_stylesheets
 from panel_flowdash.ui.text import escape_markdown, text_typography
-from panel_flowdash.ui.tokens import BREAKPOINTS, SURFACE_CARD, m
+from panel_flowdash.ui.tokens import m
 from panel_flowdash.util import is_failure
+from panel_flowdash.views.table import shows_rows, table_frame, table_labels
 
 if t.TYPE_CHECKING:
     from panel_agents import Artifact
@@ -131,10 +132,6 @@ _ANSWER_ICONS = {"view": "insights", "data": "table_chart", "control": "tune", "
 #: The title of a card whose node uses a component the person may not use.
 RESTRICTED_TITLE = "Restricted output"
 
-# The width of the shell's navigation rail, and the window width below which the
-# shell hides it (``panel_flowdash.ui.shell.NARROW_BREAKPOINT``, which imports the app).
-RAIL_WIDTH = 80
-NARROW_BREAKPOINT = BREAKPOINTS["sm"]
 
 #: How many entries around the visible ones the chat feed renders; more than the pages shown hold.
 FEED_LOAD_BUFFER = 100_000
@@ -143,12 +140,9 @@ FEED_LOAD_BUFFER = 100_000
 # elevation 0 MUI paints no lighter overlay on it in dark mode.
 _FEED_PARAMS = {"card_params": {"elevation": 0}, "sx": {"bgcolor": "transparent"}}
 
-# An answer's cell is a card on the page; panel-agents paints it MUI's paper,
-# which in dark mode is the page's own colour.
-_CELL_CSS = f":host {{ background: {SURFACE_CARD}; }}"
 
 #: The composer is a card on the page too, not a hole cut into it.
-COMPOSER_CSS = f".MuiOutlinedInput-root {{ background-color: {SURFACE_CARD}; }}"
+COMPOSER_CSS = AssetSheet("composer").text()
 
 #: The height of a card showing a component's view, when its size hints give none.
 CARD_HEIGHT = 320
@@ -179,21 +173,6 @@ _PAGE_FRAME = {
 _COALESCE_MS = 50
 
 
-def _narrow_css() -> str:
-    """Let the feed take the window's width on a narrow window.
-
-    The page's containers keep the minimum width of the editor's canvas and
-    its panels, so the feed is limited to the window, less the navigation
-    rail, which the shell hides below its narrow breakpoint.
-    """
-    return f"""
-@media (max-width: {NARROW_BREAKPOINT - 0.05}px) {{ :host {{ max-width: 100vw; }} }}
-@media (min-width: {NARROW_BREAKPOINT}px) and (max-width: {BREAKPOINTS["md"] - 0.05}px) {{
-  :host {{ max-width: calc(100vw - {RAIL_WIDTH}px); }}
-}}
-"""
-
-
 def _turn_time(turn: AssetTurn) -> float:
     try:
         return datetime.fromisoformat((turn.at or "").replace("Z", "+00:00")).timestamp()
@@ -216,18 +195,7 @@ def _message(run_id: str, key: str, role: str, text: str, at: float) -> list[ev.
     ]
 
 
-_SLOT_CSS = """
-.explore-drop-slot {
-  margin: 8px 16px;
-  border: 2px dashed var(--mui-palette-primary-main); border-radius: var(--fd-radius-lg, 12px);
-  padding: var(--fd-space-4, 12px) var(--fd-space-5, 16px);
-  color: var(--mui-palette-text-secondary); font-size: 0.8125rem;
-}
-.explore-drop-slot .what { color: var(--mui-palette-primary-main); font-weight: 500; font-size: 0.875rem; }
-"""
-
-
-class DropSlot(JSComponent):
+class DropSlot(AssetStylesheets, JSComponent):
     """The dashed slot below the tiles that shows where an answer lands while its Add to this dashboard is hovered.
 
     The answer card announces the hover in the browser (see ``answer_card.py``),
@@ -257,7 +225,7 @@ class DropSlot(JSComponent):
     }
     """
 
-    _stylesheets: t.ClassVar[list[str]] = [_SLOT_CSS]
+    _asset_stylesheets = (AssetSheet("drop-slot"),)
 
 
 def _card_key(answer: tuple[str, str]) -> str:
@@ -298,7 +266,7 @@ class _FeedChat(AnswerChat):
     def _make_cell(self, artifact):
         cell = super()._make_cell(artifact)
         layout = cell.__panel__()
-        layout.stylesheets = [*layout.stylesheets, _CELL_CSS]
+        layout.stylesheets = [*layout.stylesheets, stylesheet("artifact-cell")]
         if _answer_value(artifact.value):
             # panel-agents has no option to hide a cell's header, so it is found by its class.
             for row in layout.objects:
@@ -373,7 +341,7 @@ class ExploreFeed(Viewer):
         self._mount_snackbar = True
         # The dashed slot shown below the tiles while an answer's Add to this dashboard is hovered.
         self._slot: DropSlot | None = None
-        self._dock_bar: pmui.Row | None = None
+        self._dock_bar: pn.ui.Row | None = None
         self._dock_title = None
         self.runner = None
         self.actions = ActionRegistry()
@@ -399,7 +367,7 @@ class ExploreFeed(Viewer):
         # The watchers of the data cards' values, by node.
         self._value_watchers: dict[str, tuple[t.Any, str, t.Callable, t.Any]] = {}
         self._published: dict[str, ev.ArtifactPublished] = {}
-        self._notes: dict[str, tuple[pmui.Typography, t.Callable[[], dict]]] = {}
+        self._notes: dict[str, tuple[pn.ui.Typography, t.Callable[[], dict]]] = {}
         self._unsubscribe = None
         self._pending = False
         self._chat: AgentChat | None = None
@@ -411,7 +379,7 @@ class ExploreFeed(Viewer):
         self._chat_key: tuple | None = None
         self._foreign: t.Callable[[str], bool] | None = None
         # Says that a question waits for the assistant's request to finish its edits.
-        self._waiting = pmui.Typography(
+        self._waiting = pn.ui.Typography(
             "",
             variant="body2",
             visible=False,
@@ -419,7 +387,7 @@ class ExploreFeed(Viewer):
             sx={"color": "text.secondary", "textAlign": "center"},
             css_classes=["explore-waiting"],
         )
-        self._empty = pmui.Typography(
+        self._empty = pn.ui.Typography(
             "Ask a question about this dashboard to start. Each answer and the outputs it adds show here.",
             variant="body2",
             margin=m(6, 4),
@@ -431,12 +399,12 @@ class ExploreFeed(Viewer):
             margin=0,
             min_width=0,
             css_classes=["flowdash-explore"],
-            stylesheets=[_narrow_css()],
+            stylesheets=[stylesheet("explore-feed")],
         )
         # The index of the first entry shown; None shows the latest page at the next sync.
         self._first: int | None = None
         self._hidden = 0
-        self._earlier = pmui.Button(
+        self._earlier = pn.ui.Button(
             label="Show earlier requests",
             icon="expand_less",
             variant="text",
@@ -454,7 +422,7 @@ class ExploreFeed(Viewer):
         self.maker = MakeDashboardDialog(
             lambda: self.explorations, self._open_copy, on_done=self._after_copy
         )
-        self._make = pmui.Button(
+        self._make = pn.ui.Button(
             label="Make a dashboard",
             icon="dashboard_customize",
             variant="outlined",
@@ -657,7 +625,7 @@ class ExploreFeed(Viewer):
         if composer:
             self._follow_model(chat)
             widget = chat.feed.active_widget
-            widget.stylesheets = [*widget.stylesheets, COMPOSER_CSS]
+            widget.stylesheets = [*widget.stylesheets, stylesheet("composer")]
         return chat
 
     def model_options(self) -> tuple[list, str | None, t.Any]:
@@ -1263,8 +1231,8 @@ class ExploreFeed(Viewer):
         text = later_summary(later, editor._later_turns_may_be_more(instance_id))
         return {"object": f"{text}.", "visible": True}
 
-    def _card_note(self, key: str, describe: t.Callable[[], dict[str, t.Any]]) -> pmui.Typography:
-        note = pmui.Typography(
+    def _card_note(self, key: str, describe: t.Callable[[], dict[str, t.Any]]) -> pn.ui.Typography:
+        note = pn.ui.Typography(
             "",
             variant="caption",
             margin=(4, 12, 0, 12),
@@ -1318,7 +1286,17 @@ class ExploreFeed(Viewer):
         data_node = next(
             (n for n in chain if n in items and self._tabular(items[n], editor)), None
         )
-        kind = answer_kind(entry_title, component, editor._node_role(component), data_node == node)
+        tags = entry.metadata.tags if entry is not None else ()
+        kind = answer_kind(
+            entry_title,
+            component,
+            editor._node_role(component),
+            data_node == node,
+            tags,
+            has_rows=data_node is not None,
+        )
+        spec = (item.get("config") or {}).get("spec") if shows_rows(tags) else None
+        spec = spec if isinstance(spec, dict) else None
         names = self._names(editor)
         sources = []
         for iid in chain:
@@ -1380,7 +1358,11 @@ class ExploreFeed(Viewer):
             kind=kind,
             main=None if kind == "data" else self._output(node, editor, key=f"explore:{node}"),
             kind_label=entry_title.lower() if entry_title else "",
-            data=(lambda: self._node_value(editor, data_node)) if data_node else None,
+            data=(
+                (lambda: table_frame(self._node_value(editor, data_node), spec))
+                if data_node
+                else None
+            ),
             sources=sources,
             sql=sql,
             ran=ran,
@@ -1416,7 +1398,9 @@ class ExploreFeed(Viewer):
             may_comment=self._may_comment,
             phone=lambda: bool(getattr(self.editor, "_phone", False)),
             compact=self.docked,
-            labels=self.column_labels or getattr(self.editor, "column_labels", None),
+            labels=table_labels(
+                spec, self.column_labels or getattr(self.editor, "column_labels", None)
+            ),
             filename=_file_slug(title),
             key=_card_key(answer),
         )
@@ -1693,7 +1677,7 @@ class ExploreFeed(Viewer):
                 },
                 css_classes=["explore-dock-title"],
             )
-            close = pmui.IconButton(
+            close = pn.ui.IconButton(
                 icon="close",
                 size="small",
                 description="Close Ask",
@@ -1701,8 +1685,8 @@ class ExploreFeed(Viewer):
                 css_classes=["explore-dock-close"],
             )
             close.on_click(lambda _event: setattr(self.editor, "ask", False))
-            self._dock_bar = pmui.Row(
-                pmui.Avatar(
+            self._dock_bar = pn.ui.Row(
+                pn.ui.Avatar(
                     content=":material/forum:",
                     alt_text="Ask",
                     variant="rounded",
@@ -1764,7 +1748,7 @@ class ExploreFeed(Viewer):
     def _render_history(self, turn_ids: list[str], nodes: list[str]) -> Viewable:
         """Render the dashboard's turns from outside Explore, collapsed until shown."""
         body = pn.Column(sizing_mode="stretch_width", margin=0, visible=False)
-        button = pmui.Button(
+        button = pn.ui.Button(
             label="Show earlier requests and edits",
             icon="expand_more",
             variant="text",
@@ -1785,7 +1769,7 @@ class ExploreFeed(Viewer):
                 if turn is None:
                     continue
                 rows.append(
-                    pmui.Typography(
+                    pn.ui.Typography(
                         self._turn_text(turn),
                         variant="body2",
                         margin=(8, 12, 0, 12),
@@ -1818,7 +1802,7 @@ class ExploreFeed(Viewer):
         rows = []
         for instance_id in nodes:
             body = pn.Column(sizing_mode="stretch_width", margin=0, visible=False)
-            button = pmui.Button(
+            button = pn.ui.Button(
                 label=names.get(instance_id, instance_id),
                 icon="expand_more",
                 variant="text",

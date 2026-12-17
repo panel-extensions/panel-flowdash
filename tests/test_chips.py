@@ -1,4 +1,4 @@
-import panel_material_ui as pmui
+import panel as pn
 import pytest
 
 from panel_flowdash.ui.answer_card import AnswerCard
@@ -13,6 +13,7 @@ from panel_flowdash.ui.chips import (
     chip_sx,
     style_chip,
 )
+from panel_flowdash.ui.compiled import AssetSheet
 from panel_flowdash.ui.gallery import GalleryBrowser
 from panel_flowdash.ui.tokens import TYPE
 
@@ -46,7 +47,7 @@ def test_each_role_has_its_size_and_the_full_radius(role):
 @pytest.mark.parametrize(("role", "selected", "variant", "bg", "color"), LOOKS)
 def test_each_role_has_its_look(role, selected, variant, bg, color):
     widget = chip("Label", role, selected=selected)
-    assert isinstance(widget, pmui.Chip)
+    assert isinstance(widget, pn.ui.Chip)
     assert widget.variant == variant
     assert widget.color == "default"
     assert widget.sx["bgcolor"] == bg
@@ -126,7 +127,8 @@ def test_a_browse_kind_chip_keeps_its_width_when_selected():
 
 def test_placed_is_a_success_status_chip():
     card = AnswerCard(title="Capacity", kind="data", main=None)
-    css = "\n".join(s for s in card.stylesheets if isinstance(s, str))
+    assert AssetSheet("answer-card") in card.stylesheets
+    css = AssetSheet("answer-card").text()
     status = chip_sx("status", tone="success")
     assert f"height: {status['height']};" in css
     assert f"font-size: {status['fontSize']};" in css

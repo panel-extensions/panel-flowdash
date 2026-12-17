@@ -170,12 +170,13 @@ editor.param.watch(lambda e: print("saved"), "saved")
 
 ## Editing, viewing and previewing
 
-Four params control what the user sees:
+These parameters control what the user sees:
 
 | Param | Default | Effect |
 |-------|---------|--------|
 | `surface` | `"workspace"` | `"workspace"` shows the canvas or tile grid, `"explore"` the Explore view of the dashboard's turns, `"report"` the Report view. |
-| `mode` | `"wiring"` | In the workspace while editing, `"wiring"` shows the ReactFlow canvas, `"dashboard"` the tile grid and `"split"` both side by side. |
+| `mode` | `"wiring"` | In the workspace while editing, `"wiring"` shows the ReactFlow canvas and `"dashboard"` shows the tile grid. |
+| `split` | `False` | Set `mode="dashboard", split=True` to show the canvas and tile grid side by side on wide screens. |
 | `editable` | `True` | When `False` the side panel is hidden and the grid is locked, giving a pure dashboard view. |
 | `preview` | `False` | Locks the grid without leaving edit mode, to see the dashboard as an end user does. |
 
@@ -284,13 +285,13 @@ editor = FlowDash(components, column_labels={"cap_mw": "Capacity (MW)"}.get)
 The dashboard bar runs across the top of the editor. In view mode (`editable=False`) it shows the dashboard title, its health, the *Dashboard*/*Report* switch, *Ask*, *Edit* (unless the editor is `read_only`), *Refresh* with the auto-refresh period, full screen and a menu with *Download*, *Download as YAML* and *Settings*. In edit mode it shows the title with the save state (*Unsaved changes*, *Saved 16:24* or *Read-only*), the same *Dashboard*/*Report* switch, the *Dataflow*/*Layout*/*Split* tabs that switch `mode`, *Settings*, a menu with *Download*, *Download as YAML*, *Import file* (JSON or YAML) and *Clear canvas*, and *Discard* (reloads the saved dashboard after asking), *Save* (enabled while there are unsaved changes) and *Done*, which returns to view mode and asks first when there are unsaved changes. Hide the bar with `toolbar=False`, leaving only the component palette, or extend it with your own controls through `toolbar_extra`, which places them in the bar's actions in both modes. Small text buttons match the built-in actions:
 
 ```python
-import panel_material_ui as pmui
+import panel as pn
 
-share = pmui.Button(label="Share", icon="share", variant="text", size="small")
+share = pn.ui.Button(label="Share", icon="share", variant="text", size="small")
 editor = FlowDash(components, toolbar_extra=[share])
 ```
 
-The *Split* tab (`mode="split"`) shows the canvas and the tile grid side by side with a draggable divider. Selecting a component on either side selects it on the other and in the inspector (clicking, dragging or resizing a tile whose node is out of view pans the canvas to it), and components added or removed on the canvas appear on the grid straight away. Tiles can be dragged, resized and hidden on the grid there as in the *Layout* tab, or sized from the inspector's *Tile* tab. The grid arranges the dashboard's main layout fitted to the pane, so what you arrange is the dashboard's own layout rather than one for a narrow screen. Collapsing a side with the divider's arrows switches to the tab of the side that is left. The browser remembers the pane sizes and whether the Split tab was last used, and the inspector folds to its strip where it would leave the two panes less than 980 px together; a dot on the strip shows that something is selected.
+Set `mode="dashboard", split=True` to show the canvas and the tile grid side by side with a draggable divider. Selecting a component on either side selects it on the other and in the inspector (clicking, dragging or resizing a tile whose node is out of view pans the canvas to it), and components added or removed on the canvas appear on the grid straight away. Tiles can be dragged, resized and hidden on the grid there as in the *Layout* tab, or sized from the inspector's *Tile* tab. The grid arranges the dashboard's main layout fitted to the pane, so what you arrange is the dashboard's own layout rather than one for a narrow screen. Collapsing a side with the divider's arrows switches to the tab of the side that is left. The browser remembers the pane sizes and whether the split was open, and the inspector folds to its strip where it would leave the two panes less than 980 px together; a dot on the strip shows that something is selected.
 
 Components registered with `sidebar=True` are kept out of the tile grid and
 shown as controls above the tiles, or in a panel to their left with
@@ -303,7 +304,7 @@ editor = FlowDash(components, controls_bar=False)
 sidebar = pn.Column()
 editor.param.watch(lambda e: sidebar.param.update(objects=list(e.new)), "sidebar")
 
-pmui.Page(main=[editor], sidebar=[sidebar]).servable()
+pn.ui.Page(main=[editor], sidebar=[sidebar]).servable()
 ```
 
 In full screen the editor fills the screen with the tiles and the controls bar
@@ -334,7 +335,7 @@ from panel_flowdash.util import page_dialog
 
 def app():
     editor = FlowDash(components, include_page_dialog=False)
-    return pmui.Page(main=[editor, page_dialog()])
+    return pn.ui.Page(main=[editor, page_dialog()])
 ```
 
 The dialog belongs to the session that is current when the editor is built, so construct `FlowDash` inside the function Panel calls per session, not at import time.
@@ -344,14 +345,14 @@ The dialog belongs to the session that is current when the editor is built, so c
 `FlowDashApp` lays out the page itself, so an app that wraps it has nowhere to put a `Dialog` of its own: in the page header, which Material UI recolors for its own palette in most navigation layouts, it would not match the page. Append it to `FlowDashApp.overlay` instead, a layout placed beside the main content of every page (dashboards, Browse, Ask, admin and your own sections) in the page's palette, so the dialog opens over the page and follows the light and dark theme:
 
 ```python
-import panel_material_ui as pmui
+import panel as pn
 
 from panel_flowdash.app import FlowDashApp
 
 
 def app():
     flowdash = FlowDashApp(project_dir="my_project")
-    about = pmui.Dialog("Built by the data team.", title="About", open=False)
+    about = pn.ui.Dialog("Built by the data team.", title="About", open=False)
     flowdash.overlay.append(about)
     return flowdash
 ```

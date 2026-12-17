@@ -1,0 +1,14 @@
+.k .card-head { display: flex; align-items: flex-start; gap: 12px; }
+.k .avatar { width: 36px; height: 36px; border-radius: 8px; color: #fff; font-weight: 500;
+  display: flex; align-items: center; justify-content: center; font-size: 1rem; flex: 0 0 auto; }
+.k .who { flex: 1 1 auto; min-width: 0; }
+.k .who b { font-weight: 500; font-size: 1rem; display: block; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.k .who .line { display: flex; align-items: center; flex-wrap: wrap; column-gap: 8px; row-gap: 2px; }
+.k .who .small { white-space: nowrap; }
+.k .who .chip { margin: 0; }
+.k .detail { display: flex; align-items: center; flex-wrap: wrap; column-gap: var(--fd-space-3, 8px);
+  row-gap: var(--fd-space-1, 2px); margin-top: 12px; color: var(--mui-palette-text-secondary); min-width: 0; }
+.k .detail code { overflow-wrap: anywhere; }
+.k .detail .ends { white-space: nowrap; }
+.k .detail code { color: var(--mui-palette-text-primary); }

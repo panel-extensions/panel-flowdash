@@ -7,7 +7,6 @@ import re
 import weakref
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -18,11 +17,12 @@ from panel_flowdash.registry import register
 from panel_flowdash.selection import SelectionFilter
 from panel_flowdash.text_components import TEXT_COMPONENTS
 from panel_flowdash.tool_node import TOOL_COMPONENTS
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
 from panel_flowdash.ui.number_widgets import format_problem, thresholds_problems
 from panel_flowdash.views import VIEW_COMPONENTS
 
 _COMMON_CONFIG = ["label", "description", "min_widget_width"]
-_SLIDER_FORMAT = pmui.FloatSlider.param.format.default
+_SLIDER_FORMAT = pn.ui.FloatSlider.param.format.default
 _INT_FORMAT = "0"
 _COLORS = ["primary", "secondary", "success", "warning", "danger"]
 _ISO_DATE = r"^(\d{4}-\d{2}-\d{2})?$"
@@ -190,7 +190,7 @@ class Select(_OptionsWidget):
     _widget_config = ("searchable", "variant", "size")
 
     def _build_widget(self):
-        return pmui.Select(sizing_mode="stretch_width")
+        return pn.ui.Select(sizing_mode="stretch_width")
 
     @param.output(param.Parameter)
     @param.depends("value")
@@ -237,7 +237,7 @@ class MultiChoice(_OptionsWidget):
     _converted_config = ("max_items",)
 
     def _build_widget(self):
-        return pmui.MultiChoice(sizing_mode="stretch_width")
+        return pn.ui.MultiChoice(sizing_mode="stretch_width")
 
     def _sync_widget(self, *events):
         super()._sync_widget(*events)
@@ -300,12 +300,12 @@ class RadioGroup(_OptionsWidget):
 
     def _build_widget(self):
         if self.style == "buttons":
-            return pmui.RadioButtonGroup(sizing_mode="stretch_width")
-        return pmui.RadioBoxGroup(sizing_mode="stretch_width")
+            return pn.ui.RadioButtonGroup(sizing_mode="stretch_width")
+        return pn.ui.RadioBoxGroup(sizing_mode="stretch_width")
 
     def _sync_widget(self, *events):
         super()._sync_widget(*events)
-        if isinstance(self._widget, pmui.RadioButtonGroup):
+        if isinstance(self._widget, pn.ui.RadioButtonGroup):
             self._widget.orientation = self.orientation
         else:
             self._widget.inline = self.orientation == "horizontal"
@@ -439,7 +439,7 @@ class Slider(_BoundedSlider):
     value = param.Number(default=0)
 
     def _build_widget(self):
-        return pmui.FloatSlider(
+        return pn.ui.FloatSlider(
             start=min(self.default_start, self.default_end),
             end=max(self.default_start, self.default_end),
             value=self.default_value,
@@ -514,7 +514,7 @@ class RangeSlider(_BoundedSlider):
     value = param.Range(default=(0, 100))
 
     def _build_widget(self):
-        return pmui.RangeSlider(
+        return pn.ui.RangeSlider(
             start=0,
             end=100,
             value=(0, 100),
@@ -580,7 +580,7 @@ class NumberInput(_NumberWidget):
     _widget_config = ("variant", "size")
 
     def _build_widget(self):
-        return pmui.FloatInput(value=self.default_value, step=1, sizing_mode="stretch_width")
+        return pn.ui.FloatInput(value=self.default_value, step=1, sizing_mode="stretch_width")
 
     def __init__(self, **params):
         params.setdefault("value", params.get("default_value", 0))
@@ -662,7 +662,7 @@ class Toggle(_WidgetComponent):
         super().__init__(**params)
 
     def _build_widget(self):
-        widget = pmui.Checkbox if self.style == "checkbox" else pmui.Switch
+        widget = pn.ui.Checkbox if self.style == "checkbox" else pn.ui.Switch
         return widget(value=self._value, sizing_mode="stretch_width")
 
     @param.depends("default_value", watch=True)
@@ -722,7 +722,7 @@ class TextInput(_WidgetComponent):
         super().__init__(**params)
 
     def _build_widget(self):
-        return pmui.TextInput(value=self._value, sizing_mode="stretch_width")
+        return pn.ui.TextInput(value=self._value, sizing_mode="stretch_width")
 
     def _link_widget(self):
         super()._link_widget()
@@ -840,7 +840,7 @@ class DateRange(_WidgetComponent):
     _widget_config = ("variant", "size")
 
     def _build_widget(self):
-        return pmui.DateRangePicker(sizing_mode="stretch_width")
+        return pn.ui.DateRangePicker(sizing_mode="stretch_width")
 
     def __init__(self, **params):
         super().__init__(**params)
@@ -948,79 +948,6 @@ def _format_number(value: float, spec: str) -> str:
     if float(value).is_integer():
         return f"{value:,.0f}"
     return f"{value:,.2f}"
-
-
-# Material UI defines its palette variables only where its theme is applied,
-# so each has a fallback that reads well on light and dark backgrounds.
-_KPI_CSS = """
-:host {
-  container-type: inline-size;
-  --fd-kpi-muted: var(--mui-palette-text-secondary, color-mix(in srgb, currentColor 65%, transparent));
-}
-.fd-kpi {
-  box-sizing: border-box;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  font-family: var(--mui-font-family, inherit);
-  color: var(--mui-palette-text-primary, inherit);
-}
-.fd-kpi-label {
-  /* Clear of the notes an untitled tile floats in its top-right corner, past the tile's own padding. */
-  margin-right: max(0px, calc(var(--fd-tile-corner-width, 0px) - 12px));
-  font-size: 0.75rem;
-  font-weight: 500;
-  letter-spacing: 0.08em;
-  line-height: 1.6;
-  text-transform: uppercase;
-  color: var(--fd-kpi-muted);
-}
-.fd-kpi-label, .fd-kpi-value, .fd-kpi-delta {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-@container (max-width: 200px) {
-  .fd-kpi-label {
-    white-space: normal;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-height: 1.4;
-  }
-}
-.fd-kpi-value {
-  font-size: clamp(1.5rem, 13cqi, 3rem);
-  font-weight: 500;
-  line-height: 1.2;
-  font-variant-numeric: tabular-nums;
-}
-.fd-kpi-empty {
-  color: var(--fd-kpi-muted);
-}
-.fd-kpi-delta {
-  font-size: 0.8125rem;
-  line-height: 1.5;
-  color: var(--fd-kpi-muted);
-}
-.fd-kpi-change {
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-.fd-kpi-good {
-  color: var(--mui-palette-success-main, #2e9d4a);
-}
-.fd-kpi-bad, .fd-kpi-problem {
-  color: var(--mui-palette-error-main, #d84a3a);
-}
-.fd-kpi-problem {
-  font-size: 0.75rem;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-"""
 
 
 def check_kpi(config, inputs):
@@ -1169,8 +1096,8 @@ class KPI(Viewer):
         self._aggregated = None
         super().__init__(**params)
         # As tall as its text, so the dashboard grid sizes a KPI's tile to it.
-        self._pane = pn.pane.HTML(
-            self._html(), stylesheets=[_KPI_CSS], sizing_mode="stretch_width", margin=0
+        self._pane = AssetHTML(
+            self._html(), stylesheets=[AssetSheet("kpi")], sizing_mode="stretch_width", margin=0
         )
 
     def _resolved_value(self) -> float | None:
@@ -1304,30 +1231,6 @@ _SAFE_URL = re.compile(
     re.IGNORECASE,
 )
 
-_IMAGE_CSS = """
-:host {
-  min-height: 60px;
-}
-.fd-image {
-  box-sizing: border-box;
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.fd-image img {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-.fd-image-empty {
-  font-family: var(--mui-font-family, inherit);
-  font-size: 0.875rem;
-  color: var(--mui-palette-text-secondary, color-mix(in srgb, currentColor 65%, transparent));
-}
-"""
-
 
 def safe_image_url(url: str) -> str | None:
     """Return *url* when it is an http(s), relative or base64 image data URL, else None."""
@@ -1371,8 +1274,8 @@ class Image(Viewer):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self._pane = pn.pane.HTML(
-            self._html(), stylesheets=[_IMAGE_CSS], sizing_mode="stretch_both", margin=0
+        self._pane = AssetHTML(
+            self._html(), stylesheets=[AssetSheet("image")], sizing_mode="stretch_both", margin=0
         )
         self._follow_editor()
 

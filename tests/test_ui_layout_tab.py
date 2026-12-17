@@ -8,7 +8,6 @@ from panel.viewable import Viewer
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui import inspector
-from panel_flowdash.ui.layout_panel import GRID_EDIT_CSS
 from panel_flowdash.ui.status_bar import select_on_canvas
 from panel_flowdash.ui.tile_layout import (
     HIDDEN,
@@ -214,9 +213,9 @@ class TestSidecarInLayout:
 
 
 class TestLayoutGrid:
-    async def test_grid_styles_its_edit_handles(self, editor):
+    async def test_grid_styles_its_edit_handles(self, served_stylesheets, editor):
         editor.mode = "dashboard"
-        assert GRID_EDIT_CSS in editor._tile_grid.stylesheets
+        assert "/assets/grid-edit.css" in editor._tile_grid.stylesheets
         assert editor._tile_grid.editable
 
 

@@ -12,10 +12,10 @@ from __future__ import annotations
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
 
+from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.sidecar import FOLDED_WIDTH
 
 if t.TYPE_CHECKING:
@@ -29,9 +29,9 @@ UNFOLD_LABEL = "Show components"
 FOLDED_CLASS = "fd-palette-folded"
 
 
-def fold_button() -> pmui.IconButton:
+def fold_button() -> pn.ui.IconButton:
     """Return the button folding the palette, for the palette's header."""
-    return pmui.IconButton(
+    return pn.ui.IconButton(
         icon="keyboard_double_arrow_left",
         description=FOLD_LABEL,
         size="small",
@@ -99,7 +99,7 @@ class PaletteDrawer(param.Parameterized):
         palette: ComponentPalette,
         *,
         width: int,
-        fold_button: pmui.IconButton,
+        fold_button: pn.ui.IconButton,
         **params,
     ):
         super().__init__(**params)
@@ -108,7 +108,7 @@ class PaletteDrawer(param.Parameterized):
         uid = f"{id(self):x}"
         self.fold_button = fold_button
         fold_button.css_classes = [*fold_button.css_classes, f"fd-palette-fold-{uid}"]
-        self.unfold_button = pmui.IconButton(
+        self.unfold_button = pn.ui.IconButton(
             icon="keyboard_double_arrow_right",
             description=UNFOLD_LABEL,
             size="small",
@@ -117,7 +117,7 @@ class PaletteDrawer(param.Parameterized):
             css_classes=[f"fd-palette-unfold-{uid}"],
         )
         self._region = region = palette.__panel__()
-        region.css_classes = [*region.css_classes, f"fd-palette-region-{uid}"]
+        region.css_classes = [*region.css_classes, "fd-palette-region", f"fd-palette-region-{uid}"]
         palette.search.css_classes = [*palette.search.css_classes, f"fd-palette-search-{uid}"]
         self._attached = True
         self.bridge = PaletteFoldBridge(uid=uid, on_open=lambda: self.toggle(True, focus=True))
@@ -132,9 +132,7 @@ class PaletteDrawer(param.Parameterized):
             margin=0,
             styles={"border-right": "1px solid var(--mui-palette-divider, #e0e0e0)"},
             # Folded by a class, so the palette's own visibility stays the sheet's to use.
-            stylesheets=[
-                f":host(.{FOLDED_CLASS}) .fd-palette-region-{uid} {{ display: none !important; }}",
-            ],
+            stylesheets=[stylesheet("palette-fold")],
         )
         self._sync()
 

@@ -28,7 +28,7 @@ def _grid_pane(editor) -> list:
 class TestControlsInTheSplit:
     def test_left_controls_sit_above_the_grid_in_the_split(self):
         editor = _editor(controls_position="left")
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         controls = editor._view_controls
         pane = _grid_pane(editor)
         assert controls._row in pane and controls._row.visible
@@ -38,7 +38,7 @@ class TestControlsInTheSplit:
 
     def test_switching_to_left_in_the_split_keeps_the_controls(self):
         editor = _editor()
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         editor.settings.controls_position = "left"
         controls = editor._view_controls
         assert controls._row in _grid_pane(editor)
@@ -47,7 +47,7 @@ class TestControlsInTheSplit:
 
     def test_leaving_the_split_restores_the_left_panel(self):
         editor = _editor(controls_position="left")
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         editor.split = False
         controls = editor._view_controls
         assert editor._workspace_area.objects[0] is controls._left_row
@@ -146,7 +146,12 @@ class TestHoldingTheControls:
 
 def test_a_viewer_of_a_split_workspace_gets_a_sidebar_added_after_the_grid():
     editor = FlowDash(
-        COMPONENTS, notifications=False, mode="split", editable=False, controls_position="left"
+        COMPONENTS,
+        notifications=False,
+        mode="dashboard",
+        split=True,
+        editable=False,
+        controls_position="left",
     )
     for component in (MAP, CHART):
         editor.add_component(component)

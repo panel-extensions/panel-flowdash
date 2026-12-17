@@ -3,63 +3,234 @@
 from __future__ import annotations
 
 import importlib.metadata
+import json
 import logging
 import os
 import pathlib
+import re
+import shutil
 import typing as t
+from dataclasses import dataclass
+from functools import cache, lru_cache
 
+import param
+from bokeh.document import Document
 from bokeh.embed.bundle import extension_dirs
 from bokeh.settings import settings as _settings
+from packaging.version import Version
 from panel.config import config
-from panel.io.proxy import normalize_root_path
-from panel.io.resources import EXTENSION_CDN, notebook_extension_url
+from panel.io.reload import watch
+from panel.io.resources import (
+    EXTENSION_CDN,
+    imported_stylesheet,
+    notebook_extension_url,
+    set_resource_mode,
+)
+from panel.io.save import save
 from panel.io.state import state
-from panel.util import base_version
-from panel_material_ui.base import MaterialUIComponent
+from panel.models.esm import ReactComponent
+from panel.pane import HTML
+from panel.reactive import Reactive
+from panel.ui.base import MaterialUIComponent
+from panel.viewable import Viewable
+from pyviz_comms import Comm
 
-if t.TYPE_CHECKING:
-    from bokeh.document import Document
-    from bokeh.model import Model
-    from pyviz_comms import Comm
+from panel_flowdash.routing import url_prefix
+from panel_flowdash.ui._material import CDN_DIST as MUI_CDN_DIST
 
 logger = logging.getLogger(__name__)
+
+_PACKAGE_PATH = pathlib.Path(__file__).parents[1]
 
 #: Where ``scripts/compile_components.py`` writes the bundles. Panel serves the
 #: directory at ``static/extensions/panel-flowdash/``, and the Jupyter server
 #: extension finds it from the package name without importing it.
-DIST_PATH = pathlib.Path(__file__).parents[1] / "dist"
+DIST_PATH = _PACKAGE_PATH / "dist"
 
 try:
     __version__ = importlib.metadata.version("panel-flowdash")
 except importlib.metadata.PackageNotFoundError:
     __version__ = "0.0.0"
-IS_RELEASE = __version__ == base_version(__version__)
 
-CDN_ROOT = os.environ.get("PANEL_FLOWDASH_CDN_ROOT", "https://cdn.holoviz.org/panel-flowdash/v")
-CDN_BASE = f"{CDN_ROOT}{base_version(__version__)}"
+_MUI_SIDECAR = "./static/extensions/panel-material-ui/panel-material-ui.bundle.js"
 
-#: Whether the bundles are on the CDN at ``CDN_BASE``. Nothing uploads them yet,
-#: so no mode loads them from there; once a release job uploads ``dist/``,
-#: flipping this routes the same modes to the CDN as panel-material-ui does:
-#: notebooks without the Jupyter server extension, Pyodide and a released
-#: server with ``--resources cdn``.
-CDN_ENABLED = False
+
+def _register_cdn(version: str) -> None:
+    """Register the versioned CDN root for releases when PANEL_FLOWDASH_CDN is enabled."""
+    if os.environ.get("PANEL_FLOWDASH_CDN", "").lower() not in ("1", "true", "yes"):
+        return
+    parsed = Version(version)
+    if version == "0.0.0" or parsed.epoch or len(parsed.release) != 3:
+        return
+    if parsed.is_devrelease or parsed.is_postrelease or parsed.local:
+        return
+    # Like panel-material-ui, the override includes the tag's leading v.
+    root = os.environ.get("PANEL_FLOWDASH_CDN_ROOT", "https://cdn.holoviz.org/panel-flowdash/v")
+    EXTENSION_CDN[DIST_PATH] = f"{root}{version}"
+
 
 extension_dirs["panel-flowdash"] = DIST_PATH
-if CDN_ENABLED:
-    EXTENSION_CDN[DIST_PATH] = CDN_BASE
+_register_cdn(__version__)
 
 
-def prefixed(path: str) -> str:
+def prefixed(path: str, doc: Document | None = None) -> str:
     """Return *path* anchored under the server's ``--prefix`` and ``--root-path``."""
-    base = normalize_root_path(state.base_url)
-    root = normalize_root_path(state._base_url)
-    if root and base != root and not base.startswith(f"{root}/"):
-        base = f"{root}{base}"
-    return f"{base}{path if path.startswith('/') else '/' + path}"
+    return f"{url_prefix(doc)}{path if path.startswith('/') else '/' + path}"
 
 
-class CompiledComponent(MaterialUIComponent):
+@lru_cache(maxsize=1)
+def _manifest(path: pathlib.Path, modified: int) -> dict[str, str]:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _server(doc: Document | None) -> bool:
+    return bool(doc and doc.session_context and doc.session_context.server_context)
+
+
+@cache
+def _warn_unserved() -> None:
+    logger.warning(
+        "FlowDash components cannot load JavaScript without a server or local files. "
+        "Use panel_flowdash.ui.compiled.save_offline and serve the directory over HTTP, "
+        "enable Panel's Jupyter server extension, or set PANEL_FLOWDASH_CDN=1 once "
+        "the assets for this release are published."
+    )
+
+
+def asset_url(path: pathlib.Path, doc: Document | None) -> str:
+    """Resolve a dist path for the document instead of the current browser route.
+
+    Outside a server, JavaScript needs a Jupyter endpoint, a registered CDN
+    or HTTP-served sidecars as written by save_offline.
+    """
+    name = path.relative_to(DIST_PATH).as_posix()
+    endpoint = f"static/extensions/panel-flowdash/{name}"
+    mode = _settings.resources(default="server")
+    served = _server(doc)
+    offline = mode == "inline" or config.inline
+    notebook = None if served or offline else notebook_extension_url(endpoint)
+    cdn = EXTENSION_CDN.get(DIST_PATH)
+    if cdn and not config.autoreload and not notebook and not offline:
+        if not served or mode == "cdn":
+            return f"{cdn}/{name}"
+    index = DIST_PATH / "manifest.json"
+    if config.autoreload:
+        watch(str(index))
+    digest = _manifest(index, index.stat().st_mtime_ns).get(name) if index.is_file() else None
+    if not digest or not path.is_file():
+        raise FileNotFoundError(
+            f"Missing FlowDash asset {name} or its entry in manifest.json. Run 'pixi run compile'."
+        )
+    url = prefixed(endpoint, doc) if served else notebook
+    if not url:
+        if path.suffix == ".js" and not isinstance(doc, _OfflineDocument):
+            _warn_unserved()
+        url = f"./{endpoint}"
+    return f"{url}?v={digest}"
+
+
+def save_offline(view: Viewable, filename: pathlib.Path) -> None:
+    """Save a component with local sidecars. Serve the directory over HTTP for module imports."""
+    doc = _OfflineDocument()
+    # Request a URL for pmui's own components too, then point them at the same
+    # bundle as the shims. Inlining their bundle would create a second React.
+    with config.set(inline=False, notebook_resources="cdn"), set_resource_mode("inline"):
+        doc.add_root(view.get_root(doc, Comm()))
+    for model in doc.select({"type": ReactComponent}):
+        if model.esm == MUI_CDN_DIST:
+            model.update(
+                esm=_MUI_SIDECAR,
+                css_bundle=_MUI_SIDECAR.removesuffix(".js") + ".css",
+                importmap={},
+            )
+    for name in ("panel-flowdash", "panel-material-ui"):
+        shutil.copytree(
+            extension_dirs[name], filename.parent / "static/extensions" / name, dirs_exist_ok=True
+        )
+    # The default template would add CDN links for the theme and favicons.
+    links = {"material_ui": False, "app_favicon": "", "apple_icon": ""}
+    save(doc, filename, resources="inline", template_variables=links)
+
+
+class _OfflineDocument(Document):
+    """A document for which save_offline supplies the JavaScript sidecars."""
+
+
+@dataclass(frozen=True)
+class AssetSheet:
+    """A packaged stylesheet that only an asset-aware component can resolve."""
+
+    name: str
+
+    def __post_init__(self) -> None:
+        """Accept only file stems within dist/css, never paths or URLs."""
+        if not re.fullmatch(r"[a-z0-9-]+", self.name):
+            raise ValueError(f"Invalid FlowDash stylesheet name: {self.name!r}")
+
+    def url(self, doc: Document | None) -> str | None:
+        """Return None when a standalone document needs inline CSS."""
+        url = asset_url(DIST_PATH / "css" / f"{self.name}.css", doc)
+        return None if url.startswith("./static/extensions/") else url
+
+    def text(self) -> str:
+        """Keep raw CSS available to standalone documents and hosts that combine sheets."""
+        return _css_text(self.name)
+
+
+@cache
+def _css_text(name: str) -> str:
+    return (DIST_PATH.parent / "css" / f"{name}.css").read_text(encoding="utf-8")
+
+
+def stylesheet(name: str) -> str:
+    """Resolve an ordinary Panel widget's instance stylesheet in the current session."""
+    sheet = AssetSheet(name)
+    return sheet.url(state.curdoc) or sheet.text()
+
+
+class AssetStylesheets(param.Parameterized):
+    """Resolve packaged instance stylesheets before Panel shares them by URL."""
+
+    stylesheets = param.List(
+        default=[],
+        item_type=(str, AssetSheet),
+        allow_refs=True,
+        nested_refs=True,
+        doc="""CSS strings, stylesheet URLs or packaged FlowDash sheets.""",
+    )
+
+    # Panel treats class _stylesheets as paths. Keep packaged sheets typed until
+    # the model's document is known, ahead of any caller overrides.
+    _asset_stylesheets: t.ClassVar[tuple[AssetSheet, ...]] = ()
+
+    def _process_param_change(self, params):
+        if self._asset_stylesheets and "stylesheets" in params:
+            params = {**params, "stylesheets": [*self._asset_stylesheets, *params["stylesheets"]]}
+        return super()._process_param_change(params)
+
+    def _resolve_stylesheets(self, properties, doc):
+        for i, sheet in enumerate(properties.get("stylesheets", [])):
+            if not isinstance(sheet, AssetSheet):
+                continue
+            url = sheet.url(doc)
+            properties["stylesheets"][i] = imported_stylesheet(url) if url else sheet.text()
+        super()._resolve_stylesheets(properties, doc)
+
+
+class AssetHTML(AssetStylesheets, HTML):
+    """HTML pane for packaged stylesheets, excluded from automatic pane selection."""
+
+    __abstract = True
+
+    # Sync sheets on the pane itself, not its wrapper Row, which only accepts strings.
+    _skip_layoutable = (*HTML._skip_layoutable, "stylesheets")
+
+    @property
+    def _synced_params(self) -> list[str]:
+        return [*super()._synced_params, "stylesheets"]
+
+
+class CompiledComponent(AssetStylesheets, MaterialUIComponent):
     """A MaterialUIComponent whose import map holds in any route it is first shown on.
 
     panel-material-ui points the import map at its bundle relative to the
@@ -94,37 +265,26 @@ class CompiledComponent(MaterialUIComponent):
                     os.fspath(bundle),
                 )
 
-    @classmethod
-    def _bundle_from_cdn(cls, comm: Comm | None = None) -> bool:
-        """Whether a document loads the bundles from the CDN, see ``CDN_ENABLED``."""
-        if not CDN_ENABLED or config.autoreload:
-            return False
-        if comm is None and IS_RELEASE and _settings.resources(default="server") == "cdn":
-            return True
-        endpoint = notebook_extension_url("static/extensions/panel-flowdash/") is not None
-        return bool((comm or state._is_pyodide) and not (config.inline or endpoint))
+    def _get_properties(self, doc):
+        props = super()._get_properties(doc)
+        if self._bundle is not None:
+            props.update(bundle="url", esm=asset_url(self._bundle, doc))
+        return props
 
-    def _get_model(
-        self,
-        doc: Document,
-        root: Model | None = None,
-        parent: Model | None = None,
-        comm: Comm | None = None,
-    ) -> Model:
-        model = super()._get_model(doc, root, parent, comm)
-        bundle = self._bundle_path
-        if bundle is not None and self._bundle_from_cdn(comm):
-            model.update(bundle="url", esm=f"{CDN_BASE}/{pathlib.Path(bundle).name}")
-        return model
+    def _setup_autoreload(self):
+        # Watch the manifest instead of letting Panel send raw JSX on source edits.
+        Reactive._setup_autoreload(self)
 
     @classmethod
     def _shared_bundle_url(cls, doc: Document | None, comm: Comm | None) -> str:
         url = super()._shared_bundle_url(doc, comm)
-        if "://" in url or url.startswith("/"):
+        if not _server(doc):
+            if config.inline or _settings.resources(default="server") == "inline":
+                return _MUI_SIDECAR
             return url
-        if not (doc and doc.session_context and doc.session_context.server_context):
+        if "://" in url or url.startswith("/"):
             return url
         path = url.removeprefix("./")
         while path.startswith("../"):
             path = path[3:]
-        return prefixed(path)
+        return prefixed(path, doc)

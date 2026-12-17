@@ -1,6 +1,6 @@
 """A counter component that provides a numeric value."""
 
-import panel_material_ui as pmui
+import panel as pn
 import param
 
 from panel_flowdash import register
@@ -23,7 +23,7 @@ class CounterConfig(param.Parameterized):
     config_schema=CounterConfig,
 )
 def app(config, instance_config):
-    widget = pmui.IntInput(
+    widget = pn.ui.IntInput(
         label=instance_config.param.label,
         value=10,
         start=instance_config.param.start,

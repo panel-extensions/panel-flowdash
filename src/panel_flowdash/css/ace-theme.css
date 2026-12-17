@@ -1,0 +1,7 @@
+.ace_editor .ace_marker-layer .ace_active-line,
+.ace_editor .ace_gutter-active-line {
+  background: var(--mui-palette-action-hover, rgba(0, 0, 0, 0.04)) !important;
+}
+.ace_editor .ace_marker-layer .ace_selection {
+  background: rgba(var(--mui-palette-primary-mainChannel, 0 114 181) / 0.3) !important;
+}

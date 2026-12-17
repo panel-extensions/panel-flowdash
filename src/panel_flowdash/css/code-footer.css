@@ -1,0 +1,29 @@
+.fd-code-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fd-text-sm, 0.75rem);
+  line-height: 16px;
+  color: var(--mui-palette-text-secondary, #666);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.fd-code-st {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 500;
+}
+.fd-st-ok { color: var(--mui-palette-success-main, #2e7d32); }
+.fd-st-err { color: var(--mui-palette-error-main, #d32f2f); }
+.fd-st-warn { color: var(--mui-palette-warning-main, #ed6c02); }
+.fd-mi {
+  font-family: "Material Icons";
+  font-size: 1rem;
+  line-height: 1;
+  font-feature-settings: "liga";
+}
+.fd-code-unsent {
+  color: var(--mui-palette-warning-main, #ed6c02);
+  font-weight: 500;
+}

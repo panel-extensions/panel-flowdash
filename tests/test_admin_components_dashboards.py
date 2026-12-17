@@ -93,6 +93,15 @@ def _dashboard(store, owner, title, *components):
     return model
 
 
+def test_the_used_by_links_are_under_the_prefix(sections, tmp_path, served_under):
+    served_under("/w/x")
+    store = MemoryAssetStore()
+    asset = _dashboard(store, ME, "Plant", MAP)
+    view = _section(_app(tmp_path, store=store), "components")
+    view.open_component(MAP)
+    assert f'href="/w/x/asset/{asset.asset_id}?edit=true"' in view._details.object
+
+
 class TestSection:
     def test_the_loader_checks_each_setting(self, sections):
         with pytest.raises(ProjectError) as info:

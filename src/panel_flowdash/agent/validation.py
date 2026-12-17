@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 import param
 
+from panel_flowdash.component_aliases import component_aliases
 from panel_flowdash.component_spec import ComponentSpec
 from panel_flowdash.dataflow_engine import _is_list_port, connection_type
 from panel_flowdash.input_literals import check_literal
@@ -81,7 +82,7 @@ class _Checker:
         self.restricted_edges = None if restricted_edges is None else list(restricted_edges)
         self.specs = specs
         self.settings_class = settings_class
-        self.aliases = dict(aliases or {})
+        self.aliases = component_aliases(specs) if aliases is None else aliases
         self.singletons = set(singletons)
         self.issues: list[Issue] = []
 
@@ -539,7 +540,8 @@ def validate_dashboard(
     settings_class
         The class of the dashboard settings.
     aliases
-        Former component ids mapped to current ones.
+        Former component ids mapped to current ones. Defaults to the aliases
+        declared by the supplied specs.
     controls
         The ids of the components shown in the controls bar rather than as tiles.
     singletons

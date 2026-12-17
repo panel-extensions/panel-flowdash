@@ -54,7 +54,6 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from panel_flowdash._deprecated import accepts_dashboard_id, accepts_old_keyword
 from panel_flowdash.project import ProjectError, SectionError, _retry_sharing, file_lock
 from panel_flowdash.secret_store import SecretError, check_secret, describe_secret, resolve_secret
 
@@ -736,9 +735,18 @@ class UsageLedger:
         return self.people_spent(model_id).get(user, 0.0) if user else 0.0
 
     def see(
-        self, user: str, groups: t.Iterable[str] = (), when: dt.datetime | None = None
+        self,
+        user: str,
+        groups: t.Iterable[str] = (),
+        when: dt.datetime | None = None,
+        *,
+        provider_groups: t.Iterable[str] = (),
     ) -> None:
-        """Note that *user*, a member of *groups*, opened the app."""
+        """Note that *user*, a member of *groups*, opened the app.
+
+        *provider_groups* are those of *groups* the sign-in provider and the
+        ``resolve_groups`` callback gave, which Admin > Users can't take away.
+        """
         try:
             with self._lock():
                 data = self._read()
@@ -749,6 +757,7 @@ class UsageLedger:
                     **(known if isinstance(known, dict) else {}),
                     "last_seen": (when or dt.datetime.now(dt.UTC)).isoformat(timespec="seconds"),
                     "groups": sorted(groups),
+                    "provider_groups": sorted(provider_groups),
                 }
                 self._write(data)
         except OSError as exc:
@@ -799,7 +808,6 @@ class UsageLedger:
         people = self._locked_read().get("people")
         return dict(people) if isinstance(people, dict) else {}
 
-    @accepts_dashboard_id
     def opened(self, asset_id: str, when: dt.datetime | None = None) -> None:
         """Note that someone opened the dashboard *asset_id*.
 
@@ -847,7 +855,6 @@ class UsageLedger:
                 result[asset_id] = {"last_opened": stamp}
         return result
 
-    @accepts_old_keyword("dashboard_ids", "asset_ids")
     def forget_dashboards(self, asset_ids: t.Iterable[str]) -> None:
         """Drop what is noted about the dashboards *asset_ids*, e.g. once deleted."""
         ids = set(asset_ids)

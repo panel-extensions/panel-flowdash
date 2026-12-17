@@ -1,0 +1,8 @@
+:host { position: relative; z-index: 1; height: 20px; margin-top: -10px !important; }
+:host::before {
+  content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 2px solid transparent;
+  transition: border-color 0.15s;
+}
+:host(:hover)::before, :host(:focus-within)::before {
+  border-top-color: var(--mui-palette-primary-main, #0072b5);
+}

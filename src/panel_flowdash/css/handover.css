@@ -1,0 +1,5 @@
+@media (max-width: 599.95px) { :host { bottom: 120px !important; } }
+:host-context(.dark), :host-context([data-mui-color-scheme="dark"]) {
+  background: var(--mui-palette-grey-800, #424242) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}

@@ -31,7 +31,6 @@ from functools import cache, partial
 from types import MappingProxyType
 
 import panel as pn
-import panel_material_ui as pmui
 import panel_reactflow as pr
 import param
 from panel.layout.base import ListLike
@@ -43,7 +42,6 @@ from panel_agents import RunState
 from panel_tiles import TileGrid
 
 from panel_flowdash import auto_layout, freshness
-from panel_flowdash._deprecated import accepts_dashboard_id
 from panel_flowdash.asset_store import (
     CHAT_KIND,
     DASHBOARD_KIND,
@@ -62,6 +60,7 @@ from panel_flowdash.asset_store import (
     normalize_description,
 )
 from panel_flowdash.auth import Permission
+from panel_flowdash.component_aliases import ComponentAliases, component_aliases, form_transform
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.component_settings import TURNED_OFF
 from panel_flowdash.component_spec import (
@@ -142,7 +141,6 @@ from panel_flowdash.placeholders import (
     placeholder_view,
     unresolved_summary,
 )
-from panel_flowdash.port_types import ANY, normalize_port_type
 from panel_flowdash.project import Project
 from panel_flowdash.registry import RegistryEntry
 from panel_flowdash.report import (
@@ -169,13 +167,12 @@ from panel_flowdash.turns import (
 )
 from panel_flowdash.ui import tile_layout
 from panel_flowdash.ui.code_panel import HEADER_HEIGHT, CodePanel
+from panel_flowdash.ui.compiled import AssetSheet, AssetStylesheets, stylesheet
 from panel_flowdash.ui.controls_bar import ControlsBar
 from panel_flowdash.ui.dashboard_bar import (
-    PHONE_BREAKPOINT,
     DashboardBar,
     breakpoint_for_width,
     fullscreen_toolbar,
-    hide_on_phone,
 )
 from panel_flowdash.ui.dialogs import (
     cancel_button,
@@ -184,7 +181,7 @@ from panel_flowdash.ui.dialogs import (
     primary_button,
 )
 from panel_flowdash.ui.dock_handle import DockHandle
-from panel_flowdash.ui.drag_guard import GRID_DRAG_CSS, DragGuard
+from panel_flowdash.ui.drag_guard import DragGuard
 from panel_flowdash.ui.global_filters import GlobalFilters
 from panel_flowdash.ui.inspect_sheet import (
     dataframe_preview,
@@ -200,7 +197,6 @@ from panel_flowdash.ui.inspect_sheet import (
 from panel_flowdash.ui.inspector import DATA, HISTORY, SPEC, TILE, Inspector
 from panel_flowdash.ui.layout_panel import (
     BAND_EDGES_MARKER,
-    GRID_EDIT_CSS,
     LayoutPanel,
     band_edges_css,
 )
@@ -334,6 +330,15 @@ PlacementReason = t.Literal["new", "load", "restore"]
 
 #: The component class method that adjusts a copy's config to the copy's new node names.
 RENAMED_HOOK = "__flowdash_renamed__"
+
+
+def component_registry(components, builtins: bool) -> dict[str, RegistryEntry]:
+    """Include built-ins unless the project already provides an entry under that id."""
+    registry = normalize_components(components)
+    if builtins:
+        for cid, entry in normalize_components(BUILTIN_COMPONENTS).items():
+            registry.setdefault(cid, entry)
+    return registry
 
 
 def _no_editor(data, schema, *, id, type, on_patch):
@@ -652,208 +657,6 @@ def _has_selection(selection: dict | None) -> bool:
     return bool(selection.get("nodes") or selection.get("edges"))
 
 
-# Touch targets on a phone.
-_FLOW_PHONE_CSS = (
-    f"@media (max-width: {PHONE_BREAKPOINT - 0.05}px) {{ "
-    ".react-flow__controls-button { width: 44px; height: 44px; } }"
-)
-
-_FLOW_STYLESHEET = """\
-/* A press on the empty canvas or its panels starts no text selection. */
-.react-flow__pane, .react-flow__panel, .react-flow__background {
-  -webkit-user-select: none;
-  user-select: none;
-}
-/* The canvas shares its height with the code panel docked under it. */
-:host(.fd-docked) .react-flow { min-height: 0 !important; height: 100% !important; }
-/* React Flow's own dark palette draws edges at #3e3e3e on #141414, close to invisible. */
-.react-flow.dark {
-  --xy-edge-stroke: var(--mui-palette-text-disabled, #8a8a8a);
-  --xy-edge-stroke-selected: var(--mui-palette-text-secondary, #b1b1b1);
-  --xy-connectionline-stroke: var(--mui-palette-text-secondary, #b1b1b1);
-}
-.react-flow.dark .react-flow__attribution {
-  background: var(--mui-palette-background-paper, var(--panel-background-color));
-  border-top-left-radius: 4px;
-}
-.react-flow.dark .react-flow__attribution a {
-  color: var(--mui-palette-text-secondary, #999);
-}
-.react-flow__node {
-  padding: 0;
-  border-radius: var(--fd-radius-md, 8px);
-  border: 1px solid var(--mui-palette-divider, var(--panel-border-color));
-  background-color: var(--mui-palette-background-paper, var(--panel-background-color));
-  box-shadow: 0 1px 2px var(--panel-shadow-color);
-  color: var(--mui-palette-text-primary, var(--panel-on-background-color));
-  font-size: var(--fd-text-md, 0.8125rem);
-  min-width: 140px;
-}
-/* Selection is an offset dashed ring, so it reads apart from the solid agent and failure
-   outlines that sit on the border and can show at the same time. React Flow removes the
-   outline of a focused node, which a clicked node is, so this needs its specificity. */
-.react-flow__node.selected,
-.react-flow__node.selectable.selected:is(:focus, :focus-visible) {
-  outline: 2px dashed var(--mui-palette-primary-main, var(--panel-primary-color));
-  outline-offset: 3px;
-}
-/* A node reached with the keyboard but not selected gets a quieter solid ring. */
-.react-flow__node.selectable:focus-visible:not(.selected) {
-  outline: 2px solid var(--mui-palette-text-secondary, currentColor);
-  outline-offset: 3px;
-}
-.react-flow.dark .react-flow__node.selected,
-.react-flow.dark .react-flow__node.selectable.selected:is(:focus, :focus-visible) {
-  outline-color: var(--mui-palette-primary-light, var(--mui-palette-primary-main));
-}
-/* Nodes show a compact card (see ui/node_card.py) that fills the node, so the
-   card's port labels line up with the handles ReactFlow spreads over its height. */
-.rf-node-content {
-  padding: 0;
-}
-.rf-node-label {
-  display: none;
-}
-/* The card has no controls, so pointer events reach the node to select and drag it. */
-.rf-node-view-wrapper,
-.rf-node-view-wrapper * {
-  pointer-events: none;
-}
-.react-flow__handle {
-  width: 10px;
-  height: 10px;
-  border: 2px solid var(--fd-hc, var(--mui-palette-primary-main, var(--panel-primary-color)));
-  background: var(--mui-palette-background-paper, var(--panel-background-color));
-}
-.react-flow.dark .react-flow__handle {
-  border-color: var(--fd-hc-dark, var(--fd-hc, var(--mui-palette-primary-main, var(--panel-primary-color))));
-}
-.react-flow__handle-right {
-  background: var(--fd-hc, var(--mui-palette-primary-main, var(--panel-primary-color)));
-}
-.react-flow.dark .react-flow__handle-right {
-  background: var(--fd-hc-dark, var(--fd-hc, var(--mui-palette-primary-main, var(--panel-primary-color))));
-}
-.react-flow__handle.fd-handle-optional {
-  border-style: dashed;
-}
-.react-flow__handle.fd-handle-missing {
-  border-color: var(--mui-palette-error-main, #d32f2f) !important;
-  box-shadow: 0 0 0 3px rgba(211, 47, 47, 0.22);
-}
-.react-flow.dark .react-flow__handle.fd-handle-missing {
-  border-color: var(--mui-palette-error-main, #ef5350) !important;
-  box-shadow: 0 0 0 3px rgba(239, 83, 80, 0.28);
-}
-.react-flow__handle.fd-handle-hidden {
-  opacity: 0;
-  pointer-events: none;
-}
-/* The popups stay on the canvas, never over the panels beside it. */
-:host {
-  overflow: hidden;
-}
-.rf-value-popup:has(.fd-popup-leftward) {
-  transform: translateX(-100%);
-}
-.react-flow__edge-textbg {
-  fill: var(--mui-palette-background-paper, var(--panel-background-color, #fff));
-  stroke: var(--mui-palette-primary-main, var(--panel-primary-color, #0072b5));
-  stroke-width: 1px;
-  rx: 9px;
-  ry: 9px;
-}
-.react-flow__edge-text {
-  fill: var(--mui-palette-text-primary, var(--panel-on-background-color, #222));
-  font-size: var(--fd-text-sm, 0.75rem);
-  font-weight: 500;
-}
-/* A failed edge's transform chip is filled in the error colour, so it reads as an issue. */
-.react-flow__edge:has(.react-flow__edge-path[style*="danger"]) .react-flow__edge-textbg {
-  fill: var(--mui-palette-error-main, #d32f2f);
-  stroke: none;
-}
-.react-flow__edge:has(.react-flow__edge-path[style*="danger"]) .react-flow__edge-text {
-  fill: var(--mui-palette-error-contrastText, #fff);
-}
-/* A group is drawn by its frame alone: the node around it gets none of a card's border,
-   surface or selection ring, and sizes to the frame rather than to what React Flow
-   measured its children to need, which leaves out the frame's padding. */
-.react-flow__node.react-flow__node-group,
-.react-flow__node.react-flow__node-group.selected,
-.react-flow__node.react-flow__node-group.selectable.selected:is(:focus, :focus-visible),
-.react-flow__node.react-flow__node-group.selectable:focus-visible:not(.selected) {
-  border: none;
-  background: transparent;
-  box-shadow: none;
-  outline: none;
-  min-width: 0;
-}
-.react-flow__node.react-flow__node-group {
-  width: auto !important;
-  height: auto !important;
-}
-.rf-group {
-  border-color: var(--mui-palette-divider, var(--panel-border-color));
-  border-radius: var(--fd-radius-md, 8px);
-}
-.rf-group--expanded {
-  box-sizing: content-box;
-  width: auto;
-  height: auto;
-}
-.react-flow__node-group.selectable:hover > .rf-group,
-.react-flow__node-group.selectable:focus-visible > .rf-group {
-  border-style: solid;
-  border-color: var(--mui-palette-text-secondary, currentColor);
-}
-.react-flow__node-group.selected > .rf-group,
-.react-flow__node-group.selected.selectable:hover > .rf-group {
-  border-style: solid;
-  border-color: var(--mui-palette-primary-main, var(--panel-primary-color));
-  box-shadow: 0 0 0 1px var(--mui-palette-primary-main, var(--panel-primary-color));
-}
-.react-flow.dark .react-flow__node-group.selected > .rf-group {
-  border-color: var(--mui-palette-primary-light, var(--mui-palette-primary-main));
-  box-shadow: 0 0 0 1px var(--mui-palette-primary-light, var(--mui-palette-primary-main));
-}
-/* A collapsed group shows each port's label and type beside its handle, as
-   node cards do, rather than only in the handle's tooltip. */
-.rf-group--collapsed {
-  min-width: 260px;
-}
-.fd-group-rows-1 > .rf-group--collapsed { min-height: 66px !important; }
-.fd-group-rows-2 > .rf-group--collapsed { min-height: 88px !important; }
-.fd-group-rows-3 > .rf-group--collapsed { min-height: 110px !important; }
-.fd-group-rows-4 > .rf-group--collapsed { min-height: 132px !important; }
-.fd-group-rows-5 > .rf-group--collapsed { min-height: 154px !important; }
-.fd-group-rows-6 > .rf-group--collapsed { min-height: 176px !important; }
-.fd-group-rows-7 > .rf-group--collapsed { min-height: 198px !important; }
-.fd-group-rows-8 > .rf-group--collapsed { min-height: 220px !important; }
-.fd-group-rows-9 > .rf-group--collapsed { min-height: 242px !important; }
-.fd-group-rows-10 > .rf-group--collapsed { min-height: 264px !important; }
-.fd-group-rows-11 > .rf-group--collapsed { min-height: 286px !important; }
-.fd-group-rows-12 > .rf-group--collapsed { min-height: 308px !important; }
-.rf-group--collapsed > .react-flow__handle[data-tooltip]::after {
-  opacity: 1;
-  background: none;
-  padding: 0;
-  color: var(--mui-palette-text-secondary, var(--panel-on-background-color));
-  font-size: var(--fd-text-sm, 0.75rem);
-  max-width: 180px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.rf-group--collapsed > .react-flow__handle-left[data-tooltip]::after {
-  left: calc(100% + 6px);
-  right: auto;
-}
-.rf-group--collapsed > .react-flow__handle-right[data-tooltip]::after {
-  right: calc(100% + 6px);
-  left: auto;
-}
-"""
-
 # A transformed edge is dashed in the accent color, so it reads as derived at a glance.
 _TRANSFORMED_EDGE_STYLE = {
     "stroke": "var(--panel-primary-color, #0072b5)",
@@ -919,9 +722,6 @@ _GROUP_PADDING = space(6)
 _REACTFLOW_GROUP_PADDING = 20
 _GROUP_FRAME_BORDER = 1
 _GROUP_FRAME_PAD = _GROUP_PADDING - _REACTFLOW_GROUP_PADDING - 2 * _GROUP_FRAME_BORDER
-_GROUP_FRAME_CSS = (
-    f".rf-group--expanded {{ padding: 0 {_GROUP_FRAME_PAD}px {_GROUP_FRAME_PAD}px 0; }}"
-)
 # The width of a node card's border on the canvas, top and bottom together.
 _CARD_BORDER = 2
 # The width of a collapsed group's card, as the canvas stylesheet sets it.
@@ -1302,18 +1102,6 @@ class _EditorCall:
         return f"_EditorCall({self._method!r})"
 
 
-class _ModeSelector(param.Selector):
-    """Selector for ``FlowDash.mode`` ('wiring' | 'dashboard') that accepts legacy ``'split'``."""
-
-    def __set__(self, obj, val):
-        if obj is not None and val == "split":
-            with param.parameterized.batch_call_watchers(obj):
-                super().__set__(obj, "dashboard")
-                obj.split = True
-            return
-        super().__set__(obj, val)
-
-
 class _AskRow(pn.Row):
     """The row holding the open surface, with the Ask dock on its left.
 
@@ -1452,6 +1240,10 @@ def _copy_graph(source: AssetModel, target: AssetModel):
     target.replace_nodes(copy.deepcopy(source.nodes()), copy.deepcopy(source.all_edges()))
     for name in _GRAPH_FIELDS:
         setattr(target, name, copy.deepcopy(getattr(source, name)))
+
+
+class ReactFlow(AssetStylesheets, pr.ReactFlow):
+    """Keep the class name used by panel-reactflow's compiled bundle."""
 
 
 class FlowDash(Viewer):
@@ -1757,14 +1549,12 @@ class FlowDash(Viewer):
         kept. None keeps versions however large they are.""",
     )
 
-    mode = _ModeSelector(
+    mode = param.Selector(
         default="wiring",
         objects=["wiring", "dashboard"],
         doc="""
         Which workspace is shown: 'wiring' for the ReactFlow canvas or
-        'dashboard' for the tile grid. Setting 'split' is accepted as a legacy
-        alias for ``mode='dashboard'`` with ``split=True``. Only meaningful
-        while `editable`.""",
+        'dashboard' for the tile grid. Only meaningful while `editable`.""",
     )
 
     split = param.Boolean(
@@ -2101,9 +1891,6 @@ class FlowDash(Viewer):
         params["settings"] = params.get("settings_class", type(self).settings_class)()
         # A tab or split the host asked for wins over the one remembered by the browser.
         self._restore_split = "mode" not in params and "split" not in params
-        if params.get("mode") == "split":
-            params["mode"] = "dashboard"
-            params.setdefault("split", True)
         # The canvas's node names with the ids they are for, see `node_names`.
         self._names_cache: tuple[frozenset[str], dict[str, str]] | None = None
         # What each tile's actions and provenance were last offered for, see `_sync_edited_tiles`.
@@ -2126,11 +1913,10 @@ class FlowDash(Viewer):
             self._view_ask = self.ask
         self.context = copy_context(self.context)
 
-        self._registry: dict[str, RegistryEntry] = normalize_components(self.components)
-        if self.include_builtin_components:
-            for app_id, entry in normalize_components(BUILTIN_COMPONENTS).items():
-                self._registry.setdefault(app_id, entry)
+        self._registry = component_registry(self.components, self.include_builtin_components)
         self._component_entries = {k: v for k, v in self._registry.items() if v.metadata.component}
+        if self.store is not None:
+            ComponentAliases(self._component_entries).migrate(self.store)
         self._component_specs: dict[str, ComponentSpec] = {}
         self._components_loaded = False
         self._failed_components: set[str] = set()
@@ -2504,26 +2290,7 @@ class FlowDash(Viewer):
         return [cid for cid in self._component_entries if cid in wanted]
 
     def _component_aliases(self) -> dict[str, str]:
-        """Map the former ids components declare with ``aliases`` to their current ids.
-
-        A registered id always wins over an alias, and of two components
-        claiming one alias the first in registry order wins.
-        """
-        aliases: dict[str, str] = {}
-        for app_id, entry in self._component_entries.items():
-            for alias in entry.metadata.aliases:
-                if alias in self._component_entries:
-                    continue
-                owner = aliases.setdefault(alias, app_id)
-                if owner != app_id:
-                    logger.warning(
-                        "Component alias '%s' is claimed by both '%s' and '%s'; using '%s'.",
-                        alias,
-                        owner,
-                        app_id,
-                        owner,
-                    )
-        return aliases
+        return component_aliases(self._component_entries)
 
     def _resolve_component_id(
         self, component_id: str, aliases: dict[str, str] | None = None
@@ -2866,7 +2633,7 @@ class FlowDash(Viewer):
     def _build_flow_canvas(self):
         node_types, node_editors = self._node_types_from_specs()
 
-        flow = pr.ReactFlow(
+        flow = ReactFlow(
             nodes=[],
             edges=[],
             node_types=node_types,
@@ -2885,7 +2652,7 @@ class FlowDash(Viewer):
             sizing_mode="stretch_both",
             min_height=_CANVAS_MIN_HEIGHT,
             css_classes=[f"fd-canvas-{id(self)}"],
-            stylesheets=[_FLOW_STYLESHEET, _GROUP_FRAME_CSS, _FLOW_PHONE_CSS],
+            stylesheets=[AssetSheet("canvas")],
             popup_trigger=self.popup_trigger,
             popup_hover_delay=self.popup_hover_delay,
             drop_types=[_PALETTE_DRAG_TYPE, _FILES_DROP_TYPE],
@@ -3466,7 +3233,7 @@ class FlowDash(Viewer):
         if value is None:
             return markdown_pane("*No value yet*", margin=0)
         if is_failure(value):
-            return pmui.Alert(
+            return pn.ui.Alert(
                 text_typography(failure_text(value), variant="body2", margin=0),
                 severity="error",
                 variant="outlined",
@@ -3493,7 +3260,7 @@ class FlowDash(Viewer):
                 head_pd = queryable.to_frame(limit=10).to_pandas()
                 cols = len(queryable.schema())
             except Exception as exc:
-                return pmui.Alert(
+                return pn.ui.Alert(
                     text_typography(
                         failure_text(param.ReactiveError(exc)), variant="body2", margin=0
                     ),
@@ -3642,7 +3409,7 @@ class FlowDash(Viewer):
             notice = f"Waiting for {', '.join(missing)}; the outputs may not be computed yet."
             objects.append(text_alert(notice, severity="info", margin=m(b=3)))
         objects.append(
-            pmui.Tabs(
+            pn.ui.Tabs(
                 *self._inspection_sections(instance_id, spec),
                 margin=0,
                 sizing_mode="stretch_width",
@@ -4245,7 +4012,7 @@ class FlowDash(Viewer):
         """Give a failure overlay a button that shows its node in the editor."""
         if not isinstance(view, FailureOverlay) or view.actions:
             return
-        button = pmui.Button(
+        button = pn.ui.Button(
             label="Show in editor",
             icon="account_tree",
             size="small",
@@ -5087,7 +4854,7 @@ class FlowDash(Viewer):
         bar.fullscreen_button.css_classes = [*bar.fullscreen_button.css_classes, toggle_class]
         # Wraps the editor's view once it is built; the bar's own button sits
         # inside it, the toolbar shows the health and an exit button.
-        self._fullscreen = pmui.Fullscreen(
+        self._fullscreen = pn.ui.Fullscreen(
             disabled=self.editable,
             placement="bottom-right",
             show_button=False,
@@ -5143,7 +4910,7 @@ class FlowDash(Viewer):
             self._workspace_area,
             self._panel_slot,
             sizing_mode="stretch_both",
-            stylesheets=[hide_on_phone(_SIDE_PANEL_CLASS)],
+            stylesheets=[stylesheet("side-panel")],
         )
         # Ask docked left of the dashboard or the report in view mode, resized by its right edge.
         self._ask_handle = DockHandle(
@@ -5940,7 +5707,11 @@ class FlowDash(Viewer):
                 min_height=320,
                 show_breakpoint_toolbar=False,
                 sizing_mode="stretch_both",
-                stylesheets=[tile_layout.GRID_CONTENT_CSS, GRID_EDIT_CSS, GRID_DRAG_CSS],
+                stylesheets=[
+                    stylesheet("grid-content"),
+                    stylesheet("grid-edit"),
+                    stylesheet("grid-drag"),
+                ],
                 css_classes=[self._grid_class],
             )
             self._tile__grid.param.watch(self._on_tile_layout, "layout")
@@ -6840,6 +6611,13 @@ class FlowDash(Viewer):
         finally:
             self._moving_code_dock = False
 
+    def _detach_code_panel(self, panel: CodePanel):
+        # Rebuilding a mounted split starts an Ace view in the outgoing dock
+        # that can interrupt undo in the new editor.
+        dock = self._code_dock if panel.dock == "sidecar" else self._inspector._spec_column
+        if dock is not None and panel._layout in dock.objects:
+            dock[:] = []
+
     def _on_code_dock_moved(self, event):
         if not self._moving_code_dock:
             # Moved with its button, as the person chose.
@@ -6849,8 +6627,8 @@ class FlowDash(Viewer):
             elif event.new == "sidecar" and self.code_panel_open:
                 self._show_spec_tab(self._code_panel.instance_id)
             self._sync_code_dock_side()
-        if self._code_dock.objects or self.code_panel_open:
-            self._place_code_panel()
+        # Even a closed panel can leave a note in the Spec tab pointing to its old dock.
+        self._place_code_panel()
         if self.code_panel_open and self._code_panel.dock == "bottom":
             # The canvas changes shape, so it may zoom out to keep the whole node in view.
             self._keep_in_view(self._code_panel.instance_id, keep_zoom=False)
@@ -6880,7 +6658,7 @@ class FlowDash(Viewer):
         panel = self._code_panel
         if panel.dock == "sidecar":
             self._code_dock[:] = []
-        elif not self._code_dock.objects:
+        elif self.code_panel_open and not self._code_dock.objects:
             self._code_dock[:] = [self._code_handle, panel]
         self._inspector.sync_spec_tab()
         self._sync_code_dock()
@@ -9204,7 +8982,7 @@ class FlowDash(Viewer):
         self._popout_request = request = object()
         open_dialog(
             self.node_name(instance_id),
-            pmui.LinearProgress(variant="indeterminate", sizing_mode="stretch_width"),
+            pn.ui.LinearProgress(variant="indeterminate", sizing_mode="stretch_width"),
             width="xlarge",
         )
 
@@ -9256,7 +9034,7 @@ class FlowDash(Viewer):
         else:
             caption = summarize_value(value)
             body = self._value_preview(value)
-        header = pmui.Typography(
+        header = pn.ui.Typography(
             caption, variant="caption", margin=(0, 0, 8, 0), sx={"color": "text.secondary"}
         )
         open_dialog(
@@ -10940,9 +10718,7 @@ class FlowDash(Viewer):
         if form is None or transform:
             return transform
         target = self._port_spec(target_id, target_port, output=False)
-        if target is None or normalize_port_type(connection_type(target)) not in (None, ANY):
-            return transform
-        return [{"op": "as", "type": form}]
+        return form_transform(form, target, transform)
 
     def _item_placeholder(self, item: AssetItem, component_id: str) -> Placeholder | None:
         """Return the placeholder to show instead of placing a saved item, or None to place it.
@@ -11113,7 +10889,6 @@ class FlowDash(Viewer):
             ids.append(item.instance_id)
         return ids
 
-    @accepts_dashboard_id
     def load(self, asset_id: str):
         """Load a dashboard from the configured store, by id or title."""
         if self.store is None:
@@ -11416,25 +11191,22 @@ class FlowDash(Viewer):
         nodes share a uid whichever versions are restored, in this session
         or a later one.
         """
-        from panel_flowdash import move
-
-        artifact = self._history.artifact if self._history.active else None
-        if self.store is None or artifact is None or not self._separate_uids:
+        if self.store is None or not self._history.active or not self._separate_uids:
             return []
         changes = []
         held: dict[str, set[str]] = {}
-        for version in artifact.versions:
-            metadata = version.metadata
-            args = metadata.get("args") or {}
-            if metadata.get("op") != move.MOVE_OP or not args.get("uids"):
-                continue
-            target_id = args.get("target")
-            if target_id not in held:
-                other = self.store._load_any(target_id)
-                held[target_id] = {i.uid for i in other.nodes()} if other is not None else set()
+        for args in self._history.move_args(model.asset_id):
+            target_id = args["target"]
             for iid, (uid, target_uid) in args["uids"].items():
                 item = model.node(iid)
-                if item is None or item.uid != uid or uid not in held[target_id]:
+                if item is None or item.uid != uid:
+                    continue
+                if target_id not in held:
+                    other = self.store._load_any(target_id)
+                    held[target_id] = (
+                        {i.uid for i in other.nodes()} if other is not None else set()
+                    )
+                if uid not in held[target_id]:
                     continue
                 item.uid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{model.asset_id}:{uid}"))
                 item.copied_from = {"asset": target_id, "uid": target_uid}
@@ -12003,7 +11775,7 @@ class FlowDash(Viewer):
         origins = {item.instance_id: item.origin for item in model.nodes()}
         notifications, self.notifications = self.notifications, self.notifications and notify
         try:
-            self._guard_restricted(model, reference)
+            model = self._prepare_import(model, reference)
         finally:
             self.notifications = notifications
         for item in model.nodes():
@@ -12291,8 +12063,11 @@ class FlowDash(Viewer):
             model.permission = current.permission
             model.revision = current.revision
         stored = self.store._load_any(current.asset_id) if current and self.store else None
-        self._guard_restricted(model, stored or current)
-        return model
+        return self._prepare_import(model, stored or current)
+
+    def _prepare_import(self, model: AssetModel, reference: AssetModel | None) -> AssetModel:
+        self._guard_restricted(model, reference)
+        return ComponentAliases(self._component_entries).resolve(model)
 
     def _restricted_ids(self, model: AssetModel, unknown: bool = False) -> set[str]:
         """Return the ids of the items of *model* whose component this session may not use.
@@ -12638,7 +12413,7 @@ class FlowDash(Viewer):
     def _show_save_conflict(self):
         """Offer to reload the stored dashboard or save the canvas as a copy."""
         keep = cancel_button("Keep editing")
-        reload = pmui.Button(label="Reload", color="error", variant="text")
+        reload = pn.ui.Button(label="Reload", color="error", variant="text")
         copy = primary_button("Save as copy")
         # Under threaded Panel two clicks can be dispatched concurrently, and a
         # second "Save as copy" must not create a second copy.

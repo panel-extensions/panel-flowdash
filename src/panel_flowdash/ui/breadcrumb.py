@@ -1,4 +1,4 @@
-"""The top bar's breadcrumb, built on ``panel_material_ui.NestedBreadcrumbs``.
+"""The top bar's breadcrumb, built on ``panel.ui.NestedBreadcrumbs``.
 
 The shell computes the trail from FlowDash's route table and any section's
 ``crumbs()`` hook, each segment with its link and its siblings. This module
@@ -14,9 +14,9 @@ from collections.abc import Callable
 from functools import partial
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 
+from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.menus import menu_stylesheets
 
 from .tokens import BREAKPOINTS
@@ -30,12 +30,6 @@ _SHORT_CHARS = 8
 # How long a trail the browser changed waits for the click that changed it, in ms.
 _RECONCILE_AFTER_MS = 300
 
-# On dashboard routes the dashboard lead sits right beside the trail, so the
-# breadcrumb shrinks without growing past its text; on other routes it fills
-# the free room so NestedBreadcrumbs' ResizeObserver sees siblings shrinking
-# back and steps the collapse ladder back up.
-_SHRINK = ":host { flex: 0 1 auto !important; min-width: 0 !important; }"
-_STRETCH = ":host { flex: 1 1 0 !important; min-width: 0 !important; }"
 
 _BREADCRUMB_SX: dict[str, t.Any] = {
     "fontSize": "var(--fd-text-lg, 0.875rem)",
@@ -77,14 +71,11 @@ _BREADCRUMB_SX: dict[str, t.Any] = {
 
 
 def build_items(
-    root: dict[str, t.Any] | None, segments: t.Sequence[dict[str, t.Any]]
+    segments: t.Sequence[dict[str, t.Any]],
 ) -> tuple[list[dict[str, t.Any]], tuple[int, ...] | None]:
-    """Build ``NestedBreadcrumbs`` ``(items, active)`` from *segments* (and optional *root*).
+    """Build ``NestedBreadcrumbs`` ``(items, active)`` from *segments*.
 
-    When *root* is None or empty, *segments[0]* is placed at depth 0 so the
-    trail starts at the asset kind or top-level destination and compact mode's
-    back arrow goes up to the parent segment (e.g. Dashboards). If an app sets
-    *root*, it is still prepended at depth 0 for backwards compatibility.
+    The trail starts at the asset kind or top-level destination.
     Ancestors without a route carry ``fallback_path`` pointing to the nearest
     navigable ancestor so clicking them (or the back arrow on a phone) still
     moves up rather than doing nothing.
@@ -92,9 +83,8 @@ def build_items(
     if not segments:
         return [], None
 
-    root_path = (root.get("path") or "/") if root else "/"
     fallbacks: list[str] = []
-    last_navigable = root_path
+    last_navigable = "/"
     for seg in segments:
         fallbacks.append(last_navigable)
         if seg.get("path"):
@@ -168,22 +158,11 @@ def build_items(
             child_items = [node]
             active_tail.append(0)
 
-    if root:
-        root_node: dict[str, t.Any] = {
-            "label": root.get("label") or "Home",
-            "path": root_path,
-        }
-        if root.get("href"):
-            root_node["href"] = root["href"]
-        if child_items:
-            root_node["items"] = child_items
-        return [root_node], (0, *reversed(active_tail))
-
     return child_items or [], tuple(reversed(active_tail))
 
 
 class Breadcrumb(pn.viewable.Viewer):
-    """The top bar's breadcrumb trail, backed by ``pmui.NestedBreadcrumbs``.
+    """The top bar's breadcrumb trail, backed by ``pn.ui.NestedBreadcrumbs``.
 
     Each segment is a dict with ``label``, ``path`` (the route its label opens,
     or None), ``href`` (the same route as a link, for a new tab), ``icon`` and
@@ -194,15 +173,6 @@ class Breadcrumb(pn.viewable.Viewer):
     segments = param.List(
         default=[],
         doc="The trail starting at the top-level destination, the current page last.",
-    )
-
-    root = param.Dict(
-        default=None,
-        allow_None=True,
-        doc=(
-            "Deprecated optional root prepended at depth 0. Left None by default "
-            "so the trail starts at the first segment; still honoured when set."
-        ),
     )
 
     compact = param.Boolean(
@@ -230,7 +200,7 @@ class Breadcrumb(pn.viewable.Viewer):
         # Bumped by every selection, click and route sync, so that a reconcile
         # scheduled before a newer one of them cannot put an old trail back.
         self._reconcile_epoch = 0
-        self._widget = pmui.NestedBreadcrumbs(
+        self._widget = pn.ui.NestedBreadcrumbs(
             items=[],
             active=None,
             auto_descend=False,
@@ -246,12 +216,15 @@ class Breadcrumb(pn.viewable.Viewer):
             min_width=0,
             align="center",
             sx=_BREADCRUMB_SX,
-            stylesheets=[_STRETCH if self.stretch else _SHRINK, *menu_stylesheets()],
+            stylesheets=[
+                stylesheet("breadcrumb-stretch" if self.stretch else "breadcrumb-shrink"),
+                *menu_stylesheets(),
+            ],
             visible=False,
         )
         self._widget.on_click(self._on_click)
         self._widget.param.watch(self._on_widget_state, ["active", "path"])
-        self.param.watch(self._sync_tree, ["segments", "root"])
+        self.param.watch(self._sync_tree, "segments")
         self.param.watch(self._sync_options, ["compact", "narrow_width", "visible", "stretch"])
         self._sync_tree()
         self._sync_options()
@@ -261,8 +234,8 @@ class Breadcrumb(pn.viewable.Viewer):
         return self._widget
 
     @property
-    def widget(self) -> pmui.NestedBreadcrumbs:
-        """The underlying ``pmui.NestedBreadcrumbs`` widget."""
+    def widget(self) -> pn.ui.NestedBreadcrumbs:
+        """The underlying ``pn.ui.NestedBreadcrumbs`` widget."""
         return self._widget
 
     @property
@@ -280,7 +253,7 @@ class Breadcrumb(pn.viewable.Viewer):
         self._navigate_callbacks.append(callback)
 
     def _sync_tree(self, *_events):
-        items, active = build_items(self.root, self.segments)
+        items, active = build_items(self.segments)
         self._expected_active = active
         self._reconcile_epoch += 1
         visible = self.visible and bool(items)
@@ -292,7 +265,10 @@ class Breadcrumb(pn.viewable.Viewer):
             self._syncing_widget = False
 
     def _sync_options(self, *_events):
-        sheet = [_STRETCH if self.stretch else _SHRINK, *menu_stylesheets()]
+        sheet = [
+            stylesheet("breadcrumb-stretch" if self.stretch else "breadcrumb-shrink"),
+            *menu_stylesheets(),
+        ]
         visible = self.visible and bool(self._widget.items)
         with pn.io.hold():
             updates: dict[str, t.Any] = {

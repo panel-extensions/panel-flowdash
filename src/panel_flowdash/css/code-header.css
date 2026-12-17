@@ -1,0 +1,15 @@
+:host { min-width: 0; }
+.fd-cp-title { display: flex; align-items: center; gap: 8px; height: 100%; white-space: nowrap;
+  overflow: hidden; }
+/* The component's name gives way before the node's. */
+.fd-cp-name { overflow: hidden; text-overflow: ellipsis; flex: 0 0.01 auto; min-width: 48px; }
+.fd-cp-kind { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fd-cp-icon { font-family: "Material Icons"; font-size: 1.25rem; line-height: 1;
+  font-feature-settings: "liga"; color: var(--mui-palette-text-secondary); }
+.fd-cp-name { font-family: var(--fd-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-weight: 600; font-size: var(--fd-text-lg, 0.875rem); color: var(--mui-palette-text-primary); }
+.fd-cp-kind { font-size: var(--fd-text-sm, 0.75rem); color: var(--mui-palette-text-secondary); }
+.fd-cp-dot { width: 8px; height: 8px; border-radius: 50%; flex: none;
+  background: var(--mui-palette-success-main, #2e7d32); }
+.fd-cp-dot.error { background: var(--mui-palette-error-main, #d32f2f); }
+.fd-cp-dot.pending { background: var(--mui-palette-warning-main, #ed6c02); }

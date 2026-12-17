@@ -3,7 +3,19 @@
 import importlib.metadata
 import warnings
 
-from panel_flowdash._deprecated import RENAMED_CLASSES, warn_renamed
+import panel as pn
+import param
+
+# Importing panel.ui selects MaterialUIDesign, which changes default margins.
+# Keep FlowDash's MaterialDesign without overriding a host's choice. Panel scopes
+# config assignments to the current session, so set the global default separately.
+_global_design = param.Parameterized.__getattribute__(pn.config, "design")
+if pn.state.curdoc is not None and pn.config.design is None:
+    pn.config.design = pn.ui.MaterialDesign
+if _global_design is None or _global_design is pn.ui.MaterialDesign:
+    param.Parameterized.__setattr__(pn.config, "design", pn.ui.MaterialDesign)
+
+from panel_flowdash._deprecated import warn_deprecated
 from panel_flowdash.asset_store import (
     AssetConflictError,
     AssetEdge,
@@ -145,12 +157,12 @@ from panel_flowdash.views import (
     vega_lite_default,
 )
 
-_OLD_NAMES = {old: new for new, old in RENAMED_CLASSES.items()}
+_OLD_NAMES = {"DashboardModel": "AssetModel", "DashboardStore": "AssetStore"}
 
 
 def __getattr__(name: str) -> object:
     if name in _OLD_NAMES:
-        warn_renamed(f"panel_flowdash.{name}", f"panel_flowdash.{_OLD_NAMES[name]}")
+        warn_deprecated(f"panel_flowdash.{name}", f"panel_flowdash.{_OLD_NAMES[name]}")
         return globals()[_OLD_NAMES[name]]
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 

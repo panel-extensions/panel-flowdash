@@ -20,7 +20,6 @@ import re
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
 from panel.viewable import Viewable
@@ -37,12 +36,13 @@ from panel_agents.components.answer_card import (
     table_html as _pa_table_html,
 )
 
+from panel_flowdash.ui._material import Reveal
 from panel_flowdash.ui.add_to_menu import AddTarget, AddToMenu
-from panel_flowdash.ui.chips import chip_sx
+from panel_flowdash.ui.compiled import AssetSheet, AssetStylesheets
 from panel_flowdash.ui.controls_bar import STICKY_CLASS
-from panel_flowdash.ui.tokens import TINT
 from panel_flowdash.util import run_locked
 from panel_flowdash.value_text import is_plain, safe_frame, safe_str
+from panel_flowdash.views.table import shows_rows
 
 #: The tabs a card may have, by key, with their labels and icons.
 TABS = {key: ANSWER_TABS[key] for key in ("chart", "number", "data", "sql")}
@@ -171,9 +171,25 @@ def answer_title(
     return name[:1].upper() + name[1:] if name else None
 
 
-def answer_kind(title: str, component_id: str, role: str | None, tabular: bool) -> str:
-    """Return the tab an answer shows itself on: ``"chart"``, ``"number"`` or ``"data"``."""
+def answer_kind(
+    title: str,
+    component_id: str,
+    role: str | None,
+    tabular: bool,
+    tags: t.Iterable[t.Any] = (),
+    *,
+    has_rows: bool = False,
+) -> str:
+    """Return the tab an answer shows itself on: ``"chart"``, ``"number"`` or ``"data"``.
+
+    A view that shows its input rows as they are (its component's *tags* say
+    so, see :func:`~panel_flowdash.views.table.shows_rows`) is shown on the
+    Data tab when the card *has_rows*: the tab formats them better than the
+    view does.
+    """
     if role == "view":
+        if has_rows and shows_rows(tags):
+            return "data"
         words = f"{title} {component_id}".lower()
         return "number" if any(w in words for w in _NUMBER_WORDS) else "chart"
     return "data" if tabular else "number"
@@ -207,37 +223,6 @@ def card_time(timestamp: float | None) -> str:
 # ----------------------------------------------------------------------
 # FlowDash extensions over panel_agents.AnswerCard
 # ----------------------------------------------------------------------
-
-
-# Placed is a status chip that also takes you to where the answer is.
-_PLACED_STATUS = chip_sx("status", tone="success")
-_PLACED_HOVER_BG = (
-    f"rgba(var(--mui-palette-success-mainChannel) / {TINT['selected'] + TINT['hover']})"
-)
-
-# ArtifactCell already frames the card with a border, radius and paper background,
-# so drop the inner frame; match FlowDash's 22 px tonal status chip on Placed.
-_FD_CARD_CSS = f"""
-:host {{ container-type: inline-size; }}
-.pa-answer-card-inner {{
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  overflow: visible;
-}}
-.pa-answer-card-status.MuiChip-root {{
-  height: {_PLACED_STATUS["height"]};
-  font-size: {_PLACED_STATUS["fontSize"]};
-  border-radius: {_PLACED_STATUS["borderRadius"]};
-  border: {_PLACED_STATUS["border"]};
-  background-color: {_PLACED_STATUS["bgcolor"]};
-  color: var(--mui-palette-success-text, var(--mui-palette-success-main));
-}}
-.pa-answer-card-status.MuiChip-root:hover,
-.pa-answer-card-status.MuiChip-root.Mui-focusVisible {{
-  background-color: {_PLACED_HOVER_BG};
-}}
-"""
 
 
 class SlotBridge(JSComponent):
@@ -313,14 +298,14 @@ class SlotBridge(JSComponent):
     """
 
 
-class AnswerCard(_BaseAnswerCard):
+class AnswerCard(AssetStylesheets, _BaseAnswerCard):
     """FlowDash's answer card built on :class:`panel_agents.AnswerCard`.
 
     Wires FlowDash's feed callbacks (*placed*, *primary*, *targets*, *add*,
     *refine*, *feedback*, *comment*, *slot*, *builds_on_key*) to
     :class:`panel_agents.AnswerCard`, gating every action on server-side state,
     wrapping tabular data with :func:`~panel_flowdash.value_text.safe_frame`,
-    and hosting FlowDash's lazy :class:`AddToMenu`, :class:`pmui.Reveal`
+    and hosting FlowDash's lazy :class:`AddToMenu`, :class:`Reveal`
     scroller and docked hover slot in ``overlay``.
     """
 
@@ -376,7 +361,7 @@ class AnswerCard(_BaseAnswerCard):
         self._builds_on_key = builds_on_key
         self._add_menu: AddToMenu | None = None
         self._add_menu_view: Viewable | None = None
-        self._scroller: pmui.Reveal | None = None
+        self._scroller: Reveal | None = None
         self._slot_bridge: SlotBridge | None = None
         self._overlay_row: pn.Row | None = None
         self._busy = False
@@ -392,7 +377,7 @@ class AnswerCard(_BaseAnswerCard):
         actions = (
             [AnswerAction("refine", "Refine", icon="edit_note")] if refine is not None else []
         )
-        params["stylesheets"] = [*params.get("stylesheets", []), _FD_CARD_CSS]
+        params["stylesheets"] = [*params.get("stylesheets", []), AssetSheet("answer-card")]
         params.setdefault(
             "css_classes",
             ["pa-answer-card", "answer-card", f"answer-card-kind-{kind}", *([key] if key else [])],
@@ -540,7 +525,7 @@ class AnswerCard(_BaseAnswerCard):
         if self._builds_on_key is None:
             return
         if self._scroller is None:
-            self._scroller = pmui.Reveal(settled=True, sticky_class=STICKY_CLASS)
+            self._scroller = Reveal(settled=True, sticky_class=STICKY_CLASS)
             self._sync_overlay()
         self._scroller.scroll_to(self._builds_on_key, highlight=False, block="nearest")
 

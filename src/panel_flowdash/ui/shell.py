@@ -7,12 +7,12 @@ import typing as t
 from urllib.parse import parse_qsl, urlencode
 
 import panel as pn
-import panel_material_ui as pmui
 from panel.custom import JSComponent
 
 # The app module imports this one; its route constants are only read at runtime.
 from panel_flowdash import app as app_module
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
+from panel_flowdash.routing import route_path, route_url
 from panel_flowdash.sidebar import (
     BreadcrumbSegment,
     SidebarAction,
@@ -22,7 +22,7 @@ from panel_flowdash.sidebar import (
 )
 from panel_flowdash.ui.breadcrumb import Breadcrumb
 from panel_flowdash.ui.chats import CHATS_ROUTE, CHATS_SECTION_ID, own_chats
-from panel_flowdash.ui.compiled import prefixed
+from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.dashboards import (
     DASHBOARD_ICON,
     DASHBOARDS_ROUTE,
@@ -98,33 +98,12 @@ def _match_url(
     return path_fallback
 
 
-# Align iconless menu entries with entries that carry an icon (such as "+ New").
-_RAIL_MENU_ALIGN_CSS = """
-.MuiMenu-list:has(.MuiIcon-root, .MuiSvgIcon-root) .MuiMenuItem-root:not(:has(.MuiIcon-root, .MuiSvgIcon-root))::before {
-  content: "";
-  display: inline-block;
-  width: 1em;
-  font-size: 1.5rem;
-  padding-right: 1.5em;
-  box-sizing: border-box;
-  flex-shrink: 0;
-}
-"""
-
-# Align iconless drawer entries inside an expanded section with entries that carry an icon.
-_DRAWER_ALIGN_CSS = """
-.MuiCollapse-root .MuiList-root:has(.MuiListItemIcon-root) .MuiListItemButton-root:not(:has(.MuiListItemIcon-root)) .MuiListItemText-root {
-  padding-left: 32px;
-}
-"""
-
-
 # The usage ledger preference remembering whether a person keeps the rail shown.
 RAIL_PREFERENCE = "rail"
 
-# Whether pmui.Page can hide its rail (Page.rail_open, panel-material-ui#866); the
+# Whether pn.ui.Page can hide its rail (Page.rail_open, panel-material-ui#866); the
 # rail toggle, its palette command and its remembered choice need it.
-RAIL_TOGGLE = "rail_open" in pmui.Page.param
+RAIL_TOGGLE = "rail_open" in pn.ui.Page.param
 
 # Material UI's sm breakpoint, below which the page moves its rail into the
 # sidebar drawer: the rail buttons show above it, the navigation list below it.
@@ -153,13 +132,6 @@ class UrlOpener(JSComponent):
         """Ask the browser to open *url* in a new tab."""
         self._send_msg({"type": "open_url", "url": url})
 
-
-_HIDE_WHEN_NARROW = (
-    f"@media (max-width: {NARROW_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
-)
-_HIDE_WHEN_WIDE = (
-    f"@media (min-width: {NARROW_BREAKPOINT}px) {{ :host {{ display: none !important; }} }}"
-)
 
 HEADER_SX = {
     # The items in the top bar adapt to its width, which is the window's.
@@ -257,7 +229,7 @@ class AppShell:
     def __init__(self, app: FlowDashApp):
         self._app = app
         location = pn.state.location
-        self._path = _normalize_pathname(location.pathname if location is not None else "")
+        self._path = route_path(location)
         self._search = _normalize_search(location.search if location is not None else "")
 
         self.breadcrumb = Breadcrumb()
@@ -269,9 +241,9 @@ class AppShell:
         self.dashboard_lead = pn.Row(margin=(0, 0, 0, 4), align="center", min_width=0)
         self.dashboard_actions = pn.Row(margin=0, align="center")
 
-        self.rail = pmui.NavigationRail(
+        self.rail = pn.ui.NavigationRail(
             items=[],
-            stylesheets=[_HIDE_WHEN_NARROW, _RAIL_MENU_ALIGN_CSS],
+            stylesheets=[stylesheet("off-phone"), stylesheet("rail-align")],
             on_click=self._on_rail_click,
         )
         self._section_visible_cache: dict[str, bool] = {}
@@ -279,22 +251,22 @@ class AppShell:
         self._section_items_cache: dict[str, list[SidebarItem]] = {}
         self._known_drawer_groups: set[str] = set()
         self._updating_nav_list = False
-        self._nav_list = pmui.MenuList(
+        self._nav_list = pn.ui.MenuList(
             items=[],
             dense=False,
             sizing_mode="stretch_width",
-            stylesheets=[_DRAWER_ALIGN_CSS],
+            stylesheets=[stylesheet("drawer-align")],
             # Marks its rows as destinations for the navigation progress.
             css_classes=[NAV_LIST_CLASS],
             on_click=self._on_nav_list_click,
         )
         self._nav_list.param.watch(self._on_nav_list_expanded, "expanded")
         self.nav_list = pn.Column(
-            pmui.Typography(app.title, variant="h6", margin=(8, 16, 8, 16)),
+            pn.ui.Typography(app.title, variant="h6", margin=(8, 16, 8, 16)),
             self._nav_list,
             sizing_mode="stretch_width",
             margin=0,
-            stylesheets=[_HIDE_WHEN_WIDE],
+            stylesheets=[stylesheet("phone-only")],
         )
         self._url_opener = UrlOpener()
         app._editor._dashboard_bar.param.watch(lambda _event: self._render_breadcrumb(), "layout")
@@ -347,10 +319,7 @@ class AppShell:
             self._path = _normalize_pathname(path)
             if search is None:
                 location = pn.state.location
-                same_path = (
-                    location is not None
-                    and _normalize_pathname(location.pathname or "") == self._path
-                )
+                same_path = location is not None and route_path(location) == self._path
                 self._search = _normalize_search(location.search or "") if same_path else ""
             else:
                 self._search = _normalize_search(search)
@@ -898,7 +867,7 @@ class AppShell:
 
     def _href(self, path: str) -> str:
         """Return *path* as a link the browser can open in a new tab, under the server's prefix."""
-        return path if _is_external_url(path) else prefixed(path)
+        return path if _is_external_url(path) else route_url(path)
 
     def _top_level_items(self, current_key: str | None) -> list[dict] | None:
         """Return the top-level destinations for the first segment's menu, in rail order."""

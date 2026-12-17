@@ -15,7 +15,6 @@ import io
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -81,7 +80,7 @@ class FeedbackAdmin(Viewer):
         self.editable = editable
         self._app: FlowDashApp | None = current_app()
         self._items: list[FeedbackItem] = []
-        self._rating = pmui.Select(
+        self._rating = pn.ui.Select(
             label="Rating",
             options={"All": ALL, **{label: key for key, label in RATINGS.items()}},
             value=ALL,
@@ -90,7 +89,7 @@ class FeedbackAdmin(Viewer):
             css_classes=["flowdash-feedback-rating"],
         )
         self._rating.link(self, value="rating", bidirectional=True)
-        self._state = pmui.Select(
+        self._state = pn.ui.Select(
             label="Status",
             options=STATES,
             value="open",
@@ -99,14 +98,14 @@ class FeedbackAdmin(Viewer):
             css_classes=["flowdash-feedback-state"],
         )
         self._state.link(self, value="state", bidirectional=True)
-        self._refresh = pmui.Button(
+        self._refresh = pn.ui.Button(
             label="Refresh",
             icon="refresh",
             variant="text",
             margin=0,
             on_click=lambda _e: self.refresh(),
         )
-        self._export = pmui.FileDownload(
+        self._export = pn.ui.FileDownload(
             callback=self._cases_file,
             filename=f"{DATASET_NAME}.yaml",
             label="Export reviewed as eval cases",
@@ -116,7 +115,7 @@ class FeedbackAdmin(Viewer):
             css_classes=["flowdash-feedback-export"],
         )
         self._count = caption("", styles={"white-space": "nowrap"})
-        self._alert = pmui.Alert(
+        self._alert = pn.ui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
         filters = toolbar(

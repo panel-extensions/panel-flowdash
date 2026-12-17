@@ -19,8 +19,9 @@ from __future__ import annotations
 
 import typing as t
 
-import panel_material_ui as pmui
+import panel as pn
 
+from panel_flowdash.ui.compiled import AssetSheet
 from panel_flowdash.ui.tokens import TINT, TYPE, px
 
 Role = t.Literal["filter", "scope", "status", "value"]
@@ -55,13 +56,7 @@ _ICON_PX = {"md": 18, "sm": 14}
 #: ``action.selected`` in both schemes. panel-agents uses the same variables in
 #: the picker's menu, so its selected option's icon and focus outlines take the
 #: text colour too, which keeps the menu neutral like the pill.
-MODEL_PILL_CSS = """
-:host {
-  --pa-model-primary: var(--mui-palette-text-primary);
-  --pa-model-primary-rgb: var(--mui-palette-text-primaryChannel, 0 0 0);
-  --pa-model-tone: var(--mui-palette-action-selectedOpacity, 0.08);
-}
-"""
+MODEL_PILL_CSS = AssetSheet("model-picker").text()
 
 
 def _tint(palette: str, alpha: float) -> str:
@@ -157,7 +152,7 @@ def chip(
     selected: bool | None = None,
     tone: Tone = "neutral",
     **params: t.Any,
-) -> pmui.Chip:
+) -> pn.ui.Chip:
     """Return a panel-material-ui Chip in *role*.
 
     *selected* defaults to True for a scope chip (its data is in scope) and
@@ -174,11 +169,11 @@ def chip(
         params["icon"] = "check" if selected else None
     classes = [*params.pop("css_classes", []), "fd-chip", f"fd-chip-{role}"]
     look = chip_look(role, selected=selected, tone=tone)
-    return pmui.Chip(label=label, css_classes=classes, **{**look, **params})
+    return pn.ui.Chip(label=label, css_classes=classes, **{**look, **params})
 
 
 def style_chip(
-    widget: pmui.Chip,
+    widget: pn.ui.Chip,
     role: Role = "filter",
     *,
     selected: bool | None = None,

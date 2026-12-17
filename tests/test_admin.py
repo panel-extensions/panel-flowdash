@@ -10,7 +10,6 @@ import types
 from types import SimpleNamespace
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 from panel.command.serve import Serve as PanelServe
 
@@ -248,7 +247,7 @@ class TestSections:
         self, tmp_path, sections, monkeypatch
     ):
         def limits_view(project, editable):
-            return pmui.Typography(f"Limits {editable}")
+            return pn.ui.Typography(f"Limits {editable}")
 
         module = types.ModuleType("fd_admin_ext")
         module.LIMITS = ProjectSection(
@@ -473,6 +472,19 @@ class TestValidation:
 
 
 class TestLocked:
+    @pytest.mark.parametrize(
+        ("mode", "split", "expected"),
+        [
+            ("dashboard", True, "split"),
+            ("dashboard", False, "layout"),
+            ("wiring", True, "dataflow"),
+        ],
+    )
+    def test_locked_edit_workspace(self, tmp_path, sections, mode, split, expected):
+        app = _app(tmp_path, editor_options={"mode": mode, "split": split})
+        general = _admin(app).view("general")
+        assert general._locked_values["edit_workspace"] == expected
+
     def test_settings_given_in_code_are_read_only_with_their_source(self, tmp_path, sections):
         (tmp_path / PROJECT_FILE).write_text("general:\n  home_dashboard: other\n")
         app = _app(
@@ -688,19 +700,19 @@ async def test_switching_admin_sections_keeps_the_docked_page_mounted(
     assert app._nav_row.objects == nav_row
 
 
-def test_a_toolbar_centres_its_items_and_keeps_its_own_styles():
-    from panel_flowdash.admin.kit import CENTRED_CSS, heading, toolbar
+def test_a_toolbar_centres_its_items_and_keeps_its_own_styles(served_stylesheets):
+    from panel_flowdash.admin.kit import heading, toolbar
 
     row = toolbar(
-        pn.pane.HTML("a"), pmui.Button(label="b"), styles={"gap": "8px"}, margin=(0, 0, 16, 0)
+        pn.pane.HTML("a"), pn.ui.Button(label="b"), styles={"gap": "8px"}, margin=(0, 0, 16, 0)
     )
-    assert CENTRED_CSS in row.stylesheets
+    assert "/assets/admin-center.css" in row.stylesheets
     assert row.styles == {"align-items": "center", "flex-wrap": "wrap", "gap": "8px"}
     assert row.margin == (0, 0, 16, 0)
     assert row.sizing_mode == "stretch_width"
     assert row.min_width == 0
     # A heading's aside, such as a caption or a button, sits on the heading's line.
-    assert CENTRED_CSS in heading("Models", pn.pane.HTML("note")).stylesheets
+    assert "/assets/admin-center.css" in heading("Models", pn.pane.HTML("note")).stylesheets
 
 
 def test_admin_page_and_toolbars_do_not_inherit_child_min_widths(tmp_path):
@@ -712,7 +724,7 @@ def test_admin_page_and_toolbars_do_not_inherit_child_min_widths(tmp_path):
     from .fake_sources import FakeRegistry
 
     # Wrapping toolbars must not sum fixed-width children into a Bokeh min_width floor.
-    filters = toolbar(*(pmui.Select(options=["a"], width=170) for _ in range(5)))
+    filters = toolbar(*(pn.ui.Select(options=["a"], width=170) for _ in range(5)))
     assert filters.get_root(Document()).min_width == 0
 
     # No section's content sets a min-width floor wider than a phone.

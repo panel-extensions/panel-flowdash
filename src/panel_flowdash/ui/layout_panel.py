@@ -12,10 +12,10 @@ import math
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tile_bands import (
     BASE,
@@ -34,64 +34,6 @@ if t.TYPE_CHECKING:
     from panel_flowdash.ui.tile_layout import OffGrid
 
 _SECTION_SX = {"color": "text.secondary", "fontWeight": 500}
-
-
-_ICON_CSS = """
-span { font-family: "Material Icons"; font-size: 1.25rem; line-height: 1;
-  font-feature-settings: "liga"; color: var(--mui-palette-text-secondary); }
-"""
-
-
-# Applied to the tile grid. TileGrid hides its handles outside edit mode, and
-# the Split tab hides them too, so only the grid in the Layout tab shows them. The handles are faint icons by
-# default; here every tile gets a dashed frame, a drag pill at the top and a
-# resize grip in the corner that stay visible. The tiles keep the padding they
-# have in view mode, where TileGrid draws no card, so content does not move
-# when the dashboard switches between arranging and viewing.
-GRID_EDIT_CSS = """
-:host {
-  --tile-padding: 0px;
-}
-.muuri-grid:not(.muuri-no-handles) .muuri-grid-item {
-  outline: 1px dashed var(--mui-palette-divider, rgba(127, 127, 127, 0.5));
-  outline-offset: 2px;
-}
-.muuri-grid:not(.muuri-no-handles) .muuri-grid-item:hover {
-  outline: 2px solid var(--mui-palette-primary-main, #0072b5);
-}
-.muuri-handle { opacity: 0.7 !important; }
-.muuri-grid-item:hover .muuri-handle, .muuri-handle:focus { opacity: 1 !important; }
-.muuri-handle.drag {
-  top: 4px;
-  left: calc(50% - 18px);
-  width: 36px;
-  height: 16px;
-  padding: 2px 9px;
-  box-sizing: border-box;
-  border-radius: 8px;
-  -webkit-mask-image: none;
-  mask-image: none;
-  color: var(--mui-palette-text-secondary, rgba(0, 0, 0, 0.6));
-  background: radial-gradient(circle, currentColor 1.2px, transparent 1.6px) center / 6px 6px
-      repeat content-box,
-    var(--mui-palette-action-selected, rgba(127, 127, 127, 0.16));
-}
-.muuri-handle.resize {
-  width: 18px;
-  height: 18px;
-  bottom: 2px;
-  right: 2px;
-  background-color: var(--mui-palette-primary-main, #0072b5);
-}
-.muuri-grid:not(.muuri-no-handles) .muuri-grid-item.muuri-selected {
-  outline: 2px solid var(--mui-palette-primary-main, #0072b5);
-  outline-offset: 5px;
-}
-.muuri-grid.muuri-constrained { outline: none; border-radius: 0; }
-:host(.fd-split-preview) .muuri-handle { display: none !important; }
-:host(.fd-split-preview) .muuri-grid .muuri-grid-item:not(:hover):not(.muuri-selected) { outline: none; }
-"""
-
 
 # The components off the grid listed at most, so a large dashboard's list stays quick to build.
 MAX_OFF_GRID = 20
@@ -133,12 +75,12 @@ def band_edges_css(width: float | None) -> str:
 """
 
 
-def _caption(text: str, **kwargs) -> pmui.Typography:
-    return pmui.Typography(text, variant="caption", sx={"color": "text.secondary"}, **kwargs)
+def _caption(text: str, **kwargs) -> pn.ui.Typography:
+    return pn.ui.Typography(text, variant="caption", sx={"color": "text.secondary"}, **kwargs)
 
 
-def _heading(text: str, margin=(16, 0, 8, 0)) -> pmui.Typography:
-    return pmui.Typography(text, variant="subtitle2", margin=margin, sx=_SECTION_SX)
+def _heading(text: str, margin=(16, 0, 8, 0)) -> pn.ui.Typography:
+    return pn.ui.Typography(text, variant="subtitle2", margin=margin, sx=_SECTION_SX)
 
 
 class LayoutPanel(Viewer):
@@ -160,11 +102,11 @@ class LayoutPanel(Viewer):
         super().__init__(**params)
         self._syncing = False
         self._listed: list[OffGrid] | None = None
-        self.band_select = pmui.RadioButtonGroup(
+        self.band_select = pn.ui.RadioButtonGroup(
             options={}, size="small", sizing_mode="stretch_width", margin=(0, 0, 8, 0)
         )
         self.band_summary = _caption("", margin=0)
-        self.reset_band_button = pmui.Button(
+        self.reset_band_button = pn.ui.Button(
             label="Reset to automatic",
             icon="restart_alt",
             variant="text",
@@ -293,11 +235,11 @@ class LayoutPanel(Viewer):
         self._off_grid[:] = rows or [_caption("Every placed component has a tile.")]
 
     def _off_grid_row(self, entry: OffGrid) -> Viewable:
-        icon = pn.pane.HTML(
+        icon = AssetHTML(
             f'<span aria-hidden="true">{"visibility_off" if entry.hidden else "tune"}</span>',
             width=20,
             margin=m(t=1, r=4),
-            stylesheets=[_ICON_CSS],
+            stylesheets=[AssetSheet("layout-icon")],
         )
         objects: list[Viewable] = [
             icon,
@@ -309,7 +251,7 @@ class LayoutPanel(Viewer):
             ),
         ]
         if entry.restorable:
-            show = pmui.Button(
+            show = pn.ui.Button(
                 label="Show",
                 icon="visibility",
                 variant="text",
@@ -325,7 +267,7 @@ class LayoutPanel(Viewer):
                 i for i in self.editor._tile_items if i["instance_id"] == entry.instance_id
             )
             objects += move_buttons(self.editor, item, areas=[GRID], margin=0)
-        return pmui.Paper(
+        return pn.ui.Paper(
             pn.Row(*objects, margin=0, sizing_mode="stretch_width", align="center"),
             variant="outlined",
             margin=(0, 0, 8, 0),

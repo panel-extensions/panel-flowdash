@@ -5,11 +5,12 @@ import logging
 import re
 from urllib.parse import urlparse
 
+import panel as pn
 import pytest
 from panel.tests.util import wait_until
 
 from panel_flowdash import MemoryAssetStore, register
-from panel_flowdash.admin import access
+from panel_flowdash.admin import access, kit
 from panel_flowdash.admin.ai import AISettings
 from panel_flowdash.admin.page import admin_sections
 from panel_flowdash.ai import ledger_for
@@ -61,6 +62,30 @@ def _rail(page, label):
         rail.get_by_role("button", name=label, exact=True)
         .or_(rail.get_by_role("link", name=label, exact=True))
         .first
+    )
+
+
+def test_admin_cells_load_one_external_sheet_after_navigation(page):
+    def app():
+        show = pn.ui.Button(label="Show cells")
+        column = pn.Column(show)
+        show.on_click(
+            lambda event: column.extend([kit.cell(kit.chip("First")), kit.cell("Second")])
+        )
+        return column
+
+    serve_component(page, {"app": app}, prefix="/dash", suffix="/dash/app")
+    # The browser can already be on a deeper route when it receives the first cell.
+    page.evaluate("history.pushState({}, '', '/dash/asset/abc')")
+    with page.expect_response(
+        re.compile(r"/dash/static/extensions/panel-flowdash/css/admin-kit\.css\?v=[0-9a-f]+$")
+    ) as response:
+        page.get_by_role("button", name="Show cells").click()
+    assert response.value.ok
+    chip = page.get_by_text("First", exact=True)
+    expect(chip).to_have_css("display", "inline-block")
+    assert not chip.evaluate(
+        "el => [...el.getRootNode().querySelectorAll('style')].some(s => s.textContent.includes('.k .chip'))"
     )
 
 
@@ -136,6 +161,20 @@ def test_settings_set_in_code_are_locked(page, tmp_path):
     expect(row).to_contain_text("title in __init__.py")
     expect(row.locator("input")).to_be_disabled()
     expect(row.locator("input")).to_have_value("Wind")
+
+
+def test_locked_edit_workspace_shows_split(page, tmp_path):
+    _serve(
+        page,
+        tmp_path,
+        editor_options={"mode": "dashboard", "split": True},
+        settings_sources={"editor_options": "__init__.py"},
+    )
+    row = page.locator(".flowdash-setting-edit_workspace")
+    expect(row).to_contain_text("editor_options in __init__.py")
+    split = row.get_by_role("button", name="Split", exact=True)
+    expect(split).to_be_disabled()
+    expect(split).to_have_attribute("aria-pressed", "true")
 
 
 def test_leaving_with_unsaved_settings_asks_first(page, tmp_path):
@@ -385,8 +424,8 @@ def _people(tmp_path):
 
 def test_the_people_table_saves_groups_the_assistant_switch_and_removal(page, tmp_path):
     _serve(page, tmp_path, suffix="/admin/permissions")
-    page.get_by_placeholder("User name, then Enter").fill("dana")
-    page.get_by_placeholder("User name, then Enter").press("Enter")
+    page.get_by_placeholder("User name").fill("dana")
+    page.get_by_placeholder("User name").press("Enter")
     row = page.locator(".flowdash-admin-people .flowdash-admin-row-dana")
     expect(row).to_be_visible()
 
@@ -405,6 +444,75 @@ def test_the_people_table_saves_groups_the_assistant_switch_and_removal(page, tm
     expect(page.get_by_text("Unsaved changes")).to_be_visible()
     page.get_by_role("button", name="Save").click()
     wait_until(lambda: _people(tmp_path) is None, page)
+
+
+def test_on_a_phone_a_new_group_is_given_to_a_person_without_enter(page, tmp_path):
+    page.set_viewport_size({"width": PHONE, "height": 844})
+    _serve(page, tmp_path, suffix="/admin/permissions")
+    page.get_by_placeholder("User name").fill("dana")
+    page.get_by_role("button", name="Add person").click()
+    row = page.locator(".flowdash-admin-people .flowdash-admin-row-dana")
+    expect(row).to_be_visible()
+
+    add = page.locator(".flowdash-people-add-group button")
+    expect(add).to_be_disabled()
+    page.get_by_placeholder("New group").click()
+    cdp = page.context.new_cdp_session(page)
+    cdp.send(
+        "Input.imeSetComposition", {"text": "analysts", "selectionStart": 8, "selectionEnd": 8}
+    )
+    expect(add).to_be_enabled()
+    expect(add).to_be_in_viewport(ratio=1)
+    add.click()
+    expect(page.get_by_placeholder("New group")).to_have_value("")
+
+    row.locator(".fd-cell-groups input").click()
+    page.get_by_role("option", name="analysts").click()
+    expect(row.locator(".fd-cell-groups .MuiChip-label")).to_have_text(["analysts"])
+    expect(page.get_by_text("Unsaved changes")).to_be_visible()
+    page.get_by_role("button", name="Save").click()
+    wait_until(lambda: _people(tmp_path) == {"dana": {"groups": ["analysts"]}}, page)
+
+
+def _admin_groups(tmp_path):
+    return (load_project(tmp_path / PROJECT_FILE).get("permissions") or {}).get("admin_groups")
+
+
+def test_on_a_phone_an_admin_group_is_added_with_the_button_beside_its_field(page, tmp_path):
+    page.set_viewport_size({"width": PHONE, "height": 844})
+    _serve(page, tmp_path, suffix="/admin/permissions")
+    setting = page.locator(".flowdash-setting-admin_groups")
+    field = setting.get_by_placeholder("Add a group")
+    add = setting.locator(".flowdash-names-add button")
+    expect(add).to_be_disabled()
+    field_box, add_box = field.bounding_box(), add.bounding_box()
+    assert abs(field_box["y"] + field_box["height"] / 2 - add_box["y"] - add_box["height"] / 2) < 2
+    assert add_box["x"] + add_box["width"] <= PHONE
+
+    # A phone keyboard holds the word being typed as an open composition; Enter then is dropped.
+    field.click()
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Input.imeSetComposition", {"text": "ops", "selectionStart": 3, "selectionEnd": 3})
+    expect(add).to_be_enabled()
+    add.click()
+    expect(setting.locator(".MuiChip-label")).to_have_text(["ops"])
+    expect(field).to_have_value("")
+    expect(add).to_be_disabled()
+    page.get_by_role("button", name="Save").click()
+    wait_until(lambda: _admin_groups(tmp_path) == ["ops"], page)
+
+
+def test_on_a_phone_enter_still_adds_an_admin_group(page, tmp_path):
+    page.set_viewport_size({"width": PHONE, "height": 844})
+    _serve(page, tmp_path, suffix="/admin/permissions")
+    setting = page.locator(".flowdash-setting-admin_groups")
+    field = setting.get_by_placeholder("Add a group")
+    field.fill("eng")
+    field.press("Enter")
+    expect(setting.locator(".MuiChip-label")).to_have_text(["eng"])
+    expect(field).to_have_value("")
+    page.get_by_role("button", name="Save").click()
+    wait_until(lambda: _admin_groups(tmp_path) == ["eng"], page)
 
 
 def test_download_yaml_asks_first_and_is_logged(page, tmp_path):

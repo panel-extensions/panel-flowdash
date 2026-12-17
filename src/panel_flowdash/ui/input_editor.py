@@ -7,7 +7,6 @@ import typing as t
 from functools import partial
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -112,7 +111,7 @@ class LiteralEditor(Viewer):
         )
         self._text = None
         if _typed_as_text(parameter):
-            self._text = pmui.TextInput(
+            self._text = pn.ui.TextInput(
                 label=VALUE_LABEL,
                 value=_as_text(self._holder.value),
                 sizing_mode="stretch_width",
@@ -125,7 +124,7 @@ class LiteralEditor(Viewer):
         self.choices_key = ()
         self._form = pn.Column(margin=0, sizing_mode="stretch_width")
         self.set_choices(choices)
-        self._error = pmui.Typography(
+        self._error = pn.ui.Typography(
             "",
             variant="caption",
             color="error",

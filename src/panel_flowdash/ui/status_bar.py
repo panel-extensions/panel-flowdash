@@ -8,24 +8,15 @@ from dataclasses import dataclass
 from functools import partial
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
 from panel.viewable import Viewer
 
 from panel_flowdash.groups import component_nodes
-from panel_flowdash.ui.dashboard_bar import PHONE_TOUCH_CSS
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.node_card import NodeCard
 from panel_flowdash.ui.tile_layout import GRID_COLUMNS, layout_summary
 from panel_flowdash.ui.tokens import m
-
-_KEYS_CSS = """
-.fd-keys { display: flex; align-items: center; gap: 12px; white-space: nowrap; line-height: 20px;
-  font-size: var(--fd-text-sm, 0.75rem); color: var(--mui-palette-text-secondary, inherit); }
-kbd { font: inherit; font-size: var(--fd-text-xs, 0.6875rem); padding: 0 4px; margin-right: 4px;
-  border-radius: var(--fd-radius-sm, 4px);
-  border: 1px solid var(--mui-palette-divider, rgba(127, 127, 127, 0.4)); }
-"""
 
 # The bar's horizontal padding, which container queries on it do not count.
 _BAR_PADDING = 12
@@ -53,20 +44,6 @@ _TEXT = {"fontSize": "0.75rem", "lineHeight": "20px"}
 
 _NOWRAP = {"color": "text.secondary", "whiteSpace": "nowrap", **_TEXT}
 
-# Below this bar width the view controls drop their labels and show only their icons.
-_LABELS_MIN_WIDTH = 960
-
-# Below this bar width the key hints are hidden, so the view controls keep their room.
-_KEYS_MIN_WIDTH = 780
-
-# Below this bar width, on phones, the counts are hidden too.
-_COUNTS_MIN_WIDTH = 520
-
-_VIEW_TOGGLE_CSS = f"""
-@container fd-status-bar (max-width: {_LABELS_MIN_WIDTH - 2 * _BAR_PADDING}px) {{
-  .MuiToggleButton-root {{ font-size: 0 !important; gap: 0 !important; }}
-}}
-"""
 
 _VIEW_TOGGLE_SX = {
     **_TEXT,
@@ -237,7 +214,7 @@ class StatusBar(Viewer):
     def __init__(self, **params):
         super().__init__(**params)
         flow = self.editor._flow
-        self.issues_button = pmui.Button(
+        self.issues_button = pn.ui.Button(
             label="All outputs up to date",
             icon="check_circle",
             icon_size="16px",
@@ -255,45 +232,38 @@ class StatusBar(Viewer):
                 "minHeight": 0,
                 "& .MuiButton-startIcon": {"ml": 0, "mr": "4px"},
             },
-            stylesheets=[PHONE_TOUCH_CSS],
+            stylesheets=[stylesheet("phone-touch")],
         )
         self.issues_button.on_click(self._on_issues_clicked)
-        self.counts = pmui.Typography(
+        self.counts = pn.ui.Typography(
             variant="caption",
             margin=(0, 12),
             styles={"flex": "none"},
             sx=_NOWRAP,
-            stylesheets=[
-                f"@container fd-status-bar (max-width: {_COUNTS_MIN_WIDTH - 2 * _BAR_PADDING}px)"
-                " { :host { display: none !important; } }"
-            ],
+            stylesheets=[stylesheet("status-counts")],
         )
-        self.keys = pn.pane.HTML(
+        self.keys = AssetHTML(
             '<div class="fd-keys"><span><kbd>Space</kbd>drag to pan</span>'
             "<span><kbd>Del</kbd>remove</span></div>",
             margin=(0, 12),
             styles={"flex": "none"},
-            stylesheets=[
-                _KEYS_CSS,
-                f"@container fd-status-bar (max-width: {_KEYS_MIN_WIDTH - 2 * _BAR_PADDING}px)"
-                " { :host { display: none !important; } }",
-            ],
+            stylesheets=[AssetSheet("status-keys")],
         )
-        self.zoom = pmui.Typography(
+        self.zoom = pn.ui.Typography(
             variant="caption",
             margin=m(r=2, l=3),
             align="center",
             styles={"flex": "none"},
             sx=_NOWRAP,
         )
-        self.grid_label = pmui.Typography(
+        self.grid_label = pn.ui.Typography(
             f"{GRID_COLUMNS}-column grid",
             variant="caption",
             margin=(0, 12, 0, 0),
             styles={"flex": "none"},
             sx=_NOWRAP,
         )
-        self.minimap_toggle = pmui.ToggleIcon(
+        self.minimap_toggle = pn.ui.ToggleIcon(
             icon="map",
             active_icon="map",
             value=flow.show_minimap,
@@ -309,11 +279,11 @@ class StatusBar(Viewer):
             margin=0,
             align="center",
             styles={"flex": "none"},
-            stylesheets=[PHONE_TOUCH_CSS],
+            stylesheets=[stylesheet("phone-touch")],
         )
         self.minimap_toggle.link(flow, value="show_minimap", bidirectional=True)
         settings = self.editor.settings
-        self.preview_toggle = pmui.Toggle(
+        self.preview_toggle = pn.ui.Toggle(
             label="Previews",
             icon="preview",
             icon_size="18px",
@@ -322,7 +292,7 @@ class StatusBar(Viewer):
             margin=0,
             align="center",
             styles={"flex": "none"},
-            stylesheets=[_VIEW_TOGGLE_CSS, PHONE_TOUCH_CSS],
+            stylesheets=[stylesheet("status-toggle"), stylesheet("phone-touch")],
             sx=_VIEW_TOGGLE_SX,
         )
         # Like the minimap, a view of this session only, which starts from the dashboard's setting.
@@ -335,7 +305,7 @@ class StatusBar(Viewer):
         self._syncing_collapse = False
         # Pressed while every card is collapsed. Its name stays fixed (WCAG 2.5.3, the tooltip
         # becomes the accessible name) and aria-pressed carries the state.
-        self.collapse_toggle = pmui.Toggle(
+        self.collapse_toggle = pn.ui.Toggle(
             label="Collapse all",
             icon="unfold_less",
             icon_size="18px",
@@ -345,7 +315,7 @@ class StatusBar(Viewer):
             margin=0,
             align="center",
             styles={"flex": "none"},
-            stylesheets=[_VIEW_TOGGLE_CSS, PHONE_TOUCH_CSS],
+            stylesheets=[stylesheet("status-toggle"), stylesheet("phone-touch")],
             sx=_VIEW_TOGGLE_SX,
         )
         self.collapse_toggle.param.watch(self._on_collapse_toggled, "value")

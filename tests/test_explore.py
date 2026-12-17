@@ -492,10 +492,12 @@ def test_viewers_do_not_see_the_names_of_restricted_nodes(editor):
 
 def test_the_narrow_breakpoint_matches_the_shells():
     import panel_flowdash.app  # noqa: F401
-    from panel_flowdash.explore import NARROW_BREAKPOINT
-    from panel_flowdash.ui.shell import NARROW_BREAKPOINT as SHELL
+    from panel_flowdash.ui.compiled import AssetSheet
+    from panel_flowdash.ui.shell import NARROW_BREAKPOINT
 
-    assert NARROW_BREAKPOINT == SHELL
+    css = AssetSheet("explore-feed").text()
+    assert f"(max-width: {NARROW_BREAKPOINT - 0.05}px)" in css
+    assert f"(min-width: {NARROW_BREAKPOINT}px)" in css
 
 
 def test_the_feed_shows_the_latest_page_and_earlier_pages_on_request(editor):

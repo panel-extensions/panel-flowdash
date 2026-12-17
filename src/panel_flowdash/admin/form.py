@@ -19,11 +19,10 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
-from panel_flowdash.admin.kit import CENTRED_CSS, EDGE_INSET, toolbar
+from panel_flowdash.admin.kit import EDGE_INSET, clear_text, toolbar
 from panel_flowdash.project import (
     Problem,
     Project,
@@ -32,6 +31,7 @@ from panel_flowdash.project import (
     SectionError,
     current_section,
 )
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
@@ -251,23 +251,6 @@ def settings_loader(groups: Sequence[Group]) -> Callable:
     return load
 
 
-_ROW_CSS = """
-:host { width: 100%; }
-.flowdash-setting-text { font-family: inherit; min-width: 0; }
-.label { font-size: 1rem; line-height: 1.5; letter-spacing: 0.15px;
-  color: var(--mui-palette-text-primary); display: flex; align-items: center;
-  flex-wrap: wrap; column-gap: 8px; }
-.lock { display: inline-flex; align-items: center; gap: 2px; font-size: 0.75rem;
-  color: var(--mui-palette-text-secondary); letter-spacing: 0.4px; }
-.lock svg { width: 14px; height: 14px; fill: currentColor; }
-.lock code { font-family: inherit; }
-.description { font-size: 0.8125rem; line-height: 1.45; letter-spacing: 0.25px;
-  color: var(--mui-palette-text-secondary); margin-top: 2px; }
-.problem { font-size: 0.8125rem; line-height: 1.45; margin-top: 4px;
-  color: var(--mui-palette-error-main, #d32f2f); }
-.problem code { font-family: "Roboto Mono", monospace; font-size: 0.75rem; }
-"""
-
 _LOCK_ICON = (
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 '
     "3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2m-6 "
@@ -291,8 +274,6 @@ _ROW_STYLES = {
     "width": "100%",
 }
 
-# On a phone a row's control goes under its label rather than squeezing it.
-_NARROW_ROW_CSS = "@media (max-width: 600px) { :host { flex-wrap: wrap; } }"
 
 _CHOICE_SX = {
     "& .MuiToggleButton-root": {
@@ -387,7 +368,7 @@ class SettingsForm(Viewer):
         self._texts: dict[str, pn.pane.HTML] = {}
         self._row_errors: dict[str, str] = {}
         self._locks = self._find_locks()
-        self._alert = pmui.Alert(
+        self._alert = pn.ui.Alert(
             object="", alert_type="error", visible=False, sizing_mode="stretch_width"
         )
         self._initial = self._read()
@@ -598,7 +579,7 @@ class SettingsForm(Viewer):
         ]
         if aside is not None:
             panes.append(aside)
-        body = pmui.FlexBox(
+        body = pn.ui.FlexBox(
             *panes,
             flex_wrap="wrap",
             sizing_mode="stretch_width",
@@ -611,12 +592,12 @@ class SettingsForm(Viewer):
         return pn.Column(self._alert, body, sizing_mode="stretch_width", margin=0)
 
     def _heading(self, group: Group):
-        heading = pmui.Typography(
+        heading = pn.ui.Typography(
             group.title, variant="overline", sx=_HEADING_SX, margin=(16, 0, 2, 0)
         )
         if not group.description:
             return heading
-        note = pmui.Typography(
+        note = pn.ui.Typography(
             group.description,
             variant="body2",
             sx={"color": "text.secondary"},
@@ -626,11 +607,11 @@ class SettingsForm(Viewer):
         return pn.Column(heading, note, margin=0, sizing_mode="stretch_width")
 
     def _row(self, setting: Setting):
-        text = pn.pane.HTML(
+        text = AssetHTML(
             "",
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[_ROW_CSS],
+            stylesheets=[AssetSheet("admin-setting")],
             styles={"flex": "1 1 auto", "min-width": "0"},
         )
         self._texts[setting.key] = text
@@ -661,7 +642,7 @@ class SettingsForm(Viewer):
                 sizing_mode="stretch_width",
                 min_width=0,
                 styles=_ROW_STYLES,
-                stylesheets=[CENTRED_CSS, _NARROW_ROW_CSS],
+                stylesheets=[stylesheet("admin-center"), stylesheet("admin-wrap")],
                 css_classes=["flowdash-setting", f"flowdash-setting-{setting.key}"],
             )
         self._render_text(setting)
@@ -717,9 +698,9 @@ class SettingsForm(Viewer):
         if kind == "switch":
             # Pulled out by its padding so the track ends at the row's edge, like the
             # choices and selects in the rows beside it.
-            widget = pmui.Switch(value=bool(value), margin=(0, -EDGE_INSET, 0, 0))
+            widget = pn.ui.Switch(value=bool(value), margin=(0, -EDGE_INSET, 0, 0))
         elif kind == "choice":
-            widget = pmui.RadioButtonGroup(
+            widget = pn.ui.RadioButtonGroup(
                 options=setting.resolved_options(),
                 value=value,
                 button_style="contained",
@@ -735,7 +716,7 @@ class SettingsForm(Viewer):
                 value = ""
             if value not in options.values():
                 options[str(value)] = value
-            widget = pmui.Select(
+            widget = pn.ui.Select(
                 options=options,
                 value=value,
                 width=220,
@@ -744,7 +725,7 @@ class SettingsForm(Viewer):
                 size="small",
             )
         elif kind == "number":
-            cls = pmui.IntInput if setting.integer else pmui.FloatInput
+            cls = pn.ui.IntInput if setting.integer else pn.ui.FloatInput
             low, high = setting.bounds or (None, None)
             widget = cls(
                 value=value,
@@ -758,7 +739,7 @@ class SettingsForm(Viewer):
             )
         elif kind == "slider":
             low, high = setting.bounds or (0, 100)
-            widget = pmui.IntSlider(
+            widget = pn.ui.IntSlider(
                 value=value,
                 start=int(low),
                 end=int(high),
@@ -771,7 +752,7 @@ class SettingsForm(Viewer):
         elif kind == "names":
             widget = self._names(setting, value)
         else:
-            widget = pmui.TextInput(
+            widget = pn.ui.TextInput(
                 value="" if value is None else str(value),
                 placeholder=self._placeholders.get(setting.key, setting.unit),
                 width=240,
@@ -783,10 +764,10 @@ class SettingsForm(Viewer):
         return getattr(widget, "_flowdash_layout", widget)
 
     def _color(self, setting: Setting, value: str):
-        hex_input = pmui.TextInput(value=value, width=130, margin=(0, 0, 0, 8), size="small")
+        hex_input = pn.ui.TextInput(value=value, width=130, margin=(0, 0, 0, 8), size="small")
         swatches = []
         for color in setting.swatches:
-            button = pmui.Button(
+            button = pn.ui.Button(
                 label="",
                 description=color,
                 variant="text",
@@ -814,7 +795,7 @@ class SettingsForm(Viewer):
     def _names(self, setting: Setting, value: list[str] | None):
         names = list(value or [])
         if setting.options is not None:
-            return pmui.MultiChoice(
+            return pn.ui.MultiChoice(
                 options=_name_options(self._options[setting.key], names),
                 value=names,
                 max_width=360,
@@ -822,7 +803,7 @@ class SettingsForm(Viewer):
                 margin=0,
                 placeholder=setting.placeholder,
             )
-        chosen = pmui.MultiChoice(
+        chosen = pn.ui.MultiChoice(
             options=names,
             value=names,
             max_width=360,
@@ -831,11 +812,21 @@ class SettingsForm(Viewer):
             placeholder="No one yet",
             styles={"flex": "1 1 180px", "min-width": "180px"},
         )
-        add = pmui.TextInput(
-            placeholder=f"Add {setting.unit or 'a name'}, then Enter",
+        unit = setting.unit or "a name"
+        add = pn.ui.TextInput(
+            placeholder=f"Add {unit}",
             width=240,
             margin=0,
             size="small",
+        )
+        # Phone keyboards can swallow Enter mid-word, so typing a name always has a visible add.
+        add_button = pn.ui.IconButton(
+            icon="add",
+            description=f"Add {unit}",
+            size="small",
+            margin=0,
+            disabled=True,
+            css_classes=["flowdash-names-add"],
         )
 
         app = self._app
@@ -847,18 +838,25 @@ class SettingsForm(Viewer):
             if name and name not in chosen.value:
                 chosen.options = [*chosen.options, name]
                 chosen.value = [*chosen.value, name]
-            add.value = ""
+            clear_text(add)
+
+        def _sync_add(_event=None):
+            add_button.disabled = add.disabled or not (add.value_input or "").strip()
 
         def _sync_options(event):
             # A removed name drops out of the choices, so it is not offered back.
             chosen.options = [name for name in chosen.options if name in event.new]
 
         add.param.watch(_add, "enter_pressed")
+        add_button.on_click(_add)
+        add.param.watch(_sync_add, ["value_input", "disabled"])
         chosen.param.watch(_sync_options, "value")
         chosen._flowdash_parts = [add]
         chosen._flowdash_layout = toolbar(
             chosen,
-            add,
+            toolbar(
+                add, add_button, sizing_mode="fixed", styles={"gap": "4px", "flex-wrap": "nowrap"}
+            ),
             styles={"gap": "8px"},
         )
         return chosen

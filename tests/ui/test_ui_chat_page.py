@@ -24,6 +24,22 @@ expect = pytest.importorskip("playwright.sync_api").expect
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
 
+# Records the lowest and highest scrollTop the element has on any frame from now on.
+_WATCH_SCROLL = """
+(el) => {
+  el._fdMin = el._fdMax = el.scrollTop
+  el._fdStop = false
+  const tick = () => {
+    el._fdMin = Math.min(el._fdMin, el.scrollTop)
+    el._fdMax = Math.max(el._fdMax, el.scrollTop)
+    if (!el._fdStop) requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+  return el.scrollTop
+}
+"""
+
+
 def _serve_chat(page, agent, width=1280):
     store = MemoryAssetStore()
     chat = store.create_asset(resolve_identity().user, "Notes", kind=CHAT_KIND)
@@ -104,6 +120,58 @@ def test_a_chat_reads_as_a_column_with_its_own_bar_and_what_i_did(page):
     composer = explore.locator(".chat-interface-input-container textarea").first.bounding_box()
     assert box["width"] <= READING_WIDTH + 1
     assert abs((box["x"] + box["width"] / 2) - (composer["x"] + composer["width"] / 2)) < 40
+
+
+def test_opening_the_trace_keeps_the_chat_where_it_was(page):
+    """The chat must stay put on every frame as the trace opens (panel-material-ui#900)."""
+    # Ten steps make the answer taller than the chat, so the chat scrolls.
+    agent = Agent(
+        scripted(
+            *(("add_node", {"component": "Test/note", "name": f"memo{i}"}) for i in range(10))
+        ),
+        deps_type=FlowDashDeps,
+        toolsets=[dashboard_toolset()],
+    )
+    explore, apps = _serve_chat(page, agent)
+    _ask(page, explore, apps, "Write me notes")
+    summary = page.locator(".pa-step-list-summary button")
+    expect(summary).to_contain_text("Added note")
+    summary.click()
+    expect(page.locator(".pa-step-list [role='list']")).to_be_attached()
+    calls = page.get_by_role("button", name="Show model calls")
+    calls.scroll_into_view_if_needed()
+    calls.click()
+    trace = page.get_by_role("button", name="Open the trace")
+    log = explore.locator(".chat-feed-log").first
+    feed = apps[0]._editor.explore_feed.chat.feed._chat_log
+
+    def scroll_to_trace():
+        # While following the latest message the feed ignores changes to the visible range.
+        trace.scroll_into_view_if_needed()
+        position, bottom = log.evaluate("el => [el.scrollTop, el.scrollHeight - el.clientHeight]")
+        assert 0 < position < bottom
+        assert feed.scroll_position == position
+        assert feed.visible_range is not None and feed.visible_range[1] < len(feed.objects)
+
+    wait_until(scroll_to_trace, page, timeout=AGENT_RUN_TIMEOUT)
+    position = log.evaluate(_WATCH_SCROLL)
+
+    dialog = page.locator(".fd-answer-trace .MuiDialog-container")
+
+    def open_trace():
+        # The feed re-renders its rows while it settles, which can swallow a click on a stale button.
+        if not dialog.get_by_text("The trace of this answer").is_visible():
+            trace.click()
+        expect(dialog.get_by_text("The trace of this answer")).to_be_visible(timeout=3000)
+
+    wait_until(open_trace, page, timeout=AGENT_RUN_TIMEOUT)
+    expect(dialog.get_by_text("The trace of this answer")).to_be_visible()
+    expect(dialog.locator(".sv-question")).to_have_text("Write me notes")
+    expect(dialog).to_have_css("opacity", "1")
+    lowest, highest, final = log.evaluate(
+        "(el) => { el._fdStop = true; return [el._fdMin, el._fdMax, el.scrollTop] }"
+    )
+    assert lowest == highest == final == position
 
 
 def _per_question_agent():
@@ -229,3 +297,14 @@ def test_on_a_phone_the_chat_bar_has_back_title_and_menu(page):
     assert width <= 390
     bar.locator(".fd-chat-menu button").click()
     expect(page.get_by_role("menuitem", name="Make a dashboard")).to_be_visible()
+
+    # Rename through the menu and keep the title with the check, without Enter.
+    page.get_by_role("menuitem", name="Rename").click()
+    field = bar.locator(".fd-chat-title-field input")
+    expect(field).to_be_visible()
+    field.fill("Fleet notes")
+    check = bar.locator(".fd-chat-title-save button")
+    expect(check).to_be_in_viewport(ratio=1)
+    check.click()
+    expect(bar.locator(".fd-chat-title")).to_have_text("Fleet notes")
+    expect(field).to_be_hidden()

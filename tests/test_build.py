@@ -2,10 +2,16 @@
 
 import builtins
 import pathlib
+import re
+import shutil
 import sys
+import tarfile
+import zipfile
 from types import SimpleNamespace
 
 import pytest
+from hatchling.builders.sdist import SdistBuilder
+from hatchling.builders.wheel import WheelBuilder
 
 from panel_flowdash.agent import camera
 from panel_flowdash.ui.compiled import CompiledComponent
@@ -31,7 +37,8 @@ def package(tmp_path, monkeypatch):
         target = tmp_path / source
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes((compiler.PACKAGE / source).read_bytes())
-    (tmp_path / compiler.DIST).mkdir()
+    shutil.copytree(compiler.PACKAGE / "css", tmp_path / "css")
+    shutil.copytree(compiler.PACKAGE / compiler.DIST, tmp_path / compiler.DIST)
     monkeypatch.setattr(compiler, "PACKAGE", tmp_path)
     return tmp_path
 
@@ -83,6 +90,8 @@ def test_the_stand_in_renders_what_the_component_renders(name):
     assert stand_in._render_esm("compiling") == cls._render_esm("compiling")
     assert stand_in._exports__ == cls._exports__
     assert stand_in._esm_externals == cls._esm_externals
+    assert stand_in._esm_shared == cls._esm_shared
+    assert stand_in._importmap == cls._importmap
 
 
 def test_every_bundle_is_current():
@@ -128,6 +137,102 @@ def test_an_importmap_change_makes_the_camera_bundle_stale(package):
     )
 
     assert compiler.stale() == ["DashboardCamera"]
+
+
+def test_helpers_and_compiler_settings_invalidate_their_bundles(package, monkeypatch):
+    module = package / compiler.JS_COMPONENTS["DashboardCamera"]
+    module.write_text(
+        module.read_text()
+        + '\nDashboardCamera._esm_shared = {"helper": pathlib.Path(__file__).with_name("helper.js")}\n'
+    )
+    helper = module.with_name("helper.js")
+    helper.write_bytes(b"export const value = 1;\r\n")
+    compiler.bundle_path("DashboardCamera").write_text(compiler.header("DashboardCamera"))
+    helper.write_bytes(b"export const value = 1;\n")
+    assert compiler.stale() == []
+
+    helper.write_text("export const value = 2;")
+    assert compiler.stale() == ["DashboardCamera"]
+    monkeypatch.setattr(compiler, "ESBUILD_OPTIONS", ("--bundle", "--format=esm"))
+    assert compiler.stale() == list(compiler.COMPONENTS)
+
+
+def test_every_referenced_stylesheet_is_in_the_manifest():
+    reference = re.compile(r"""\b(?:AssetSheet|stylesheet)\(\s*["']([^"']+)["']\s*\)""")
+    for source in compiler.PACKAGE.rglob("*.py"):
+        names = reference.findall(source.read_text(encoding="utf-8"))
+        missing = {f"{name}.css" for name in names}.difference(compiler.STYLESHEETS)
+        assert not missing, f"{source}: {missing}"
+
+
+def test_css_is_normalized_and_rebuilt_with_a_new_hash(package):
+    sheet = package / "css" / "admin-kit.css"
+    out = package / compiler.DIST / "css" / sheet.name
+    assert sorted(p.name for p in sheet.parent.glob("*.css")) == sorted(compiler.STYLESHEETS)
+    before = compiler.manifest()
+    sheet.write_bytes(out.read_bytes().replace(b"\n", b"\r\n"))
+    assert compiler.stale() == []
+    sheet.write_bytes(b".k { color: red; }\r\n")
+    assert compiler.main() == [out]
+    assert out.read_bytes() == b".k { color: red; }\n"
+    assert compiler.manifest() != before
+    assert not compiler.missing()
+
+
+@pytest.mark.parametrize(
+    ("target", "version"), [("wheel", "standard"), ("wheel", "editable"), ("sdist", "standard")]
+)
+@pytest.mark.parametrize(
+    "asset",
+    [f"css/{name}" for name in compiler.STYLESHEETS]
+    + ["DashboardCamera.bundle.js", "manifest.json"],
+)
+def test_skip_compile_requires_all_assets(package, monkeypatch, target, version, asset):
+    (package / compiler.DIST / asset).unlink()
+    hatch_build, hook = _hook(target)
+    monkeypatch.setattr(hatch_build, "load_compiler", lambda: compiler)
+    monkeypatch.setenv("PANEL_FLOWDASH_SKIP_COMPILE", "1")
+    with pytest.raises(RuntimeError, match=pathlib.Path(asset).name):
+        hook.initialize(version, {})
+
+
+def test_sdist_can_build_a_wheel_offline(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    project.mkdir()
+    for name in (
+        "README.md",
+        "LICENSE.txt",
+        "hatch_build.py",
+        ".gitignore",
+        "scripts/compile_components.py",
+    ):
+        (project / name).parent.mkdir(exist_ok=True)
+        shutil.copy(ROOT / name, project / name)
+    # The test environment has hatchling but not hatch-vcs or a git tag.
+    config = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    (project / "pyproject.toml").write_text(
+        config.replace('dynamic = ["version"]', 'version = "1.0"'), encoding="utf-8"
+    )
+    shutil.copytree(
+        compiler.PACKAGE,
+        project / "src/panel_flowdash",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    monkeypatch.setenv("PANEL_FLOWDASH_SKIP_COMPILE", "1")
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.chdir(project)
+    (sdist,) = SdistBuilder(str(project)).build(directory=str(tmp_path))
+    with tarfile.open(sdist) as archive:
+        archive.extractall(tmp_path, filter="data")
+    unpacked = next(tmp_path.glob("panel_flowdash-*/"))
+    monkeypatch.chdir(unpacked)
+    (wheel,) = WheelBuilder(str(unpacked)).build(directory=str(tmp_path))
+    with zipfile.ZipFile(wheel) as archive:
+        for path in [*compiler.assets(), compiler.PACKAGE / compiler.DIST / "manifest.json"]:
+            name = path.relative_to(compiler.PACKAGE.parent).as_posix()
+            assert (
+                (unpacked / "src" / name).read_bytes() == archive.read(name) == path.read_bytes()
+            )
 
 
 def test_npx_runs_the_pinned_esbuild(monkeypatch):
@@ -256,7 +361,7 @@ def test_the_hook_refuses_to_package_without_the_bundles(skip, monkeypatch):
     # Skipping in a git checkout, or a compile that left a bundle out, would
     # otherwise make a package whose components never render.
     hatch_build, hook = _hook("sdist")
-    fake = SimpleNamespace(stale=list, main=None, missing=lambda: ["Tile"])
+    fake = SimpleNamespace(stale=list, main=lambda: None, missing=lambda: ["Tile"])
     monkeypatch.setattr(hatch_build, "load_compiler", lambda: fake)
     monkeypatch.setenv("PANEL_FLOWDASH_SKIP_COMPILE", skip)
 

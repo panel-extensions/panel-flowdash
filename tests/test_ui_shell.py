@@ -702,7 +702,6 @@ class TestAppShell:
         assert menu["items"][0]["path"] == f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
         assert menu["items"][0]["href"].endswith(menu["items"][0]["path"])
         # The NestedBreadcrumbs tree starts at the top-level destinations, not Home.
-        assert shell.breadcrumb.root is None
         assert [n["label"] for n in shell.breadcrumb.items] == [
             "Dashboards",
             "Reports",
@@ -763,7 +762,7 @@ class TestAppShell:
     async def test_switching_dashboards_goes_through_navigation(self, app):
         _open(app)
         calls = []
-        app._request_navigation = lambda path, search="": calls.append(path)
+        app._request_navigation = lambda path, search="", **kw: calls.append(path)
         app._shell.breadcrumb.widget._handle_msg({"type": "click", "item": [0], "path": [0]})
         assert calls == ["/dashboards"]
 
@@ -1181,7 +1180,7 @@ class TestSidebarSections:
         assert not app._page.sidebar_open
 
         navigated = []
-        app._request_navigation = lambda path, search="": navigated.append((path, search))
+        app._request_navigation = lambda path, search="", **kw: navigated.append((path, search))
         route_section = SidebarSection(
             id="data",
             label="Data",
@@ -1350,7 +1349,7 @@ class TestSidebarSections:
     async def test_ctx_navigate_opens_external_urls_in_browser(self, app):
         internal: list[tuple[str, str]] = []
         external: list[str] = []
-        app._request_navigation = lambda path, search="": internal.append((path, search))
+        app._request_navigation = lambda path, search="", **kw: internal.append((path, search))
         app._shell.open_url = lambda url: external.append(url)
 
         ctx = app._sidebar_context(app.sections[0])
@@ -1389,8 +1388,9 @@ class TestSidebarSections:
             routes = FlowDashApp.build_routes(
                 project_dir=tmp_path, store=store, sections=lambda: [reports]
             )
-            assert "/reports" in routes
-            assert any(pattern.startswith("/reports/") for pattern in routes)
+            app = routes["/"]()
+            assert app._is_route("/reports")
+            assert app._is_route("/reports/2026/q4")
 
             clashing = SidebarSection(
                 id="analytics_ext",
@@ -1470,11 +1470,11 @@ class TestSidebarSections:
             routes = FlowDashApp.build_routes(
                 project_dir=tmp_path, store=store, sections=[reports]
             )
-            assert "/reports" in routes
-            assert any(pattern.startswith("/reports/") for pattern in routes)
+            assert list(routes) == ["/"]
 
             pn.state.location.pathname = "/reports/q4"
-            app = routes["/reports"]()
+            app = routes["/"]()
+            assert app._is_route("/reports/q4")
             # Section routes never appear in Pages.
             pages_entry = next(i for i in app._shell.rail_items() if i["key"] == "pages")
             assert all("/reports" not in i["path"] for i in pages_entry["items"] if i)
@@ -1589,6 +1589,7 @@ class TestSidebarSections:
 class TestBreadcrumbTrail:
     async def test_admin_lists_its_sections_in_the_navs_groups(self, app):
         app._is_admin = True
+        app._still_admin = lambda: True
         app._admin_view("/admin/theme")
         app._shell.sync("/admin/theme")
         admin, section = app._shell.segments()
@@ -1795,7 +1796,6 @@ class TestBreadcrumbTrail:
             monkeypatch.setattr(pn.state, "_base_url", "/proxy")
             monkeypatch.setitem(pn.state._base_urls, doc, "/dash/")
             app._shell.sync(f"{ASSET_ROUTE_PREFIX}{model.asset_id}")
-            assert app._shell.breadcrumb.root is None
             dashboards, current = app._shell.breadcrumb.segments
             assert dashboards["href"] == "/proxy/dash/dashboards"
             assert dashboards["menu"]["items"][0]["href"] == "/proxy/dash/dashboards"
@@ -1831,7 +1831,7 @@ class TestBreadcrumbTrail:
 
     async def test_pathless_ancestor_navigates_up_and_pathless_current_is_noop(self, app):
         calls = []
-        app._request_navigation = lambda path, search="": calls.append(path)
+        app._request_navigation = lambda path, search="", **kw: calls.append(path)
 
         pn.state.location.pathname = "/Analytics/page"
         app._shell.sync("/Analytics/page")
@@ -2056,31 +2056,6 @@ class TestBreadcrumbTrail:
         assert admin_node["label"] == "Admin"
         assert admin_node["path"] is None
         assert "href" not in admin_node
-
-    def test_deprecated_root_param_still_prepends_when_set(self):
-        from panel_flowdash.ui.breadcrumb import Breadcrumb
-
-        seg = {
-            "label": "Dashboards",
-            "path": "/dashboards",
-            "href": "/dashboards",
-            "icon": "space_dashboard",
-            "menu": None,
-        }
-        crumb = Breadcrumb(segments=[seg])
-        assert crumb.root is None
-        assert [i["label"] for i in crumb.items] == ["Dashboards"]
-        assert crumb.active == (0,)
-
-        crumb.root = {"label": "Workspace", "path": "/ws", "href": "/ws"}
-        (root_node,) = crumb.items
-        assert (root_node["label"], root_node["path"], root_node["href"]) == (
-            "Workspace",
-            "/ws",
-            "/ws",
-        )
-        assert [i["label"] for i in root_node["items"]] == ["Dashboards"]
-        assert crumb.active == (0, 0)
 
 
 class TestBreadcrumbSpec:

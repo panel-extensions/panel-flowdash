@@ -1,0 +1,65 @@
+:root {
+  --fd-space-0: 0px;
+  --fd-space-1: 2px;
+  --fd-space-2: 4px;
+  --fd-space-3: 8px;
+  --fd-space-4: 12px;
+  --fd-space-5: 16px;
+  --fd-space-6: 24px;
+  --fd-space-7: 32px;
+  --fd-space-8: 48px;
+  --fd-radius-sm: var(--mui-shape-borderRadius, 4px);
+  --fd-radius-md: calc(2 * var(--fd-radius-sm));
+  --fd-radius-lg: calc(3 * var(--fd-radius-sm));
+  --fd-radius-full: 999px;
+  --fd-text-xs: 0.6875rem;
+  --fd-text-xs-line: 16px;
+  --fd-text-xs-weight: 500;
+  --fd-text-xs-tracking: 0.5px;
+  --fd-text-xs-transform: uppercase;
+  --fd-text-sm: 0.75rem;
+  --fd-text-sm-line: 16px;
+  --fd-text-sm-weight: 400;
+  --fd-text-md: 0.8125rem;
+  --fd-text-md-line: 20px;
+  --fd-text-md-weight: 400;
+  --fd-text-lg: 0.875rem;
+  --fd-text-lg-line: 22px;
+  --fd-text-lg-weight: 400;
+  --fd-title-sm: 1rem;
+  --fd-title-sm-line: 24px;
+  --fd-title-sm-weight: 500;
+  --fd-title-md: 1.25rem;
+  --fd-title-md-line: 28px;
+  --fd-title-md-weight: 500;
+  --fd-title-lg: 1.75rem;
+  --fd-title-lg-line: 36px;
+  --fd-title-lg-weight: 400;
+  --fd-tint-hover: 0.08;
+  --fd-tint-selected: 0.12;
+  --fd-tint-focus: 0.24;
+  --fd-surface-page: var(--mui-palette-background-default);
+  --fd-surface-card: color-mix(in srgb, var(--mui-palette-common-white, #fff) 5%, var(--mui-palette-background-paper));
+  --fd-surface-overlay: color-mix(in srgb, var(--mui-palette-common-white, #fff) 12%, var(--mui-palette-background-paper));
+  --fd-surface-edge: 1px solid var(--mui-palette-divider);
+  --fd-shadow-overlay: var(--mui-shadows-8);
+  --fd-shadow-dialog: var(--mui-shadows-24);
+  --fd-width-reading: 960px;
+  --fd-width-wide: 1280px;
+  --fd-width-full: 100%;
+  --fd-gutter: 16px;
+  --fd-z-raised: 1;
+  --fd-z-sticky: 2;
+  --fd-text: var(--mui-palette-text-primary, var(--panel-on-background-color, #1f1f1f));
+  --fd-muted: var(--mui-palette-text-secondary, rgba(127, 127, 127, 0.95));
+  --fd-divider: var(--mui-palette-divider, rgba(127, 127, 127, 0.22));
+  --fd-rule: var(--fd-divider);
+  --fd-primary: var(--mui-palette-primary-text, var(--mui-palette-primary-main, var(--panel-primary-color, #0072b5)));
+  --fd-surface: var(--mui-palette-action-hover, rgba(127, 127, 127, 0.08));
+  --fd-hover: var(--mui-palette-action-selected, rgba(127, 127, 127, 0.14));
+  --fd-chip-bg: var(--mui-palette-action-hover, rgba(127, 127, 127, 0.12));
+  --fd-card-bg: var(--mui-palette-background-paper, var(--panel-background-color, #ffffff));
+}
+@media (min-width: 900px) {
+  :root { --fd-gutter: 24px; }
+}

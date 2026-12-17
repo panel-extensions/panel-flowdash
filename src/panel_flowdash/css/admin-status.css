@@ -1,0 +1,5 @@
+:host { align-self: flex-start; }
+.status { display: inline-flex; align-items: center; gap: var(--fd-space-2, 4px); font-size: 0.8125rem;
+  letter-spacing: 0.25px; color: var(--mui-palette-text-secondary); white-space: nowrap; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--mui-palette-warning-main, #ed6c02); }
+.status svg { width: 16px; height: 16px; fill: var(--mui-palette-success-main, #2e7d32); }

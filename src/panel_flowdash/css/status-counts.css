@@ -1,0 +1,1 @@
+@container fd-status-bar (max-width: 496px) { :host { display: none !important; } }

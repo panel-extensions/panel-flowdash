@@ -1,5 +1,4 @@
 import panel as pn
-import panel_material_ui as pmui
 
 pn.extension("tabulator", "vega", "deckgl", "jsoneditor")
 
@@ -9,7 +8,7 @@ def _assistant_reply(contents, user, instance):
 
 
 # Built once at import time so the conversation persists across navigations.
-_chat = pmui.ChatInterface(
+_chat = pn.ui.ChatInterface(
     callback=_assistant_reply,
     callback_user="Assistant",
     show_rerun=False,
@@ -18,7 +17,7 @@ _chat = pmui.ChatInterface(
     sizing_mode="stretch_both",
 )
 
-_chat_header = pmui.Typography(
+_chat_header = pn.ui.Typography(
     "Ask the assistant about your data and dashboards.",
     variant="body2",
     margin=(8, 16),
@@ -26,7 +25,7 @@ _chat_header = pmui.Typography(
 )
 
 _assistant_panel = pn.Column(
-    pmui.Typography("Data Assistant", variant="h6", margin=(8, 16, 0, 16)),
+    pn.ui.Typography("Data Assistant", variant="h6", margin=(8, 16, 0, 16)),
     _chat_header,
     _chat,
     sizing_mode="stretch_both",

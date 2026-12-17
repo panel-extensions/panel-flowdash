@@ -1,0 +1,7 @@
+:host { flex: none; }
+.fd-code-consumers { display: flex; flex-direction: column; gap: 4px; padding: 8px 12px;
+  border-bottom: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
+  font-size: var(--fd-text-sm, 0.75rem); line-height: 18px; color: var(--mui-palette-text-secondary); }
+.fd-code-consumers > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fd-code-consumers b { font-weight: 600; color: var(--mui-palette-text-primary); }
+.fd-code-consumers code { font-family: var(--fd-font-mono, monospace); font-size: 0.6875rem; }

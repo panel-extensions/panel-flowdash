@@ -151,21 +151,12 @@ def build_client_metadata(
 
 def session_url_prefix() -> str:
     """Return the URL prefix the current Panel session is served under (``'/app'``), or ``''``."""
-
-    def clean(value: t.Any) -> str:
-        if not isinstance(value, str):
-            return ""
-        return _clean_prefix(urlsplit(value).path if "://" in value else value)
-
     try:
-        import panel as pn
+        from panel_flowdash.routing import url_prefix
 
-        base, root = clean(pn.state.base_url), clean(getattr(pn.state, "_base_url", None))
+        return url_prefix()
     except Exception:
         return ""
-    if root and base != root and not base.startswith(f"{root}/"):
-        return f"{root}{base}"
-    return base
 
 
 def _is_loopback_host(host: str) -> bool:

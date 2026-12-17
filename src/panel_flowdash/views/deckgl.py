@@ -24,6 +24,7 @@ import param
 from panel.custom import JSComponent
 
 from panel_flowdash.queryable import ColumnMeta, Queryable, _unwrap_scalar
+from panel_flowdash.ui.compiled import AssetSheet, stylesheet
 from panel_flowdash.views._geo import geometry_to_geojson, is_geodataframe
 from panel_flowdash.views.base import (
     SpecView,
@@ -159,10 +160,7 @@ MAP_STYLES = frozenset(
 
 WORLD_VIEW = {"longitude": 0, "latitude": 20, "zoom": 1, "pitch": 0, "bearing": 0}
 
-DARK_ATTRIBUTION = """
-.maplibregl-ctrl.maplibregl-ctrl-attrib { background-color: rgba(30, 30, 30, 0.7); color: #ddd; }
-.maplibregl-ctrl-attrib a { color: #ddd; }
-"""
+DARK_ATTRIBUTION = AssetSheet("deckgl-dark").text()
 
 EXAMPLE = {
     "layers": [
@@ -731,7 +729,7 @@ class DeckGL(SpecView):
         # toggled between two equivalent settings to apply the new basemap.
         return {
             "configuration": "{}" if dark else "",
-            "stylesheets": [DARK_ATTRIBUTION] if dark else [],
+            "stylesheets": [stylesheet("deckgl-dark")] if dark else [],
         }
 
     def _layer_data(self, frame: nw.DataFrame[t.Any], layers: list[dict[str, t.Any]]) -> t.Any:
@@ -780,7 +778,7 @@ class DeckGL(SpecView):
             **self._style(bool(self._drawn_dark)),
         )
         self._pane = pane
-        from panel_material_ui import Column
+        from panel.ui import Column
 
         guard = WebGLGuard(margin=0)
         wrapper = Column(guard, pane, sizing_mode="stretch_both", margin=0)

@@ -36,14 +36,14 @@ def _brightness(color):
 
 
 def _serve(page, editor, dark):
-    import panel_material_ui as pmui
+    import panel as pn
 
     page.set_viewport_size({"width": 1440, "height": 900})
-    serve_component(page, pmui.Page(main=[editor], dark_theme=dark))
+    serve_component(page, pn.ui.Page(main=[editor], dark_theme=dark))
 
 
 def test_split_and_canvas_follow_the_dark_theme(page):
-    editor, _query = make_editor(mode="split")
+    editor, _query = make_editor(mode="dashboard", split=True)
     _serve(page, editor, dark=True)
     expect(page.locator(".react-flow__edge-path").first).to_be_attached(timeout=15000)
     # Light lines on the dark page, not React Flow's #3e3e3e or splitjs's #e0e0e0.
@@ -77,12 +77,12 @@ def test_code_panel_cursor_line_is_a_neutral_tint(page, dark):
 
 @pytest.mark.parametrize("dark", [True, False])
 def test_primary_text_uses_the_theme_tint(page, dark):
-    import panel_material_ui as pmui
+    import panel as pn
 
     editor, query = make_editor()
     page.set_viewport_size({"width": 1440, "height": 900})
     theme = {"palette": {"primary": {"main": "#0072B5"}}}
-    serve_component(page, pmui.Page(main=[editor], dark_theme=dark, theme_config=theme))
+    serve_component(page, pn.ui.Page(main=[editor], dark_theme=dark, theme_config=theme))
     page.locator(f".react-flow__node[data-id='{query}']").click()
     expect(page.locator(".fd-insp-icon").first).to_be_visible(timeout=8000)
     # #0072B5 reaches only 3.6:1 on the dark background, so text takes pmui's tint there.

@@ -11,7 +11,7 @@ import typing as t
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 
-import panel_material_ui as pmui
+import panel as pn
 
 from panel_flowdash import auto_layout
 from panel_flowdash.auto_layout import TILE_GUTTER
@@ -19,16 +19,6 @@ from panel_flowdash.ui.tile import resolve_framed
 
 GRID_COLUMNS = 12
 
-# TileGrid measures a tile without a height from its content and measures it
-# again when the tile's view changes size. The view is as tall as its tile,
-# so content that renders after the first measure would overflow a tile that
-# never grows; a view as tall as its content, and at least its tile, resizes.
-GRID_CONTENT_CSS = """
-.muuri-grid-item[data-content-height] > div:not(.muuri-handle) > * {
-  height: auto !important;
-  min-height: 100% !important;
-}
-"""
 
 HIDDEN = "hidden"
 # The roles named in the reason a tile is hidden, as the editor hides theirs itself.
@@ -497,7 +487,7 @@ def move_buttons(
     areas: Iterable[str] | None = None,
     then: Callable[[], None] | None = None,
     **params,
-) -> list[pmui.Button]:
+) -> list[pn.ui.Button]:
     """Return a "Move to ..." button for each area the component can be moved to, of *areas* if given.
 
     They do what dragging the component there does, for keyboards and screen
@@ -508,7 +498,7 @@ def move_buttons(
     for area in move_targets(editor, item):
         if areas is not None and area not in areas:
             continue
-        button = pmui.Button(
+        button = pn.ui.Button(
             label=f"Move to {AREA_NAMES[area]}",
             description=f"Move {tile_title(editor, item)} to the {AREA_NAMES[area]}",
             icon=AREA_ICONS[area],

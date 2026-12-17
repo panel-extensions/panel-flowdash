@@ -25,7 +25,6 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -63,6 +62,7 @@ from panel_flowdash.secret_store import (
     resolve_secret,
     storage_blocked,
 )
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.tokens import SURFACE_CARD, WIDTH, m
 from panel_flowdash.value_text import error_text
 
@@ -83,15 +83,6 @@ __all__ = [
 # The admin route of the wizard, ``/admin/setup``.
 SETUP_SECTION = "setup"
 
-# Below this width the stepper gives way to a compact bar.
-NARROW_WIDTH = 900
-
-_HIDE_WHEN_NARROW = (
-    f"@media (max-width: {NARROW_WIDTH - 0.05}px) {{ :host {{ display: none !important; }} }}"
-)
-_HIDE_WHEN_WIDE = (
-    f"@media (min-width: {NARROW_WIDTH}px) {{ :host {{ display: none !important; }} }}"
-)
 
 DATA_SUFFIXES = (
     ".csv",
@@ -108,47 +99,6 @@ DATA_SUFFIXES = (
     ".sqlite",
 )
 
-_WIZARD_CSS = """
-.found { border: 1px solid var(--mui-palette-divider); border-radius: 4px; }
-.found .row { display: flex; gap: var(--fd-space-4, 12px); padding: var(--fd-space-4, 12px) var(--fd-space-5, 16px); align-items: flex-start; }
-.found .row + .row { border-top: 1px solid var(--mui-palette-divider); }
-.found svg { width: 22px; height: 22px; fill: var(--mui-palette-primary-text, var(--mui-palette-primary-main)); flex: 0 0 auto;
-  margin-top: 2px; }
-.found .what { font-size: var(--fd-text-lg, 0.875rem); letter-spacing: 0.15px; color: var(--mui-palette-text-primary); }
-.found .detail { font-size: 0.8125rem; color: var(--mui-palette-text-secondary); letter-spacing: 0.2px;
-  overflow-wrap: anywhere; }
-.files { margin: 0; padding: 0; list-style: none; border: 1px solid var(--mui-palette-divider);
-  border-radius: 4px; }
-.files li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 16px;
-  font-size: 0.875rem; color: var(--mui-palette-text-primary); }
-.files li + li { border-top: 1px solid var(--mui-palette-divider); }
-.files code, .k code, .folder { font-family: "Roboto Mono", ui-monospace, monospace;
-  font-size: 0.8125rem; }
-.files .size { color: var(--mui-palette-text-secondary); white-space: nowrap; }
-.folder { display: block; padding: var(--fd-space-4, 12px) var(--fd-space-5, 16px); border: 1px dashed var(--mui-palette-divider);
-  border-radius: 4px; color: var(--mui-palette-text-primary); overflow-wrap: anywhere; }
-"""
-
-_DIFF_CSS = """
-:host { min-width: 0; }
-.diff { border: 1px solid var(--mui-palette-divider); border-radius: 4px; overflow: hidden;
-  background: var(--mui-palette-background-paper); }
-.diff .head { display: flex; align-items: baseline; gap: var(--fd-space-3, 8px);
-  padding: var(--fd-space-4, 12px) var(--fd-space-5, 16px);
-  border-bottom: 1px solid var(--mui-palette-divider); font-size: var(--fd-text-lg, 0.875rem); }
-.diff .head b { font-family: "Roboto Mono", ui-monospace, monospace; font-weight: 500; }
-.diff .head span { font-size: 0.75rem; color: var(--mui-palette-text-secondary); }
-.diff pre { margin: 0; padding: 8px 0; font: 0.8125rem/1.55 "Roboto Mono", ui-monospace, monospace;
-  overflow-x: auto; color: var(--mui-palette-text-primary); }
-.diff pre div { padding: 0 16px; white-space: pre; }
-.diff .add { background: rgba(var(--mui-palette-success-mainChannel) / 0.14); }
-.diff .del { background: rgba(var(--mui-palette-error-mainChannel) / 0.12);
-  color: var(--mui-palette-text-secondary); text-decoration: line-through; }
-.diff .add::before { content: "+ "; color: var(--mui-palette-success-main); }
-.diff .del::before { content: "- "; color: var(--mui-palette-error-main); }
-.diff .ctx::before { content: "  "; }
-.diff .empty { padding: 16px; font-size: 0.875rem; color: var(--mui-palette-text-secondary); }
-"""
 
 _ICONS = {
     "file": "M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8zm2 16H8v-2h8zm0-4H8v-2h8zm-3-5V3.5L18.5 9z",
@@ -474,14 +424,14 @@ class WelcomeStep(WizardStep):
         path = Path(self.project.path) if self.project.path else None
         where = str(path) if path else (str(directory / PROJECT_FILE) if directory else None)
         left = pn.Column(
-            pmui.Typography("Project folder", variant="overline", margin=(0, 0, 4, 0)),
-            pn.pane.HTML(
+            pn.ui.Typography("Project folder", variant="overline", margin=(0, 0, 4, 0)),
+            AssetHTML(
                 f'<span class="folder">{esc(directory or "not saved to a folder")}</span>',
-                stylesheets=[_WIZARD_CSS],
+                stylesheets=[AssetSheet("admin-wizard")],
                 margin=0,
                 sizing_mode="stretch_width",
             ),
-            pmui.Typography(
+            pn.ui.Typography(
                 f"Settings are saved in {where}." if where else "Settings stay in memory.",
                 variant="body2",
                 sx={"color": "text.secondary"},
@@ -497,15 +447,15 @@ class WelcomeStep(WizardStep):
             for icon, what, detail in self.found()
         )
         right = pn.Column(
-            pmui.Typography("Found when starting", variant="overline", margin=(0, 0, 4, 0)),
-            pn.pane.HTML(
+            pn.ui.Typography("Found when starting", variant="overline", margin=(0, 0, 4, 0)),
+            AssetHTML(
                 f'<div class="found">{rows}</div>' if rows else "",
-                stylesheets=[_WIZARD_CSS],
+                stylesheets=[AssetSheet("admin-wizard")],
                 margin=0,
                 sizing_mode="stretch_width",
                 visible=bool(rows),
             ),
-            pmui.Typography(
+            pn.ui.Typography(
                 "Settings given on the command line or in code win and are shown locked.",
                 variant="caption",
                 sx={"color": "text.secondary"},
@@ -516,7 +466,7 @@ class WelcomeStep(WizardStep):
             styles={"flex": "1 1 360px", "min-width": "0"},
             css_classes=["flowdash-wizard-found"],
         )
-        return pmui.FlexBox(
+        return pn.ui.FlexBox(
             left,
             right,
             flex_wrap="wrap",
@@ -561,16 +511,16 @@ class DataStep(WizardStep):
             else '<p class="k">No data files in the folder yet.</p>'
         )
         return pn.Column(
-            pmui.Typography("Served data folder", variant="overline", margin=(0, 0, 4, 0)),
-            pn.pane.HTML(
+            pn.ui.Typography("Served data folder", variant="overline", margin=(0, 0, 4, 0)),
+            AssetHTML(
                 f'<span class="folder">{esc(directory or "none")}</span>',
-                stylesheets=[_WIZARD_CSS],
+                stylesheets=[AssetSheet("admin-wizard")],
                 margin=(0, 0, 16, 0),
                 sizing_mode="stretch_width",
             ),
-            pn.pane.HTML(
+            AssetHTML(
                 listing,
-                stylesheets=[KIT_CSS, _WIZARD_CSS],
+                stylesheets=[KIT_CSS, AssetSheet("admin-wizard")],
                 margin=0,
                 sizing_mode="stretch_width",
                 css_classes=["flowdash-wizard-files"],
@@ -614,17 +564,17 @@ class AIStep(WizardStep):
             blocked += (
                 " A key stored encrypted before is replaced by the reference when you finish."
             )
-        self._provider = pmui.Select(
+        self._provider = pn.ui.Select(
             options=hosted, value=start, label="Provider", sizing_mode="stretch_width", margin=0
         )
-        self._source = pmui.RadioBoxGroup(
+        self._source = pn.ui.RadioBoxGroup(
             options={"Environment variable": "env", "Paste a key": "stored"},
             value="env",
             inline=True,
             margin=(12, 0, 0, 0),
             visible=blocked is None,
         )
-        self._storage_note = pn.pane.HTML(
+        self._storage_note = AssetHTML(
             f'<div class="k"><span class="muted small">{esc(blocked)}</span></div>'
             if blocked
             else "",
@@ -634,14 +584,14 @@ class AIStep(WizardStep):
             visible=bool(blocked),
             css_classes=["flowdash-wizard-storage-note"],
         )
-        self._env = pmui.TextInput(
+        self._env = pn.ui.TextInput(
             label="Environment variable",
             value=PROVIDERS[start].env or "",
             sizing_mode="stretch_width",
             margin=(16, 0, 0, 0),
             css_classes=["flowdash-wizard-env"],
         )
-        self._key = pmui.PasswordInput(
+        self._key = pn.ui.PasswordInput(
             label="API key",
             sizing_mode="stretch_width",
             margin=(16, 0, 0, 0),
@@ -651,14 +601,14 @@ class AIStep(WizardStep):
         # Panel's debug log records each value a widget receives; never this one's.
         self._key._log = types.MethodType(_redacted_log, self._key)
         self._pending_key: str | None = None
-        self._key_note = pn.pane.HTML(
+        self._key_note = AssetHTML(
             "", stylesheets=[KIT_CSS], margin=m(t=3), sizing_mode="stretch_width"
         )
-        self._test_button = pmui.Button(
+        self._test_button = pn.ui.Button(
             label="Test key", variant="outlined", margin=(12, 0, 0, 0), icon="network_check"
         )
         self._test_button.on_click(lambda _event: pn.state.execute(self.test))
-        self._check = pn.pane.HTML(
+        self._check = AssetHTML(
             "",
             stylesheets=[KIT_CSS],
             margin=(8, 0, 0, 0),
@@ -666,7 +616,7 @@ class AIStep(WizardStep):
             css_classes=["flowdash-wizard-check"],
         )
         # Free text, suggesting the models the provider lists for the key.
-        self._model = pmui.AutocompleteInput(
+        self._model = pn.ui.AutocompleteInput(
             label="Model",
             value=model,
             placeholder="e.g. openai:<model>",
@@ -678,7 +628,7 @@ class AIStep(WizardStep):
             margin=0,
             css_classes=["flowdash-wizard-model"],
         )
-        self._label = pmui.TextInput(
+        self._label = pn.ui.TextInput(
             label="Label", value=label, sizing_mode="stretch_width", margin=(16, 0, 0, 0)
         )
         self._provider.param.watch(self._on_provider, "value")
@@ -856,7 +806,7 @@ class AIStep(WizardStep):
     def view(self):
         """Return the provider and key on the left, the model on the right."""
         pn.state.execute(self.suggest_models)
-        key = pmui.Paper(
+        key = pn.ui.Paper(
             self._provider,
             self._source,
             self._storage_note,
@@ -875,7 +825,7 @@ class AIStep(WizardStep):
         models = list(getattr(self._app, "agent_models", None) or [])
         given = (
             [
-                pmui.Typography(
+                pn.ui.Typography(
                     "Given on start: " + ", ".join(_model_id(m) for m in models),
                     variant="caption",
                     sx={"color": "text.secondary"},
@@ -886,10 +836,10 @@ class AIStep(WizardStep):
             else []
         )
         model = pn.Column(
-            pmui.Typography("Model people can pick", variant="overline", margin=(0, 0, 8, 0)),
+            pn.ui.Typography("Model people can pick", variant="overline", margin=(0, 0, 8, 0)),
             self._model,
             self._label,
-            pmui.Typography(
+            pn.ui.Typography(
                 "Leave the model empty to add only the key. More models, limits and who may use "
                 "them are in Admin, AI.",
                 variant="caption",
@@ -901,7 +851,7 @@ class AIStep(WizardStep):
             sizing_mode="stretch_width",
             styles={"flex": "1 1 320px", "min-width": "0"},
         )
-        return pmui.FlexBox(
+        return pn.ui.FlexBox(
             key,
             model,
             flex_wrap="wrap",
@@ -981,7 +931,7 @@ def people_step(project: Project, app: FlowDashApp | None = None) -> FormStep:
     identity = getattr(app, "_identity", None)
     if identity is not None and identity.oauth_user is None:
         parts.append(
-            pmui.Alert(
+            pn.ui.Alert(
                 object=(
                     "Without sign-in everyone who opens the app is the account that runs the "
                     "server, so admins are local accounts (local:<name>) and have admin rights "
@@ -1021,7 +971,7 @@ class _BrokenStep(WizardStep):
         return ["Could not be shown, so nothing is written"]
 
     def view(self):
-        return pmui.Alert(object=self._message, severity="error", sizing_mode="stretch_width")
+        return pn.ui.Alert(object=self._message, severity="error", sizing_mode="stretch_width")
 
 
 def _section_step(project: Project, section: ProjectSection) -> WizardStep:
@@ -1114,25 +1064,25 @@ class SetupWizard(Viewer):
 
     def _build(self):
         title = (getattr(self._app, "title", None) or "FlowDash") if self._app else "FlowDash"
-        self._stepper = pmui.StepperMenu(
+        self._stepper = pn.ui.StepperMenu(
             items=self._items(),
             active=0,
             non_linear=True,
             sizing_mode="stretch_width",
             margin=(0, 0, 0, 0),
-            stylesheets=[_HIDE_WHEN_NARROW],
+            stylesheets=[stylesheet("hide-below-md")],
             css_classes=["flowdash-wizard-stepper"],
         )
-        self._compact = pmui.Typography(
+        self._compact = pn.ui.Typography(
             "",
             variant="body2",
             sx={"color": "text.secondary", "fontWeight": 500},
             margin=0,
-            stylesheets=[_HIDE_WHEN_WIDE],
+            stylesheets=[stylesheet("hide-above-md")],
             css_classes=["flowdash-wizard-compact"],
         )
         self._stepper.param.watch(self._on_stepper, "active")
-        self._heading = pmui.Typography(
+        self._heading = pn.ui.Typography(
             "",
             variant="h5",
             margin=0,
@@ -1142,34 +1092,36 @@ class SetupWizard(Viewer):
                 "lineHeight": "var(--fd-title-lg-line, 36px)",
             },
         )
-        self._description = pmui.Typography(
+        self._description = pn.ui.Typography(
             "",
             variant="body1",
             margin=m(t=3, b=6),
             sx={"color": "text.secondary"},
         )
-        self._alert = pmui.Alert(
+        self._alert = pn.ui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width"
         )
         self._body = pn.Column(sizing_mode="stretch_width", margin=0)
-        self._confirm = pmui.Checkbox(
+        self._confirm = pn.ui.Checkbox(
             label="I understand, finish anyway",
             value=False,
             margin=(0, 0, 16, 0),
             css_classes=["flowdash-wizard-confirm"],
         )
-        self._confirm_alert = pmui.Alert(
+        self._confirm_alert = pn.ui.Alert(
             object="", severity="warning", visible=False, sizing_mode="stretch_width"
         )
-        self._back = pmui.Button(
+        self._back = pn.ui.Button(
             label="Back", icon="arrow_back", variant="outlined", color="default", margin=0
         )
-        self._cancel = pmui.Button(label="Cancel setup", variant="text", color="default", margin=0)
-        self._note = pmui.Typography(
+        self._cancel = pn.ui.Button(
+            label="Cancel setup", variant="text", color="default", margin=0
+        )
+        self._note = pn.ui.Typography(
             "", variant="body2", sx={"color": "text.secondary"}, margin=(0, 4, 0, 0)
         )
-        self._skip = pmui.Button(label="Skip", variant="text", color="default", margin=0)
-        self._next = pmui.Button(
+        self._skip = pn.ui.Button(label="Skip", variant="text", color="default", margin=0)
+        self._next = pn.ui.Button(
             label="Continue", end_icon="arrow_forward", variant="contained", margin=0
         )
         self._back.on_click(lambda _event: self.back())
@@ -1184,8 +1136,8 @@ class SetupWizard(Viewer):
         }
         header = pn.Column(
             pn.Row(
-                pmui.Typography(title, variant="h6", margin=0, sx={"fontWeight": 500}),
-                pmui.Typography(
+                pn.ui.Typography(title, variant="h6", margin=0, sx={"fontWeight": 500}),
+                pn.ui.Typography(
                     "Set up",
                     variant="h6",
                     margin=0,
@@ -1405,17 +1357,19 @@ class SetupWizard(Viewer):
             if skipped
             else self._step_lines.get(i) or ["No changes"]
         )
-        edit = pmui.Button(label="Edit", variant="text", size="small", margin=0)
+        edit = pn.ui.Button(label="Edit", variant="text", size="small", margin=0)
         edit.on_click(lambda _event, i=i: self.show(i))
-        return pmui.Paper(
+        return pn.ui.Paper(
             toolbar(
-                pmui.Typography(step.title, variant="subtitle1", sx={"fontWeight": 500}, margin=0),
+                pn.ui.Typography(
+                    step.title, variant="subtitle1", sx={"fontWeight": 500}, margin=0
+                ),
                 pn.layout.HSpacer(),
                 edit,
                 styles={"flex-wrap": "nowrap"},
             ),
             *[
-                pmui.Typography(
+                pn.ui.Typography(
                     line,
                     variant="body2",
                     sx={"color": "text.secondary", "overflowWrap": "anywhere"},
@@ -1454,18 +1408,18 @@ class SetupWizard(Viewer):
             if lines
             else ""
         )
-        diff = pn.pane.HTML(
+        diff = AssetHTML(
             '<div class="diff"><div class="head"><b>'
             f"{esc(where)}</b><span>what will be written</span></div>"
             + (f"<pre>{body}</pre>" if body else '<div class="empty">No changes to write.</div>')
             + "</div>",
-            stylesheets=[_DIFF_CSS],
+            stylesheets=[AssetSheet("admin-diff")],
             margin=0,
             sizing_mode="stretch_width",
             styles={"flex": "1 1 420px", "min-width": "0"},
             css_classes=["flowdash-wizard-diff"],
         )
-        cards = pmui.FlexBox(
+        cards = pn.ui.FlexBox(
             *[
                 self._card(i, step)
                 for i, step in enumerate(self.steps)
@@ -1478,7 +1432,7 @@ class SetupWizard(Viewer):
             styles={"flex": "1 1 420px", "min-width": "0"},
         )
         self._body[:] = [
-            pmui.FlexBox(
+            pn.ui.FlexBox(
                 cards,
                 diff,
                 flex_wrap="wrap",

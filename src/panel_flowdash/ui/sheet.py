@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
 
-from panel_flowdash.ui.dashboard_bar import SHOW_ON_PHONE
+from panel_flowdash.ui.compiled import stylesheet
 
 # A sheet scrolls as a whole; the panels in it take their natural height.
 SHEET_SX = {"borderTopLeftRadius": 12, "borderTopRightRadius": 12, "overflowY": "auto"}
@@ -48,13 +47,13 @@ class SheetLabel(JSComponent):
     _esm = "sheet_sheet_label.js"
 
 
-def bottom_sheet(title: str, css_class: str, height: str) -> tuple[pmui.Drawer, pn.Column]:
+def bottom_sheet(title: str, css_class: str, height: str) -> tuple[pn.ui.Drawer, pn.Column]:
     """Return a modal bottom sheet with *title* and a close button, and the column it holds."""
-    close = pmui.IconButton(
+    close = pn.ui.IconButton(
         icon="close", description="Close", margin=0, align="center", sx=TOUCH_TARGET_SX
     )
-    header = pmui.Row(
-        pmui.Typography(title, variant="subtitle1", margin=0, sx={"fontWeight": 500}),
+    header = pn.ui.Row(
+        pn.ui.Typography(title, variant="subtitle1", margin=0, sx={"fontWeight": 500}),
         close,
         SheetLabel(label=title, width=0, height=0, margin=0),
         sizing_mode="stretch_width",
@@ -62,7 +61,7 @@ def bottom_sheet(title: str, css_class: str, height: str) -> tuple[pmui.Drawer, 
         sx={"alignItems": "center", "justifyContent": "space-between", "pl": 2, "pr": 1},
     )
     body = pn.Column(sizing_mode="stretch_width", margin=0)
-    sheet = pmui.Drawer(
+    sheet = pn.ui.Drawer(
         header,
         body,
         anchor="bottom",
@@ -74,13 +73,13 @@ def bottom_sheet(title: str, css_class: str, height: str) -> tuple[pmui.Drawer, 
     return sheet, body
 
 
-def inspector_sheet() -> pmui.Drawer:
+def inspector_sheet() -> pn.ui.Drawer:
     """Return the inspector's sheet.
 
     Persistent, without a backdrop, so the canvas above it still takes a tap on
     another node, which the sheet then shows.
     """
-    return pmui.Drawer(
+    return pn.ui.Drawer(
         anchor="bottom",
         variant="persistent",
         width=0,
@@ -91,14 +90,14 @@ def inspector_sheet() -> pmui.Drawer:
     )
 
 
-def sheet_button(icon: str, label: str, css_class: str) -> pmui.Fab:
+def sheet_button(icon: str, label: str, css_class: str) -> pn.ui.Fab:
     """Return a floating button opening a bottom sheet, shown on phones only."""
-    return pmui.Fab(
+    return pn.ui.Fab(
         icon=icon,
         description=label,
         color="primary",
         visible=False,
         margin=0,
-        stylesheets=[_BUTTON_CSS, SHOW_ON_PHONE],
+        stylesheets=[_BUTTON_CSS, stylesheet("phone-only")],
         css_classes=[css_class],
     )
