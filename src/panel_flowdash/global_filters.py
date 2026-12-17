@@ -87,6 +87,7 @@ from panel_flowdash.queryable import (
     UnappliedFilter,
     _implements_queryable,
     _is_number,
+    apply_predicates,
     queryable_dataset,
     queryable_span,
     try_as_queryable,
@@ -503,7 +504,7 @@ def filter_frame_checked(
     applicable.extend(p for p in selection_predicates if p.column in schema)
     if not applicable:
         return frame, {}
-    filtered_q, unapplied = q.apply_filters(applicable)
+    filtered_q, unapplied = apply_predicates(q, applicable)
     problems = {u.column: u.reason for u in unapplied}
     if _implements_queryable(frame):
         return filtered_q, problems

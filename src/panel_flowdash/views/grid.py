@@ -515,11 +515,12 @@ class Grid(SpecView):
     def _highlight(self, predicates):
         if self._mask is None:
             return {}
-        self._mask.tags = [p.to_dict() for p in predicates if p.field in self._fields]
+        self._mask.tags = [p.to_dict() for p in predicates if self._fields.issuperset(p.fields)]
         return {
-            p.field: f"no displayed coordinate or variable {p.field!r}"
+            field: f"no displayed coordinate or variable {field!r}"
             for p in predicates
-            if p.field not in self._fields
+            for field in p.fields
+            if field not in self._fields
         }
 
     def _summary(self, spec: dict[str, t.Any], frame: t.Any) -> str:

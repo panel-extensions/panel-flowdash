@@ -25,6 +25,7 @@ from panel_flowdash.queryable import (
     Queryable,
     _duckdb_lock,
     _unwrap_scalar,
+    apply_predicates,
     queryable_frame,
     queryable_span,
     try_as_queryable,
@@ -411,7 +412,7 @@ class SpecView(Viewer):
             if self.highlight_selections:
                 predicates = selection_predicates(incoming)
                 if not self.highlight_fallback and any(
-                    p.field in self._projected_out for p in predicates
+                    p.op != "within" and p.field in self._projected_out for p in predicates
                 ):
                     self._refresh(from_selections=True)
                 else:
@@ -481,7 +482,7 @@ class SpecView(Viewer):
         if self.highlight_selections and cols is not None and not self.highlight_fallback:
             # Keep brushed columns resident so moving or clearing a brush needs no fetch.
             self._extra_columns.update(
-                p.field for p in selection_predicates(self._linked_selections)
+                p.field for p in selection_predicates(self._linked_selections) if p.op != "within"
             )
             keep = set(cols) | self._extra_columns
             cols = [c for c in schema if c in keep]
@@ -527,7 +528,7 @@ class SpecView(Viewer):
             filters.extend(selection_predicates(self._linked_selections))
         if not filters:
             return q, {}
-        filtered, unapplied = q.apply_filters(filters)
+        filtered, unapplied = apply_predicates(q, filters)
         return filtered, {u.column: u.reason for u in unapplied}
 
     def _apply_default(self, q: Queryable) -> bool:

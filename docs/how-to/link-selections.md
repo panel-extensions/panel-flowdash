@@ -65,6 +65,23 @@ the start with `closed="left"`. An `in` predicate keeps rows equal to one of
 its values. A selection without predicates is empty and keeps every row.
 `Selection.filter(df)` applies it to a DataFrame.
 
+Use `within` for a lasso. The first field gives the x coordinates and `y` names
+the second column. Both columns and the vertices must use the same data units.
+
+```python
+from panel_flowdash import Polygon, Predicate, Selection
+
+region = Polygon([(-2, 50), (1, 50), (0, 52)])
+lasso = Selection((Predicate("lon", "within", (region,), y="lat"),), source="map")
+```
+
+A `Polygon` can also take a list of disjoint rings. Points on an edge are
+outside. `Box(x0, y0, x1, y1)` and `Circle(x, y, radius)` include their edges.
+DuckDB uses the spatial extension if already loaded, otherwise it tests edge
+crossings in SQL. A custom Queryable must include `"within"` in the set
+returned by `predicate_ops()` to receive these predicates. Otherwise the view
+reports the skipped filter instead of fetching rows to test in Python.
+
 A selection that names rows by their position in the chart, such as a
 Vega-Lite point selection without `fields`, has `index` set instead of
 predicates. It cannot be applied to other data, so filters refuse it: select
@@ -186,10 +203,12 @@ For HoloViews, pass the stream and the element it selects on:
   bounds are positions rather than values. `Selection1D`, which Bokeh's box,
   lasso and tap tools fill, gives the selected values of a key column: by
   default the element's first key dimension when it is categorical and its
-  values are unique, as for `Bars`, and row positions otherwise. A `Lasso`
-  stream's polygon cannot filter data and is unsupported; use Bokeh's lasso
-  tool with `Selection1D` and a key column instead. For a `DynamicMap`, the
-  element it shows last is used.
+  values are unique, as for `Bars`, and row positions otherwise. Use
+  `SelectionXY` for explicit categories or ranges and `Lasso` for a polygon
+  on two numeric dimensions. To simplify a drawn lasso to one pixel, pass
+  `viewport=(x_range, y_range, width, height)` to `from_holoviews`, with
+  width and height in screen pixels. For a `DynamicMap`, the element it
+  shows last is used.
 
 A selection that cannot filter data says why in `Selection.unsupported`, and
 filters refuse it with that message.

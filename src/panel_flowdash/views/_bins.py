@@ -20,8 +20,8 @@ class Bins:
     step: float | None = None
     anchor: float = 0
 
-    def collect(self, source: NarwhalsQueryable, selected: nw.Expr | None, limit: int):
-        frame = source.frame
+    def collect(self, source: NarwhalsQueryable, prepared, limit: int):
+        frame, selected = source._match_frame(prepared or ())
         total = nw.len() if self.measure is None else nw.col(self.measure).sum()
         part = total
         if selected is not None:

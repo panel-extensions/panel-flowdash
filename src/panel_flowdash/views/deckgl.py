@@ -25,10 +25,10 @@ from bokeh.events import DocumentReady
 from bokeh.models import CustomJS
 from panel.custom import JSComponent
 
-from panel_flowdash.queryable import ColumnMeta, NarwhalsQueryable, Queryable, _unwrap_scalar
+from panel_flowdash.queryable import ColumnMeta, Queryable, _unwrap_scalar
 from panel_flowdash.ui.compiled import AssetSheet, stylesheet
 from panel_flowdash.views._geo import geometry_to_geojson, is_geodataframe
-from panel_flowdash.views._resident import PREDICATE_TESTS
+from panel_flowdash.views._resident import PREDICATE_TESTS, highlight_rows
 from panel_flowdash.views.base import (
     SpecView,
     frame_to_records,
@@ -227,8 +227,8 @@ if (plot.layers !== plot._highlighted) plot._original = plot.layers
 if (!plot._original || (!tests.length && !plot._highlighted)) return
 const layers = !tests.length ? plot._original : plot._original.flatMap((layer, i) => {
   const rows = layer.data
-  const data = rows.features ? {...rows, features: rows.features.filter(f => tests.every(test => test(f.properties)))}
-                             : rows.filter(row => tests.every(test => test(row)))
+  const data = rows.features ? {...rows, features: rows.features.filter((f, j) => tests.every(test => test(f.properties, j)))}
+                             : rows.filter((row, j) => tests.every(test => test(row, j)))
   return [{...layer, opacity: (layer.opacity ?? 1)*0.25},
           {...layer, id: '__selected_' + i, data}]
 })
@@ -831,9 +831,14 @@ class DeckGL(SpecView):
     def _highlight(self, predicates):
         if self._pane is None or self._last_frame is None:
             return {}
-        prepared, errors = NarwhalsQueryable(self._last_frame)._prepare_predicates(predicates)
-        self._pane.tags = [p.to_dict() for p, _ in prepared]
-        return {e.column: e.reason for e in errors}
+
+        def update(ready, mask):
+            tags = [p.to_dict() for p in ready]
+            if mask is not None:
+                tags.append({"op": "mask", "values": mask})
+            self._pane.tags = tags
+
+        return highlight_rows(self, predicates, update)
 
     def _follow_theme(self, dark: bool) -> None:
         self._dark = dark

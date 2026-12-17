@@ -13,6 +13,7 @@ import pandas as pd
 import pytest
 
 from panel_flowdash.queryable import (
+    Polygon,
     Predicate,
     Queryable,
     UnappliedFilter,
@@ -249,6 +250,36 @@ def test_distinct_values_and_column_span():
     assert queryable_span(q, "time") == (dt.datetime(2024, 1, 1), dt.datetime(2024, 1, 3))
     assert queryable_span(q, "band") is None
     assert queryable_span(q, "precip") == (0, 4)
+
+
+@pytest.mark.parametrize("curvilinear", [False, True])
+def test_within_masks_cell_centres_only_inside_bbox(curvilinear):
+    values = np.arange(10000).reshape(100, 100)
+    axis = np.arange(100)
+    ds = xr.Dataset({"z": (("j", "i"), values)}, coords={"i": axis, "j": axis[::-1]})
+    x, y = "i", "j"
+    if curvilinear:
+        ds = ds.assign_coords(
+            lon=(("j", "i"), np.tile(axis, (100, 1))),
+            lat=(("j", "i"), np.tile(axis[::-1, None], (1, 100))),
+        )
+        x, y = "lon", "lat"
+    p = Predicate(x, "within", Polygon([(0, 0), (4, 0), (0, 4)]), y=y)
+    q, skipped = XarrayQueryable(ds, max_where_cells=25).apply_filters([p])
+    assert skipped == []
+    result = q.to_dataset()
+    assert result.sizes == {"j": 2, "i": 2}
+    assert np.isnan(result.z.sel(i=2, j=2))
+    assert sorted(q.to_frame()["z"].to_list()) == [9701, 9801, 9802]
+    assert ds.z.size == 10000
+
+
+def test_within_bare_dimensions_keep_original_positions_after_bbox_crop():
+    ds = xr.Dataset({"z": (("j", "i"), np.arange(100).reshape(10, 10))})
+    polygon = Polygon([(4, 4), (7, 4), (4, 7)])
+    q, skipped = XarrayQueryable(ds).apply_filters([Predicate("i", "within", polygon, y="j")])
+    assert not skipped
+    assert q.to_dataset().z.values.tolist() == [[55]]
 
 
 def test_bare_dimension_without_coordinate():

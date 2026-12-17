@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import duckdb
+import numpy as np
 import pandas as pd
 import panel as pn
 import param
@@ -25,6 +26,7 @@ from panel_flowdash import (
     SelectionLink,
     VegaLite,
     current_node_id,
+    from_geometry,
     from_holoviews,
     from_vega,
     link_selection,
@@ -399,7 +401,55 @@ def test_holoviews_selection1d_on_a_continuous_key_selects_by_position():
     assert from_holoviews(_stream("Selection1D", index=[1]), curve).index == (1,)
 
 
-def test_holoviews_lasso_is_unsupported():
+def test_holoviews_lasso_simplifies_in_screen_space_without_reading_rows(monkeypatch):
+    hv = pytest.importorskip("holoviews")
+    points = hv.Points([(1, 2), (3, 4)], kdims=["lon", "lat"])
+    monkeypatch.setattr(points, "dframe", lambda: pytest.fail("read source rows"))
+    stream = hv.streams.Lasso(source=points)
+    assert from_holoviews(stream).empty
+    stream.event(geometry=np.array([(0, 0), (1, 0.2), (2, 0), (2, 50), (0, 50)]))
+    selection = from_holoviews(stream, viewport=((0, 2), (0, 100), 200, 200))
+    assert selection.fields == ["lon", "lat"]
+    assert selection.predicates[0].op == "within"
+    assert len(selection.predicates[0].values[0].rings[0]) == 5
+    assert (
+        len(
+            from_holoviews(stream, viewport=((0, 2), (0, 10), 200, 200))
+            .predicates[0]
+            .values[0]
+            .rings[0]
+        )
+        == 6
+    )
+    stream.event(geometry=None)
+    assert from_holoviews(stream).empty
+    bounds = hv.streams.BoundsXY(source=points, bounds=(2, 4, 1, 3))
+    assert from_holoviews(bounds).fields == ["lon", "lat"]
+    xy = hv.streams.SelectionXY(source=points, x_selection=(1, 2), y_selection=["A", "B"])
+    assert from_holoviews(xy).predicates == (
+        Predicate("lon", "range", (1, 2)),
+        Predicate("lat", "in", ("A", "B")),
+    )
+
+
+def test_datashader_geometry_uses_vertices_not_indices():
+    event = {
+        "mode": "replace",
+        "id": 4,
+        "geometry": {"type": "poly", "x": [0, 2, 0], "y": [0, 0, 3]},
+    }
+    selection = from_geometry(event, "x", "y", source="map")
+    assert selection.source == "map"
+    assert selection.predicates[0].values[0].bounds == (0, 0, 2, 3)
+    assert from_geometry(None, "x", "y").empty
+    rect = {"type": "rect", "x0": 5, "x1": 0, "y0": 10, "y1": 20}
+    assert from_geometry(rect, "x", "y").predicates == (
+        Predicate("x", "range", (0, 5)),
+        Predicate("y", "range", (10, 20)),
+    )
+
+
+def test_holoviews_lasso_without_dimensions_is_unsupported():
     selection = from_holoviews(_stream("Lasso", geometry=[[0, 0], [1, 1], [1, 0]]), None)
     with pytest.raises(ValueError, match="lasso"):
         selection.check_filterable()

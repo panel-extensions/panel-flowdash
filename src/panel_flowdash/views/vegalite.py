@@ -11,7 +11,8 @@ from collections.abc import Mapping
 import narwhals as nw
 import panel as pn
 import param
-from bokeh.models import ColumnDataSource
+from bokeh.events import DocumentReady
+from bokeh.models import ColumnDataSource, CustomJS
 from bokeh.util.serialization import convert_datetime_type, is_datetime_type
 from panel.pane.vega import ds_as_cds
 
@@ -21,6 +22,7 @@ from panel_flowdash.spec_settings import SpecSetting
 from panel_flowdash.ui.node_preview import PREVIEW_KIND_KEY, preview_kinds
 from panel_flowdash.views._bins import Bins, plan_bins
 from panel_flowdash.views._geo import geometry_to_geojson, is_geodataframe
+from panel_flowdash.views._resident import PREDICATE_TESTS, highlight_rows
 from panel_flowdash.views.base import (
     PREVIEW_ROWS,
     SpecView,
@@ -41,6 +43,7 @@ from panel_flowdash.views.chart_design import (
 
 VEGALITE_ID = "Views/VegaLite"
 _BRUSHES = "__flowdash_brushes"
+_SHAPES = "__flowdash_shapes"
 
 COLOR_SCHEMES = [
     "tableau10",
@@ -1056,7 +1059,10 @@ def _selection_tuple(predicates, geo, temporal=()):
 def _highlight_spec(spec):
     # Vega-Lite drops unreferenced datasets at compile time. Look up the active
     # bit so a change to the single selection tuple also invalidates the marks.
-    selected = f"!datum.__fd_active || vlSelectionTest('{_BRUSHES}', datum)"
+    selected = (
+        f"(!datum.__fd_active || vlSelectionTest('{_BRUSHES}', datum)) && "
+        "(!datum.__fd_mask || datum.__fd_mask[datum.__fd_row - 1])"
+    )
     aggregate = _aggregates(spec)
     transforms = spec.pop("transform", [])
     spec["transform"] = [
@@ -1065,6 +1071,12 @@ def _highlight_spec(spec):
             "lookup": "__fd_key",
             "from": {"data": {"name": _BRUSHES}, "key": "unit", "fields": ["active"]},
             "as": ["__fd_active"],
+        },
+        {"window": [{"op": "row_number", "as": "__fd_row"}]},
+        {
+            "lookup": "__fd_key",
+            "from": {"data": {"name": _SHAPES}, "key": "unit", "fields": ["mask"]},
+            "as": ["__fd_mask"],
         },
     ]
     encoding = spec.setdefault("encoding", {})
@@ -1140,13 +1152,38 @@ def _restore_brush(spec, previous):
     return restored
 
 
+_GEOMETRY_MASK = (
+    PREDICATE_TESTS
+    + """
+let mask = null
+if (tests.length) {
+  const row = {}, fields = new Set(control.tags.flatMap(t => t.op === 'within' ? [t.field, t.y] : []))
+  mask = Array.from({length: rows.get_length()}, (_, i) => {
+    for (const f of fields) row[f] = rows.data[f]?.[i] ?? rows.data.properties?.[i]?.[f]
+    return tests.every(test => test(row, i))
+  })
+}
+control.setv({data: {unit: [0], mask: [mask]}}, {sync: false})
+"""
+)
+
+
 class _LinkedVega(pn.pane.Vega):
     brushes = None
+    shapes = ()
 
     def _get_sources(self, json, sources=None):
         sources = super()._get_sources(json, sources)
         if self.brushes is not None and _BRUSHES not in sources:
             sources[_BRUSHES] = ColumnDataSource(data=self.brushes)
+            control = ColumnDataSource(data={"unit": [0], "mask": [None]}, tags=list(self.shapes))
+            sources[_SHAPES] = control
+            if "data" in sources:
+                update = CustomJS(
+                    args={"control": control, "rows": sources["data"]}, code=_GEOMETRY_MASK
+                )
+                control.js_on_change("tags", update)
+                control.js_on_event(DocumentReady, update)
         return sources
 
     def update_dataset(self, name, data):
@@ -1235,26 +1272,35 @@ class VegaLite(SpecView):
             return {}
         if self._bins is None:
             resident = NarwhalsQueryable(self._last_frame)
-            prepared, errors = resident._prepare_predicates(predicates)
             temporal = {
                 channel.get("field")
                 for channel in self._last_spec.get("encoding", {}).values()
                 if isinstance(channel, dict) and channel.get("type") == "temporal"
             }
-            data, missed = _selection_tuple(
-                [p for p, _ in prepared], is_geodataframe(resident.to_native()), temporal
-            )
-            self._pane.brushes = data
-            self._pane.update_dataset(_BRUSHES, data)
-            return {**missed, **{e.column: e.reason for e in errors}}
+            missed = {}
+
+            def update(ready, mask):
+                shapes = [p.to_dict() for p in ready if p.op == "within"]
+                if mask is not None:
+                    shapes.append({"op": "mask", "values": mask})
+                data, unsupported = _selection_tuple(
+                    [p for p in ready if p.op != "within"],
+                    is_geodataframe(resident.to_native()),
+                    temporal,
+                )
+                missed.update(unsupported)
+                pane = self._pane
+                pane.brushes = data
+                pane.update_dataset(_BRUSHES, data)
+                pane.shapes = shapes
+                for model, _ in pane._models.values():
+                    model.data_sources[_SHAPES].tags = shapes
+
+            errors = highlight_rows(self, predicates, update)
+            return {**missed, **errors}
         source, bins, limit = self._last_queryable, self._bins, self.row_limit
         prepared, errors = source._prepare_predicates(predicates)
-        selected = (
-            nw.all_horizontal([expr for _, expr in prepared], ignore_nulls=False)
-            if prepared
-            else None
-        )
-        self._query(source, lambda: bins.collect(source, selected, limit), self._update_bins)
+        self._query(source, lambda: bins.collect(source, prepared, limit), self._update_bins)
         return {e.column: e.reason for e in errors}
 
     def _update_bins(self, frame):

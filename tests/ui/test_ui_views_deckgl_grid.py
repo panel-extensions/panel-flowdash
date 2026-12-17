@@ -23,6 +23,73 @@ expect = pytest.importorskip("playwright.sync_api").expect
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
 
+@pytest.mark.parametrize("projected", [False, True])
+def test_lasso_highlights_resident_charts_and_clears_in_place(page, projected):
+    xr = pytest.importorskip("xarray")
+    pytest.importorskip("holoviews")
+    from panel_flowdash import Predicate, Selection, from_geometry
+    from panel_flowdash.views import DeckGL, Grid, VegaLite
+
+    points = pl.DataFrame({"x": list(range(5)), "y": list(range(5))})
+    chart = VegaLite(
+        data=points,
+        spec={
+            "mark": "point",
+            "encoding": {
+                axis: {"field": axis, "type": "quantitative"}
+                for axis in (("x",) if projected else ("x", "y"))
+            },
+        },
+    )
+    deck = DeckGL(
+        data=points,
+        spec={
+            "mapStyle": None,
+            "layers": [
+                {"@@type": "ScatterplotLayer", "getPosition": "@@=[x, y]", "getRadius": 10000}
+            ],
+        },
+    )
+    grid = Grid(
+        data=xr.Dataset(
+            {"z": (("y", "x"), np.arange(25).reshape(5, 5))},
+            coords={"x": np.arange(5), "y": np.arange(5)},
+        )
+    )
+    button = pn.widgets.Toggle(label="Lasso")
+
+    def brush(event):
+        lasso = from_geometry({"type": "poly", "x": [-1, -1, 6], "y": [-1, 6, -1]}, "x", "y")
+        other = Selection((Predicate("x", "gt", 0),))
+        for view in (chart, deck, grid):
+            assert not view.__flowdash_apply_selections__([lasso, other] if event.new else [])
+
+    button.param.watch(brush, "value")
+    serve_component(
+        page, pn.Column(button, pn.Row(chart, deck, grid, height=350, sizing_mode="stretch_width"))
+    )
+    page.locator(".vega-embed canvas, .vega-embed svg.marks").first.wait_for(timeout=15000)
+    check = """async active => {
+      const models = [...Bokeh.documents[0].all_models]
+      const map = models.find(m => m.type.endsWith('DeckGLPlot'))
+      const mask = models.find(m => m.type === 'ColumnDataSource' && m.data.left)
+      const model = models.find(m => m.type.endsWith('VegaPlot'))
+      const view = Bokeh.index.find_one_by_id(model.id)?.vega_view
+      if (!view || !map || !mask) return false
+      window.chartView ??= view
+      const svg = new DOMParser().parseFromString(await view.toSVG(), 'image/svg+xml')
+      const marks = [...svg.querySelectorAll('.role-mark [aria-label]')]
+      const count = marks.filter(m => +m.getAttribute('opacity') === 1).length
+      return view === window.chartView && marks.length === 5 && map.layers[0].data.length === 5 &&
+        (active ? count === 2 && mask.data.left.length > 0 && map.layers[1]?.data.length === 2
+                : count === 5 && mask.data.left.length === 0 && map.layers.length === 1)
+    }"""
+    page.wait_for_function(check, arg=False)
+    for active in (True, False):
+        page.get_by_text("Lasso", exact=True).click()
+        page.wait_for_function(check, arg=active, timeout=10000)
+
+
 def test_brush_updates_resident_map_and_grid_without_resending_data(page):
     xr = pytest.importorskip("xarray")
     pytest.importorskip("holoviews")

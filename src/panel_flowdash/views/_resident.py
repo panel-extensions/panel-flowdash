@@ -1,7 +1,44 @@
-"""Client-side predicate evaluation for Panel maps and HoloViews grids."""
+"""Evaluate linked selections on resident chart rows."""
+
+from panel_flowdash.queryable import NarwhalsQueryable
 
 PREDICATE_TESTS = """
-const tests = control.tags.map(({field, op, values, closed, types}) => {
+function within(shape) {
+  const {type, coordinates, radius} = shape
+  if (type === 'Circle') {
+    const [cx, cy] = coordinates
+    return (x, y) => (x-cx)**2 + (y-cy)**2 <= radius**2
+  }
+  if (type === 'Box') {
+    const [[a,b], [c,d]] = coordinates
+    return (x, y) => x >= a && x <= c && y >= b && y <= d
+  }
+  const rings = type === 'Polygon' ? coordinates : coordinates.map(p => p[0])
+  const parts = rings.map(ring => {
+    const xs = ring.map(p => p[0]), ys = ring.map(p => p[1])
+    const left = Math.min(...xs), right = Math.max(...xs)
+    const bottom = Math.min(...ys), top = Math.max(...ys)
+    return (x, y) => {
+      if (x <= left || x >= right || y <= bottom || y >= top) return false
+      let inside = false
+      for (let i = 1; i < ring.length; i++) {
+        const [a,b] = ring[i-1], [c,d] = ring[i]
+        if (y < Math.min(b,d) || y > Math.max(b,d)) continue
+        const cross = (x-a)*(d-b) - (y-b)*(c-a)
+        if (cross === 0 && x >= Math.min(a,c) && x <= Math.max(a,c)) return false
+        if ((b > y) !== (d > y) && (cross < 0) === (d > b)) inside = !inside
+      }
+      return inside
+    }
+  })
+  return (x, y) => parts.some(test => test(x, y))
+}
+const tests = control.tags.map(({field, y, op, values, closed, types}) => {
+  if (op === 'mask') return (_, i) => values[i]
+  if (op === 'within') {
+    const contains = within(values[0])
+    return row => Number.isFinite(row[field]) && Number.isFinite(row[y]) && contains(row[field], row[y])
+  }
   const convert = v => types && v != null ? Date.parse(v) : v
   const args = values.map(convert), [a, b] = args
   const members = new Set(args)
@@ -26,3 +63,40 @@ const tests = control.tags.map(({field, op, values, closed, types}) => {
   }
 })
 """
+
+
+def highlight_rows(view, predicates, update):
+    """Send geometry to resident columns or query just a flag for the displayed prefix."""
+    resident = NarwhalsQueryable(view._last_frame)
+    source = view._last_queryable
+    local, remote = [], []
+    for p in predicates:
+        if p.op == "within" and any(f in view._projected_out for f in p.fields):
+            remote.append(p)
+        else:
+            local.append(p)
+    prepared, errors = resident._prepare_predicates(local)
+    ready = [p for p, _ in prepared]
+    if remote and not isinstance(source, NarwhalsQueryable):
+        update(ready, None)
+        return {p.field: "this source cannot supply a selection flag" for p in remote} | {
+            e.column: e.reason for e in errors
+        }
+    if remote:
+        limit = len(view._last_frame)
+        flags, skipped = source._prepare_predicates(remote)
+        errors.extend(skipped)
+        if flags:
+
+            def fetch():
+                prefix = NarwhalsQueryable(source.frame.head(limit))
+                frame, selected = prefix._match_frame(flags)
+                matches = frame.select(selected.fill_null(False).alias("__selected"))
+                if prefix.is_lazy:
+                    matches = matches.collect()
+                return matches["__selected"].to_list()
+
+            view._query(source, fetch, lambda mask: update(ready, mask))
+            return {e.column: e.reason for e in errors}
+    update(ready, None)
+    return {e.column: e.reason for e in errors}

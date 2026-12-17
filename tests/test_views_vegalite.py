@@ -569,6 +569,56 @@ class TestVegaLiteView:
         view.__flowdash_apply_selections__([Selection((Predicate("year", "eq", 2020),))])
         assert view._last_frame["__selected"].to_list() == expected
 
+    @pytest.mark.parametrize("native", [duckdb.from_df, pd.DataFrame, pl.LazyFrame])
+    def test_lasso_bins_include_all_rows_and_highlight_intersection(self, native):
+        data = _sample_pandas()
+        view = VegaLite(
+            data=native(data),
+            spec={
+                "mark": "bar",
+                "encoding": {
+                    "x": {"field": "state", "type": "nominal"},
+                    "y": {"aggregate": "count", "type": "quantitative"},
+                },
+            },
+        )
+        shape = fd.Polygon([(2019, 70), (2022, 70), (2019, 200)])
+        lasso = Selection((Predicate("year", "within", shape, y="capacity"),))
+        peer = Selection((Predicate("capacity", "gt", 85),))
+        assert not view.__flowdash_apply_selections__([lasso, peer])
+        assert view._last_frame["__total"].to_list() == [2, 1, 2]
+        assert view._last_frame["__selected"].to_list() == [0, 0, 1]
+
+    def test_projected_lasso_fetches_only_bounded_flag(self, monkeypatch):
+        view = VegaLite(
+            data=duckdb.from_df(_sample_pandas()),
+            row_limit=3,
+            spec={
+                "mark": "point",
+                "encoding": {"x": {"field": "year", "type": "quantitative"}},
+            },
+        )
+        pane = view._pane
+        assert set(view._last_frame.columns) == {"year"}
+        collect = nw.LazyFrame.collect
+        reads = []
+
+        def track(frame, *args, **kwargs):
+            rows = collect(frame, *args, **kwargs)
+            reads.append((rows.columns, len(rows)))
+            return rows
+
+        monkeypatch.setattr(nw.LazyFrame, "collect", track)
+        brush = Selection(
+            (Predicate("year", "within", fd.Box(2019, 90, 2021, 120), y="capacity"),)
+        )
+        assert not view.__flowdash_apply_selections__([brush])
+        assert pane.shapes == [{"op": "mask", "values": [True, False, False]}]
+        assert not view.__flowdash_apply_selections__([])
+        assert not pane.shapes
+        assert view._pane is pane
+        assert reads == [(["__selected"], 3)]
+
     def test_histogram_only_collects_bins_and_tests_rows_before_binning(self, monkeypatch):
         data = duckdb.sql("SELECT i % 20 AS speed FROM range(10000) t(i)")
         spec = {

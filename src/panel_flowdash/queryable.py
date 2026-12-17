@@ -27,6 +27,17 @@ from zoneinfo import ZoneInfo
 
 import narwhals as nw
 
+from panel_flowdash.geometry import (
+    Box,
+    Circle,
+    Polygon,
+    Shape,
+    shape_from_dict,
+    within_expr,
+    within_mask,
+    within_sql,
+)
+
 if t.TYPE_CHECKING:
     import pandas as pd
 
@@ -43,6 +54,7 @@ PredicateOp = t.Literal[
     "is_null",
     "is_not_null",
     "contains",
+    "within",
 ]
 
 RangeClosed = t.Literal["both", "left", "right", "neither"]
@@ -63,7 +75,7 @@ ColumnRole = t.Literal["column", "dimension", "coordinate", "variable"]
 _UNARY_OPS = frozenset({"eq", "ne", "lt", "le", "gt", "ge", "contains"})
 _NULLARY_OPS = frozenset({"is_null", "is_not_null"})
 _SET_OPS = frozenset({"in", "not_in"})
-_VALID_OPS = _UNARY_OPS | _NULLARY_OPS | _SET_OPS | frozenset({"range"})
+_VALID_OPS = _UNARY_OPS | _NULLARY_OPS | _SET_OPS | frozenset({"range", "within"})
 _VALID_CLOSED = frozenset({"both", "left", "right", "neither"})
 _NEAREST_OPS = frozenset({"eq", "in"})
 _OP_SYMBOLS = {
@@ -248,7 +260,7 @@ class UnappliedFilter:
 
 @dataclass(frozen=True)
 class Predicate:
-    """Backend-neutral filter predicate on a single column or coordinate.
+    """Backend-neutral filter predicate on columns or coordinates.
 
     ``op`` names the comparison:
 
@@ -258,6 +270,7 @@ class Predicate:
     - ``"eq"`` / ``"ne"`` / ``"lt"`` / ``"le"`` / ``"gt"`` / ``"ge"``:
       comparison against a single value (stored as a 1-tuple in ``values``;
       a bare scalar is accepted and wrapped).
+    - ``"within"``: ``(field, y)`` inside a Box, Circle or Polygon.
     - ``"contains"``: literal substring match against a single string.
     - ``"is_null"`` / ``"is_not_null"``: null checks (``values`` is ``()``).
 
@@ -270,6 +283,7 @@ class Predicate:
     values: tuple[t.Any, ...] = ()
     closed: RangeClosed = "both"
     nearest: bool = False
+    y: str | None = None
 
     def __post_init__(self) -> None:
         """Normalize ``values`` to a tuple and validate the predicate."""
@@ -284,7 +298,16 @@ class Predicate:
             raise ValueError(f"nearest=True is only supported for 'eq' and 'in', not {self.op!r}.")
 
         raw = self.values
-        if self.op in _NULLARY_OPS:
+        if self.op == "within":
+            if not isinstance(self.y, str) or not self.y:
+                raise ValueError("A within predicate needs a second field y.")
+            vals = tuple(raw) if isinstance(raw, (tuple, list)) else (raw,)
+            if len(vals) != 1 or not isinstance(vals[0], Shape):
+                raise ValueError("A within predicate needs one Box, Circle or Polygon.")
+            object.__setattr__(self, "values", vals)
+        elif self.y is not None:
+            raise ValueError("Only within predicates accept a second field y.")
+        elif self.op in _NULLARY_OPS:
             vals = (
                 tuple(raw)
                 if isinstance(raw, (tuple, list))
@@ -317,6 +340,10 @@ class Predicate:
             object.__setattr__(self, "values", tuple(raw))
 
     @property
+    def fields(self) -> tuple[str, ...]:
+        return (self.field,) if self.y is None else (self.field, self.y)
+
+    @property
     def column(self) -> str:
         """Alias for :attr:`field`, matching tabular column terminology."""
         return self.field
@@ -341,6 +368,9 @@ class Predicate:
         import pandas as pd
 
         column = frame[self.field]
+        if self.op == "within":
+            coords = [frame[f].to_numpy(dtype=float, na_value=float("nan")) for f in self.fields]
+            return pd.Series(within_mask(self.values[0], *coords), index=frame.index)
         if self.op == "in":
             if not self.values:
                 return pd.Series(False, index=frame.index)
@@ -400,6 +430,14 @@ class Predicate:
         Dates and datetimes are written in ISO format, and ``types`` names
         the kind of each value that was one, e.g. ``[None, "datetime"]``.
         """
+        if self.op == "within":
+            return {
+                "field": self.field,
+                "y": self.y,
+                "op": self.op,
+                "closed": self.closed,
+                "values": [self.values[0].to_dict()],
+            }
         values, types = [], []
         for value in self.values:
             kind = _temporal_kind(value)
@@ -425,6 +463,8 @@ class Predicate:
     def from_dict(cls, data: Mapping[str, t.Any]) -> Predicate:
         """Return the predicate :meth:`to_dict` described."""
         raw_values = data.get("values") or ()
+        if data["op"] == "within":
+            raw_values = [shape_from_dict(v) for v in raw_values]
         types = data.get("types") or [None] * len(raw_values)
         values = tuple(
             _parse_temporal(value, kind) for value, kind in zip(raw_values, types, strict=True)
@@ -435,10 +475,13 @@ class Predicate:
             values,
             data.get("closed", "both"),
             bool(data.get("nearest", False)),
+            data.get("y"),
         )
 
     def __str__(self) -> str:
         """Describe the predicate, e.g. ``category in [A, B]`` or ``10 <= price < 20``."""
+        if self.op == "within":
+            return f"({self.field}, {self.y}) within {type(self.values[0]).__name__}"
         suffix = " (nearest)" if self.nearest else ""
         if self.op == "in":
             return f"{self.field} in [{', '.join(map(_short, self.values))}]{suffix}"
@@ -470,6 +513,10 @@ class Queryable(t.Protocol):
     Implementations must treat :meth:`apply_filters` as pure and immutable: it
     returns a new ``Queryable`` and never mutates ``self`` or any upstream
     source.
+
+    Implementations may advertise supported operators via
+    ``predicate_ops() -> set[str]``. Only those listing ``"within"`` receive
+    geometry predicates. This optional hook is not a required protocol member.
 
     Gridded implementations (such as an xarray adapter or a gridded Lumen
     pipeline) may also implement ``to_dataset() -> xr.Dataset | None``.
@@ -515,6 +562,23 @@ class Queryable(t.Protocol):
 # ---------------------------------------------------------------------------
 # NarwhalsQueryable
 # ---------------------------------------------------------------------------
+
+
+def apply_predicates(q: Queryable, predicates: Sequence[Predicate]):
+    """Keep geometry out of third-party backends unless they explicitly opt in."""
+    if (
+        any(p.op == "within" for p in predicates)
+        and "within" not in getattr(q, "predicate_ops", set)()
+    ):
+        skipped = [
+            UnappliedFilter(p.field, "this source cannot test points within a shape")
+            for p in predicates
+            if p.op == "within"
+        ]
+        rest = [p for p in predicates if p.op != "within"]
+        filtered, errors = q.apply_filters(rest) if rest else (q, [])
+        return filtered, [*errors, *skipped]
+    return q.apply_filters(predicates)
 
 
 class _FilterMismatch(ValueError):
@@ -898,14 +962,24 @@ class NarwhalsQueryable:
             return None
         return lo, hi
 
+    def predicate_ops(self) -> set[str]:
+        ops = set(_VALID_OPS)
+        if self.is_lazy and self.frame.implementation not in (
+            nw.Implementation.DUCKDB,
+            nw.Implementation.POLARS,
+            nw.Implementation.IBIS,
+        ):
+            ops.remove("within")
+        return ops
+
     def _prepare_predicates(
         self, predicates: Sequence[Predicate]
-    ) -> tuple[list[tuple[Predicate, nw.Expr]], list[UnappliedFilter]]:
+    ) -> tuple[list[tuple[Predicate, nw.Expr | None]], list[UnappliedFilter]]:
         nw_schema = self._frame.collect_schema()
         meta_map = self.schema()
         current = self._frame
         unapplied: list[UnappliedFilter] = []
-        prepared: list[tuple[Predicate, nw.Expr]] = []
+        prepared: list[tuple[Predicate, nw.Expr | None]] = []
         for p in predicates:
             if p.nearest:
                 unapplied.append(
@@ -915,8 +989,23 @@ class NarwhalsQueryable:
                     )
                 )
                 continue
-            if p.column not in nw_schema:
-                unapplied.append(UnappliedFilter(p.column, f"no column {p.column!r}"))
+            missing = next((f for f in p.fields if f not in nw_schema), None)
+            if missing is not None:
+                unapplied.append(UnappliedFilter(missing, f"no column {missing!r}"))
+                continue
+            if p.op == "within":
+                invalid = next(
+                    (f for f in p.fields if meta_map[f].kind not in ("number", "integer")), None
+                )
+                if invalid is not None:
+                    unapplied.append(UnappliedFilter(invalid, f"{invalid!r} is not numeric"))
+                elif "within" not in self.predicate_ops():
+                    unapplied.append(
+                        UnappliedFilter(p.field, "this source cannot test points within a shape")
+                    )
+                else:
+                    # Resident charts need only the validated geometry, not a row mask.
+                    prepared.append((p, None))
                 continue
             dtype = nw_schema[p.column]
             meta = meta_map[p.column]
@@ -943,6 +1032,42 @@ class NarwhalsQueryable:
                 )
         return prepared, unapplied
 
+    def _match_frame(self, prepared, *, filtering=False):
+        """Build the same match flag for filtering rows and aggregating selected bins."""
+        frame = self.frame
+        names = set(self.schema())
+        tests = []
+        for p, expr in prepared:
+            if expr is not None:
+                tests.append(expr)
+                continue
+            shape = p.values[0]
+            if self.is_lazy and not frame.implementation.is_duckdb():
+                tests.append(within_expr(shape, *map(nw.col, p.fields)))
+                continue
+            flag = "__within"
+            while flag in names:
+                flag += "_"
+            names.add(flag)
+            if self.is_lazy:
+                rel = frame.to_native()
+                # Inspect this connection without registering a view (relation.query
+                # leaves one behind in DuckDB 1.x) or scanning the source.
+                spatial = isinstance(shape, Polygon) and rel.limit(0).aggregate(
+                    "count(*)"
+                ).project(
+                    "(SELECT loaded FROM duckdb_extensions() WHERE extension_name = 'spatial')"
+                ).fetchall() == [(True,)]
+                columns = ['"' + f.replace('"', '""') + '"' for f in p.fields]
+                sql = within_sql(shape, *columns, spatial=spatial, flag=not filtering)
+                frame = nw.from_native(rel.project(f'*, ({sql}) AS "{flag}"'))
+            else:
+                mask = within_mask(shape, *(frame[f].to_numpy() for f in p.fields))
+                series = nw.new_series(flag, mask, backend=frame.implementation)
+                frame = frame.with_columns(series)
+            tests.append(nw.col(flag))
+        return frame, nw.all_horizontal(tests, ignore_nulls=False) if tests else None
+
     @_serialized
     def apply_filters(
         self, predicates: Sequence[Predicate]
@@ -953,6 +1078,9 @@ class NarwhalsQueryable:
         prepared, unapplied = self._prepare_predicates(predicates)
         if not prepared:
             return self, unapplied
+        if any(p.op == "within" for p, _ in prepared):
+            frame, selected = self._match_frame(prepared, filtering=True)
+            return NarwhalsQueryable(frame.filter(selected).select(list(self.schema()))), unapplied
         current = self._frame
         # Combine expressions so eager backends slice once instead of allocating per predicate.
         if len(prepared) > 1:
@@ -1539,10 +1667,13 @@ from panel_flowdash.queryable_xarray import XarrayQueryable, _xarray_adapter
 register_queryable_adapter(_xarray_adapter)
 
 __all__ = [
+    "Box",
+    "Circle",
     "ColumnKind",
     "ColumnMeta",
     "ColumnRole",
     "NarwhalsQueryable",
+    "Polygon",
     "Predicate",
     "PredicateOp",
     "Queryable",
