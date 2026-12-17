@@ -807,6 +807,9 @@ class CodePanel(Viewer):
             self.collapsed = False
         if any(e.name == "dock" for e in events):
             self._keep_text()
+            editor = self._flowdash
+            if editor is not None:
+                editor._detach_code_panel(self)
             self._body.objects = []
             self._body = self._make_body()
             self._layout[:] = [self._header, self._body]
@@ -818,7 +821,7 @@ class CodePanel(Viewer):
         A browser renders an editor from its applied text, so spec text typed
         but not applied is applied as leaving the editor would: a valid spec
         updates the draft and the form, invalid text stays with its problem
-        marked. Ace's undo history starts afresh in the new editor.
+        marked. AceTools restores undo history when the text matches.
         """
         self._syncing = True
         try:
