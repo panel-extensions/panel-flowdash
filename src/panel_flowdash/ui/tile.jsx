@@ -170,6 +170,16 @@ export function render({model, view}) {
     handler()
     return () => model.off("lifecycle:update_layout", handler)
   }, [])
+  // TileGrid can mount a map before the Layout tab has a height. The
+  // figure's host then grows with the grid but its canvas stays at zero.
+  useEffect(() => {
+    const resize = () => {
+      if (view.el.classList.contains("fd-flush-map")) view.schedule_layout()
+    }
+    model.on("lifecycle:resize", resize)
+    resize()
+    return () => model.off("lifecycle:resize", resize)
+  }, [])
   fill(model.object ? view.get_child_view(model.object) : null)
 
   const send = (msg) => model.send_msg(msg)
