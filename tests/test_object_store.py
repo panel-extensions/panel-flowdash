@@ -199,6 +199,67 @@ def test_s3_delete_cleans_up_concurrent_writes(s3_race):
     assert store.load_history(aid) == []
 
 
+def test_s3_comments_after_concurrent_delete(s3_race):
+    store, model, before_commit = s3_race
+    aid = model.asset_id
+    store.update_comments(aid, lambda _: {"count": 1})
+    before_commit(lambda other: other.delete_asset("ana", aid))
+    assert store.update_comments(aid, lambda _: {"count": 2}) is None
+    assert store.load_comments(aid) == {}
+
+
+def test_s3_history_after_concurrent_delete(s3_race):
+    store, model, before_commit = s3_race
+    aid = model.asset_id
+    store.append_history(aid, {"version": 1})
+    before_commit(lambda other: other.delete_asset("ana", aid))
+    store.append_history(aid, {"version": 2})
+    assert store.load_history(aid) == []
+
+
+def test_s3_rename_after_concurrent_delete(s3_race):
+    store, model, before_commit = s3_race
+    before_commit(lambda other: other.delete_asset("ana", model.asset_id))
+    assert store.rename_asset("ana", model.asset_id, "New title") is False
+    assert store.get_asset(model.asset_id) is None
+
+
+def test_s3_delete_after_concurrent_delete(s3_race):
+    store, model, before_commit = s3_race
+    before_commit(lambda other: other.delete_asset("ana", model.asset_id))
+    assert store.delete_asset("ana", model.asset_id) is False
+
+
+def test_s3_save_after_concurrent_delete(s3_race):
+    store, model, before_commit = s3_race
+    before_commit(lambda other: other.delete_asset("ana", model.asset_id))
+    with pytest.raises(AssetConflictError) as conflict:
+        store.save_asset(model)
+    assert (conflict.value.expected, conflict.value.current) == (1, None)
+    assert store.get_asset(model.asset_id) is None
+
+
+def test_s3_delete_preserves_concurrent_save(s3_race):
+    store, model, before_commit = s3_race
+    before_commit(lambda other: other.save_asset(model))
+    with pytest.raises(AssetConflictError) as conflict:
+        store.delete_asset("ana", model.asset_id)
+    assert (conflict.value.expected, conflict.value.current) == (1, 2)
+    assert store.get_asset(model.asset_id) == model
+
+
+@pytest.mark.parametrize("method", ["delete_comments", "delete_history"])
+def test_s3_side_document_after_concurrent_delete(s3_race, method):
+    store, model, before_commit = s3_race
+    aid = model.asset_id
+    store.update_comments(aid, lambda _: {"count": 1})
+    store.append_history(aid, {"version": 1})
+    before_commit(lambda other: getattr(other, method)(aid))
+    getattr(store, method)(aid)
+    assert store.load_comments(aid) == ({} if method == "delete_comments" else {"count": 1})
+    assert store.load_history(aid) == ([] if method == "delete_history" else [{"version": 1}])
+
+
 def test_comment_retries_are_bounded(monkeypatch):
     store = ObjectAssetStore(f"memory://{uuid4().hex}", last_writer_wins=True)
     aid = store.create_asset("ana", "Plan").asset_id
@@ -229,6 +290,20 @@ def test_s3_listing_batches_only_changed_assets(s3, monkeypatch):
     assert other.delete_asset("ana", first.asset_id)
     assert store.all_assets() == [second]
     assert cat.call_count == 2
+
+
+@pytest.mark.parametrize("version", [{"generation": "42"}, {"etag": '"tag"'}], ids=["gs", "az"])
+def test_listing_reuses_unchanged_cloud_assets(monkeypatch, version):
+    store = ObjectAssetStore(f"memory://{uuid4().hex}", last_writer_wins=True)
+    model = store.create_asset("ana", "Plan")
+    path = f"{store.root}/{model.asset_id}.json"
+    entry = {"name": path, "type": "file", **version}
+    monkeypatch.setattr(store.fs, "ls", Mock(return_value=[entry]))
+    cat = Mock(wraps=store.fs.cat)
+    monkeypatch.setattr(store.fs, "cat", cat)
+    assert store.all_assets() == [model]
+    assert store.all_assets() == [model]
+    cat.assert_called_once()
 
 
 def test_s3_listing_without_multipart_reads(s3, monkeypatch):
@@ -262,7 +337,14 @@ def test_cloud_preconditions_on_the_wire(protocol):
     conditions = []
 
     class Handler(BaseHTTPRequestHandler):
+        def missing_blob(self):
+            self.send_response(404)
+            self.send_header("x-ms-error-code", "BlobNotFound")
+            self.end_headers()
+
         def do_GET(self):
+            if "deleted.json" in self.path:
+                return self.missing_blob()
             self.send_response(206 if protocol == "az" else 200)
             self.send_header("Content-Length", "3")
             self.send_header("Content-Range", "bytes 0-2/3")
@@ -274,6 +356,8 @@ def test_cloud_preconditions_on_the_wire(protocol):
 
         def record_write(self):
             self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            if "deleted.json" in self.path:
+                return self.missing_blob()
             if protocol == "gs":
                 conditions.append(parse_qs(urlsplit(self.path).query).get("ifGenerationMatch"))
             else:
@@ -310,6 +394,10 @@ def test_cloud_preconditions_on_the_wire(protocol):
             store._commit("plan.json", data, None)
             store._commit("plan.json", data, token)
             store._commit("plan.json", None, token)
+            if protocol == "az":
+                with pytest.raises(AssetConflictError):
+                    store._write("deleted", "deleted.json", data, token)
+                assert store._write("deleted", "deleted.json", None, token) is False
         finally:
             server.shutdown()
             thread.join()
@@ -362,6 +450,13 @@ def test_write_failure_is_not_a_conflict(monkeypatch):
     with pytest.raises(PermissionError, match="read only"):
         store.save_asset(model)
     assert model.revision == 1
+
+
+def test_missing_bucket_on_create_is_not_a_conflict(monkeypatch):
+    store = ObjectAssetStore(f"memory://{uuid4().hex}", last_writer_wins=True)
+    monkeypatch.setattr(store, "_commit", Mock(side_effect=FileNotFoundError("bucket")))
+    with pytest.raises(FileNotFoundError, match="bucket"):
+        store.create_asset("ana", "Plan")
 
 
 def test_outdated_botocore(monkeypatch):

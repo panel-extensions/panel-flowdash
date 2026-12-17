@@ -73,15 +73,17 @@ def _filesystem(url, last_writer_wins, options):
         from fsspec.core import url_to_fs
 
         conflicts = (FileExistsError,)
+        missing = (FileNotFoundError,)
         if protocol == "gs":
             # Older gcsfs accepts but silently ignores if_generation_match.
             from gcsfs.retry import GenerationMismatchError
 
             conflicts = (FileExistsError, GenerationMismatchError)
         elif protocol == "az":
-            from azure.core.exceptions import ResourceModifiedError
+            from azure.core.exceptions import ResourceModifiedError, ResourceNotFoundError
 
             conflicts = (FileExistsError, ResourceModifiedError)
+            missing = (FileNotFoundError, ResourceNotFoundError)
         elif protocol == "s3":
             # Avoid a HEAD per object when planning multipart reads. s3fs < 2026.3
             # accepts max_concurrency on the filesystem but not on cat.
@@ -102,18 +104,13 @@ def _filesystem(url, last_writer_wins, options):
         delete = service.operation_model("DeleteObject").input_shape.members
         if not {"IfMatch", "IfNoneMatch"} <= put.keys() or "IfMatch" not in delete:
             raise ImportError("Upgrade botocore for conditional S3 writes.")
-    return fs, root.rstrip("/"), protocol, conflicts
+    return fs, root.rstrip("/"), protocol, conflicts, missing
 
 
 async def _read_blob(fs, path):
-    from azure.core.exceptions import ResourceNotFoundError
-
     container, blob, _ = fs.split_path(path)
     async with fs.service_client.get_blob_client(container, blob) as client:
-        try:
-            stream = await client.download_blob()
-        except ResourceNotFoundError as exc:
-            raise FileNotFoundError(path) from exc
+        stream = await client.download_blob()
         return await stream.readall(), stream.properties.etag
 
 
@@ -135,7 +132,7 @@ class ObjectAssetStore(BaseAssetStore):
     """
 
     def __init__(self, url: str, *, last_writer_wins: bool = False, storage_options=None):
-        self.fs, self.root, self._protocol, self._conflicts = _filesystem(
+        self.fs, self.root, self._protocol, self._conflicts, self._missing = _filesystem(
             url, last_writer_wins, storage_options or {}
         )
         self._listing = {}
@@ -162,7 +159,7 @@ class ObjectAssetStore(BaseAssetStore):
             if self._protocol == "az":
                 return sync(self.fs.loop, _read_blob, self.fs, path)
             return self.fs.cat_file(path), True
-        except FileNotFoundError:
+        except self._missing:
             return None, None
 
     def _commit(self, key, data, token):
@@ -201,20 +198,27 @@ class ObjectAssetStore(BaseAssetStore):
             with self.fs.open(path, "xb" if token is None else "wb") as stream:
                 stream.write(data)
 
-    def _write(self, aid, key, data, token, revision=None):
+    def _write(self, aid, key, data, token, revision=None) -> bool:
+        """Return False only when another writer already deleted the target."""
         try:
             self._commit(key, data, token)
-        except (OSError, *self._conflicts) as exc:
-            # s3fs wraps botocore's ClientError in an OSError. Don't treat
-            # unrelated failures (e.g. missing write access) as conflicts.
-            if not isinstance(exc, self._conflicts):
+        except (OSError, *self._conflicts, *self._missing) as exc:
+            # A missing version fails If-Match, but a 404 on create can mean a missing bucket.
+            if isinstance(exc, self._missing):
+                if token is None:
+                    raise
+            elif not isinstance(exc, self._conflicts):
+                # s3fs wraps botocore's ClientError in an OSError.
                 response = getattr(exc.__cause__, "response", None)
                 if not isinstance(response, dict):
                     raise
                 if response.get("ResponseMetadata", {}).get("HTTPStatusCode") not in (409, 412):
                     raise
+            if data is None and self._read(key)[1] is None:
+                return False
             current = self._load_any(aid)
             raise AssetConflictError(aid, revision, current.revision if current else None) from exc
+        return True
 
     def _model(self, aid):
         if not _SAFE_ID.match(aid):
@@ -346,7 +350,8 @@ class ObjectAssetStore(BaseAssetStore):
             comments = self.load_comments(aid)
             if any(not c.get("thread") for c in comments.get("comments") or []):
                 return False
-        self._write(aid, f"{aid}.json", None, token, model.revision)
+        if not self._write(aid, f"{aid}.json", None, token, model.revision):
+            return False
         # Remove even a side document written just before the model disappeared.
         for key in (f"{_COMMENTS_DIR}/{aid}.json", f"{_HISTORY_DIR}/{aid}.jsonl"):
             with contextlib.suppress(FileNotFoundError):
