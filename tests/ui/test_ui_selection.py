@@ -315,8 +315,12 @@ _HIGHLIGHTS = """async ([count, brushes]) => {
       if (!brush || !/h[1-9]/.test(brush.getAttribute('d'))) return false
     }
   }
-  return charts.Revenue === count && charts.Prices === count
+  return charts.Revenue === count && charts.Prices === count && 'Trend' in charts
 }"""
+
+
+def _wait_for_highlights(page, count, *brushes):
+    wait_until(lambda: page.evaluate(_HIGHLIGHTS, [count, brushes]), page, timeout=8000)
 
 
 @pytest.mark.parametrize("brush_second", [False, True])
@@ -358,7 +362,7 @@ def test_brushing_and_clearing_two_charts_independently(page, brush_second):
     selected = list(chart.selection.predicates[0].values)
     assert 0 < len(selected) < len(FRAME)
     wait_until(lambda: len(table._last_frame) == len(selected), page)
-    page.wait_for_function(_HIGHLIGHTS, arg=[len(selected), ["Revenue"]], timeout=8000)
+    _wait_for_highlights(page, len(selected), "Revenue")
     assert all(len(v._last_frame) == len(FRAME) for v in (chart, trend, prices))
     if brush_second:
         second = stable_box(plots.nth(1), page)
@@ -371,15 +375,15 @@ def test_brushing_and_clearing_two_charts_independently(page, brush_second):
         subset = trend.selection.predicates[0].values
         overlap = set(selected).intersection(subset)
         assert 0 < len(overlap) < len(selected)
-        page.wait_for_function(_HIGHLIGHTS, arg=[len(overlap), ["Revenue", "Trend"]], timeout=8000)
+        _wait_for_highlights(page, len(overlap), "Revenue", "Trend")
         assert set(table._last_frame["category"].to_list()) == overlap
         assert chart._pane is pane and original.is_visible()
         page.mouse.click(second["x"] + second["width"] * 0.25, y)
         wait_until(lambda: trend.selection.empty, page)
-        page.wait_for_function(_HIGHLIGHTS, arg=[len(selected), ["Revenue"]], timeout=8000)
+        _wait_for_highlights(page, len(selected), "Revenue")
     page.mouse.click(plot["x"] + plot["width"] * 0.9, y)
     wait_until(lambda: chart.selection.empty and len(table._last_frame) == len(FRAME), page)
-    page.wait_for_function(_HIGHLIGHTS, arg=[len(FRAME), []], timeout=8000)
+    _wait_for_highlights(page, len(FRAME))
 
 
 @pytest.mark.parametrize(
