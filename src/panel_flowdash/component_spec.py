@@ -146,6 +146,7 @@ class ComponentSpec:
     port_forms: dict[str, str] = field(default_factory=dict)
     # A short form of the description for the agent's component catalogue.
     summary: str | None = None
+    aliases: list[str] = field(default_factory=list)
 
     def resolve_name(self, name: str) -> str:
         """Return the current name of a port or config field that may have been renamed.
@@ -787,6 +788,12 @@ def _size_hint(component_id: str, name: str, hint: Any) -> dict[str, float] | No
     return size or None
 
 
+def declared_port_aliases(entry: RegistryEntry) -> dict[str, str | tuple[str, str]]:
+    """Collect port renames without importing a lazily registered component."""
+    params = _parameter_aliases(entry.app) if is_view_class(entry.app) else {}
+    return {**params, **entry.metadata.port_aliases}
+
+
 def build_component_spec(entry: RegistryEntry) -> ComponentSpec:
     """Build a ComponentSpec from a registry entry, caching it on the entry.
 
@@ -833,7 +840,7 @@ def build_component_spec(entry: RegistryEntry) -> ComponentSpec:
     if metadata.handles_failures:
         inputs = _mark_failure_handlers(entry.app_id, inputs, metadata.handles_failures)
 
-    port_aliases = {**(_parameter_aliases(app) if is_viewer else {}), **metadata.port_aliases}
+    port_aliases = declared_port_aliases(entry)
     output_names = {port.name for port in outputs}
     for old, new in list(port_aliases.items()):
         if isinstance(new, tuple) and new[0] not in output_names:
@@ -854,6 +861,7 @@ def build_component_spec(entry: RegistryEntry) -> ComponentSpec:
         title=entry.title,
         description=metadata.description,
         summary=metadata.summary,
+        aliases=list(metadata.aliases),
         icon=metadata.icon,
         tags=metadata.tags,
         outputs=outputs,

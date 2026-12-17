@@ -65,6 +65,7 @@ from panel_flowdash.auth import (
     resolve_identity,
 )
 from panel_flowdash.comments import Comments, Rights as CommentRights
+from panel_flowdash.component_aliases import ComponentAliases
 from panel_flowdash.component_library import merge_libraries
 from panel_flowdash.component_settings import (
     ComponentSettingsUnavailable,
@@ -79,7 +80,7 @@ from panel_flowdash.document_title import (
     PANEL_DEFAULT_TITLE,
     tab_title,
 )
-from panel_flowdash.editor import FlowDash
+from panel_flowdash.editor import FlowDash, component_registry
 from panel_flowdash.favicon import page_icons
 from panel_flowdash.feedback import CONTEXT_KEY as FEEDBACK_CONTEXT_KEY, FeedbackService
 from panel_flowdash.home import (
@@ -1601,6 +1602,8 @@ class FlowDashApp(Viewer):
         app._settings_path = None
         Viewer.__init__(app, **params)
         app._configure(registry, params)
+        if app.store is not None:
+            cls._migrate_aliases(app.store, app._registry, app.include_builtin_components)
         return app
 
     @classmethod
@@ -3136,6 +3139,11 @@ class FlowDashApp(Viewer):
         if "config" in params:
             kwargs["config"] = self._session_state
         return kwargs
+
+    @staticmethod
+    def _migrate_aliases(store, registry, builtins):
+        entries = component_registry(registry, builtins)
+        ComponentAliases(entries).migrate(store)
 
     @staticmethod
     def _with_libraries(
@@ -5556,7 +5564,7 @@ class FlowDashApp(Viewer):
             self._notify("error", f"Could not import {filename}: {error_text(exc)}", duration=5000)
             return None
         try:
-            self._editor._guard_restricted(parsed, None)
+            parsed = self._editor._prepare_import(parsed, None)
         except PermissionError as exc:
             self._notify("error", f"Could not import {filename}: {error_text(exc)}", duration=8000)
             return None
@@ -5837,7 +5845,7 @@ class FlowDashApp(Viewer):
             raise PermissionError(f"{_KIND_PLURALS[DASHBOARD_KIND]} are turned off in this app.")
         title = unique_title(self.store, self._user_id, title)
         model = document_model(doc, self._user_id, title)
-        self._editor._guard_restricted(model, None)
+        model = self._editor._prepare_import(model, None)
         created = copy_dashboard(self.store, model, self._user_id, title, record_provenance=False)
         self._refresh_sidebar_dashboards()
         # It opens once navigation loads it, see _load_dashboard_sync.
@@ -6826,6 +6834,10 @@ class FlowDashApp(Viewer):
         url_prefix = str(params.pop("url_prefix", None) or "")
 
         gate, branding, contact = cls._access_gate(params, project_dir, url_prefix)
+        if params.get("store") is not None:
+            cls._migrate_aliases(
+                params["store"], registry, params.get("include_builtin_components", True)
+            )
 
         def factory():
             # Never build the app for a route the gate admits without checking membership.

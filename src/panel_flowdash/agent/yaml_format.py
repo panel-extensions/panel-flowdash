@@ -21,11 +21,14 @@ from panel_flowdash.asset_store import (
     DASHBOARD_KIND,
     KINDS,
     MODEL_VERSION,
+    AssetEdge,
     AssetModel,
     default_node_uid,
     normalize_description,
 )
 from panel_flowdash.auto_layout import NodeBox, arrange_graph
+from panel_flowdash.component_aliases import component_aliases, resolve_edge
+from panel_flowdash.component_spec import ComponentSpec
 from panel_flowdash.global_filters import FILTER_KEYS, FilterError, check_filters, map_filters
 from panel_flowdash.groups import DashboardGroup, GroupError, check_group_id
 from panel_flowdash.parameters import DashboardParameter, ParameterError, check_name
@@ -869,7 +872,12 @@ def _layout_entries(
     return entries
 
 
-def dashboard_from_dict(doc: dict, *, base: AssetModel | dict | None = None) -> dict:
+def dashboard_from_dict(
+    doc: dict,
+    *,
+    base: AssetModel | dict | None = None,
+    specs: t.Mapping[str, ComponentSpec] | None = None,
+) -> dict:
     """Convert a parsed YAML document into a dashboard export dict.
 
     Raises :class:`DashboardYAMLError` if the document is not structurally a
@@ -885,6 +893,8 @@ def dashboard_from_dict(doc: dict, *, base: AssetModel | dict | None = None) -> 
         The dashboard (model or export) the document was exported from. Node
         names that :func:`node_names` gives its items map back to their
         instance ids, so loading an edited export keeps every node's identity.
+    specs
+        When supplied, resolve former component ids and edge port names.
     """
     doc = _mapping(doc, "document")
     version = doc.get("flowdash")
@@ -991,6 +1001,7 @@ def dashboard_from_dict(doc: dict, *, base: AssetModel | dict | None = None) -> 
         n for n, node in nodes.items() if _mapping(node, f"nodes.{n}").get("position") is None
     ]
     auto = _auto_positions(list(nodes), wiring) if unplaced else {}
+    aliases = component_aliases(specs) if specs else {}
     items = []
     for name, node in nodes.items():
         path = f"nodes.{name}"
@@ -1012,7 +1023,7 @@ def dashboard_from_dict(doc: dict, *, base: AssetModel | dict | None = None) -> 
         y = _number(position[1], f"{path}.position")
         item = {
             "instance_id": ids[name],
-            "component_id": component,
+            "component_id": aliases.get(component, component),
             "x": x,
             "y": y,
             "config": copy.deepcopy(config),
@@ -1068,6 +1079,14 @@ def dashboard_from_dict(doc: dict, *, base: AssetModel | dict | None = None) -> 
                 item["description"] = cleaned_description
         items.append(item)
 
+    if specs:
+        by_node = {item["instance_id"]: specs.get(item["component_id"]) for item in items}
+        edges = [
+            resolve_edge(
+                AssetEdge.from_dict(edge), by_node[edge["source"]], by_node[edge["target"]]
+            ).to_dict()
+            for edge in edges
+        ]
     parameters = _parameters(doc.get("parameters"), ids)
     groups = _groups(doc.get("groups"), nodes, ids)
     report = _report(doc.get("report"), ids, {group["id"] for group in groups}, turn_ids)
@@ -1218,7 +1237,12 @@ def _turns(value: t.Any) -> list[dict]:
     return turns
 
 
-def dashboard_from_yaml(text: str | bytes, *, base: AssetModel | dict | None = None) -> dict:
+def dashboard_from_yaml(
+    text: str | bytes,
+    *,
+    base: AssetModel | dict | None = None,
+    specs: t.Mapping[str, ComponentSpec] | None = None,
+) -> dict:
     """Read YAML text into the dashboard export dict that importing a file takes.
 
     Pass the result to :meth:`~panel_flowdash.editor.FlowDash.import_dashboard`,
@@ -1231,6 +1255,8 @@ def dashboard_from_yaml(text: str | bytes, *, base: AssetModel | dict | None = N
     base
         The dashboard the text was exported from, so node names map back to its
         instance ids, see :func:`dashboard_from_dict`.
+    specs
+        When supplied, resolve former component ids and edge port names.
 
     Raises
     ------
@@ -1238,7 +1264,7 @@ def dashboard_from_yaml(text: str | bytes, *, base: AssetModel | dict | None = N
         If *text* is not a dashboard in the YAML format. The message names the
         offending key.
     """
-    return dashboard_from_dict(parse_yaml(text), base=base)
+    return dashboard_from_dict(parse_yaml(text), base=base, specs=specs)
 
 
 __all__ = [

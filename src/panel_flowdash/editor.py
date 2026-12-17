@@ -61,6 +61,7 @@ from panel_flowdash.asset_store import (
     normalize_description,
 )
 from panel_flowdash.auth import Permission
+from panel_flowdash.component_aliases import ComponentAliases, component_aliases, form_transform
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.component_settings import TURNED_OFF
 from panel_flowdash.component_spec import (
@@ -141,7 +142,6 @@ from panel_flowdash.placeholders import (
     placeholder_view,
     unresolved_summary,
 )
-from panel_flowdash.port_types import ANY, normalize_port_type
 from panel_flowdash.project import Project
 from panel_flowdash.registry import RegistryEntry
 from panel_flowdash.report import (
@@ -331,6 +331,15 @@ PlacementReason = t.Literal["new", "load", "restore"]
 
 #: The component class method that adjusts a copy's config to the copy's new node names.
 RENAMED_HOOK = "__flowdash_renamed__"
+
+
+def component_registry(components, builtins: bool) -> dict[str, RegistryEntry]:
+    """Include built-ins unless the project already provides an entry under that id."""
+    registry = normalize_components(components)
+    if builtins:
+        for cid, entry in normalize_components(BUILTIN_COMPONENTS).items():
+            registry.setdefault(cid, entry)
+    return registry
 
 
 def _no_editor(data, schema, *, id, type, on_patch):
@@ -1905,11 +1914,10 @@ class FlowDash(Viewer):
             self._view_ask = self.ask
         self.context = copy_context(self.context)
 
-        self._registry: dict[str, RegistryEntry] = normalize_components(self.components)
-        if self.include_builtin_components:
-            for app_id, entry in normalize_components(BUILTIN_COMPONENTS).items():
-                self._registry.setdefault(app_id, entry)
+        self._registry = component_registry(self.components, self.include_builtin_components)
         self._component_entries = {k: v for k, v in self._registry.items() if v.metadata.component}
+        if self.store is not None:
+            ComponentAliases(self._component_entries).migrate(self.store)
         self._component_specs: dict[str, ComponentSpec] = {}
         self._components_loaded = False
         self._failed_components: set[str] = set()
@@ -2283,26 +2291,7 @@ class FlowDash(Viewer):
         return [cid for cid in self._component_entries if cid in wanted]
 
     def _component_aliases(self) -> dict[str, str]:
-        """Map the former ids components declare with ``aliases`` to their current ids.
-
-        A registered id always wins over an alias, and of two components
-        claiming one alias the first in registry order wins.
-        """
-        aliases: dict[str, str] = {}
-        for app_id, entry in self._component_entries.items():
-            for alias in entry.metadata.aliases:
-                if alias in self._component_entries:
-                    continue
-                owner = aliases.setdefault(alias, app_id)
-                if owner != app_id:
-                    logger.warning(
-                        "Component alias '%s' is claimed by both '%s' and '%s'; using '%s'.",
-                        alias,
-                        owner,
-                        app_id,
-                        owner,
-                    )
-        return aliases
+        return component_aliases(self._component_entries)
 
     def _resolve_component_id(
         self, component_id: str, aliases: dict[str, str] | None = None
@@ -10689,9 +10678,7 @@ class FlowDash(Viewer):
         if form is None or transform:
             return transform
         target = self._port_spec(target_id, target_port, output=False)
-        if target is None or normalize_port_type(connection_type(target)) not in (None, ANY):
-            return transform
-        return [{"op": "as", "type": form}]
+        return form_transform(form, target, transform)
 
     def _item_placeholder(self, item: AssetItem, component_id: str) -> Placeholder | None:
         """Return the placeholder to show instead of placing a saved item, or None to place it.
@@ -11749,7 +11736,7 @@ class FlowDash(Viewer):
         origins = {item.instance_id: item.origin for item in model.nodes()}
         notifications, self.notifications = self.notifications, self.notifications and notify
         try:
-            self._guard_restricted(model, reference)
+            model = self._prepare_import(model, reference)
         finally:
             self.notifications = notifications
         for item in model.nodes():
@@ -12037,8 +12024,11 @@ class FlowDash(Viewer):
             model.permission = current.permission
             model.revision = current.revision
         stored = self.store._load_any(current.asset_id) if current and self.store else None
-        self._guard_restricted(model, stored or current)
-        return model
+        return self._prepare_import(model, stored or current)
+
+    def _prepare_import(self, model: AssetModel, reference: AssetModel | None) -> AssetModel:
+        self._guard_restricted(model, reference)
+        return ComponentAliases(self._component_entries).resolve(model)
 
     def _restricted_ids(self, model: AssetModel, unknown: bool = False) -> set[str]:
         """Return the ids of the items of *model* whose component this session may not use.
