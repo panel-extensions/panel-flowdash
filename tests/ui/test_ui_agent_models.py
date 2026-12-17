@@ -170,7 +170,7 @@ def test_a_viewer_without_the_assistant_sees_no_picker(page):
     page.get_by_text("note tile").first.wait_for()
     expect(page.get_by_role("button", name=re.compile("^Model:"))).to_have_count(0)
     # Without an assistant, edit mode has no Ask to open one.
-    page.get_by_role("button", name="Edit", exact=True).click()
+    page.locator("header.MuiAppBar-root").get_by_role("button", name="Edit", exact=True).click()
     expect(page.get_by_role("button", name="Done", exact=True)).to_be_visible()
     expect(ask_button(page)).to_have_count(0)
     expect(page.get_by_role("button", name=re.compile("^Model:"))).to_have_count(0)
@@ -234,7 +234,7 @@ def test_a_model_added_in_admin_is_offered_in_the_picker_without_a_reload(page, 
 
     page.get_by_role("button", name="Add model").click()
     drawer = page.locator(".flowdash-admin-model-drawer")
-    expect(drawer.get_by_role("button", name="Assistant", exact=True)).to_have_attribute(
+    expect(drawer.get_by_role("button", name="Ask", exact=True)).to_have_attribute(
         "aria-pressed", "true"
     )
     expect(drawer.get_by_role("button", name="Explore", exact=True)).to_have_attribute(

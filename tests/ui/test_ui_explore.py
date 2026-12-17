@@ -156,7 +156,7 @@ def test_add_to_dashboard_puts_an_answer_on_the_dashboard(page):
     # Done brings Ask back beside the dashboard, where the card says where the answer went.
     page.get_by_role("button", name="Done").first.click()
     page.get_by_role("button", name="Save and leave").click()
-    page.get_by_role("button", name="Edit", exact=True).wait_for()
+    page.locator("header.MuiAppBar-root").get_by_role("button", name="Edit", exact=True).wait_for()
     expect(ask_button(page)).to_have_attribute("aria-pressed", "true")
     placed = card.locator(".pa-answer-card-status")
     expect(placed).to_contain_text("On this dashboard", timeout=DASHBOARD_LOAD_TIMEOUT)
@@ -189,7 +189,7 @@ def test_an_approval_waiting_in_the_drawer_shows_a_notice_while_exploring(page):
     expect(explore.get_by_text("Save it")).to_have_count(0)
     expect(explore.get_by_role("button", name=re.compile("^Approve"))).to_have_count(0)
     # A notice says the approval waits, and its Review button goes back to the drawer.
-    notice = page.get_by_text(re.compile("^The assistant is waiting for your approval"))
+    notice = page.get_by_text(re.compile("^Ask is waiting for your approval"))
     expect(notice.first).to_be_visible()
     page.locator("button:visible", has_text=re.compile("^Review$")).first.click()
     wait_until(
@@ -481,7 +481,7 @@ _DOCK_STATE = """() => {
   }
   const all = (sel) => roots.flatMap((r) => [...r.querySelectorAll(sel)])
   const dock = all(".fd-ask-dock")[0]
-  const bar = all("[role=separator]").find((el) => el.getAttribute("aria-label") === "Resize Ask")
+  const bar = all("[role=separator]").find((el) => el.getAttribute("aria-label") === "Resize Ask in Explore")
   const tiles = all(".flowdash-tile").filter((el) => el.getBoundingClientRect().width > 0)
   return {
     width: dock.getBoundingClientRect().width,
@@ -505,7 +505,7 @@ def test_the_dock_keeps_to_half_the_window_as_it_narrows(page):
     wait_until(lambda: page.evaluate(_DOCK_STATE)["now"] == 480, page, timeout=8000)
     state = page.evaluate(_DOCK_STATE)
     assert (state["role"], state["label"], state["max"]) == ("region", "Ask", 512)
-    handle = page.get_by_role("separator", name="Resize Ask")
+    handle = page.get_by_role("separator", name="Resize Ask in Explore")
     handle.focus()
     handle.press("ArrowRight")
     wait_until(lambda: page.evaluate(_DOCK_STATE)["width"] == 504, page, timeout=8000)
@@ -534,7 +534,7 @@ def test_done_is_in_reach_beside_the_assistant_in_a_narrow_window(page):
     editor, session = apps[0]._editor, apps[0]._agent_session
     _open_ask(page)
     page.mouse.move(0, 400)
-    page.get_by_role("button", name="Edit", exact=True).click()
+    page.locator("header.MuiAppBar-root").get_by_role("button", name="Edit", exact=True).click()
     done = page.get_by_role("button", name="Done", exact=True)
     expect(done).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     # Ask carries into edit mode as the assistant's drawer, beside the editor, not over it.
@@ -557,7 +557,7 @@ def test_the_assistant_opened_in_edit_mode_leaves_the_dock_closed_after(page):
     _serve_app(page, store, f"/asset/{dash}", apps, agent=agent, explore_agent=agent)
     page.get_by_text("note tile").first.wait_for()
     editor, session = apps[0]._editor, apps[0]._agent_session
-    page.get_by_role("button", name="Edit", exact=True).click()
+    page.locator("header.MuiAppBar-root").get_by_role("button", name="Edit", exact=True).click()
     expect(page.get_by_role("button", name="Done", exact=True)).to_be_visible(
         timeout=DASHBOARD_LOAD_TIMEOUT
     )

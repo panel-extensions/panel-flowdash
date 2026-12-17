@@ -61,6 +61,7 @@ APPROVAL_TOOLS = (
     "delete_dashboard",
     "share_dashboard",
     "export_report",
+    "create_asset",
     "new_dashboard",
     "new_dashboard_from_template",
 )
@@ -212,7 +213,7 @@ class FlowDashDeps:
     _pinned: t.Any = field(default=_UNPINNED, repr=False)
     _explicit: bool = field(default=False, repr=False)
     _run_id: str | None = field(default=None, repr=False)
-    _abandoned: bool = field(default=False, repr=False)
+    _pin_refusal: str | None = field(default=None, repr=False)
     # The revision the save approval's summary was written for, set at each model step.
     _save_revision: str | None = field(default=None, repr=False)
     _question: str | None = field(default=None, repr=False)
@@ -313,7 +314,7 @@ class FlowDashDeps:
         self._pinned = pinned
         self._explicit = False
         self._run_id = run_id
-        self._abandoned = False
+        self._pin_refusal = None
         self._question = None
         self._templated = False
 
@@ -326,14 +327,12 @@ class FlowDashDeps:
         open_id = _open_id(self.ops)
         if not self._explicit and (self._pinned is _UNPINNED or run_id != self._run_id):
             self._reset(open_id, run_id)
-        if not self._abandoned and self._pinned != open_id:
-            self._abandoned = True
-        if self._abandoned:
-            return (
+        if self._pin_refusal is None and self._pinned != open_id:
+            self._pin_refusal = (
                 f"{REFUSED} the user switched to another dashboard during this request. Stop and "
                 "ask the user what to do with the dashboard they are looking at now."
             )
-        return None
+        return self._pin_refusal
 
 
 def _canonical(value: t.Any) -> t.Any:
@@ -1351,7 +1350,8 @@ def set_title(ctx: RunContext[FlowDashDeps], title: str, description: str | None
     ops = ctx.deps.ops
     title = ops.set_title(title, description)
     described = " and changed its description" if description is not None else ""
-    return _artifact(ops, f"Titled the dashboard {title!r}{described}.")
+    kind = "report" if ops.editor.is_report else "dashboard"
+    return _artifact(ops, f"Titled the {kind} {title!r}{described}.")
 
 
 #: How the toolset running ``add_filter(scope="local")`` answers it, see :func:`dashboard_toolset`.
@@ -1658,7 +1658,7 @@ def save_dashboard(ctx: RunContext[FlowDashDeps]) -> str:
             "The dashboard changed after the user was shown what saving stores. Call "
             "save_dashboard again, on its own, so the user approves what is saved now."
         )
-    return f"Saved dashboard '{deps.ops.save()}'."
+    return f"Saved {deps.ops.editor.dashboard.kind} '{deps.ops.save()}'."
 
 
 def unsaved_changes(ops: DashboardOps) -> list[str]:
@@ -1818,6 +1818,38 @@ async def _after_create(ctx: RunContext[FlowDashDeps], ops: DashboardOps, messag
     return _artifact(ops, message)
 
 
+def _validate_handover(ctx: RunContext[FlowDashDeps], kind: str, **kwargs) -> None:
+    # The runner asks for approval after argument validation, before calling the tool.
+    try:
+        ctx.deps.ops.check_handover(kind)
+    except (PermissionError, OperationError) as exc:
+        raise ModelRetry(error_text(exc)) from exc
+
+
+def create_asset(
+    ctx: RunContext[FlowDashDeps],
+    kind: t.Literal["dashboard", "report"],
+    from_current: bool = True,
+    title: str | None = None,
+) -> str:
+    """Create and open the other kind of asset after approval.
+
+    Args:
+        kind: "report" from a dashboard or "dashboard" from a report.
+        from_current: Copy the open asset's graph and views by default. Set to
+            False to start with a blank asset.
+        title: Name for the new asset. Defaults to the current title followed
+            by the new kind for a copy, or "Untitled" for a blank asset.
+    """
+    if not ctx.tool_call_approved:
+        raise ApprovalRequired()
+    deps = ctx.deps
+    message = deps.ops.create_asset(kind, from_current, title)
+    # Navigation may complete after the next model step. No further edits on either asset.
+    deps._pin_refusal = f"{REFUSED} The new asset is open; end this request."
+    return message
+
+
 async def new_dashboard(
     ctx: RunContext[FlowDashDeps],
     title: str | None = None,
@@ -1919,6 +1951,7 @@ EDIT_TOOLS = (
 #: The tools that wait for another agent request's edits of the dashboard to end, see AgentEditLock.
 LOCKED_TOOLS = (
     *EDIT_TOOLS,
+    create_asset,
     new_dashboard,
     new_dashboard_from_template,
     run_pending,
@@ -1970,6 +2003,7 @@ TOOLS = (
     save_dashboard,
     delete_dashboard,
     share_dashboard,
+    create_asset,
     new_dashboard,
     list_templates,
     new_dashboard_from_template,
@@ -2002,6 +2036,7 @@ LAYOUT_TOOLS = (
     "set_title",
     "add_filter",
     "remove_filter",
+    "create_asset",
     *REPORT_TOOLS,
 )
 
@@ -2030,7 +2065,7 @@ _DASHBOARD_ONLY = (
     "replace_dashboard",
 )
 
-# What opens or creates another asset, which an agent editing a report does not do.
+# Unscoped navigation tools. An open workspace offers only the approved handover.
 _OTHER_ASSETS = (
     "list_dashboards",
     "open_dashboard",
@@ -2125,6 +2160,15 @@ def in_profile(deps: t.Any, name: str) -> bool:
     if not isinstance(deps, FlowDashDeps):
         return True
     profile = deps.profile
+    if name == "create_asset":
+        return (
+            profile in PALETTE_PROFILES
+            and deps.surface is not None
+            and isinstance(deps.ops, LiveDashboardOps)
+            and deps.ops.handover_kind() is not None
+        )
+    if name in _OTHER_ASSETS and deps.surface is not None and open_model(deps.ops) is not None:
+        return False
     if name not in PROFILE_TOOLS[profile]:
         return False
     return not (profile == "dashboard_edit" and name in REPORT_TOOLS and not _has_report(deps.ops))
@@ -2156,7 +2200,23 @@ async def _offer_tiles(
     return None if ctx.deps.ops.editor.is_report else tool_def
 
 
+async def _describe_handover(ctx: RunContext[FlowDashDeps], tool_def: ToolDefinition):
+    if not isinstance(ctx.deps, FlowDashDeps):
+        return tool_def
+    ops = ctx.deps.ops
+    target = ops.handover_kind()
+    if target is None:
+        return None
+    source = ops.editor.dashboard.kind
+    description = (
+        f"Create a new {target} and navigate away from this {source}. "
+        f"Copy this {source}'s graph and views unless from_current is false, which starts blank."
+    )
+    return replace(tool_def, description=description)
+
+
 _PREPARE = {
+    create_asset: _describe_handover,
     save_dashboard: _describe_save,
     view_dashboard: _offer_view,
     list_dashboards: _while_dashboards_on,
@@ -2223,6 +2283,7 @@ def dashboard_toolset(
             takes_ctx=True,
             name=func.__name__,
             prepare=_in_profile(func.__name__, _PREPARE.get(func)),
+            args_validator=_validate_handover if func is create_asset else None,
             sequential=func in SEQUENTIAL_TOOLS,
         )
     return toolset

@@ -74,6 +74,18 @@ def palette_actions(
     controller = _controller(app)
     registry = ActionRegistry() if registry is None else registry
 
+    def available(command: str) -> bool:
+        if command in _PERSON_ONLY:
+            return False
+        if deps is None or app._current_dashboard is None:
+            return True
+        return not command.startswith("dashboard:") and command not in {
+            "action:home",
+            "action:dashboards",
+            "action:create_report",
+            "action:create_dashboard",
+        }
+
     def list_commands(query: str = "") -> list[dict[str, str]]:
         """List what the command palette offers the user right now.
 
@@ -86,7 +98,7 @@ def palette_actions(
         words = query.lower().split()
         listed = []
         for item in controller.items():
-            if item["id"] in _PERSON_ONLY:
+            if not available(item["id"]):
                 continue
             text = " ".join(
                 str(item.get(key) or "") for key in ("label", "group", "description", "keywords")
@@ -106,14 +118,12 @@ def palette_actions(
         """Run a command of the command palette for the user, by the id list_commands gives.
 
         Args:
-            command: The command's id, e.g. "action:refresh" or "dashboard:<id>".
+            command: The command's id, e.g. "action:refresh".
         """
         refusal = deps.check_pin(current_run_id()) if deps is not None else None
         if refusal is not None:
             return refusal
-        offered = {
-            item["id"]: item for item in controller.items() if item["id"] not in _PERSON_ONLY
-        }
+        offered = {item["id"]: item for item in controller.items() if available(item["id"])}
         if command not in offered:
             raise ValueError(
                 f"The palette does not offer {command!r} right now; call list_commands."

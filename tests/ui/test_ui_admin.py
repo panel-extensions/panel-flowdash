@@ -431,8 +431,8 @@ def test_the_people_table_saves_groups_the_assistant_switch_and_removal(page, tm
 
     row.locator(".fd-cell-groups input").fill("analysts")
     row.locator(".fd-cell-groups input").press("Enter")
-    row.get_by_label("Assistant for dana").click()
-    expect(row.get_by_label("Assistant for dana")).not_to_be_checked()
+    row.get_by_label("Ask for dana").click()
+    expect(row.get_by_label("Ask for dana")).not_to_be_checked()
     expect(page.get_by_text("Unsaved changes")).to_be_visible()
     page.get_by_role("button", name="Save").click()
     wait_until(

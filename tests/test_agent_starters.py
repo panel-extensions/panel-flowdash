@@ -701,11 +701,31 @@ async def test_a_draft_in_the_input_keeps_the_questions_away(store, monkeypatch,
         store, monkeypatch, agent_starters=later if awaited else (lambda context: None)
     )
     session = app._agent_session
-    session.drawer.chat.feed.active_widget._process_events({"value_input": "Half a question"})
-    app._create_new_dashboard("Fresh")
+    assert app._create_new_dashboard("Fresh", ask=False)
+    composer = session.drawer.chat.feed.active_widget
+    composer._process_events({"value_input": "Half a question"})
+    app._start_asking("blank")
     if awaited:
         await session.starters._task
         await asyncio.sleep(0)
+    assert composer.value_input == "Half a question"
+    assert not session.starters.shown
+
+
+async def test_a_draft_does_not_hide_another_dashboards_starters(store, monkeypatch):
+    app = _session_app(store, monkeypatch)
+    session = app._agent_session
+    assert app._create_new_dashboard("First")
+    first = app._current_dashboard.asset_id
+    composer = session.drawer.chat.feed.active_widget
+    composer._process_events({"value_input": "Half a question"})
+
+    assert app._create_new_dashboard("Second")
+    assert not composer.value_input
+    assert session.starters.questions == DEFAULT
+
+    app._load_dashboard_sync(first)
+    assert composer.value_input == "Half a question"
     assert not session.starters.shown
 
 

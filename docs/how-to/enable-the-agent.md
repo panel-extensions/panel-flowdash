@@ -268,15 +268,15 @@ can offer its tools the same way with `__flowdash_agent_tools__`.
 
 ## What the agent can do
 
-The robot button in the top bar opens the assistant: a drawer beside the page with
-the chat, the versions of the dashboard the agent published and the calls waiting for
-approval. It stays open while you move between dashboards. On a dashboard, **Ask** in
-edit mode opens the same drawer, and with the default `nav_variant="rail"` it takes the
-robot button's place; closing the drawer
-turns Ask off, and Done closes it. The command palette
-(Ctrl+K) also offers "Ask the assistant" for whatever you typed; a question asked
-while the agent is busy is sent once it is done. In full screen, a call waiting for
-approval shows a notice whose Review button leaves full screen and opens the drawer.
+Choose **Ask** on Home to start a project chat. On a dashboard or report,
+**Ask** shows which asset you're working with. **Explore** answers without changing
+it. Switch to **Edit** to make changes, review versions and approve tool calls.
+Each asset has its own conversation in this session. Return to an asset to pick
+up where you left off.
+
+The command palette (Ctrl+K) also offers **Ask** for whatever you typed.
+In full screen, a call waiting for approval shows a notice whose **Review**
+button leaves full screen and opens the drawer.
 The chat names each finished step in the dashboard's terms ("Connect filter to map",
 "Change kpi: label") and folds it away. A step a tool refused stays open as failed,
 with the reason and whether a later call of the same tool on the same node, dashboard
@@ -293,14 +293,18 @@ unsaved-changes review work as for the user's own edits. The nodes and tiles the
 agent added (green) or changed (amber) during a request stay outlined until the next
 request or until the user leaves edit mode.
 
-- **Read**: list the components and dashboards, get a dashboard as YAML, validate
+- **Read**: list the components, get the open asset as YAML, validate
   YAML and preview a dashboard without showing it, getting each node's status and
   small samples of its outputs.
 - **Edit**: add and remove nodes, change config, connect and disconnect ports, set
   edge transforms, lay out tiles, change settings, or replace the whole dashboard
   with YAML.
-- **Drive the page**: run any command the command palette offers at that moment,
-  such as opening a dashboard, refreshing or switching to view mode.
+- **Drive the page**: run commands within this workspace, such as refreshing or
+  switching to view mode. The agent can't use the palette to open another asset.
+- **Create a report from a dashboard** or the other way round: review the
+  `create_asset` request before leaving. Approval creates and opens the new
+  asset, copying the graph and views unless you asked to start blank. Save or
+  discard outstanding edits first.
 - **Store**: save, delete and share dashboards, each only after the user approves
   the call. The save approval lists what is stored and calls out changes of who can
   see the dashboard's data. If the agent changes the dashboard between asking and
@@ -354,7 +358,7 @@ the titles of their palette presets: "What's in Wind Turbines?", "Add a table of
 State Population". A dashboard from a template is not offered to add a table. Nothing
 is loaded to write them, though a new dashboard waits for the palette presets its
 components load. Where the drawer would cover the canvas, as on a phone, it stays
-closed and the questions wait in it until you open the assistant from the More actions
+closed and the questions wait in it until you choose **Ask** from the More actions
 menu. A component added to a new dashboard from the component gallery opens it
 without the assistant.
 
@@ -467,7 +471,7 @@ history on, a notice offers **Undo**, which takes the add back in one step and r
 view mode, where Ask shows the card again, until the dashboard changes again; while an
 agent's request runs it waits. Other unsaved changes, such as a second add made
 meanwhile, keep the dashboard in edit mode. On a phone, where the drawer covers
-the page, the tile stays in sight and the notice's **Assistant** opens the drawer. Done
+the page, the tile stays in sight and the notice's **Ask** opens the drawer. Done
 returns to the view the answer was added from.
 
 Only one request at a time edits the dashboard: a request takes it at its first edit and
@@ -486,7 +490,11 @@ dashboard, as a record of how it was made.
 
 ### Report
 
-The assistant writes the dashboard's report, the document the **Report** view shows,
+Choose **Ask** between blocks to insert text and views at that position. This
+request doesn't use the side panel's conversation. From the side panel, new
+views go at the end of the report. Data sources stay on the Dataflow canvas.
+
+The agent writes the report, the document the **Report** view shows,
 with these tools: `get_report` returns its blocks as YAML, each numbered by its index,
 `report_text` returns it as a reader sees it, in Markdown with the `{{ node.port }}`
 placeholders filled in, `edit_report` inserts, updates, moves and removes blocks by

@@ -91,7 +91,7 @@ PEOPLE_COLUMNS = [
     {"key": "role", "label": "Role", "width": "0.8fr", "kind": "chip"},
     {"key": "owns", "label": "Owns", "width": "56px", "kind": "number", "align": "left"},
     {"key": "seen", "label": "Last seen", "width": "1fr", "kind": "date"},
-    {"key": "assistant", "label": "Assistant", "width": "88px", "kind": "switch"},
+    {"key": "assistant", "label": "Ask", "width": "88px", "kind": "switch"},
     {"key": "remove", "label": "", "width": "40px", "kind": "button"},
 ]
 
@@ -297,7 +297,7 @@ class PermissionsForm(SettingsForm):
             margin=0,
             sizing_mode="stretch_width",
         )
-        # Who gets the assistant.
+        # Who gets Ask.
         self._assistant_groups = pn.ui.MultiChoice(
             options=[],
             value=[],
@@ -352,7 +352,7 @@ class PermissionsForm(SettingsForm):
             margin=(8, 0, 0, 0),
         )
         agent_tab = pn.Column(
-            heading("Who gets the assistant", margin=(16, 0, 4, 0)),
+            heading("Who gets Ask", margin=(16, 0, 4, 0)),
             toolbar(
                 self._assistant_text,
                 self._assistant_groups,
@@ -503,7 +503,7 @@ class PermissionsForm(SettingsForm):
                     "assistant": {
                         "value": bool(person["assistant"]),
                         "disabled": assistant_locked,
-                        "label": f"Assistant for {user}",
+                        "label": f"Ask for {user}",
                     },
                     "remove": _remove(f"Remove {user}'s settings", locked)
                     if person["in_file"]
@@ -511,15 +511,15 @@ class PermissionsForm(SettingsForm):
                 }
             )
         self._people.object = rows
-        # Who gets the assistant.
+        # Who gets Ask.
         where = self._assistant_lock()
         description = (
-            "People outside these groups get no Assistant button, and Explore is read-only for "
+            "People outside these groups get no Ask button, and Explore is read-only for "
             "them. Empty: everyone."
         )
         self._assistant_text.object = (
             f'<div class="k"><div class="label" style="display:flex;gap:8px;align-items:center;'
-            f'font-size:1rem">Assistant{lock(where) if where else ""}</div>'
+            f'font-size:1rem">Ask{lock(where) if where else ""}</div>'
             f'<div class="muted" style="font-size:0.8125rem;margin-top:2px">{esc(description)}</div></div>'
         )
         chosen = list(self._extra["assistant_groups"] or [])

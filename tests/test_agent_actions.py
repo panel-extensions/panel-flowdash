@@ -112,6 +112,11 @@ async def test_commands_keep_to_the_dashboard_the_request_was_sent_on(monkeypatc
     deps = FlowDashDeps(LiveDashboardOps(app))
     registry = palette_actions(app, deps=deps)
     deps.start_request()
+    commands = {entry["id"] for entry in await registry.invoke("list_commands", {})}
+    assert "action:refresh" in commands
+    assert not {f"dashboard:{second.asset_id}", "action:home", "action:create_report"} & commands
+    with pytest.raises(ValueError):
+        await registry.invoke("run_command", {"command": f"dashboard:{second.asset_id}"})
     app._load_dashboard_sync(second.asset_id, edit=True)
     output = await registry.invoke("run_command", {"command": "component:T/number"})
     assert "switched to another dashboard" in output

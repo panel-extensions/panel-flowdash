@@ -145,14 +145,13 @@ def test_the_inspector_folds_and_the_drawer_opens_each_in_one_message(page):
     recorder.settle()
     _assert_swapped_together(recorder, mark, inspector)
 
-    # The drawer opens with the toggle that says it is open.
     mark = recorder.mark()
     ask_button(page).click()
     wait_until(lambda: drawer.open, page, timeout=TIMEOUT)
     recorder.settle()
-    recorder.assert_one_message(mark, drawer._drawer, drawer.toggle)
+    recorder.assert_one_message(mark, drawer._drawer)
     (opened,) = recorder.since(mark, drawer._drawer)
-    assert {"open", "expanded"} <= {e.get("attr") for e in opened}
+    assert "open" in {e.get("attr") for e in opened}
 
 
 def test_a_node_the_assistant_adds_reaches_the_canvas_in_one_message(page):

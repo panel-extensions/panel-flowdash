@@ -31,9 +31,9 @@ behind each change, and YAML you can review and keep in git.
 
     Ask for a dashboard, a chart or a change. The assistant adds and wires
     the components, configures them and lays out the tiles, with the model
-    you choose. In a report, Ask AI writes or rewrites a passage in place.
+    you choose. In a report, **Ask** writes or rewrites a passage in place.
 
-    [:octicons-arrow-right-24: Enable the assistant](how-to/enable-the-agent.md)
+    [:octicons-arrow-right-24: Enable Ask](how-to/enable-the-agent.md)
 
 -   :material-source-branch:{ .lg .middle } **Trace every number to its source**
 
@@ -128,7 +128,7 @@ behind each change, and YAML you can review and keep in git.
     flowdash serve panel-flowdash/examples/energy_transition
     ```
 
-    Add the `agent` extra and a model for Ask and the assistant; see
+    Add the `agent` extra and a model for **Ask**; see
     [Enable the AI Agent](how-to/enable-the-agent.md).
 
 === "Write a component"

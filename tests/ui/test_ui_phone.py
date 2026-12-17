@@ -141,7 +141,7 @@ def test_the_top_bar_fits_a_phone_screen(page, edit):
                 "About this dashboard",
             ],
         ),
-        (True, ["Ask", "Layout", "Assistant", "Settings", "Share", "Done editing"]),
+        (True, ["Layout", "Ask", "Settings", "Share", "Done editing"]),
     ],
     ids=["view", "edit"],
 )

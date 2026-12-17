@@ -7,21 +7,21 @@ work for.
 
 ---
 
-## Two agents, two jobs
+## Ask in Explore and Edit
 
-The **assistant** edits. It lives in a drawer beside a dashboard in edit
-mode and changes the dashboard that is open: it adds and removes nodes,
+**Ask** in **Edit** mode changes the open dashboard or report: it adds and removes nodes,
 changes config, wires ports, lays out tiles and writes the report. Its edits
 land on the person's canvas as unsaved changes, and each request is one
 version of the edit history, so it undoes in one step.
 
-**Explore** answers. It runs behind **Ask** on a dashboard and behind chats.
+**Explore** answers questions about the open dashboard or report. On Home,
+**Ask** starts a project chat instead.
 It builds each answer beside the dashboard, in a scratch copy whose nodes
 follow the dashboard's own, so asking never changes the dashboard and never
 waits for an edit. An answer reaches a dashboard or report only when someone
 adds it.
 
-The two keep separate conversations. Only one request at a time edits a
+Each asset has separate Explore and Edit conversations. Only one request at a time edits a
 dashboard, so an answer being added and an assistant request wait for each
 other.
 

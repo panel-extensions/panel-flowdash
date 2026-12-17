@@ -21,7 +21,7 @@ ai:
 A provider's ``api_key`` is a secret (see `panel_flowdash.secret_store`): a
 ``${VARIABLE}`` reference or a value stored encrypted from the admin view.
 A provider without one uses its usual environment variable, e.g.
-``OPENAI_API_KEY``. A model is offered to the assistant and/or Explore
+``OPENAI_API_KEY``. A model is offered to Ask and/or Explore
 (``offered_to``) and, with ``groups``, only to members of those groups.
 ``settings`` are pydantic-ai model settings merged over the app's
 ``agent_model_settings`` for that model's requests. When a model's spend
@@ -64,7 +64,7 @@ if t.TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SURFACES = {"assistant": "Assistant", "explore": "Explore"}
+SURFACES = {"assistant": "Ask", "explore": "Explore"}
 
 # The model settings an admin may set per model, with their bounds.
 MODEL_SETTINGS: dict[str, tuple[str, float, float | None, bool]] = {
@@ -294,7 +294,7 @@ SCHEMA: dict[str, t.Any] = {
         "models": {
             "type": "array",
             "description": (
-                "The models people may pick in the assistant and Explore, after the ones given "
+                "The models people may pick in Ask and Explore, after the ones given "
                 "in code; an entry with the id of a model given in code adds to it."
             ),
             "items": {

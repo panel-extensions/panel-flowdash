@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import typing as t
+from functools import partial
 
 import panel as pn
 
+from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.ui.dashboard_bar import PHONE_BREAKPOINT
 from panel_flowdash.ui.text import escape_markdown, text_typography
 
@@ -87,6 +89,7 @@ TOOL_LABELS: dict[str, str | t.Callable[[dict], str]] = {
     "save_dashboard": "Save the dashboard",
     "delete_dashboard": lambda a: f"Delete {a['title']}",
     "share_dashboard": "Change who can see the dashboard",
+    "create_asset": lambda a: f"Create {a['kind']}",
     "new_dashboard": lambda a: (
         f"Start a blank dashboard {title}"
         if (title := str(a.get("title") or "").strip())
@@ -173,9 +176,9 @@ class SessionChrome:
         drawer.chat.tool_labels = TOOL_LABELS
         mark_refusals(session.runner.state)
         drawer.param.watch(self._on_open, "open")
-        state = session.runner.state
+        state = drawer.state
         state.param.watch(self._on_pending, "pending_approvals")
-        state.param.watch(self._on_running, "running")
+        session.runner.state.param.watch(self._on_running, "running")
         explore = session.explore_runner
         if explore is not None:
             explore.state.param.watch(self._on_explore_pending, "pending_approvals")
@@ -226,12 +229,27 @@ class SessionChrome:
     # ------------------------------------------------------------------
 
     def ask(self, text: str, turn: str | None = None):
-        """Open the drawer on the chat and send *text* to the assistant.
+        """Ask in the open workspace or chat, starting a project chat elsewhere.
 
         With *turn*, the id of a pending turn asking *text*, the request answers that turn.
         """
         text = text.strip()
         if not text:
+            return
+        app = self.session.app
+        if turn is None and (app._current_dashboard is None or app._open_chat_id() is not None):
+            if not app._kind_on(CHAT_KIND):
+                app._notify("info", "Chats are turned off.")
+            elif not app._can_ask():
+                app._notify("info", "Ask needs a model for Explore.")
+            elif app._current_dashboard is None:
+                app._ask_from_home(text)
+            elif app._editor.read_only:
+                app._notify("info", "This chat is read-only.")
+            else:
+                pn.state.execute(
+                    partial(app._editor.explore_feed.chat.submit, text), schedule=True
+                )
             return
         drawer = self.session.drawer
         drawer.param.update(open=True, tab="chat")
@@ -239,6 +257,10 @@ class SessionChrome:
             self._queued.append((text, turn))
             return
         self._submit(text, turn)
+
+    def leave_workspace(self):
+        self._queued.clear()
+        self.dismiss()
 
     def _submit(self, text: str, turn: str | None = None):
         chat = self.session.drawer.chat
@@ -300,7 +322,7 @@ class SessionChrome:
         self.notice.visible = False
 
     def _show_notice(self, waiting: list, target: str = "drawer"):
-        who = "The assistant" if target == "drawer" else "Explore"
+        who = "Ask" if target == "drawer" else "Explore"
         self._review_target = target
         self._shown = {request.tool_call_id for request in waiting}
         n = len(waiting)
@@ -314,14 +336,14 @@ class SessionChrome:
 
     def _refresh_notice(self):
         """Show the notice for approvals waiting out of sight and not dismissed, or hide it."""
-        pending = {request.tool_call_id for request in self._waiting(self.session.runner)}
+        pending = {request.tool_call_id for request in self._waiting(self.session.drawer)}
         explore = self.session.explore_runner
         if explore is not None:
             pending |= {request.tool_call_id for request in self._waiting(explore)}
         # Decided approvals are forgotten, so their ids never hide a later notice.
         self._dismissed &= pending
         drawer = [
-            r for r in self._waiting(self.session.runner) if r.tool_call_id not in self._dismissed
+            r for r in self._waiting(self.session.drawer) if r.tool_call_id not in self._dismissed
         ]
         others = (
             [r for r in self._waiting(explore) if r.tool_call_id not in self._dismissed]

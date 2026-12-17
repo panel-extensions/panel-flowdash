@@ -409,7 +409,7 @@ def _block_label(verb: str, block: t.Any) -> str:
 
 @dataclass
 class ReportInsertion:
-    """Insertion cursor for an inline Ask AI request in the Report view.
+    """Insertion cursor for an inline Ask request in the Report view.
 
     While active on :attr:`DashboardOps.report_insert`, nodes added by the
     agent and ``edit_report`` inserts without an explicit index land at
@@ -484,7 +484,7 @@ class DashboardOps:
         self.last_report_block: bool = False
         # Block index of the latest auto-inserted report block, when inserting inline.
         self.last_report_block_index: int | None = None
-        # Active insertion context during an inline Ask AI request in the Report view.
+        # Active insertion context during an inline Ask request in the Report view.
         self.report_insert: ReportInsertion | None = None
         # The tile sizes place_tile set in the current request, by instance id,
         # which arrange_tiles keeps.
@@ -2737,7 +2737,7 @@ class DashboardOps:
         return self.group(group_id)
 
     def _group_auto_report_nodes(self, group_id: str, instance_ids: list[str]):
-        """Collapse auto-inserted report node blocks from an inline Ask AI run into their new group."""
+        """Collapse auto-inserted report node blocks from an inline Ask run into their new group."""
         from panel_flowdash.report import group_members
 
         insert = self.report_insert

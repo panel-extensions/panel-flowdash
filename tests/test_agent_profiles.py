@@ -209,10 +209,10 @@ async def test_a_session_offers_each_profile_its_tools(monkeypatch):
     )
     # view_dashboard needs a browser showing the asset, which these runs have not.
     await session.runner.run("Hi")
-    assert seen["tools"] == (ALL - REPORT_TOOLS_SET - {"view_dashboard"}) | PALETTE
+    assert seen["tools"] == (ALL - OTHER_ASSETS - REPORT_TOOLS_SET - {"view_dashboard"}) | PALETTE
     app._editor.surface = "report"
     await session.runner.run("Hi")
-    assert seen["tools"] == (ALL - {"view_dashboard"}) | PALETTE
+    assert seen["tools"] == (ALL - OTHER_ASSETS - {"view_dashboard"}) | PALETTE
     await session.explore_runner.run("How many?")
     assert seen["tools"] == ASKING
 
@@ -222,6 +222,30 @@ async def test_a_report_session_offers_the_report_tools_and_no_others(monkeypatc
     _, _, session = _open(monkeypatch, REPORT_KIND, agent=create_agent(_seeing(seen)))
     await session.runner.run("Hi")
     assert seen["tools"] == (MATRIX["report_edit"] - {"view_dashboard"}) | PALETTE
+
+
+@pytest.mark.parametrize("insert", [False, True])
+async def test_report_instructions_keep_graph_guidance_but_not_dashboard_layout(
+    monkeypatch, insert
+):
+    seen = {}
+    _, _, session = _open(monkeypatch, REPORT_KIND, agent=create_agent(_seeing(seen)))
+    runner = session.insert_runner if insert else session.runner
+    await runner.run("Make a chart")
+    instructions = seen["instructions"]
+    assert "input and output port types" in instructions
+    assert "run preview_dashboard and fix nodes that failed" in instructions
+    assert "snake_case" in instructions
+    assert not any(
+        tool in instructions
+        for tool in (
+            "place_tile",
+            "layout.tiles",
+            "arrange_tiles",
+            "replace_dashboard",
+            "validate_dashboard",
+        )
+    )
 
 
 async def test_inserting_into_a_report_offers_no_lifecycle_or_palette_tools(monkeypatch):
@@ -313,7 +337,7 @@ async def test_the_report_assistant_cannot_build_a_dashboard(monkeypatch):
     await session.runner.run("Build me a dashboard of the rows")
     assert not seen["tools"] & OTHER_ASSETS
     assert not any(name in seen["instructions"] for name in OTHER_ASSETS)
-    assert "you cannot start one from a report" in seen["instructions"]
+    assert "create_asset(kind='dashboard')" in seen["instructions"]
 
     agent = create_agent(scripted(("new_dashboard", {"title": "Rows"})))
     store, app, session = _open(monkeypatch, REPORT_KIND, agent=agent)
@@ -324,12 +348,13 @@ async def test_the_report_assistant_cannot_build_a_dashboard(monkeypatch):
     assert [m.kind for m in store.list_assets("alice", kind=None)] == [REPORT_KIND]
 
 
-async def test_the_dashboard_assistant_can_still_build_a_dashboard(monkeypatch):
+async def test_the_dashboard_assistant_offers_a_report_handover_instead_of_navigation(monkeypatch):
     seen = {}
     _, _, session = _open(monkeypatch, DASHBOARD_KIND, agent=create_agent(_seeing(seen)))
     await session.runner.run("Hi")
-    assert OTHER_ASSETS <= seen["tools"]
-    assert "new_dashboard" in seen["instructions"]
+    assert not OTHER_ASSETS & seen["tools"]
+    assert "create_asset(kind='report')" in seen["instructions"]
+    assert "new_dashboard" not in seen["instructions"]
 
 
 async def test_a_run_without_flowdash_deps_is_offered_every_tool():

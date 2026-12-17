@@ -154,7 +154,7 @@ def settings_summary(settings: t.Mapping[str, t.Any]) -> str:
 
 
 def offered_summary(entry: ModelEntry) -> str:
-    """Return who a model is offered to, e.g. ``Assistant, Explore`` or ``Assistant · analysts``."""
+    """Return who a model is offered to, e.g. ``Ask, Explore`` or ``Ask · analysts``."""
     if not entry.offered_to:
         return "No one"
     text = ", ".join(SURFACES[s] for s in entry.offered_to)
@@ -489,7 +489,7 @@ class AISettings(Viewer):
             model_status = {
                 "label": "Hidden: offered to no one",
                 "tone": "warning",
-                "title": "Nobody can pick it: offer it to the assistant or Explore",
+                "title": "Nobody can pick it: offer it to Ask or Explore",
             }
         elif status is None or status.usable:
             model_status = {"label": "Usable", "tone": "success"}
@@ -524,7 +524,7 @@ class AISettings(Viewer):
                     if is_default
                     else f"Make {entry.name} the default"
                     if assistant
-                    else f"Offer {entry.name} to the assistant to make it the default"
+                    else f"Offer {entry.name} to Ask to make it the default"
                 ),
                 "color": "primary" if is_default else "default",
                 "disabled": bool(locked) or not self.editable or not (is_default or assistant),
@@ -564,7 +564,7 @@ class AISettings(Viewer):
             entry = next((e for e in entries if e.id == model_id), None)
             if entry is not None and "assistant" not in entry.offered_to:
                 self._show_problems(
-                    [Problem(f"Offer {entry.name} to the assistant to make it the default.")]
+                    [Problem(f"Offer {entry.name} to Ask to make it the default.")]
                 )
                 return False
             ai["default"] = model_id
@@ -991,7 +991,7 @@ class AISettings(Viewer):
                 name = next((e.name for e in entries if e.id == default), default)
                 self._drawer_alert.param.update(
                     object=(
-                        f"{name} is the default model, so it stays offered to the assistant. "
+                        f"{name} is the default model, so it stays offered to Ask. "
                         "Make another model the default first."
                     ),
                     visible=True,
@@ -1308,8 +1308,7 @@ AI = ProjectSection(
     title="AI",
     icon="smart_toy",
     description=(
-        "Model providers, the models people can pick in the assistant and Explore, and what "
-        "they may spend."
+        "Model providers, the models people can pick in Ask and Explore, and what they may spend."
     ),
     dump=dump_ai,
     settings_view=ai_settings,

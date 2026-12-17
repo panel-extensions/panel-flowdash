@@ -235,19 +235,19 @@ class TestDashboardBarSections:
         editor.mode = "wiring"
         bar.breakpoint = "xs"
         editor.assistant = True
-        phone = [item["action"] for item in bar.overflow.items[:5]]
-        assert phone[2:] == ["assistant:open", "settings", "done"]
-        assert bar.overflow.items[2]["label"] == "Assistant"
-        assert bar.overflow.items[2]["icon"] == "smart_toy"
-        bar._on_overflow(bar.overflow.items[2])
+        phone = [item["action"] for item in bar.overflow.items[:4]]
+        assert phone[1:] == ["assistant:open", "settings", "done"]
+        assert bar.overflow.items[1]["label"] == "Ask"
+        assert bar.overflow.items[1]["icon"] == "forum"
+        bar._on_overflow(bar.overflow.items[1])
         assert editor.ask and editor.editable and editor.surface == "workspace"
-        assert bar.overflow.items[2]["label"] == "Close assistant"
-        bar._on_overflow(bar.overflow.items[2])
+        assert bar.overflow.items[1]["label"] == "Close Ask"
+        bar._on_overflow(bar.overflow.items[1])
         assert not editor.ask
-        assert bar.overflow.items[2]["label"] == "Assistant"
+        assert bar.overflow.items[1]["label"] == "Ask"
         # In view mode Ask is the Explore view, the menu's Ask.
         editor.editable = False
-        assert "Assistant" not in _labels(editor)
+        assert _labels(editor).count("Ask") == 1
 
     async def test_the_phone_menu_leaves_the_explore_view_to_open_the_assistant(self, editor):
         bar = editor._dashboard_bar
@@ -259,13 +259,13 @@ class TestDashboardBarSections:
         assert editor.ask and editor.surface == "workspace"
         # The drawer closes on the Explore view, so the menu offers to open it there.
         bar._on_overflow({"action": "tab:explore"})
-        assert editor.ask and "Assistant" in _labels(editor)
-        assert "Close assistant" not in _labels(editor)
+        assert editor.ask and "Ask" in _labels(editor)
+        assert "Close Ask" not in _labels(editor)
 
-    async def test_without_an_assistant_a_phone_menu_offers_none(self, editor):
+    async def test_without_an_assistant_a_phone_menu_offers_only_explore_ask(self, editor):
         bar = editor._dashboard_bar
         bar.breakpoint = "xs"
-        assert "Assistant" not in _labels(editor)
+        assert _labels(editor).count("Ask") == 1
 
     async def test_the_overflow_menu_switches_modes_on_a_phone(self, editor):
         bar = editor._dashboard_bar

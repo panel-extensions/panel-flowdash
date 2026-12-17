@@ -184,7 +184,7 @@ async def test_turns_asked_before_explore_had_its_own_agent_stay_in_a_collapsed_
     toggle.clicks += 1
     assert shown.visible
     text, nodes = shown.objects
-    assert text.object == "**Assistant**: An old question\n\n- Added old"
+    assert text.object == "**Ask**: An old question\n\n- Added old"
     assert nodes.objects[0].objects[0].label == "old"
 
 
@@ -377,7 +377,7 @@ async def test_an_assistant_approval_waiting_behind_explore_shows_a_notice(store
     _ask_approval(session.runner.state, "run-a", "c1")
     assert not session.drawer.open
     assert chrome.notice.visible
-    assert chrome._notice_text.object.startswith("The assistant is waiting for your approval")
+    assert chrome._notice_text.object.startswith("Ask is waiting for your approval")
     chrome.review()
     assert not editor.explore and session.drawer.open and not chrome.notice.visible
 
@@ -427,9 +427,9 @@ async def test_a_dismissed_approval_notice_stays_dismissed_and_counts_the_rest(s
     # Another approval shows the notice again, counting the waiting ones it has not told of.
     _ask_approval(session.runner.state, "run-b", "c2")
     assert chrome.notice.visible
-    assert chrome._notice_text.object.startswith("The assistant is waiting for your approval")
+    assert chrome._notice_text.object.startswith("Ask is waiting for your approval")
     _ask_approval(session.runner.state, "run-c", "c3")
-    assert chrome._notice_text.object.startswith("The assistant is waiting for 2 approvals")
+    assert chrome._notice_text.object.startswith("Ask is waiting for 2 approvals")
 
 
 async def test_the_earlier_entry_stays_at_the_top_while_older_pages_are_hidden(store, monkeypatch):

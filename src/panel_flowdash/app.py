@@ -336,9 +336,6 @@ def _without_query(search: str | None, *names: str) -> str:
     return f"?{urlencode(kept)}" if kept else ""
 
 
-_EDIT_HEADER_CLASS = "fd-edit-header"
-
-
 # Logged when an agent is configured but its dependencies are missing.
 AGENT_EXTRA_MISSING = (
     "The FlowDash agent needs the agent extra: "
@@ -1354,14 +1351,6 @@ class FlowDashApp(Viewer):
             watch_models(
                 pn.state.curdoc, project or self._settings_file_path(), self._refresh_models
             )
-        if self._agent_session is not None and self._shell is not None:
-            toggle = self._agent_session.drawer.toggle
-            toggle.stylesheets = [
-                *toggle.stylesheets,
-                stylesheet("assistant-toggle"),
-                stylesheet("bar-tooltips"),
-            ]
-            self._shell.search_slot.append(toggle)
         self._build_dialog()
         self._build_unsaved_dialog()
         self._build_share_dialog()
@@ -1455,11 +1444,6 @@ class FlowDashApp(Viewer):
             page_kwargs["favicon"] = icons.favicon
         if icons.apple_touch_icon:
             page_kwargs["apple_touch_icon"] = icons.apple_touch_icon
-        if self._shell is None and self._agent_session is not None:
-            page_kwargs["header"] = [
-                *page_kwargs.get("header", []),
-                self._agent_session.drawer.toggle,
-            ]
         # Page.title updates document.title live with the active route ("Page · App"), while
         # Page.site renders the app's brand name in the header; hide the header's title copy.
         tab_title_sx = {
@@ -2989,16 +2973,6 @@ class FlowDashApp(Viewer):
         palette = getattr(self, "_command_palette", None)
         if palette is not None:
             palette._sync_shortcuts()
-        session = getattr(self, "_agent_session", None)
-        if session is not None:
-            toggle = session.drawer.toggle
-            classes = [c for c in toggle.css_classes if c != _EDIT_HEADER_CLASS]
-            if mode == "edit":
-                classes.append(_EDIT_HEADER_CLASS)
-            if classes != toggle.css_classes:
-                toggle.css_classes = classes
-            # Beside a dashboard's actions, the bar's Ask opens the assistant.
-            toggle.visible = mode is None
 
     def _begin_navigation(self) -> int:
         """Start a navigation, superseding the one in flight, and return its generation."""

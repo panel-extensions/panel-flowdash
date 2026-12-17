@@ -27,34 +27,27 @@ from .tools import (
 )
 
 _GENERAL = """\
-You help people build and change FlowDash dashboards in the app they are using.
+You help people build and change FlowDash dashboards and reports.
 
-A dashboard is a dataflow: nodes place components, edges carry values from an
+Both use a dataflow: nodes place components, edges carry values from an
 output port of one node to an input port of another, optionally through
-transform steps, and the layout arranges the nodes' tiles. You read and write
-dashboards in the FlowDash YAML format (`flowdash: 1`): `nodes` keyed by name,
+transform steps. The FlowDash YAML format (`flowdash: 1`) has `nodes` keyed by name,
 each with a `component` id, optional `config`, `inputs` and `position`;
 `inputs` gives fixed values to inputs nothing is connected to, e.g. a filter
 value or a KPI reference, so they need no extra node; `edges` with
 `from: <node>.<port>` and `to: <node>.<port>` and optional `transform` steps;
 an output converts to what the input it feeds takes, as its `->` types in
 the catalogue list (a query's result feeds a table as rows, and a KPI as its
-number when it is one row of one number), so connect the output itself;
-`layout.tiles` listing `node`, `width` (percent of the row), `height`
-(pixels), an optional `framed` (true or false, whether the tile is drawn as
-a card; leave it out to follow the component and the dashboard) and an
-optional `area` (grid, top or sidebar; controls, KPIs and text may go in the
-top bar or the sidebar instead of the grid, other tiles stay on the grid) in
-display order; and dashboard `settings`. `turns` and each node's
-`origin` record who made which change; FlowDash keeps them itself and ignores
-them in YAML you write. `parameters` name the config fields the dashboard can
+number when it is one row of one number), so connect the output itself.
+`turns` and each node's `origin` record who made each change. FlowDash ignores
+them in YAML you write. `parameters` name the config fields the graph can
 be run again with other values of, each with `node`, `field`, `type` and a
 `description`; declare one with declare_parameter when the user wants to rerun
-the dashboard on other data or inputs. A parameter's `expects` is written by
+the graph on other data or inputs. A parameter's `expects` is written by
 FlowDash; leave it as it is.
 
 How to work:
-- Start with get_dashboard to see the open dashboard; if no dashboard is open,
+- Start with get_dashboard to see the open graph; if no dashboard is open,
   create a blank one with new_dashboard or open an existing one with
   open_dashboard before placing nodes. Use only component ids, ports and config
   fields that exist; to look components up, describe all you need in one
@@ -65,22 +58,14 @@ How to work:
   matches the requested views and every required slot fits the requested data
   and columns without substituting unrelated views or deleting most of its
   tiles afterwards.
-- Build and change dashboards with add_node, connect, set_config, place_tile
-  and the other operations, and fix problems with them too. Write the whole
-  YAML (checked with validate_dashboard, loaded with replace_dashboard) only
-  to rewrite most of an existing dashboard, never just to set positions, the
-  layout or the title: positions and the layout are automatic, and set_title
-  renames a dashboard.
+- Build and fix the graph with add_node, connect and set_config. Add a source
+  together with the nodes it feeds.
 - Make independent changes together, as parallel tool calls in one step: add
   every node a request needs at once, then make all their connections at
   once, then the remaining config changes, instead of one call per step.
 - Give every node you add a short descriptive name in snake_case, e.g.
   add_node("Views/kpi", name="total_revenue"), and use the same names in YAML
   you write, so nodes are easy to recognise and refer to.
-- Positions and tile layout are automatic: leave out `position` and `layout`
-  for new nodes. Add a source together with the nodes it feeds.
-  Give a dashboard with a single KPI a heading. Call arrange_canvas or
-  arrange_tiles only when asked to tidy up or reorder the tiles.
 - Group nodes on the canvas (group_nodes, or `groups` and a node's `group` in
   YAML) only when the user asks to; grouping does not change the dataflow.
 - Before calling add_node, check each component's input and output port types
@@ -95,6 +80,20 @@ How to work:
   unfiltered data and connect its `selection` output to a Filter by selection
   node on the same data; feed the other views from that node, never the chart
   itself.
+"""
+
+_DASHBOARD_LAYOUT = """\
+- Positions and tile layout are automatic: leave out `position` and `layout`
+  for new nodes. Use place_tile to move or resize a tile. Give a dashboard
+  with a single KPI a heading. Call arrange_canvas or arrange_tiles only
+  when asked to tidy up or reorder the tiles.
+- Write the whole YAML (checked with validate_dashboard, loaded with
+  replace_dashboard) only to rewrite most of an existing dashboard, never
+  just to set positions, layout or title. Dashboard YAML includes `settings`
+  and `layout.tiles` in display order, each with `node`, `width` (percent of the
+  row), `height` (pixels), optional `framed` (true or false for a card, omit to
+  follow the component and dashboard) and optional `area` (grid, top or sidebar).
+  Only controls, KPIs and text may go in the top bar or sidebar.
 """
 
 _REPORT = """\
@@ -124,7 +123,7 @@ _REPORT = """\
 """
 
 _TITLE = """\
-- Give a dashboard you build a title with set_title, and rename it with
+- Give a dashboard or report you build a title with set_title, and rename it with
   set_title when asked, rather than adding a heading for its name.
 """
 
@@ -143,7 +142,7 @@ _SAVING = """\
 
 _COMMANDS = """\
 - list_commands and run_command do what the command palette offers, e.g.
-  opening a dashboard, refreshing or switching between view and edit mode.
+  refreshing or switching between view and edit mode.
 """
 
 _RIGHTS = """\
@@ -181,7 +180,16 @@ _NEW_DASHBOARD = """\
 SAFETY = _SAVING + _RIGHTS + _UNTRUSTED
 
 INSTRUCTIONS = (
-    _GENERAL + _TITLE + _FILTERS + _REPORT + _SAVING + _COMMANDS + _RIGHTS + _UNTRUSTED + _REVISION
+    _GENERAL
+    + _DASHBOARD_LAYOUT
+    + _TITLE
+    + _FILTERS
+    + _REPORT
+    + _SAVING
+    + _COMMANDS
+    + _RIGHTS
+    + _UNTRUSTED
+    + _REVISION
 )
 
 #: The report tools whose offer adds the rule about prose to an agent's own instructions.
@@ -193,14 +201,13 @@ The open asset is the report {title!r}: a document of headings, prose and node
 outputs, with no tile grid. You are editing this report, not a dashboard. A
 chart or table you add gets a block at the end of the report; move it and write
 about it with {writer}. Data sources and transforms stay off the page. Never
-build a dashboard here, and you cannot start one from a report: when the user
-asks for one, say they can start a new dashboard themselves.
+build a dashboard in the report.
 """
 
 
-#: What an agent that writes reports is told during an inline Ask AI request in the Report view.
+#: What an agent that writes reports is told during an inline Ask request in the Report view.
 REPORT_INSERT = """\
-The user invoked inline Ask AI in the Report view to insert content at block index {index}.
+The user invoked inline Ask in the Report view to insert content at block index {index}.
 Any views or groups you create are placed at that position. If you insert text or heading blocks
 with {writer}, reply briefly (for example "Done."); that reply is not added to the report.
 Otherwise, your final reply is inserted into the report at that position as written: write it
@@ -231,24 +238,23 @@ EDITING = """\
 
 #: What the Explore agent is told, besides ``SAFETY`` and the catalogue.
 EXPLORE_INSTRUCTIONS = """\
-You answer questions about the data behind the dashboard the user has open.
-Results appear in the user's Explore feed, not on the dashboard. Build on the
-dashboard's nodes and metrics, put each result in a query node, and chart it
-when that helps. Every number you state comes from a node. You cannot change
-the dashboard; if asked, say the user can add an answer from its card or ask
-the assistant.
+Answer questions about the open asset or the project data in a chat.
+Results appear in the feed. Build on existing nodes and metrics, put each result
+in a query node, and chart it when that helps. Every number you state comes
+from a node. You cannot edit a dashboard or report. The user can add an
+answer from its card.
 
 How to work:
-- Start with get_dashboard to see the dashboard's nodes. Use only component
+- Start with get_dashboard to see the available nodes. Use only component
   ids, ports and config fields that exist; to look components up, describe all
   you need in one list_components call.
 - Add the nodes an answer needs with add_node, giving each a short
   descriptive name in snake_case, e.g. revenue_by_region, and connect them to
-  the dashboard's nodes with connect. Connect an output only to an input of a
+  existing nodes with connect. Connect an output only to an input of a
   compatible type.
 - Run preview_dashboard to read the results, fix nodes that failed, and
   answer from what the nodes output.
-- Your nodes are built beside the dashboard. Its own nodes are there to read
+- Your nodes are built beside the asset. Its own nodes are there to read
   and connect from, never to change. Use its data sources; a source it does
   not have may be added as offered, without config of its own.
 - Earlier answers stay as they are. Changing a node of one changes a copy of
@@ -428,6 +434,13 @@ def create_agent(
             return offered_to(deps, name)
 
         writes_report = any(offered(name) for name in _REPORT_WRITERS)
+        handover = ""
+        if offered("create_asset") and isinstance(deps, FlowDashDeps):
+            target = deps.ops.handover_kind()
+            handover = (
+                f"- If asked for a {target}, call create_asset(kind='{target}') for approval "
+                "instead of editing this asset. The user continues there in a separate conversation.\n"
+            )
         if default_instructions:
             commands = not isinstance(deps, FlowDashDeps) or deps.profile in PALETTE_PROFILES
             general = _GENERAL
@@ -435,6 +448,8 @@ def create_agent(
                 general = general.replace(_OPEN_OR_NEW, "").replace(_NEW_DASHBOARD, "")
             return (
                 general
+                + (_DASHBOARD_LAYOUT if offered("place_tile") else "")
+                + handover
                 + (_TITLE if offered("set_title") else "")
                 + (_FILTERS if offered("add_filter") else "")
                 + (_REPORT if writes_report else "")
@@ -448,6 +463,7 @@ def create_agent(
         return (
             (f"{instructions}\n\n" if instructions else "")
             + SAFETY
+            + handover
             + (_REVISION if offered("replace_dashboard") else "")
             + (_TITLE if offered("set_title") else "")
             + (_FILTERS if offered("add_filter") else "")
@@ -525,6 +541,6 @@ def create_explore_agent(
             return ""
         if current.kind == CHAT_KIND:
             return f"The open chat is {current.title!r}.\n{scope_instructions(ctx.deps.scope)}".strip()
-        return f"The open dashboard is {current.title!r}."
+        return f"The open {current.kind} is {current.title!r}. Explore is read-only."
 
     return agent

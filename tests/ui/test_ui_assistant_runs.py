@@ -1,6 +1,8 @@
-"""UI test: a question sent from the launcher through the drawer gets an answer or an error."""
+"""Ask in a workspace, including the handover to another kind of asset."""
 
+import os
 import re
+from pathlib import Path
 
 import pytest
 
@@ -8,77 +10,114 @@ pytest.importorskip("playwright")
 pytest.importorskip("pydantic_ai")
 expect = pytest.importorskip("playwright.sync_api").expect
 
-from pydantic_ai import Agent
-from pydantic_ai.messages import ModelResponse, ToolReturnPart
-from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+from pydantic_ai.models.function import FunctionModel
 
-from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
+from panel_flowdash.agent import create_agent
+from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND
+from panel_flowdash.auth import resolve_identity
 
+from ..test_agent_tools import scripted
 from .test_ui_shell import _serve_app, _store_with
+from .util import ask_button, open_assistant
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
 
-def _ask(page, text):
-    page.get_by_role("button", name="Assistant", exact=True).click()
-    chat = page.get_by_placeholder(re.compile("^Ask the agent"))
-    chat.fill(text)
+@pytest.mark.parametrize("route", ["/", "/dashboards", "/components"])
+def test_no_workspace_ask_on_non_asset_routes(page, route):
+    store, _ = _store_with("Plant")
+    _serve_app(page, store, route, agent=create_agent("test"))
+    header = page.locator("header.MuiAppBar-root")
+    expect(header).to_be_visible(timeout=20000)
+    expect(header.get_by_role("button", name=re.compile("Ask|Assistant"))).to_have_count(0)
+
+
+@pytest.mark.parametrize(
+    "source,target", [(DASHBOARD_KIND, REPORT_KIND), (REPORT_KIND, DASHBOARD_KIND)]
+)
+@pytest.mark.parametrize("width", [1440, 390])
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_ask_switches_mode_and_waits_for_approval_before_leaving(
+    page, source, target, width, scheme
+):
+    def shot(mode):
+        if directory := os.getenv("FLOWDASH_ASK_SHOTS"):
+            page.wait_for_timeout(500)  # Let the overlay finish opening for the screenshot.
+            page.screenshot(path=Path(directory) / f"{source}-{mode}-{width}-{scheme}.png")
+
+    page.set_viewport_size({"width": width, "height": 900})
+    store, (dash,) = _store_with("Plant")
+    user = resolve_identity().user
+    if source == REPORT_KIND:
+        report = store.create_asset(user, "Weekly", kind=REPORT_KIND)
+        report.report = {"blocks": [{"heading": "Notes of the week"}]}
+        store.save_asset(report)
+        dash = report.asset_id
+    agent = create_agent(scripted(("create_asset", {"kind": target, "title": "Summary"})))
+    _serve_app(
+        page, store, f"/asset/{dash}", agent=agent, page_options={"dark_theme": scheme == "dark"}
+    )
+    if width < 600:
+        page.get_by_role("button", name="More actions").first.click()
+        page.get_by_role("menuitem", name="Ask", exact=True).click()
+    else:
+        ask = ask_button(page)
+        expect(ask).to_have_accessible_name(f"Ask about this {source}", timeout=20000)
+        ask.click()
+    bar = page.locator(".fd-ask-mode").filter(visible=True)
+    expect(bar.get_by_text(f"This {source}")).to_be_visible()
+    expect(bar.get_by_role("button", name="Explore")).to_have_attribute("aria-pressed", "true")
+    expect(page.get_by_placeholder(f"Ask a question about this {source}…")).to_be_visible()
+    shot("explore")
+    bar.get_by_role("button", name="Edit").click()
+    expect(bar.get_by_role("button", name="Edit")).to_have_attribute("aria-pressed", "true")
+    chat = page.get_by_placeholder(re.compile("^Ask the agent")).filter(visible=True)
+    chat.fill(f"Make a {target} from this {source}")
     chat.press("Enter")
+    expect(
+        page.get_by_text(
+            f"Create a new {target} and navigate away from this {source}.", exact=False
+        ).first
+    ).to_be_visible(timeout=20000)
+    shot("approval")
+    assert not any(a.title == "Summary" for a in store.list_assets(user, kind=target))
+    page.get_by_role("button", name="Approve", exact=True).first.click()
+    expect(page).not_to_have_url(re.compile(f"/asset/{dash}"), timeout=20000)
+    (created,) = [a for a in store.list_assets(user, kind=target) if a.title == "Summary"]
+    expect(page).to_have_url(re.compile(f"/asset/{created.asset_id}"))
+    expect(page.get_by_text(f"Make a {target} from this {source}", exact=True)).not_to_be_visible()
 
 
-def test_the_assistant_answers_a_question_asked_on_the_launcher(page):
-    store, _ = _store_with("Plant", "Grid")
-
-    async def stream(messages, info):
-        results = [
-            p
-            for m in messages
-            if not isinstance(m, ModelResponse)
-            for p in m.parts
-            if isinstance(p, ToolReturnPart)
-        ]
-        if not results:
-            yield {0: DeltaToolCall(name="list_dashboards", json_args="{}", tool_call_id="c1")}
-            return
-        titles = [t for t in ("Grid", "Plant") if t in str(results[0].content)]
-        yield f"There are {len(titles)} dashboards: {' and '.join(titles)}."
-
-    agent = Agent(
-        FunctionModel(stream_function=stream),
-        deps_type=FlowDashDeps,
-        toolsets=[dashboard_toolset()],
-    )
-    errors = []
-    page.on("pageerror", lambda exc: errors.append(str(exc)))
-    _serve_app(page, store, "/", agent=agent)
-    page.get_by_text("Grid").first.wait_for()
-
-    _ask(page, "What dashboards are there?")
-
-    expect(page.get_by_text("There are 2 dashboards: Grid and Plant.")).to_be_visible(
-        timeout=20000
-    )
-    assert errors == []
+def test_ask_returns_to_explore_without_submitting_the_edit_draft(page):
+    store, (dash,) = _store_with("Plant")
+    _serve_app(page, store, f"/asset/{dash}", agent=create_agent("test"))
+    open_assistant(page)
+    bar = page.locator(".fd-ask-mode").filter(visible=True)
+    prompt = page.get_by_placeholder(re.compile("^Ask the agent")).filter(visible=True)
+    prompt.fill("Add a new view")
+    bar.get_by_role("button", name="Explore").click()
+    question = page.get_by_placeholder("Ask a question about this dashboard…")
+    expect(question).to_be_visible()
+    expect(question).to_have_value("")
+    expect(prompt).not_to_be_visible()
+    bar.get_by_role("button", name="Edit").click()
+    expect(prompt).to_have_value("Add a new view")
 
 
 def test_a_failed_request_shows_its_error_in_the_drawer(page):
-    store, _ = _store_with("Plant")
+    store, (dash,) = _store_with("Plant")
 
     async def stream(messages, info):
         raise RuntimeError("the provider refused the request")
         yield ""
 
-    agent = Agent(
-        FunctionModel(stream_function=stream),
-        deps_type=FlowDashDeps,
-        toolsets=[dashboard_toolset()],
-    )
-    _serve_app(page, store, "/", agent=agent)
-    page.get_by_text("Plant").first.wait_for()
-
-    _ask(page, "What dashboards are there?")
-
+    agent = create_agent(FunctionModel(stream_function=stream))
+    _serve_app(page, store, f"/asset/{dash}", agent=agent)
+    open_assistant(page)
+    chat = page.get_by_placeholder(re.compile("^Ask the agent"))
+    chat.fill("What does this dashboard show?")
+    chat.press("Enter")
     expect(page.get_by_text(re.compile("the provider refused the request"))).to_be_visible(
         timeout=20000
     )
-    expect(page.get_by_placeholder(re.compile("^Ask the agent"))).to_be_enabled()
+    expect(chat).to_be_enabled()

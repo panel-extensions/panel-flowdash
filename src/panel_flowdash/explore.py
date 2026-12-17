@@ -71,6 +71,7 @@ from panel_flowdash.ui.answer_card import (
 )
 from panel_flowdash.ui.answer_feedback import AnswerFeedback
 from panel_flowdash.ui.approval import ChatApprovalCard
+from panel_flowdash.ui.ask_mode import ask_mode_bar
 from panel_flowdash.ui.chat_dashboards import AddTargetDialog, MakeDashboardDialog
 from panel_flowdash.ui.chat_page import (
     READING_WIDTH,
@@ -342,6 +343,7 @@ class ExploreFeed(Viewer):
         # The dashed slot shown below the tiles while an answer's Add to this dashboard is hovered.
         self._slot: DropSlot | None = None
         self._dock_bar: pn.ui.Row | None = None
+        self._mode_bar = None
         self._dock_title = None
         self.runner = None
         self.actions = ActionRegistry()
@@ -388,7 +390,7 @@ class ExploreFeed(Viewer):
             css_classes=["explore-waiting"],
         )
         self._empty = pn.ui.Typography(
-            "Ask a question about this dashboard to start. Each answer and the outputs it adds show here.",
+            "Ask a question to start. Each answer and the outputs it adds show here.",
             variant="body2",
             margin=m(6, 4),
             sx={"color": "text.secondary", "textAlign": "center"},
@@ -520,7 +522,12 @@ class ExploreFeed(Viewer):
     @property
     def chat(self) -> AgentChat:
         """The chat showing the feed, built for the person's rights and the attached agent."""
-        key = (self.runner is not None and not self.editor.read_only, self.runner, self._in_chat())
+        key = (
+            self.runner is not None and not self.editor.read_only,
+            self.runner,
+            self._in_chat(),
+            self.editor.is_report,
+        )
         if self._chat is None or self._chat_key != key:
             self._chat_key = key
             # Shown by the next sync, once it holds the feed's runs and cards: added to a chat
@@ -557,6 +564,8 @@ class ExploreFeed(Viewer):
                 runner=self.runner,
                 placeholder="Ask a follow-up…"
                 if in_chat
+                else "Ask a question about this report…"
+                if self.editor.is_report
                 else "Ask a question about this dashboard…",
                 **self._chat_params,
             )
@@ -752,7 +761,7 @@ class ExploreFeed(Viewer):
         called with a node added from a card in view mode, which switched to
         edit mode, the surface it was added from and the revision of the
         canvas before, if it had no unsaved changes then, to show the node
-        and hand it to the assistant; without it *show* shows it.
+        and hand it to Ask; without it *show* shows it.
 
         In a chat, *open_dashboard* opens a dashboard by id, one an answer
         was copied onto, and *copied* is called after each copy, e.g. to
@@ -1029,9 +1038,7 @@ class ExploreFeed(Viewer):
         runs = {}
         for run_id, turn in first.items():
             at = _turn_time(turn)
-            events: list[ev.Event] = [
-                ev.RunStarted(run_id=run_id, agent_name="Assistant", timestamp=at)
-            ]
+            events: list[ev.Event] = [ev.RunStarted(run_id=run_id, agent_name="Ask", timestamp=at)]
             if turn.question:
                 events += _message(run_id, "q", "user", turn.question, at)
             events.append(ev.RunFinished(run_id=run_id, timestamp=at))
@@ -1073,7 +1080,7 @@ class ExploreFeed(Viewer):
         redacted = (
             self.editor.run_redacted(turn.run) if turn.actor == "agent" else self.editor.read_only
         )
-        who = "Assistant" if turn.actor == "agent" else "Edited by hand"
+        who = "Ask" if turn.actor == "agent" else "Edited by hand"
         lines = [f"**{who}**"]
         if turn.actor == "agent" and turn.question and not redacted:
             lines[0] += f": {escape_markdown(turn.question)}"
@@ -1091,7 +1098,7 @@ class ExploreFeed(Viewer):
         )
         events: list[ev.Event] = []
         if turn.actor == "agent":
-            events.append(ev.RunStarted(run_id=run_id, agent_name="Assistant", timestamp=at))
+            events.append(ev.RunStarted(run_id=run_id, agent_name="Ask", timestamp=at))
             if turn.question and not redacted:
                 events += _message(run_id, "q", "user", turn.question, at)
         else:
@@ -1161,8 +1168,13 @@ class ExploreFeed(Viewer):
                 self.add_target,
                 self.maker,
             ]
-        if self.docked and not self._in_chat():
-            content = [self._dock_header(), *content]
+        if not self._in_chat():
+            if self.editor.assistant:
+                if self._mode_bar is None:
+                    self._mode_bar = ask_mode_bar(self.editor, editing=False)
+                content = [self._mode_bar, *content]
+            if self.docked:
+                content = [self._dock_header(), *content]
         content.append(self._trace)
         if self._mount_snackbar:
             content.append(self.snackbar)
@@ -2104,7 +2116,7 @@ class ExploreFeed(Viewer):
         """Add an answer of the exploration to the dashboard, or show a dashboard node's output as a tile.
 
         An add from view mode, which switches to edit mode, hands the node
-        over to the assistant there, see `attach`. In a chat it asks which
+        over to Ask there, see `attach`. In a chat it asks which
         dashboard to add the answer to instead.
         """
         if self._in_chat() and exploration is not None and node is not None:

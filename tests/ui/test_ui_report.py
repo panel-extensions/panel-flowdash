@@ -589,7 +589,7 @@ def test_insert_each_kind_of_block(page):
     _shown(page, 4)
 
     report.locator(".fd-report-insert-last .fd-report-insert-button").click()
-    expect(bar.get_by_role("button", name="Ask AI")).to_be_disabled()
+    expect(bar.get_by_role("button", name="Ask")).to_be_disabled()
 
 
 def test_reorder_by_drag_and_by_menu(page):
@@ -808,7 +808,7 @@ def test_viewers_read_the_report(page):
 
 
 # --------------------------------------------------------------------------
-# Inline Ask AI & editing discoverability
+# Inline Ask & editing discoverability
 # --------------------------------------------------------------------------
 
 
@@ -895,10 +895,10 @@ def test_inline_ask_ai_inserts_text_and_node_without_prompt_and_undoes_as_one(pa
     report.get_by_role("button", name="Edit report").click()
     _shown(page, 2)
 
-    # Open insert bar after Summary, open Ask AI, Esc cancels it.
+    # Open insert bar after Summary, open Ask, Esc cancels it.
     report.get_by_role("button", name="Insert a block after heading Summary").click()
     bar = report.locator(".fd-report-insert-bar")
-    bar.get_by_role("button", name="Ask AI").click()
+    bar.get_by_role("button", name="Ask").click()
     prompt_input = bar.locator(".fd-insert-ask-input input")
     expect(prompt_input).to_be_visible()
     prompt_input.focus()
@@ -907,7 +907,7 @@ def test_inline_ask_ai_inserts_text_and_node_without_prompt_and_undoes_as_one(pa
 
     # Re-open at index 1 and submit with Enter.
     report.get_by_role("button", name="Insert a block after heading Summary").click()
-    bar.get_by_role("button", name="Ask AI").click()
+    bar.get_by_role("button", name="Ask").click()
     prompt_text = "Add a peak capacity KPI and explain it"
     prompt_input = bar.locator(".fd-insert-ask-input input")
     prompt_input.fill(prompt_text)
@@ -1002,7 +1002,7 @@ def test_inline_ask_ai_progress_cancel_and_failure_retry(page):
     # Cancel path: progress placeholder appears at the slot and Cancel clears it cleanly.
     report.get_by_role("button", name="Insert a block after heading Summary").click()
     bar = report.locator(".fd-report-insert-bar")
-    bar.get_by_role("button", name="Ask AI").click()
+    bar.get_by_role("button", name="Ask").click()
     bar.locator(".fd-insert-ask-input input").fill("Wait forever")
     bar.locator(".fd-insert-ask-input input").press("Enter")
     progress = report.locator(".fd-report-ask-progress")
@@ -1014,7 +1014,7 @@ def test_inline_ask_ai_progress_cancel_and_failure_retry(page):
     # Failure + Retry path: error shown inline, prompt kept, Retry succeeds at the same index.
     state["mode"] = "fail"
     report.get_by_role("button", name="Insert a block after heading Summary").click()
-    bar.get_by_role("button", name="Ask AI").click()
+    bar.get_by_role("button", name="Ask").click()
     bar.locator(".fd-insert-ask-input input").fill("Write a short summary")
     bar.locator(".fd-insert-ask-input input").press("Enter")
 
@@ -1057,7 +1057,7 @@ def test_inline_ask_ai_shows_model_picker_with_multiple_models(page):
 
     report.get_by_role("button", name="Insert a block after heading Summary").click()
     bar = report.locator(".fd-report-insert-bar")
-    bar.get_by_role("button", name="Ask AI").click()
+    bar.get_by_role("button", name="Ask").click()
     picker = bar.locator(".fd-insert-ask-model").get_by_role("button", name="Model: Fast")
     expect(picker).to_be_visible()
     picker.click()
@@ -1127,7 +1127,7 @@ def test_text_block_shows_editable_affordance_on_hover(page):
 
 
 def test_inline_ask_ai_locks_text_blocks_and_insert_buttons_while_running(page):
-    """Inline Ask AI disables text block editing and insert slots until the run ends."""
+    """Inline Ask disables text block editing and insert slots until the run ends."""
     import asyncio
 
     pytest.importorskip("pydantic_ai")
@@ -1153,7 +1153,7 @@ def test_inline_ask_ai_locks_text_blocks_and_insert_buttons_while_running(page):
 
     report.get_by_role("button", name="Insert a block after heading Summary").click()
     bar = report.locator(".fd-report-insert-bar")
-    bar.get_by_role("button", name="Ask AI").click()
+    bar.get_by_role("button", name="Ask").click()
     bar.locator(".fd-insert-ask-input input").fill("Hold the run")
     bar.locator(".fd-insert-ask-input input").press("Enter")
 

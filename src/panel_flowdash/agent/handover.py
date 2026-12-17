@@ -29,7 +29,7 @@ if t.TYPE_CHECKING:
     from .session import AgentSession
 
 
-UNDO_BUSY = "Undo is available once the assistant finishes."
+UNDO_BUSY = "Undo is available once Ask finishes."
 
 #: The icon of a mention by the role of the node's component, when the component names none.
 _ROLE_ICONS = {
@@ -89,7 +89,7 @@ class AddHandover:
             on_click=lambda _event: self.undo(),
         )
         self.assistant_button = pn.ui.Button(
-            label="Assistant",
+            label="Ask",
             variant="text",
             size="small",
             margin=0,

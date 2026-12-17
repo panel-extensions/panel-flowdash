@@ -200,7 +200,7 @@ def test_widening_a_phone_with_the_assistant_open_keeps_the_inspector_folded(pag
     # browser gets the load timeout to show the result.
     _tap_header(page.locator(".react-flow__node[data-id='first']"))
     expect(_sheet(page, "fd-inspector-sheet")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-    # A phone's dashboard has no Assistant or Ask button for the drawer; the palette opens it.
+    # Open Ask from the palette with the inspector sheet open.
     ask_from_palette(page, "Hello")
     wait_until(lambda: editor._inspector.collapsed, page)
 
@@ -219,7 +219,7 @@ def test_a_phone_opens_the_assistant_from_the_menu_in_edit_mode(page):
     editor = _serve(page, agent=True)
     wait_until(lambda: editor._phone, page)
 
-    _menu(page, "Assistant")
+    _menu(page, "Ask")
     wait_until(lambda: editor.ask, page)
     new_conversation = page.get_by_role("button", name="New conversation")
     expect(new_conversation).to_be_visible()
@@ -227,4 +227,4 @@ def test_a_phone_opens_the_assistant_from_the_menu_in_edit_mode(page):
     page.get_by_role("button", name="Close", exact=True).click()
     wait_until(lambda: not editor.ask, page)
     expect(new_conversation).not_to_be_visible()
-    assert "Assistant" in _menu_entries(page)
+    assert _menu_entries(page).count("Ask") == 1

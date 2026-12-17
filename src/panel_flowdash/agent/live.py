@@ -5,6 +5,9 @@ from __future__ import annotations
 import asyncio
 import typing as t
 
+from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND
+from panel_flowdash.ui.launcher import unique_title
+
 from .ops import DashboardOps, OperationError, _clean_title
 
 if t.TYPE_CHECKING:
@@ -107,6 +110,41 @@ class LiveDashboardOps(DashboardOps):
         """Return the templates the app offers this user; none when the admins turned templates off."""
         return self.app._offered_templates()
 
+    def handover_kind(self) -> str | None:
+        app = self.app
+        source = app._current_dashboard
+        if source is None or not app._can_edit_dashboard(source):
+            return None
+        target = {REPORT_KIND: DASHBOARD_KIND, DASHBOARD_KIND: REPORT_KIND}.get(source.kind)
+        return target if target and app._kind_on(target) else None
+
+    def check_handover(self, kind: str) -> None:
+        if kind != self.handover_kind():
+            raise PermissionError("You cannot create that kind of asset from this workspace.")
+        if self.app._has_unsaved_changes():
+            raise OperationError("Ask the user to save or discard their changes before leaving.")
+
+    def create_asset(self, kind: str, from_current: bool, title: str | None) -> str:
+        """Use the same copy or blank-asset action as the workspace menu."""
+        self.check_handover(kind)
+        app = self.app
+        default = f"{app._current_dashboard.title} {kind}" if from_current else "Untitled"
+        name = unique_title(app.store, app._user_id, _clean_title(title, default=default), kind)
+        if from_current:
+            copy = (
+                app._make_standalone_report
+                if kind == REPORT_KIND
+                else app._create_dashboard_from_report
+            )
+            created = copy(title=name) is not None
+        elif kind == REPORT_KIND:
+            created = app._create_new_report(name)
+        else:
+            created = app._create_new_dashboard(name, ask=False)
+        if not created:
+            raise OperationError(f"Could not create the {kind}.")
+        return f"Created {kind} {name!r}. It opens in its own workspace. End this request here."
+
     def _check_can_create(self) -> None:
         app = self.app
         current = app._current_dashboard
@@ -129,8 +167,6 @@ class LiveDashboardOps(DashboardOps):
         """
         self._check_can_create()
         app = self.app
-        from panel_flowdash.ui.launcher import unique_title
-
         name = unique_title(app.store, app._user_id, _clean_title(title, default="Untitled"))
         created = app.store.create_asset(app._user_id, name)
         app._refresh_sidebar_dashboards()

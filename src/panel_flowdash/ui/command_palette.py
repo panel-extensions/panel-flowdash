@@ -394,7 +394,7 @@ class CommandPaletteController:
     @ask.setter
     def ask(self, ask: t.Callable[[str], None] | None):
         self._ask = ask
-        self.palette.query_label = "Ask the assistant" if ask is not None else None
+        self.palette.query_label = "Ask" if ask is not None else None
 
     # ------------------------------------------------------------------
     # State

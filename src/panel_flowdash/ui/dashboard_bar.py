@@ -981,6 +981,7 @@ class DashboardBar(Viewer):
                 {"label": label, "icon": icon, "action": f"tab:{tab}"}
                 for tab, label, icon in _PHONE_TABS
                 if tab != current
+                and not (editor.assistant and tab == "explore")
                 and not (editor.shows_report and tab == "dashboard")
                 and not (not editor.shows_report and tab == "report")
             ]
@@ -1237,6 +1238,8 @@ class DashboardBar(Viewer):
             split_value = editor.split and not disabled
             if self.split_button.value != split_value or self.split_button.disabled != disabled:
                 self.split_button.param.update(value=split_value, disabled=disabled)
+            kind = "report" if editor.is_report else "dashboard"
+            self.ask_button.description = f"Ask about this {kind}"
             if self.ask_button.value != editor.ask:
                 self.ask_button.value = editor.ask
         finally:
@@ -1618,10 +1621,10 @@ _PHONE_ABOUT = {"label": "About this dashboard", "icon": "info_outline", "action
 # at the page's gutter. 64 is the app bar's height, so change it with the header.
 _PHONE_INFO_AT = (64, 16)
 _COMMENTS = {"label": "Comments", "icon": "chat_bubble_outline", "action": "comments"}
-_PHONE_ASSISTANT = {"label": "Assistant", "icon": "smart_toy", "action": "assistant:open"}
+_PHONE_ASSISTANT = {"label": "Ask", "icon": "forum", "action": "assistant:open"}
 _PHONE_CLOSE_ASSISTANT = {
-    "label": "Close assistant",
-    "icon": "smart_toy",
+    "label": "Close Ask",
+    "icon": "forum",
     "action": "assistant:close",
 }
 _PHONE_DISCARD = {"label": "Discard changes", "icon": "undo", "action": "discard"}
