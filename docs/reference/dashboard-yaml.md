@@ -346,8 +346,9 @@ which are ignored. What a viewer chooses in the filter bar is not saved; only
 
 ## Selections
 
-A brush or click filters the other views in the same group. With no
-`selections` or an empty list, all views on the dashboard share one group.
+Charts highlight rows matching every selection in the group, including
+their own. Tables, KPIs and text show only those rows. With no `selections`
+or an empty list, all views on the dashboard share one group.
 
 ```yaml
 selections:

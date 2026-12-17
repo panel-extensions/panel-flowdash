@@ -71,6 +71,7 @@ from panel_flowdash.queryable import (
     try_as_queryable,
 )
 from panel_flowdash.selection import Selection
+from panel_flowdash.selection_queries import SelectionQueries
 from panel_flowdash.ui.chips import chip as role_chip
 from panel_flowdash.ui.column_types import column_label, column_type
 from panel_flowdash.ui.compiled import stylesheet
@@ -127,6 +128,7 @@ class GlobalFilters(param.Parameterized):
         self._editor = weakref.ref(editor)
         # The predicates handed to each view, by instance id.
         self._applied: dict[str, dict[str, Predicate]] = {}
+        self.queries = SelectionQueries()
         self.selection_sources: set[str] = set()
         self._published: dict[str, Selection] = {}
         self._linked: dict[str, tuple[Selection, ...]] = {}
@@ -559,7 +561,7 @@ class GlobalFilters(param.Parameterized):
             return
         if instance_id not in self._targets:
             return
-        for iid in self._targets - {instance_id}:
+        for iid in self._targets:
             instance = self.editor._component_instances.get(iid)
             if instance is not None and self._update(iid, instance, self.predicates_for(iid)):
                 self._sync_notes(iid)
@@ -577,8 +579,7 @@ class GlobalFilters(param.Parameterized):
         return tuple(
             sel
             for source, sel in self._published.items()
-            if source != iid
-            and source in self._targets
+            if source in self._targets
             and any(
                 iid not in group.get("exclude", ()) and source not in group.get("exclude", ())
                 for group in self.selections or [{}]
@@ -889,6 +890,7 @@ class GlobalFilters(param.Parameterized):
     def forget(self, instance_id: str):
         """Drop what is kept about a node that went away."""
         self._applied.pop(instance_id, None)
+        self.queries.cancel(instance_id)
         self.selection_sources.discard(instance_id)
         self._published.pop(instance_id, None)
         self._linked.pop(instance_id, None)
@@ -990,9 +992,18 @@ class GlobalFilters(param.Parameterized):
                     }
                 elif columns is not None:
                     missed = skipped_selections(linked, self.mismatched(instance_id), columns)
+            fallback = getattr(instance, "highlight_fallback", None)
+            if linked and fallback:
+                hint = "; ".join(filter(None, (hint, "Not highlighted")))
+                detail = "; ".join(filter(None, (detail, fallback)))
             for source, reason in missed.items():
                 label = f"{self.editor.node_name(source)} selection"
-                hint = f"{hint}, {label}" if hint else f"Not filtered by {label}"
+                verb = (
+                    "highlighted"
+                    if getattr(instance, "highlight_selections", False)
+                    else "filtered"
+                )
+                hint = f"{hint}, {label}" if hint else f"Not {verb} by {label}"
                 detail = "; ".join(filter(None, (detail, f"{label}: {reason}")))
         return chips, hint, detail
 

@@ -2,7 +2,8 @@
 
 **Global filters** sit in a bar above the tiles and filter every view whose
 data has the filtered column. A [chart selection](link-selections.md)
-filters the other views, never the chart itself. Neither needs wiring.
+highlights matching rows on all linked charts and filters tables, KPIs and
+text to those rows. Neither needs wiring.
 Use **Filter nodes** to filter a particular branch of the dataflow, for
 example to compare this year's sales with last year's side by side.
 

@@ -95,43 +95,53 @@ def prices(ops, name):
     return node(ops, name)._last_frame["price"].to_list()
 
 
-def test_each_brush_filters_its_peers_but_never_its_own_chart(linked):
+def ranges(ops, name):
+    return node(ops, name)._pane.brushes["values"][0]
+
+
+def test_each_brush_highlights_every_chart_and_filters_the_table(linked):
+    table = node(linked, "table")._rendered
     for name in ("a", "b", "c"):
         chart = node(linked, name)
         pane = chart._pane
         pane.selection.brush = {"price": [10, 30]}
         assert chart._pane is pane
         assert not chart.selection.empty
-        for other in ("a", "b", "c", "table"):
-            assert prices(linked, other) == (FRAME.price.tolist() if other == name else [15, 25])
+        for other in ("a", "b", "c"):
+            assert prices(linked, other) == FRAME.price.tolist()
+            assert ranges(linked, other) == [[10, 30]]
+        assert prices(linked, "table") == [15, 25]
+        assert node(linked, "table")._rendered is table
+        assert table.value.price.tolist() == [15, 25]
         pane.selection.brush = None
         assert prices(linked, "table") == FRAME.price.tolist()
+        assert not ranges(linked, name)
     pd.testing.assert_frame_equal(node(linked, "rows").data, FRAME)
 
 
 def test_brushes_intersect_with_each_other_and_a_global_filter(linked):
     linked.editor.set_filters([{"column": "price", "value": [5, 25]}])
-    node(linked, "a")._pane.selection.brush = {"price": [0, 20]}
-    pane = node(linked, "b")._pane
-    pane.selection.brush = {"price": [10, 40]}
-    assert node(linked, "b")._pane is pane
-    assert prices(linked, "a") == [15, 25]
-    assert prices(linked, "b") == [5, 15]
+    a, b = (node(linked, name)._pane for name in ("a", "b"))
+    a.selection.brush = {"price": [0, 20]}
+    b.selection.brush = {"price": [10, 40]}
+    for name in ("a", "b", "c"):
+        assert prices(linked, name) == [5, 15, 25]
+        assert ranges(linked, name) == [[0, 20], [10, 40]]
     assert prices(linked, "table") == [15]
-
-
-def test_brushing_the_redrawn_chart_replaces_the_selection_chip(linked):
-    a, b = node(linked, "a"), node(linked, "b")
-    a._pane.selection.brush = {"price": [0, 20]}
-    b._pane.selection.brush = {"price": [10, 40]}
-    (chip,) = a.__panel__().select(pn.ui.Chip)
-    assert chip.label == "Selected: 0 <= price <= 20"
-    a._pane.selection.brush = {"price": [20, 30]}
-    assert not a.__panel__().select(pn.ui.Chip)
+    a.selection.brush = {"price": [20, 30]}
     assert prices(linked, "table") == [25]
-    b._pane.selection.brush = {"price": [0, 30]}
-    (chip,) = a.__panel__().select(pn.ui.Chip)
-    assert chip.label == "Selected: 20 <= price <= 30"
+    b.selection.brush = None
+    assert ranges(linked, "b") == [[20, 30]]
+
+
+def test_layered_chart_keeps_its_rows_with_a_visible_fallback_hint(linked):
+    chart = node(linked, "b")
+    chart.spec = {"layer": [{"mark": "point", "encoding": chart.spec["encoding"]}]}
+    node(linked, "a")._pane.selection.brush = {"price": [10, 30]}
+    assert prices(linked, "b") == FRAME.price.tolist()
+    assert "Not highlighted" in linked.editor._global_filters.shown_notes("b")[1]
+    node(linked, "a")._pane.selection.brush = None
+    assert not linked.editor._global_filters.shown_notes("b")[1]
 
 
 @pytest.mark.parametrize(("field", "reason"), [("depth", "no column"), ("category", "range")])
@@ -139,6 +149,9 @@ def test_unapplied_selection_names_the_source_and_reason(linked, field, reason):
     node(linked, "a").selection = Selection((Predicate(field, "range", (0, 1)),))
     _, hint, detail = linked.editor._global_filters.shown_notes("table")
     assert hint == "Not filtered by a selection"
+    assert reason in detail
+    _, hint, detail = linked.editor._global_filters.shown_notes("b")
+    assert hint == "Not highlighted by a selection"
     assert reason in detail
     assert prices(linked, "table") == FRAME.price.tolist()
     node(linked, "a").selection = EMPTY
@@ -154,7 +167,8 @@ def test_selection_groups_round_trip_without_brush_values(linked):
     ]
     linked.replace_yaml(yaml.safe_dump(doc), revision=linked.revision())
     node(linked, "a")._pane.selection.brush = {"price": [10, 30]}
-    assert prices(linked, "b") == [15, 25]
+    assert ranges(linked, "b") == [[10, 30]]
+    assert not ranges(linked, "c")
     assert prices(linked, "c") == prices(linked, "table") == FRAME.price.tolist()
     node(linked, "c")._pane.selection.brush = {"price": [0, 10]}
     assert prices(linked, "table") == [5]
@@ -164,7 +178,7 @@ def test_selection_groups_round_trip_without_brush_values(linked):
     linked.editor.import_dashboard(saved)
     assert prices(linked, "b") == prices(linked, "table") == FRAME.price.tolist()
     node(linked, "a")._pane.selection.brush = {"price": [10, 30]}
-    assert prices(linked, "b") == [15, 25]
+    assert ranges(linked, "b") == [[10, 30]]
     assert prices(linked, "table") == FRAME.price.tolist()
 
 
@@ -230,12 +244,12 @@ def test_excluding_a_chart_stops_both_directions_and_is_undoable(linked):
     node(linked, "a")._pane.selection.brush = {"price": [0, 10]}
     assert prices(linked, "b") == FRAME.price.tolist()
     node(linked, "b")._pane.selection.brush = {"price": [10, 30]}
-    assert prices(linked, "a") == FRAME.price.tolist()
+    assert not ranges(linked, "a")
     assert prices(linked, "table") == [15, 25]
     editor.undo(whole_runs=False)
     assert not editor.selections
     node(linked, "b")._pane.selection.brush = {"price": [0, 10]}
-    assert prices(linked, "a") == [5]
+    assert ranges(linked, "a") == [[0, 10], [0, 10]]
 
 
 def test_removing_a_chart_releases_its_selection(linked):

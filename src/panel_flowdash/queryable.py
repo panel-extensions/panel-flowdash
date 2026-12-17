@@ -18,7 +18,7 @@ import math
 import re
 import typing as t
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from zoneinfo import ZoneInfo
 
 import narwhals as nw
@@ -868,12 +868,9 @@ class NarwhalsQueryable:
             return None
         return lo, hi
 
-    def apply_filters(
+    def _prepare_predicates(
         self, predicates: Sequence[Predicate]
-    ) -> tuple[NarwhalsQueryable, list[UnappliedFilter]]:
-        """Filter natively in Narwhals and return ``(new_queryable, unapplied)``."""
-        if not predicates:
-            return self, []
+    ) -> tuple[list[tuple[Predicate, nw.Expr]], list[UnappliedFilter]]:
         nw_schema = self._frame.collect_schema()
         meta_map = self.schema()
         current = self._frame
@@ -904,7 +901,7 @@ class NarwhalsQueryable:
                 coerced = _coerce_values(p, kind, dtype, unordered_cat, string_cat=string_cat)
                 expr = _predicate_expr(p, coerced, kind)
                 if expr is not None:
-                    prepared.append((p, expr))
+                    prepared.append((replace(p, values=coerced), expr))
             except _FilterMismatch as exc:
                 unapplied.append(UnappliedFilter(p.column, str(exc)))
             except (TypeError, ValueError, nw.exceptions.NarwhalsError):
@@ -914,8 +911,18 @@ class NarwhalsQueryable:
                         "holds values the filter's cannot be compared with",
                     )
                 )
+        return prepared, unapplied
+
+    def apply_filters(
+        self, predicates: Sequence[Predicate]
+    ) -> tuple[NarwhalsQueryable, list[UnappliedFilter]]:
+        """Filter natively in Narwhals and return ``(new_queryable, unapplied)``."""
+        if not predicates:
+            return self, []
+        prepared, unapplied = self._prepare_predicates(predicates)
         if not prepared:
             return self, unapplied
+        current = self._frame
         # Combine expressions so eager backends slice once instead of allocating per predicate.
         if len(prepared) > 1:
             combined = prepared[0][1]
@@ -1199,6 +1206,10 @@ def queryable_aggregate(
             return None
         return _unwrap_scalar(df[target][0])
 
+    if isinstance(q, NarwhalsQueryable) and q.frame.implementation.is_duckdb() and agg == "last":
+        projected = q.frame.select(nw.col(target).alias("__value")).to_native()
+        return _unwrap_scalar(projected.aggregate("last(__value)").fetchall()[0][0])
+
     if isinstance(q, NarwhalsQueryable) and agg != "last":
         try:
             sub = q.frame.select(_narwhals_agg_expr(target, agg).alias("__v"))
@@ -1208,7 +1219,9 @@ def queryable_aggregate(
                 return None
             return _unwrap_scalar(sub["__v"][0])
         except Exception:
-            pass
+            if q.frame.implementation.is_duckdb():
+                # An interrupted aggregate must never retry as a full table scan.
+                raise
 
     if isinstance(q, NarwhalsQueryable) and agg == "last" and isinstance(q.frame, nw.DataFrame):
         if len(q.frame) == 0:

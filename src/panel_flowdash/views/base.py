@@ -30,7 +30,7 @@ from panel_flowdash.queryable import (
 )
 from panel_flowdash.registry import register
 from panel_flowdash.report import PlaceholderHint
-from panel_flowdash.selection import Selection, SelectionLink
+from panel_flowdash.selection import Selection
 from panel_flowdash.spec_settings import problems as spec_settings_problems
 from panel_flowdash.util import is_failure
 
@@ -219,10 +219,8 @@ class SpecView(Viewer):
 
     Accepts any Narwhals-compatible frame (pandas, Polars eager/lazy, PyArrow,
     DuckDB, Ibis, ...) or :class:`~panel_flowdash.queryable.Queryable` on
-    ``data``, pushes global filters (minus view opt-outs) and incoming
-    cross-filter selections down via :meth:`Queryable.apply_filters` without
-    mutating upstream data, projects only needed columns, and materializes at
-    most ``row_limit`` rows.
+    ``data``. Global filters constrain the source. Linked selections filter
+    non-chart views and update highlights on charts without replacing the pane.
     """
 
     __abstract = True
@@ -241,8 +239,8 @@ class SpecView(Viewer):
         doc="Maximum rows materialized from the input Queryable.",
     )
 
-    _link: SelectionLink | None = None
-    _selection_chip: pn.ui.Chip | None = None
+    highlight_selections: t.ClassVar[bool] = False
+    highlight_fallback: str | None = None
     _linked_selections: tuple[Selection, ...] = ()
     _global_filters = param.Dict(default={}, precedence=-1)
     _unapplied_filters = param.Dict(default={}, precedence=-1)
@@ -266,6 +264,7 @@ class SpecView(Viewer):
         dashboard = current_dashboard()
         self._editor = None if dashboard is None else weakref.ref(dashboard)
         self._node_id = current_node_id()
+        self._highlight_errors: Mapping[str, str] = {}
         self._last_frame: nw.DataFrame[t.Any] | None = None
         self._last_spec: dict[str, t.Any] | None = None
         self._last_queryable: Queryable | None = None
@@ -402,15 +401,29 @@ class SpecView(Viewer):
     def __flowdash_apply_selections__(
         self, selections: Iterable[Selection]
     ) -> Mapping[str, str] | None:
-        """Push other charts' selections down together with the active global filters."""
+        """Apply the intersection of all brushes alongside the active global filters."""
         incoming = tuple(selections)
         if self._linked_selections != incoming:
             self._linked_selections = incoming
-            # Replacing a peer's pane must not publish a clear back to the chart being brushed.
-            if self._link is not None:
-                self._link.unlink()
-            self._refresh(from_selections=True)
-        return skipped_selections(incoming, self._unapplied_filters) or None
+            if self.highlight_selections:
+                self._highlight_errors = self._highlight(selection_predicates(incoming))
+            else:
+                self._selection_changed()
+        errors = self._highlight_errors if self.highlight_selections else self._unapplied_filters
+        return skipped_selections(incoming, errors) or None
+
+    def _selection_changed(self):
+        self._refresh(from_selections=True)
+
+    def _highlight(self, predicates: Sequence[Predicate]) -> Mapping[str, str]:
+        raise NotImplementedError
+
+    def _query(self, source, fetch, apply):
+        editor = self.editor
+        if editor is None or not source.is_lazy:
+            apply(fetch())
+            return
+        editor._global_filters.queries.submit(editor, self.node_id(), source, fetch, apply)
 
     # ------------------------------------------------------------------
     # Subclass hooks
@@ -454,6 +467,9 @@ class SpecView(Viewer):
     ) -> nw.DataFrame[t.Any]:
         """Materialize *q* with projection and row limit push-down."""
         cols = self._needed_columns(spec, schema)
+        if self.highlight_selections and self.editor is not None:
+            # Another chart can brush a field this chart does not encode.
+            cols = None
         limit = self.row_limit
         sort = self._sort_order(spec)
         if not limit:
@@ -490,13 +506,12 @@ class SpecView(Viewer):
     # ------------------------------------------------------------------
 
     def _apply_effective_filters(self, q: Queryable) -> tuple[Queryable, dict[str, str]]:
-        predicates = [
-            *self._global_filters.values(),
-            *selection_predicates(self._linked_selections),
-        ]
-        if not predicates:
+        filters = list(self._global_filters.values())
+        if not self.highlight_selections:
+            filters.extend(selection_predicates(self._linked_selections))
+        if not filters:
             return q, {}
-        filtered, unapplied = q.apply_filters(predicates)
+        filtered, unapplied = q.apply_filters(filters)
         return filtered, {u.column: u.reason for u in unapplied}
 
     def _apply_default(self, q: Queryable) -> bool:
@@ -529,6 +544,8 @@ class SpecView(Viewer):
 
     @param.depends("data", "spec", "row_limit", "_global_filters", watch=True)
     def _refresh(self, *_events: t.Any, from_selections: bool = False) -> None:
+        if self.editor is not None:
+            self.editor._global_filters.queries.cancel(self.node_id())
         raw = self.data
         self._truncated = None
         self._connected = raw is not None
@@ -578,6 +595,10 @@ class SpecView(Viewer):
             pane = self._resolve_view(checked, filtered_q, schema)
             self._error = ""
             self._rendered = pane
+            if self.highlight_selections and self._linked_selections:
+                self._highlight_errors = self._highlight(
+                    selection_predicates(self._linked_selections)
+                )
         except Exception as exc:
             self._error = str(exc)
             self._rendered = None
@@ -653,10 +674,6 @@ class SpecView(Viewer):
             escape_markdown(self._error), alert_type="danger", sizing_mode="stretch_width"
         )
 
-    def _remove_selection_chip(self, _event) -> None:
-        if self._selection_chip in self._container.objects:
-            self._container.remove(self._selection_chip)
-
     def _sync_container(self) -> None:
         if self._error:
             body = self._error_state()
@@ -674,22 +691,6 @@ class SpecView(Viewer):
         else:
             body = self._empty_state()
         objects = [body]
-        # A peer can narrow the domain past the original brush. Show the full
-        # selection until the user clears it or brushes the replacement pane.
-        if self._link is not None and not self._link.value.empty:
-            if self._selection_chip is None:
-                from panel_flowdash.ui.chips import chip
-
-                self._selection_chip = chip(
-                    "",
-                    selected=True,
-                    icon="close",
-                    description="Clear selection",
-                    on_click=lambda _: self._link.clear(),
-                )
-                self._link.param.watch(self._remove_selection_chip, "value")
-            self._selection_chip.label = f"Selected: {self._link.value}"
-            objects.insert(0, self._selection_chip)
         note = self.truncation_note if body is self._rendered else None
         if note:
             from panel_flowdash.ui.text import alert_pane

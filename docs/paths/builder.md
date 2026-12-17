@@ -57,8 +57,9 @@ and [Transform Edges](../how-to/transform-edges.md#add-a-transform-in-the-editor
 
 Components marked as controls, such as the year range, sit in a row above the
 tiles. **Add filter** in that row adds a global filter on a column, which
-filters every view whose data has it without any wiring. A chart that outputs
-a selection can drive the other views through a filter node.
+filters every view whose data has it without any wiring. Brushing a chart
+highlights the matching rows on all linked charts and filters the tables,
+KPIs and text on the dashboard.
 
 See [Filter Dashboards](../how-to/filter-dashboards.md) and
 [Link Selections](../how-to/link-selections.md).

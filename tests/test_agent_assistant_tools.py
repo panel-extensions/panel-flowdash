@@ -107,7 +107,7 @@ async def _check_three_chart_crossfilter(ops, model):
     prompt = (
         "Make three Vega-Lite charts (a scatter, line and bar chart) of year against mw "
         "from fleet.data. Put mw on x and give each an x interval brush. "
-        "Brushing any chart filters the other two. Dim the unselected marks."
+        "Highlight rows matching all the brushes on all three charts."
     )
     deps = FlowDashDeps(ops)
     deps.start_request(prompt)
@@ -126,10 +126,10 @@ async def _check_three_chart_crossfilter(ops, model):
     assert len(charts) == 3
     for chart in charts:
         (brush,) = [name for name in chart._pane.selection.param if name != "name"]
-        assert chart.spec["encoding"]["opacity"]["condition"]["param"] == brush
         setattr(chart._pane.selection, brush, {"mw": [2, 4]})
         for view in charts:
-            assert len(view._last_frame) == (5 if view is chart else 3)
+            assert len(view._last_frame) == 5
+            assert view._pane.brushes["values"] == [[[2, 4]]]
         setattr(chart._pane.selection, brush, None)
 
 
@@ -140,7 +140,7 @@ async def test_live_three_chart_crossfilter(crossfilter_ops):
     await _check_three_chart_crossfilter(crossfilter_ops, model)
 
 
-async def test_brushing_any_chart_filters_the_other_two(crossfilter_ops):
+async def test_brushing_any_chart_highlights_all_three(crossfilter_ops):
     calls = []
     for mark in ("point", "line", "bar"):
         spec = {
@@ -149,7 +149,6 @@ async def test_brushing_any_chart_filters_the_other_two(crossfilter_ops):
             "encoding": {
                 "x": {"field": "mw", "type": "quantitative"},
                 "y": {"field": "year", "type": "quantitative"},
-                "opacity": {"condition": {"param": "brush", "value": 1}, "value": 0.2},
             },
         }
         calls.append(

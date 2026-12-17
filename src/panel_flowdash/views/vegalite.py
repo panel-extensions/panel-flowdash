@@ -11,15 +11,20 @@ from collections.abc import Mapping
 import narwhals as nw
 import panel as pn
 import param
+from bokeh.models import ColumnDataSource
+from bokeh.util.serialization import convert_datetime_type, is_datetime_type
+from panel.pane.vega import ds_as_cds
 
-from panel_flowdash.queryable import ColumnMeta, Queryable
+from panel_flowdash.queryable import ColumnMeta, NarwhalsQueryable, Queryable
 from panel_flowdash.selection import DEBOUNCE, EMPTY, SELECTION_TYPE, Selection, link_selection
 from panel_flowdash.spec_settings import SpecSetting
 from panel_flowdash.ui.node_preview import PREVIEW_KIND_KEY, preview_kinds
+from panel_flowdash.views._bins import Bins, plan_bins
 from panel_flowdash.views._geo import geometry_to_geojson, is_geodataframe
 from panel_flowdash.views.base import (
     PREVIEW_ROWS,
     SpecView,
+    _clean_cell,
     frame_to_records,
     register_view,
     spec_param,
@@ -35,6 +40,7 @@ from panel_flowdash.views.chart_design import (
 )
 
 VEGALITE_ID = "Views/VegaLite"
+_BRUSHES = "__flowdash_brushes"
 
 COLOR_SCHEMES = [
     "tableau10",
@@ -1011,6 +1017,115 @@ def _chart_summary(
     return f"{prefix}, first {n:,} rows (more not shown)" if truncated else text
 
 
+def _selection_tuple(predicates, geo, temporal=()):
+    # One Vega selection tuple ANDs its fields, even repeated ranges on one field.
+    fields, values, missed = [], [], {}
+    for p in predicates:
+        field = vega_field(p.field)
+        if geo:
+            field = f"properties.{field}"
+        # Vega parses encoded temporal fields as dates and compares them in
+        # epoch milliseconds. Other columns retain the original ISO strings.
+        args = [
+            convert_datetime_type(v)
+            if p.field in temporal and is_datetime_type(v)
+            else _clean_cell(v)
+            for v in p.values
+        ]
+        if p.op == "range" and None not in args:
+            kind = {"both": "R", "left": "R-RE", "right": "R-LE", "neither": "R-E"}[p.closed]
+            value = args
+        elif p.op in ("in", "eq"):
+            kind, value = "E", args
+        elif p.op in ("lt", "le", "gt", "ge"):
+            kind = {"lt": "E-LT", "le": "E-LTE", "gt": "E-GT", "ge": "E-GTE"}[p.op]
+            value = args[0]
+        elif p.op == "range":
+            if args[0] is None:
+                kind, value = ("E-LTE" if p.closed in ("right", "both") else "E-LT"), args[1]
+            else:
+                kind, value = ("E-GTE" if p.closed in ("left", "both") else "E-GT"), args[0]
+        else:
+            missed[p.field] = f"cannot highlight a {p.op!r} predicate"
+            continue
+        fields.append({"type": kind, "field": field})
+        values.append(value)
+    return {"unit": [0], "fields": [fields], "values": [values], "active": [bool(fields)]}, missed
+
+
+def _highlight_spec(spec):
+    # Vega-Lite drops unreferenced datasets at compile time. Look up the active
+    # bit so a change to the single selection tuple also invalidates the marks.
+    selected = f"!datum.__fd_active || vlSelectionTest('{_BRUSHES}', datum)"
+    aggregate = _aggregates(spec)
+    transforms = spec.pop("transform", [])
+    spec["transform"] = [
+        {"calculate": "0", "as": "__fd_key"},
+        {
+            "lookup": "__fd_key",
+            "from": {"data": {"name": _BRUSHES}, "key": "unit", "fields": ["active"]},
+            "as": ["__fd_active"],
+        },
+    ]
+    encoding = spec.setdefault("encoding", {})
+    if not aggregate and _get_mark_type(spec) not in ("line", "area", "trail"):
+        spec["transform"].extend(transforms)
+        opacity = encoding.get("opacity", {})
+        if "param" in opacity.get("condition", {}):
+            opacity = {}
+        encoding["opacity"] = {
+            **(opacity or {"value": 1}),
+            "condition": {"test": f"!({selected})", "value": 0.25},
+        }
+        return
+    # Filter before reducing rows into aggregates or a single line path.
+    encoding.pop("opacity", None)
+    mark = spec.pop("mark")
+    base = {"mark": mark, "encoding": {"opacity": {"value": 0.25}}, "transform": transforms}
+    foreground = {"mark": mark, "transform": [{"filter": selected}, *transforms]}
+    if params := spec.pop("params", None):
+        base["params"] = params
+    spec["layer"] = [base, foreground]
+
+
+def _restore_brush(spec, previous):
+    restored = {}
+    if previous is None:
+        return restored
+    for param_spec in _select_params(spec):
+        name = param_spec["name"]
+        raw = getattr(previous.selection, name, None)
+        if not raw:
+            continue
+        value = raw
+        if isinstance(raw, dict):
+            value = {
+                axis: raw[channel["field"]]
+                for axis, channel in spec.get("encoding", {}).items()
+                if axis in ("x", "y") and isinstance(channel, dict) and channel.get("field") in raw
+            }
+        if value:
+            param_spec["value"] = value
+            restored[name] = raw
+    return restored
+
+
+class _LinkedVega(pn.pane.Vega):
+    brushes = None
+
+    def _get_sources(self, json, sources=None):
+        sources = super()._get_sources(json, sources)
+        if self.brushes is not None and _BRUSHES not in sources:
+            sources[_BRUSHES] = ColumnDataSource(data=self.brushes)
+        return sources
+
+    def update_dataset(self, name, data):
+        # Panel patches changed sources into the existing Vega View. Replacing
+        # pane.object would reset the selection signals and redraw both axes.
+        for model, _ in self._models.values():
+            model.data_sources[name].data = data
+
+
 @register_view(
     title="Vega-Lite Chart",
     icon="bar_chart",
@@ -1020,7 +1135,7 @@ def _chart_summary(
         "projection, and row limit push-down, automatic chart design defaults, and selection "
         "linking."
     ),
-    summary="Vega-Lite chart; its selection output can filter other views.",
+    summary="Vega-Lite chart with linked highlighting and a selection output.",
     config=["debounce", "row_limit"],
     provides=[{"key": "selection", "type": SELECTION_TYPE}],
     default_size={"height": 380},
@@ -1029,6 +1144,7 @@ def _chart_summary(
 class VegaLite(SpecView):
     """Built-in Vega-Lite chart view over any Narwhals frame or :class:`Queryable`."""
 
+    highlight_selections = True
     labelled = True
 
     spec = spec_param(
@@ -1057,7 +1173,8 @@ class VegaLite(SpecView):
 
     def __init__(self, **params: t.Any) -> None:
         self._link = None
-        self._pane: pn.pane.Vega | None = None
+        self._pane: _LinkedVega | None = None
+        self._bins: Bins | None = None
         self._export_spec: dict[str, t.Any] | None = None
         super().__init__(**params)
 
@@ -1065,6 +1182,56 @@ class VegaLite(SpecView):
     spec_warnings = staticmethod(selection_warnings)
     spec_fields = staticmethod(vegalite_fields)
     default_spec = staticmethod(vega_lite_default)
+
+    def _resolve_view(self, checked_spec, filtered_q, schema):
+        self.highlight_fallback = None
+        self._bins = None
+        if "layer" in checked_spec or is_compound_vegalite(checked_spec):
+            self.highlight_fallback = (
+                "Layered and multi-view charts cannot display linked highlights."
+            )
+        elif isinstance(filtered_q, NarwhalsQueryable) and _aggregates(checked_spec):
+            self._bins = plan_bins(checked_spec, filtered_q)
+        if self._bins is None:
+            return super()._resolve_view(checked_spec, filtered_q, schema)
+        frame = self._bins.collect(filtered_q, None, self.row_limit)
+        self._truncated = self.row_limit if len(frame) > self.row_limit else None
+        self._last_frame = frame.head(self.row_limit)
+        self._last_spec = self._bins.layers(checked_spec)
+        return self._build_pane(self._last_spec, self._last_frame, filtered_q)
+
+    def _highlight(self, predicates):
+        if self._pane is None or self.highlight_fallback or self._last_frame is None:
+            return {}
+        if self._bins is None:
+            resident = NarwhalsQueryable(self._last_frame)
+            prepared, errors = resident._prepare_predicates(predicates)
+            temporal = {
+                channel.get("field")
+                for channel in self._last_spec.get("encoding", {}).values()
+                if isinstance(channel, dict) and channel.get("type") == "temporal"
+            }
+            data, missed = _selection_tuple(
+                [p for p, _ in prepared], is_geodataframe(resident.to_native()), temporal
+            )
+            self._pane.brushes = data
+            self._pane.update_dataset(_BRUSHES, data)
+            return {**missed, **{e.column: e.reason for e in errors}}
+        source, bins, limit = self._last_queryable, self._bins, self.row_limit
+        prepared, errors = source._prepare_predicates(predicates)
+        selected = (
+            nw.all_horizontal([expr for _, expr in prepared], ignore_nulls=False)
+            if prepared
+            else None
+        )
+        self._query(source, lambda: bins.collect(source, selected, limit), self._update_bins)
+        return {e.column: e.reason for e in errors}
+
+    def _update_bins(self, frame):
+        self._last_frame = frame.head(self.row_limit)
+        records = frame_to_records(self._last_frame)
+        self._pane.object["data"]["values"] = records
+        self._pane.update_dataset("data", ds_as_cds(records))
 
     def _needed_columns(
         self, spec: dict[str, t.Any], schema: Mapping[str, ColumnMeta]
@@ -1099,6 +1266,13 @@ class VegaLite(SpecView):
         full_spec = _escape_field_names(full_spec, set(drawn_frame.columns))
 
         native = drawn_frame.to_native()
+        if not for_export and self._bins is None and not self.highlight_fallback:
+            if self._truncated and _aggregates(spec):
+                self.highlight_fallback = (
+                    "This aggregation cannot be pushed down and exceeds the row limit."
+                )
+            else:
+                _highlight_spec(full_spec)
         if is_geodataframe(native):
             features = geometry_to_geojson(native, clockwise=True)["features"]
             encoded = {**full_spec, "data": {"values": features}}
@@ -1121,19 +1295,29 @@ class VegaLite(SpecView):
     ) -> pn.pane.Vega:
         encoded, pane_theme = self._render_spec(spec, frame, for_export=False)
         self._export_spec = encoded
-        pane = pn.pane.Vega(
+        restored = _restore_brush(encoded, self._pane)
+        pane = _LinkedVega(
             encoded,
             theme=pane_theme,
             sizing_mode="stretch_both",
             debounce=self.debounce,
             margin=0,
         )
+        if restored:
+            # Initialization does not emit a Vega change event. Keep the raw
+            # values for a subsequent rebuild and for the next clear event.
+            pane.selection.param.update(restored)
+        elif self._link is not None and not self._link.value.empty:
+            self._link.clear()
+        if self._bins is None and not self.highlight_fallback:
+            pane.brushes, _ = _selection_tuple([], False)
         self._pane = pane
         self._link = link_selection(
             self,
             pane,
             debounce=self.debounce,
             link=self._link,
+            spec=self.spec,
             source=self.node_id,
         )
         return pane

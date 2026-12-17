@@ -1,7 +1,9 @@
 """Tests for plot selections: the value, the Vega and HoloViews adapters and linking an output."""
 
+import asyncio
 import datetime as dt
 import gc
+import threading
 import time
 import weakref
 from types import SimpleNamespace
@@ -27,6 +29,7 @@ from panel_flowdash import (
 )
 from panel_flowdash.port_types import port_types_compatible
 from panel_flowdash.selection import DEBOUNCE, EMPTY
+from panel_flowdash.selection_queries import SelectionQueries
 
 FRAME = pd.DataFrame(
     {
@@ -473,6 +476,45 @@ def test_link_reports_only_the_latest_of_selections_made_while_one_is_reported()
     assert link.value == c
 
 
+async def test_newest_query_wins_and_a_slow_query_shows_pending(monkeypatch):
+    callbacks, timers, tasks, results, statuses = [], [], [], [], []
+    doc = SimpleNamespace(
+        session_context=True,
+        add_next_tick_callback=callbacks.append,
+        add_timeout_callback=lambda cb, delay: timers.append((delay, cb)),
+    )
+    monkeypatch.setattr(pn.state, "execute", lambda run: tasks.append(asyncio.create_task(run())))
+    monkeypatch.setattr(type(pn.state), "curdoc", property(lambda self: doc))
+    editor = SimpleNamespace(_inspect_tiles={"chart": SimpleNamespace(set_status=statuses.append)})
+    started, interrupted = threading.Event(), threading.Event()
+    connection = SimpleNamespace(interrupt=interrupted.set)
+    source = SimpleNamespace(
+        frame=SimpleNamespace(implementation=SimpleNamespace(is_duckdb=lambda: True)),
+        to_native=lambda: SimpleNamespace(_con=connection),
+    )
+    queries = SelectionQueries()
+
+    def slow():
+        started.set()
+        interrupted.wait(timeout=5)
+        return "stale"
+
+    queries.submit(editor, "chart", source, slow, results.append)
+    assert await asyncio.to_thread(started.wait, 2)
+    delay, show = timers[0]
+    assert delay == 1000
+    show()
+    assert statuses == ["pending"]
+    queries.submit(editor, "chart", source, lambda: "skipped", results.append)
+    queries.submit(editor, "chart", source, lambda: "latest", results.append)
+    await asyncio.gather(*tasks)
+    assert interrupted.is_set()
+    for callback in callbacks:
+        callback()
+    assert statuses == ["pending", None]
+    assert results == ["latest"]
+
+
 def test_link_vega_follows_the_pane_and_sets_its_debounce():
     pane = pn.pane.Vega(BRUSH)
     link = SelectionLink(source="chart").link_vega(pane)
@@ -507,9 +549,10 @@ def test_link_vega_clears_when_the_pane_gets_another_chart():
 def test_relinking_stops_following_the_old_pane():
     old, new = pn.pane.Vega(BRUSH), pn.pane.Vega(BRUSH)
     link = SelectionLink().link_vega(old)
+    old.selection.param.update(brush={"category": ["C"]})
     link.link_vega(new)
     old.selection.param.update(brush={"category": ["A"]})
-    assert link.value.empty
+    assert link.value.predicates == (Predicate("category", "in", ("C",)),)
     new.selection.param.update(brush={"category": ["B"]})
     assert link.value.predicates == (Predicate("category", "in", ("B",)),)
 
@@ -569,6 +612,8 @@ def test_link_selection_gives_a_component_a_selection_output_stamped_with_its_no
     assert sink.selection == Selection((Predicate("category", "in", ("A",)),), chart_id)
 
     chart.link.link_vega(pn.pane.Vega(BRUSH))
+    assert sink.selection == Selection((Predicate("category", "in", ("A",)),), chart_id)
+    chart.link.clear()
     assert sink.selection == Selection(source=chart_id)
 
 

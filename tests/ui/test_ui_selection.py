@@ -3,6 +3,7 @@
 import itertools
 import time
 
+import duckdb
 import numpy as np
 import pandas as pd
 import panel as pn
@@ -15,7 +16,7 @@ from panel_flowdash import SELECTION_TYPE, FlowDash, Selection, link_selection, 
 from panel_flowdash.agent import DashboardOps
 from panel_flowdash.selection import EMPTY
 
-from .util import serve_component
+from .util import serve_component, stable_box
 
 pytest.importorskip("playwright")
 
@@ -297,6 +298,25 @@ class SelectionRows(Viewer):
         return pn.pane.Str("rows")
 
 
+_HIGHLIGHTS = """async ([count, brushes]) => {
+  const charts = {}
+  for (const model of Bokeh.documents[0].all_models) {
+    if (!model.type.endsWith("VegaPlot")) continue
+    const view = Bokeh.index.find_one_by_id(model.id)?.vega_view
+    if (!view) continue
+    const svg = new DOMParser().parseFromString(await view.toSVG(), 'image/svg+xml')
+    const marks = [...svg.querySelectorAll('.role-mark [aria-label]')]
+    const name = model.data.title
+    charts[name] = marks.filter(m => +m.getAttribute('opacity') === 1).length
+    if (brushes.includes(name)) {
+      const brush = svg.querySelector('.brush_brush path')
+      if (!brush || !/h[1-9]/.test(brush.getAttribute('d'))) return false
+    }
+  }
+  return charts.Revenue === count && charts.Prices === count
+}"""
+
+
 @pytest.mark.parametrize("brush_second", [False, True])
 def test_brushing_and_clearing_two_charts_independently(page, brush_second):
     editor = FlowDash({ROWS: SelectionRows}, notifications=False, editable=False)
@@ -308,24 +328,26 @@ def test_brushing_and_clearing_two_charts_independently(page, brush_second):
             "mark": mark,
             "title": name,
             "params": SPEC["params"],
-            "encoding": {
-                **SPEC["encoding"],
-                "opacity": {"condition": {"param": "brush", "value": 1}, "value": 0.2},
-            },
+            "encoding": SPEC["encoding"],
         }
         ops.add_node("Views/VegaLite", {"spec": spec}, name=name)
         ops.connect("sales.data", f"{name}.data")
         ops.place_tile(name, width=33, height=320)
+    ops.add_node("Views/Table", {}, name="Matching")
+    ops.connect("sales.data", "Matching.data")
+    ops.place_tile("Matching", width=100, height=275)
     page.set_viewport_size({"width": 1700, "height": 800})
     serve_component(page, editor)
     plots = page.locator(".vega-embed canvas, .vega-embed svg.marks")
     plots.nth(2).wait_for(state="visible", timeout=15000)
-    chart, *others = [editor._component_instances[n] for n in ("Revenue", "Trend", "Prices")]
+    chart, trend, prices, table = [
+        editor._component_instances[n] for n in ("Revenue", "Trend", "Prices", "Matching")
+    ]
     pane = chart._pane
-    original = plots.nth(1).element_handle()
-    plot = plots.first.bounding_box()
+    original = plots.first.element_handle()
+    plot = stable_box(plots.first, page)
     y = plot["y"] + plot["height"] / 2
-    page.mouse.move(plot["x"] + plot["width"] * 0.2, y)
+    page.mouse.move(plot["x"] + plot["width"] * 0.12, y)
     page.mouse.down()
     page.mouse.move(plot["x"] + plot["width"] * 0.65, y, steps=10)
     page.mouse.up()
@@ -333,38 +355,91 @@ def test_brushing_and_clearing_two_charts_independently(page, brush_second):
     page.mouse.move(10, 10)
     selected = list(chart.selection.predicates[0].values)
     assert 0 < len(selected) < len(FRAME)
-    wait_until(lambda: all(len(v._last_frame) == len(selected) for v in others), page)
-    original.wait_for_element_state("hidden")
-    plots.nth(2).wait_for(state="visible")
-    assert chart._pane is pane
-    assert len(chart._last_frame) == len(FRAME)
-    assert not chart.selection.empty
-    if not brush_second:
-        page.mouse.click(plot["x"] + plot["width"] * 0.9, y)
-        wait_until(lambda: all(len(v._last_frame) == len(FRAME) for v in others), page)
-        return
+    wait_until(lambda: len(table._last_frame) == len(selected), page)
+    page.wait_for_function(_HIGHLIGHTS, arg=[len(selected), ["Revenue"]], timeout=8000)
+    assert all(len(v._last_frame) == len(FRAME) for v in (chart, trend, prices))
+    if brush_second:
+        second = stable_box(plots.nth(1), page)
+        y = second["y"] + second["height"] / 2
+        page.mouse.move(second["x"] + second["width"] * 0.45, y)
+        page.mouse.down()
+        page.mouse.move(second["x"] + second["width"] * 0.95, y, steps=10)
+        page.mouse.up()
+        wait_until(lambda: not trend.selection.empty, page, timeout=8000)
+        subset = trend.selection.predicates[0].values
+        overlap = set(selected).intersection(subset)
+        assert 0 < len(overlap) < len(selected)
+        page.wait_for_function(_HIGHLIGHTS, arg=[len(overlap), ["Revenue", "Trend"]], timeout=8000)
+        assert set(table._last_frame["category"].to_list()) == overlap
+        assert chart._pane is pane and original.is_visible()
+        page.mouse.click(second["x"] + second["width"] * 0.25, y)
+        wait_until(lambda: trend.selection.empty, page)
+        page.wait_for_function(_HIGHLIGHTS, arg=[len(selected), ["Revenue"]], timeout=8000)
+    page.mouse.click(plot["x"] + plot["width"] * 0.9, y)
+    wait_until(lambda: chart.selection.empty and len(table._last_frame) == len(FRAME), page)
+    page.wait_for_function(_HIGHLIGHTS, arg=[len(FRAME), []], timeout=8000)
 
-    trend, prices = others
-    second = plots.nth(1).bounding_box()
-    y = second["y"] + second["height"] / 2
-    page.mouse.move(second["x"] + second["width"] * 0.55, y)
+
+def test_brushing_duckdb_histogram_updates_bins_table_and_kpi_in_place(page):
+    rows = duckdb.sql("SELECT i % 30 AS speed, i % 7 AS kind FROM range(3000) t(i)")
+
+    @register(component=True, page=False, provides=[{"key": "data", "type": "Queryable"}])
+    class Ships(Viewer):
+        @param.output("data", param.Parameter)
+        def data_out(self):
+            return rows
+
+        def __panel__(self):
+            return pn.pane.Str("ships")
+
+    editor = FlowDash({"Test/Ships": Ships}, notifications=False, editable=False)
+    ops = DashboardOps(editor)
+    ops.add_node("Test/Ships", {}, name="ships")
+    ops.place_tile("ships", visible=False)
+    for name, x in (
+        ("Speed", {"field": "speed", "bin": {"step": 1}, "type": "quantitative"}),
+        ("Kind", {"field": "kind", "type": "nominal"}),
+    ):
+        spec = {
+            "mark": "bar",
+            "title": name,
+            "params": SPEC["params"],
+            "encoding": {"x": x, "y": {"aggregate": "count", "type": "quantitative"}},
+        }
+        ops.add_node("Views/VegaLite", {"spec": spec}, name=name)
+        ops.place_tile(name, width=50, height=300)
+    ops.add_node("Views/Table", {"spec": {"page_size": 5}}, name="Matching")
+    ops.add_node("Widgets/KPI", {"column": "speed", "aggregation": "count"}, name="Count")
+    for name in ("Speed", "Kind", "Matching", "Count"):
+        ops.connect("ships.data", f"{name}.data")
+    serve_component(page, editor)
+    plots = page.locator(".vega-embed canvas, .vega-embed svg.marks")
+    plots.nth(1).wait_for(state="visible", timeout=15000)
+    original = plots.first.element_handle()
+    box = stable_box(plots.first, page)
+    y = box["y"] + box["height"] * 0.5
+    page.mouse.move(box["x"] + box["width"] * 0.3, y)
     page.mouse.down()
-    page.mouse.move(second["x"] + second["width"] * 0.95, y, steps=10)
+    page.mouse.move(box["x"] + box["width"] * 0.7, y, steps=6)
     page.mouse.up()
-    wait_until(lambda: not trend.selection.empty and chart._pane is not pane, page, timeout=8000)
-    subset = trend.selection.predicates[0].values
-    assert 0 < len(subset) < len(selected)
-    wait_until(lambda: len(prices._last_frame) == len(chart._last_frame) == len(subset), page)
-    assert len(trend._last_frame) == len(selected)
-    first_chip = page.get_by_text(f"Selected: category in [{', '.join(selected)}]", exact=True)
-    first_chip.click(timeout=8000)
-    wait_until(lambda: chart.selection.empty and len(trend._last_frame) == len(FRAME), page)
-    assert len(prices._last_frame) == len(subset)
-    first_chip.wait_for(state="hidden")
-    page.get_by_text(f"Selected: category in [{', '.join(subset)}]", exact=True).click(
-        timeout=8000
-    )
-    wait_until(lambda: all(len(v._last_frame) == len(FRAME) for v in (chart, trend, prices)), page)
+    speed, kind, table, count = [
+        editor._component_instances[n] for n in ("Speed", "Kind", "Matching", "Count")
+    ]
+    wait_until(lambda: not speed.selection.empty, page, timeout=8000)
+    (predicate,) = speed.selection.predicates
+    lo, hi = predicate.values
+    expected = int(hi - lo) * 100
+    assert 0 < expected < 3000
+    wait_until(lambda: table._rendered.count == expected, page)
+    wait_until(lambda: f"{expected:,}" in count._pane.object, page)
+    for chart in (speed, kind):
+        wait_until(
+            lambda chart=chart: sum(chart._last_frame["__selected"].to_list()) == expected, page
+        )
+        assert sum(chart._last_frame["__total"].to_list()) == 3000
+    assert original.is_visible()
+    page.mouse.click(box["x"] + box["width"] * 0.85, y)
+    wait_until(lambda: speed.selection.empty and table._rendered.count == 3000, page)
 
 
 def test_brushing_filters_a_kpi_and_clearing_restores_it(page):

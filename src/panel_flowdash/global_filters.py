@@ -143,7 +143,9 @@ class SelectionTarget(FilterTarget, t.Protocol):
     def __flowdash_apply_selections__(
         self, selections: Iterable[Selection]
     ) -> Mapping[str, str] | None:
-        """Apply other views' selections, returning {source: reason} for any skipped.
+        """Apply all linked selections, including this view's own.
+
+        Return {source: reason} for any skipped.
 
         An empty sequence clears the linked selections, leaving global filters in place.
         """
