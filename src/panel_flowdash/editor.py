@@ -6602,6 +6602,13 @@ class FlowDash(Viewer):
         finally:
             self._moving_code_dock = False
 
+    def _detach_code_panel(self, panel: CodePanel):
+        # Rebuilding a mounted split starts an Ace view in the outgoing dock
+        # that can interrupt undo in the new editor.
+        dock = self._code_dock if panel.dock == "sidecar" else self._inspector._spec_column
+        if dock is not None and panel._layout in dock.objects:
+            dock[:] = []
+
     def _on_code_dock_moved(self, event):
         if not self._moving_code_dock:
             # Moved with its button, as the person chose.
@@ -6611,8 +6618,8 @@ class FlowDash(Viewer):
             elif event.new == "sidecar" and self.code_panel_open:
                 self._show_spec_tab(self._code_panel.instance_id)
             self._sync_code_dock_side()
-        if self._code_dock.objects or self.code_panel_open:
-            self._place_code_panel()
+        # Even a closed panel can leave a note in the Spec tab pointing to its old dock.
+        self._place_code_panel()
         if self.code_panel_open and self._code_panel.dock == "bottom":
             # The canvas changes shape, so it may zoom out to keep the whole node in view.
             self._keep_in_view(self._code_panel.instance_id, keep_zoom=False)
@@ -6642,7 +6649,7 @@ class FlowDash(Viewer):
         panel = self._code_panel
         if panel.dock == "sidecar":
             self._code_dock[:] = []
-        elif not self._code_dock.objects:
+        elif self.code_panel_open and not self._code_dock.objects:
             self._code_dock[:] = [self._code_handle, panel]
         self._inspector.sync_spec_tab()
         self._sync_code_dock()
@@ -11158,25 +11165,22 @@ class FlowDash(Viewer):
         nodes share a uid whichever versions are restored, in this session
         or a later one.
         """
-        from panel_flowdash import move
-
-        artifact = self._history.artifact if self._history.active else None
-        if self.store is None or artifact is None or not self._separate_uids:
+        if self.store is None or not self._history.active or not self._separate_uids:
             return []
         changes = []
         held: dict[str, set[str]] = {}
-        for version in artifact.versions:
-            metadata = version.metadata
-            args = metadata.get("args") or {}
-            if metadata.get("op") != move.MOVE_OP or not args.get("uids"):
-                continue
-            target_id = args.get("target")
-            if target_id not in held:
-                other = self.store._load_any(target_id)
-                held[target_id] = {i.uid for i in other.nodes()} if other is not None else set()
+        for args in self._history.move_args(model.asset_id):
+            target_id = args["target"]
             for iid, (uid, target_uid) in args["uids"].items():
                 item = model.node(iid)
-                if item is None or item.uid != uid or uid not in held[target_id]:
+                if item is None or item.uid != uid:
+                    continue
+                if target_id not in held:
+                    other = self.store._load_any(target_id)
+                    held[target_id] = (
+                        {i.uid for i in other.nodes()} if other is not None else set()
+                    )
+                if uid not in held[target_id]:
                     continue
                 item.uid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{model.asset_id}:{uid}"))
                 item.copied_from = {"asset": target_id, "uid": target_uid}
