@@ -1088,6 +1088,35 @@ def _highlight_spec(spec):
     spec["layer"] = [base, foreground]
 
 
+def _point_tuples(raw, select, encoding):
+    if not isinstance(select, dict) or select.get("type") != "point":
+        return []
+    fields = set(select.get("fields", ()))
+    for axis in select.get("encodings", ()):
+        channel = encoding.get(axis)
+        if not isinstance(channel, dict) or "field" not in channel:
+            return []
+        fields.add(channel["field"])
+    if not fields:
+        return []
+    # Panel emits one object per field, in point order. Vega-Lite needs
+    # one complete tuple per point, including after a change of projection.
+    points, point = [], {}
+    for item in raw:
+        if (
+            not isinstance(item, dict)
+            or not item
+            or point.keys() & item.keys()
+            or not fields.issuperset(item)
+        ):
+            return []
+        point.update(item)
+        if point.keys() == fields:
+            points.append(point)
+            point = {}
+    return [] if point else points
+
+
 def _restore_brush(spec, previous):
     restored = {}
     if previous is None:
@@ -1097,13 +1126,14 @@ def _restore_brush(spec, previous):
         raw = getattr(previous.selection, name, None)
         if not raw:
             continue
-        value = raw
         if isinstance(raw, dict):
             value = {
                 axis: raw[channel["field"]]
                 for axis, channel in spec.get("encoding", {}).items()
                 if axis in ("x", "y") and isinstance(channel, dict) and channel.get("field") in raw
             }
+        else:
+            value = _point_tuples(raw, param_spec["select"], spec.get("encoding", {}))
         if value:
             param_spec["value"] = value
             restored[name] = raw

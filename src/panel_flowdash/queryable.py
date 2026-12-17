@@ -16,9 +16,13 @@ from __future__ import annotations
 import datetime as dt
 import math
 import re
+import threading
 import typing as t
+import weakref
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
+from functools import wraps
 from zoneinfo import ZoneInfo
 
 import narwhals as nw
@@ -70,6 +74,30 @@ _OP_SYMBOLS = {
     "gt": ">",
     "ge": ">=",
 }
+
+
+# A DuckDB relation and all its projections share one connection, even across
+# sessions. The worker and synchronous callers must take the same lock.
+_connection_locks = weakref.WeakValueDictionary()
+_registry_lock = threading.Lock()
+
+
+def _duckdb_lock(q):
+    if not isinstance(q, NarwhalsQueryable) or not q.frame.implementation.is_duckdb():
+        return nullcontext()
+    # Older DuckDB versions don't expose the connection. Serialize those together.
+    key = id(getattr(q.to_native(), "_con", None))
+    with _registry_lock:
+        return _connection_locks.setdefault(key, threading.RLock())
+
+
+def _serialized(method):
+    @wraps(method)
+    def locked(q, *args, **kwargs):
+        with _duckdb_lock(q):
+            return method(q, *args, **kwargs)
+
+    return locked
 
 
 # ---------------------------------------------------------------------------
@@ -822,6 +850,7 @@ class NarwhalsQueryable:
             }
         return dict(self._schema_cache)
 
+    @_serialized
     def distinct_values(self, col: str, limit: int = 200) -> list[t.Any]:
         """Return up to *limit* distinct non-null values of *col*."""
         nw_schema = self._frame.collect_schema()
@@ -846,6 +875,7 @@ class NarwhalsQueryable:
         except TypeError:
             return sorted(values, key=str)
 
+    @_serialized
     def column_span(self, col: str) -> tuple[t.Any, t.Any] | None:
         """Return ``(min, max)`` for a numeric or temporal column, or ``None``."""
         meta = self.schema().get(col)
@@ -913,6 +943,7 @@ class NarwhalsQueryable:
                 )
         return prepared, unapplied
 
+    @_serialized
     def apply_filters(
         self, predicates: Sequence[Predicate]
     ) -> tuple[NarwhalsQueryable, list[UnappliedFilter]]:
@@ -948,6 +979,7 @@ class NarwhalsQueryable:
             return self, unapplied
         return NarwhalsQueryable(current), unapplied
 
+    @_serialized
     def select(self, columns: Sequence[str]) -> NarwhalsQueryable:
         """Return a new :class:`NarwhalsQueryable` projected to *columns* without collecting."""
         nw_schema = self._frame.collect_schema()
@@ -956,6 +988,7 @@ class NarwhalsQueryable:
             return self
         return NarwhalsQueryable(self._frame.select(keep))
 
+    @_serialized
     def sorted(self, order: Sequence[tuple[str, bool]]) -> NarwhalsQueryable:
         """Return a new :class:`NarwhalsQueryable` sorted by ``(column, descending)`` pairs, nulls last."""
         nw_schema = self._frame.collect_schema()
@@ -968,6 +1001,7 @@ class NarwhalsQueryable:
             )
         )
 
+    @_serialized
     def to_frame(
         self,
         *,
@@ -1177,6 +1211,7 @@ def _narwhals_agg_expr(col: str, agg: str) -> nw.Expr:
     )
 
 
+@_serialized
 def queryable_aggregate(
     q: Queryable,
     column: str | None = None,

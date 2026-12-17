@@ -561,6 +561,11 @@ class GlobalFilters(param.Parameterized):
             return
         if instance_id not in self._targets:
             return
+        # Interrupt superseded reads before preparing any new filter on the
+        # same connection, regardless of which tile receives the brush first.
+        for iid in self.queries.pending_nodes:
+            if self._selections_for(iid) != self._linked.get(iid, ()):
+                self.queries.cancel(iid)
         for iid in self._targets:
             instance = self.editor._component_instances.get(iid)
             if instance is not None and self._update(iid, instance, self.predicates_for(iid)):

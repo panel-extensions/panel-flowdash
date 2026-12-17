@@ -23,6 +23,7 @@ from panel_flowdash.queryable import (
     ColumnMeta,
     Predicate,
     Queryable,
+    _duckdb_lock,
     _unwrap_scalar,
     queryable_frame,
     queryable_span,
@@ -265,6 +266,8 @@ class SpecView(Viewer):
         self._editor = None if dashboard is None else weakref.ref(dashboard)
         self._node_id = current_node_id()
         self._highlight_errors: Mapping[str, str] = {}
+        self._projected_out: set[str] = set()
+        self._extra_columns: set[str] = set()
         self._last_frame: nw.DataFrame[t.Any] | None = None
         self._last_spec: dict[str, t.Any] | None = None
         self._last_queryable: Queryable | None = None
@@ -406,7 +409,13 @@ class SpecView(Viewer):
         if self._linked_selections != incoming:
             self._linked_selections = incoming
             if self.highlight_selections:
-                self._highlight_errors = self._highlight(selection_predicates(incoming))
+                predicates = selection_predicates(incoming)
+                if not self.highlight_fallback and any(
+                    p.field in self._projected_out for p in predicates
+                ):
+                    self._refresh(from_selections=True)
+                else:
+                    self._highlight_errors = self._highlight(predicates)
             else:
                 self._selection_changed()
         errors = self._highlight_errors if self.highlight_selections else self._unapplied_filters
@@ -421,7 +430,9 @@ class SpecView(Viewer):
     def _query(self, source, fetch, apply):
         editor = self.editor
         if editor is None or not source.is_lazy:
-            apply(fetch())
+            with _duckdb_lock(source):
+                result = fetch()
+            apply(result)
             return
         editor._global_filters.queries.submit(editor, self.node_id(), source, fetch, apply)
 
@@ -467,9 +478,14 @@ class SpecView(Viewer):
     ) -> nw.DataFrame[t.Any]:
         """Materialize *q* with projection and row limit push-down."""
         cols = self._needed_columns(spec, schema)
-        if self.highlight_selections and self.editor is not None:
-            # Another chart can brush a field this chart does not encode.
-            cols = None
+        if self.highlight_selections and cols is not None and not self.highlight_fallback:
+            # Keep brushed columns resident so moving or clearing a brush needs no fetch.
+            self._extra_columns.update(
+                p.field for p in selection_predicates(self._linked_selections)
+            )
+            keep = set(cols) | self._extra_columns
+            cols = [c for c in schema if c in keep]
+            self._projected_out = set(schema) - keep
         limit = self.row_limit
         sort = self._sort_order(spec)
         if not limit:
@@ -547,6 +563,9 @@ class SpecView(Viewer):
         if self.editor is not None:
             self.editor._global_filters.queries.cancel(self.node_id())
         raw = self.data
+        self._projected_out.clear()
+        if not from_selections:
+            self._extra_columns.clear()
         self._truncated = None
         self._connected = raw is not None
         if raw is None:
@@ -592,7 +611,8 @@ class SpecView(Viewer):
             filtered_q, reported = self._apply_effective_filters(q)
             self._unapplied_filters = reported
             self._last_queryable = filtered_q
-            pane = self._resolve_view(checked, filtered_q, schema)
+            with _duckdb_lock(filtered_q):
+                pane = self._resolve_view(checked, filtered_q, schema)
             self._error = ""
             self._rendered = pane
             if self.highlight_selections and self._linked_selections:

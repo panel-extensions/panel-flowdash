@@ -7,7 +7,9 @@ import threading
 import time
 import weakref
 from types import SimpleNamespace
+from unittest.mock import Mock
 
+import duckdb
 import pandas as pd
 import panel as pn
 import param
@@ -17,9 +19,11 @@ from panel.viewable import Viewer
 from panel_flowdash import (
     SELECTION_TYPE,
     FlowDash,
+    NarwhalsQueryable,
     Predicate,
     Selection,
     SelectionLink,
+    VegaLite,
     current_node_id,
     from_holoviews,
     from_vega,
@@ -476,16 +480,23 @@ def test_link_reports_only_the_latest_of_selections_made_while_one_is_reported()
     assert link.value == c
 
 
-async def test_newest_query_wins_and_a_slow_query_shows_pending(monkeypatch):
-    callbacks, timers, tasks, results, statuses = [], [], [], [], []
-    doc = SimpleNamespace(
-        session_context=True,
+@pytest.fixture
+def query_session(monkeypatch):
+    callbacks, timers, tasks, statuses = [], [], [], []
+    doc = Mock(
+        session_context=Mock(request=Mock(arguments={})),
         add_next_tick_callback=callbacks.append,
         add_timeout_callback=lambda cb, delay: timers.append((delay, cb)),
     )
     monkeypatch.setattr(pn.state, "execute", lambda run: tasks.append(asyncio.create_task(run())))
     monkeypatch.setattr(type(pn.state), "curdoc", property(lambda self: doc))
     editor = SimpleNamespace(_inspect_tiles={"chart": SimpleNamespace(set_status=statuses.append)})
+    return editor, callbacks, timers, tasks, statuses
+
+
+async def test_newest_query_wins_and_a_slow_query_shows_pending(query_session):
+    editor, callbacks, timers, tasks, statuses = query_session
+    results = []
     started, interrupted = threading.Event(), threading.Event()
     connection = SimpleNamespace(interrupt=interrupted.set)
     source = SimpleNamespace(
@@ -513,6 +524,72 @@ async def test_newest_query_wins_and_a_slow_query_shows_pending(monkeypatch):
         callback()
     assert statuses == ["pending", None]
     assert results == ["latest"]
+
+
+async def test_cancelling_a_queued_read_does_not_interrupt_another_session(query_session):
+    editor, callbacks, _, tasks, _ = query_session
+    first, second = SelectionQueries(), SelectionQueries()
+    started, release = threading.Event(), threading.Event()
+    results = []
+    connection = Mock()
+    source = Mock(spec=NarwhalsQueryable)
+    source.frame.implementation.is_duckdb.return_value = True
+    source.to_native.return_value._con = connection
+
+    def slow():
+        started.set()
+        assert release.wait(5)
+        return "first"
+
+    first.submit(editor, "table", source, slow, results.append)
+    assert await asyncio.to_thread(started.wait, 2)
+    queued = Mock(return_value="second")
+    second.submit(editor, "table", source, queued, results.append)
+    await asyncio.wait(tasks, timeout=0.1)
+    second.cancel("table")
+    release.set()
+    await asyncio.gather(*tasks)
+    for callback in callbacks:
+        callback()
+    connection.interrupt.assert_not_called()
+    queued.assert_not_called()
+    assert results == ["first"]
+
+
+async def test_chart_refresh_shares_a_duckdb_connection_with_a_linked_read(query_session):
+    editor, callbacks, _, tasks, _ = query_session
+    started, release = threading.Event(), threading.Event()
+    results = []
+
+    def block(value):
+        started.set()
+        assert release.wait(5)
+        return value
+
+    with duckdb.connect() as connection:
+        connection.create_function("block_read", block, ["INTEGER"], "INTEGER", side_effects=True)
+        source = NarwhalsQueryable(connection.sql("SELECT block_read(42) AS x"))
+        chart = VegaLite(
+            data=connection.sql("SELECT 1 AS x, 2 AS y"),
+            spec={"mark": "point", "encoding": {"x": {"field": "x", "type": "quantitative"}}},
+        )
+        queries = SelectionQueries()
+        queries.submit(editor, "table", source, source.to_frame, results.append)
+        assert await asyncio.to_thread(started.wait, 2)
+        # The refresh is synchronous, so the worker must finish without an event loop tick.
+        timer = threading.Timer(0.2, release.set)
+        timer.start()
+        try:
+            chart._refresh()
+        finally:
+            release.set()
+            timer.join()
+            await asyncio.gather(*tasks)
+        for callback in callbacks:
+            callback()
+        assert not chart._error
+        assert chart._last_frame["x"].to_list() == [1]
+        assert results[0]["x"].to_list() == [42]
 
 
 def test_link_vega_follows_the_pane_and_sets_its_debounce():

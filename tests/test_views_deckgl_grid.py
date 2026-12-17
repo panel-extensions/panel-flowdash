@@ -251,6 +251,11 @@ class TestDeckGLView:
         editor.set_filters([{"column": "state", "label": "State", "value": ["TX"]}])
         assert len(map_inst._pane.object["layers"][0]["data"]) == 2
 
+        assert map_inst._last_frame.columns == ["lon", "lat"]
+        map_inst.__flowdash_apply_selections__(
+            [Selection(predicates=(Predicate("capacity", "ge", 100),))]
+        )
+        assert map_inst._last_frame.columns == ["lon", "lat", "capacity"]
         pane = map_inst._pane
         spy.log.clear()
         map_inst.__flowdash_apply_selections__(

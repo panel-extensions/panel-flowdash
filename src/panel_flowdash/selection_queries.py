@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import panel as pn
+
+from panel_flowdash.queryable import _duckdb_lock
 
 logger = logging.getLogger("panel_flowdash")
 
@@ -20,6 +23,28 @@ class _Read:
     interrupt: Callable | None
     tile: Any
     pending: bool = False
+    cancelled: bool = False
+    running: bool = False
+    state_lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def run(self, source):
+        with _duckdb_lock(source):
+            with self.state_lock:
+                if self.cancelled:
+                    return None
+                self.running = True
+            try:
+                return self.fetch()
+            finally:
+                # Drop ownership before the connection can pass to another session.
+                with self.state_lock:
+                    self.running = False
+
+    def cancel(self):
+        with self.state_lock:
+            self.cancelled = True
+            if self.running and self.interrupt is not None:
+                self.interrupt()
 
     def show_pending(self):
         if self.tile is not None:
@@ -32,15 +57,18 @@ class SelectionQueries:
 
     def __init__(self):
         self._reads: dict[str, _Read] = {}
-        self._running: _Read | None = None
+        # Limit each dashboard to one worker, even with many queued tiles.
         self._lock = asyncio.Lock()
+
+    @property
+    def pending_nodes(self):
+        return tuple(self._reads)
 
     def cancel(self, node):
         read = self._reads.pop(node, None)
         if read is None:
             return
-        if read is self._running and read.interrupt is not None:
-            read.interrupt()
+        read.cancel()
         if read.pending:
             read.tile.set_status(None)
 
@@ -48,7 +76,9 @@ class SelectionQueries:
         self.cancel(node)
         doc = pn.state.curdoc
         if doc is None or doc.session_context is None:
-            apply(fetch())
+            with _duckdb_lock(source):
+                result = fetch()
+            apply(result)
             return
         interrupt = getattr(source, "interrupt", None)
         if source.frame.implementation.is_duckdb():
@@ -78,15 +108,12 @@ class SelectionQueries:
             async with self._lock:
                 if self._reads.get(node) is not read:
                     return
-                self._running = read
                 try:
-                    result = await asyncio.to_thread(read.fetch)
+                    result = await asyncio.to_thread(read.run, source)
                 except Exception as exc:  # cleanup: ignore[blind-except] report backend errors
                     doc.add_next_tick_callback(lambda err=exc: finish(None, err))
                 else:
                     doc.add_next_tick_callback(lambda: finish(result, None))
-                finally:
-                    self._running = None
 
         doc.add_timeout_callback(pending, 1000)
         pn.state.execute(run)

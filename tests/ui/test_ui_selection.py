@@ -12,7 +12,7 @@ import pytest
 from panel.tests.util import wait_until
 from panel.viewable import Viewer
 
-from panel_flowdash import SELECTION_TYPE, FlowDash, Selection, link_selection, register
+from panel_flowdash import SELECTION_TYPE, FlowDash, Selection, VegaLite, link_selection, register
 from panel_flowdash.agent import DashboardOps
 from panel_flowdash.selection import EMPTY
 
@@ -378,6 +378,44 @@ def test_brushing_and_clearing_two_charts_independently(page, brush_second):
     page.mouse.click(plot["x"] + plot["width"] * 0.9, y)
     wait_until(lambda: chart.selection.empty and len(table._last_frame) == len(FRAME), page)
     page.wait_for_function(_HIGHLIGHTS, arg=[len(FRAME), []], timeout=8000)
+
+
+@pytest.mark.parametrize(
+    "projection", [{"fields": ["category", "price"]}, {"encodings": ["x", "y"]}]
+)
+def test_rebuilding_a_chart_keeps_both_fields_of_a_clicked_point(page, projection):
+    chart = VegaLite(
+        data=FRAME,
+        spec={
+            "mark": "bar",
+            "encoding": SPEC["encoding"],
+            "params": [{"name": "pick", "select": {"type": "point", **projection}}],
+        },
+    )
+    rebuild = pn.widgets.Button(label="Rebuild")
+    rebuild.on_click(lambda _: chart.param.update(spec={**chart.spec, "title": "Prices"}))
+    serve_component(page, pn.Column(rebuild, chart, width=600, height=400))
+    plots = page.locator(".vega-embed canvas, .vega-embed svg.marks")
+    plot = stable_box(plots.first, page)
+    page.mouse.click(plot["x"] + plot["width"] * 0.75, plot["y"] + plot["height"] * 0.5)
+    wait_until(lambda: not chart.selection.empty, page)
+    values = [p.values[0] for p in chart.selection.predicates]
+    assert len(values) == 2
+    page.get_by_role("button", name="Rebuild").click()
+    page.wait_for_function(
+        """values => {
+      for (const model of Bokeh.documents[0].all_models) {
+        if (!model.type.endsWith('VegaPlot') || model.data.title !== 'Prices') continue
+        const view = Bokeh.index.find_one_by_id(model.id)?.vega_view
+        if (!view) return false
+        const points = view.data('pick_store')
+        return points.length === 1 && values.every((v, i) => points[0].values[i] === v)
+      }
+      return false
+    }""",
+        arg=values,
+        timeout=8000,
+    )
 
 
 def test_brushing_duckdb_histogram_updates_bins_table_and_kpi_in_place(page):

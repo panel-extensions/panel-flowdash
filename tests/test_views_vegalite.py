@@ -439,6 +439,37 @@ class TestVegaLiteView:
         assert "opts out" in o_detail
         editor.dispose()
 
+    def test_dashboard_chart_fetches_only_encoded_columns(self):
+        spy = SpyQueryable(nw.from_native(_sample_pandas()))
+        editor = FlowDash({}, notifications=False)
+        with fd.using_dashboard(editor):
+            chart = VegaLite(
+                data=spy,
+                spec={
+                    "mark": "point",
+                    "encoding": {
+                        "x": {"field": "state", "type": "nominal"},
+                        "y": {"field": "capacity", "type": "quantitative"},
+                    },
+                },
+            )
+        assert ("select", ("state", "capacity")) in spy.log
+        assert set(chart._pane.object["data"]["values"][0]) == {"state", "capacity"}
+        editor.dispose()
+
+    def test_linked_brush_fetches_only_the_missing_field_once(self):
+        spy = SpyQueryable(nw.from_native(_sample_pandas()))
+        spec = {"mark": "point", "encoding": {"x": {"field": "state", "type": "nominal"}}}
+        view = VegaLite(data=spy, spec=spec)
+        spy.log.clear()
+        for year in (2020, 2021):
+            brush = Selection((Predicate("year", "eq", year),))
+            assert not view.__flowdash_apply_selections__([brush])
+            assert view._pane.brushes["values"] == [[[year]]]
+            assert set(view._pane.object["data"]["values"][0]) == {"state", "year"}
+            view.__flowdash_apply_selections__([])
+        assert spy.log == [("select", ("state", "year")), ("to_frame", view.row_limit + 1)]
+
     def test_resident_brush_only_changes_the_predicate_dataset(self):
         spy = SpyQueryable(nw.from_native(_sample_pandas()))
         spec = {"mark": "point", "encoding": {"x": {"field": "state", "type": "nominal"}}}
@@ -474,6 +505,35 @@ class TestVegaLiteView:
         assert view._pane.object["params"][0]["value"] == {"x": [80, 120]}
         assert view.selection.predicates == (Predicate("capacity", "range", (80, 120)),)
         assert "value" not in spec["params"][0]
+
+    @pytest.mark.parametrize(
+        "projection", [{"fields": ["state", "year"]}, {"encodings": ["x", "y"]}]
+    )
+    def test_rebuilt_pane_restores_complete_point_tuples(self, projection):
+        spec = {
+            "mark": "point",
+            "encoding": {
+                "x": {"field": "state", "type": "nominal"},
+                "y": {"field": "year", "type": "ordinal"},
+            },
+            "params": [{"name": "pick", "select": {"type": "point", **projection}}],
+        }
+        view = VegaLite(data=_sample_pandas(), spec=spec)
+        view._pane.selection.pick = [
+            {"state": "TX"},
+            {"year": 2020},
+            {"state": "CA"},
+            {"year": 2021},
+        ]
+        view.spec = {**spec, "title": "Year"}
+        assert view._pane.object["params"][0]["value"] == [
+            {"state": "TX", "year": 2020},
+            {"state": "CA", "year": 2021},
+        ]
+        view._pane.selection.pick = [{"state": "CA"}]
+        view.spec = spec
+        assert "value" not in view._pane.object["params"][0]
+        assert view.selection.empty
 
     def test_aggregate_highlights_overlay_selected_rows_on_totals(self):
         spec = {

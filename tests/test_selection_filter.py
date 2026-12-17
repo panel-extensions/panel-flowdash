@@ -119,6 +119,29 @@ def test_each_brush_highlights_every_chart_and_filters_the_table(linked):
     pd.testing.assert_frame_equal(node(linked, "rows").data, FRAME)
 
 
+def test_brush_cancels_only_affected_reads_before_filtering(linked, monkeypatch):
+    filters = linked.editor._global_filters
+    linked.editor.exclude_from_selections("c")
+    cancelled = []
+
+    class Queries:
+        pending_nodes = ("table", "c")
+        cancel = staticmethod(cancelled.append)
+
+    monkeypatch.setattr(filters, "queries", Queries())
+    before_filtering = []
+    table = node(linked, "table")
+    apply = table._apply_effective_filters
+
+    def record(q):
+        before_filtering.append(cancelled.copy())
+        return apply(q)
+
+    monkeypatch.setattr(table, "_apply_effective_filters", record)
+    node(linked, "a")._pane.selection.brush = {"price": [10, 30]}
+    assert before_filtering == [["table"]]
+
+
 def test_brushes_intersect_with_each_other_and_a_global_filter(linked):
     linked.editor.set_filters([{"column": "price", "value": [5, 25]}])
     a, b = (node(linked, name)._pane for name in ("a", "b"))
