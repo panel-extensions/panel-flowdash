@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import logging
 import os
 import sqlite3
@@ -26,6 +27,7 @@ from panel_flowdash.asset_store import (
 from panel_flowdash.auth import ANONYMOUS_USER
 from panel_flowdash.database import DatabaseConfig, database_config, stores as database_stores
 from panel_flowdash.json_store import JSONFolderAssetStore
+from panel_flowdash.object_store import ObjectAssetStore, _file_path
 from panel_flowdash.project import Project, SectionError, expand_env, register_section
 from panel_flowdash.schedules import HISTORY_SIZE, SCHEDULES_FILE, ScheduleStore
 
@@ -68,13 +70,25 @@ def _load_stores(section):
     if "store_routing" not in section.project:
         raise SectionError("`stores` requires `store_routing`.")
     if not isinstance(section.value, dict) or not section.value:
-        raise SectionError("`stores` must map store names to their type and path.")
+        raise SectionError("`stores` must map names to store configurations.")
     paths = set()
     for name, spec in section.value.items():
-        if not _text(name) or not isinstance(spec, dict) or set(spec) != {"type", "path"}:
+        if not _text(name) or not isinstance(spec, dict):
+            raise SectionError("Give each named store a name and configuration.", (name,))
+        if spec.get("type") == "object":
+            if not _text(spec.get("url")):
+                raise SectionError("Give an object store a `url` instead of a `path`.", (name,))
+            for key in spec.keys() - {"type", "url", "last_writer_wins"}:
+                raise SectionError(f"Unknown object store option {key!r}.", (name, key))
+            if not isinstance(spec.get("last_writer_wins", False), bool):
+                raise SectionError("Use true or false for last_writer_wins.", (name,))
+            continue
+        if set(spec) != {"type", "path"}:
             raise SectionError("Give each named store a `type` and a `path`.", (name,))
         if spec["type"] not in ("json", "sqlite"):
-            raise SectionError("Store `type` must be `json` or `sqlite`.", (name, "type"))
+            raise SectionError(
+                "Store `type` must be `json`, `sqlite` or `object`.", (name, "type")
+            )
         if not _text(spec["path"]):
             raise SectionError("Store `path` must be non-empty text.", (name, "path"))
         if Path(spec["path"]) in paths:
@@ -88,18 +102,38 @@ register_section(
     _load_stores,
     title="Asset stores",
     group="App",
-    description="Named JSON folders and SQLite files for assets.",
+    description="Named JSON folders, SQLite files and object stores for assets.",
     schema={
         "type": "object",
         "additionalProperties": {
             "type": "object",
-            "required": ["type", "path"],
+            "required": ["type"],
+            "oneOf": [
+                {
+                    "properties": {"type": {"enum": ["json", "sqlite"]}},
+                    "required": ["path"],
+                    "not": {"anyOf": [{"required": ["url"]}, {"required": ["last_writer_wins"]}]},
+                },
+                {
+                    "properties": {"type": {"const": "object"}},
+                    "required": ["url"],
+                    "not": {"required": ["path"]},
+                },
+            ],
             "additionalProperties": False,
             "properties": {
                 "type": {
                     "type": "string",
-                    "enum": ["json", "sqlite"],
-                    "description": "Use `json` for a folder of files or `sqlite` for a SQLite database.",
+                    "enum": ["json", "sqlite", "object"],
+                    "description": "Choose a JSON folder, SQLite database or object store.",
+                },
+                "url": {
+                    "type": "string",
+                    "description": "The bucket or container URL and optional prefix.",
+                },
+                "last_writer_wins": {
+                    "type": "boolean",
+                    "description": "Allow a single writer on a filesystem without conditional updates.",
                 },
                 "path": {
                     "type": "string",
@@ -156,16 +190,20 @@ def project_store(
     paths = set()
     for name, spec in specs.items():
         try:
-            raw = expand_env(spec["path"])
-            if not raw.strip():
-                raise ValueError("empty path")
-            path = (directory / Path(raw).expanduser()).resolve()
-            if path in paths:
-                raise ValueError(f"two stores use the same path: {path}")
-            paths.add(path)
-            resolved.append((name, spec["type"], path))
+            if spec["type"] == "object":
+                path = expand_env(spec["url"]).rstrip("/")
+                location = _file_path(path) if path.startswith("file://") else path
+            else:
+                raw = expand_env(spec["path"])
+                if not raw.strip():
+                    raise ValueError("empty path")
+                path = location = (directory / Path(raw).expanduser()).resolve()
+            if location in paths:
+                raise ValueError("two stores use the same path or URL")
+            paths.add(location)
+            resolved.append((name, spec["type"], path, spec.get("last_writer_wins", False)))
         except (ValueError, OSError) as exc:
-            raise ValueError(f"Cannot open store {name!r} at {spec['path']!r}: {exc}") from exc
+            raise ValueError(f"Cannot open store {name!r}: {exc}") from exc
     order = tuple((rule.get("group"), rule.get("store", rule.get("default"))) for rule in rules)
     key = (os.getpid(), directory, tuple(resolved), order, database)
     with _routers_lock:
@@ -174,20 +212,28 @@ def project_store(
         if database is not None and database_stores(database)[0].has_assets():
             raise ValueError(
                 "The configured database already contains assets. Remove `stores` and "
-                "`store_routing` to keep using them. Named stores support JSON folders "
-                "and SQLite files only."
+                "`store_routing` to keep using them."
             )
         stores: dict[str, BaseAssetStore] = {}
-        for name, kind, path in resolved:
+        schedules = {}
+        for name, kind, path, last_writer_wins in resolved:
             try:
-                if kind == "json":
+                if kind == "object":
+                    stores[name] = ObjectAssetStore(path, last_writer_wins=last_writer_wins)
+                    # Schedules use local file locks. Key them by URL so a store rename
+                    # keeps its schedules and a different bucket doesn't inherit them.
+                    digest = hashlib.sha256(path.encode()).hexdigest()[:16]
+                    schedules[name] = ScheduleStore(
+                        directory / SCHEDULES_FILE.with_name(f"{digest}.schedules.json")
+                    )
+                elif kind == "json":
                     stores[name] = JSONFolderAssetStore(path)
                 else:
                     path.parent.mkdir(parents=True, exist_ok=True)
                     stores[name] = AssetStore(path)
-            except (ValueError, OSError, sqlite3.Error) as exc:
-                raise ValueError(f"Cannot open store {name!r} at {path}: {exc}") from exc
-        router = RoutingAssetStore(stores, rules)
+            except (ImportError, ValueError, OSError, sqlite3.Error) as exc:
+                raise ValueError(f"Cannot open store {name!r}: {exc}") from exc
+        router = RoutingAssetStore(stores, rules, schedule_stores=schedules)
         if project.directory is not None:
             router.schedules.migrate(directory)
         _routers[key] = router

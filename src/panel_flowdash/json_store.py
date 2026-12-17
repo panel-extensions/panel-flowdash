@@ -73,6 +73,53 @@ class _MissingFolderError(AssetStoreError, FileNotFoundError):
     pass
 
 
+def _model_json(model: AssetModel, **metadata) -> str:
+    fields = model.to_dict()
+    fields.update(metadata)
+    return json.dumps(fields, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
+
+
+def _decode_model(fields: dict, warn) -> AssetModel:
+    # Damage to an optional section should not hide the rest of the dashboard.
+    decoders = {
+        "settings": decode_settings,
+        "turns": decode_turns,
+        "parameters": decode_parameters,
+        "groups": decode_groups,
+        "report": decode_report,
+        "filters": decode_filters,
+    }
+    if not isinstance(fields, dict):
+        raise TypeError("Expected a JSON object.")
+    optional = {name: fields.pop(name) for name in decoders if name in fields}
+    model = AssetModel.from_dict(fields)
+    for name, value in optional.items():
+        try:
+            setattr(model, name, decoders[name](value))
+        except MALFORMED_ERRORS as exc:
+            warn(f"Ignoring malformed {name} in dashboard file %s (%r)", exc)
+    if model.revision is None:
+        model.revision = 0
+    return model
+
+
+def _history_line(record: dict) -> str:
+    return json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n"
+
+
+def _decode_history(text: str) -> list[dict]:
+    records = []
+    for line in text.splitlines():
+        try:
+            record = json.loads(line)
+        except ValueError:
+            # A line cut short by a crash while it was appended.
+            continue
+        if isinstance(record, dict):
+            records.append(record)
+    return records
+
+
 def _slug(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
 
@@ -393,21 +440,12 @@ class JSONFolderAssetStore(BaseAssetStore):
             text = self._history_path(asset_id).read_text(encoding="utf-8")
         except OSError:
             return []
-        records = []
-        for line in text.splitlines():
-            try:
-                record = json.loads(line)
-            except ValueError:
-                # A line cut short by a crash while it was appended.
-                continue
-            if isinstance(record, dict):
-                records.append(record)
-        return records
+        return _decode_history(text)
 
     def append_history(self, asset_id: str, record: dict) -> None:
         if not self._keeps_history(asset_id):
             return
-        line = json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n"
+        line = _history_line(record)
         with self._locked():
             if not (self.path / f"{asset_id}.json").exists():
                 return
@@ -441,7 +479,7 @@ class JSONFolderAssetStore(BaseAssetStore):
         handle, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
         with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as f:
             for record in records:
-                f.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
+                f.write(_history_line(record))
         try:
             _replace(tmp, target)
         except OSError:
@@ -603,55 +641,13 @@ class JSONFolderAssetStore(BaseAssetStore):
             return None
         data = path.read_bytes()
         try:
-            fields = json.loads(data.decode("utf-8"))
-            # Settings, turns, parameters, groups, the report and the filters are optional, so bad ones are dropped below
-            # instead of the file.
-            settings = fields.pop("settings", None) if isinstance(fields, dict) else None
-            turns = fields.pop("turns", None) if isinstance(fields, dict) else None
-            parameters = fields.pop("parameters", None) if isinstance(fields, dict) else None
-            groups = fields.pop("groups", None) if isinstance(fields, dict) else None
-            report = fields.pop("report", None) if isinstance(fields, dict) else None
-            filters = fields.pop("filters", None) if isinstance(fields, dict) else None
-            model = AssetModel.from_dict(fields)
+            model = _decode_model(
+                json.loads(data.decode("utf-8")),
+                lambda msg, exc: self._warn_once(path, mtime, msg, exc),
+            )
         except MALFORMED_ERRORS as exc:
             self._warn_once(path, mtime, "Skipping dashboard file %s: malformed (%r)", exc)
             return None
-        try:
-            model.settings = decode_settings(settings)
-        except MALFORMED_ERRORS as exc:
-            self._warn_once(
-                path, mtime, "Ignoring malformed settings in dashboard file %s (%r)", exc
-            )
-        try:
-            model.turns = decode_turns(turns)
-        except MALFORMED_ERRORS as exc:
-            self._warn_once(path, mtime, "Ignoring malformed turns in dashboard file %s (%r)", exc)
-        try:
-            model.parameters = decode_parameters(parameters)
-        except MALFORMED_ERRORS as exc:
-            self._warn_once(
-                path, mtime, "Ignoring malformed parameters in dashboard file %s (%r)", exc
-            )
-        try:
-            model.groups = decode_groups(groups)
-        except MALFORMED_ERRORS as exc:
-            self._warn_once(
-                path, mtime, "Ignoring malformed groups in dashboard file %s (%r)", exc
-            )
-        try:
-            model.report = decode_report(report)
-        except MALFORMED_ERRORS as exc:
-            self._warn_once(
-                path, mtime, "Ignoring malformed report in dashboard file %s (%r)", exc
-            )
-        try:
-            model.filters = decode_filters(filters)
-        except MALFORMED_ERRORS as exc:
-            self._warn_once(
-                path, mtime, "Ignoring malformed filters in dashboard file %s (%r)", exc
-            )
-        if model.revision is None:
-            model.revision = 0
         model.updated_at = datetime.fromtimestamp(mtime / 1e9, UTC)
         if model.asset_id != path.stem:
             self._warn_once(
@@ -696,8 +692,7 @@ class JSONFolderAssetStore(BaseAssetStore):
         target = self.path / f"{model.asset_id}.json"
         handle, tmp = tempfile.mkstemp(dir=self.path, prefix=f".{target.name}.", suffix=".tmp")
         with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as f:
-            json.dump(model.to_dict(), f, indent=2, ensure_ascii=False, sort_keys=True)
-            f.write("\n")
+            f.write(_model_json(model))
             f.flush()
             os.fsync(f.fileno())
         try:

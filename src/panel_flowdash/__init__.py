@@ -69,6 +69,7 @@ from panel_flowdash.node_actions import (
     register_node_action,
     unregister_node_action,
 )
+from panel_flowdash.object_store import ObjectAssetStore
 from panel_flowdash.parameters import (
     ContractContext,
     ContractError,
@@ -220,6 +221,7 @@ __all__: list[str] = [
     "NodeAction",
     "NodeActionContext",
     "NodeActionOps",
+    "ObjectAssetStore",
     "OutputPort",
     "PanelAppMetadata",
     "ParameterContract",

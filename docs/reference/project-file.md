@@ -85,7 +85,7 @@ database:
   prefix: flowdash_          # optional, starts every table's name
 ```
 
-`stores` names JSON folders and SQLite files. The ordered `store_routing`
+`stores` names JSON folders, SQLite files and [object stores](../how-to/persist-dashboards.md#store-assets-in-a-bucket). The ordered `store_routing`
 rules choose where new assets go without changing who can open them. See
 [Choose a store by the creator's group](../how-to/persist-dashboards.md#choose-a-store-by-the-creators-group).
 

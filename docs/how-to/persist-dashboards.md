@@ -2,9 +2,10 @@
 
 Dashboards, reports and chats are *assets*, one stored model (`AssetModel`)
 told apart by its `kind`, kept in an asset store. This page shows how to pick
-a store, use it from Python and write your own. Four backends are provided:
+a store, use it from Python and write your own. Five backends are provided:
 `AssetStore` (SQLite, the default), `JSONFolderAssetStore` (one JSON file per
-asset), `panel_flowdash.sql_store.SQLAssetStore` (a database server through
+asset), `ObjectAssetStore` (a bucket or container),
+`panel_flowdash.sql_store.SQLAssetStore` (a database server through
 SQLAlchemy, see [One host or several](deploy-for-many-users.md#one-host-or-several))
 and `MemoryAssetStore` (nothing persisted, for notebooks and tests). They all
 implement `BaseAssetStore`. For what an asset holds and how the store fits
@@ -283,6 +284,51 @@ old file in place with a warning unless you pass a mapping such as
 `schedule_stores={"sql": ScheduleStore("sql-schedules.json")}`, using
 `ScheduleStore` from `panel_flowdash.schedules`.
 
+### Store assets in a bucket
+
+To keep admins' assets in the project and everyone else's in Amazon S3,
+run `pip install 'panel-flowdash[s3]'` and add this to `flowdash.yaml`:
+
+```yaml
+stores:
+  local: {type: json, path: ./admin-assets}
+  team: {type: object, url: s3://my-bucket/flowdash}
+store_routing:
+  - {group: admins, store: local}
+  - {default: team}
+```
+
+Create the bucket or container first. Give the server's cloud identity
+permission to list the prefix and read, write and delete its objects.
+Use the provider's usual credentials outside the project file. For Azure,
+set `AZURE_STORAGE_ACCOUNT_NAME` too. In Python, pass the URL to
+`ObjectAssetStore` and any fsspec connection options as `storage_options`.
+
+| URL | Install | How FlowDash checks a write |
+| --- | --- | --- |
+| `s3://bucket/prefix` | `panel-flowdash[s3]` | S3 checks the ETag with `If-Match` or creates with `If-None-Match: *`. |
+| `gs://bucket/prefix` | `panel-flowdash[gcs]` | Google Cloud Storage checks the generation, using zero for creates. |
+| `az://container/prefix` | `panel-flowdash[azure]` | Azure Blob Storage checks the ETag and refuses to replace a blob on create. |
+| `file:///absolute/path` or `memory://prefix` | `panel-flowdash[object]` | No conditional updates. For single-writer use only, set `last_writer_wins: true` on the store or startup fails. |
+
+Use a dedicated prefix. When listing assets in a bucket, FlowDash downloads
+only top-level `<id>.json` objects with a new ETag or generation.
+It uses the JSON folder format with creation and update timestamps,
+`.history/<id>.jsonl` for edit history and `.comments/<id>.json` for comments.
+Each history append rewrites that asset's history.
+
+A concurrent save raises `AssetConflictError`. For comments, history, renames
+and changes to sharing or ownership, FlowDash reapplies the change to the
+latest version, trying up to five times before raising the same error.
+These checks apply to individual objects, not to all three as a transaction.
+Stop writers before moving an asset.
+
+Schedules and delivery history stay in a file keyed by the store URL in the
+project's `.flowdash/` directory. Hosts sharing a bucket don't see each
+other's schedules. Copying the file to each host can send duplicate deliveries.
+Keep the directory on persistent storage and run the scheduler on one host,
+or share `.flowdash/` on a network volume that supports file locking.
+
 ## Dashboard data model
 
 A persisted dashboard consists of three parts:
@@ -498,7 +544,7 @@ save. A model loaded from a store carries the revision it was loaded at, and
 `save_asset` only writes it if that is still the stored revision. Otherwise
 another session saved the dashboard in the meantime, and the store raises
 `AssetConflictError` (an `AssetStoreError`) without writing anything.
-The check and the write are one atomic step in every built-in store, also when
+Except in last-writer-wins mode, the check and write are atomic, also when
 several server processes share a SQLite database or a JSON folder. On success
 the store sets `dashboard.revision` to the new revision, so the same model can
 be saved again.
@@ -516,7 +562,8 @@ except AssetConflictError as exc:
 ```
 
 A model whose `revision` is `None`, such as one you build yourself, is saved
-unconditionally. Renaming a dashboard or changing who it is shared with does
+unconditionally except in `ObjectAssetStore`, where it creates a new asset or
+raises an error if the id is taken. Renaming a dashboard or changing who it is shared with does
 not change its revision, because a save keeps the stored title and sharing
 rules anyway. An existing SQLite database gains the `revision` column the first
 time it is opened, with every dashboard at revision 0.
