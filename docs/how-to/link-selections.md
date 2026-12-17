@@ -38,7 +38,9 @@ fetch a page at a time and KPIs compute the aggregate in the database.
 A chart of individual rows still shows at most `row_limit` rows. An
 aggregation that can't run at the source uses the rows in the browser if
 they fit. If they're truncated, or the spec combines several views or
-layers, the chart keeps its data and shows *Not highlighted*.
+layers, the chart shows *Not highlighted* for brushes it can't highlight.
+You can still filter it by other views' selections. If its data exceeds the
+row limit, FlowDash applies those filters at the source before taking rows.
 
 In the **Tile** tab, turn off **Linked selections** to stop a view from
 both sending and receiving selections. In YAML, use the

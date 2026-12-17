@@ -229,6 +229,7 @@ const layers = !tests.length ? plot._original : plot._original.flatMap((layer, i
   const rows = layer.data
   const data = rows.features ? {...rows, features: rows.features.filter(f => tests.every(test => test(f.properties)))}
                              : rows.filter(row => tests.every(test => test(row)))
+  // DeckGL emits no brush of its own, so all predicates share one mode.
   if (control.tags[0].filter) return [{...layer, data}]
   return [{...layer, opacity: (layer.opacity ?? 1)*0.25},
           {...layer, id: '__selected_' + i, data}]

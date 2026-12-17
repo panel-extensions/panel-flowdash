@@ -11,6 +11,7 @@ import copy
 import math
 import re
 import typing as t
+import weakref
 from collections.abc import Mapping
 
 import numpy as np
@@ -395,7 +396,8 @@ class Grid(ChartView):
     def __init__(self, **params: t.Any) -> None:
         self._link = None
         self._stream = None
-        self._mask = None
+        self._masks: weakref.WeakSet[ColumnDataSource] = weakref.WeakSet()
+        self._mask_tags = []
         self._region = None
         self._hv_obj: t.Any = None
         self._last_dataset: t.Any = None
@@ -432,7 +434,8 @@ class Grid(ChartView):
         if "bokeh" not in hv.Store.renderers:
             hv.extension("bokeh", logo=False)
         hv.Store.set_current_backend("bokeh")
-        self._mask = None
+        self._masks.clear()
+        self._mask_tags = []
         da, var, x, y = _select_slice(ds, spec)
         if any(da.sizes[d] == 0 for d in da.dims):
             from panel_flowdash.ui.text import markdown_pane
@@ -485,10 +488,8 @@ class Grid(ChartView):
         self._region = BoxAnnotation(
             fill_alpha=0, line_color="#3785db", line_width=2, visible=False
         )
-        self._mask = ColumnDataSource(data=dict(left=[], right=[], bottom=[], top=[], alpha=[]))
-        mask, region = self._mask, self._region
+        region = self._region
         args = {
-            "control": mask,
             "x": x,
             "y": y,
             "variable": var,
@@ -499,9 +500,17 @@ class Grid(ChartView):
 
         def overlay(plot, _element):
             fig = plot.state
+            if region in fig.center:
+                return
+            # Each mask's callback owns this figure's ranges and color mapper.
+            mask = ColumnDataSource(
+                data=dict(left=[], right=[], bottom=[], top=[], alpha=[]), tags=self._mask_tags
+            )
+            self._masks.add(mask)
             update = CustomJS(
                 args={
                     **args,
+                    "control": mask,
                     "xrange": fig.x_range,
                     "yrange": fig.y_range,
                     "mapper": plot.handles.get("color_mapper")
@@ -559,11 +568,13 @@ class Grid(ChartView):
         self._region.update(left=left, right=right, bottom=bottom, top=top, visible=True)
 
     def _highlight(self, predicates, filters):
-        if self._mask is None:
+        if self._hv_obj is None:
             return {}
-        self._mask.tags = [p.to_dict() for p in predicates if p.field in self._fields] + [
+        self._mask_tags = [p.to_dict() for p in predicates if p.field in self._fields] + [
             dict(p.to_dict(), filter=True) for p in filters if p.field in self._fields
         ]
+        for mask in self._masks:
+            mask.tags = self._mask_tags
         return {
             p.field: f"no displayed coordinate or variable {p.field!r}"
             for p in (*predicates, *filters)

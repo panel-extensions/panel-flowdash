@@ -141,6 +141,25 @@ def test_chart_filters_other_brushes_and_keeps_its_own_highlight(linked):
     assert not ranges(linked, "b")
 
 
+def test_switching_back_to_highlight_restores_bin_totals(linked):
+    chart = node(linked, "b")
+    chart.spec = {
+        "mark": "bar",
+        "encoding": {
+            "x": {"field": "category", "type": "nominal"},
+            "y": {"aggregate": "count", "type": "quantitative"},
+        },
+    }
+    pane = chart._pane
+    node(linked, "a")._pane.selection.brush = {"price": [10, 30]}
+    linked.set_config("b", {"filter_selections": True})
+    assert chart._last_frame["__total"].sum() == 2
+    linked.set_config("b", {"filter_selections": False})
+    assert chart._last_frame["__total"].sum() == len(FRAME)
+    assert chart._last_frame["__selected"].sum() == 2
+    assert chart._pane is pane
+
+
 def test_brush_cancels_only_affected_reads_before_filtering(linked, monkeypatch):
     filters = linked.editor._global_filters
     linked.editor.exclude_from_selections("c")
@@ -189,6 +208,25 @@ def test_layered_chart_keeps_its_rows_with_a_visible_fallback_hint(linked):
     assert not linked.editor._global_filters.shown_notes("b")[1]
 
 
+def test_layered_chart_filters_peers_without_a_highlight_warning(linked):
+    chart = node(linked, "b")
+    chart.spec = {"layer": [{"mark": "point", "encoding": chart.spec["encoding"]}]}
+    pane = chart._pane
+    linked.set_config("b", {"filter_selections": True})
+    node(linked, "a")._pane.selection.brush = {"price": [10, 30]}
+    assert pane.filters["values"] == [[[10, 30]]]
+    assert not linked.editor._global_filters.shown_notes("b")[1]
+    linked.set_config("b", {"filter_selections": False})
+    assert not pane.filters["active"][0]
+    assert "Not highlighted" in linked.editor._global_filters.shown_notes("b")[1]
+    assert chart._pane is pane
+    node(linked, "a").selection = Selection((Predicate("depth", "ge", 1),))
+    linked.set_config("b", {"filter_selections": True})
+    _, hint, detail = linked.editor._global_filters.shown_notes("b")
+    assert hint == "Not filtered by a selection"
+    assert "depth" in detail
+
+
 @pytest.mark.parametrize(("field", "reason"), [("depth", "no column"), ("category", "range")])
 def test_unapplied_selection_names_the_source_and_reason(linked, field, reason):
     node(linked, "a").selection = Selection((Predicate(field, "range", (0, 1)),))
@@ -197,6 +235,10 @@ def test_unapplied_selection_names_the_source_and_reason(linked, field, reason):
     assert reason in detail
     _, hint, detail = linked.editor._global_filters.shown_notes("b")
     assert hint == "Not highlighted by a selection"
+    assert reason in detail
+    linked.set_config("b", {"filter_selections": True})
+    _, hint, detail = linked.editor._global_filters.shown_notes("b")
+    assert hint == "Not filtered by a selection"
     assert reason in detail
     assert prices(linked, "table") == FRAME.price.tolist()
     node(linked, "a").selection = EMPTY

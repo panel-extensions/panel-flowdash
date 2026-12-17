@@ -41,6 +41,7 @@ def test_brush_updates_resident_map_and_grid_without_resending_data(page, filter
             },
         },
     )
+    source._node_id = "points"
     deck = DeckGL(
         filter_selections=filtered,
         data=points,
@@ -92,7 +93,8 @@ def test_brush_updates_resident_map_and_grid_without_resending_data(page, filter
         timeout=10000,
     )
     assert len(deck._pane.object["layers"]) == 1
-    assert not len(grid._mask.data["left"])
+    (mask,) = grid._masks
+    assert not len(mask.data["left"])
     page.mouse.click(box["x"] + box["width"] * 0.85, y)
     page.wait_for_function(
         """() => {

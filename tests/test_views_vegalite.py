@@ -479,13 +479,26 @@ class TestVegaLiteView:
         model = pane.get_root()
         rows = model.data_sources["data"].data
         spy.log.clear()
-        view.__flowdash_apply_selections__([Selection((Predicate("state", "in", ["TX"]),))])
+        peer = Selection((Predicate("state", "in", ["TX"]),), source="map")
+        view.__flowdash_apply_selections__([peer])
         assert spy.log == []
         assert view._pane is pane
         assert model.data_sources["data"].data is rows
         dataset = "__flowdash_filters" if filtered else "__flowdash_brushes"
         assert model.data_sources[dataset].data["values"] == [[["TX"]]]
         assert "vlSelectionTest" in pane.object["encoding"]["opacity"]["condition"]["test"]
+
+    def test_standalone_view_highlights_its_own_sourceless_brush(self):
+        spec = {
+            "mark": "point",
+            "encoding": {"x": {"field": "capacity", "type": "quantitative"}},
+            "params": [{"name": "brush", "select": {"type": "interval", "encodings": ["x"]}}],
+        }
+        view = VegaLite(data=_sample_pandas(), spec=spec, filter_selections=True)
+        view._pane.selection.brush = {"capacity": [80, 120]}
+        view.__flowdash_apply_selections__([view.selection])
+        assert view._pane.brushes["values"] == [[[80, 120]]]
+        assert not view._pane.filters["active"][0]
 
     def test_temporal_brush_matches_vega_epoch_milliseconds(self):
         dates = pd.date_range("2026-02-01", periods=3)
@@ -799,6 +812,20 @@ def _bar_sum_spec() -> dict[str, t.Any]:
 
 
 class TestTruncationAndProjection:
+    def test_truncated_aggregate_filters_before_the_row_limit(self):
+        pdf = pd.DataFrame({"g": list("aabbc"), "v": range(5), "keep": [False] * 4 + [True]})
+        spec = {**_bar_sum_spec(), "transform": [{"filter": "datum.v > 0"}]}
+        view = VegaLite(data=pdf, spec=spec, row_limit=2, filter_selections=True)
+        pane = view._pane
+        model = pane.get_root()
+        peer = Selection((Predicate("keep", "eq", True),), source="map")
+        view.__flowdash_apply_selections__([peer])
+        assert list(model.data_sources["data"].data["g"]) == ["c"]
+        assert not view.truncation_note
+        view.__flowdash_apply_selections__([])
+        assert list(model.data_sources["data"].data["g"]) == ["a", "a"]
+        assert view.truncation_note and view._pane is pane
+
     def test_a_chart_over_more_rows_than_the_limit_says_so(self):
         pdf = pd.DataFrame({"g": ["a", "b"] * 75, "v": 1})
         spec = {**_bar_sum_spec(), "transform": [{"filter": "datum.v > 0"}]}

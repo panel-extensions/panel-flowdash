@@ -15,7 +15,7 @@ from bokeh.models import ColumnDataSource
 from bokeh.util.serialization import convert_datetime_type, is_datetime_type
 from panel.pane.vega import ds_as_cds
 
-from panel_flowdash.queryable import ColumnMeta, NarwhalsQueryable, Queryable
+from panel_flowdash.queryable import ColumnMeta, NarwhalsQueryable, Queryable, queryable_frame
 from panel_flowdash.selection import DEBOUNCE, EMPTY, SELECTION_TYPE, Selection, link_selection
 from panel_flowdash.spec_settings import SpecSetting
 from panel_flowdash.ui.node_preview import PREVIEW_KIND_KEY, preview_kinds
@@ -1054,11 +1054,10 @@ def _selection_tuple(predicates, geo, temporal=()):
     return {"unit": [0], "fields": [fields], "values": [values], "active": [bool(fields)]}, missed
 
 
-def _highlight_spec(spec):
+def _highlight_spec(spec, *, filter_only=False):
     # Vega-Lite drops unreferenced datasets at compile time. Look up the active
     # bits so each predicate update invalidates the marks. Filter before any
     # chart transforms so both the domain and any aggregates use matching rows.
-    selected = f"!datum.__fd_active || vlSelectionTest('{_BRUSHES}', datum)"
     aggregate = _aggregates(spec)
     transforms = spec.pop("transform", [])
     spec["transform"] = [
@@ -1069,12 +1068,18 @@ def _highlight_spec(spec):
             "as": ["__fd_filter"],
         },
         {"filter": f"!datum.__fd_filter || vlSelectionTest('{_FILTERS}', datum)"},
+    ]
+    if filter_only:
+        spec["transform"].extend(transforms)
+        return
+    selected = f"!datum.__fd_active || vlSelectionTest('{_BRUSHES}', datum)"
+    spec["transform"].append(
         {
             "lookup": "__fd_key",
             "from": {"data": {"name": _BRUSHES}, "key": "unit", "fields": ["active"]},
             "as": ["__fd_active"],
-        },
-    ]
+        }
+    )
     encoding = spec.setdefault("encoding", {})
     if not aggregate and _get_mark_type(spec) not in ("line", "area", "trail"):
         spec["transform"].extend(transforms)
@@ -1156,6 +1161,7 @@ class _LinkedVega(pn.pane.Vega):
         sources = super()._get_sources(json, sources)
         if self.brushes is not None and _BRUSHES not in sources:
             sources[_BRUSHES] = ColumnDataSource(data=self.brushes)
+        if self.filters is not None and _FILTERS not in sources:
             sources[_FILTERS] = ColumnDataSource(data=self.filters)
         return sources
 
@@ -1248,18 +1254,21 @@ class VegaLite(ChartView):
         return self._build_pane(self._last_spec, self._last_frame, filtered_q)
 
     def _highlight(self, predicates, filters):
-        if self._pane is None or self.highlight_fallback or self._last_frame is None:
+        if self._pane is None or self._last_frame is None:
             return {}
-        if self._bins is None:
+        if self._pane.filters is not None:
             resident = NarwhalsQueryable(self._last_frame)
             temporal = {
                 channel.get("field")
-                for channel in self._last_spec.get("encoding", {}).values()
+                for view in _all_views(self._last_spec)
+                for channel in view.get("encoding", {}).values()
                 if isinstance(channel, dict) and channel.get("type") == "temporal"
             }
             geo = is_geodataframe(resident.to_native())
             missed = {}
             for name, items in ((_FILTERS, filters), (_BRUSHES, predicates)):
+                if name == _BRUSHES and self.highlight_fallback:
+                    continue
                 prepared, errors = resident._prepare_predicates(items)
                 data, unsupported = _selection_tuple([p for p, _ in prepared], geo, temporal)
                 missed.update(unsupported)
@@ -1267,23 +1276,45 @@ class VegaLite(ChartView):
                 self._pane.update_dataset(name, data)
             return missed
         source, bins, limit = self._last_queryable, self._bins, self.row_limit
+        if bins is None and not filters and not self._filtered:
+            return {}
         source, unapplied = source.apply_filters(filters)
+        if bins is None:
+            # A truncated fallback chart cannot filter just the rows in the browser.
+            # Apply the peer predicates before the limit and patch the existing pane.
+            columns = self._last_frame.columns
+            self._filtered = True
+
+            def apply(frame):
+                self._filtered = bool(filters)
+                self._update_data(frame)
+
+            self._query(
+                source,
+                lambda: queryable_frame(source, columns=columns, limit=limit + 1),
+                apply,
+            )
+            return {e.column: e.reason for e in unapplied}
         prepared, errors = source._prepare_predicates(predicates)
         selected = (
             nw.all_horizontal([expr for _, expr in prepared], ignore_nulls=False)
             if prepared
             else None
         )
-        self._query(source, lambda: bins.collect(source, selected, limit), self._update_bins)
+        self._query(source, lambda: bins.collect(source, selected, limit), self._update_data)
         return {e.column: e.reason for e in (*unapplied, *errors)}
 
-    def _update_bins(self, frame):
+    def _update_data(self, frame):
         truncated = self.row_limit if len(frame) > self.row_limit else None
         if self._truncated != truncated:
             self._truncated = truncated
             self._sync_container()
         self._last_frame = frame.head(self.row_limit)
-        records = frame_to_records(self._last_frame)
+        if self._bins is None:
+            encoded, _ = self._render_spec(self._last_spec, self._last_frame, for_export=True)
+            records = encoded["data"]["values"]
+        else:
+            records = frame_to_records(self._last_frame)
         self._pane.object["data"]["values"] = records
         self._pane.update_dataset("data", ds_as_cds(records) or {k: [] for k in frame.columns})
 
@@ -1320,13 +1351,13 @@ class VegaLite(ChartView):
         full_spec = _escape_field_names(full_spec, set(drawn_frame.columns))
 
         native = drawn_frame.to_native()
-        if not for_export and self._bins is None and not self.highlight_fallback:
-            if self._truncated and _aggregates(spec):
+        if not for_export and self._bins is None:
+            if self._truncated and not self.highlight_fallback and _aggregates(spec):
                 self.highlight_fallback = (
                     "This aggregation cannot be pushed down and exceeds the row limit."
                 )
-            else:
-                _highlight_spec(full_spec)
+            if not (self._truncated and self.highlight_fallback):
+                _highlight_spec(full_spec, filter_only=bool(self.highlight_fallback))
         if is_geodataframe(native):
             features = geometry_to_geojson(native, clockwise=True)["features"]
             encoded = {**full_spec, "data": {"values": features}}
@@ -1363,9 +1394,14 @@ class VegaLite(ChartView):
             pane.selection.param.update(restored)
         elif self._link is not None and not self._link.value.empty:
             self._link.clear()
-        if self._bins is None and not self.highlight_fallback:
-            pane.brushes, _ = _selection_tuple([], False)
+        self._filtered = False
+        if self._truncated and self.highlight_fallback:
+            # The source can filter on columns that the marks don't use.
+            self._projected_out.clear()
+        elif self._bins is None:
             pane.filters, _ = _selection_tuple([], False)
+            if not self.highlight_fallback:
+                pane.brushes, _ = _selection_tuple([], False)
         self._pane = pane
         self._link = link_selection(
             self,

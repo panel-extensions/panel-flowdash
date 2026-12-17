@@ -303,11 +303,12 @@ _HIGHLIGHTS = """async ([count, brushes, priceRows]) => {
   for (const model of Bokeh.documents[0].all_models) {
     if (!model.type.endsWith("VegaPlot")) continue
     const view = Bokeh.index.find_one_by_id(model.id)?.vega_view
-    if (!view) continue
+    if (!view) return false
     const svg = new DOMParser().parseFromString(await view.toSVG(), 'image/svg+xml')
     const marks = [...svg.querySelectorAll('.role-mark [aria-label]')]
     const name = model.data.title
     if (name === 'Prices' && priceRows && marks.length !== priceRows) return false
+    if (name === 'Layered' && marks.length !== count) return false
     charts[name] = marks.filter(m => +m.getAttribute('opacity') === 1).length
     if (brushes.includes(name)) {
       const brush = svg.querySelector('.brush_brush path')
@@ -331,7 +332,9 @@ def test_brushing_and_clearing_two_charts_independently(page, brush_second, filt
             "params": SPEC["params"],
             "encoding": SPEC["encoding"],
         }
-        config = {"spec": spec, "filter_selections": filtered and name == "Prices"}
+        if filtered and name == "Trend":
+            spec = {"title": "Layered", "layer": [{"mark": "point", "encoding": SPEC["encoding"]}]}
+        config = {"spec": spec, "filter_selections": filtered and name != "Revenue"}
         ops.add_node("Views/VegaLite", config, name=name)
         ops.connect("sales.data", f"{name}.data")
         ops.place_tile(name, width=33, height=320)
