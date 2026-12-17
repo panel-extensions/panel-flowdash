@@ -1391,6 +1391,13 @@ class FlowDash(Viewer):
         leave them out of your layout while `fullscreen` is on.""",
     )
 
+    compact_rows = param.Boolean(
+        default=False,
+        doc="""
+        Whether to reflow rows of width-limited tiles in dashboards and reports
+        that do not store a ``compact_rows`` setting.""",
+    )
+
     controls_position = param.Selector(
         default="top",
         objects=["top", "left"],
@@ -4209,6 +4216,7 @@ class FlowDash(Viewer):
         )
 
     @param.depends(
+        "compact_rows",
         "controls_position",
         "header_layout",
         "node_previews",
@@ -4228,6 +4236,7 @@ class FlowDash(Viewer):
 
     def _layout_defaults(self) -> dict[str, t.Any]:
         return {
+            "compact_rows": self.compact_rows,
             "controls_position": self.controls_position,
             "header_layout": self.header_layout,
             "node_previews": self.node_previews,
@@ -4270,6 +4279,13 @@ class FlowDash(Viewer):
             for node in flow.nodes:
                 if isinstance(card := node.get("view"), NodeCard):
                     card.show_preview = shown
+
+    @param.depends("settings.compact_rows", watch=True)
+    def _sync_compact_rows(self):
+        if hasattr(self, "_tile__grid"):
+            grid = self._tile_grid
+            grid.compact_rows = self.settings.compact_rows and not grid.editable
+            self._refill_tiles()
 
     @param.depends("settings.tile_cards", "settings.tile_titles", watch=True)
     def _sync_tile_style(self):
@@ -5685,6 +5701,7 @@ class FlowDash(Viewer):
                 breakpoints=list(self.breakpoints),
                 card=False,
                 close_action="hide",
+                compact_rows=self.settings.compact_rows,
                 editable=False,
                 # Rows, as the agent's layout tools and the layout panel describe and rebalance
                 # them; masonry would fill a gap a narrower tile leaves with a later tile.
@@ -5966,9 +5983,18 @@ class FlowDash(Viewer):
         fills = []
         for instance_id in self._grid_ids:
             tile = self._inspect_tiles.get(instance_id)
-            fills.append(
-                tile is not None and _fills_tile(self._sized_view(instance_id, tile), lazy)
+            if tile is None:
+                fills.append(False)
+                continue
+            view = self._sized_view(instance_id, tile)
+            fills.append(_fills_tile(view, lazy))
+            # TileGrid measures the frame, not the view inside it.
+            natural = self.settings.compact_rows and self._has_natural_width(
+                items[instance_id], view
             )
+            sizing = "stretch_height" if natural else "stretch_both"
+            if tile.sizing_mode != sizing:
+                tile.sizing_mode = sizing
         content = self._content_sized_flags(items, lazy)
         for pane in lazy:
             if pane not in self._fill_watched:
@@ -6258,7 +6284,11 @@ class FlowDash(Viewer):
             editing=interactive and showing_grid,
         )
         self._split_shown = split
-        self._tile_grid.param.update(editable=interactive, card=interactive)
+        self._tile_grid.param.update(
+            editable=interactive,
+            card=interactive,
+            compact_rows=self.settings.compact_rows and not interactive,
+        )
         self._sync_preview_band()
         canvas_host = "split" if split else "wiring" if showing_canvas else None
         self._canvas_host = canvas_host
@@ -9570,6 +9600,19 @@ class FlowDash(Viewer):
             dict(spec.min_size or {}),
             dict(spec.max_size or {}),
             lead=_is_title(item),
+        )
+
+    @staticmethod
+    def _has_natural_width(item: dict, view: Viewable) -> bool:
+        # These components stretch their outer Panel pane to frame the text,
+        # but the text itself has an intrinsic width.
+        if item["component_id"] in ("Widgets/KPI", "Text/Markdown", "Text/Notes", "Text/Heading"):
+            return True
+        return view.sizing_mode not in (
+            "stretch_width",
+            "stretch_both",
+            "scale_width",
+            "scale_both",
         )
 
     def _tile_bands(self) -> tuple[int, dict[str, float]]:

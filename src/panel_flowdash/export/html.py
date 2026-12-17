@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import base64
 import html
+import itertools
+import math
 from string import Template
 
+from panel_flowdash.auto_layout import TILE_GUTTER
 from panel_flowdash.export.document import (
     KPI,
     Block,
@@ -19,6 +22,7 @@ from panel_flowdash.export.document import (
     Table,
     Text,
 )
+from panel_flowdash.report import CompactGroup
 from panel_flowdash.ui.tokens import GUTTER, RADIUS, TYPE, WIDTH
 
 # The document is a reading column: the reading width with a gutter either side.
@@ -74,6 +78,10 @@ figcaption, .fd-caption { color: var(--fd-muted); font-size: ${small}; margin-to
   padding: 12px 16px;
   break-inside: avoid;
 }
+.fd-compact { container-type: inline-size; margin: 16px 0; }
+.fd-compact > div { display: grid; gap: ${tile_gap}px; }
+.fd-compact > div > div { min-width: 0; overflow-wrap: anywhere; }
+.fd-compact .fd-kpis { margin: 0; }
 .fd-kpi-label { color: var(--fd-muted); font-size: ${small}; }
 .fd-kpi-value { font-size: ${title_lg}; line-height: 1.2; }
 .fd-kpi-detail { color: var(--fd-muted); font-size: ${small}; }
@@ -100,6 +108,7 @@ pre { background: var(--fd-panel); padding: 12px; border-radius: ${radius_sm}px;
 }
 """).substitute(
     main_width=WIDTH["reading"] + 2 * GUTTER["wide"],
+    tile_gap=TILE_GUTTER,
     gutter=GUTTER["wide"],
     title_lg=TYPE["title-lg"].size,
     title_md=TYPE["title-md"].size,
@@ -163,7 +172,7 @@ def _table(block: Table) -> str:
     )
 
 
-def _block(block: Block, level: int) -> str:
+def _block(block: Block, level: int, groups: dict[str, CompactGroup]) -> str:
     if isinstance(block, Heading):
         tag = f"h{min(block.level + 1, 4)}"
         return f"<{tag}>{_e(block.text)}</{tag}>"
@@ -197,32 +206,40 @@ def _block(block: Block, level: int) -> str:
         title = f"<strong>{_e(block.title)}</strong><br>" if block.title else ""
         return f'<div class="fd-block fd-placeholder">{title}{_e(block.reason)}</div>'
     if isinstance(block, Section):
-        return _section(block, level)
+        return _section(block, level, groups)
     return ""
 
 
-def _blocks(blocks: list[Block], level: int) -> str:
-    """Render blocks, setting runs of KPIs side by side as the dashboard does."""
-    parts: list[str] = []
-    run: list[KPI] = []
-    for block in blocks:
+def _blocks(blocks: list[Block], level: int, groups: dict[str, CompactGroup]) -> str:
+    def row_kind(block):
+        if group := groups.get(getattr(block, "node", None)):
+            return group
         if isinstance(block, KPI):
-            run.append(block)
-            continue
-        if run:
-            parts.append(f'<div class="fd-kpis">{"".join(_kpi(k) for k in run)}</div>')
-            run = []
-        parts.append(_block(block, level))
-    if run:
-        parts.append(f'<div class="fd-kpis">{"".join(_kpi(k) for k in run)}</div>')
+            return "kpi"
+        return None
+
+    parts = []
+    for kind, group in itertools.groupby(blocks, key=row_kind):
+        if isinstance(kind, CompactGroup):
+            tiles = []
+            for _, tile in itertools.groupby(group, key=lambda b: b.node):
+                content = "".join(_block(b, level, groups) for b in tile)
+                tiles.append(f"<div>{content}</div>")
+            parts.append(
+                f'<div class="fd-compact"><div class="fd-group-{kind.index}">{"".join(tiles)}</div></div>'
+            )
+        elif kind == "kpi":
+            parts.append(f'<div class="fd-kpis">{"".join(_kpi(k) for k in group)}</div>')
+        else:
+            parts.extend(_block(block, level, groups) for block in group)
     return "\n".join(p for p in parts if p)
 
 
-def _section(section: Section, level: int) -> str:
+def _section(section: Section, level: int, groups: dict[str, CompactGroup]) -> str:
     classes = "fd-section fd-page-break" if section.page_break_before else "fd-section"
     tag = f"h{min(level + 1, 4)}"
     title = f"<{tag}>{_e(section.title)}</{tag}>" if section.title else ""
-    return f'<section class="{classes}">{title}\n{_blocks(section.blocks, level + 1)}</section>'
+    return f'<section class="{classes}">{title}\n{_blocks(section.blocks, level + 1, groups)}</section>'
 
 
 def provenance_html(document: ExportDocument) -> str:
@@ -241,15 +258,46 @@ def provenance_html(document: ExportDocument) -> str:
     )
 
 
+def _compact_css(group: CompactGroup) -> str:
+    """Match TileGrid's compactRows at each width of the reading column."""
+    selector = f".fd-group-{group.index}"
+    gap = TILE_GUTTER
+    rules = []
+    # Report blocks span the reading column. Saved dashboard percentages
+    # determine which tiles share a row, not how wide the report draws them.
+    columns = math.ceil((WIDTH["reading"] + gap) / (group.maximum + gap))
+    for n in range(1, columns + 1):
+        lower = max(group.maximum, (n - 1) * (group.maximum + gap) - gap)
+        minimum = n * (group.minimum + gap) - gap
+        # Counting from the end starts each full line in column one, so
+        # only the first line can be short.
+        rules.append(f"""
+@container (width > {lower:g}px) and (width >= {minimum}px) {{
+  {selector} {{
+    grid-template-columns: repeat({n}, minmax(0, {group.maximum}px));
+    justify-content: space-between;
+  }}
+  {selector} > * {{ grid-column: auto; }}
+  {selector} > :where(:nth-last-child({n}n)) {{ grid-column: 1; }}
+}}""")
+    return "".join(rules)
+
+
 def write_html(document: ExportDocument) -> str:
     """Return *document* as one self-contained HTML page, with a print stylesheet."""
-    body = _blocks(document.blocks, 1)
+    body = _blocks(document.blocks, 1, document.compact_groups)
+    styles = STYLESHEET
+    if document.compact_groups:
+        css = "".join(
+            _compact_css(group) for group in dict.fromkeys(document.compact_groups.values())
+        )
+        styles += f"@media screen {{{css}}}"
     return (
         "<!doctype html>\n"
         '<html lang="en">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f'<meta name="generator" content="{_e(document.provenance.generator)}">\n'
-        f"<title>{_e(document.title)}</title>\n<style>{STYLESHEET}</style>\n</head>\n"
+        f"<title>{_e(document.title)}</title>\n<style>{styles}</style>\n</head>\n"
         f'<body>\n<main>\n<h1 class="fd-title">{_e(document.title)}</h1>\n'
         f"{provenance_html(document)}\n{body}\n</main>\n</body>\n</html>\n"
     )

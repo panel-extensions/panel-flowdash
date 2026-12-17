@@ -173,6 +173,7 @@ def _tile_schema(names: dict[str, t.Any], *, framed: bool = True) -> dict[str, t
     properties = {
         "node": names,
         "width": {"type": "number", "exclusiveMinimum": 0, "maximum": 100},
+        "max_width": {"type": ["number", "null"], "exclusiveMinimum": 0},
         "height": {"type": "number", "exclusiveMinimum": 0},
         "visible": {"type": "boolean"},
     }

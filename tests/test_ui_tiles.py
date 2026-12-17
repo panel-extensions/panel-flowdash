@@ -227,6 +227,68 @@ class TestTileFrame:
     def test_setting_is_offered_in_the_settings_form(self, editor):
         assert {"tile_cards", "tile_titles"} <= set(editor._settings_view._extra_form._widgets)
 
+    def test_compact_rows_is_a_dashboard_setting(self):
+        editor = FlowDash(notifications=False)
+        editor.add_component("Widgets/KPI")
+        (tile,) = _view_tiles(editor).values()
+        assert not editor._tile_grid.compact_rows
+        assert "compact_rows" in editor._settings_view._extra_form._widgets
+        editor.settings.compact_rows = True
+        assert editor._tile_grid.compact_rows
+        assert tile.sizing_mode == "stretch_height"
+        assert "max_width" not in editor._tile_grid.layout[0]
+        assert "max_width" not in editor.layout[0]
+        assert not tile.titled
+        other = FlowDash(notifications=False)
+        other.load_model(editor.to_model())
+        assert other.settings.compact_rows
+        other.load_model(AssetModel(asset_id="b", user_id="u", title="B"))
+        assert not other.settings.compact_rows
+
+    @pytest.mark.parametrize(
+        ("sizing", "width", "natural"),
+        [
+            (None, None, True),
+            ("fixed", 195, True),
+            ("stretch_height", 190, True),
+            ("stretch_width", None, False),
+            ("scale_both", 180, False),
+        ],
+    )
+    def test_compact_frame_follows_content_sizing(self, sizing, width, natural):
+        @register(page=False, component=True)
+        def output(config):
+            return pn.pane.Markdown("42", sizing_mode=sizing, width=width)
+
+        editor = FlowDash({"Test/output": output}, notifications=False, compact_rows=True)
+        editor.add_component("Test/output")
+        (tile,) = _view_tiles(editor).values()
+        assert tile.sizing_mode == ("stretch_height" if natural else "stretch_both")
+        assert all("max_width" not in entry for entry in editor.layout)
+
+    @pytest.mark.parametrize("component", ["Text/Markdown", "Text/Notes", "Text/Heading"])
+    def test_compact_text_has_no_synthetic_cap(self, component):
+        editor = FlowDash(notifications=False, compact_rows=True)
+        editor.add_component(component)
+        (tile,) = _view_tiles(editor).values()
+        assert tile.sizing_mode == "stretch_height"
+        assert "max_width" not in editor._tile_grid.layout[0]
+
+    def test_explicit_compact_limit_survives_saving_and_toggling(self):
+        editor = FlowDash(notifications=False, editable=False, compact_rows=True)
+        editor.import_dashboard("""\
+flowdash: 1
+title: Totals
+nodes:
+  a: {component: Widgets/KPI, position: [0, 0]}
+layout:
+  tiles:
+  - {node: a, width: 100, max_width: 210}
+""")
+        assert editor._tile_grid.layout[0]["max_width"] == 210
+        editor.settings.compact_rows = False
+        assert editor.to_model().tile_layout[0]["max_width"] == 210
+
     def test_arranging_leaves_the_frame_to_the_grid(self, editor):
         instance_id = editor.add_component("Test/source")
         editor.mode = "dashboard"

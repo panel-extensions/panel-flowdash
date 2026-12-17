@@ -1,5 +1,7 @@
 """Unit tests for the tile grid's gutter and the width bounds tiles carry for it."""
 
+import re
+
 import panel as pn
 
 from panel_flowdash.editor import FlowDash
@@ -15,8 +17,10 @@ def test_the_gutter_is_the_dense_surface_step():
 def test_the_grid_puts_one_gutter_between_tiles_and_at_its_edge():
     grid = FlowDash(notifications=False)._tile_grid
     assert grid.gap == TILE_GUTTER
+    rules = re.findall(r"([^{}]*)\{([^{}]*)\}", "\n".join(map(str, grid.stylesheets)))
     assert not any(
-        "muuri-grid-item" in str(sheet) and "margin" in str(sheet) for sheet in grid.stylesheets
+        "muuri-grid-item" in selector and re.search(r"(^|[;\s])margin(-[a-z]+)?\s*:", body)
+        for selector, body in rules
     )
 
 

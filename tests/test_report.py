@@ -521,6 +521,57 @@ class TestOps:
 
 
 class TestReportView:
+    def test_compact_groups_restart_after_sections_and_page_breaks(self, editor):
+        editor.set_report(
+            {
+                "blocks": [
+                    {"node": "intro"},
+                    {"group": "regional"},
+                    {"node": "pick"},
+                ]
+            }
+        )
+        editor.settings.compact_rows = True
+        editor.editable = False
+        editor.surface = "report"
+        view = editor.report_view
+        view.sync()
+        first, section, last = view._blocks.objects
+        assert first.objects == [view._node_wrappers["intro"]]
+        assert "fd-report-section" in section.css_classes
+        assert last.objects == [view._node_wrappers["pick"]]
+        editor.set_report({"blocks": [{"node": "intro"}, {"node": "pick", "page_break": True}]})
+        view.sync()
+        assert len(view._blocks.objects) == 2
+        editor.settings.compact_rows = False
+        view.sync()
+        assert view._blocks.objects == [view._node_wrappers[i] for i in ("intro", "pick")]
+
+    def test_compact_group_spans_rows_of_different_tile_kinds(self):
+        editor = FlowDash(notifications=False, editable=False, compact_rows=True)
+        editor.import_dashboard("""\
+flowdash: 1
+title: Totals
+nodes:
+  a: {component: Widgets/KPI, position: [0, 0]}
+  b: {component: Widgets/KPI, position: [300, 0]}
+  c: {component: Text/Markdown, config: {text: Last quarter}, position: [600, 0]}
+layout:
+  tiles:
+  - {node: a, width: 50}
+  - {node: b, width: 50}
+  - {node: c, width: 100}
+""")
+        editor.surface = "report"
+        view = editor.report_view
+        view.sync()
+        (row,) = view._blocks.objects
+        assert row.objects == [view._node_wrappers[i] for i in "abc"]
+        assert row.compact_rows
+        assert all("max_width" not in entry for entry in row.layout)
+        view.sync()
+        assert view._blocks.objects == [row]
+
     def test_values_are_marked_as_chips_and_stay_literal(self, editor):
         html = render_report_text(editor, "In {{ m.label }} x", value_class="v")
         assert html == '<p>In <span class="v">&lt;b&gt;EMEA&lt;/b&gt;</span> x</p>\n'

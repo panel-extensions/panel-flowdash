@@ -32,10 +32,14 @@ import panel as pn
 import param
 from panel.custom import JSComponent
 from panel.viewable import Viewable, Viewer
+from panel_tiles import TileGrid
 
+from panel_flowdash.auto_layout import TILE_GUTTER
 from panel_flowdash.global_filters import filter_label
 from panel_flowdash.report import (
+    CompactGroup,
     block_kind,
+    compact_groups,
     control_text,
     dashboard_nodes,
     group_members,
@@ -571,6 +575,7 @@ class ReportView(Viewer):
         self._resize = BlockResize(on_resize=self._resize_block, sized_class=SIZED_CLASS)
         self._open_text: int | None = None
         self._authoring = False
+        self._compact_groups: dict[str, CompactGroup] = {}
         self._export = editor._report_export
         self._edit_button = pn.ui.Button(
             label="Edit report",
@@ -672,6 +677,7 @@ class ReportView(Viewer):
             ["ask_report", "ask_report_models", "read_only"],
         )
         self._sync_ask_controls()
+        editor.settings.param.watch(self.schedule, "compact_rows")
         editor._flow.param.watch(self._on_canvas_selection, "selection")
         # A node's provenance can come to warn about its numbers after a run, which its caption
         # says. The view lives as long as the editor, so the listener is never removed.
@@ -929,6 +935,7 @@ class ReportView(Viewer):
         if self._ask_state is not None and self._ask_dashboard_id != dashboard_id:
             self._cancel_ask(relayout=False)
         authoring = self._authoring = editing
+        self._compact_groups = {} if editing else compact_groups(editor, resolved)
         self._edit_button.visible = not editing and not editor.read_only
         self._title.object = escape_markdown(resolved.title)
         self._title.visible = not authoring
@@ -973,7 +980,7 @@ class ReportView(Viewer):
                             objects.append(self._block_how_made_row(block, turn))
                 except Exception:
                     logger.exception("Could not show a report block: %r", block)
-            objects = self._row_kpis(objects, list(self._blocks.objects))
+            objects = self._rows(objects, list(self._blocks.objects))
             if not objects:
                 objects = [self._caption(EMPTY_TEXT)]
             self._blocks.objects = objects
@@ -1293,6 +1300,7 @@ class ReportView(Viewer):
             warning,
             block.get("height"),
             tile_layout.tile_entry(editor, instance_id).get("height"),
+            instance_id in self._compact_groups,
         )
         cached = self._wrappers.get(key)
         if cached is not None:
@@ -1330,6 +1338,18 @@ class ReportView(Viewer):
         else:
             wrapper = self._section(
                 *objects, step=3, css_classes=classes, stylesheets=[stylesheet("report-selected")]
+            )
+        if instance_id in self._compact_groups:
+            # Paper and Column inherit horizontal stretching from their children.
+            # Give TileGrid a cell it can measure independently of that sizing.
+            minimum = editor._tile_box(item).min_size.get("width")
+            wrapper = pn.FlexBox(
+                wrapper,
+                margin=0,
+                sizing_mode=None,
+                min_width=minimum + TILE_GUTTER if minimum else None,
+                css_classes=["fd-report-cell"],
+                stylesheets=[stylesheet("report-selected")],
             )
         wrapper.tags = [kind]
         self._wrappers[key] = wrapper
@@ -1536,51 +1556,78 @@ class ReportView(Viewer):
             return self._caption("No value yet.")
         return pn.panel(param.bind(show, state.param[port]), sizing_mode="stretch_width", margin=0)
 
-    def _row_kpis(
+    def _rows(
         self, objects: list[Viewable], existing: list[Viewable] | None = None
     ) -> list[Viewable]:
-        """Set consecutive KPI blocks side by side, as the dashboard shows them."""
+        """Keep the usual KPI strips outside compact groups."""
+        nodes = {
+            wrapper: iid
+            for iid, wrapper in self._node_wrappers.items()
+            if iid in self._compact_groups
+        }
         rows: list[Viewable] = []
-        run: list[Viewable] = []
         existing_rows = {
             tuple(id(child) for child in obj.objects): obj
             for obj in (existing or ())
-            if isinstance(obj, pn.FlexBox) and "fd-report-kpis" in obj.css_classes
+            if isinstance(obj, (pn.FlexBox, TileGrid)) and "fd-report-kpis" in obj.css_classes
         }
 
-        def flush():
-            if len(run) > 1:
+        def row_kind(obj):
+            if obj in nodes:
+                return self._compact_groups[nodes[obj]]
+            if "kpi" in obj.tags:
+                return "kpi"
+            return None
+
+        for kind, group in itertools.groupby(objects, key=row_kind):
+            run = list(group)
+            if kind is None or (kind == "kpi" and len(run) == 1):
+                rows.extend(run)
+                continue
+            key = tuple(id(obj) for obj in run)
+            row = existing_rows.get(key)
+            if isinstance(kind, CompactGroup):
+                # The report starts with one block per line, regardless of the
+                # percentages that determined group membership on the dashboard.
+                layout = []
                 for obj in run:
-                    if obj.styles.get("flex") != "1 1 140px" or obj.styles.get("min-width") != "0":
-                        obj.styles = {**obj.styles, "flex": "1 1 140px", "min-width": "0"}
-                key = tuple(id(obj) for obj in run)
-                row = existing_rows.get(key)
+                    entry = tile_layout.tile_entry(self.editor, nodes[obj])
+                    spec = {"width": 100}
+                    if "max_width" in entry:
+                        spec["max_width"] = entry["max_width"]
+                    layout.append(spec)
                 if row is None:
-                    row = pn.FlexBox(
-                        *run,
-                        flex_wrap="wrap",
-                        align_items="stretch",
-                        gap="12px",
+                    row = TileGrid(
+                        objects=run,
+                        layout=layout,
+                        layout_mode="rows",
+                        compact_rows=True,
+                        card=False,
+                        editable=False,
+                        gap=TILE_GUTTER,
                         margin=0,
                         sizing_mode="stretch_width",
+                        stylesheets=[stylesheet("grid-content")],
                         css_classes=["fd-report-kpis"],
                     )
+                elif row.layout != layout:
+                    row.layout = layout
                 rows.append(row)
-            else:
-                rows.extend(run)
-            run.clear()
-
-        for obj in objects:
-            if "kpi" in (getattr(obj, "tags", None) or []):
-                run.append(obj)
                 continue
-            flush()
-            if isinstance(obj, pn.Column) and "fd-report-section" in obj.css_classes:
-                desired = self._row_kpis(list(obj.objects), list(obj.objects))
-                if list(obj.objects) != desired:
-                    obj.objects = desired
-            rows.append(obj)
-        flush()
+            for obj in run:
+                if obj.styles.get("flex") != "1 1 140px" or obj.styles.get("min-width") != "0":
+                    obj.styles = {**obj.styles, "flex": "1 1 140px", "min-width": "0"}
+            if row is None:
+                row = pn.FlexBox(
+                    *run,
+                    flex_wrap="wrap",
+                    align_items="stretch",
+                    gap="12px",
+                    margin=0,
+                    sizing_mode="stretch_width",
+                    css_classes=["fd-report-kpis"],
+                )
+            rows.append(row)
         return rows
 
     def _group(self, group_id: str) -> list[Viewable]:
@@ -1597,7 +1644,7 @@ class ReportView(Viewer):
         cached = self._group_sections.get(group_id)
         if cached is None:
             heading = self._heading(title, 1)
-            body = members if self._authoring else self._row_kpis(members)
+            body = members if self._authoring else self._rows(members)
             section = self._section(
                 heading,
                 *body,
@@ -1607,7 +1654,7 @@ class ReportView(Viewer):
             return [section]
         section, heading = cached
         self._sync_heading(heading, title)
-        body = members if self._authoring else self._row_kpis(members, list(section.objects[1:]))
+        body = members if self._authoring else self._rows(members, list(section.objects[1:]))
         objects = [heading, *body]
         if list(section.objects) != objects:
             section.objects = objects
@@ -1654,7 +1701,7 @@ class ReportView(Viewer):
             meta_row = pn.FlexBox(*meta, align_items="center", gap="8px", margin=0)
             header = self._section(heading, meta_row, step=2)
             empty = self._caption("The nodes this request made are no longer here.")
-            body = nodes if self._authoring else self._row_kpis(nodes)
+            body = nodes if self._authoring else self._rows(nodes)
             section = self._section(
                 header,
                 *(body or [empty]),
@@ -1682,7 +1729,7 @@ class ReportView(Viewer):
             if made_by_agent is not None:
                 meta.append(self._how_made_button(made_by_agent))
             cached["meta"].objects = meta
-        body = nodes if self._authoring else self._row_kpis(nodes, list(section.objects[1:]))
+        body = nodes if self._authoring else self._rows(nodes, list(section.objects[1:]))
         objects = [cached["header"], *(body or [cached["empty"]])]
         if list(section.objects) != objects:
             section.objects = objects

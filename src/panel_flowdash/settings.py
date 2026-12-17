@@ -66,6 +66,15 @@ class DashboardSettings(param.Parameterized):
         value in one line. Defaults to the editor's ``node_previews``.""",
     )
 
+    compact_rows = param.Boolean(
+        default=False,
+        label="Compact rows",
+        doc="""
+        Fit tiles to their content or layout width limit. Each group starts
+        with any short line, aligned left. Rows with stretching charts or
+        tables keep their original widths.""",
+    )
+
     tile_cards = param.Boolean(
         default=True,
         label="Show tiles as cards",

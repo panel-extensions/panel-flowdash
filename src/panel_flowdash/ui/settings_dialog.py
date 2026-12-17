@@ -33,6 +33,7 @@ DEDICATED_SETTINGS = ("description", "refresh_period", "viewers_can_inspect")
 # Shorter labels for the generic form, which shows them as switches.
 TILE_SETTINGS = {
     "node_previews": "Preview values on the canvas",
+    "compact_rows": "Compact rows",
     "tile_cards": "Frame tiles",
     "tile_titles": "Show tile titles",
 }

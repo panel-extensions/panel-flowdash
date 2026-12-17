@@ -826,6 +826,8 @@ class _Builder:
                 if editor._tile_box(item).kind == "kpi":
                     blocks = _kpi_from(blocks)
         for b in blocks:
+            if isinstance(b, Heading) and instance_id not in self.compact_groups:
+                continue
             if getattr(b, "node", None) is None and hasattr(b, "node"):
                 b.node = name
         if (warning := editor.provenance_warning(instance_id)) is not None:
@@ -838,7 +840,8 @@ class _Builder:
             if isinstance(last, (Chart, Table, Image)) and not last.caption:
                 last.caption = caption
             else:
-                blocks.append(Text(f"*{markdown_text(caption)}*"))
+                node = name if instance_id in self.compact_groups else None
+                blocks.append(Text(f"*{markdown_text(caption)}*", node=node))
         return blocks
 
     def _shows_table(self, item: dict, block: t.Mapping) -> bool:
@@ -854,10 +857,19 @@ class _Builder:
         return None
 
     def build(self) -> ExportDocument:
-        from panel_flowdash.report import block_kind, group_members, report_blocks, turn_outputs
+        from panel_flowdash.report import (
+            block_kind,
+            compact_groups,
+            group_members,
+            report_blocks,
+            turn_outputs,
+        )
 
         editor = self.editor
         resolved = report_blocks(editor)
+        self.compact_groups = (
+            compact_groups(editor, resolved, static=True) if self.format in (None, "html") else {}
+        )
         body = {b["node"] for b in resolved.blocks if "node" in b}
         filters = [iid for iid in resolved.filters if iid not in body]
         self.used.update(filters)
@@ -910,7 +922,10 @@ class _Builder:
                 add(self.turn(turn, turn_outputs))
         close()
         return ExportDocument(
-            title=resolved.title, provenance=self.provenance(filters), blocks=top
+            title=resolved.title,
+            provenance=self.provenance(filters),
+            blocks=top,
+            compact_groups={self.names[iid]: group for iid, group in self.compact_groups.items()},
         )
 
     def turn(self, turn, turn_outputs) -> list[Block]:

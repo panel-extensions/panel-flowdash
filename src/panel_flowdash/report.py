@@ -30,12 +30,15 @@ import copy
 import datetime as dt
 import decimal
 import fractions
+import itertools
 import logging
+import math
 import re
 import typing as t
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 
+from panel_flowdash.auto_layout import pack_rows
 from panel_flowdash.groups import GroupError, check_group_id
 from panel_flowdash.port_types import conversion, convert_value, table_conversion
 from panel_flowdash.text_fill import (
@@ -504,6 +507,94 @@ def shows_table(editor: FlowDash, item: dict, block: Mapping) -> bool:
     # A chart on an untyped output, e.g. a HoloViews image, is shown as the view draws it.
     state = editor.graph.get_state(item["instance_id"])
     return describe_object(getattr(state, spec.outputs[0].name, None)) is None
+
+
+@dataclass(frozen=True)
+class CompactGroup:
+    """Declared width constraints for a group of report tiles, excluding gaps."""
+
+    index: int
+    minimum: int
+    maximum: int
+
+
+def compact_groups(
+    editor: FlowDash, report: ResolvedReport, *, static: bool = False
+) -> dict[str, CompactGroup]:
+    """Group consecutive width-limited rows within each run of nodes, group or turn."""
+    if not editor.settings.compact_rows:
+        return {}
+    items = {
+        item["instance_id"]: (item, view)
+        for item, view in zip(editor._tile_items, editor._tile_objects, strict=True)
+    }
+    layout = {entry["instance_id"]: entry for entry in editor.layout}
+    groups = {}
+    seen = set()
+
+    def add(nodes):
+        entries = []
+        limits = {}
+        for iid, block in nodes.items():
+            if iid in seen or iid not in items:
+                continue
+            seen.add(iid)
+            item, view = items[iid]
+            entry = layout.get(iid, {"instance_id": iid})
+            entries.append(entry)
+            box = editor._tile_box(item)
+            minimum = max(100, box.min_size.get("width", 0))
+            if "max_width" in entry:
+                cap = entry["max_width"]
+                if isinstance(cap, (int, float)) and 0 < cap < math.inf:
+                    limits[iid] = (minimum, cap)
+            elif editor._has_natural_width(item, view) and not shows_table(editor, item, block):
+                # Static HTML has no live pane to measure. Use its declared width,
+                # falling back to the component's hints or the HTML card basis.
+                width = (
+                    view.width
+                    or view.max_width
+                    or box.default_size.get("width")
+                    or box.max_size.get("width")
+                )
+                if static and not width and box.kind == "text":
+                    # Only short, single-line text is likely to fit in a card.
+                    config = item.get("config") or {}
+                    lines = (str(config.get(key, "")) for key in ("text", "subtitle"))
+                    if item["component_id"] == "Text/Divider" or any(
+                        len(line) > 100 or "\n" in line for line in lines
+                    ):
+                        continue
+                width = width or 160
+                width = min(width, box.max_size.get("width", width))
+                limits[iid] = (max(minimum, width), None)
+
+        rows = [[entry["instance_id"] for entry, _ in row] for row in pack_rows(entries)]
+        for capped, run in itertools.groupby(rows, key=lambda row: all(i in limits for i in row)):
+            if not capped:
+                continue
+            ids = [iid for row in run for iid in row]
+            bounds = [limits[iid] for iid in ids]
+            natural = max((w for w, cap in bounds if cap is None), default=math.inf)
+            ceiling = min((cap for _, cap in bounds if cap is not None), default=math.inf)
+            cap = min(natural, ceiling)
+            group = CompactGroup(len(groups), min(cap, max(w for w, _ in bounds)), cap)
+            groups.update(dict.fromkeys(ids, group))
+
+    nodes = {}
+    for block in report.blocks:
+        kind = block_kind(block)
+        if nodes and (kind != "node" or block.get("page_break")):
+            add(nodes)
+            nodes = {}
+        if kind == "node":
+            nodes.setdefault(block["node"], block)
+        elif kind == "group":
+            add(dict.fromkeys(group_members(editor, block["group"]), block))
+        elif kind == "turn":
+            add(dict.fromkeys(turn_outputs(editor, block["turn"]), block))
+    add(nodes)
+    return groups
 
 
 def report_blocks(editor: FlowDash) -> ResolvedReport:

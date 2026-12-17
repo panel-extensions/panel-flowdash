@@ -504,6 +504,9 @@ class _Checker:
                         f"{path}.width",
                         f"is a percentage of the row, between 0 and 100, got {width}.",
                     )
+                cap = tile.get("max_width")
+                if cap is not None and cap <= 0:
+                    self.error(f"{path}.max_width", f"must be a positive pixel width, got {cap}.")
                 height = tile.get("height")
                 if height is not None and height <= 0:
                     self.error(f"{path}.height", f"must be a positive pixel height, got {height}.")

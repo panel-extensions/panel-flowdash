@@ -36,6 +36,7 @@ from panel_flowdash.export import (
 from panel_flowdash.export.build import PENDING_TEXT, RESTRICTED_TEXT
 from panel_flowdash.node_actions import Provenance
 from panel_flowdash.ui.report_view import BLOCK_HEIGHT
+from panel_flowdash.ui.tile_layout import update_tile
 
 SECRET = "sk-live-0123456789abcdef"
 
@@ -105,6 +106,7 @@ class bars(pn.viewable.Viewer):
         return pn.Column(
             pn.ui.Typography("Sales by region", variant="subtitle2"),
             pn.pane.Vega(pn.bind(_spec, self.param.frame)),
+            sizing_mode="stretch_width",
         )
 
 
@@ -643,6 +645,92 @@ class TestWriters:
         assert "<th>region</th>" in page and "First 50 of 60 rows." in page
         assert '<div class="fd-kpi-value">$1,234.60</div>' in page
         assert "Generated " in page and "<script" not in page
+
+    def test_a_heading_and_subtitle_share_one_width_limit(self):
+        editor = FlowDash(notifications=False, compact_rows=True)
+        editor.import_dashboard("""\
+flowdash: 1
+title: Results
+nodes:
+  title: {component: Text/Heading, position: [0, 0], config: {text: Revenue, subtitle: Monthly}}
+report:
+  blocks:
+  - node: title
+    caption: Preliminary
+""")
+        document = build_document(editor, "html")
+        assert set(document.compact_groups) == {"title"}
+        assert {block.node for block in document.blocks} == {"title"}
+        page = export_report(editor, "html").data.decode()
+        assert page.count('class="fd-compact"') == 1
+        assert "Revenue" in page and "Monthly" in page and "Preliminary" in page
+
+    @pytest.mark.parametrize(
+        ("component", "config"),
+        [
+            ("Text/Notes", {"text": "Revenue grew in all regions. " * 15}),
+            ("Text/Markdown", {"text": "First quarter\nSecond quarter"}),
+            ("Text/Heading", {"text": "Results", "subtitle": "By region and quarter " * 6}),
+        ],
+    )
+    def test_static_html_keeps_long_or_multiline_text_out_of_kpi_rows(self, component, config):
+        editor = FlowDash(notifications=False, compact_rows=True)
+        editor.import_dashboard(f"""\
+flowdash: 1
+title: Results
+nodes:
+  a: {{component: Widgets/KPI, position: [0, 0]}}
+  b: {{component: Widgets/KPI, position: [300, 0]}}
+  note: {{component: {component}, position: [0, 200], config: {json.dumps(config)}}}
+layout:
+  tiles:
+  - {{node: a, width: 50}}
+  - {{node: b, width: 50}}
+  - {{node: note, width: 100}}
+""")
+        groups = build_document(editor, "html").compact_groups
+        assert set(groups) == {"a", "b"}
+        assert groups["a"] == groups["b"]
+
+        update_tile(editor, "note", max_width=240)
+        groups = build_document(editor, "html").compact_groups
+        assert groups["a"] == groups["b"] == groups["note"]
+        assert groups["note"].maximum == 240
+
+    def test_static_html_uses_the_widest_declared_width_unless_capped(self):
+        @register(page=False, component=True)
+        def fixed(config):
+            return pn.pane.Markdown("42", width=315)
+
+        editor = FlowDash({"Test/Fixed": fixed}, notifications=False, compact_rows=True)
+        editor.import_dashboard("""\
+flowdash: 1
+title: Results
+nodes:
+  a: {component: Widgets/KPI, position: [0, 0]}
+  b: {component: Test/Fixed, position: [300, 0]}
+  c: {component: Text/Notes, position: [600, 0]}
+layout:
+  tiles:
+  - {node: a, width: 100}
+  - {node: b, width: 100}
+  - {node: c, width: 100}
+""")
+        groups = build_document(editor, "html").compact_groups
+        assert groups["a"] == groups["b"] == groups["c"]
+        assert groups["a"].minimum == groups["a"].maximum == 315
+        update_tile(editor, "c", max_width=200)
+        groups = build_document(editor, "html").compact_groups
+        assert groups["a"].minimum == groups["a"].maximum == 200
+
+    def test_compact_groups_restart_after_a_chart_in_static_html(self, editor):
+        editor.set_report({"blocks": [{"node": "note"}, {"node": "bars"}, {"node": "kpi"}]})
+        editor.settings.compact_rows = True
+        page = export_report(editor, "html").data.decode()
+        assert page.count('class="fd-compact"') == 2
+        assert "<script" not in page
+        editor.settings.compact_rows = False
+        assert 'class="fd-compact"' not in export_report(editor, "html").data.decode()
 
     def test_markdown(self, editor):
         text = export_report(editor, "md", include_pending=True).data.decode()
