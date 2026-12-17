@@ -1832,7 +1832,15 @@ def create_asset(
     from_current: bool = True,
     title: str | None = None,
 ) -> str:
-    """Create and open the other kind of asset after approval."""
+    """Create and open the other kind of asset after approval.
+
+    Args:
+        kind: "report" from a dashboard or "dashboard" from a report.
+        from_current: Copy the open asset's graph and views by default. Set to
+            False to start with a blank asset.
+        title: Name for the new asset. Defaults to the current title followed
+            by the new kind for a copy, or "Untitled" for a blank asset.
+    """
     if not ctx.tool_call_approved:
         raise ApprovalRequired()
     deps = ctx.deps
