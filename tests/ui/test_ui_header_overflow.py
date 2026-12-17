@@ -86,7 +86,7 @@ def _serve(page, server, width, edit):
     if edit:
         expect(page.get_by_text("All changes saved")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     else:
-        page.locator(".flowdash-tile").filter(visible=True).first.wait_for()
+        page.get_by_text("output chart tile").first.wait_for()
 
 
 def _button(page, name):
