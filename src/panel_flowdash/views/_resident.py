@@ -65,10 +65,9 @@ const tests = control.tags.map(({field, y, op, values, closed, types}) => {
 """
 
 
-def highlight_rows(view, predicates, update):
-    """Send geometry to resident columns or query just a flag for the displayed prefix."""
+def prepare_highlights(view, predicates):
+    """Validate resident predicates before queuing any asynchronous flag query."""
     resident = NarwhalsQueryable(view._last_frame)
-    source = view._last_queryable
     local, remote = [], []
     for p in predicates:
         if p.op == "within" and any(f in view._projected_out for f in p.fields):
@@ -76,27 +75,41 @@ def highlight_rows(view, predicates, update):
         else:
             local.append(p)
     prepared, errors = resident._prepare_predicates(local)
-    ready = [p for p, _ in prepared]
-    if remote and not isinstance(source, NarwhalsQueryable):
-        update(ready, None)
-        return {p.field: "this source cannot supply a selection flag" for p in remote} | {
-            e.column: e.reason for e in errors
-        }
-    if remote:
-        limit = len(view._last_frame)
-        flags, skipped = source._prepare_predicates(remote)
-        errors.extend(skipped)
-        if flags:
+    return [p for p, _ in prepared], remote, {e.column: e.reason for e in errors}
 
-            def fetch():
-                prefix = NarwhalsQueryable(source.frame.head(limit))
-                frame, selected = prefix._match_frame(flags)
-                matches = frame.select(selected.fill_null(False).alias("__selected"))
-                if prefix.is_lazy:
-                    matches = matches.collect()
-                return matches["__selected"].to_list()
 
-            view._query(source, fetch, lambda mask: update(ready, mask))
-            return {e.column: e.reason for e in errors}
-    update(ready, None)
-    return {e.column: e.reason for e in errors}
+def highlight_rows(view, remote, update):
+    """Query just a flag for the displayed prefix when coordinates aren't resident."""
+    if not remote:
+        update(None)
+        return {}
+    source = view._last_queryable
+    # The flag is joined by position. Views with a _sort_order (Table) must
+    # not use the unsorted source prefix, even if the source order is stable.
+    if (
+        not isinstance(source, NarwhalsQueryable)
+        or view._sort_order(view._last_spec)
+        or (
+            source.frame.implementation.is_duckdb()
+            and not source._duckdb_scalar("current_setting('preserve_insertion_order')")
+        )
+    ):
+        update(None)
+        return {p.field: "this source cannot supply a selection flag" for p in remote}
+
+    limit = len(view._last_frame)
+    flags, skipped = source._prepare_predicates(remote)
+
+    def fetch():
+        prefix = NarwhalsQueryable(source.frame.head(limit))
+        frame, selected = prefix._match_frame(flags)
+        matches = frame.select(selected.fill_null(False).alias("__selected"))
+        if prefix.is_lazy:
+            matches = matches.collect()
+        return matches["__selected"].to_list()
+
+    if flags:
+        view._query(source, fetch, update)
+    else:
+        update(None)
+    return {e.column: e.reason for e in skipped}

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import narwhals as nw
+import numpy as np
 import pandas as pd
 import panel as pn
 import param
@@ -304,6 +305,7 @@ def test_within_round_trip_and_push_down(backend_frame, shape, years):
     assert "within" in q.predicate_ops()
     p = Predicate("year", "within", (shape,), y="mw")
     assert p.fields == ("year", "mw")
+    assert "closed" not in p.to_dict()
     selection = Selection((p,))
     assert selection.fields == ["year", "mw"]
     restored = Selection.from_dict(json.loads(json.dumps(selection.to_dict())))
@@ -337,6 +339,24 @@ def test_duckdb_within_uses_loaded_extension_and_quotes_columns(spatial):
         assert filtered.to_native().fetchall() == [(1.0, 1)]
 
 
+def test_duckdb_portable_sql_handles_large_polygon():
+    duckdb = pytest.importorskip("duckdb")
+    angles = np.linspace(0, 2 * np.pi, 2000, endpoint=False)
+    ring = np.column_stack((np.cos(angles), np.sin(angles)))
+    with duckdb.connect() as con:
+        q = as_queryable(con.sql("SELECT * FROM (VALUES (0, 0), (1, 0), (2, 0)) t(x, y)"))
+        filtered, skipped = q.apply_filters([Predicate("x", "within", Polygon(ring), y="y")])
+        assert not skipped
+        assert filtered.to_native().fetchall() == [(0, 0)]
+
+
+def test_polygon_limits_total_edges_across_rings():
+    angles = np.linspace(0, 2 * np.pi, 1025, endpoint=False)
+    ring = np.column_stack((np.cos(angles), np.sin(angles)))
+    with pytest.raises(ValueError, match="2048"):
+        Polygon([ring, ring + 3])
+
+
 def test_duckdb_fractional_edges_do_not_overflow_integer_coordinates():
     duckdb = pytest.importorskip("duckdb")
     with duckdb.connect() as con:
@@ -351,6 +371,16 @@ def test_duckdb_fractional_edges_do_not_overflow_integer_coordinates():
         filtered, skipped = q.apply_filters([Predicate("x", "within", polygon, y="y")])
         assert not skipped
         assert filtered.to_native().fetchall() == [(4000, 500)]
+
+
+def test_lazy_ibis_does_not_advertise_within(monkeypatch):
+    pl = pytest.importorskip("polars")
+    q = as_queryable(pl.LazyFrame({"x": [1], "y": [2]}))
+    monkeypatch.setattr(nw.LazyFrame, "implementation", nw.Implementation.IBIS)
+    assert "within" not in q.predicate_ops()
+    filtered, skipped = q.apply_filters([Predicate("x", "within", Box(0, 0, 2, 2), y="y")])
+    assert filtered is q
+    assert skipped == [UnappliedFilter("x", "this source cannot test points within a shape")]
 
 
 def test_within_refused_without_backend_opt_in():
@@ -383,6 +413,12 @@ def test_within_mask_skips_nulls_edges_and_outside_bbox(monkeypatch):
             [Predicate("x", "within", p.values, y=y)]
         )
         assert skipped[0].column == y
+
+
+@pytest.mark.parametrize("shape", [{"type": "Box"}, {"type": "Circle", "coordinates": None}])
+def test_malformed_saved_shape_raises_value_error(shape):
+    with pytest.raises(ValueError, match="Malformed selection shape"):
+        Predicate.from_dict({"field": "x", "y": "y", "op": "within", "values": [shape]})
 
 
 def test_within_rejects_malformed_shapes_and_fields():

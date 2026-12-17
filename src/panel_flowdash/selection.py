@@ -29,7 +29,7 @@ import panel as pn
 import param
 from panel.viewable import Viewer
 
-from panel_flowdash.geometry import Polygon, simplify_lasso
+from panel_flowdash.geometry import simplify_lasso
 from panel_flowdash.port_types import register_port_type
 from panel_flowdash.queryable import Predicate
 from panel_flowdash.registry import register
@@ -548,12 +548,12 @@ def from_geometry(event, x: str, y: str, *, source: str | None = None, key: str 
     return Selection(source=source, unsupported=f"Unknown selection geometry {kind!r}.")
 
 
-def _lasso(points, x, y, source, viewport=None):
+def _lasso(points, x, y, source, viewport=()):
     points = tuple(points)
     if len(points) < 3:
         return Selection(source=source)
     try:
-        shape = Polygon(points) if viewport is None else simplify_lasso(points, *viewport)
+        shape = simplify_lasso(points, *viewport)
     except ValueError as exc:
         return Selection(source=source, unsupported=f"Invalid lasso: {exc}")
     return Selection((Predicate(x, "within", (shape,), y=y),), source)
@@ -571,11 +571,13 @@ def from_holoviews(
     values of *key*: by default the element's first key dimension when it is
     categorical and its values are unique, such as the categories of
     ``Bars``, and the rows' positions otherwise, which filters refuse. A
-    Lasso supplies a polygon in data coordinates. Pass viewport=(x_range,
-    y_range, width, height) to simplify it to one pixel. SelectionXY supplies
-    ranges or explicit categories. For a
-    ``DynamicMap``, the element it shows last is used, and for an
-    ``Overlay`` its layer, if the layers agree on their dimensions. On
+    Lasso supplies a polygon in data coordinates. Pass ``viewport=(x_range,
+    y_range, width, height)`` to simplify it to one pixel. Otherwise each axis
+    spans 1000 pixels over its declared range or the lasso's extent.
+    Use :func:`from_geometry` for plain Bokeh geometry events. SelectionXY
+    supplies ranges or explicit categories. For a ``DynamicMap``, the element
+    it shows last is used, and for an ``Overlay`` its layer, if the layers
+    agree on their dimensions. On
     ``Bars`` and ``Histogram`` the y axis is a measure per group, so a
     ``BoundsXY`` box keeps only its x range and ``BoundsY`` is unsupported.
     """
@@ -583,19 +585,20 @@ def from_holoviews(
     element = _element(element if element is not None else getattr(stream, "source", None))
     if isinstance(element, str):
         return Selection(source=source, unsupported=element)
-    if name == "Lasso" or isinstance(stream, dict):
+    if name == "Lasso":
         if (
             element is None
             or len(_dims(element)) < 2
             or type(element).__name__ in _AGGREGATING_ELEMENTS
         ):
             return Selection(source=source, unsupported="A lasso needs two data dimensions.")
-        x, y = _dims(element)[:2]
-        if isinstance(stream, dict):
-            return from_geometry(stream, x, y, key=key, source=source)
         if stream.geometry is None:
             return Selection(source=source)
-        return _lasso(stream.geometry, x, y, source, viewport)
+        x, y = (*element.kdims, *element.vdims)[:2]
+        if viewport is None:
+            # Computing data ranges here could collect a lazy source on every brush.
+            viewport = (getattr(x, "range", None), getattr(y, "range", None))
+        return _lasso(stream.geometry, x.name, y.name, source, viewport)
     if name == "SelectionXY" and element is not None:
         predicates = []
         for dim, values in zip(

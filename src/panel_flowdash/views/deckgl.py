@@ -28,7 +28,7 @@ from panel.custom import JSComponent
 from panel_flowdash.queryable import ColumnMeta, Queryable, _unwrap_scalar
 from panel_flowdash.ui.compiled import AssetSheet, stylesheet
 from panel_flowdash.views._geo import geometry_to_geojson, is_geodataframe
-from panel_flowdash.views._resident import PREDICATE_TESTS, highlight_rows
+from panel_flowdash.views._resident import PREDICATE_TESTS, highlight_rows, prepare_highlights
 from panel_flowdash.views.base import (
     SpecView,
     frame_to_records,
@@ -832,13 +832,15 @@ class DeckGL(SpecView):
         if self._pane is None or self._last_frame is None:
             return {}
 
-        def update(ready, mask):
+        ready, remote, errors = prepare_highlights(self, predicates)
+
+        def update(mask):
             tags = [p.to_dict() for p in ready]
             if mask is not None:
                 tags.append({"op": "mask", "values": mask})
             self._pane.tags = tags
 
-        return highlight_rows(self, predicates, update)
+        return errors | highlight_rows(self, remote, update)
 
     def _follow_theme(self, dark: bool) -> None:
         self._dark = dark

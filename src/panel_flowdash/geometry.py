@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from itertools import pairwise
+from functools import cached_property
+from itertools import batched, pairwise
 from numbers import Real
 
 import narwhals as nw
 import numpy as np
 import shapely
+
+_MAX_POLYGON_EDGES = 2048
 
 
 def _finite(value):
@@ -88,11 +91,13 @@ class Polygon:
             if len(set(points)) < 3:
                 raise ValueError("A polygon needs at least three distinct points.")
             closed.append(points if points[0] == points[-1] else (*points, points[0]))
+        if sum(len(ring) - 1 for ring in closed) > _MAX_POLYGON_EDGES:
+            raise ValueError(f"A polygon can have at most {_MAX_POLYGON_EDGES} edges.")
         object.__setattr__(self, "rings", tuple(closed))
         if not self.geometry.is_valid:
             raise ValueError("Polygon rings must not cross themselves or each other.")
 
-    @property
+    @cached_property
     def geometry(self):
         parts = [shapely.Polygon(ring) for ring in self.rings]
         return parts[0] if len(parts) == 1 else shapely.MultiPolygon(parts)
@@ -113,34 +118,62 @@ Shape = Box | Circle | Polygon
 
 def shape_from_dict(data):
     """Read the GeoJSON-like shape stored in a within predicate."""
-    coords = data["coordinates"]
-    match data["type"]:
-        case "Box":
-            a, b = coords
-            return Box(*a, *b)
-        case "Circle":
-            return Circle(*coords, data["radius"])
-        case "Polygon":
-            (ring,) = coords
-            return Polygon(ring)
-        case "MultiPolygon":
-            return Polygon(tuple(ring for (ring,) in coords))
-        case other:
-            raise ValueError(f"Unknown selection shape {other!r}.")
+    try:
+        coords = data["coordinates"]
+        match data["type"]:
+            case "Box":
+                a, b = coords
+                return Box(*a, *b)
+            case "Circle":
+                return Circle(*coords, data["radius"])
+            case "Polygon":
+                (ring,) = coords
+                return Polygon(ring)
+            case "MultiPolygon":
+                return Polygon(tuple(ring for (ring,) in coords))
+            case other:
+                raise ValueError(f"Unknown selection shape {other!r}.")
+    except (KeyError, TypeError) as exc:
+        raise ValueError("Malformed selection shape.") from exc
 
 
-def simplify_lasso(points, x_range, y_range, width, height) -> Polygon:
-    """Simplify a drawn lasso to one screen pixel, preserving the original data vertices."""
+def simplify_lasso(points, x_range=None, y_range=None, width=1000, height=1000) -> Polygon:
+    """Simplify a lasso to one pixel, using the gesture's extent for unknown ranges.
+
+    Crossings split the path into lobes. Only exterior rings are kept, so holes
+    in a drawn lasso are filled.
+    """
     if width <= 0 or height <= 0:
         raise ValueError("A lasso needs positive plot dimensions.")
-    scale = np.abs([x_range[1] - x_range[0], y_range[1] - y_range[0]]) / [width, height]
+    points = np.asarray(points, dtype=float)
+    if (
+        points.ndim != 2
+        or points.shape[1] != 2
+        or len(points) < 3
+        or not np.isfinite(points).all()
+    ):
+        raise ValueError("A lasso needs at least three finite coordinate pairs.")
+    spans = [
+        np.ptp(axis) if bounds is None or None in bounds else abs(bounds[1] - bounds[0])
+        for axis, bounds in zip(points.T, (x_range, y_range), strict=True)
+    ]
+    scale = np.divide(spans, [width, height])
     if not np.all(np.isfinite(scale) & (scale > 0)):
         raise ValueError("A lasso needs nonzero axis ranges and positive plot dimensions.")
-    points = np.asarray(points, dtype=float)
     screen = shapely.Polygon(points / scale)
-    simplified = screen.simplify(1)
-    vertices = {tuple(p): point for p, point in zip(screen.exterior.coords, points, strict=False)}
-    return Polygon([vertices[p] for p in simplified.exterior.coords])
+    vertices = dict(zip(screen.exterior.coords, points, strict=False))
+    if not screen.is_valid:
+        # make_valid can return a collection containing both a MultiPolygon
+        # and line segments where the pointer retraced its path.
+        parts = shapely.get_parts(shapely.get_parts(shapely.make_valid(screen)))
+        screen = shapely.union_all(
+            [shapely.Polygon(p.exterior) for p in parts if isinstance(p, shapely.Polygon)]
+        )
+    rings = []
+    for part in shapely.get_parts(screen.simplify(1)):
+        # Only the intersections added by make_valid need converting back.
+        rings.append([vertices[p] if p in vertices else p * scale for p in part.exterior.coords])
+    return Polygon(rings)
 
 
 def within_mask(shape: Shape, x, y):
@@ -197,7 +230,11 @@ def within_sql(shape: Shape, x: str, y: str, *, spatial: bool = False, flag: boo
                 f"CASE WHEN {cross} = 0 THEN NULL WHEN {y} < {y1} AND {cross} < 0 THEN 1 ELSE 0 END "
                 "ELSE 0 END"
             )
-        test = f"COALESCE(({' + '.join(terms)}) % 2 = 1, FALSE)"
+        # A flat sum parses as a left-deep tree and hits SQL expression depth
+        # limits. Pairwise addition also preserves NULL for boundary points.
+        while len(terms) > 1:
+            terms = [f"({' + '.join(pair)})" for pair in batched(terms, 2)]
+        test = f"COALESCE({terms[0]} % 2 = 1, FALSE)"
     # An AND in a projection evaluates both operands for every row in DuckDB.
     # CASE limits expensive geometry tests to candidates even inside SUM.
     if flag:

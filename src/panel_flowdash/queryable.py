@@ -435,7 +435,6 @@ class Predicate:
                 "field": self.field,
                 "y": self.y,
                 "op": self.op,
-                "closed": self.closed,
                 "values": [self.values[0].to_dict()],
             }
         values, types = [], []
@@ -967,7 +966,6 @@ class NarwhalsQueryable:
         if self.is_lazy and self.frame.implementation not in (
             nw.Implementation.DUCKDB,
             nw.Implementation.POLARS,
-            nw.Implementation.IBIS,
         ):
             ops.remove("within")
         return ops
@@ -1032,6 +1030,13 @@ class NarwhalsQueryable:
                 )
         return prepared, unapplied
 
+    @_serialized
+    def _duckdb_scalar(self, expression: str):
+        # Inspect the relation's connection without scanning rows or registering
+        # a view (relation.query leaves one behind in DuckDB 1.x).
+        probe = self.to_native().limit(0).aggregate("count(*)")
+        return probe.project(expression).fetchall()[0][0]
+
     def _match_frame(self, prepared, *, filtering=False):
         """Build the same match flag for filtering rows and aggregating selected bins."""
         frame = self.frame
@@ -1051,13 +1056,9 @@ class NarwhalsQueryable:
             names.add(flag)
             if self.is_lazy:
                 rel = frame.to_native()
-                # Inspect this connection without registering a view (relation.query
-                # leaves one behind in DuckDB 1.x) or scanning the source.
-                spatial = isinstance(shape, Polygon) and rel.limit(0).aggregate(
-                    "count(*)"
-                ).project(
+                spatial = isinstance(shape, Polygon) and self._duckdb_scalar(
                     "(SELECT loaded FROM duckdb_extensions() WHERE extension_name = 'spatial')"
-                ).fetchall() == [(True,)]
+                )
                 columns = ['"' + f.replace('"', '""') + '"' for f in p.fields]
                 sql = within_sql(shape, *columns, spatial=spatial, flag=not filtering)
                 frame = nw.from_native(rel.project(f'*, ({sql}) AS "{flag}"'))

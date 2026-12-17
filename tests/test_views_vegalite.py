@@ -619,6 +619,46 @@ class TestVegaLiteView:
         assert view._pane is pane
         assert reads == [(["__selected"], 3)]
 
+    def test_projected_lasso_refuses_unordered_duckdb_rows(self):
+        with duckdb.connect() as con:
+            con.execute("SET preserve_insertion_order = false")
+            view = VegaLite(
+                data=con.from_df(_sample_pandas()),
+                spec={
+                    "mark": "point",
+                    "encoding": {"x": {"field": "year", "type": "quantitative"}},
+                },
+            )
+            lasso = Selection(
+                (Predicate("year", "within", fd.Box(2019, 90, 2021, 120), y="capacity"),),
+                source="map",
+            )
+            assert view.__flowdash_apply_selections__([lasso]) == {
+                "map": "this source cannot supply a selection flag"
+            }
+            assert not view._pane.shapes
+
+    def test_projected_lasso_reports_unsupported_brush_before_query_returns(self, monkeypatch):
+        view = VegaLite(
+            data=duckdb.from_df(_sample_pandas()),
+            spec={"mark": "point", "encoding": {"x": {"field": "state", "type": "nominal"}}},
+        )
+        pending = []
+        monkeypatch.setattr(
+            view, "_query", lambda source, fetch, apply: pending.append((fetch, apply))
+        )
+        lasso = Selection(
+            (Predicate("year", "within", fd.Box(2019, 90, 2021, 120), y="capacity"),),
+            source="map",
+        )
+        peer = Selection((Predicate("state", "contains", "T"),), source="peer")
+        assert view.__flowdash_apply_selections__([lasso, peer]) == {
+            "peer": "cannot highlight a 'contains' predicate"
+        }
+        ((fetch, apply),) = pending
+        apply(fetch())
+        assert view._pane.shapes == [{"op": "mask", "values": [True, False, False, True, False]}]
+
     def test_histogram_only_collects_bins_and_tests_rows_before_binning(self, monkeypatch):
         data = duckdb.sql("SELECT i % 20 AS speed FROM range(10000) t(i)")
         spec = {

@@ -22,7 +22,7 @@ from panel_flowdash.spec_settings import SpecSetting
 from panel_flowdash.ui.node_preview import PREVIEW_KIND_KEY, preview_kinds
 from panel_flowdash.views._bins import Bins, plan_bins
 from panel_flowdash.views._geo import geometry_to_geojson, is_geodataframe
-from panel_flowdash.views._resident import PREDICATE_TESTS, highlight_rows
+from panel_flowdash.views._resident import PREDICATE_TESTS, highlight_rows, prepare_highlights
 from panel_flowdash.views.base import (
     PREVIEW_ROWS,
     SpecView,
@@ -1271,24 +1271,22 @@ class VegaLite(SpecView):
         if self._pane is None or self.highlight_fallback or self._last_frame is None:
             return {}
         if self._bins is None:
-            resident = NarwhalsQueryable(self._last_frame)
+            ready, remote, errors = prepare_highlights(self, predicates)
             temporal = {
                 channel.get("field")
                 for channel in self._last_spec.get("encoding", {}).values()
                 if isinstance(channel, dict) and channel.get("type") == "temporal"
             }
-            missed = {}
+            data, missed = _selection_tuple(
+                [p for p in ready if p.op != "within"],
+                is_geodataframe(self._last_frame.to_native()),
+                temporal,
+            )
 
-            def update(ready, mask):
+            def update(mask):
                 shapes = [p.to_dict() for p in ready if p.op == "within"]
                 if mask is not None:
                     shapes.append({"op": "mask", "values": mask})
-                data, unsupported = _selection_tuple(
-                    [p for p in ready if p.op != "within"],
-                    is_geodataframe(resident.to_native()),
-                    temporal,
-                )
-                missed.update(unsupported)
                 pane = self._pane
                 pane.brushes = data
                 pane.update_dataset(_BRUSHES, data)
@@ -1296,8 +1294,7 @@ class VegaLite(SpecView):
                 for model, _ in pane._models.values():
                     model.data_sources[_SHAPES].tags = shapes
 
-            errors = highlight_rows(self, predicates, update)
-            return {**missed, **errors}
+            return missed | errors | highlight_rows(self, remote, update)
         source, bins, limit = self._last_queryable, self._bins, self.row_limit
         prepared, errors = source._prepare_predicates(predicates)
         self._query(source, lambda: bins.collect(source, prepared, limit), self._update_bins)

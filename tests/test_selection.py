@@ -21,6 +21,7 @@ from panel_flowdash import (
     SELECTION_TYPE,
     FlowDash,
     NarwhalsQueryable,
+    Polygon,
     Predicate,
     Selection,
     SelectionLink,
@@ -430,6 +431,34 @@ def test_holoviews_lasso_simplifies_in_screen_space_without_reading_rows(monkeyp
         Predicate("lon", "range", (1, 2)),
         Predicate("lat", "in", ("A", "B")),
     )
+
+
+def test_link_stream_simplifies_lasso_without_viewport(monkeypatch):
+    hv = pytest.importorskip("holoviews")
+    points = hv.Points([(0, 0), (1, 1), (2, 2)])
+    monkeypatch.setattr(points, "dframe", lambda: pytest.fail("read source rows"))
+    stream = hv.streams.Lasso(source=points)
+    link = SelectionLink().link_stream(stream)
+    angles = np.linspace(0, 2 * np.pi, 600, endpoint=False)
+    stream.event(geometry=np.column_stack((1 + np.cos(angles), 1 + np.sin(angles))))
+    (predicate,) = link.value.predicates
+    (ring,) = predicate.values[0].rings
+    assert 4 < len(ring) < 100
+    assert predicate.mask(points.data).tolist() == [False, True, False]
+
+
+@pytest.mark.parametrize("viewport", [None, ((0, 10), (0, 10), 400, 400)])
+def test_figure_eight_lasso_selects_both_lobes(viewport):
+    hv = pytest.importorskip("holoviews")
+    points = hv.Points([(1, 5), (9, 5), (5, 5), (5, 1)])
+    path = [(0, 0), (10, 10), (10, 0), (0, 10)]
+    stream = hv.streams.Lasso(source=points, geometry=np.array(path))
+    selection = from_holoviews(stream, viewport=viewport)
+    (predicate,) = selection.predicates
+    assert predicate.mask(points.data).tolist() == [True, True, False, False]
+    assert Selection.from_dict(selection.to_dict()) == selection
+    with pytest.raises(ValueError, match="cross"):
+        Polygon(path)
 
 
 def test_datashader_geometry_uses_vertices_not_indices():

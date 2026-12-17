@@ -23,8 +23,16 @@ expect = pytest.importorskip("playwright.sync_api").expect
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
 
-@pytest.mark.parametrize("projected", [False, True])
-def test_lasso_highlights_resident_charts_and_clears_in_place(page, projected):
+@pytest.mark.parametrize(
+    "projected,geometry",
+    [
+        (False, {"type": "poly", "x": [-1, -1, 6], "y": [-1, 6, -1]}),
+        (True, {"type": "poly", "x": [-1, -1, 6], "y": [-1, 6, -1]}),
+        (False, {"type": "poly", "x": [0, 3, 1.5, 1.5], "y": [1.5, 1.5, 3, 0]}),
+    ],
+    ids=["resident", "projected", "figure-eight"],
+)
+def test_lasso_highlights_resident_charts_and_clears_in_place(page, projected, geometry):
     xr = pytest.importorskip("xarray")
     pytest.importorskip("holoviews")
     from panel_flowdash import Predicate, Selection, from_geometry
@@ -59,7 +67,7 @@ def test_lasso_highlights_resident_charts_and_clears_in_place(page, projected):
     button = pn.widgets.Toggle(label="Lasso")
 
     def brush(event):
-        lasso = from_geometry({"type": "poly", "x": [-1, -1, 6], "y": [-1, 6, -1]}, "x", "y")
+        lasso = from_geometry(geometry, "x", "y")
         other = Selection((Predicate("x", "gt", 0),))
         for view in (chart, deck, grid):
             assert not view.__flowdash_apply_selections__([lasso, other] if event.new else [])
