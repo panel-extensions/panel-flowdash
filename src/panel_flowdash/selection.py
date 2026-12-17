@@ -554,8 +554,10 @@ def _lasso(points, x, y, source, viewport=()):
         return Selection(source=source)
     try:
         shape = simplify_lasso(points, *viewport)
-    except ValueError as exc:
+    except (TypeError, ValueError) as exc:
         return Selection(source=source, unsupported=f"Invalid lasso: {exc}")
+    if shape is None:
+        return Selection(source=source)
     return Selection((Predicate(x, "within", (shape,), y=y),), source)
 
 
@@ -572,8 +574,8 @@ def from_holoviews(
     categorical and its values are unique, such as the categories of
     ``Bars``, and the rows' positions otherwise, which filters refuse. A
     Lasso supplies a polygon in data coordinates. Pass ``viewport=(x_range,
-    y_range, width, height)`` to simplify it to one pixel. Otherwise each axis
-    spans 1000 pixels over its declared range or the lasso's extent.
+    y_range, width, height)`` to simplify it to one pixel. Otherwise the
+    tolerance is one thousandth of the gesture's extent on each axis.
     Use :func:`from_geometry` for plain Bokeh geometry events. SelectionXY
     supplies ranges or explicit categories. For a ``DynamicMap``, the element
     it shows last is used, and for an ``Overlay`` its layer, if the layers
@@ -586,19 +588,14 @@ def from_holoviews(
     if isinstance(element, str):
         return Selection(source=source, unsupported=element)
     if name == "Lasso":
-        if (
-            element is None
-            or len(_dims(element)) < 2
-            or type(element).__name__ in _AGGREGATING_ELEMENTS
-        ):
+        dims = _dims(element) if element is not None else []
+        if len(dims) < 2 or type(element).__name__ in _AGGREGATING_ELEMENTS:
             return Selection(source=source, unsupported="A lasso needs two data dimensions.")
         if stream.geometry is None:
             return Selection(source=source)
-        x, y = (*element.kdims, *element.vdims)[:2]
         if viewport is None:
-            # Computing data ranges here could collect a lazy source on every brush.
-            viewport = (getattr(x, "range", None), getattr(y, "range", None))
-        return _lasso(stream.geometry, x.name, y.name, source, viewport)
+            viewport = ()
+        return _lasso(stream.geometry, dims[0], dims[1], source, viewport)
     if name == "SelectionXY" and element is not None:
         predicates = []
         for dim, values in zip(

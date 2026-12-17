@@ -137,11 +137,11 @@ def shape_from_dict(data):
         raise ValueError("Malformed selection shape.") from exc
 
 
-def simplify_lasso(points, x_range=None, y_range=None, width=1000, height=1000) -> Polygon:
+def simplify_lasso(points, x_range=None, y_range=None, width=1000, height=1000) -> Polygon | None:
     """Simplify a lasso to one pixel, using the gesture's extent for unknown ranges.
 
     Crossings split the path into lobes. Only exterior rings are kept, so holes
-    in a drawn lasso are filled.
+    in a drawn lasso are filled. Return None if no lobe covers a square pixel.
     """
     if width <= 0 or height <= 0:
         raise ValueError("A lasso needs positive plot dimensions.")
@@ -153,9 +153,12 @@ def simplify_lasso(points, x_range=None, y_range=None, width=1000, height=1000) 
         or not np.isfinite(points).all()
     ):
         raise ValueError("A lasso needs at least three finite coordinate pairs.")
+    extent = np.ptp(points, axis=0)
+    if not extent.all():
+        return None
     spans = [
-        np.ptp(axis) if bounds is None or None in bounds else abs(bounds[1] - bounds[0])
-        for axis, bounds in zip(points.T, (x_range, y_range), strict=True)
+        span if bounds is None or None in bounds else abs(bounds[1] - bounds[0])
+        for span, bounds in zip(extent, (x_range, y_range), strict=True)
     ]
     scale = np.divide(spans, [width, height])
     if not np.all(np.isfinite(scale) & (scale > 0)):
@@ -169,9 +172,15 @@ def simplify_lasso(points, x_range=None, y_range=None, width=1000, height=1000) 
         screen = shapely.union_all(
             [shapely.Polygon(p.exterior) for p in parts if isinstance(p, shapely.Polygon)]
         )
+    parts = [part for part in shapely.get_parts(screen.simplify(1)) if part.area >= 1]
+    if not parts:
+        return None
+    if len(parts) > 1:
+        # Simplification can leave a small lobe inside another exterior ring.
+        parts = shapely.get_parts(shapely.union_all([shapely.Polygon(p.exterior) for p in parts]))
     rings = []
-    for part in shapely.get_parts(screen.simplify(1)):
-        # Only the intersections added by make_valid need converting back.
+    for part in parts:
+        # Preserve the original coordinates except at new intersections.
         rings.append([vertices[p] if p in vertices else p * scale for p in part.exterior.coords])
     return Polygon(rings)
 

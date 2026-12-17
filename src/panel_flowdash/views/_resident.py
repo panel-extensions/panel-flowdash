@@ -83,17 +83,8 @@ def highlight_rows(view, remote, update):
     if not remote:
         update(None)
         return {}
-    source = view._last_queryable
-    # The flag is joined by position. Views with a _sort_order (Table) must
-    # not use the unsorted source prefix, even if the source order is stable.
-    if (
-        not isinstance(source, NarwhalsQueryable)
-        or view._sort_order(view._last_spec)
-        or (
-            source.frame.implementation.is_duckdb()
-            and not source._duckdb_scalar("current_setting('preserve_insertion_order')")
-        )
-    ):
+    source = view._flag_source
+    if source is None:
         update(None)
         return {p.field: "this source cannot supply a selection flag" for p in remote}
 

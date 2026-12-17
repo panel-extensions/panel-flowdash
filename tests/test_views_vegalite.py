@@ -633,9 +633,18 @@ class TestVegaLiteView:
                 (Predicate("year", "within", fd.Box(2019, 90, 2021, 120), y="capacity"),),
                 source="map",
             )
-            assert view.__flowdash_apply_selections__([lasso]) == {
-                "map": "this source cannot supply a selection flag"
-            }
+            refusal = {"map": "this source cannot supply a selection flag"}
+            assert view.__flowdash_apply_selections__([lasso]) == refusal
+            assert not view._pane.shapes
+
+            con.execute("SET preserve_insertion_order = true")
+            view._refresh()
+            assert view._pane.shapes == [
+                {"op": "mask", "values": [True, False, False, True, False]}
+            ]
+            con.execute("SET preserve_insertion_order = false")
+            view._refresh()
+            assert view.__flowdash_apply_selections__([lasso]) == refusal
             assert not view._pane.shapes
 
     def test_projected_lasso_reports_unsupported_brush_before_query_returns(self, monkeypatch):

@@ -21,6 +21,7 @@ from panel_flowdash.dataflow_engine import failure_text
 from panel_flowdash.global_filters import request_filters, selection_predicates, skipped_selections
 from panel_flowdash.queryable import (
     ColumnMeta,
+    NarwhalsQueryable,
     Predicate,
     Queryable,
     _duckdb_lock,
@@ -268,6 +269,7 @@ class SpecView(Viewer):
         self._node_id = current_node_id()
         self._highlight_errors: Mapping[str, str] = {}
         self._projected_out: set[str] = set()
+        self._flag_source: NarwhalsQueryable | None = None
         self._extra_columns: set[str] = set()
         self._last_frame: nw.DataFrame[t.Any] | None = None
         self._last_spec: dict[str, t.Any] | None = None
@@ -489,6 +491,13 @@ class SpecView(Viewer):
             self._projected_out = set(schema) - keep
         limit = self.row_limit
         sort = self._sort_order(spec)
+        if self._projected_out and not sort and isinstance(q, NarwhalsQueryable):
+            # Flags join by position. Check order while loading rows so a brush
+            # never waits for the connection lock to read this setting.
+            if not q.frame.implementation.is_duckdb() or q._duckdb_scalar(
+                "current_setting('preserve_insertion_order')"
+            ):
+                self._flag_source = q
         if not limit:
             self._truncated = None
             return queryable_frame(q, columns=cols, limit=limit, sort=sort)
@@ -565,6 +574,7 @@ class SpecView(Viewer):
             self.editor._global_filters.queries.cancel(self.node_id())
         raw = self.data
         self._projected_out.clear()
+        self._flag_source = None
         if not from_selections:
             self._extra_columns.clear()
         self._truncated = None
