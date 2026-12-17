@@ -665,6 +665,38 @@ report:
         assert page.count('class="fd-compact"') == 1
         assert "Revenue" in page and "Monthly" in page and "Preliminary" in page
 
+    @pytest.mark.parametrize(
+        ("component", "config"),
+        [
+            ("Text/Notes", {"text": "Revenue grew in all regions. " * 15}),
+            ("Text/Markdown", {"text": "First quarter\nSecond quarter"}),
+            ("Text/Heading", {"text": "Results", "subtitle": "By region and quarter " * 6}),
+        ],
+    )
+    def test_static_html_keeps_long_or_multiline_text_out_of_kpi_rows(self, component, config):
+        editor = FlowDash(notifications=False, compact_rows=True)
+        editor.import_dashboard(f"""\
+flowdash: 1
+title: Results
+nodes:
+  a: {{component: Widgets/KPI, position: [0, 0]}}
+  b: {{component: Widgets/KPI, position: [300, 0]}}
+  note: {{component: {component}, position: [0, 200], config: {json.dumps(config)}}}
+layout:
+  tiles:
+  - {{node: a, width: 50}}
+  - {{node: b, width: 50}}
+  - {{node: note, width: 100}}
+""")
+        groups = build_document(editor, "html").compact_groups
+        assert set(groups) == {"a", "b"}
+        assert groups["a"] == groups["b"]
+
+        update_tile(editor, "note", max_width=240)
+        groups = build_document(editor, "html").compact_groups
+        assert groups["a"] == groups["b"] == groups["note"]
+        assert groups["note"].maximum == 240
+
     def test_static_html_uses_the_widest_declared_width_unless_capped(self):
         @register(page=False, component=True)
         def fixed(config):

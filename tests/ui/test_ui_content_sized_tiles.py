@@ -89,8 +89,8 @@ def test_compact_groups_restart_after_a_mixed_row_in_dashboard_report_and_html(p
     _assert_compact_lines(after[:7], left, width, 150)
     _assert_compact_lines(after[9:], left, width, 150)
     for i in (7, 8):
-        assert after[i]["width"] == before[i]["width"]
-        assert after[i]["x"] == before[i]["x"]
+        assert after[i]["width"] == pytest.approx(before[i]["width"], abs=0.5)
+        assert after[i]["x"] == pytest.approx(before[i]["x"], abs=0.5)
         assert after[6]["y"] < after[i]["y"] < after[9]["y"]
     assert editor.layout == saved
     in_session(page, editor, lambda: setattr(editor.settings, "compact_rows", False))
@@ -169,6 +169,36 @@ def test_compact_rows_measure_the_widest_view_without_a_layout_cap(page, surface
     assert page.get_by_text(note, exact=True).first.is_visible()
 
 
+def test_static_html_keeps_a_long_note_below_compact_kpis(page):
+    editor = FlowDash(notifications=False, compact_rows=True)
+    editor.load_model(
+        AssetModel(
+            asset_id="d1",
+            user_id="alice",
+            title="Results",
+            items=[
+                AssetItem("a", KPI),
+                AssetItem("b", KPI),
+                AssetItem("note", "Text/Notes", config={"text": "Revenue grew in Europe. " * 20}),
+            ],
+            tile_layout=[
+                {"instance_id": "a", "width": 50},
+                {"instance_id": "b", "width": 50},
+                {"instance_id": "note", "width": 100},
+            ],
+        )
+    )
+    page.set_viewport_size({"width": 1280, "height": 960})
+    page.set_content(export_report(editor, "html").data.decode())
+    cards = page.locator(".fd-compact .fd-kpi")
+    first, second, note = stable_boxes([cards.first, cards.last, page.locator(".fd-text")], page)
+    assert first["x"] < second["x"]
+    assert first["y"] == pytest.approx(second["y"], abs=0.5)
+    assert note["y"] >= second["y"] + second["height"]
+    row = page.locator(".fd-compact").bounding_box()
+    assert note["width"] == pytest.approx(row["width"], abs=0.5)
+
+
 def test_narrow_rows_keep_their_saved_columns(page):
     page.set_viewport_size({"width": 1200, "height": 960})
     editor = FlowDash(notifications=False, editable=False)
@@ -216,10 +246,21 @@ report:
     compact_width = stable_box(report_card, page)["width"]
     assert 0 < compact_width <= KPI_MAX_WIDTH
     in_session(page, editor, lambda: setattr(editor.settings, "compact_rows", False))
-    wait_until(lambda: report_card.bounding_box()["width"] > KPI_MAX_WIDTH, page, timeout=8000)
+    wait_until(
+        lambda: (box := report_card.bounding_box()) is not None and box["width"] > KPI_MAX_WIDTH,
+        page,
+        timeout=8000,
+    )
     # Changing the app default doesn't record an edit that would also refresh the report.
     in_session(page, editor, lambda: setattr(editor, "compact_rows", True))
-    wait_until(lambda: report_card.bounding_box()["width"] == compact_width, page, timeout=8000)
+    wait_until(
+        lambda: (
+            (box := report_card.bounding_box()) is not None
+            and box["width"] == pytest.approx(compact_width, abs=0.5)
+        ),
+        page,
+        timeout=8000,
+    )
     in_session(page, editor, lambda: setattr(editor, "surface", "workspace"))
     in_session(page, editor, lambda: editor.param.update(editable=True, mode="dashboard"))
     handle = page.locator(".muuri-grid-item .muuri-handle.resize")

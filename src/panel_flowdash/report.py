@@ -518,7 +518,9 @@ class CompactGroup:
     maximum: int
 
 
-def compact_groups(editor: FlowDash, report: ResolvedReport) -> dict[str, CompactGroup]:
+def compact_groups(
+    editor: FlowDash, report: ResolvedReport, *, static: bool = False
+) -> dict[str, CompactGroup]:
     """Group consecutive width-limited rows within each run of nodes, group or turn."""
     if not editor.settings.compact_rows:
         return {}
@@ -554,8 +556,16 @@ def compact_groups(editor: FlowDash, report: ResolvedReport) -> dict[str, Compac
                     or view.max_width
                     or box.default_size.get("width")
                     or box.max_size.get("width")
-                    or 160
                 )
+                if static and not width and box.kind == "text":
+                    # Only short, single-line text is likely to fit in a card.
+                    config = item.get("config") or {}
+                    lines = (str(config.get(key, "")) for key in ("text", "subtitle"))
+                    if item["component_id"] == "Text/Divider" or any(
+                        len(line) > 100 or "\n" in line for line in lines
+                    ):
+                        continue
+                width = width or 160
                 width = min(width, box.max_size.get("width", width))
                 limits[iid] = (max(minimum, width), None)
 

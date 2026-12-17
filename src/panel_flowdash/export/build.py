@@ -868,7 +868,7 @@ class _Builder:
         editor = self.editor
         resolved = report_blocks(editor)
         self.compact_groups = (
-            compact_groups(editor, resolved) if self.format in (None, "html") else {}
+            compact_groups(editor, resolved, static=True) if self.format in (None, "html") else {}
         )
         body = {b["node"] for b in resolved.blocks if "node" in b}
         filters = [iid for iid in resolved.filters if iid not in body]
