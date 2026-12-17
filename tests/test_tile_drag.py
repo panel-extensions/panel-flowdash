@@ -405,7 +405,7 @@ class TestDragBridge:
         tiles = {info["id"]: info["fits"] for info in drag.tiles.values()}
         assert tiles == {"select": True, "kpi": True, "heading": True, "chart": False}
         assert [info["id"] for info in drag.controls.values()] == ["region"]
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         assert editor._tile_drag.areas == [TOP]
         editor.editable = False
         assert not editor._tile_drag.enabled

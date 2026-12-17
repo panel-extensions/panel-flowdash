@@ -170,12 +170,13 @@ editor.param.watch(lambda e: print("saved"), "saved")
 
 ## Editing, viewing and previewing
 
-Four params control what the user sees:
+These parameters control what the user sees:
 
 | Param | Default | Effect |
 |-------|---------|--------|
 | `surface` | `"workspace"` | `"workspace"` shows the canvas or tile grid, `"explore"` the Explore view of the dashboard's turns, `"report"` the Report view. |
-| `mode` | `"wiring"` | In the workspace while editing, `"wiring"` shows the ReactFlow canvas, `"dashboard"` the tile grid and `"split"` both side by side. |
+| `mode` | `"wiring"` | In the workspace while editing, `"wiring"` shows the ReactFlow canvas and `"dashboard"` shows the tile grid. |
+| `split` | `False` | Set `mode="dashboard", split=True` to show the canvas and tile grid side by side on wide screens. |
 | `editable` | `True` | When `False` the side panel is hidden and the grid is locked, giving a pure dashboard view. |
 | `preview` | `False` | Locks the grid without leaving edit mode, to see the dashboard as an end user does. |
 
@@ -290,7 +291,7 @@ share = pn.ui.Button(label="Share", icon="share", variant="text", size="small")
 editor = FlowDash(components, toolbar_extra=[share])
 ```
 
-The *Split* tab (`mode="split"`) shows the canvas and the tile grid side by side with a draggable divider. Selecting a component on either side selects it on the other and in the inspector (clicking, dragging or resizing a tile whose node is out of view pans the canvas to it), and components added or removed on the canvas appear on the grid straight away. Tiles can be dragged, resized and hidden on the grid there as in the *Layout* tab, or sized from the inspector's *Tile* tab. The grid arranges the dashboard's main layout fitted to the pane, so what you arrange is the dashboard's own layout rather than one for a narrow screen. Collapsing a side with the divider's arrows switches to the tab of the side that is left. The browser remembers the pane sizes and whether the Split tab was last used, and the inspector folds to its strip where it would leave the two panes less than 980 px together; a dot on the strip shows that something is selected.
+Set `mode="dashboard", split=True` to show the canvas and the tile grid side by side with a draggable divider. Selecting a component on either side selects it on the other and in the inspector (clicking, dragging or resizing a tile whose node is out of view pans the canvas to it), and components added or removed on the canvas appear on the grid straight away. Tiles can be dragged, resized and hidden on the grid there as in the *Layout* tab, or sized from the inspector's *Tile* tab. The grid arranges the dashboard's main layout fitted to the pane, so what you arrange is the dashboard's own layout rather than one for a narrow screen. Collapsing a side with the divider's arrows switches to the tab of the side that is left. The browser remembers the pane sizes and whether the split was open, and the inspector folds to its strip where it would leave the two panes less than 980 px together; a dot on the strip shows that something is selected.
 
 Components registered with `sidebar=True` are kept out of the tile grid and
 shown as controls above the tiles, or in a panel to their left with

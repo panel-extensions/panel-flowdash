@@ -71,14 +71,11 @@ _BREADCRUMB_SX: dict[str, t.Any] = {
 
 
 def build_items(
-    root: dict[str, t.Any] | None, segments: t.Sequence[dict[str, t.Any]]
+    segments: t.Sequence[dict[str, t.Any]],
 ) -> tuple[list[dict[str, t.Any]], tuple[int, ...] | None]:
-    """Build ``NestedBreadcrumbs`` ``(items, active)`` from *segments* (and optional *root*).
+    """Build ``NestedBreadcrumbs`` ``(items, active)`` from *segments*.
 
-    When *root* is None or empty, *segments[0]* is placed at depth 0 so the
-    trail starts at the asset kind or top-level destination and compact mode's
-    back arrow goes up to the parent segment (e.g. Dashboards). If an app sets
-    *root*, it is still prepended at depth 0 for backwards compatibility.
+    The trail starts at the asset kind or top-level destination.
     Ancestors without a route carry ``fallback_path`` pointing to the nearest
     navigable ancestor so clicking them (or the back arrow on a phone) still
     moves up rather than doing nothing.
@@ -86,9 +83,8 @@ def build_items(
     if not segments:
         return [], None
 
-    root_path = (root.get("path") or "/") if root else "/"
     fallbacks: list[str] = []
-    last_navigable = root_path
+    last_navigable = "/"
     for seg in segments:
         fallbacks.append(last_navigable)
         if seg.get("path"):
@@ -162,17 +158,6 @@ def build_items(
             child_items = [node]
             active_tail.append(0)
 
-    if root:
-        root_node: dict[str, t.Any] = {
-            "label": root.get("label") or "Home",
-            "path": root_path,
-        }
-        if root.get("href"):
-            root_node["href"] = root["href"]
-        if child_items:
-            root_node["items"] = child_items
-        return [root_node], (0, *reversed(active_tail))
-
     return child_items or [], tuple(reversed(active_tail))
 
 
@@ -188,15 +173,6 @@ class Breadcrumb(pn.viewable.Viewer):
     segments = param.List(
         default=[],
         doc="The trail starting at the top-level destination, the current page last.",
-    )
-
-    root = param.Dict(
-        default=None,
-        allow_None=True,
-        doc=(
-            "Deprecated optional root prepended at depth 0. Left None by default "
-            "so the trail starts at the first segment; still honoured when set."
-        ),
     )
 
     compact = param.Boolean(
@@ -248,7 +224,7 @@ class Breadcrumb(pn.viewable.Viewer):
         )
         self._widget.on_click(self._on_click)
         self._widget.param.watch(self._on_widget_state, ["active", "path"])
-        self.param.watch(self._sync_tree, ["segments", "root"])
+        self.param.watch(self._sync_tree, "segments")
         self.param.watch(self._sync_options, ["compact", "narrow_width", "visible", "stretch"])
         self._sync_tree()
         self._sync_options()
@@ -277,7 +253,7 @@ class Breadcrumb(pn.viewable.Viewer):
         self._navigate_callbacks.append(callback)
 
     def _sync_tree(self, *_events):
-        items, active = build_items(self.root, self.segments)
+        items, active = build_items(self.segments)
         self._expected_active = active
         self._reconcile_epoch += 1
         visible = self.visible and bool(items)

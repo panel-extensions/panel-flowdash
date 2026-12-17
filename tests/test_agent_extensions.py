@@ -130,7 +130,11 @@ async def test_a_toolset_for_one_surface_and_its_instructions_stay_off_the_other
     tmp_path, monkeypatch
 ):
     assistant, explore = Seen(), Seen()
-    tools = AgentTools(_cells_toolset(), instructions="Only for editing.", surfaces="assistant")
+    tools = AgentTools(
+        _cells_toolset(),
+        instructions="Only for editing.",
+        surfaces=("dashboard_edit", "report_edit", "report_insert"),
+    )
     session = _app(
         tmp_path,
         monkeypatch,

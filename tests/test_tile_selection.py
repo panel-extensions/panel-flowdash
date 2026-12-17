@@ -13,11 +13,11 @@ def editor():
     return FlowDash({MAP: MapView, CHART: ChartView}, notifications=False)
 
 
-@pytest.fixture(params=["dashboard", "split"])
+@pytest.fixture(params=[False, True], ids=["dashboard", "split"])
 def placed(request, editor):
     editor.mode = "wiring"
     ids = [editor.add_component(MAP), editor.add_component(CHART)]
-    editor.mode = request.param
+    editor.param.update(mode="dashboard", split=request.param)
     editor.dirty = False
     return editor, ids
 

@@ -25,13 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from panel_flowdash._deprecated import (
-    add_legacy_methods,
-    module_getattr,
-    old_names,
-    renamed_kwarg,
-    warn_renamed,
-)
+from panel_flowdash._deprecated import warn_deprecated
 from panel_flowdash.auth import Identity, Permission, can_administer, can_edit, is_authorized
 from panel_flowdash.global_filters import decode_filters
 from panel_flowdash.groups import DashboardGroup, decode_groups
@@ -169,12 +163,6 @@ class AssetConflictError(AssetStoreError):
         self.expected = expected
         self.current = current
         super().__init__("This dashboard was changed in another session since you opened it.")
-
-    @property
-    def dashboard_id(self) -> str:
-        """Deprecated alias of :attr:`asset_id`."""
-        warn_renamed("AssetConflictError.dashboard_id", "asset_id")
-        return self.asset_id
 
 
 def check_revision(dashboard: AssetModel, stored: int | None) -> int:
@@ -469,13 +457,8 @@ class AssetModel:
     @property
     def dashboard_id(self) -> str:
         """Deprecated alias of :attr:`asset_id`."""
-        warn_renamed("AssetModel.dashboard_id", "asset_id")
+        warn_deprecated("AssetModel.dashboard_id", "asset_id")
         return self.asset_id
-
-    @dashboard_id.setter
-    def dashboard_id(self, value: str) -> None:
-        warn_renamed("AssetModel.dashboard_id", "asset_id")
-        self.asset_id = value
 
     @property
     def owner(self) -> str:
@@ -661,19 +644,6 @@ class AssetModel:
         )
 
 
-_dataclass_init = AssetModel.__init__
-
-
-def _init_asset_model(self: AssetModel, *args: Any, **kwargs: Any) -> None:
-    renamed_kwarg(kwargs, where="AssetModel")
-    _dataclass_init(self, *args, **kwargs)
-
-
-_init_asset_model.__doc__ = _dataclass_init.__doc__
-_init_asset_model.__signature__ = inspect.signature(_dataclass_init)  # type: ignore[attr-defined]
-AssetModel.__init__ = _init_asset_model  # type: ignore[method-assign]
-
-
 def _migrated(version: Any) -> int:
     """Return the model version a stored one is read as: older ones are upgraded on load."""
     if isinstance(version, bool) or not isinstance(version, int) or version <= 5:
@@ -802,9 +772,8 @@ class BaseAssetStore(ABC):
     """
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
-        """Map a subclass's overrides of the pre-rename method names onto the new ones."""
+        """Track changes made by storage backends for the lineage index."""
         super().__init_subclass__(**kwargs)
-        add_legacy_methods(cls)
         for name in CHANGING_METHODS:
             if name in cls.__dict__:
                 setattr(cls, name, _noting_changes(cls.__dict__[name]))
@@ -828,6 +797,16 @@ class BaseAssetStore(ABC):
         different overrides this.
         """
         return not self.random_ids or _RANDOM_ID.fullmatch(asset_id) is None
+
+    def save_dashboard(self, dashboard: AssetModel) -> None:
+        """Use :meth:`save_asset` instead."""
+        warn_deprecated(f"{type(self).__name__}.save_dashboard", "save_asset")
+        self.save_asset(dashboard)
+
+    def delete_dashboard(self, user_id: str, asset_id: str) -> bool:
+        """Use :meth:`delete_asset` instead."""
+        warn_deprecated(f"{type(self).__name__}.delete_dashboard", "delete_asset")
+        return self.delete_asset(user_id, asset_id)
 
     @abstractmethod
     def save_asset(self, dashboard: AssetModel) -> None:
@@ -2156,8 +2135,3 @@ class AssetStore(BaseAssetStore):
                     "Ignoring malformed filters of dashboard %r (%r)", row["asset_id"], exc
                 )
             return []
-
-
-add_legacy_methods(BaseAssetStore)
-
-__getattr__ = module_getattr(__name__, old_names(globals()))

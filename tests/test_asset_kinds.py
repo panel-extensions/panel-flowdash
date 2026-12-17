@@ -114,7 +114,7 @@ class TestSetting:
         # The admin's own session follows at once.
         assert REPORTS_SECTION_ID not in {s.id for s in app.sections}
         assert app._editor.asset_kinds == [DASHBOARD_KIND, CHAT_KIND]
-        assert app._editor._dashboard_bar.on_standalone_report is None
+        assert app._editor._dashboard_bar.on_create_report is None
 
         # Turning dashboards off also hides the Dashboards rail destination and refreshes the drawer and menu bar.
         form._widgets["dashboards"].value = False
@@ -287,10 +287,10 @@ class TestNavigation:
         report = app.store.create_asset(app._user_id, "Board deck", kind=REPORT_KIND)
         report.source = fleet.asset_id
         app.store.save_asset(report)
-        assert app._report_source_title(report) == "Fleet"
+        assert app._report_origin_info(report)[:2] == (fleet.asset_id, "Fleet")
 
         app_off = await make_app("  dashboards: false\n")
-        assert app_off._report_source_title(report) is None
+        assert app_off._report_origin_info(report) is None
 
     async def test_creation_duplication_and_import_helpers_refuse_disabled_kinds(
         self, make_app, monkeypatch
