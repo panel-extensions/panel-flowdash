@@ -2144,8 +2144,8 @@ class DashboardOps:
     def _config_patch(self, name: str, config: dict[str, t.Any]) -> tuple[str, dict[str, t.Any]]:
         self._require_edit()
         instance_id, item = self._changeable(name)
-        spec = self.editor.component_specs[item["component_id"]]
-        return instance_id, self._check_config(spec, config)
+        cid = self.editor._resolve_component_id(item["component_id"])
+        return instance_id, self._check_config(self.editor.component_specs[cid], config)
 
     def _apply_config(
         self,

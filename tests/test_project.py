@@ -438,6 +438,22 @@ class TestWriteBack:
         assert errors == []
         assert project.get("linked") == 1
 
+    def test_current_section_retries_a_sharing_violation(self, registry, tmp_path, monkeypatch):
+        register_section("limits", _limits)
+        path = _write(tmp_path / PROJECT_FILE, "limits: {rows: 1}")
+        project = load_project(path)
+        path.write_text("limits: {rows: 2}")
+        read = Path.read_text
+
+        def locked_once(file, **kwargs):
+            monkeypatch.setattr(Path, "read_text", read)
+            raise PermissionError(13, "Access is denied")
+
+        monkeypatch.setattr(project_module, "os", types.SimpleNamespace(**vars(project_module.os)))
+        project_module.os.name = "nt"
+        monkeypatch.setattr(Path, "read_text", locked_once)
+        assert project_module.current_section(project, "limits", strict=True) == {"rows": 2}
+
     def test_sharing_violations_are_retried_on_windows(self, monkeypatch):
         monkeypatch.setattr(project_module.os, "name", "nt")
         monkeypatch.setattr(project_module.time, "sleep", lambda seconds: None)

@@ -444,13 +444,16 @@ class UserDirectory:
         """Whether the account *subject* or *login* of *provider* was seen before and is refused here.
 
         Matched on what `see` recorded of an earlier sign-in, never on an
-        email, for a sign-in that comes without a verified one.
+        email, for a sign-in that comes without a verified one. A standalone
+        scheduler may know only the login, so check it across providers.
         """
         import sqlalchemy as sa
 
         users, members = self._users, self._members
-        accounts = [c == v for c, v in ((users.c.subject, subject), (users.c.login, login)) if v]
-        if not provider or not accounts:
+        accounts = [users.c.login == login] if login else []
+        if provider and subject:
+            accounts.append(users.c.subject == subject)
+        if not accounts:
             return False
         join = users.outerjoin(
             members,
@@ -459,8 +462,10 @@ class UserDirectory:
         query = (
             sa.select(members.c.revoked_at, users.c.disabled_at)
             .select_from(join)
-            .where(users.c.provider == provider, sa.or_(*accounts))
+            .where(sa.or_(*accounts))
         )
+        if provider:
+            query = query.where(users.c.provider == provider)
         rows = self.db.run(lambda conn: conn.execute(query).all(), write=False)
         return any(r.revoked_at is not None or r.disabled_at is not None for r in rows)
 

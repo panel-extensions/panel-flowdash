@@ -872,6 +872,16 @@ async def test_explore_checks_source_changes(store, monkeypatch):
     assert str(runner.state.tool_calls["call-2"].result).startswith("Refused:")
 
 
+def test_explore_checks_source_changes_under_a_former_id(store, monkeypatch):
+    app, _ = _with_sources(store, monkeypatch)
+    ops = app._agent_session.explorations
+    ops.add_node("P/srca", name="srca")
+    monkeypatch.setattr(ops.editor, "_component_aliases", lambda: {"Old/srca": "P/srca"})
+    ops._item(ops.instance_id("srca"))["component_id"] = "Old/srca"
+    with pytest.raises(PermissionError, match="does not offer"):
+        ops._config_patch("srca", {"value": "different"})
+
+
 async def test_explore_approval_uses_its_own_nodes(store, monkeypatch):
     from .test_agent_tools import WITH_FETCH
 

@@ -457,12 +457,13 @@ class AgentSession:
             }
 
     def _destroy(self, session_context):
-        for runner in [*self.runners, self.insert_runner]:
-            runner.close()
-        for task in self._checks:
-            task.cancel()
-        for stop in self._audit_stops:
-            stop()
+        cleanups = [runner.close for runner in [*self.runners, self.insert_runner]]
+        cleanups.extend(task.cancel for task in self._checks)
+        for cleanup in [*cleanups, *self._audit_stops]:
+            try:
+                cleanup()
+            except Exception:
+                logger.exception("Could not clean up an assistant session resource")
 
     @staticmethod
     def _model_offers(models, explore_models):
@@ -1284,6 +1285,8 @@ class _Budget(AbstractCapability):
     async def after_model_request(self, ctx, *, request_context, response):
         from panel_flowdash.model_node import response_cost
 
+        for attempt in getattr(response, "failed_attempts", None) or ():
+            self.ledger.add(self.entry.id, response_cost(attempt), user=self.user)
         self.ledger.add(self.entry.id, response_cost(response), user=self.user)
         return response
 

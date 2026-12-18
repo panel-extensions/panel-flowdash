@@ -970,13 +970,9 @@ class AssetsAdmin(Viewer):
                     for e in model.all_edges()
                     if {e.source, e.target} & set(restricted)
                 ]
-                text = export_text(
-                    strip_secrets(export_model(model, restricted))[0],
-                    "yaml",
-                    hidden,
-                    asset_id=model.asset_id,
-                )
-                files.append((export_filename(model.title, "yaml"), text))
+                data, _ = strip_secrets(export_model(model, restricted), redact_inline=True)
+                text = export_text(data, "yaml", hidden, asset_id=model.asset_id)
+                files.append((export_filename(data["title"], "yaml"), text))
         if not files:
             return False
         downloader = self._app._downloader

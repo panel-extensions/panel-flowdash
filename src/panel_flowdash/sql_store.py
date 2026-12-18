@@ -385,7 +385,8 @@ class Database:
                                 index.name == f"{self.prefix}invites_pending"
                                 and index.name in indexes
                             ):
-                                index.drop(conn)
+                                # Index.drop() would also honor the create-time dialect filter.
+                                conn.execute(sa.schema.DropIndex(index))
                 break
             except SQLAlchemyError:
                 # Another process creating the same tables at the same moment.

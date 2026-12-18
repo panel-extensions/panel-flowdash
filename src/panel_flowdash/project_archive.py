@@ -174,17 +174,9 @@ _KEY_VALUE = re.compile(
 )
 
 
-def _holds_secret(text: str, env_values: Sequence[str] = ()) -> bool:
-    from panel_flowdash.audit import _SECRET_VALUE
-
-    return (
-        redact_secrets(text) != text
-        or bool(_SECRET_VALUE.search(text) or _KEY_VALUE.search(text))
-        or any(secret in text for secret in env_values)
-    )
-
-
-def strip_secrets(value: t.Any, path: tuple = ()) -> tuple[t.Any, list[tuple]]:
+def strip_secrets(
+    value: t.Any, path: tuple = (), *, redact_inline: bool = False
+) -> tuple[t.Any, list[tuple]]:
     """Return a copy of *value* without its secrets, and the paths of the values left out.
 
     Left out are encrypted values, text under a credential-like key that is
@@ -192,9 +184,10 @@ def strip_secrets(value: t.Any, path: tuple = ()) -> tuple[t.Any, list[tuple]]:
     anywhere: a URL's password or ``key=`` parameter, a bearer token, a
     private key, a key of a well-known shape (``sk-...``, ``ghp_...``,
     ``xoxb-...``) or the value of one of the server's secret environment
-    variables.
+    variables. With *redact_inline*, mask credentials in text rather than
+    dropping required asset fields such as a pending turn's question.
     """
-    from panel_flowdash.audit import _secret_env_values
+    from panel_flowdash.audit import _redact_text, _secret_env_values
 
     env_values = _secret_env_values()
     removed: list[tuple] = []
@@ -217,7 +210,13 @@ def strip_secrets(value: t.Any, path: tuple = ()) -> tuple[t.Any, list[tuple]]:
                 out_list.append(None if kept is _REMOVED else kept)
             return out_list
         if isinstance(node, str) and not _REFERENCE.match(node.strip()):
-            if (secret_key and node) or _holds_secret(node, env_values):
+            if secret_key and node:
+                removed.append(where)
+                return _REMOVED
+            masked = _KEY_VALUE.sub("***", _redact_text(node, env_values))
+            if masked != node:
+                if redact_inline:
+                    return masked
                 removed.append(where)
                 return _REMOVED
         return node
@@ -415,13 +414,13 @@ def export_project(
         for rel, path in sorted(files.items()):
             archive.write(path, _FILES_DIR + rel)
         for model in sorted(models, key=lambda m: (m.kind, m.title.casefold(), m.asset_id)):
-            data, _ = strip_secrets(model.to_dict())
+            data, _ = strip_secrets(model.to_dict(), redact_inline=True)
             data["revision"] = None
             entry = f"{_ASSETS_DIR}{model.asset_id}.json"
             archive.writestr(entry, json.dumps(data, indent=1, default=str))
-            meta = {"id": model.asset_id, "title": model.title, "kind": model.kind}
+            meta = {"id": model.asset_id, "title": data["title"], "kind": model.kind}
             if history:
-                records, _ = strip_secrets(store.load_history(model.asset_id))
+                records, _ = strip_secrets(store.load_history(model.asset_id), redact_inline=True)
                 if records:
                     archive.writestr(
                         f"{_ASSETS_DIR}{model.asset_id}.history.json",
@@ -549,9 +548,8 @@ def _read_archive(data: bytes | t.BinaryIO | str | Path) -> Archive:
                 if len(raw) <= limit:
                     remaining -= len(raw)
                     return raw
-            raise ArchiveError(
-                f"{what} in the archive is larger than {limit // (1024 * 1024)} MB."
-            )
+            size = f"{limit} bytes" if limit < 1024**2 else f"{limit // 1024**2} MB"
+            raise ArchiveError(f"{what} in the archive is larger than {size}.")
 
         if MANIFEST not in names:
             raise ArchiveError("Not a FlowDash project archive: it has no manifest.json.")

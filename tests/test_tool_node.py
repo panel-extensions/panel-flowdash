@@ -672,6 +672,33 @@ def test_the_agent_cannot_write_a_standing_approval(calls, edit):
     assert _tool(editor, node).standing is None
 
 
+@pytest.mark.parametrize("policy", ["viewer", "always", "rule"])
+async def test_cache_hit_requires_run_rights_and_approval(calls, policy):
+    rules = [ApprovalRule("count")] if policy == "rule" else []
+    service = _service(_tools(calls), rules=rules)
+    config = {"approval": "always"} if policy == "always" else {}
+    editor, _, node = _editor(service, **config)
+    tool = _tool(editor, node)
+    editor.read_only = policy == "viewer"
+    tool_node.remember(
+        ToolResult(
+            tool="count", key=tool.key(), kind="text", at="2026-12-06T10:00:00", value="cached"
+        )
+    )
+    tool._check()
+    assert tool._result is None
+    if policy == "viewer":
+        assert await tool.run() is None
+        assert "Only people who may edit" in tool.message
+    else:
+        run = asyncio.create_task(tool.run())
+        await _until(lambda: tool.waiting or run.done())
+        assert tool.waiting
+        tool._drop_approval()
+        assert await run is None
+    assert tool._result is None and not calls.args
+
+
 async def test_cached_mcp_results_are_not_shared_between_projects():
     def node(project_key, user="alice"):
         from panel_flowdash.mcp import MCPServerConfig

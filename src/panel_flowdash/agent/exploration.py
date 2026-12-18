@@ -1024,7 +1024,7 @@ class ExplorationOps(DashboardOps):
         self._require_edit()
         iid, patch = super()._config_patch(self._editable(name), config)
         item = self._item(iid)
-        cid = item["component_id"]
+        cid = self.editor._resolve_component_id(item["component_id"])
         if self.editor._node_role(cid) == "source":
             self._check_source(
                 self.editor.component_specs[cid], {**(item.get("config") or {}), **patch}
@@ -1034,7 +1034,8 @@ class ExplorationOps(DashboardOps):
     def _inputs_patch(self, name: str, inputs: dict[str, t.Any]) -> dict[str, t.Any]:
         self._require_edit()
         item = self._item(self._instance(name))
-        if inputs and self.editor._node_role(item["component_id"]) == "source":
+        cid = self.editor._resolve_component_id(item["component_id"])
+        if inputs and self.editor._node_role(cid) == "source":
             raise PermissionError("Explore cannot change the inputs of a data source.")
         return super()._inputs_patch(self._editable(name), inputs)
 

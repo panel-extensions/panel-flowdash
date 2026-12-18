@@ -256,6 +256,21 @@ def test_opt_in_audit_rotation_keeps_the_previous_log(tmp_path):
     assert [entry["table"] for entry in previous.entries()] == ["two"]
 
 
+def test_rotation_between_check_and_open_returns_no_entries(tmp_path, monkeypatch):
+    path = tmp_path / "audit.jsonl"
+    trail = AuditTrail(path)
+    trail.record("data_access", person="ada", table="sales")
+    original = type(path).open
+
+    def rotate_then_open(file, *args, **kwargs):
+        if file == path:
+            path.replace(tmp_path / "audit.jsonl.1")
+        return original(file, *args, **kwargs)
+
+    monkeypatch.setattr(type(path), "open", rotate_then_open)
+    assert trail.entries() == []
+
+
 def test_partial_utf8_does_not_hide_later_audit_entries(tmp_path):
     path = tmp_path / "audit.jsonl"
     path.write_bytes(b'"\xc3')

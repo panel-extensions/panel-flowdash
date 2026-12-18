@@ -123,7 +123,11 @@ def check_scope(value: t.Any, scope: str, defaults=()) -> str | None:
 
 def valid_endpoint(url: t.Any) -> bool:
     """Check a configured HTTP endpoint before sending a credential or delivery."""
-    if not isinstance(url, str) or any(c in url for c in "?#\\") or any(c.isspace() for c in url):
+    if (
+        not isinstance(url, str)
+        or any(c in url for c in "?#\\")
+        or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url)
+    ):
         return False
     try:
         parsed = urlsplit(url)
@@ -149,7 +153,12 @@ def valid_endpoint(url: t.Any) -> bool:
         return not re.fullmatch(r"(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+))*", host)
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
         address = address.ipv4_mapped
-    return not (address.is_link_local or address.is_unspecified or address.is_multicast)
+    return not (
+        address.is_link_local
+        or address.is_unspecified
+        or address.is_multicast
+        or str(address) in ("fd00:ec2::254", "100.100.100.200")
+    )
 
 
 def is_secret(value: t.Any) -> bool:

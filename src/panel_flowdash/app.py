@@ -1991,18 +1991,32 @@ class FlowDashApp(Viewer):
                 user_directory.users_section(app._settings_project(), strict=True),
                 directory.access() if directory else {},
             )
+            config = app.auth_config or AuthConfig()
+            groups = set(config.user_groups.get(user, ()))
+            provider = str(pn.config.oauth_provider or "").strip().lower() or None
+            if (
+                directory is None
+                and settings.mode == user_directory.SIGNED_IN
+                and not provider
+                and not pn.config.basic_auth
+            ):
+                return groups
             person = directory.person(user) if directory and "@" in user else None
             if directory and not person:
-                if directory.account_refused(pn.config.oauth_provider, login=user):
+                if directory.account_refused(provider, login=user):
                     return None
                 person = next((p for p in directory.everyone() if p.login == user), None)
-            email = person.email if person else (user if "@" in user else None)
-            if not user_directory.decide(email, settings, person=person, user=user).allowed:
-                return None
-            groups = set(app.auth_config.user_groups.get(user, ()))
             if person and person.active:
                 groups.update(person.groups)
-            return groups
+            email = person.email if person else (user if "@" in user else None)
+            identity = Identity(user=user, oauth_user=user, groups=frozenset(groups))
+            admin = user.strip().lower() not in ("", "anonymous", "guest") and is_admin(
+                identity, config.admin_groups, app._configured_admins(fresh=True, strict=True)
+            )
+            decision = user_directory.decide(
+                email, settings, person=person, user=user, admin=admin
+            )
+            return groups if decision.allowed else None
 
         def default_allow():
             return app._default_allow()
@@ -2562,7 +2576,8 @@ class FlowDashApp(Viewer):
         changed = (
             fresh.groups != self._identity.groups
             or config.default_allow != self._default_allow()
-            or config.admin_groups != self.auth_config.admin_groups
+            or config.admin_groups
+            != (self.auth_config.admin_groups if self.auth_config else frozenset())
         )
         self._identity = fresh
         if changed:
@@ -3772,9 +3787,8 @@ class FlowDashApp(Viewer):
     def _refresh_models(self):
         """Offer the models the project file lists now, e.g. after the admin view changed them.
 
-        A session that started without the assistant, or whose project file
-        lists no models any more, needs a reload to follow. One whose person is offered no model any more keeps the assistant
-        with an empty picker, and its requests are refused.
+        A code-only agent keeps its own model. If the last configured model
+        is withdrawn, the picker empties and the session refuses requests.
         """
         session = self._agent_session
         ai = current_section(self._settings_project(), "ai", strict=True) or {}
@@ -3783,7 +3797,7 @@ class FlowDashApp(Viewer):
         service.entries = {e.id: e for e in entries}
         service.ai = ai
         service.default = default
-        if session is None:
+        if session is None or (not entries and not session.entries):
             return
         models, model, explore_models = self._offered_models(ai, entries, default)
         if not models:

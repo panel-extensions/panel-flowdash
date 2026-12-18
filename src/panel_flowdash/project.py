@@ -937,7 +937,8 @@ def current_section(project: Project, name: str, *, strict: bool = False) -> Any
                     raise OSError(f"The project file {path} is gone")
                 return project.get(name)
             with FILE_LOCK:
-                data, positions = parse_project_data(path.read_text(encoding="utf-8"), str(path))
+                text = _retry_sharing(lambda: path.read_text(encoding="utf-8"))
+                data, positions = parse_project_data(text, str(path))
                 note_file(path)
                 if name not in data:
                     return None

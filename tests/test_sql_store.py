@@ -16,7 +16,9 @@ import datetime as dt
 import json
 import multiprocessing
 import traceback
+from contextlib import nullcontext
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -263,6 +265,29 @@ def test_the_password_is_not_shown(sql_database, tmp_path):
     _, description = _resolve_store(None, tmp_path, None, config)
     password = sql_database.url.password
     assert not password or password not in description
+
+
+@pytest.mark.parametrize("dialect", ["mysql", "mariadb"])
+def test_existing_invites_index_is_dropped(monkeypatch, dialect):
+    ddl = []
+    conn = sa.create_mock_engine(
+        f"{dialect}+pymysql://",
+        lambda statement, *a, **kw: ddl.append(
+            str(statement.compile(dialect=conn.dialect)).strip()
+        ),
+    )
+    db = Database("sqlite://")
+    inspector = Mock()
+    inspector.get_indexes.return_value = [{"name": "flowdash_invites_pending"}]
+    monkeypatch.setattr(sa, "inspect", lambda connection: inspector)
+    monkeypatch.setattr(db, "begin", lambda write: nullcontext(conn))
+    monkeypatch.setattr(db, "run", lambda check: None)
+    try:
+        db.create()
+    finally:
+        db.engine.dispose()
+    inspector.get_indexes.assert_called_once_with("flowdash_invites")
+    assert "DROP INDEX flowdash_invites_pending ON flowdash_invites" in ddl
 
 
 def test_mysql_invites_allow_multiple_consumed_rows():

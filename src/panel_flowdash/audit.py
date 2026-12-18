@@ -131,6 +131,13 @@ def _secret_env_values() -> list[str]:
     return sorted(values, key=len, reverse=True)
 
 
+def _redact_text(value: str, env_values: list[str]) -> str:
+    text = _SECRET_VALUE.sub("***", redact_secrets(value))
+    for secret in env_values:
+        text = text.replace(secret, "***")
+    return text
+
+
 def redact(value: t.Any, depth: int = 0, _env: list[str] | None = None) -> t.Any:
     """Return a copy of *value* safe to log: secrets masked, long text cut short.
 
@@ -154,9 +161,7 @@ def redact(value: t.Any, depth: int = 0, _env: list[str] | None = None) -> t.Any
         items = [redact(v, depth + 1, _env) for v in list(value)[:50]]
         return [*items, "…"] if len(value) > 50 else items
     if isinstance(value, str):
-        text = _SECRET_VALUE.sub("***", redact_secrets(value))
-        for secret in _env:
-            text = text.replace(secret, "***")
+        text = _redact_text(value, _env)
         return text if len(text) <= MAX_TEXT else text[: MAX_TEXT - 1] + "…"
     if value is None or isinstance(value, (bool, int, float)):
         return value
@@ -260,7 +265,11 @@ class AuditTrail:
             return memory[-limit:] if limit else memory
         if not self.path.is_file():
             return []
-        with self.path.open("rb") as f:
+        try:
+            log = self.path.open("rb")
+        except FileNotFoundError:
+            return []
+        with log as f:
             if limit:
                 remaining = limit + 1
                 pos = f.seek(0, os.SEEK_END)
