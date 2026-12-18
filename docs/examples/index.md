@@ -19,6 +19,12 @@ one shows, how to run it and where its source is.
 
     CO₂ and energy data for 223 countries, with linked selections, a live report, a dashboard template and dashboards built by the assistant.
 
+-   [![City Climate: station trends, annual temperatures and heat extremes](../assets/images/gallery/climate.webp)](climate.md)
+
+    **[City Climate](climate.md)**
+
+    Compare warming and hot days across 60 cities, then read a report with numbers from the same weather stations.
+
 -   [![Complex Dataflow: a turbine map, a capacity chart and a table filtered by state](../assets/images/gallery/complex_dataflow.webp)](complex-dataflow.md)
 
     **[Complex Dataflow](complex-dataflow.md)**
