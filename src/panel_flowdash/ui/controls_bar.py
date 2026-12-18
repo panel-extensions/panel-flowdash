@@ -307,6 +307,10 @@ class ControlsBar(Viewer):
             css_classes=["fd-controls-bar", f"fd-area-top-{self._uid}"],
             stylesheets=[stylesheet("controls")],
         )
+        # Both rows stay in view when scrolling, but only the controls accept drops.
+        self._top = pn.Column(
+            self._row, margin=0, sizing_mode="stretch_width", stylesheets=[stylesheet("controls")]
+        )
         self._hide = pn.ui.IconButton(
             icon="chevron_left",
             description="Hide sidebar",
@@ -393,21 +397,21 @@ class ControlsBar(Viewer):
         self._holds = 0
         self._shown: list[pn.Column] = []
         self.editor.param.watch(lambda *_events: self.sync(), ["controls_bar", "fullscreen"])
-        self.editor._tile_grid.param.watch(lambda _event: self._sync_row(), "preview_band")
+        self.editor._tile_grid.param.watch(lambda _event: self._sync_top(), "preview_band")
 
-    def _sync_row(self):
+    def _sync_top(self):
         editor = self.editor
-        shown = editor.controls_bar or editor.fullscreen
+        layout_panel = getattr(editor, "_layout_panel", None)
         # A width-driven preview has no band to edit, even beside the canvas.
-        arranging = self.editing and editor._tile_grid.preview_band is not None
-        items = [editor._layout_panel.arrange_section] if arranging else []
-        if shown:
-            items.extend([self._filter_bar.__panel__(), self._controls])
-        if list(self._row) != items:
-            self._row[:] = items
-        self._row.visible = arranging or (
-            shown and (bool(self._controls) or self._filter_bar.has_content)
-        )
+        items = [self._row]
+        if (
+            self.editing
+            and layout_panel is not None
+            and editor._tile_grid.preview_band is not None
+        ):
+            items.insert(0, layout_panel.arrange_section)
+        if list(self._top) != items:
+            self._top[:] = items
 
     def _on_narrow(self, event):
         # Only on narrowing: a sidebar opened on a phone stays open when it turns.
@@ -588,9 +592,9 @@ class ControlsBar(Viewer):
             )
         if list(self._controls) != top:
             self._controls[:] = top
-        self._sync_row()
-        classes = [c for c in self._row.css_classes if c != STICKY_CLASS]
-        self._row.css_classes = [*classes, STICKY_CLASS] if self.editing else classes
+        self._row.visible = shown and (bool(self._controls) or self._filter_bar.has_content)
+        self._sync_top()
+        self._top.css_classes = [STICKY_CLASS] if self.editing else []
         body = side if not self.collapsed else []
         if list(self._panel)[1:] != body:
             self._panel[1:] = body
@@ -626,14 +630,14 @@ class ControlsBar(Viewer):
         if not self._holds:
             self._placed_side = self._side
         if self._placed_side:
-            if list(self._grid_slot) != [self._row, grid]:
-                self._grid_slot[:] = [self._row, grid]
+            if list(self._grid_slot) != [self._top, grid]:
+                self._grid_slot[:] = [self._top, grid]
             return [self._left_row]
         if len(self._grid_slot):
-            # The grid and the row may only have one parent once they move out of the slot.
+            # The grid and the bars may only have one parent once they move out of the slot.
             self._grid_slot[:] = []
-        return [self._row, grid]
+        return [self._top, grid]
 
     def __panel__(self):
-        """Render the row of controls (the sidebar is placed by :meth:`layout`)."""
-        return self._row
+        """Render the bars above the grid (the sidebar is placed by :meth:`layout`)."""
+        return self._top

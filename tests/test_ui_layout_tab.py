@@ -209,15 +209,16 @@ class TestSidecarInLayout:
         editor.controls_bar = controls_bar
         _place(editor, MAP)
         section = editor._layout_panel.arrange_section
-        row = editor._view_controls._row
-        assert row.visible and section in row
+        controls = editor._view_controls
+        top = controls.__panel__()
+        assert top.objects == [section, controls._row]
         assert section not in editor._inspector._body.objects
         editor.preview = True
-        assert section not in row
+        assert section not in top
         editor.preview = False
-        assert row.visible and section in row
+        assert top.objects == [section, controls._row]
         editor.mode = "wiring"
-        assert section not in row
+        assert section not in top
 
 
 class TestLayoutGrid:

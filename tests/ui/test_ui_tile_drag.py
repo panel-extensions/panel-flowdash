@@ -241,8 +241,18 @@ def test_a_tile_dropped_above_the_grid_goes_to_an_empty_top_bar(page):
     serve_component(page, editor)
     assert _areas(editor)[TOP] == []
     grid = _grid_box(page)
-    _drag_tile(page, "Heading", (grid["x"] + grid["width"] / 2, grid["y"] - 20))
+    picker = page.locator(".fd-arrange-for")
+
+    def top_bar_offered():
+        expect(picker.get_by_text("Arrange for")).to_be_visible()
+        expect(page.locator(".fd-tile-drag-layer [data-area='top']")).to_have_text("Top bar")
+
+    target = (grid["x"] + grid["width"] / 2, grid["y"] - 20)
+    _drag_tile(page, "Heading", target, before_release=top_bar_offered)
     wait_until(lambda: _areas(editor)[TOP] == ["heading"], page, timeout=8000)
+    row = stable_box(page.locator(".fd-controls-bar"), page)
+    strip = stable_box(picker, page)
+    assert strip["y"] + strip["height"] <= row["y"]
 
 
 _FOCUSED = """() => {

@@ -147,7 +147,7 @@ class TestSwitcher:
         editor = FlowDash({MAP: MapView}, notifications=False, breakpoints=[])
         editor.add_component(MAP)
         editor.mode = "dashboard"
-        assert editor._layout_panel.arrange_section not in editor._view_controls._row
+        assert editor._layout_panel.arrange_section not in editor._view_controls.__panel__()
         assert editor._tile_grid.preview_band is None
 
     async def test_loading_a_dashboard_returns_to_the_base_band(self, editor):

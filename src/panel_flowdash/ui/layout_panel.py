@@ -9,6 +9,7 @@ import panel as pn
 import param
 from panel.viewable import Viewer
 
+from panel_flowdash.auto_layout import TILE_GUTTER
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tile_bands import (
@@ -133,10 +134,10 @@ class LayoutPanel(Viewer):
             self.reset_band_button,
             align_items="center",
             gap="8px",
-            margin=(0, 10, 8, 10),
-            sizing_mode=None,
-            styles={"width": "fit-content", "max-width": "100%"},
+            margin=(0, TILE_GUTTER),
+            sizing_mode="stretch_width",
             css_classes=["fd-arrange-for"],
+            stylesheets=[stylesheet("controls")],
         )
         self.band_select.param.watch(self._on_band_selected, "value")
         self.reset_band_button.on_click(self._on_reset_band)

@@ -51,16 +51,20 @@ class TestControlsInTheSplit:
         editor.split = False
         controls = editor._view_controls
         assert editor._workspace_area.objects[0] is controls._left_row
-        assert controls._panel.visible and not controls._controls.objects
-        assert controls._row.visible and editor._layout_panel.arrange_section in controls._row
+        assert controls._panel.visible and not controls._row.visible
+        assert editor._layout_panel.arrange_section in controls.__panel__()
         assert editor._tile_grid in controls._grid_slot
 
     def test_switching_position_in_the_dashboard_tab_lays_out_again(self):
         editor = _editor(mode="dashboard")
+        controls = editor._view_controls
         editor.settings.controls_position = "left"
-        assert editor._workspace_area.objects[0] is editor._view_controls._left_row
+        assert editor._workspace_area.objects[0] is controls._left_row
+        assert controls.__panel__() in controls._grid_slot
+        assert controls.__panel__() not in editor._workspace_area
         editor.settings.controls_position = "top"
-        assert editor._workspace_area.objects[0] is editor._view_controls._row
+        assert editor._workspace_area.objects[0] is controls.__panel__()
+        assert editor._workspace_area.objects.count(controls.__panel__()) == 1
 
 
 @pytest.mark.parametrize("position", ["top", "left"])
@@ -89,6 +93,15 @@ def test_tiles_keep_their_models_across_mode_changes(position):
         assert models() == before, change
 
 
+def test_controls_can_sync_before_the_layout_panel_exists(monkeypatch):
+    editor = _editor(mode="dashboard")
+    controls = editor._view_controls
+    monkeypatch.delattr(editor, "_layout_panel")
+    controls.sync()
+    assert controls.__panel__().objects == [controls._row]
+    assert controls._row.visible
+
+
 def test_the_controls_follow_controls_bar_and_fullscreen_changed_in_one_update():
     editor = _editor(mode="dashboard")
     controls = editor._view_controls
@@ -112,7 +125,7 @@ class TestHoldingTheControls:
             assert editor._tile_grid in controls._grid_slot
             assert editor._workspace_area.objects[0] is controls._left_row
         assert controls.grid_placed
-        assert editor._workspace_area.objects[0] is controls._row
+        assert editor._workspace_area.objects[0] is controls.__panel__()
         assert len(controls._grid_slot) == 0
 
     def test_a_sidebar_refilled_while_held_leaves_the_grid_where_it_was(self):
@@ -133,7 +146,7 @@ class TestHoldingTheControls:
                 editor.settings.controls_position = "top"
             assert not controls.grid_placed
             assert editor._workspace_area.objects[0] is controls._left_row
-        assert editor._workspace_area.objects[0] is controls._row
+        assert editor._workspace_area.objects[0] is controls.__panel__()
 
     def test_the_grid_is_placed_even_when_the_held_edits_raise(self):
         editor = _editor(mode="dashboard", controls_position="left")
@@ -142,7 +155,7 @@ class TestHoldingTheControls:
             editor.settings.controls_position = "top"
             raise RuntimeError
         assert controls.grid_placed
-        assert editor._workspace_area.objects[0] is controls._row
+        assert editor._workspace_area.objects[0] is controls.__panel__()
 
 
 def test_a_viewer_of_a_split_workspace_gets_a_sidebar_added_after_the_grid():
