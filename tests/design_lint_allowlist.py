@@ -51,10 +51,6 @@ SPACING = {
         "margin=(10, 10)": 3,
         "margin=(5, 10)": 1,
     },
-    "css/grid-edit.css": {
-        # The drag grip's box fits 3 x 2 cells of its 6 px dot pattern.
-        "padding: 2px 9px": 1,
-    },
     "ui/number_widgets.py": {
         # Lines the colour picker up under the colour select: past the 120 px
         # limit field and its gap, clear of the 36 px remove button.
