@@ -68,6 +68,15 @@
   border-radius: 12px;
   box-sizing: border-box;
 }
+:host(.fd-flush-map) {
+  overflow: hidden;
+}
+:host(.fd-flush-map.flowdash-tile-notes-float) {
+  --fd-map-controls-top: 40px;
+}
+:host(.fd-flush-map) .flowdash-tile-body {
+  padding: 0 !important;
+}
 :host(.flowdash-tile-floating) {
   position: relative;
 }

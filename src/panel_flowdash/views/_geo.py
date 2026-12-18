@@ -6,6 +6,9 @@ import json
 import sys
 import typing as t
 
+LONGITUDE_NAMES = ("lon", "lng", "long", "longitude", "xlong", "x_long")
+LATITUDE_NAMES = ("lat", "latitude", "ylat", "y_lat")
+
 
 def is_geodataframe(df: t.Any) -> bool:
     """Return whether *df* is a geopandas GeoDataFrame without importing geopandas."""
