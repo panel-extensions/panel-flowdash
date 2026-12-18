@@ -29,6 +29,7 @@ import panel as pn
 import param
 from panel.viewable import Viewer
 
+from panel_flowdash.geometry import simplify_lasso
 from panel_flowdash.port_types import register_port_type
 from panel_flowdash.queryable import Predicate
 from panel_flowdash.registry import register
@@ -58,7 +59,7 @@ class Selection:
     refuse them: ``index`` holds rows named by their position in the chart's
     data, such as a Vega-Lite point selection without fields, and
     ``unsupported`` says why another kind of selection cannot filter data,
-    such as a lasso or a brush on a repeating time unit.
+    such as a brush on a repeating time unit.
     """
 
     predicates: tuple[Predicate, ...] = ()
@@ -80,7 +81,7 @@ class Selection:
     @property
     def fields(self) -> list[str]:
         """The fields the predicates are on, in order."""
-        return [p.field for p in self.predicates]
+        return [f for p in self.predicates for f in p.fields]
 
     def check_filterable(self) -> None:
         """Raise ``ValueError`` if the selection cannot be applied to data as predicates on fields."""
@@ -104,6 +105,7 @@ class Selection:
         from panel_flowdash.queryable import (
             NarwhalsQueryable,
             _implements_queryable,
+            apply_predicates,
             as_queryable,
             is_queryable,
             queryable_dataset,
@@ -140,7 +142,7 @@ class Selection:
                 )
             if not self.predicates:
                 return frame
-            filtered_q, unapplied = q.apply_filters(self.predicates)
+            filtered_q, unapplied = apply_predicates(q, self.predicates)
             if unapplied:
                 first = unapplied[0]
                 raise ValueError(
@@ -501,10 +503,13 @@ def _dims(element) -> list[str]:
 
 
 def _categorical(frame: pd.DataFrame, dim: str) -> bool:
-    column = frame[dim]
+    return _categorical_dtype(frame[dim].dtype)
+
+
+def _categorical_dtype(dtype):
     return not (
-        pd.api.types.is_numeric_dtype(column) or pd.api.types.is_datetime64_any_dtype(column)
-    ) or pd.api.types.is_bool_dtype(column)
+        pd.api.types.is_numeric_dtype(dtype) or pd.api.types.is_datetime64_any_dtype(dtype)
+    ) or pd.api.types.is_bool_dtype(dtype)
 
 
 def _range(field: str, start, end) -> Predicate:
@@ -512,7 +517,53 @@ def _range(field: str, start, end) -> Predicate:
     return Predicate(field, "range", (start, end))
 
 
-def from_holoviews(stream, element=None, *, key: str | None = None, source: str | None = None):
+def from_geometry(event, x: str, y: str, *, source: str | None = None, key: str | None = None):
+    """Read a Bokeh geometry or a datashader-bokeh selection_geometry event."""
+    geometry = event.get("geometry", event) if event else None
+    if not geometry:
+        return Selection(source=source)
+    kind = geometry["type"]
+    if kind == "poly":
+        return _lasso(zip(geometry["x"], geometry["y"], strict=True), x, y, source)
+    if kind == "legend":
+        return Selection((Predicate(geometry["column"], "in", (geometry["category"],)),), source)
+    if kind == "tap":
+        keys = geometry.get("keys") or {}
+        if key and key in keys:
+            return Selection((Predicate(key, "in", (keys[key],)),), source)
+        geometry = geometry.get("bin")
+        if not geometry:
+            return Selection(source=source)
+    if kind in ("rect", "tap"):
+        closed = "left" if kind == "tap" else "both"
+        return Selection(
+            tuple(
+                Predicate(
+                    field, "range", sorted((geometry[axis + "0"], geometry[axis + "1"])), closed
+                )
+                for field, axis in ((x, "x"), (y, "y"))
+            ),
+            source,
+        )
+    return Selection(source=source, unsupported=f"Unknown selection geometry {kind!r}.")
+
+
+def _lasso(points, x, y, source, viewport=()):
+    points = tuple(points)
+    if len(points) < 3:
+        return Selection(source=source)
+    try:
+        shape = simplify_lasso(points, *viewport)
+    except (TypeError, ValueError) as exc:
+        return Selection(source=source, unsupported=f"Invalid lasso: {exc}")
+    if shape is None:
+        return Selection(source=source)
+    return Selection((Predicate(x, "within", (shape,), y=y),), source)
+
+
+def from_holoviews(
+    stream, element=None, *, key: str | None = None, source: str | None = None, viewport=None
+):
     """Return the selection a HoloViews stream reports.
 
     ``BoundsXY``, ``BoundsX`` and ``BoundsY`` give ranges on the element's
@@ -522,24 +573,45 @@ def from_holoviews(stream, element=None, *, key: str | None = None, source: str 
     values of *key*: by default the element's first key dimension when it is
     categorical and its values are unique, such as the categories of
     ``Bars``, and the rows' positions otherwise, which filters refuse. A
-    ``Lasso`` stream's polygon cannot be a filter and is unsupported. For a
-    ``DynamicMap``, the element it shows last is used, and for an
-    ``Overlay`` its layer, if the layers agree on their dimensions. On
+    Lasso supplies a polygon in data coordinates. Pass ``viewport=(x_range,
+    y_range, width, height)`` to simplify it to one pixel. Otherwise the
+    tolerance is 0.5% of the gesture's extent on each axis.
+    Use :func:`from_geometry` for plain Bokeh geometry events. SelectionXY
+    supplies ranges or explicit categories. For a ``DynamicMap``, the element
+    it shows last is used, and for an ``Overlay`` its layer, if the layers
+    agree on their dimensions. On
     ``Bars`` and ``Histogram`` the y axis is a measure per group, so a
     ``BoundsXY`` box keeps only its x range and ``BoundsY`` is unsupported.
     """
     name = type(stream).__name__
-    element = _element(element)
+    element = _element(element if element is not None else getattr(stream, "source", None))
     if isinstance(element, str):
         return Selection(source=source, unsupported=element)
     if name == "Lasso":
-        return Selection(
-            source=source,
-            unsupported=(
-                "A lasso selects a polygon, which cannot filter other data. Use a box "
-                "selection, or Bokeh's lasso tool with a Selection1D stream and a key column."
-            ),
-        )
+        dims = _dims(element) if element is not None else []
+        if len(dims) < 2 or type(element).__name__ in _AGGREGATING_ELEMENTS:
+            return Selection(source=source, unsupported="A lasso needs two data dimensions.")
+        if stream.geometry is None:
+            return Selection(source=source)
+        if viewport is None:
+            viewport = ()
+        return _lasso(stream.geometry, dims[0], dims[1], source, viewport)
+    if name == "SelectionXY" and element is not None:
+        predicates = []
+        for dim, values in zip(
+            _dims(element), (stream.x_selection, stream.y_selection), strict=False
+        ):
+            if values is not None:
+                predicates.append(
+                    Predicate(dim, "in", values)
+                    if isinstance(values, list)
+                    else _range(dim, *values)
+                )
+            if type(element).__name__ in _AGGREGATING_ELEMENTS:
+                break
+        if predicates:
+            return Selection(tuple(predicates), source)
+        name = "BoundsXY"
     if name in ("BoundsXY", "BoundsX", "BoundsY"):
         if element is None:
             raise ValueError(f"A {name} selection needs the element, to name its dimensions.")
@@ -570,9 +642,14 @@ def from_holoviews(stream, element=None, *, key: str | None = None, source: str 
                 pairs.append((dims[1], y0, y1))
         else:
             pairs = [(dims[0] if name == "BoundsX" else dims[1], *bounds)]
-        frame = element.dframe()
         for dim, _, _ in pairs:
-            if dim in frame and _categorical(frame, dim):
+            # HoloViews can inspect the dtype without expanding an image or collecting a lazy table.
+            if hasattr(element, "interface"):
+                categorical = _categorical_dtype(element.interface.dtype(element, dim))
+            else:
+                frame = element.dframe()
+                categorical = dim in frame and _categorical(frame, dim)
+            if categorical:
                 return Selection(
                     source=source,
                     unsupported=(
@@ -741,7 +818,7 @@ class SelectionLink(param.Parameterized):
         return self
 
     def link_stream(self, stream, element=None, *, key: str | None = None) -> SelectionLink:
-        """Follow a HoloViews ``BoundsXY``, ``BoundsX``, ``BoundsY`` or ``Selection1D`` stream.
+        """Follow HoloViews bounds, SelectionXY, Lasso or Selection1D events.
 
         Replacing a linked pane or stream clears the selection.
         """

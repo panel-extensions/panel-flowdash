@@ -33,6 +33,7 @@ python = ">=3.12"
 python-gil = '*'
 markdown-it-py = "*"
 narwhals = ">=2.0"
+shapely = ">=2.0"
 numpy = "*"
 pandas = ">=1.5"
 param = ">=2.5.0"

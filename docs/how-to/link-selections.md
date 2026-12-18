@@ -79,6 +79,29 @@ the start with `closed="left"`. An `in` predicate keeps rows equal to one of
 its values. A selection without predicates is empty and keeps every row.
 `Selection.filter(df)` applies it to a DataFrame.
 
+Use `within` for a lasso. The first field gives the x coordinates and `y` names
+the second column. Both columns and the vertices must use the same data units.
+
+```python
+from panel_flowdash import Polygon, Predicate, Selection
+
+region = Polygon([(-2, 50), (1, 50), (0, 52)])
+lasso = Selection((Predicate("lon", "within", (region,), y="lat"),), source="map")
+```
+
+A `Polygon` can also take a list of disjoint rings, with at most 2,048 edges
+across all rings. A polygon excludes points on its edges, while
+`Box(x0, y0, x1, y1)` and `Circle(x, y, radius)` include them.
+DuckDB uses the spatial extension if already loaded, otherwise it tests edge
+crossings in SQL. A custom Queryable must include `"within"` in the set
+returned by `predicate_ops()` to receive these predicates. Otherwise the view
+reports the skipped filter instead of fetching rows to test in Python.
+
+If a chart lacks a coordinate, FlowDash can query a match flag for each
+displayed row. The flags must arrive in the same order as the rows, so
+FlowDash skips this query if DuckDB's `preserve_insertion_order` was off when
+it loaded the chart. Refresh the chart if you change this setting.
+
 A selection that names rows by their position in the chart, such as a
 Vega-Lite point selection without `fields`, has `index` set instead of
 predicates. It cannot be applied to other data, so filters refuse it: select
@@ -200,10 +223,20 @@ For HoloViews, pass the stream and the element it selects on:
   bounds are positions rather than values. `Selection1D`, which Bokeh's box,
   lasso and tap tools fill, gives the selected values of a key column: by
   default the element's first key dimension when it is categorical and its
-  values are unique, as for `Bars`, and row positions otherwise. A `Lasso`
-  stream's polygon cannot filter data and is unsupported; use Bokeh's lasso
-  tool with `Selection1D` and a key column instead. For a `DynamicMap`, the
-  element it shows last is used.
+  values are unique, as for `Bars`, and row positions otherwise. Use
+  `SelectionXY` for explicit categories or ranges and `Lasso` for a polygon
+  on two numeric dimensions. `from_holoviews` uses the stream's source if you
+  omit the element. For a `DynamicMap`, it uses the last element shown.
+- **Lassos**: `link_stream` simplifies the path with a tolerance of 0.5% of
+  the gesture's extent on each axis.
+  For a one-pixel tolerance at the current zoom, pass
+  `viewport=(x_range, y_range, width, height)` to `from_holoviews`, with
+  width and height in pixels. A figure eight selects both lobes. FlowDash
+  keeps only exterior rings, so it fills any holes in the drawn shape.
+  It drops lobes smaller than one square pixel. A straight drag or a
+  gesture with no remaining lobes clears the selection.
+  For Bokeh or datashader-bokeh geometry dictionaries, use
+  `from_geometry(event, "lon", "lat")`.
 
 A selection that cannot filter data says why in `Selection.unsupported`, and
 filters refuse it with that message.

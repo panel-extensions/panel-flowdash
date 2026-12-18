@@ -11,16 +11,24 @@ from collections.abc import Mapping
 import narwhals as nw
 import panel as pn
 import param
+from bokeh.events import DocumentReady
 from bokeh.models import ColumnDataSource
 from bokeh.util.serialization import convert_datetime_type, is_datetime_type
 from panel.pane.vega import ds_as_cds
 
-from panel_flowdash.queryable import ColumnMeta, NarwhalsQueryable, Queryable, queryable_frame
+from panel_flowdash.queryable import (
+    ColumnMeta,
+    NarwhalsQueryable,
+    Queryable,
+    apply_predicates,
+    queryable_frame,
+)
 from panel_flowdash.selection import DEBOUNCE, EMPTY, SELECTION_TYPE, Selection, link_selection
 from panel_flowdash.spec_settings import SpecSetting
 from panel_flowdash.ui.node_preview import PREVIEW_KIND_KEY, preview_kinds
 from panel_flowdash.views._bins import Bins, plan_bins
 from panel_flowdash.views._geo import geometry_to_geojson, is_geodataframe
+from panel_flowdash.views._resident import highlight_rows, prepare_highlights, selection_callback
 from panel_flowdash.views.base import (
     PREVIEW_ROWS,
     ChartView,
@@ -41,6 +49,7 @@ from panel_flowdash.views.chart_design import (
 
 VEGALITE_ID = "Views/VegaLite"
 _BRUSHES = "__flowdash_brushes"
+_SHAPES = "__flowdash_shapes"
 _FILTERS = "__flowdash_filters"
 
 COLOR_SCHEMES = [
@@ -1079,6 +1088,14 @@ def _filter_spec(spec):
     # the chart cannot display a separate highlight layer.
     spec["transform"] = [
         {"calculate": "0", "as": "__fd_key"},
+        # Both masks index the original rows, before peer and chart filters.
+        {"window": [{"op": "row_number", "as": "__fd_row"}]},
+        {
+            "lookup": "__fd_key",
+            "from": {"data": {"name": _SHAPES}, "key": "unit", "fields": ["mask", "filterMask"]},
+            "as": ["__fd_mask", "__fd_filter_mask"],
+        },
+        {"filter": "!datum.__fd_filter_mask || datum.__fd_filter_mask[datum.__fd_row - 1]"},
         {
             "lookup": "__fd_key",
             "from": {"data": {"name": _FILTERS}, "key": "unit", "fields": ["active"]},
@@ -1126,7 +1143,10 @@ def _highlight_spec(spec, columns) -> str | None:
         transforms = []
     # Vega-Lite drops unreferenced datasets at compile time. Look up the active
     # bit so a change to the single selection tuple also invalidates the marks.
-    selected = f"!datum.__fd_active || vlSelectionTest('{_BRUSHES}', datum)"
+    selected = (
+        f"(!datum.__fd_active || vlSelectionTest('{_BRUSHES}', datum)) && "
+        "(!datum.__fd_mask || datum.__fd_mask[datum.__fd_row - 1])"
+    )
     spec["transform"] = [
         *shared,
         {
@@ -1150,7 +1170,10 @@ def _highlight_spec(spec, columns) -> str | None:
     # Filter before reducing rows into aggregates or a single line path.
     mark = spec.pop("mark")
     # Do not darken translucent marks by painting the same rows twice.
-    active = f"length(data('{_BRUSHES}')) && data('{_BRUSHES}')[0].active"
+    active = (
+        f"(length(data('{_BRUSHES}')) && data('{_BRUSHES}')[0].active) || "
+        f"(length(data('{_SHAPES}')) && data('{_SHAPES}')[0].mask)"
+    )
     # Keep any opacity field in the group-by, even on the hidden layer, so
     # its totals do not change the shared axis domain.
     background = {
@@ -1218,6 +1241,7 @@ def _restore_brush(spec, previous):
 
 class _LinkedVega(pn.pane.Vega):
     brushes = None
+    shapes = ()
     filters = None
 
     def _get_sources(self, json, sources=None):
@@ -1226,7 +1250,20 @@ class _LinkedVega(pn.pane.Vega):
             sources[_BRUSHES] = ColumnDataSource(data=self.brushes)
         if self.filters is not None and _FILTERS not in sources:
             sources[_FILTERS] = ColumnDataSource(data=self.filters)
+            sources[_SHAPES] = ColumnDataSource(
+                data={"unit": [0], "mask": [None], "filterMask": [None]}, tags=list(self.shapes)
+            )
         return sources
+
+    def _get_model(self, doc, *args, **kwargs):
+        model = super()._get_model(doc, *args, **kwargs)
+        sources = model.data_sources
+        if _SHAPES in sources and "data" in sources:
+            control = sources[_SHAPES]
+            update = selection_callback(doc, control=control, rows=sources["data"])
+            control.js_on_change("tags", update)
+            control.js_on_event(DocumentReady, update)
+        return model
 
     def update_dataset(self, name, data):
         # Panel patches changed sources into the existing Vega View. Replacing
@@ -1320,28 +1357,45 @@ class VegaLite(ChartView):
         if self._pane is None or self._last_frame is None:
             return {}
         if self._pane.filters is not None:
-            resident = NarwhalsQueryable(self._last_frame)
+            ready, remote, errors = prepare_highlights(self, predicates)
+            peers, remote_filters, missed = prepare_highlights(self, filters)
             temporal = {
                 channel.get("field")
                 for view in _all_views(self._last_spec)
                 for channel in view.get("encoding", {}).values()
                 if isinstance(channel, dict) and channel.get("type") == "temporal"
             }
-            geo = is_geodataframe(resident.to_native())
-            missed = {}
-            for name, items in ((_FILTERS, filters), (_BRUSHES, predicates)):
+            geo = is_geodataframe(self._last_frame.to_native())
+            shapes = []
+            datasets = {}
+            for name, items in ((_FILTERS, peers), (_BRUSHES, ready)):
                 if name == _BRUSHES and self.highlight_fallback:
                     continue
-                prepared, errors = resident._prepare_predicates(items)
-                data, unsupported = _selection_tuple([p for p, _ in prepared], geo, temporal)
+                shapes.extend(
+                    dict(p.to_dict(), filter=True) if name == _FILTERS else p.to_dict()
+                    for p in items
+                    if p.op == "within"
+                )
+                data, unsupported = _selection_tuple(
+                    [p for p in items if p.op != "within"], geo, temporal
+                )
                 missed.update(unsupported)
-                missed.update({e.column: e.reason for e in errors})
-                self._pane.update_dataset(name, data)
-            return missed
+                datasets[name] = data
+
+            def update(masks):
+                pane = self._pane
+                for name, data in datasets.items():
+                    pane.update_dataset(name, data)
+                pane.shapes = shapes + masks
+                for model, _ in pane._models.values():
+                    model.data_sources[_SHAPES].tags = pane.shapes
+
+            highlight_rows(self, remote, update, remote_filters)
+            return errors | missed
         source, bins, limit = self._last_queryable, self._bins, self.row_limit
         if bins is None and not filters and not self._filtered:
             return {}
-        source, unapplied = source.apply_filters(filters)
+        source, unapplied = apply_predicates(source, filters)
         if bins is None:
             # A truncated fallback chart cannot filter just the rows in the browser.
             # Apply the peer predicates before the limit and patch the existing pane.
@@ -1359,12 +1413,7 @@ class VegaLite(ChartView):
             )
             return {e.column: e.reason for e in unapplied}
         prepared, errors = source._prepare_predicates(predicates)
-        selected = (
-            nw.all_horizontal([expr for _, expr in prepared], ignore_nulls=False)
-            if prepared
-            else None
-        )
-        self._query(source, lambda: bins.collect(source, selected, limit), self._update_data)
+        self._query(source, lambda: bins.collect(source, prepared, limit), self._update_data)
         return {e.column: e.reason for e in (*unapplied, *errors)}
 
     def _update_data(self, frame):

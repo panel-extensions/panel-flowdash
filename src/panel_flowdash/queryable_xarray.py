@@ -23,7 +23,9 @@ from collections.abc import Sequence
 import narwhals as nw
 import numpy as np
 
+from panel_flowdash.geometry import within_mask
 from panel_flowdash.queryable import (
+    _VALID_OPS,
     ColumnKind,
     ColumnMeta,
     Predicate,
@@ -766,6 +768,9 @@ class XarrayQueryable:
             return None
         return lo, hi
 
+    def predicate_ops(self) -> set[str]:
+        return set(_VALID_OPS)
+
     def apply_filters(
         self, predicates: Sequence[Predicate]
     ) -> tuple[XarrayQueryable, list[UnappliedFilter]]:
@@ -826,6 +831,8 @@ class XarrayQueryable:
         kind: ColumnKind,
     ) -> tuple[xr.Dataset, t.Any | None, bool]:
         col = p.column
+        if p.op == "within":
+            return self._apply_within(ds, cell_mask, p)
         # 1. Bare dimension (no coordinate variable)
         if col in ds.sizes and col not in ds.coords:
             return self._apply_bare_dim(ds, cell_mask, p, col)
@@ -858,6 +865,40 @@ class XarrayQueryable:
             return self._apply_data_var(ds, cell_mask, p, col, kind)
 
         raise _FilterMismatch(f"no column {col!r}")
+
+    def _apply_within(self, ds, cell_mask, p):
+        xr = _import_xarray()
+        shape = p.values[0]
+        left, bottom, right, top = shape.bounds
+        indexers = {}
+        for field, lo, hi in zip(p.fields, (left, bottom), (right, top), strict=True):
+            if field not in ds.coords and field not in ds.sizes:
+                raise _FilterMismatch(f"within requires a coordinate, not {field!r}")
+            coord = ds[field]
+            if coord.ndim not in (1, 2) or _dtype_only_kind(coord.dtype) not in (
+                "integer",
+                "number",
+            ):
+                raise _FilterMismatch(f"{field!r} is not a numeric grid coordinate")
+            if not _is_in_memory(coord) and coord.size > self._max_where_cells:
+                raise _FilterMismatch(f"loading {field!r} exceeds the coordinate filter limit")
+            # Crop before broadcasting independent axes into a two-dimensional grid.
+            values = coord.values
+            inside = (values >= lo) & (values <= hi)
+            for i, dim in enumerate(coord.dims):
+                keep = inside if coord.ndim == 1 else inside.any(axis=1 - i)
+                indexers[dim] = keep & indexers[dim] if dim in indexers else keep
+        crop = {dim: _positions_to_indexer(np.flatnonzero(keep)) for dim, keep in indexers.items()}
+        if len(crop) > 2:
+            raise _FilterMismatch("within requires coordinates on the same grid")
+        if math.prod(np.count_nonzero(keep) for keep in indexers.values()) > self._max_where_cells:
+            raise _FilterMismatch("region exceeds the in-memory filter limit")
+        # Later brushes must see the original positions, not indices into the crop.
+        bare = {d: ds.get_index(d)[idx] for d, idx in crop.items() if d not in ds.coords}
+        subset = ds.isel(crop).assign_coords(bare)
+        x, y = xr.broadcast(*(subset[f] for f in p.fields))
+        mask = within_mask(shape, x.values, y.values)
+        return self._apply_where_mask(subset, _slice_mask(cell_mask, crop), x, mask)
 
     def _apply_bare_dim(
         self,

@@ -490,15 +490,16 @@ class Grid(ChartView):
     def _highlight(self, predicates, filters):
         if self._hv_obj is None:
             return {}
-        self._mask_tags = [p.to_dict() for p in predicates if p.field in self._fields] + [
-            dict(p.to_dict(), filter=True) for p in filters if p.field in self._fields
-        ]
+        self._mask_tags = [
+            p.to_dict() for p in predicates if self._fields.issuperset(p.fields)
+        ] + [dict(p.to_dict(), filter=True) for p in filters if self._fields.issuperset(p.fields)]
         for mask in self._masks:
             mask.tags = self._mask_tags
         return {
-            p.field: f"no displayed coordinate or variable {p.field!r}"
+            field: f"no displayed coordinate or variable {field!r}"
             for p in (*predicates, *filters)
-            if p.field not in self._fields
+            for field in p.fields
+            if field not in self._fields
         }
 
     def _summary(self, spec: dict[str, t.Any], frame: t.Any) -> str:

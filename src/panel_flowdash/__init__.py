@@ -58,6 +58,7 @@ from panel_flowdash.editor import (
     placement_context,
     using_dashboard,
 )
+from panel_flowdash.geometry import Box, Circle, Polygon, simplify_lasso
 from panel_flowdash.global_filters import FilterTarget, SelectionTarget, request_filters
 from panel_flowdash.home import DataAction, DataChip, Suggestion
 from panel_flowdash.json_store import JSONFolderAssetStore
@@ -113,6 +114,7 @@ from panel_flowdash.selection import (
     SELECTION_TYPE,
     Selection,
     SelectionLink,
+    from_geometry,
     from_holoviews,
     from_vega,
     link_selection,
@@ -191,11 +193,13 @@ __all__: list[str] = [
     "AssetTurn",
     "AuthConfig",
     "BaseAssetStore",
+    "Box",
     "BreadcrumbItem",
     "BreadcrumbSegment",
     "CheckDiagnostic",
     "CheckWarning",
     "Choices",
+    "Circle",
     "ColumnMeta",
     "ComponentSpec",
     "ConfigField",
@@ -228,6 +232,7 @@ __all__: list[str] = [
     "ParameterError",
     "Permission",
     "PlacementReason",
+    "Polygon",
     "Predicate",
     "PreviewCaller",
     "Provenance",
@@ -275,6 +280,7 @@ __all__: list[str] = [
     "deckgl_default",
     "derived_title",
     "drawn_chart",
+    "from_geometry",
     "from_holoviews",
     "from_vega",
     "grid_default",
@@ -302,6 +308,7 @@ __all__: list[str] = [
     "request_filters",
     "resolve_identity",
     "responsive_spec",
+    "simplify_lasso",
     "tabulator_options",
     "themed_spec",
     "unregister_node_action",

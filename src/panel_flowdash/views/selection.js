@@ -1,4 +1,40 @@
-function predicate({field, op, values, closed, types}) {
+function within(shape) {
+  const {type, coordinates, radius} = shape
+  if (type === 'Circle') {
+    const [cx, cy] = coordinates
+    return (x, y) => (x-cx)**2 + (y-cy)**2 <= radius**2
+  }
+  if (type === 'Box') {
+    const [[a,b], [c,d]] = coordinates
+    return (x, y) => x >= a && x <= c && y >= b && y <= d
+  }
+  const rings = type === 'Polygon' ? coordinates : coordinates.map(p => p[0])
+  const parts = rings.map(ring => {
+    const xs = ring.map(p => p[0]), ys = ring.map(p => p[1])
+    const left = Math.min(...xs), right = Math.max(...xs)
+    const bottom = Math.min(...ys), top = Math.max(...ys)
+    return (x, y) => {
+      if (x <= left || x >= right || y <= bottom || y >= top) return false
+      let inside = false
+      for (let i = 1; i < ring.length; i++) {
+        const [a,b] = ring[i-1], [c,d] = ring[i]
+        if (y < Math.min(b,d) || y > Math.max(b,d)) continue
+        const cross = (x-a)*(d-b) - (y-b)*(c-a)
+        if (cross === 0 && x >= Math.min(a,c) && x <= Math.max(a,c)) return false
+        if ((b > y) !== (d > y) && (cross < 0) === (d > b)) inside = !inside
+      }
+      return inside
+    }
+  })
+  return (x, y) => parts.some(test => test(x, y))
+}
+
+function predicate({field, y, op, values, closed, types}) {
+  if (op === 'mask') return (_, i) => values[i]
+  if (op === 'within') {
+    const contains = within(values[0])
+    return row => Number.isFinite(row[field]) && Number.isFinite(row[y]) && contains(row[field], row[y])
+  }
   const convert = v => types && v != null ? Date.parse(v) : v
   const args = values.map(convert), [a, b] = args
   const members = new Set(args)
@@ -30,8 +66,8 @@ function highlightLayers(plot, tests) {
   if (!plot._original || (!tests.length && !plot._highlighted)) return
   const layers = !tests.length ? plot._original : plot._original.flatMap((layer, i) => {
     const rows = layer.data
-    const data = rows.features ? {...rows, features: rows.features.filter(f => tests.every(test => test(f.properties)))}
-                               : rows.filter(row => tests.every(test => test(row)))
+    const data = rows.features ? {...rows, features: rows.features.filter((f, j) => tests.every(test => test(f.properties, j)))}
+                               : rows.filter((row, j) => tests.every(test => test(row, j)))
     // DeckGL emits no brush of its own, so all predicates share one mode.
     if (plot.tags[0].filter) return [{...layer, data}]
     return [{...layer, opacity: (layer.opacity ?? 1)*0.25},
@@ -113,8 +149,24 @@ function maskGrid({control, x, y, variable, xs, ys, values, xrange, yrange, mapp
   }
 }
 
+function maskVega({control, rows}, tests) {
+  const fields = new Set(control.tags.flatMap(t => t.op === 'within' ? [t.field, t.y] : []))
+  const row = {}
+  const matching = predicates => {
+    if (!predicates.length) return null
+    return Array.from({length: rows.get_length()}, (_, i) => {
+      for (const f of fields) row[f] = rows.data[f]?.[i] ?? rows.data.properties?.[i]?.[f]
+      return predicates.every(test => test(row, i))
+    })
+  }
+  const mask = matching(tests.filter((_, i) => !control.tags[i].filter))
+  const filterMask = matching(tests.filter((_, i) => control.tags[i].filter))
+  control.setv({data: {unit: [0], mask: [mask], filterMask: [filterMask]}}, {sync: false})
+}
+
 export default function highlight(args) {
   const tests = args.control.tags.map(predicate)
-  if (args.xs) maskGrid(args, tests)
+  if (args.rows) maskVega(args, tests)
+  else if (args.xs) maskGrid(args, tests)
   else highlightLayers(args.control, tests)
 }

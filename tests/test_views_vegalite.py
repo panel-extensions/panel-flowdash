@@ -739,6 +739,16 @@ class TestVegaLiteView:
             size = "height" if axis == "x" else "width"
             assert sum(bar[size] for bar in foreground) < sum(bar[size] for bar in background)
 
+            # A lasso mask indexes the original rows, even when the chart filters them.
+            datasets = {
+                "__flowdash_filters": [{"unit": 0, "active": False}],
+                "__flowdash_brushes": [{"unit": 0, "active": False}],
+                "__flowdash_shapes": [{"unit": 0, "mask": data.keep.tolist()}],
+            }
+            _, masked = _render_marks({**view._pane.object, "datasets": datasets})
+            assert ordered_values(masked) == ordered_values(foreground)
+            assert [bar[size] for bar in masked] == [bar[size] for bar in foreground]
+
     def test_client_bars_rank_by_peer_filtered_totals(self):
         """The peer filter reverses the order of the bars, but the chart's own brush must not."""
         data = pd.DataFrame({"kind": list("AAABB"), "value": [1, 2, 3, 1, 1]})
@@ -852,6 +862,129 @@ class TestVegaLiteView:
         view = VegaLite(data=native(_sample_pandas()), spec=spec)
         view.__flowdash_apply_selections__([Selection((Predicate("year", "eq", 2020),))])
         assert view._last_frame["__selected"].to_list() == expected
+
+    @pytest.mark.parametrize("native", [duckdb.from_df, pd.DataFrame, pl.LazyFrame])
+    def test_lasso_bins_include_all_rows_and_highlight_intersection(self, native):
+        data = _sample_pandas()
+        view = VegaLite(
+            data=native(data),
+            spec={
+                "mark": "bar",
+                "encoding": {
+                    "x": {"field": "state", "type": "nominal"},
+                    "y": {"aggregate": "count", "type": "quantitative"},
+                },
+            },
+        )
+        shape = fd.Polygon([(2019, 70), (2022, 70), (2019, 200)])
+        pane = view._pane
+        lasso = Selection((Predicate("year", "within", shape, y="capacity"),), source="map")
+        own = Selection((Predicate("capacity", "gt", 85),), source=view.node_id())
+        assert not view.__flowdash_apply_selections__([lasso, own])
+        assert view._last_frame["__total"].to_list() == [2, 1, 2]
+        assert view._last_frame["__selected"].to_list() == [0, 0, 1]
+
+        view.filter_selections = True
+        assert view._last_frame["state"].to_list() == ["CA", "TX"]
+        assert view._last_frame["__total"].to_list() == [1, 1]
+        assert view._last_frame["__selected"].to_list() == [0, 1]
+        assert view._pane is pane
+
+    def test_projected_lasso_fetches_only_bounded_flag(self, monkeypatch):
+        view = VegaLite(
+            data=duckdb.from_df(_sample_pandas()),
+            row_limit=3,
+            spec={
+                "mark": "point",
+                "encoding": {"x": {"field": "year", "type": "quantitative"}},
+            },
+        )
+        pane = view._pane
+        assert set(view._last_frame.columns) == {"year"}
+        collect = nw.LazyFrame.collect
+        reads = []
+
+        def track(frame, *args, **kwargs):
+            rows = collect(frame, *args, **kwargs)
+            reads.append((rows.columns, len(rows)))
+            return rows
+
+        monkeypatch.setattr(nw.LazyFrame, "collect", track)
+        brush = Selection(
+            (Predicate("year", "within", fd.Box(2019, 90, 2021, 120), y="capacity"),)
+        )
+        assert not view.__flowdash_apply_selections__([brush])
+        assert pane.shapes == [{"op": "mask", "values": [True, False, False]}]
+        assert not view.__flowdash_apply_selections__([])
+        assert not pane.shapes
+        assert view._pane is pane
+        assert reads == [(["__selected"], 3)]
+
+    def test_projected_lassos_filter_peers_and_highlight_own_rows_together(self):
+        view = VegaLite(
+            data=duckdb.from_df(_sample_pandas()),
+            spec={"mark": "point", "encoding": {"x": {"field": "state", "type": "nominal"}}},
+            filter_selections=True,
+        )
+        view._node_id = "points"
+        own = Predicate("year", "within", fd.Box(2019, 90, 2021, 120), y="capacity")
+        peer = Predicate("year", "within", fd.Box(2020, 70, 2020, 140), y="capacity")
+        assert not view.__flowdash_apply_selections__(
+            [Selection((own,), source="points"), Selection((peer,), source="map")]
+        )
+        assert view._pane.shapes == [
+            {"op": "mask", "values": [True, False, False, True, False]},
+            {"op": "mask", "values": [True, False, True, False, False], "filter": True},
+        ]
+
+    def test_projected_lasso_refuses_unordered_duckdb_rows(self):
+        with duckdb.connect() as con:
+            con.execute("SET preserve_insertion_order = false")
+            view = VegaLite(
+                data=con.from_df(_sample_pandas()),
+                spec={
+                    "mark": "point",
+                    "encoding": {"x": {"field": "year", "type": "quantitative"}},
+                },
+            )
+            lasso = Selection(
+                (Predicate("year", "within", fd.Box(2019, 90, 2021, 120), y="capacity"),),
+                source="map",
+            )
+            refusal = {"map": "this source cannot supply a selection flag"}
+            assert view.__flowdash_apply_selections__([lasso]) == refusal
+            assert not view._pane.shapes
+
+            con.execute("SET preserve_insertion_order = true")
+            view._refresh()
+            assert view._pane.shapes == [
+                {"op": "mask", "values": [True, False, False, True, False]}
+            ]
+            con.execute("SET preserve_insertion_order = false")
+            view._refresh()
+            assert view.__flowdash_apply_selections__([lasso]) == refusal
+            assert not view._pane.shapes
+
+    def test_projected_lasso_reports_unsupported_brush_before_query_returns(self, monkeypatch):
+        view = VegaLite(
+            data=duckdb.from_df(_sample_pandas()),
+            spec={"mark": "point", "encoding": {"x": {"field": "state", "type": "nominal"}}},
+        )
+        pending = []
+        monkeypatch.setattr(
+            view, "_query", lambda source, fetch, apply: pending.append((fetch, apply))
+        )
+        lasso = Selection(
+            (Predicate("year", "within", fd.Box(2019, 90, 2021, 120), y="capacity"),),
+            source="map",
+        )
+        peer = Selection((Predicate("state", "contains", "T"),), source="peer")
+        assert view.__flowdash_apply_selections__([lasso, peer]) == {
+            "peer": "cannot highlight a 'contains' predicate"
+        }
+        ((fetch, apply),) = pending
+        apply(fetch())
+        assert view._pane.shapes == [{"op": "mask", "values": [True, False, False, True, False]}]
 
     def test_decimal_histogram_counts_all_rows_in_duckdb(self):
         """DECIMAL prices must be binned before the row limit applies."""

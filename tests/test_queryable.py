@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import narwhals as nw
+import numpy as np
 import pandas as pd
 import panel as pn
 import param
@@ -17,9 +18,12 @@ import pytest
 from panel.viewable import Viewer
 
 from panel_flowdash import (
+    Box,
+    Circle,
     ColumnMeta,
     FlowDash,
     NarwhalsQueryable,
+    Polygon,
     Predicate,
     Queryable,
     Selection,
@@ -281,6 +285,151 @@ class TestProtocolAndTypes:
 # ---------------------------------------------------------------------------
 # NarwhalsQueryable backend conformance
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "shape, years",
+    [
+        (Box(2010, 3, 2001, 1), [2001, 2005, 2010]),
+        (Circle(2005, 2.5, 5), [2001, 2005]),
+        (Polygon([(2000, 0), (2000, 5), (2012, 0)]), [2001, 2005]),
+        (
+            Polygon([[(2000, 0), (2000, 3), (2003, 0)], [(2019, 4), (2022, 4), (2019, 7)]]),
+            [2001, 2020],
+        ),
+    ],
+)
+def test_within_round_trip_and_push_down(backend_frame, shape, years):
+    _, raw = backend_frame
+    q = as_queryable(raw)
+    assert "within" in q.predicate_ops()
+    p = Predicate("year", "within", (shape,), y="mw")
+    assert p.fields == ("year", "mw")
+    assert "closed" not in p.to_dict()
+    selection = Selection((p,))
+    assert selection.fields == ["year", "mw"]
+    restored = Selection.from_dict(json.loads(json.dumps(selection.to_dict())))
+    assert hash(restored) == hash(selection)
+    assert restored == selection
+    filtered, skipped = q.apply_filters([*restored.predicates, Predicate("year", "ge", 2001)])
+    assert not skipped
+    assert filtered.is_lazy == q.is_lazy
+    assert filtered.schema().keys() == q.schema().keys()
+    assert filtered.to_frame()["year"].to_list() == years
+
+
+@pytest.mark.parametrize("spatial", [False, True])
+def test_duckdb_within_uses_loaded_extension_and_quotes_columns(spatial):
+    duckdb = pytest.importorskip("duckdb")
+    with duckdb.connect() as con:
+        if spatial:
+            if not con.sql(
+                "SELECT installed FROM duckdb_extensions() WHERE extension_name='spatial'"
+            ).fetchall()[0][0]:
+                pytest.skip("DuckDB spatial not installed")
+            con.load_extension("spatial")
+        data = pd.DataFrame({'a"b': [0, 1, 2, 3, 1, None], "select": [0, 1, 2, 0, 0, 1]})
+        q = as_queryable(con.from_df(data))
+        p = Predicate('a"b', "within", Polygon([(0, 0), (4, 0), (0, 4)]), y="select")
+        filtered, skipped = q.apply_filters([p])
+        assert not skipped
+        sql = filtered.to_native().sql_query().lower()
+        assert ("st_contains" in sql) == spatial
+        assert "between" in sql
+        assert filtered.to_native().fetchall() == [(1.0, 1)]
+
+
+def test_duckdb_portable_sql_handles_large_polygon():
+    duckdb = pytest.importorskip("duckdb")
+    angles = np.linspace(0, 2 * np.pi, 2000, endpoint=False)
+    ring = np.column_stack((np.cos(angles), np.sin(angles)))
+    with duckdb.connect() as con:
+        q = as_queryable(con.sql("SELECT * FROM (VALUES (0, 0), (1, 0), (2, 0)) t(x, y)"))
+        filtered, skipped = q.apply_filters([Predicate("x", "within", Polygon(ring), y="y")])
+        assert not skipped
+        assert filtered.to_native().fetchall() == [(0, 0)]
+
+
+def test_polygon_limits_total_edges_across_rings():
+    angles = np.linspace(0, 2 * np.pi, 1025, endpoint=False)
+    ring = np.column_stack((np.cos(angles), np.sin(angles)))
+    with pytest.raises(ValueError, match="2048"):
+        Polygon([ring, ring + 3])
+
+
+def test_duckdb_fractional_edges_do_not_overflow_integer_coordinates():
+    duckdb = pytest.importorskip("duckdb")
+    with duckdb.connect() as con:
+        q = as_queryable(con.sql("SELECT 4000 AS x, 500 AS y"))
+        polygon = Polygon(
+            [
+                (3750.134252221524, 250.9503286906808),
+                (4250.789239847529, 250.86616487522),
+                (4000.5, 750.1146473495951),
+            ]
+        )
+        filtered, skipped = q.apply_filters([Predicate("x", "within", polygon, y="y")])
+        assert not skipped
+        assert filtered.to_native().fetchall() == [(4000, 500)]
+
+
+def test_lazy_ibis_does_not_advertise_within(monkeypatch):
+    pl = pytest.importorskip("polars")
+    q = as_queryable(pl.LazyFrame({"x": [1], "y": [2]}))
+    monkeypatch.setattr(nw.LazyFrame, "implementation", nw.Implementation.IBIS)
+    assert "within" not in q.predicate_ops()
+    filtered, skipped = q.apply_filters([Predicate("x", "within", Box(0, 0, 2, 2), y="y")])
+    assert filtered is q
+    assert skipped == [UnappliedFilter("x", "this source cannot test points within a shape")]
+
+
+def test_within_refused_without_backend_opt_in():
+    q = TrackingQueryable(pd.DataFrame(BASE_ROWS))
+    p = Predicate("year", "within", (Box(2000, 0, 2010, 4),), y="mw")
+    with pytest.raises(ValueError, match="cannot test points"):
+        Selection((p,)).filter(q)
+    other = Predicate("year", "gt", 2005)
+    _, problems = filter_frame_checked(q, {"year": other}, selection_predicates=[p])
+    assert "cannot test points" in problems["year"]
+    assert [call for call in q.log if call[0] != "schema"] == [("apply_filters", [other])]
+
+
+def test_within_mask_skips_nulls_edges_and_outside_bbox(monkeypatch):
+    import shapely
+
+    frame = pd.DataFrame({"x": [1, 2, 0, None, 100], "y": [1, 2, 0, 0, 1]}, index=[9, 8, 7, 6, 5])
+    p = Predicate("x", "within", Polygon([(0, 0), (4, 0), (0, 4)]), y="y")
+    contains = shapely.contains_xy
+
+    def check(geometry, x, y):
+        assert list(x) == [1, 2, 0]
+        return contains(geometry, x, y)
+
+    monkeypatch.setattr(shapely, "contains_xy", check)
+    assert list(Selection((p,)).filter(frame).index) == [9]
+    assert list(as_queryable(frame).apply_filters([p])[0].to_native().index) == [9]
+    for y in ("absent", "label"):
+        _, skipped = as_queryable(frame.assign(label="bad")).apply_filters(
+            [Predicate("x", "within", p.values, y=y)]
+        )
+        assert skipped[0].column == y
+
+
+@pytest.mark.parametrize("shape", [{"type": "Box"}, {"type": "Circle", "coordinates": None}])
+def test_malformed_saved_shape_raises_value_error(shape):
+    with pytest.raises(ValueError, match="Malformed selection shape"):
+        Predicate.from_dict({"field": "x", "y": "y", "op": "within", "values": [shape]})
+
+
+def test_within_rejects_malformed_shapes_and_fields():
+    with pytest.raises(ValueError, match="second field"):
+        Predicate("x", "within", Box(0, 0, 1, 1))
+    with pytest.raises(ValueError, match="one Box"):
+        Predicate("x", "within", "bad", y="y")
+    with pytest.raises(ValueError, match="finite"):
+        Polygon([(0, 0), (1, 1), (2, float("nan"))])
+    with pytest.raises(ValueError, match="negative"):
+        Circle(0, 0, -1)
 
 
 class TestNarwhalsQueryableConformance:

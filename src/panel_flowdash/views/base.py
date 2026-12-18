@@ -26,6 +26,7 @@ from panel_flowdash.queryable import (
     Queryable,
     _duckdb_lock,
     _unwrap_scalar,
+    apply_predicates,
     queryable_frame,
     queryable_span,
     try_as_queryable,
@@ -268,6 +269,7 @@ class SpecView(Viewer):
         self._node_id = current_node_id()
         self._highlight_errors: Mapping[str, str] = {}
         self._projected_out: set[str] = set()
+        self._flag_source: NarwhalsQueryable | None = None
         self._extra_columns: set[str] = set()
         self._last_frame: nw.DataFrame[t.Any] | None = None
         self._last_spec: dict[str, t.Any] | None = None
@@ -475,13 +477,20 @@ class SpecView(Viewer):
         if self.highlight_selections and cols is not None:
             # Keep brushed columns resident so moving or clearing a brush needs no fetch.
             self._extra_columns.update(
-                p.field for p in selection_predicates(self._linked_selections)
+                p.field for p in selection_predicates(self._linked_selections) if p.op != "within"
             )
             keep = set(cols) | self._extra_columns
             cols = [c for c in schema if c in keep]
             self._projected_out = set(schema) - keep
         limit = self.row_limit
         sort = self._sort_order(spec)
+        if self._projected_out and not sort and isinstance(q, NarwhalsQueryable):
+            # Flags join by position. Check order while loading rows so a brush
+            # never waits for the connection lock to read this setting.
+            if not q.frame.implementation.is_duckdb() or q._duckdb_scalar(
+                "current_setting('preserve_insertion_order')"
+            ):
+                self._flag_source = q
         if not limit:
             self._truncated = None
             return queryable_frame(q, columns=cols, limit=limit, sort=sort)
@@ -521,7 +530,7 @@ class SpecView(Viewer):
             filters.extend(selection_predicates(self._linked_selections))
         if not filters:
             return q, {}
-        filtered, unapplied = q.apply_filters(filters)
+        filtered, unapplied = apply_predicates(q, filters)
         return filtered, {u.column: u.reason for u in unapplied}
 
     def _apply_default(self, q: Queryable) -> bool:
@@ -558,6 +567,7 @@ class SpecView(Viewer):
             self.editor._global_filters.queries.cancel(self.node_id())
         raw = self.data
         self._projected_out.clear()
+        self._flag_source = None
         if not from_selections:
             self._extra_columns.clear()
         self._truncated = None
@@ -771,7 +781,7 @@ class ChartView(SpecView):
                 highlights.append(selection)
         predicates = () if self.highlight_fallback else selection_predicates(highlights)
         peers = selection_predicates(filters)
-        if any(p.field in self._projected_out for p in (*predicates, *peers)):
+        if any(p.op != "within" and p.field in self._projected_out for p in (*predicates, *peers)):
             self._refresh(from_selections=True)
             return
         self._highlight_errors = self._highlight(predicates, peers)

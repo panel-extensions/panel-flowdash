@@ -23,7 +23,7 @@ import panel as pn
 import param
 from bokeh.events import DocumentReady
 
-from panel_flowdash.queryable import ColumnMeta, NarwhalsQueryable, Queryable, _unwrap_scalar
+from panel_flowdash.queryable import ColumnMeta, Queryable, _unwrap_scalar
 from panel_flowdash.ui.compiled import (
     AssetSheet,
     AssetStylesheets,
@@ -36,7 +36,7 @@ from panel_flowdash.views._geo import (
     geometry_to_geojson,
     is_geodataframe,
 )
-from panel_flowdash.views._resident import selection_callback
+from panel_flowdash.views._resident import highlight_rows, prepare_highlights, selection_callback
 from panel_flowdash.views.base import (
     ChartView,
     frame_to_records,
@@ -800,13 +800,14 @@ class DeckGL(ChartView):
         if self._pane is None or self._last_frame is None:
             return {}
         # DeckGL has no selection output, so all its brushes come from peers.
-        prepared, errors = NarwhalsQueryable(self._last_frame)._prepare_predicates(
-            filters or predicates
-        )
-        self._pane.tags = [
-            dict(p.to_dict(), filter=True) if filters else p.to_dict() for p, _ in prepared
-        ]
-        return {e.column: e.reason for e in errors}
+        ready, remote, errors = prepare_highlights(self, filters or predicates)
+
+        def update(masks):
+            tags = [p.to_dict() for p in ready] + masks
+            self._pane.tags = [dict(tag, filter=True) for tag in tags] if filters else tags
+
+        highlight_rows(self, remote, update)
+        return errors
 
     def _follow_theme(self, dark: bool) -> None:
         self._dark = dark

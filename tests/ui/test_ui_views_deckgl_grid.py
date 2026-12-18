@@ -23,6 +23,129 @@ expect = pytest.importorskip("playwright.sync_api").expect
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
 
+def _check_lasso_toggle(page, check, filtered=False):
+    page.locator(".vega-embed canvas, .vega-embed svg.marks").first.wait_for(timeout=15000)
+
+    def check_chart(active):
+        wait_until(lambda: page.evaluate(check, [active, filtered]), page, timeout=10000)
+
+    check_chart(False)
+    for active in (True, False):
+        page.get_by_text("Lasso", exact=True).click()
+        check_chart(active)
+
+
+@pytest.mark.parametrize("filtered", [False, True])
+@pytest.mark.parametrize(
+    "projected,geometry",
+    [
+        (False, {"type": "poly", "x": [-1, -1, 6], "y": [-1, 6, -1]}),
+        (True, {"type": "poly", "x": [-1, -1, 6], "y": [-1, 6, -1]}),
+        (False, {"type": "poly", "x": [0, 3, 1.5, 1.5], "y": [1.5, 1.5, 3, 0]}),
+    ],
+    ids=["resident", "projected", "figure-eight"],
+)
+def test_lasso_updates_resident_charts_and_clears_in_place(page, projected, geometry, filtered):
+    xr = pytest.importorskip("xarray")
+    pytest.importorskip("holoviews")
+    from panel_flowdash import Predicate, Selection, from_geometry
+    from panel_flowdash.views import DeckGL, Grid, VegaLite
+
+    points = pl.DataFrame({"x": list(range(5)), "y": list(range(5))})
+    chart = VegaLite(
+        data=points,
+        spec={
+            "mark": "point",
+            "encoding": {
+                axis: {"field": axis, "type": "quantitative"}
+                for axis in (("x",) if projected else ("x", "y"))
+            },
+        },
+    )
+    deck = DeckGL(
+        data=points,
+        spec={
+            "mapStyle": None,
+            "layers": [
+                {"@@type": "ScatterplotLayer", "getPosition": "@@=[x, y]", "getRadius": 10000}
+            ],
+        },
+    )
+    grid = Grid(
+        data=xr.Dataset(
+            {"z": (("y", "x"), np.arange(25).reshape(5, 5))},
+            coords={"x": np.arange(5), "y": np.arange(5)},
+        )
+    )
+    for view in (chart, deck, grid):
+        view.filter_selections = filtered
+    button = pn.widgets.Toggle(label="Lasso")
+
+    def brush(event):
+        lasso = from_geometry(geometry, "x", "y", source="map")
+        other = Selection((Predicate("x", "gt", 0),), source="other")
+        for view in (chart, deck, grid):
+            assert not view.__flowdash_apply_selections__([lasso, other] if event.new else [])
+
+    button.param.watch(brush, "value")
+    serve_component(
+        page, pn.Column(button, pn.Row(chart, deck, grid, height=350, sizing_mode="stretch_width"))
+    )
+    check = """async ([active, filtered]) => {
+      const models = [...Bokeh.documents[0].all_models]
+      const map = models.find(m => m.type.endsWith('DeckGLPlot'))
+      const mask = models.find(m => m.type === 'ColumnDataSource' && m.data.left)
+      const model = models.find(m => m.type.endsWith('VegaPlot'))
+      const view = Bokeh.index.find_one_by_id(model.id)?.vega_view
+      if (!view || !map || !mask) return false
+      window.chartView ??= view
+      const svg = new DOMParser().parseFromString(await view.toSVG(), 'image/svg+xml')
+      const marks = [...svg.querySelectorAll('.role-mark [aria-label]')]
+      const count = marks.filter(m => +(m.getAttribute('opacity') ?? 1) > 0.25).length
+      if (active && filtered) {
+        return view === window.chartView && marks.length === 2 && count === 2 &&
+          map.layers.length === 1 && map.layers[0].data.length === 2 &&
+          mask.data.alpha.length > 0 && mask.data.alpha.every(a => a === 1)
+      }
+      return view === window.chartView && marks.length === 5 && map.layers[0].data.length === 5 &&
+        (active ? count === 2 && mask.data.left.length > 0 && map.layers[1]?.data.length === 2
+                : count === 5 && mask.data.left.length === 0 && map.layers.length === 1)
+    }"""
+    _check_lasso_toggle(page, check, filtered)
+
+
+def test_lasso_alone_dims_the_full_line_behind_the_selected_segment(page):
+    from panel_flowdash import from_geometry
+    from panel_flowdash.views import VegaLite
+
+    chart = VegaLite(
+        data=pl.DataFrame({"x": range(5), "y": range(5)}),
+        spec={
+            "mark": "line",
+            "encoding": {axis: {"field": axis, "type": "quantitative"} for axis in ("x", "y")},
+        },
+    )
+    lasso = from_geometry({"type": "poly", "x": [-1, -1, 6], "y": [-1, 6, -1]}, "x", "y")
+    button = pn.widgets.Toggle(label="Lasso")
+
+    def brush(event):
+        chart.__flowdash_apply_selections__([lasso] if event.new else [])
+
+    button.param.watch(brush, "value")
+    serve_component(page, pn.Column(button, chart))
+    check = """async ([active]) => {
+      const model = [...Bokeh.documents[0].all_models].find(m => m.type.endsWith('VegaPlot'))
+      const view = Bokeh.index.find_one_by_id(model.id)?.vega_view
+      if (!view) return false
+      const svg = new DOMParser().parseFromString(await view.toSVG(), 'image/svg+xml')
+      const [base, selected] = svg.querySelectorAll('.role-mark path')
+      return +base.getAttribute('opacity') === (active ? 0.25 : 0) &&
+        base.getAttribute('d').split('L').length === 5 &&
+        selected.getAttribute('d').split('L').length === (active ? 3 : 5)
+    }"""
+    _check_lasso_toggle(page, check)
+
+
 @pytest.mark.parametrize("filtered", [False, True])
 def test_brush_updates_resident_map_and_grid_without_resending_data(page, filtered):
     xr = pytest.importorskip("xarray")

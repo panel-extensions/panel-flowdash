@@ -45,6 +45,7 @@ dependencies = [
     "markdown-it-py",
     # Queryable push-down and backend-agnostic tabular filtering.
     "narwhals >=2.0",
+    "shapely >=2.0",
     # Selections compare and convert bounds with it.
     "numpy",
     "packaging",
