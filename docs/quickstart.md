@@ -83,7 +83,7 @@ flowdash serve my_project/ --address 127.0.0.1
 ```
 
 Run that command from the directory containing `my_project`. Leave the server
-running and open `http://localhost:5006`.
+running and open `http://127.0.0.1:5006`.
 
 1. On Home, choose **New**, then **Dashboard**. Enter a name and click **Create dashboard**.
 2. Choose **Dataflow**. In the component palette, click **Company Selector** and **Company Chart** to add them to the canvas.

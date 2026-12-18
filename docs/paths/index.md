@@ -10,7 +10,7 @@ cd panel-flowdash
 flowdash serve examples/wind_energy --address 127.0.0.1
 ```
 
-Open `http://localhost:5006`. All paths below use the repository root as the
+Open `http://127.0.0.1:5006`. All paths below use the repository root as the
 working directory. Leave the server running, or stop it with Ctrl+C before
 changing its configuration and running the last command again.
 

@@ -53,6 +53,11 @@ store is SQLite. For a shared deployment, configure sign-in and choose
 server or object storage. See [Deploy for Many Users](how-to/deploy-for-many-users.md)
 for running multiple processes or hosts.
 
+### Upgrade policy
+
+See the [upgrade policy](trust/upgrade-policy.md) for version guarantees,
+stored formats and backup instructions.
+
 ### Security
 
 Configure sign-in before exposing a server to others. Without it, visitors
@@ -232,8 +237,7 @@ Most of what changed since rc13 is new features. These are the changes that can 
 ## 0.1.0 pre-releases
 
 These are the original upgrade instructions, using the names in each release.
-Versions rc0 to rc2 kept no upgrade notes. Later versions not listed required
-no action.
+Versions after rc2 that are not listed required no action.
 
 ### Upgrading to 0.1.0rc35
 
@@ -431,9 +435,8 @@ Serving and API:
 - A Viewer component receives a new input inside `pn.io.hold()`, so the whole downstream cascade reaches the browser as one patch. Intermediate updates a component makes during the cascade, such as a progress message, are no longer shown separately
 - With pandas older than 3 and copy-on-write off, the built-in transforms copy their input frame on every hop so edges never share a mutable frame
 
-### Upgrade policy
+### 0.1.0rc0 to 0.1.0rc2
 
-See the [upgrade policy](trust/upgrade-policy.md) for version guarantees,
-stored formats and backup instructions.
+These versions had no upgrade notes.
 
 </details>

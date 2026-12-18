@@ -129,7 +129,7 @@ the assistant to change it.
     flowdash serve examples/energy_transition --address 127.0.0.1
     ```
 
-    Open `http://localhost:5006`, choose **Global Overview** and move the
+    Open `http://127.0.0.1:5006`, choose **Global Overview** and move the
     **Year** slider. Only [Ask](examples/energy-transition.md) needs a model.
 
 === "Write a component"

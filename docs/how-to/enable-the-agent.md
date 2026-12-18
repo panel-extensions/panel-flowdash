@@ -652,16 +652,18 @@ sometimes:
 
 The operations are plain Python, so they also work without the default agent or
 without a page. `DashboardOps` edits through any `FlowDash` editor with that
-editor's rights. Run this from the repository root after serving the
-[Wind Energy Explorer](../examples/wind-energy.md) once as your local user:
+editor's rights. Run this example from the repository root. Unlike
+`flowdash serve`, `FlowDash()` doesn't run the project's `__init__.py`. Importing
+[Wind Energy Explorer](../examples/wind-energy.md) registers its `Turbines` and
+`StatePopulation` port types and loads the example dashboards into its store.
 
 ```python
 from panel_flowdash import FlowDash, resolve_identity
 from panel_flowdash.agent import DashboardOps
 
-editor = FlowDash(
-    "examples/wind_energy", store="examples/wind_energy/assets.db", user=resolve_identity().user
-)
+from examples import wind_energy
+
+editor = FlowDash("examples/wind_energy", store=wind_energy.store, user=resolve_identity().user)
 ops = DashboardOps(editor)
 # Refuses while the editor has unsaved changes, unless discard=True.
 ops.open_dashboard("wind-overview")
@@ -688,7 +690,7 @@ and a name another node has is refused with a free variant suggested.
 
 Tools of your own can read the dashboard through the same rights: `ops.nodes()` lists
 each node's name and component, `ops.node_config(name)` returns a copy of a node's
-config, and `ops.node_output("total_capacity.value")` the live value of an output,
+config, and `ops.node_output("filter.filtered")` the live value of an output,
 which must not be changed in place. A node that waits for an input or whose input
 failed raises `OutputUnavailable` with its `status`, as `preview` reports it; a
 dashboard tool that raises it reports it to the model instead of ending the run.

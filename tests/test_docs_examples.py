@@ -2,6 +2,8 @@
 
 import json
 import re
+import shutil
+import subprocess
 import sys
 import textwrap
 from pathlib import Path
@@ -136,6 +138,22 @@ def test_project_selector_publishes_its_selection(project, page):
     (select,) = tile_view(editor, selector).select(pn.ui.Select)
     select.value = "Globex"
     assert editor.graph.get_state(selector).company == "Globex"
+
+
+def test_dashboard_ops_connects_wind_capacity(tmp_path, monkeypatch):
+    """Run with a fresh port type registry, even if another test loaded Wind Energy."""
+    monkeypatch.delenv("WIND_ENERGY_DB", raising=False)
+    project = Path("examples/wind_energy")
+    shutil.copytree(
+        ROOT / project, tmp_path / project, ignore=shutil.ignore_patterns("*.db*", "__pycache__")
+    )
+    page = DOCS / "how-to" / "enable-the-agent.md"
+    (code,) = (code for code in snippets(page) if "DashboardOps(" in code)
+    result = subprocess.run(
+        [sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
 
 
 def test_pipeline_components(project):

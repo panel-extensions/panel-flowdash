@@ -10,7 +10,7 @@ git clone --depth 1 https://github.com/panel-extensions/panel-flowdash.git
 cd panel-flowdash
 ```
 
-Run either command below and open `http://localhost:5006`. Both projects include
+Run either command below and open `http://127.0.0.1:5006`. Both projects include
 their data and work without a model. Stop the server with Ctrl+C before
 starting another project.
 

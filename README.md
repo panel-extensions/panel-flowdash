@@ -25,7 +25,7 @@ cd panel-flowdash
 flowdash serve examples/energy_transition --address 127.0.0.1
 ```
 
-Open `http://localhost:5006`, choose **Global Overview** and change **Year**. The map and ranking update together. Choose **Edit**, then **Dataflow** to see how they're connected.
+Open `http://127.0.0.1:5006`, choose **Global Overview** and change **Year**. The map and ranking update together. Choose **Edit**, then **Dataflow** to see how they're connected.
 
 ## Examples
 

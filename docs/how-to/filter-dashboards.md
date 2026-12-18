@@ -158,6 +158,9 @@ filtered. If `__flowdash_apply_filters__` raises, every filter it was handed
 counts as not applied.
 
 ```python
+from panel.viewable import Viewer
+
+
 class SalesTable(Viewer):
     ...
 
@@ -173,6 +176,9 @@ query it was handed has run, calls `request_filters` to have its columns read
 again and its filters handed over anew:
 
 ```python
+import param
+from panel.viewable import Viewer
+
 from panel_flowdash import request_filters
 
 
