@@ -208,7 +208,7 @@ class TileOptions:
             (editor._tile_grid, ["layout", "objects", "responsive_layouts", "preview_band"]),
             (editor.settings, ["tile_cards"]),
             (editor._view_controls, ["placed"]),
-            (editor, ["mode", "split", "surface"]),
+            (editor._layout_panel, ["visible"]),
             (editor._global_filters, ["filters", "selections"]),
         ):
             watcher = owner.param.watch(self._on_changed, names)

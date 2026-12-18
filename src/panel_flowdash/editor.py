@@ -6250,8 +6250,8 @@ class FlowDash(Viewer):
             split or self.mode == "dashboard" or not self.editable
         )
         # TileGrid installs its drag handlers only when mounted editable.
-        # A new split must open in edit mode, even if the last one ended in Preview.
-        if not (split and showing_grid):
+        # Reset Preview when its bar goes away so the grid remounts editable on return.
+        if not self._show_split_bar:
             self._layout_panel.split_preview.value = False
         interactive = (
             self.editable and not self.preview and not self._layout_panel.split_preview.value
@@ -6293,7 +6293,7 @@ class FlowDash(Viewer):
                 self._ask_row[1] = self._editor_row
             if self.surface == "workspace":
                 right, scroll = self._view_controls.layout(self._tile_grid), "both-auto"
-                if not self.preview:
+                if self._show_split_bar:
                     right.insert(0, self._layout_panel.split_bar)
             elif self.surface == "report":
                 self._stash_tile_layout()
@@ -6316,8 +6316,9 @@ class FlowDash(Viewer):
         elif showing_canvas:
             self._split_view.clear()
             self._stash_tile_layout()
-            # On remount React Flow can fit before the cards have their final
-            # sizes. Request a fit once the new pane has settled, as in Split.
+            # React Flow restores its last viewport on remount. Even after a
+            # detour through Layout it may be from a narrower Split pane, so
+            # let SplitEvents refit once the full Dataflow pane has settled.
             canvas = [self._flow]
             if self._split_view.events.active:
                 canvas.append(self._split_view.events)
@@ -6339,8 +6340,12 @@ class FlowDash(Viewer):
             self._report_view.sync_selection_active()
         self._inspector.refresh_summary()
 
+    @property
+    def _show_split_bar(self) -> bool:
+        return self._is_split and self.surface == "workspace" and not self.preview
+
     def _on_split_preview(self, _event):
-        if self._is_split and self.surface == "workspace":
+        if self._show_split_bar:
             self._apply_mode_state()
 
     @param.depends("mode", watch=True)

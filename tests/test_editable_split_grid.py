@@ -3,6 +3,7 @@
 import pytest
 
 from panel_flowdash.editor import FlowDash
+from panel_flowdash.ui.status_bar import select_on_canvas
 from tests.test_ui_layout_tab import CHART, MAP, ChartView, MapView
 
 
@@ -47,6 +48,35 @@ async def test_split_preview_locks_only_the_grid(editor):
     editor._layout_panel.split_preview.value = False
     assert editor._tile_grid.editable
     assert _band(editor) == "md"
+
+
+async def test_editor_preview_resets_split_preview(editor):
+    editor.add_component(MAP)
+    editor.param.update(mode="dashboard", split=True)
+    editor._layout_panel.split_preview.value = True
+
+    editor.preview = True
+    assert not editor._layout_panel.split_preview.value
+    assert not editor._tile_grid.editable
+    editor.preview = False
+    assert editor._tile_grid.editable
+
+
+async def test_arrange_button_tracks_split_preview_without_breakpoints():
+    """The Tile tab must update even when the preview band stays None."""
+    editor = FlowDash({MAP: MapView}, notifications=False, breakpoints=[])
+    map_id = editor.add_component(MAP)
+    editor.param.update(mode="dashboard", split=True)
+    select_on_canvas(editor._flow, node_id=map_id)
+    arrange = editor._inspector.tile_options.arrange_button
+    assert not arrange.visible
+
+    # The button should follow the layout panel without waiting for a grid rebuild.
+    with editor._holding_tile_grid():
+        editor._layout_panel.split_preview.value = True
+        assert arrange.visible
+        editor._layout_panel.split_preview.value = False
+        assert not arrange.visible
 
 
 async def test_wiring_tab_lets_the_grid_follow_its_width(editor):

@@ -148,17 +148,22 @@ def test_drag_and_resize_in_split_edit_the_band_picked_in_layout(page):
     assert _order(grid.responsive_layouts["sm"]) == [1, 0]
 
 
-def test_reopening_split_after_preview_restores_dragging(page):
-    """The remounted grid needs working drag handlers, not just visible handles."""
+@pytest.mark.parametrize("reopen", [False, True], ids=["toggle-preview", "reopen-split"])
+def test_leaving_split_preview_restores_dragging(page, reopen):
+    """The grid needs working drag handlers, not just visible handles."""
     editor, ids = _editor()
     _open_layout(page, editor)
     split = _band_button(page, "Show the dataflow beside")
     split.click()
-    page.get_by_role("button", name="Preview the dashboard").click()
+    preview = page.get_by_role("button", name="Preview the dashboard")
+    preview.click()
     expect(page.get_by_text("Pane width")).to_be_visible()
-    split.click()
-    expect(page.locator(".gutter")).to_have_count(0)
-    split.click()
+    if reopen:
+        split.click()
+        expect(page.locator(".gutter")).to_have_count(0)
+        split.click()
+    else:
+        preview.click()
     expect(page.get_by_text("Editing Desktop")).to_be_visible()
     _swap(page, *(_tile(page, editor, i) for i in ids))
     wait_until(lambda: _order(editor._tile_grid.layout) == [1, 0], page, timeout=8000)

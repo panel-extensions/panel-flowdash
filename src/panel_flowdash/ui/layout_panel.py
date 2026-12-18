@@ -93,9 +93,7 @@ class LayoutPanel(Viewer):
 
     editor = param.Parameter(doc="The FlowDash editor whose tile grid is arranged.")
 
-    visible = param.Boolean(
-        default=True, doc="Whether the Layout tab, which arranges the tiles, is shown."
-    )
+    visible = param.Boolean(default=True, doc="Whether tiles can be arranged in Layout or Split.")
 
     def __init__(self, **params):
         super().__init__(**params)

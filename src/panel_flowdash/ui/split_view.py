@@ -8,8 +8,8 @@ gutter's buttons or by dragging it to the edge, falls back to the tab of the
 pane that is left: collapsing the grid leaves the Dataflow tab, collapsing the
 canvas the Layout tab, and the split keeps its last sizes for next time.
 
-:class:`SplitEvents` reports when the canvas pane changed size, so the canvas
-can fit its view to the new width.
+:class:`SplitEvents` lets the canvas refit in Split and when it returns to
+the full Dataflow pane.
 """
 
 from __future__ import annotations
@@ -285,13 +285,11 @@ class LocalPreference(CompiledJSComponent):
 
 
 class SplitEvents(CompiledJSComponent):
-    """Reports when the canvas pane is shown or the window resized.
+    """Request a refit in Split or when Dataflow remounts with a saved viewport.
 
-    Placed in the canvas pane, the component calls *on_resize* once the pane
-    has its size and whenever the window changes width, but not when a panel
-    beside the split opens or closes, so the canvas does not move under the
-    pointer. :attr:`pane_size` follows every size change of the pane. It
-    takes no space on the page.
+    The component calls *on_resize* once the canvas pane has its size and
+    whenever the window changes width. Opening or closing a side panel only
+    updates :attr:`pane_size`, so the canvas does not move under the pointer.
     """
 
     active = param.Boolean(default=False, doc="Whether resizes are reported.")
