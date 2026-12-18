@@ -92,9 +92,7 @@ class TestGridToCanvas:
         assert editor._flow.selection == {"nodes": [chart_id], "edges": []}
         inspector = editor._inspector
         assert inspector._shown == ("node", chart_id)
-        # A tile clicked in the Layout tab shows its options first.
-        tab = "Tile" if editor.mode == "dashboard" and not editor._is_split else "Settings"
-        assert inspector._tab_labels[inspector._node_tabs.active] == tab
+        assert inspector._tab_labels[inspector._node_tabs.active] == "Tile"
 
     async def test_closed_tile_keeps_its_node_selected(self, placed):
         editor, (map_id, _chart_id) = placed

@@ -68,6 +68,40 @@ def test_split_shows_canvas_beside_grid(page):
     expect(page.get_by_role("button", name="Show inspector")).to_be_visible()
 
 
+def test_dataflow_refits_after_dragging_a_node_in_split(page):
+    """The remounted canvas centers the graph in the full pane, not the old split."""
+    page.set_viewport_size({"width": 1600, "height": 900})
+    editor, ids = _editor()
+    _open_split(page, editor)
+    x, y = center(stable_box(page.locator(".gutter"), page))
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 100, y, steps=10)
+    page.mouse.up()
+    wait_until(lambda: editor._split_view.preferences.sizes[0] > 55, page)
+
+    nodes = page.locator(".react-flow__node")
+    node = page.locator(f".react-flow__node[data-id='{ids[1]}']")
+    node.click()
+    box = stable_box(node, page)
+    page.mouse.move(box["x"] + 40, box["y"] + 12)
+    page.mouse.down()
+    page.mouse.move(box["x"] + 70, box["y"] + 77, steps=12)
+    page.mouse.up()
+    wait_until(lambda: node.bounding_box()["y"] > box["y"] + 40, page)
+    page.get_by_role("button", name="Dataflow", exact=True).click()
+    expect(page.locator(".gutter")).to_have_count(0)
+    expect(node).to_have_class(re.compile("selected"))
+
+    def centered():
+        pane = page.locator(".react-flow__pane").bounding_box()
+        left, right = nodes.first.bounding_box(), nodes.last.bounding_box()
+        mid = (left["x"] + right["x"] + right["width"]) / 2
+        return abs(mid - center(pane)[0]) < 3
+
+    wait_until(centered, page, timeout=8000)
+
+
 def test_dragging_the_gutter_resizes_and_remembers_the_sizes(page):
     editor, _ids = _editor()
     _open_split(page, editor)

@@ -111,6 +111,66 @@ def test_edits_under_tablet_go_to_its_own_layout(page):
     ).to_be_visible()
 
 
+def test_drag_and_resize_in_split_edit_the_band_picked_in_layout(page):
+    """Even in a phone-width pane, both gestures edit Tablet, not Phone or Desktop."""
+    editor, ids = _editor()
+    _open_layout(page, editor)
+    grid = editor._tile_grid
+    base = [dict(entry) for entry in grid.layout]
+    _band_button(page, "Tablet").click()
+    wait_until(lambda: grid.preview_band == "sm", page)
+    split = _band_button(page, "Show the dataflow beside")
+    split.click()
+    expect(page.locator(".gutter")).to_be_visible()
+    assert stable_box(page.locator(".muuri-grid"), page)["width"] < 768
+    expect(page.get_by_text("Editing Tablet")).to_be_visible()
+    first, second = (_tile(page, editor, i) for i in ids)
+    _swap(page, first, second)
+    wait_until(lambda: _order(grid.responsive_layouts.get("sm", [])) == [1, 0], page)
+    expect(page.get_by_role("tab", name="Tile", selected=True)).to_be_visible()
+    expect(page.get_by_text("Editing Tablet")).to_be_visible()
+    expect(
+        page.get_by_text("Width and height set here apply to the Desktop layout.")
+    ).to_be_visible()
+
+    x, y = center(stable_box(second.locator(".muuri-handle.resize"), page))
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 50, y + 80, steps=15)
+    page.mouse.up()
+    wait_until(lambda: grid.responsive_layouts["sm"][1]["height"] > 350, page)
+    assert grid.layout == base
+    assert grid.reference_width is None
+    assert set(grid.responsive_layouts) == {"sm"}
+    split.click()
+    expect(page.locator(".gutter")).to_have_count(0)
+    assert grid.preview_band == "sm"
+    assert _order(grid.responsive_layouts["sm"]) == [1, 0]
+
+
+@pytest.mark.parametrize("reopen", [False, True], ids=["toggle-preview", "reopen-split"])
+def test_leaving_split_preview_restores_dragging(page, reopen):
+    """The grid needs working drag handlers, not just visible handles."""
+    editor, ids = _editor()
+    _open_layout(page, editor)
+    split = _band_button(page, "Show the dataflow beside")
+    split.click()
+    preview = page.get_by_role("button", name="Preview the dashboard")
+    preview.click()
+    expect(page.get_by_text("Pane width")).to_be_visible()
+    if reopen:
+        split.click()
+        expect(page.locator(".gutter")).to_have_count(0)
+        split.click()
+    else:
+        preview.click()
+    expect(page.get_by_text("Editing Desktop")).to_be_visible()
+    _swap(page, *(_tile(page, editor, i) for i in ids))
+    wait_until(lambda: _order(editor._tile_grid.layout) == [1, 0], page, timeout=8000)
+    assert editor._tile_grid.reference_width >= 1200
+    assert editor._tile_grid.responsive_layouts == {}
+
+
 def test_edits_under_desktop_go_to_the_main_layout(page):
     editor, ids = _editor()
     _open_layout(page, editor)

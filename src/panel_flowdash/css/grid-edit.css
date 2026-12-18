@@ -37,5 +37,3 @@
   outline-offset: 5px;
 }
 .muuri-grid.muuri-constrained { outline: none; border-radius: 0; }
-:host(.fd-split-preview) .muuri-handle { display: none !important; }
-:host(.fd-split-preview) .muuri-grid .muuri-grid-item:not(:hover):not(.muuri-selected) { outline: none; }
