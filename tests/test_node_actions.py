@@ -728,11 +728,11 @@ def test_views_keep_their_provenance_while_the_code_panel_reruns_the_node(editor
     inspector = editor._inspector
     inspector.visible = True
     editor._flow.selection = {"nodes": ["card"], "edges": []}
-    inspector.refresh()
-    row = next(o for o in inspector._body if "fd-inspector-provenance" in o.css_classes)
-    chip = row[0]
     source = editor._component_instances["source"]
     assert editor.edit_spec("source")
+    assert inspector._shown == ("node", "source")
+    row = next(o for o in inspector._body if "fd-inspector-provenance" in o.css_classes)
+    chip = row[0]
     # A rerun of the node edited upstream labels nothing until its result lands.
     source.label = ""
     editor.refresh_provenance(["source"])
@@ -761,12 +761,12 @@ def test_a_warning_cleared_while_the_code_panel_is_open_disappears_at_once(edito
     source = editor._component_instances["source"]
     source.level, source.label = "warning", "Row limit cut the numbers"
     editor.refresh_provenance(["source"])
-    inspector.refresh()
+    assert editor.edit_spec("source")
+    assert inspector._shown == ("node", "source")
     row = next(o for o in inspector._body if "fd-inspector-provenance" in o.css_classes)
     card = editor._inspect_tiles["card"]
     assert card.provenance[1] is not None
     assert row.visible
-    assert editor.edit_spec("source")
     source.level, source.label = None, ""
     editor.refresh_provenance(["source"])
     assert card.provenance[1] is None

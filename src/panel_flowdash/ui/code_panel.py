@@ -92,7 +92,6 @@ RUN_DELAY = 0.8
 STALE_DELAY = 0.3
 #: Whether "Run on change" starts on, by how the field is edited.
 RUN_ON_CHANGE = {"spec": True, "code": False}
-HEADER_HEIGHT = 48
 #: Widths of the code and the result in percent of the panel; a table result wants the room.
 SPLIT_SIZES = (40.0, 60.0)
 #: Narrowest the code or the result may be dragged, in pixels.
@@ -341,7 +340,7 @@ class CodePanel(Viewer):
             self.discard_button,
             self.run_switch,
             self.run_button,
-            height=HEADER_HEIGHT,
+            height=48,
             margin=0,
             sizing_mode="stretch_width",
             stylesheets=[stylesheet("code-strip")],

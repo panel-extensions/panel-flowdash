@@ -379,6 +379,30 @@ def test_the_node_editor_scrolls_at_strip_width_and_can_fill_the_workspace(page)
     expect(handle).to_have_attribute("aria-valuenow", str(width))
 
 
+def test_inspector_controls_point_to_their_destination_after_docking(page):
+    page.set_viewport_size(WIDE)
+    serve_component(page, make_editor()[0])
+    panel = page.locator(".fd-sidecar")
+    hide = panel.get_by_role("button", name="Hide inspector")
+    show = panel.get_by_role("button", name="Show inspector")
+    bottom = panel.get_by_role("button", name="Dock at bottom")
+    right = panel.get_by_role("button", name="Dock on right")
+
+    expect(bottom).to_have_text("horizontal_split", timeout=TIMEOUT)
+    expect(hide).to_have_text("keyboard_double_arrow_right")
+    bottom.click()
+    expect(right).to_have_text("view_sidebar")
+    expect(hide).to_have_text("expand_more")
+    hide.click()
+    expect(show).to_have_text("expand_less")
+    show.click()
+    right.click()
+    expect(bottom).to_have_text("horizontal_split")
+    expect(hide).to_have_text("keyboard_double_arrow_right")
+    hide.click()
+    expect(show).to_have_text("keyboard_double_arrow_left")
+
+
 def test_the_whole_node_editor_moves_and_remembers_its_bottom_height(page):
     page.set_viewport_size(WIDE)
     serve_component(page, lambda: make_editor()[0])
@@ -394,6 +418,7 @@ def test_the_whole_node_editor_moves_and_remembers_its_bottom_height(page):
     canvas = page.locator(".react-flow").first.bounding_box()
     assert panel.bounding_box()["y"] >= canvas["y"] + canvas["height"] - 1
     expect(tabs).to_have_text(labels)
+    expect(panel.get_by_role("button", name="Dock on right")).to_have_text("view_sidebar")
     expect(panel.get_by_role("tab", selected=True)).to_have_text("Data")
 
     def drag_to(y):
@@ -406,6 +431,10 @@ def test_the_whole_node_editor_moves_and_remembers_its_bottom_height(page):
 
     drag_to(WIDE["height"] - 1)
     expect(handle).to_have_attribute("aria-valuenow", "44")
+    spec = panel.get_by_role("tab", name="Spec", exact=True)
+    spec.click()
+    expect(spec).to_have_attribute("aria-selected", "true")
+    expect(spec).to_be_in_viewport()
     expect(handle).to_be_in_viewport()
     handle.press("ArrowUp")
     expect(handle).to_have_attribute("aria-valuenow", "68")

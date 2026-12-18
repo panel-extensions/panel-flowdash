@@ -1128,6 +1128,21 @@ class TestSpecTab:
         editor.open_code_panel(query, "expr")
         assert editor._inspector.dock == "sidecar"
 
+    def test_phone_transitions_move_only_the_inspector_once(self, setup):
+        editor, _ = setup
+        workspace = editor._workspace_row
+        extra = pn.Spacer()
+        workspace.insert(1, extra)
+        original = list(workspace)
+        for _ in range(2):
+            editor._on_phone_changed(True)
+            assert list(workspace) == [editor._workspace_area, extra]
+            assert list(editor._sheet_host).count(editor._inspector_sheet) == 1
+        for _ in range(2):
+            editor._on_phone_changed(False)
+            assert list(workspace) == original
+            assert editor._inspector_sheet not in editor._sheet_host
+
     def test_a_phone_sheet_does_not_change_the_desktop_dock(self, setup):
         editor, query = setup
         editor._inspector.toggle_dock()

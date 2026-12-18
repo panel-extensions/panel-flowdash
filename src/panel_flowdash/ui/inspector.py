@@ -757,22 +757,41 @@ class Inspector(Viewer):
         self._choices_again = False
         self._form_key: tuple = ()
 
-        self.collapse_button = pn.ui.IconButton(
-            icon="keyboard_double_arrow_right",
-            description="Hide inspector",
-            size="small",
-            margin=(8, 4, 0, 0),
-            align="end",
-        )
-        self.expand_button = pn.ui.IconButton(
-            icon="keyboard_double_arrow_left",
-            description="Show inspector",
-            size="small",
-            margin=(8, 4),
-        )
-        self.expand_button.stylesheets = [stylesheet("inspector-badge")]
-        self.collapse_button.on_click(lambda _event: self.fold(True))
-        self.expand_button.on_click(lambda _event: self.fold(False))
+        # IconButton keeps its initial icon on mount. Switch between fixed icons
+        # without remounting the inspector or its tabs.
+        self._collapse_buttons = {
+            position: pn.ui.IconButton(
+                icon=icon,
+                description="Hide inspector",
+                size="small",
+                icon_size="18px",
+                margin=0,
+                align="center",
+                sx=_SHEET_TARGET_SX if position == "sheet" else _HEADER_ICON_SX,
+            )
+            for position, icon in (
+                ("sidecar", "keyboard_double_arrow_right"),
+                ("bottom", "expand_more"),
+                ("sheet", "close"),
+            )
+        }
+        self._expand_buttons = {
+            position: pn.ui.IconButton(
+                icon=icon,
+                description="Show inspector",
+                size="small",
+                margin=(8, 4),
+                stylesheets=[stylesheet("inspector-badge")],
+            )
+            for position, icon in (
+                ("sidecar", "keyboard_double_arrow_left"),
+                ("bottom", "expand_less"),
+            )
+        }
+        for button in self._collapse_buttons.values():
+            button.on_click(lambda _event: self.fold(True))
+        for button in self._expand_buttons.values():
+            button.on_click(lambda _event: self.fold(False))
         # Beside the canvas the column fills the panel's height: a component's
         # header and tabs stay put while its tab scrolls, and any other view scrolls
         # here. In the sheet it follows its contents' height instead, so what follows
@@ -780,18 +799,18 @@ class Inspector(Viewer):
         self._body = pn.ui.Column(
             sizing_mode="stretch_both", scroll="y-auto", margin=(0, 16, 16, 16)
         )
-        self._node_dock_button = self._dock_button()
+        self._node_dock_buttons = self._dock_buttons()
         self._actions = pn.Row(
             pn.layout.HSpacer(),
-            self._dock_button(),
-            self.collapse_button,
+            *self._dock_buttons(),
+            *self._collapse_buttons.values(),
             sizing_mode="stretch_width",
-            margin=0,
+            margin=(4, 4, 0, 0),
         )
         self._panel = pn.ui.Column(
             self._actions,
             self._body,
-            self.expand_button,
+            *self._expand_buttons.values(),
             sizing_mode="stretch_both",
             margin=0,
             styles={"overflow": "auto", "min-width": "0", "min-height": "0"},
@@ -862,22 +881,27 @@ class Inspector(Viewer):
     def bottom(self) -> bool:
         return self.dock == "bottom" and not self.sheet
 
-    def _dock_button(self):
-        bottom = self.param.dock.rx() == "bottom"
-        button = pn.ui.IconButton(
-            icon=bottom.rx.where("view_sidebar", "horizontal_split"),
-            description=bottom.rx.where("Dock on right", "Dock at bottom"),
-            visible=self.param.sheet.rx.not_(),
-            icon_size="18px",
-            size="small",
-            margin=0,
-            align="center",
-            sx=_HEADER_ICON_SX,
-            css_classes=["fd-inspector-dock", "fd-passive"],
-            stylesheets=[stylesheet("bar-actions")],
-        )
-        button.on_click(lambda _event: self.toggle_dock())
-        return button
+    def _dock_buttons(self):
+        buttons = []
+        for position, icon, description in (
+            ("sidecar", "horizontal_split", "Dock at bottom"),
+            ("bottom", "view_sidebar", "Dock on right"),
+        ):
+            button = pn.ui.IconButton(
+                icon=icon,
+                description=description,
+                visible=(self.param.dock.rx() == position) & self.param.sheet.rx.not_(),
+                icon_size="18px",
+                size="small",
+                margin=0,
+                align="center",
+                sx=_HEADER_ICON_SX,
+                css_classes=["fd-inspector-dock", "fd-passive"],
+                stylesheets=[stylesheet("bar-actions")],
+            )
+            button.on_click(lambda _event: self.toggle_dock())
+            buttons.append(button)
+        return buttons
 
     @pn.io.hold()
     def toggle_dock(self):
@@ -1271,7 +1295,7 @@ class Inspector(Viewer):
                 menu.on_click(on_menu)
             row_items.append(menu)
         if show_close:
-            row_items.append(self._node_dock_button)
+            row_items.extend(self._node_dock_buttons)
             close_btn = pn.ui.IconButton(
                 icon="close",
                 icon_size="18px",
@@ -2612,19 +2636,19 @@ class Inspector(Viewer):
     def _sync_collapsed(self):
         collapsed = self.collapsed and not self.sheet
         bottom = self.bottom
-        self._actions.visible = self.collapse_button.visible = (
-            not collapsed and not self._has_inline_close
-        )
+        self._actions.visible = not collapsed and not self._has_inline_close
         self._body.visible = not collapsed
-        self.expand_button.param.update(
-            visible=collapsed, icon="expand_less" if bottom else "keyboard_double_arrow_left"
-        )
+        self.collapse_button = self._collapse_buttons["sheet" if self.sheet else self.dock]
+        self.expand_button = self._expand_buttons[self.dock]
+        for button in self._collapse_buttons.values():
+            button.visible = self._actions.visible and button is self.collapse_button
+        for button in self._expand_buttons.values():
+            button.visible = collapsed and button is self.expand_button
         self.handle.visible = not self.sheet and not collapsed and not bottom
         self.bottom_handle.visible = not collapsed and bottom
         if self.sheet:
             self._frame.styles = {}
             return
-        self.collapse_button.icon = "expand_more" if bottom else "keyboard_double_arrow_right"
         # Only the content scrolls at strip sizes. The handle stays on the outer edge.
         sx = {"borderTop" if bottom else "borderLeft": 1, **_PANEL_SX}
         if not collapsed:
@@ -2666,10 +2690,6 @@ class Inspector(Viewer):
     @param.depends("sheet", watch=True)
     def _sync_sheet(self):
         sheet = self.sheet
-        self.collapse_button.param.update(
-            icon="close" if sheet else "keyboard_double_arrow_right",
-            sx=_SHEET_TARGET_SX if sheet else {},
-        )
         if sheet:
             self._panel.param.update(
                 width=None, sizing_mode="stretch_width", sx={"bgcolor": "background.paper"}

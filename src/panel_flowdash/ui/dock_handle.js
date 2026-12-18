@@ -21,16 +21,11 @@ export function render({ el, model }) {
     return target.parentElement || target.getRootNode().host
   }
   function highest(target) {
-    if (model.reserve != null) {
-      return Math.max(model.min_size, Math.floor(extent(container(target).getBoundingClientRect()) - model.reserve))
-    }
-    // A panel docked to the side may take a share of the window; one docked
-    // under the page a share of the layout holding it.
-    let room = window.innerWidth
-    if (!vertical) {
-      const parent = container(target)
-      room = parent ? extent(parent.getBoundingClientRect()) : window.innerHeight
-    }
+    const parent = container(target)
+    let room = vertical ? window.innerWidth : window.innerHeight
+    // The node editor leaves a strip of workspace; Ask uses a share of the window.
+    if (parent && (model.reserve != null || !vertical)) room = extent(parent.getBoundingClientRect())
+    if (model.reserve != null) return Math.max(model.min_size, Math.floor(room - model.reserve))
     return Math.round(Math.min(room * model.max_ratio, model.max_size == null ? Infinity : model.max_size))
   }
   function clamp(size, target) {
@@ -57,16 +52,18 @@ export function render({ el, model }) {
     label(target)
   }
   const observer = new ResizeObserver(measure)
-  requestAnimationFrame(() => {
+  const frame = requestAnimationFrame(() => {
     const target = dock()
     if (target) {
       observer.observe(target)
-      if (model.reserve != null) observer.observe(container(target))
+      const parent = container(target)
+      if (model.reserve != null && parent) observer.observe(parent)
     }
     measure()
   })
   window.addEventListener("resize", measure)
   model.on("remove", () => {
+    cancelAnimationFrame(frame)
     observer.disconnect()
     window.removeEventListener("resize", measure)
   })

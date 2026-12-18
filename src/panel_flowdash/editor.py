@@ -4993,21 +4993,23 @@ class FlowDash(Viewer):
         self._layout_sheet.open = True
 
     def _on_breakpoint_changed(self, _event):
-        phone = self._dashboard_bar.is_phone
-        if phone != self._phone:
-            self._on_phone_changed(phone)
+        self._on_phone_changed(self._dashboard_bar.is_phone)
 
     @pn.io.hold()
     def _on_phone_changed(self, phone: bool):
         """Move the palette and the side panels into bottom sheets below the phone breakpoint, and back."""
+        if phone == self._phone:
+            return
         self._phone = phone
         self._palette_sheet.open = self._layout_sheet.open = False
         # Sized for where they go before they move, so the columns they leave
         # and join keep their own sizing.
         self._palette_panel.touch = self._inspector.sheet = phone
+        frame = pn.panel(self._inspector)
         if phone:
             self._palette_drawer.detach()
-            self._workspace_row.pop(1)
+            if frame in self._workspace_row:
+                self._workspace_row.remove(frame)
             self._palette_sheet_body[:] = [self._palette_section]
             self._layout_sheet_body[:] = [self._layout_panel]
             self._inspector_sheet[:] = [self._inspector_label, self._inspector]
@@ -5018,7 +5020,8 @@ class FlowDash(Viewer):
             self._layout_sheet_body[:] = []
             self._palette_sheet_body[:] = []
             self._palette_drawer.attach()
-            self._workspace_row.append(self._inspector)
+            if frame not in self._workspace_row:
+                self._workspace_row.append(frame)
             # A sheet dismissed on the phone is not a fold of the column.
             self._sidecar.left_phone()
         self._sync_min_width()
