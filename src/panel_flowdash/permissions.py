@@ -33,7 +33,6 @@ import dataclasses
 import fnmatch
 import logging
 import os
-import stat
 import threading
 import typing as t
 from collections.abc import Mapping
@@ -52,7 +51,16 @@ from panel_flowdash.auth import (
     is_valid_graph_timeout,
     normalize_group_map,
 )
-from panel_flowdash.project import Project, ProjectError, Section, SectionError, _parse
+from panel_flowdash.project import (
+    Project,
+    ProjectError,
+    Section,
+    SectionError,
+    _parse,
+    file_present,
+    file_seen,
+    note_file,
+)
 from panel_flowdash.secret_store import check_secret
 
 logger = logging.getLogger(__name__)
@@ -429,12 +437,12 @@ def project_permissions(path: str | os.PathLike, strict: bool = False) -> dict[s
     file = Path(path)
     key = str(file.resolve())
     try:
-        info = file.stat()
-        if not stat.S_ISREG(info.st_mode):
-            raise OSError(f"{file} is not a regular file")
-        stamp = info.st_mtime_ns
-    except FileNotFoundError:
-        return {}
+        if not file_present(file):
+            if not file_seen(file):
+                return {}
+            raise FileNotFoundError(file)
+        note_file(file)
+        stamp = file.stat().st_mtime_ns
     except OSError as exc:
         return _last_good(key, exc, strict)
     with _LAST_GOOD_LOCK:

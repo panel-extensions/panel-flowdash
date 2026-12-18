@@ -32,6 +32,7 @@ from panel_flowdash.sources import (
     store_values,
     validate_values,
 )
+from panel_flowdash.ui.text import escape_markdown
 
 from .fake_sources import PASSWORD, SCHEMA, FakeRegistry
 
@@ -219,7 +220,7 @@ class TestAdminSection:
 
         result = asyncio.run(view.test())
         assert result.ok and result.tables == ("orders", "customers")
-        assert "Found 2 tables: orders, customers." in view._result.object
+        assert escape_markdown("Found 2 tables: orders, customers.") in view._result.object
         assert not view._save_button.disabled
         request = registry.requests[-1]
         assert request.values == {

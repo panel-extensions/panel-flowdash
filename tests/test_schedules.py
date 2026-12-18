@@ -140,6 +140,8 @@ class _HookHandler(BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers["Content-Length"]))
         self.server.posts.append(json.loads(body))
         self.send_response(self.server.status)
+        if self.server.status == 302:
+            self.send_header("Location", "/another-path")
         self.end_headers()
 
     def log_message(self, *args):
@@ -346,7 +348,30 @@ class _Section:
         self.value = value
 
 
-def test_the_delivery_section_wants_secrets_as_references():
+def test_delivery_rejects_unscoped_environment_and_invalid_urls():
+    with pytest.raises(SectionError):
+        load_delivery(_Section({"webhooks": {"ops": "${OTHER_KEY}"}}))
+    with pytest.raises(SectionError):
+        load_delivery(_Section({"webhooks": {"ops": "https://example.org/#path"}}))
+
+
+def test_missing_delivery_credentials_fail_before_connecting(monkeypatch):
+    from panel_flowdash.delivery import SMTPDelivery, WebhookDelivery
+
+    monkeypatch.delenv("FLOWDASH_SMTP_MISSING", raising=False)
+    monkeypatch.delenv("FLOWDASH_WEBHOOK_MISSING", raising=False)
+    monkeypatch.setattr("smtplib.SMTP", lambda *a, **k: pytest.fail("connected"))
+    with pytest.raises(DeliveryError, match="FLOWDASH_SMTP_MISSING"):
+        SMTPDelivery(
+            SMTPSettings("example.org", username="me", password="${FLOWDASH_SMTP_MISSING}")
+        )._connect()
+    with pytest.raises(DeliveryError, match="FLOWDASH_WEBHOOK_MISSING"):
+        WebhookDelivery("${FLOWDASH_WEBHOOK_MISSING}")(None)
+
+
+def test_the_delivery_section_wants_secrets_as_references(monkeypatch):
+    monkeypatch.setenv("FLOWDASH_SMTP_ENV_VARS", "SMTP_PW")
+    monkeypatch.setenv("FLOWDASH_WEBHOOK_ENV_VARS", "OPS_HOOK")
     with pytest.raises(SectionError, match="secret"):
         load_delivery(
             _Section({"smtp": {"host": "smtp.example.com", "username": "me", "password": "x"}})
@@ -466,11 +491,12 @@ async def test_a_webhook_gets_one_post_rendered_as_the_owner(assets, webhook):
     assert "Revenue is **120**" in post["text"]
 
 
-async def test_a_webhook_error_status_fails_the_delivery(assets, webhook):
-    webhook.status = 500
+@pytest.mark.parametrize("status", [302, 500])
+async def test_a_webhook_error_status_fails_the_delivery(assets, webhook, status):
+    webhook.status = status
     context = _context(assets, webhook=webhook)
     record = await run_schedule(context, _schedule(assets, channel="webhook:ops"))
-    assert record["status"] == "failed" and "answered 500" in record["error"]
+    assert record["status"] == "failed" and f"answered {status}" in record["error"]
 
 
 async def test_a_host_channel_gets_the_message(assets):
@@ -509,11 +535,30 @@ async def test_an_alert_sends_only_when_the_value_crosses_its_threshold(assets, 
 
     # Still above: no second alert until it falls back and crosses again.
     assert await run_schedule(context, context.schedules.get(schedule.id)) is None
+    STATE["revenue"] = float("nan")
+    failed = await run_schedule(context, context.schedules.get(schedule.id))
+    assert failed["status"] == "failed"
+    assert context.schedules.get(schedule.id).alert_state is True
     STATE["revenue"] = 100.0
     assert await run_schedule(context, context.schedules.get(schedule.id)) is None
     STATE["revenue"] = 300.0
     assert (await run_schedule(context, context.schedules.get(schedule.id)))["status"] == "sent"
     assert len(smtp.messages) == 2
+
+
+async def test_unsent_alert_is_retried(assets):
+    attempts = []
+
+    async def flaky(message):
+        attempts.append(message)
+        if len(attempts) == 1:
+            raise DeliveryError("temporarily down")
+
+    context = _context(assets, hooks={"flaky": flaky})
+    alert = {"node": "revenue", "output": "total", "op": ">", "threshold": 50}
+    schedule = context.schedules.save(_schedule(assets, channel="flaky", alert=alert))
+    assert (await run_schedule(context, schedule))["status"] == "failed"
+    assert (await run_schedule(context, context.schedules.get(schedule.id)))["status"] == "sent"
 
 
 async def test_send_now_delivers_an_alert_whatever_its_value(assets, smtp):

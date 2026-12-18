@@ -177,7 +177,11 @@ def decode_turns(value: t.Any) -> list[AssetTurn]:
 
 def strip_questions(turns: t.Iterable[dict[str, t.Any]]) -> list[dict[str, t.Any]]:
     """Return copies of exported turns without the questions asked in them."""
-    return [{k: copy.deepcopy(v) for k, v in turn.items() if k != "question"} for turn in turns]
+    return [
+        {k: copy.deepcopy(v) for k, v in turn.items() if k != "question"}
+        for turn in turns
+        if turn.get("status") != "pending"
+    ]
 
 
 @dataclass(frozen=True)

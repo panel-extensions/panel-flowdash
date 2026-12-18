@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 FAVICON_SIZE = 32
+IMAGE_SUFFIXES = (".png", ".svg", ".ico", ".jpg", ".jpeg", ".gif", ".webp")
 APPLE_TOUCH_SIZE = 180
 # Space around the logo in the Apple touch icon, as a fraction of its side.
 _APPLE_PADDING = 0.1

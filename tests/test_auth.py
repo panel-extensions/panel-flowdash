@@ -161,6 +161,13 @@ class TestCanAdminister:
 
 
 class TestResolveIdentity:
+    def test_guest_has_no_server_identity(self, monkeypatch):
+        monkeypatch.setattr(pn.config, "oauth_provider", "github")
+        with panel_session(" Guest ", None):
+            ident = resolve_identity()
+        assert ident.user == ANONYMOUS_USER
+        assert ident.oauth_user is None
+
     def test_anonymous_when_no_user(self):
         with panel_session(None, None):
             with patch("panel_flowdash.auth._system_user", return_value=None):
@@ -262,6 +269,11 @@ class TestMakeAuthorizeCallback:
                 assert cb({}, "/components") is True
                 assert cb({}, "/asset/abc123") is True
                 assert cb({}, "/Sec/comp") is True
+
+    def test_authorize_prefix_ends_at_path_boundary(self):
+        cb = make_authorize_callback(self._registry(), AuthConfig(), url_prefix="/Sec")
+        with panel_session("alice", {}):
+            assert cb({}, "/SecSec/restricted") is True
 
     def test_prefix_stripped(self):
         cb = make_authorize_callback(self._registry(), AuthConfig(), url_prefix="/app")

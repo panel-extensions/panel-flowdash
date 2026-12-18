@@ -27,6 +27,7 @@ from panel_flowdash.project_archive import (
     CHANGED,
     CONFLICT,
     DEFAULT_KINDS,
+    MAX_ARCHIVE_BYTES,
     MISSING,
     POLICIES,
     ArchiveError,
@@ -37,6 +38,7 @@ from panel_flowdash.project_archive import (
     read_archive,
 )
 from panel_flowdash.ui.data_table import DataTable
+from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
@@ -105,6 +107,7 @@ class ProjectTransfer(Viewer):
         self._upload = pn.ui.FileInput(
             label="Choose archive",
             accept=".zip",
+            max_file_size=MAX_ARCHIVE_BYTES,
             icon="upload_file",
             variant="outlined",
             margin=0,
@@ -224,7 +227,7 @@ class ProjectTransfer(Viewer):
         return False
 
     def _show_error(self, message: str):
-        self._alert.param.update(object=message, visible=True)
+        self._alert.param.update(object=escape_markdown(message), visible=True)
 
     def _log(self, action: str, assets: t.Sequence[t.Mapping[str, str]] = (), **details):
         if self._app is None:
@@ -284,6 +287,8 @@ class ProjectTransfer(Viewer):
         if not self._allowed():
             return False
         try:
+            if len(data) > MAX_ARCHIVE_BYTES:
+                raise ArchiveError("The uploaded archive is too large.")
             self._archive = read_archive(data)
         except ArchiveError as exc:
             self._archive = None
@@ -408,7 +413,7 @@ class ProjectTransfer(Viewer):
             f"Import {len(plan.changes)} item{'' if len(plan.changes) == 1 else 's'}"
         )
         self._summary.param.update(
-            object=text,
+            object=escape_markdown(text),
             severity="warning" if needed or counts.get(CONFLICT) else "info",
             visible=True,
         )

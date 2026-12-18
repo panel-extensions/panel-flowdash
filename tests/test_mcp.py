@@ -151,6 +151,7 @@ class TestMCPToolNaming:
         assert validate_server_name("github") is None
         assert validate_server_name("my_srv-1") is None
         assert validate_server_name("bad__name") is not None
+        assert validate_server_name("trailing_") is not None
         assert validate_server_name("-leading") is not None
         assert validate_server_name("has space") is not None
         assert validate_server_name("") is not None
