@@ -77,6 +77,13 @@ an id, owner or title that is not a string), or whose `asset_id` differs from
 its file name, is skipped and logged once, so one bad file does not take the
 others down.
 
+To report why files are missing from a listing, call `store.skipped()` after
+`store.scan()`. It returns `(path, reason)` pairs for the last scan, including
+unchanged files whose warnings you won't see again in the log. A fresh empty
+file appears here without a warning because a writer may still be creating it.
+The next scan drops files you fixed or deleted. If the folder is unreachable,
+both methods return an empty list.
+
 To ship a fixed set of dashboards, open the folder read-only:
 
 ```python
@@ -121,9 +128,11 @@ of a folder as `(path, model)` pairs, most recently updated first, from the
 same cache the store's own listings use (so treat the models as read-only), and
 `store.load(asset_id)` loads one dashboard by id whoever owns it.
 `store.parse_file(path)` parses a single file; it does not check that the path
-is inside the folder, so build paths from `scan()` rather than from ids. All
-three skip a file that cannot be used and log its path and the reason once,
-exactly as the store does.
+is inside the folder, so build paths from `scan()` rather than from ids. If
+`parse_file(path)` returns `None` for a file in the folder, run `store.scan()`
+and use `dict(store.skipped()).get(path)` with its `Path` to get the reason.
+Parsing one file leaves the scan results alone and raises `OSError` if it
+cannot read the file.
 
 ```python
 from panel_flowdash import BaseAssetStore, JSONFolderAssetStore
