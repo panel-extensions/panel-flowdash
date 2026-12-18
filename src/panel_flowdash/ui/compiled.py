@@ -290,6 +290,8 @@ class CompiledJSComponent(_Compiled, JSComponent):
 
     def __init_subclass__(cls, **kwargs: t.Any) -> None:
         """Use the same class name to find the sources here and the export in Panel."""
+        if cls.__name__ not in _SCRIPTS:
+            raise KeyError(f"Register {cls.__name__} in panel_flowdash/js.json")
         cls._esm, cls._bundle = _SCRIPTS[cls.__name__]
         super().__init_subclass__(**kwargs)
 

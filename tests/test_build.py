@@ -1,9 +1,11 @@
 """The build hook compiles the component bundles the same way the components render."""
 
 import builtins
+import json
 import pathlib
 import re
 import shutil
+import subprocess
 import sys
 import tarfile
 import zipfile
@@ -177,6 +179,32 @@ def test_only_the_affected_group_rebuilds(package, source, bundle):
     assert compiler.manifest() != before
     assert compiler.stale() == []
     assert not compiler.missing()
+
+
+@pytest.mark.parametrize("name", compiler.SCRIPTS)
+def test_script_fingerprint_covers_all_imports(name, tmp_path):
+    """A new helper must invalidate every group that imports it, even indirectly."""
+    meta = tmp_path / "inputs.json"
+    subprocess.run(
+        [
+            *compiler.esbuild(),
+            *compiler.ESBUILD_OPTIONS,
+            f"--metafile={meta}",
+            f"--outdir={tmp_path}",
+        ],
+        input=compiler.script_index(name).encode(),
+        cwd=compiler.PACKAGE,
+        check=True,
+    )
+    inputs = set(json.loads(meta.read_bytes())["inputs"]) - {"<stdin>"}
+    assert inputs == {*compiler.SCRIPTS[name].values(), *compiler.SCRIPT_HELPERS.get(name, ())}
+
+
+def test_script_bundle_uses_lf(package, monkeypatch):
+    result = SimpleNamespace(stdout=b"export default {};\r\n")
+    monkeypatch.setattr(compiler.subprocess, "run", lambda *args, **kwargs: result)
+    out = compiler.compile_component("Shell")
+    assert out.read_bytes() == f"{compiler.header('Shell')}\nexport default {{}};\n".encode()
 
 
 def test_every_referenced_stylesheet_is_in_the_manifest():

@@ -427,7 +427,8 @@ def compile_component(name: str) -> pathlib.Path:
         )
         out = bundle_path(name)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(f"{header(name)}\n".encode() + result.stdout)
+        bundle = result.stdout.replace(b"\r\n", b"\n")
+        out.write_bytes(f"{header(name)}\n".encode() + bundle)
         return out
 
     cls = stand_in(name)

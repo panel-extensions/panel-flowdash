@@ -30,11 +30,22 @@ def test_no_inline_component_sources():
     for path in compiler.PACKAGE.rglob("*.py"):
         tree = ast.parse(path.read_bytes())
         for node in ast.walk(tree):
-            if isinstance(node, ast.Assign) and any(
-                isinstance(target, ast.Name) and target.id == "_esm" for target in node.targets
-            ):
+            if isinstance(node, ast.Assign):
+                targets = node.targets
+            elif isinstance(node, ast.AnnAssign):
+                targets = [node.target]
+            else:
+                continue
+            if any(isinstance(target, ast.Name) and target.id == "_esm" for target in targets):
                 assert not isinstance(node.value, (ast.Constant, ast.JoinedStr)), path
+                if isinstance(node.value, ast.BinOp):
+                    assert isinstance(node.value.op, ast.Div), path
     assert all(isinstance(cls._esm, pathlib.Path) for cls in COMPONENTS)
+
+
+def test_unregistered_component_points_to_the_script_index():
+    with pytest.raises(KeyError, match=r"MissingComponent.*js\.json"):
+        type("MissingComponent", (CompiledJSComponent,), {})
 
 
 def test_all_script_entries_have_components_and_bundles():
