@@ -53,6 +53,8 @@ store is SQLite. For a shared deployment, configure sign-in and choose
 server or object storage. See [Deploy for Many Users](how-to/deploy-for-many-users.md)
 for running multiple processes or hosts.
 
+`JSONFolderAssetStore.skipped()` lists the files the last `scan()` left out and the reason for each.
+
 ### Upgrade policy
 
 See the [upgrade policy](trust/upgrade-policy.md) for version guarantees,
