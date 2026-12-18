@@ -27,7 +27,12 @@ from panel.custom import JSComponent
 
 from panel_flowdash.queryable import ColumnMeta, Queryable, _unwrap_scalar
 from panel_flowdash.ui.compiled import AssetSheet, stylesheet
-from panel_flowdash.views._geo import geometry_to_geojson, is_geodataframe
+from panel_flowdash.views._geo import (
+    LATITUDE_NAMES,
+    LONGITUDE_NAMES,
+    geometry_to_geojson,
+    is_geodataframe,
+)
 from panel_flowdash.views._resident import PREDICATE_TESTS, highlight_rows, prepare_highlights
 from panel_flowdash.views.base import (
     SpecView,
@@ -37,6 +42,13 @@ from panel_flowdash.views.base import (
 )
 
 DECKGL_ID = "Views/DeckGL"
+
+# Tile actions and MapLibre controls live in different shadow roots.
+_MAP_CONTROLS = """
+.maplibregl-ctrl-top-right, .mapboxgl-ctrl-top-right {
+  top: var(--fd-map-controls-top, 0px);
+}
+"""
 
 #: Maximum rows serialized to deck.gl in the browser to avoid exhausting WebGL memory.
 DECKGL_MAX_ROWS = 50_000
@@ -178,8 +190,6 @@ EXAMPLE = {
     "tooltip": {"text": "{name}: {capacity}"},
 }
 
-LONGITUDE_NAMES = ("lon", "lng", "long", "longitude", "xlong", "x_long")
-LATITUDE_NAMES = ("lat", "latitude", "ylat", "y_lat")
 _IDENTIFIER = re.compile(r"[A-Za-z_$][\w$]*")
 _SECOND_POINT = ("end", "dest", "destination", "dropoff", "to", "target", "arrival")
 
@@ -762,10 +772,10 @@ class DeckGL(SpecView):
     def _style(self, dark: bool) -> dict[str, t.Any]:
         # Panel's DeckGL only rerenders on a ``configuration`` change, so the value is
         # toggled between two equivalent settings to apply the new basemap.
-        return {
-            "configuration": "{}" if dark else "",
-            "stylesheets": [stylesheet("deckgl-dark")] if dark else [],
-        }
+        sheets = [_MAP_CONTROLS]
+        if dark:
+            sheets.append(stylesheet("deckgl-dark"))
+        return {"configuration": "{}" if dark else "", "stylesheets": sheets}
 
     def _layer_data(self, frame: nw.DataFrame[t.Any], layers: list[dict[str, t.Any]]) -> t.Any:
         native = frame.to_native()

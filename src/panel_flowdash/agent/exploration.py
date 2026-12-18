@@ -1004,13 +1004,16 @@ class ExplorationOps(DashboardOps):
                     f"The dashboard's node '{mirror.node}' is this source already; connect "
                     "from its outputs instead of adding it again."
                 )
-        if not self.allow_source(spec.component_id, resolved):
+        self._check_source(spec, resolved)
+        return spec, resolved
+
+    def _check_source(self, spec, config):
+        if not self.allow_source(spec.component_id, config):
             raise PermissionError(
                 f"'{spec.title}' with this config is a data source the dashboard does not "
                 "offer, which Explore cannot add. Use the dashboard's data or a source as the "
                 "host offers it, or ask the user to add it with the assistant."
             )
-        return spec, resolved
 
     def _show_in_report(self, name: str) -> str:
         # Explore works on a scratch copy; the report is only touched when the user adds an answer.
@@ -1019,10 +1022,21 @@ class ExplorationOps(DashboardOps):
 
     def _config_patch(self, name: str, config: dict[str, t.Any]):
         self._require_edit()
-        return super()._config_patch(self._editable(name), config)
+        iid, patch = super()._config_patch(self._editable(name), config)
+        item = self._item(iid)
+        cid = self.editor._resolve_component_id(item["component_id"])
+        if self.editor._node_role(cid) == "source":
+            self._check_source(
+                self.editor.component_specs[cid], {**(item.get("config") or {}), **patch}
+            )
+        return iid, patch
 
     def _inputs_patch(self, name: str, inputs: dict[str, t.Any]) -> dict[str, t.Any]:
         self._require_edit()
+        item = self._item(self._instance(name))
+        cid = self.editor._resolve_component_id(item["component_id"])
+        if inputs and self.editor._node_role(cid) == "source":
+            raise PermissionError("Explore cannot change the inputs of a data source.")
         return super()._inputs_patch(self._editable(name), inputs)
 
     def _set_inputs(self, name: str, inputs: dict[str, t.Any]) -> str:

@@ -426,7 +426,7 @@ def _sensitive_nodes(
                     }
             # The order of the fields does not matter, unlike the order of keys within a value.
             config = sorted((str(k), _dumps(v)) for k, v in config.items())
-        inputs = sorted(incoming.get(name, {}).items())
+        inputs = (sorted(incoming.get(name, {}).items()), nodes[name].get("inputs") or {})
         found[str(name)] = (resolved, _dumps(config), _dumps(inputs))
     return found
 
@@ -508,6 +508,8 @@ def approval_policy(
 
         def adds_sensitive(args: dict[str, t.Any]) -> bool:
             command = str(args.get("command", ""))
+            if command.startswith("preset:"):
+                return sensitive(command.partition(":")[2].partition(":")[2])
             return command.startswith("component:") and sensitive(command[len("component:") :])
 
         def changes_sensitive(args: dict[str, t.Any]) -> bool:
@@ -1658,7 +1660,13 @@ def save_dashboard(ctx: RunContext[FlowDashDeps]) -> str:
             "The dashboard changed after the user was shown what saving stores. Call "
             "save_dashboard again, on its own, so the user approves what is saved now."
         )
-    return f"Saved {deps.ops.editor.dashboard.kind} '{deps.ops.save()}'."
+    from panel_flowdash.asset_store import AssetStoreError
+
+    try:
+        saved = deps.ops.save()
+    except AssetStoreError as exc:
+        raise NotApplied(error_text(exc)) from exc
+    return f"Saved {deps.ops.editor.dashboard.kind} '{saved}'."
 
 
 def unsaved_changes(ops: DashboardOps) -> list[str]:
@@ -2220,6 +2228,7 @@ _PREPARE = {
     save_dashboard: _describe_save,
     view_dashboard: _offer_view,
     list_dashboards: _while_dashboards_on,
+    new_dashboard: _while_dashboards_on,
     list_templates: _while_dashboards_on,
     new_dashboard_from_template: _while_dashboards_on,
     place_tile: _offer_tiles,

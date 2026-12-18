@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import ipaddress
 import logging
 import os
 import re
@@ -36,6 +37,7 @@ import typing as t
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from panel_flowdash.project import expand_env
 
@@ -70,7 +72,7 @@ INSTALL_HINT = "Storing keys encrypted needs `pip install 'panel-flowdash[secret
 
 SIGN_IN_HINT = f"Set {KEY_ENV} to store keys encrypted when people sign in."
 
-_REFERENCE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
+_REFERENCE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}\Z")
 
 _KEY_LOCK = threading.Lock()
 
@@ -104,6 +106,59 @@ def env_reference(name: str) -> str:
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name or ""):
         raise SecretError(f"{name!r} is not an environment variable name.")
     return f"${{{name}}}"
+
+
+def check_scope(value: t.Any, scope: str, defaults=()) -> str | None:
+    """Only operators can extend a section's environment namespace."""
+    if not isinstance(value, str) or not (match := _REFERENCE.fullmatch(value)):
+        return None
+    variable = match[1]
+    prefix = f"FLOWDASH_{scope}_"
+    setting = prefix + "ENV_VARS"
+    allowed = os.environ.get(setting, "").replace(",", " ").split()
+    if variable.startswith(prefix) or variable in defaults or variable in allowed:
+        return None
+    return f"Use a {prefix} variable or ask the operator to allow {variable} in {setting}."
+
+
+def valid_endpoint(url: t.Any) -> bool:
+    """Check a configured HTTP endpoint before sending a credential or delivery."""
+    if (
+        not isinstance(url, str)
+        or any(c in url for c in "?#\\")
+        or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url)
+    ):
+        return False
+    try:
+        parsed = urlsplit(url)
+        host = (parsed.hostname or "").rstrip(".")
+        if (
+            not host
+            or parsed.scheme not in ("http", "https")
+            or parsed.username is not None
+            or parsed.port == 0
+        ):
+            return False
+    except ValueError:
+        return False
+    if (
+        host
+        in ("metadata", "metadata.google.internal", "instance-data", "instance-data.ec2.internal")
+        or "%" in host
+    ):
+        return False
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return not re.fullmatch(r"(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+))*", host)
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+        address = address.ipv4_mapped
+    return not (
+        address.is_link_local
+        or address.is_unspecified
+        or address.is_multicast
+        or str(address) in ("fd00:ec2::254", "100.100.100.200")
+    )
 
 
 def is_secret(value: t.Any) -> bool:

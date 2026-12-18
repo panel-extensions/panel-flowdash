@@ -11,12 +11,14 @@ import re
 import typing as t
 import uuid
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 import panel as pn
 from panel.util import edit_readonly
 from panel_agents import AgentDrawer, ApprovalQueue, ModelChoice, RunState
 from panel_agents.adapters.pydantic_ai import ActionToolset, AgentRunner
 from panel_agents.events import RunError, RunStarted, ToolCallStart
+from pydantic_ai.capabilities import AbstractCapability
 
 from panel_flowdash.ai import (
     ModelEntry,
@@ -26,6 +28,7 @@ from panel_flowdash.ai import (
     select_model,
 )
 from panel_flowdash.explore import EXPLORE_RUN_PREFIX, is_explore_run
+from panel_flowdash.secret_store import SecretError
 from panel_flowdash.ui.ask_mode import ask_mode_bar
 from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.move_dialog import move_approvals
@@ -48,7 +51,7 @@ from .handover import AddHandover
 from .highlight import ChangeHighlighter
 from .live import LiveDashboardOps
 from .models import agent_model_choice, model_id_of, same_model
-from .ops import OperationError, ReportInsertion, read_revision
+from .ops import DashboardOps, OperationError, ReportInsertion, read_revision
 from .starters import StarterQuestions
 from .tools import (
     ARTIFACT_KIND,
@@ -178,7 +181,7 @@ class AgentSession:
         # model object named by the same id as the assistant's.
         self._targets: list[ModelChoice] = []
         # The ids of the models offered since an admin last changed them, None before.
-        self._offered_ids: set[str] | None = None
+        self._offers = self._model_offers(models or [], explore_models) if entries else None
         # What each model runs with, hashed, to tell which ones an admin edited.
         self._fingerprints = self._model_fingerprints()
         for choice in offered:
@@ -257,7 +260,7 @@ class AgentSession:
                 explore_agent,
                 RunState(),
                 deps=FlowDashDeps(self.explorations, surface="explore"),
-                approval_policy=self.approval_policy(),
+                approval_policy=self.approval_policy(self.explorations),
                 run_kwargs=dict(settings),
             )
             self.explore_runner.state.subscribe(self._note_run)
@@ -267,11 +270,9 @@ class AgentSession:
             trail.watch(runner.state, person=lambda: app._identity.user, asset=app._audit_asset)
             for runner in [*self.runners, self.insert_runner]
         ]
+        self._checks: set[asyncio.Future] = set()
         if (doc := pn.state.curdoc) is not None:
-            stops = self._audit_stops
-            doc.on_session_destroyed(lambda session_context: [stop() for stop in stops])
-        # Background checks of restored versions, kept so they are not collected while they run.
-        self._checks: set[asyncio.Task] = set()
+            doc.on_session_destroyed(self._destroy)
         # A single model is named in the chat; there is
         # no pick to remember, and a remembered one is kept for when there is a choice again.
         # Every model menu offers the same entries below the models, e.g. an admin's way to the AI settings.
@@ -455,6 +456,25 @@ class AgentSession:
                 "share_dashboard": "Change who can see the report",
             }
 
+    def _destroy(self, session_context):
+        cleanups = [runner.close for runner in [*self.runners, self.insert_runner]]
+        cleanups.extend(task.cancel for task in self._checks)
+        for cleanup in [*cleanups, *self._audit_stops]:
+            try:
+                cleanup()
+            except Exception:
+                logger.exception("Could not clean up an assistant session resource")
+
+    @staticmethod
+    def _model_offers(models, explore_models):
+        assistant = {choice.id for choice in models}
+        return {
+            "assistant": assistant,
+            "explore": assistant
+            if explore_models is None
+            else {choice.id for choice in explore_models},
+        }
+
     def set_models(
         self,
         models: list[ModelChoice],
@@ -482,7 +502,7 @@ class AgentSession:
         new = [*models, *(explore_models or ())]
         for choice in new:
             self._choices[choice.id] = choice
-        self._offered_ids = {choice.id for choice in new}
+        self._offers = self._model_offers(models, explore_models)
         # The earlier choices stay, to name the model a runner was given before.
         self._targets = [
             *new,
@@ -503,6 +523,9 @@ class AgentSession:
         }
         chat.param.update(params)
         self._rebuild_edited(edited, running)
+        for runner in [*self.runners, self.insert_runner]:
+            if not self._offers[runner._surface]:
+                runner.model = None
         self.app._editor.param.trigger("ask_report_models")
         if self.explore_runner is None:
             return
@@ -550,11 +573,11 @@ class AgentSession:
             return
         for key in [key for key in self._built if key[1] in edited]:
             del self._built[key]
-        for model_id in edited - (self._offered_ids or set()):
+        for model_id in edited - set().union(*self._offers.values()):
             self._choices.pop(model_id, None)
         for runner, model_id in running.items():
             choice = self._choices.get(model_id) if model_id in edited else None
-            if choice is not None and model_id in (self._offered_ids or ()):
+            if choice is not None and model_id in self._offers[runner._surface]:
                 runner.model = choice.target
 
     def open_dashboard(self, dashboard_id: str):
@@ -572,7 +595,7 @@ class AgentSession:
         """The session's runners: the drawer's, then the Explore view's if it has an agent."""
         return [self.runner] + ([self.explore_runner] if self.explore_runner is not None else [])
 
-    def approval_policy(self):
+    def approval_policy(self, ops: DashboardOps | None = None):
         """Return a new approval policy for the session's runners, from the app's rules as they are now.
 
         It holds back the calls the app's settings, permissions and MCP
@@ -590,7 +613,7 @@ class AgentSession:
             *app.agent_approval_rules,
             *approval_rules(permissions),
             sensitive_components=self._sensitive_components(),
-            ops=self.ops,
+            ops=ops if ops is not None else self.ops,
             placing_tools=self.extensions.places,
         )
 
@@ -696,7 +719,9 @@ class AgentSession:
             )
         return matched
 
-    def plan_request(self, target: t.Any) -> tuple[str | None, dict[str, t.Any], str | None]:
+    def plan_request(
+        self, target: t.Any, surface: str = "assistant"
+    ) -> tuple[str | None, dict[str, t.Any], str | None]:
         """Return the model id a request picked as *target* runs with, its run arguments and a note.
 
         A model over its monthly limit, or over the person's own limit on
@@ -704,8 +729,8 @@ class AgentSession:
         when the request is refused.
         """
         picked = self.model_id(target)
-        offered = self._offered_ids
-        if offered is not None and self.entries and picked not in offered:
+        offered = self._offers[surface] if self._offers is not None else None
+        if offered is not None and picked not in offered:
             # The picker drops a model taken away, but nothing is left to pick when all are.
             if not offered:
                 return None, {}, "No model is offered to you any more."
@@ -730,7 +755,10 @@ class AgentSession:
             choice = self._choices.get(chosen)
             entry = self.entries.get(chosen)
             if choice is None and entry is not None:
-                choice = model_choice(entry, self.app._project_section("ai"))
+                try:
+                    choice = model_choice(entry, self.app._project_section("ai"))
+                except SecretError as exc:
+                    return None, {}, str(exc)
             kwargs["model"] = choice.target if choice is not None else chosen
         entry = self.entries.get(chosen)
         if entry is not None and entry.settings:
@@ -1228,7 +1256,39 @@ class AgentSession:
             cancel_label="Keep my changes",
             destructive=True,
         )
-        return await answer
+        self._checks.add(answer)
+        try:
+            return await answer
+        finally:
+            self._checks.discard(answer)
+
+
+@dataclass
+class _Budget(AbstractCapability):
+    """Count each provider response before requesting another step of a capped run."""
+
+    entry: ModelEntry
+    ledger: UsageLedger
+    user: str
+
+    async def before_model_request(self, ctx, request_context):
+        chosen, note = select_model(
+            {self.entry.id: self.entry},
+            self.entry.id,
+            self.ledger.spent,
+            lambda model: self.ledger.person_spent(model, self.user),
+        )
+        if chosen is None:
+            raise OperationError(note)
+        return request_context
+
+    async def after_model_request(self, ctx, *, request_context, response):
+        from panel_flowdash.model_node import response_cost
+
+        for attempt in getattr(response, "failed_attempts", None) or ():
+            self.ledger.add(self.entry.id, response_cost(attempt), user=self.user)
+        self.ledger.add(self.entry.id, response_cost(response), user=self.user)
+        return response
 
 
 class _SessionRunner(AgentRunner):
@@ -1301,17 +1361,13 @@ class _SessionRunner(AgentRunner):
             app._notify("error", self._last_refusal, duration=8000)
             return None
         # Approval rules, MCP servers and sensitive components changed in Admin apply on this run.
-        self.approval_policy = self._session.approval_policy()
+        self.approval_policy = self._session.approval_policy(self.deps.ops)
         mcp_toolsets = self._session._mcp_toolsets(self._surface)
-        extra_caps = self._session._extra_capabilities()
-        if extra_caps:
-            base_caps = list(self.run_kwargs.get("capabilities") or ())
-            caller_caps = list(kwargs.get("capabilities") or ())
-            kwargs = {**kwargs, "capabilities": [*base_caps, *caller_caps, *extra_caps]}
+
         target = kwargs.get("model", self.model)
         if target is None:
             target = self._session.running_model(self._surface, self.agent)
-        model_id, model_kwargs, note = self._session.plan_request(target)
+        model_id, model_kwargs, note = self._session.plan_request(target, self._surface)
         if note:
             self._session.app._notify("warning" if model_id else "error", note, duration=8000)
         if model_id is None and note:
@@ -1319,6 +1375,22 @@ class _SessionRunner(AgentRunner):
             return None
         # The limit's fallback wins over a model the caller passed.
         kwargs = {**kwargs, **model_kwargs}
+        extra_caps = self._session._extra_capabilities()
+        entry = self._session.entries.get(model_id)
+        ledger = self._session.ledger
+        if (
+            ledger is not None
+            and entry is not None
+            and (entry.monthly_limit is not None or entry.person_limit is not None)
+        ):
+            extra_caps.append(_Budget(entry, ledger, app._user_id))
+            model_to_record = None
+        else:
+            model_to_record = model_id
+        if extra_caps:
+            base_caps = list(self.run_kwargs.get("capabilities") or ())
+            caller_caps = list(kwargs.get("capabilities") or ())
+            kwargs = {**kwargs, "capabilities": [*base_caps, *caller_caps, *extra_caps]}
         try:
             agent = self._session.factory_agent(
                 self._surface, model_id, kwargs.get("model", self.model)
@@ -1363,7 +1435,7 @@ class _SessionRunner(AgentRunner):
             finally:
                 self.deps.end_request()
                 self._session.publish_agent_layout(run_id)
-                self._session.record_spend(model_id, self, run_id)
+                self._session.record_spend(model_to_record, self, run_id)
                 self.select_workspace(self._session._workspace)
 
         try:
@@ -1425,7 +1497,7 @@ class _SessionRunner(AgentRunner):
             self.deps.ops.report_insert = None
             self.deps.end_request()
             self._session.publish_agent_layout(run_id)
-            self._session.record_spend(model_id, self, run_id)
+            self._session.record_spend(model_to_record, self, run_id)
 
 
 class _ExploreRunner(_SessionRunner):
@@ -1455,6 +1527,8 @@ class _ExploreRunner(_SessionRunner):
             self.deps.ops.record_answers(exploration, run_id, self.questions.get(run_id))
             exploration.note_run(run_id, keep=self.deps.ops.MAX_RUNS)
             self.deps.ops.save_chat(exploration)
+            # The feed may already have processed RunFinished before the answers existed.
+            self._session.ops.editor.explore_feed._schedule()
 
     def _run_id(self, given: str | None) -> str:
         if given:

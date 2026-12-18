@@ -259,6 +259,9 @@ class SessionChrome:
         self._submit(text, turn)
 
     def leave_workspace(self):
+        for _, turn in self._queued:
+            if turn is not None:
+                self.session.pending_done(turn)
         self._queued.clear()
         self.dismiss()
 

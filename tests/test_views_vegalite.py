@@ -694,12 +694,12 @@ class TestVegaLiteView:
         view = VegaLite(data=data, spec=spec)
         (plain,) = _render_marks({**spec, "data": {"values": data.to_dict("records")}})
 
-        def order(marks):
-            label = "Month: " if time_unit else "kind: "
-            return [
-                bar["description"].split(label)[1].split(";")[0]
-                for bar in sorted(marks, key=lambda bar: bar[axis])
-            ]
+        def ordered_values(marks):
+            bars = sorted(marks, key=lambda bar: bar[axis])
+            if time_unit:
+                # vl_convert labels every ordinal month as "undefined".
+                return [int(bar["description"].split("Count of Records: ")[1]) for bar in bars]
+            return [bar["description"].split("kind: ")[1].split(";")[0] for bar in bars]
 
         if brushed:
             view.__flowdash_apply_selections__([Selection((Predicate("keep", "eq", True),))])
@@ -707,7 +707,13 @@ class TestVegaLiteView:
         assert brushes[0]["active"] == brushed
         chart = {**view._pane.object, "datasets": {"__flowdash_brushes": brushes}}
         background, foreground = _render_marks(chart)
-        assert order(background) == order(foreground) == order(plain)
+        if time_unit:
+            assert ordered_values(background) == ordered_values(plain) == [3, 2, 1]
+            assert ordered_values(foreground) == ([1, 2, 1] if brushed else [3, 2, 1])
+        else:
+            assert (
+                ordered_values(background) == ordered_values(foreground) == ordered_values(plain)
+            )
         if brushed:
             size = "height" if axis == "x" else "width"
             assert sum(bar[size] for bar in foreground) < sum(bar[size] for bar in background)
@@ -718,7 +724,7 @@ class TestVegaLiteView:
                 "__flowdash_shapes": [{"unit": 0, "mask": data.keep.tolist()}],
             }
             _, masked = _render_marks(chart)
-            assert order(masked) == order(foreground)
+            assert ordered_values(masked) == ordered_values(foreground)
             assert [bar[size] for bar in masked] == [bar[size] for bar in foreground]
 
     @pytest.mark.parametrize("binning", [True, {}])

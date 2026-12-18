@@ -589,6 +589,49 @@ def route_context(manager, servers: dict, **kwargs) -> OAuthRouteContext:
 
 
 class TestRoutes:
+    async def test_signed_in_but_uninvited_cannot_connect(
+        self, fake, tmp_path, signed, monkeypatch
+    ):
+        import panel as pn
+
+        from panel_flowdash.users import AccessGate, install_gate
+
+        monkeypatch.setattr(pn.config, "authorize_callback", None)
+        monkeypatch.setattr(pn.config, "oauth_provider", "github")
+        install_gate(
+            AccessGate(
+                directory=lambda create=False: None, settings_section=lambda: {"access": "invited"}
+            )
+        )
+        ctx = route_context(oauth_manager_for(tmp_path), {"pages": pages(fake)})
+        async with serve_routes(ctx) as base:
+            headers = signed("bob")
+            for path in ("start?server=pages", "callback?state=unknown"):
+                assert (await fetch(f"{base}/oauth/{path}", headers=headers)).code == 403
+            response = await fetch(
+                f"{base}/oauth/disconnect",
+                method="POST",
+                body="server=pages",
+                headers={**headers, "Origin": base},
+            )
+            assert response.code == 403
+
+    def test_local_request_needs_login_when_oauth_is_configured(self, monkeypatch):
+        from types import SimpleNamespace
+
+        import panel as pn
+        from tornado.httputil import HTTPServerRequest, RequestStartLine
+
+        from panel_flowdash import oauth_routes
+
+        monkeypatch.setattr(pn.config, "oauth_provider", "github")
+        monkeypatch.setattr(oauth_routes, "is_loopback", lambda addr: True)
+        handler = SimpleNamespace(
+            request=HTTPServerRequest(start_line=RequestStartLine("GET", "/", "HTTP/1.0"))
+        )
+        identity, *_ = oauth_routes._resolve_request_identity(handler, route_context(None, {}))
+        assert identity is None
+
     async def test_client_metadata_start_callback_and_disconnect(self, fake, tmp_path, signed):
         manager = oauth_manager_for(tmp_path)
         async with serve_routes(route_context(manager, {"pages": pages(fake)})) as base:

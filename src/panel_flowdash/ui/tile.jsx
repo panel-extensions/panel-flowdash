@@ -166,9 +166,17 @@ export function render({model, view}) {
 
   useEffect(() => {
     const handler = () => fill(view.get_child_view(model.object))
+    // TileGrid can mount a plot before Layout has a height. Its host then
+    // grows with the grid but Bokeh needs to measure the canvas again.
+    const resize = () => view.schedule_layout()
     model.on("lifecycle:update_layout", handler)
+    model.on("lifecycle:resize", resize)
     handler()
-    return () => model.off("lifecycle:update_layout", handler)
+    resize()
+    return () => {
+      model.off("lifecycle:update_layout", handler)
+      model.off("lifecycle:resize", resize)
+    }
   }, [])
   fill(model.object ? view.get_child_view(model.object) : null)
 

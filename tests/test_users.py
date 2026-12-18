@@ -302,6 +302,12 @@ def _gate(directory, section=None, admin=False, trail=None):
     )
 
 
+def test_gate_prefix_ends_at_path_boundary(directory):
+    gate = AccessGate(directory=lambda create=False: directory, url_prefix="/app")
+    assert gate.route("/app/page") == "/page"
+    assert gate.route("/apple") == "/apple"
+
+
 def test_the_gate_sends_the_uninvited_to_the_no_access_page(oauth, directory):
     trail = AuditTrail()
     gate = _gate(directory, {"access": INVITED}, trail=trail)
@@ -1337,6 +1343,10 @@ def test_a_revoked_account_signing_in_without_its_email_stays_refused(
     assert gate.check(info, "octo").reason == "revoked"
     # The next connection's claims leave the email out: the account is still known.
     assert gate.check({"id": 42}, "octo").reason == "revoked"
+    assert gate.check(_info("new@example.com", id=42), "octo").reason == "revoked"
+    monkeypatch.setattr(gate, "url_prefix", "/app")
+    assert gate.route("/apple") == "/apple"
+    monkeypatch.setattr(gate, "url_prefix", "")
     monkeypatch.setattr(type(pn.state), "user", property(lambda s: "octo"))
     assert gate.authorize({"id": 42}, "/") == users.NO_ACCESS_ROUTE
     # A different account of that provider is not caught by it.

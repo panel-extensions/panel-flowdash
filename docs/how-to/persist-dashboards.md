@@ -19,7 +19,7 @@ with the rest of a deployment, see [Assets](../concepts/assets.md) and
 ```python
 from panel_flowdash import AssetStore
 
-store = AssetStore("path/to/assets.db")
+store = AssetStore("assets.db")
 ```
 
 The database file is created automatically with the required schema. WAL mode
@@ -453,7 +453,7 @@ the dashboard's whole graph into a report asset (see
 [How assets relate](../concepts/assets.md#how-assets-relate)): every copied
 node gets a fresh uid and a `copied_from` link to its original, and the
 report's `source` names the dashboard it came from, which its top bar links
-to as **Dashboard: <title>**. A dashboard saved with a report of its own still
+to as **Dashboard: `title`**. A dashboard saved with a report of its own still
 loads; the first time someone who may edit it opens that report from the
 menu, it moves into a report asset with the dashboard's owner and sharing. A
 duplicated or imported report does not keep `source`. The same copy is made in
@@ -468,10 +468,17 @@ stores write the key only when it is set.
 
 ## CRUD operations
 
+The examples below use a temporary store. To keep the dashboard between
+runs, use the [SQLite store](#create-a-store) instead.
+
 ### Create
 
 ```python
+from panel_flowdash import MemoryAssetStore
+
+store = MemoryAssetStore()
 dashboard = store.create_asset(user_id="user1", title="Sales Overview")
+asset_id = dashboard.asset_id
 ```
 
 Generates a dashboard ID and persists an empty dashboard. Pass `kind="chat"` to
@@ -480,7 +487,7 @@ create a [chat](#chats) or `kind="report"` for a [report](#reports) instead.
 ### Load
 
 ```python
-dashboard = store.load_asset(user_id="user1", asset_id="abc123")
+dashboard = store.load_asset(user_id="user1", asset_id=asset_id)
 ```
 
 Returns `None` if not found.
@@ -493,17 +500,16 @@ chats = store.list_assets(user_id="user1", kind="chat")
 ```
 
 Returns a user's dashboards, ordered by most recently updated. Chats are left
-out unless you pass `kind="chat"` (only chats) or `kind=None` (both), see
-[Chats](#chats).
+out unless you pass `kind="chat"` (only chats) or `kind=None` (all three
+kinds). Use `kind="report"` for reports.
 
 ```python
 everything = store.all_assets()
 dashboards_only = store.all_assets(kind="dashboard")
 ```
 
-Returns every stored dashboard regardless of owner, ordered by most recently
-updated, without any access check; `kind` keeps only one kind, and by default
-both are returned. Use `store.list_accessible(identity)` for the dashboards a
+Returns all assets regardless of owner, ordered by most recently updated,
+without any access check. Pass `kind` to limit the result to one kind. Use `store.list_accessible(identity)` for the dashboards a
 user may open, which also leaves chats out unless given `kind`. Some stores return shared, cached models, so
 load a dashboard with `load_asset` before changing it. A custom store
 implements `_all_assets()`, which `all_assets()` and the other listings
@@ -512,8 +518,7 @@ call.
 ### Save
 
 ```python
-dashboard.items.append(new_item)
-dashboard.edges.append(new_edge)
+dashboard.title = "Sales by region"
 store.save_asset(dashboard)
 ```
 
@@ -524,13 +529,13 @@ dashboard was changed since it was loaded, the save raises
 ### Rename
 
 ```python
-store.rename_asset("user1", "abc123", "New Title")
+store.rename_asset("user1", asset_id, "New Title")
 ```
 
 ### Delete
 
 ```python
-store.delete_asset("user1", "abc123")
+store.delete_asset("user1", asset_id)
 ```
 
 Returns `True` if a dashboard was deleted, `False` if not found.
@@ -552,8 +557,9 @@ be saved again.
 ```python
 from panel_flowdash import AssetConflictError
 
-first = store.load_asset("user1", "abc123")
-second = store.load_asset("user1", "abc123")
+asset_id = store.create_asset("user1", "Forecast").asset_id
+first = store.load_asset("user1", asset_id)
+second = store.load_asset("user1", asset_id)
 store.save_asset(first)
 try:
     store.save_asset(second)
@@ -652,7 +658,7 @@ former names, see
 
 ## Export and import dashboard files
 
-**Download** in the top bar's overflow menu saves the open dashboard as a JSON file named after it, and **Download as YAML** saves it in the readable [YAML format](../reference/dashboard-yaml.md). In edit mode, **Import file** in the same menu, or dropping either file onto the wiring canvas, recreates its components, connections and tile layout. If the canvas already has components, the editor asks before replacing them. Components the editor doesn't offer are kept as placeholders, see [Items that cannot be restored](#items-that-cannot-be-restored).
+**Download as file** under **More actions** saves the open dashboard as a JSON file named after it, and **Download as YAML** saves it in the readable [YAML format](../reference/dashboard-yaml.md). In edit mode, **Import a file** in the same menu, or dropping either file onto the wiring canvas, recreates its components, connections and tile layout. If the canvas already has components, the editor asks before replacing them. Components the editor doesn't offer are kept as placeholders, see [Items that cannot be restored](#items-that-cannot-be-restored).
 
 The file holds the dashboard contents but not its `asset_id`, `user_id`, `permission` or `revision`. An imported file takes the identity of the dashboard currently loaded, so saving writes the imported contents to that dashboard and cannot overwrite another one or change who it is shared with. It also keeps the revision the dashboard was loaded at, so importing a file does not hide a save made by another session since then.
 
@@ -661,6 +667,11 @@ Browse offers the same files for any dashboard you can open: **Download as file*
 The same round trip is available from Python:
 
 ```python
+from panel_flowdash import FlowDash
+
+editor = FlowDash("my_project")
+editor.add_component("Analytics/selector")  # from the quickstart
+other_editor = FlowDash("my_project")
 data = editor.export_dashboard()  # a JSON-serializable dict
 other_editor.import_dashboard(data)  # also accepts the JSON string
 ```

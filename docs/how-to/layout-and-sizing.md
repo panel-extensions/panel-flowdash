@@ -10,7 +10,8 @@ nodes:
 
 Switch between them with the *Dataflow* and *Layout* tabs in the dashboard bar
 while editing. To see the dashboard exactly as it will appear when served, press
-*Done* (or choose *View*): view mode is the preview.
+**Done**. To see the grid and canvas together on a wide screen, click
+**Show the dataflow beside** or press <kbd>S</kbd>.
 
 ![The Layout tab with a selected tile, the controls bar above the grid and the sidecar](../assets/images/dashboard-mode.png)
 
@@ -32,11 +33,10 @@ gives that tile the room.
 Clicking, dragging or resizing a tile selects it, with an outline in the
 primary color, and selects its component on the *Dataflow* canvas too;
 selecting a component on the canvas selects its tile in turn. The selection
-carries over between the *Dataflow*, *Layout* and *Split* tabs, and is not a
+carries over between *Dataflow*, *Layout* and split view, and is not a
 change to save.
 
-The sidecar on the right is the same panel as in the *Dataflow* and *Split*
-tabs. Click a tile and it shows that component's tabs, opening on **Tile**;
+The inspector on the right is the same in all three views. Click a tile and it shows that component's tabs, opening on **Tile**;
 *Settings*, *Data* and, for a node the assistant made, *History* are a click
 away. With nothing selected it shows the dashboard:
 
@@ -118,6 +118,12 @@ and other controls often read better in a persistent sidebar. Mark such a
 component with `sidebar=True`:
 
 ```python
+import panel as pn
+import param
+
+from panel_flowdash import register
+
+
 @register(component=True, sidebar=True, title="Capacity Filter")
 class app(pn.viewable.Viewer):
     min_capacity = param.Number(default=0, bounds=(0, 10000), step=100)
@@ -247,7 +253,7 @@ The grid's `breakpoints` divide the viewport into bands; the default `[768, 1200
 - The band containing `reference_width` is the main layout. Editing it changes the authored layout, `tile_layout`, however narrow the grid is on your screen: the grid keeps the tiles' widths relative to the row and never mistakes a narrow editor for a tablet.
 - Any other band is shown at a width inside it, framed, with the layout generated from the main one. Editing it saves a separate layout for that band in `responsive_layouts`, and **Reset to automatic** discards it again. Width and height set in the sidecar's **Tile** tab always apply to the main layout.
 
-The *Split* tab always arranges the main layout, fitted to the width of its
+The split view always arranges the main layout, fitted to the width of its
 pane.
 
 Custom layouts are stored in `responsive_layouts`, a mapping from band label to a list of tile entries. Each entry names its tile's node (`instance_id`) and records its position in the band (`index`), its width as a percentage of the row, its height in pixels and its visibility:
