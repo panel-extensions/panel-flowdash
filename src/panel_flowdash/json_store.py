@@ -12,6 +12,7 @@ import re
 import tempfile
 import threading
 import time
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -75,6 +76,8 @@ class _MissingFolderError(AssetStoreError, FileNotFoundError):
 
 def _model_json(model: AssetModel, **metadata) -> str:
     fields = model.to_dict()
+    if model._creation_id is not None:
+        fields["creation_id"] = model._creation_id
     fields.update(metadata)
     return json.dumps(fields, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
 
@@ -93,6 +96,7 @@ def _decode_model(fields: dict, warn) -> AssetModel:
         raise TypeError("Expected a JSON object.")
     optional = {name: fields.pop(name) for name in decoders if name in fields}
     model = AssetModel.from_dict(fields)
+    model._creation_id = fields.get("creation_id")
     for name, value in optional.items():
         try:
             setattr(model, name, decoders[name](value))
@@ -252,6 +256,18 @@ class JSONFolderAssetStore(BaseAssetStore):
             )
         with self._locked():
             stored = self._fields_on_disk(self.path / f"{dashboard.asset_id}.json")
+            if dashboard._expected_metadata is not None:
+                dashboard._check_metadata(
+                    None
+                    if not stored
+                    else (
+                        stored.get("user_id"),
+                        stored.get("title"),
+                        Permission.from_dict(stored.get("permission", {})),
+                        stored.get("creation_id"),
+                    )
+                )
+            creation_id = stored.get("creation_id") if stored else uuid.uuid4().hex
             owner = stored.get("user_id")
             if isinstance(owner, str) and owner != dashboard.user_id:
                 raise AssetStoreError(
@@ -261,7 +277,10 @@ class JSONFolderAssetStore(BaseAssetStore):
             if stored and revision is None:
                 revision = 0
             revision = check_revision(dashboard, revision)
-            self._write(dataclasses.replace(dashboard, revision=revision))
+            self._write(
+                dataclasses.replace(dashboard, revision=revision, _creation_id=creation_id)
+            )
+        dashboard._creation_id = creation_id
         dashboard.revision = revision
 
     def _created_path(self, asset_id: str) -> Path:
@@ -531,6 +550,7 @@ class JSONFolderAssetStore(BaseAssetStore):
                 user_id=user_id,
                 title=title,
                 revision=1,
+                _creation_id=uuid.uuid4().hex,
                 kind=kind,
                 permission=initial_permission(user_id, kind),
                 report=blank_report() if kind == REPORT_KIND else None,

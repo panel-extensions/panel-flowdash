@@ -1,5 +1,6 @@
 """Every navigation or mode change that would discard edits asks about them first."""
 
+import asyncio
 import sys
 
 import panel as pn
@@ -7,6 +8,9 @@ import pytest
 
 from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, FlowDashApp
 from panel_flowdash.asset_store import AssetStore
+from panel_flowdash.config_check import CheckResult
+from panel_flowdash.ui import config_draft
+from panel_flowdash.ui.status_bar import select_on_canvas
 
 from .test_navigation import FakeLocation, _create_project
 
@@ -240,6 +244,57 @@ class TestCreateWithUnsavedChanges:
 
 
 class TestLeavingThePage:
+    @pytest.mark.parametrize("dirty", [True, False])
+    async def test_save_and_leave_waits_for_another_forms_edit(self, app, dirty, monkeypatch):
+        model = _open(app)
+        editor = app._editor
+        node = editor.add_component("Widgets/Select", config={"label": "Before"})
+        other = editor.add_component("Analytics/selector")
+        editor.save()
+        if dirty:
+            editor.add_component("Analytics/chart")
+        release = asyncio.Event()
+
+        async def held(*args):
+            await release.wait()
+            return CheckResult()
+
+        monkeypatch.setattr(config_draft, "recheck_node", held)
+        select_on_canvas(editor._flow, node_id=node)
+        draft = config_draft.ConfigDraft(editor, node, {})
+        draft.propose({"label": "After"})
+        select_on_canvas(editor._flow, node_id=other)
+        left = asyncio.Event()
+        app._confirm_unsaved(left.set)
+        assert app._unsaved_dialog.open and app._page.leave_confirmation
+        app._unsaved_view.save_button.clicks += 1
+        assert not left.is_set()
+        release.set()
+        await asyncio.wait_for(left.wait(), 5)
+        assert app.store._load_any(model.asset_id).items[0].config["label"] == "After"
+
+    async def test_save_and_leave_stops_when_checks_time_out(self, app, monkeypatch):
+        model = _open(app)
+        editor = app._editor
+        node = editor.add_component("Widgets/Select")
+        draft = config_draft.ConfigDraft(editor, node, {})
+        waited = asyncio.Event()
+
+        async def timeout():
+            waited.set()
+            return False
+
+        monkeypatch.setattr(draft, "settle", timeout)
+        monkeypatch.setattr(config_draft, "_schedule", lambda callback: None)
+        draft.propose({"label": "After"})
+        left = asyncio.Event()
+        app._confirm_unsaved(left.set)
+        app._unsaved_view.save_button.clicks += 1
+        await asyncio.wait_for(waited.wait(), 2)
+        assert not left.is_set()
+        assert app._pending_action is None
+        assert app.store._load_any(model.asset_id).revision == model.revision
+
     async def test_browser_asks_only_with_unsaved_changes(self, app):
         assert not app._page.leave_confirmation
 

@@ -245,6 +245,35 @@ class TestFormat:
         finally:
             again.dispose()
 
+    @pytest.mark.parametrize("as_yaml", [True, False])
+    def test_binding_follows_renamed_nested_field(self, as_yaml):
+        store = MemoryAssetStore()
+        editor = _editor(store=store)
+        editor.new_dashboard("Picks")
+        editor.component_specs["T/table"].port_aliases["old_spec"] = "spec"
+        doc = yaml.safe_load(DOC)
+        doc["parameters"]["setting"] = {
+            "node": "data",
+            "field": "old_spec.fields",
+            "type": "value",
+        }
+        doc["nodes"]["data"]["config"]["old_spec"] = {"fields": ["a", "c"]}
+        if as_yaml:
+            editor.import_dashboard(yaml.safe_dump(doc))
+        else:
+            editor.import_dashboard(DOC)
+            model = editor.to_model()
+            model.parameters["setting"] = DashboardParameter("data", "old_spec.fields", "value")
+            model.items[0].config["old_spec"] = {"fields": ["a", "c"]}
+            editor.load_model(model)
+        saved = editor.save()
+        assert saved.parameters["setting"].field == "spec.fields"
+        assert saved.parameters["setting"].expects == {"columns": ["a", "c"]}
+        editor.load(saved.asset_id)
+        assert editor.graph.get_config_state("data").spec["fields"] == ["a", "c"]
+        editor.bind_parameters({"setting": ["a", "b", "c"]})
+        assert editor.graph.get_config_state("data").spec["fields"] == ["a", "b", "c"]
+
     def test_parameters_name_nodes_by_instance_id_in_the_model(self, editor):
         model = editor.to_model()
         assert model.parameters["which"].node == "first"

@@ -448,6 +448,16 @@ class AssetModel:
     # The asset this one was made from, e.g. the dashboard a standalone report
     # was cloned from; a link back only, nothing is shared with it.
     source: str | None = None
+    # Store-only identity and optimistic checks, never part of a portable graph.
+    _creation_id: str | None = field(default=None, compare=False, repr=False)
+    _expected_metadata: tuple | None = field(default=None, compare=False, repr=False)
+
+    def _metadata(self):
+        return self.user_id, self.title, self.permission, self._creation_id
+
+    def _check_metadata(self, metadata):
+        if self._expected_metadata is not None and self._expected_metadata != (metadata or ()):
+            raise AssetConflictError(self.asset_id, self.revision, self.revision)
 
     def __post_init__(self) -> None:  # noqa: D105
         for item in self.items:
@@ -1208,8 +1218,10 @@ class MemoryAssetStore(BaseAssetStore):
     def save_asset(self, dashboard: AssetModel) -> None:
         with self._lock:
             stored = self._dashboards.get(dashboard.asset_id)
+            dashboard._check_metadata(stored._metadata() if stored else None)
             revision = check_revision(dashboard, None if stored is None else stored.revision)
             saved = copy.deepcopy(dashboard)
+            saved._expected_metadata = None
             for item in saved.items:
                 if not item.uid:
                     item.uid = default_node_uid(saved.asset_id, item.instance_id)
@@ -1877,9 +1889,20 @@ class AssetStore(BaseAssetStore):
                 (dashboard.asset_id,),
             )
             row = conn.execute(
-                "SELECT revision FROM assets WHERE asset_id = ?",
+                "SELECT revision, user_id, title, permission_json FROM assets WHERE asset_id = ?",
                 (dashboard.asset_id,),
             ).fetchone()
+            if dashboard._expected_metadata is not None:
+                dashboard._check_metadata(
+                    None
+                    if row is None
+                    else (
+                        row["user_id"],
+                        row["title"],
+                        Permission.from_dict(json.loads(row["permission_json"])),
+                        None,
+                    )
+                )
             revision = check_revision(dashboard, None if row is None else row["revision"])
             if row is None:
                 names = ["asset_id", "user_id", *columns, "revision"]

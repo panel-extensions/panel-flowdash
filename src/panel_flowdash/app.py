@@ -1396,7 +1396,7 @@ class FlowDashApp(Viewer):
         self._editor.explore_feed.use_snackbar(self._snackbar)
         self._page_dialogs.append(self._snackbar)
         self._editor.param.watch(
-            self._sync_leave_page_guard, ["dashboard", "dirty", "code_drafts"]
+            self._sync_leave_page_guard, ["dashboard", "dirty", "code_drafts", "_pending_edits"]
         )
         if self._agent_session is not None:
             self._page_dialogs.append(self._agent_session.camera)
@@ -3916,7 +3916,7 @@ class FlowDashApp(Viewer):
         """Whether leaving the page at the route *path*, the one shown by default, discards edits."""
         if self._admin_dirty(path):
             return True
-        unsaved = self._dirty or self._editor.code_drafts
+        unsaved = self._dirty or self._editor.code_drafts or bool(self._editor._pending_edits)
         return unsaved and self._current_dashboard is not None
 
     def _admin_dirty(self, path: str | None = None) -> bool:
@@ -3975,7 +3975,7 @@ class FlowDashApp(Viewer):
                 "warning", "No dashboard loaded. Create one from the sidebar.", duration=4000
             )
             return False
-        return self._editor._on_save_clicked()
+        return bool(self._editor._save_from_button())
 
     def _share_current_dashboard(self):
         if self._current_dashboard is None:
@@ -4387,10 +4387,30 @@ class FlowDashApp(Viewer):
         created_title: str,
         source_id: str,
         *,
+        created_revision: int,
+        source_revision: int,
+        created_metadata: tuple,
+        source_metadata: tuple,
         restored_report: dict | None = None,
     ) -> None:
         """Delete a newly copied asset and return to its source asset."""
+        if self._has_unsaved_changes():
+            self._notify("warning", "Save or discard your edits before undoing creation.")
+            return
+        source = None
         try:
+            created = self.store._load_any(created_id)
+            if (
+                created is None
+                or created_revision is None
+                or created.revision != created_revision
+                or created._metadata() != created_metadata
+                or not self._can_edit_dashboard(created)
+            ):
+                self._notify(
+                    "warning", "The copy changed or is no longer editable. Undo cancelled."
+                )
+                return
             if restored_report is not None:
                 source = self.store.load_for_access(
                     self._identity, source_id, default_allow=self._default_allow()
@@ -4408,9 +4428,23 @@ class FlowDashApp(Viewer):
                         "You no longer have edit access to the source dashboard, so undo was cancelled.",
                     )
                     return
+                if source.revision != source_revision or source._metadata() != source_metadata:
+                    self._notify("warning", "The source dashboard changed. Undo cancelled.")
+                    return
+                source._expected_metadata = source_metadata
+                previous = source.report
                 source.report = copy.deepcopy(restored_report)
                 self.store.save_asset(source)
-            self.store.delete_asset(created_owner, created_id)
+            try:
+                if not self.store.delete_asset_unless_discussed(
+                    created_owner, created_id, created_revision
+                ):
+                    raise AssetStoreError("The copy changed or has comments. Undo cancelled.")
+            except Exception:
+                if source is not None:
+                    source.report = previous
+                    self.store.save_asset(source)
+                raise
         except Exception as exc:
             self._notify_store_failure("undo", exc)
             return
@@ -4471,6 +4505,10 @@ class FlowDashApp(Viewer):
                         model.user_id,
                         model.title,
                         source.asset_id,
+                        created_revision=model.revision,
+                        source_revision=source.revision,
+                        created_metadata=model._metadata(),
+                        source_metadata=source._metadata(),
                         restored_report=restored_report,
                     ),
                 )
@@ -4609,7 +4647,7 @@ class FlowDashApp(Viewer):
                     coalesce=False,
                 )
                 report_cleared = True
-                self._editor.save()
+                source.revision = self._editor.save().revision
             except Exception:
                 if report_cleared:
                     undone = False
@@ -6228,6 +6266,7 @@ class FlowDashApp(Viewer):
                 return
             discard = self._pending_discard
             self._dirty = False
+            self._editor._drop_config_edits()
             self._editor.drop_code_drafts()
             if discard:
                 self._editor._dashboard_bar.discard()
@@ -6244,12 +6283,13 @@ class FlowDashApp(Viewer):
                 if pending:
                     pending()
                 return
+            self._editor._after_config_checks(partial(_save_and_leave, _take_pending()))
+
+        def _save_and_leave(pending):
             if not self._save_current_dashboard():
-                _take_pending()
                 return
             # Saving stores what was run; the drafts held in the code panel go with the page.
             self._editor.drop_code_drafts()
-            pending = _take_pending()
             if pending:
                 pending()
 
@@ -6277,6 +6317,8 @@ class FlowDashApp(Viewer):
             saved = dataclasses.replace(saved, settings={**stored, **saved.settings})
         titles = {cid: entry.title for cid, entry in self._component_entries.items()}
         changes = describe_changes(saved, editor.to_model(), titles)
+        if editor._pending_edits:
+            changes.append(("pending", "Edits waiting for configuration checks"))
         if editor.code_drafts:
             changes.append(("code", "Edits in the code panel that were not run"))
         return changes
