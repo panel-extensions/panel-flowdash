@@ -22,18 +22,21 @@ import narwhals as nw
 import panel as pn
 import param
 from bokeh.events import DocumentReady
-from bokeh.models import CustomJS
-from panel.custom import JSComponent
 
 from panel_flowdash.queryable import ColumnMeta, NarwhalsQueryable, Queryable, _unwrap_scalar
-from panel_flowdash.ui.compiled import AssetSheet, stylesheet
+from panel_flowdash.ui.compiled import (
+    AssetSheet,
+    AssetStylesheets,
+    CompiledJSComponent,
+    stylesheet,
+)
 from panel_flowdash.views._geo import (
     LATITUDE_NAMES,
     LONGITUDE_NAMES,
     geometry_to_geojson,
     is_geodataframe,
 )
-from panel_flowdash.views._resident import PREDICATE_TESTS
+from panel_flowdash.views._resident import selection_callback
 from panel_flowdash.views.base import (
     ChartView,
     frame_to_records,
@@ -42,13 +45,6 @@ from panel_flowdash.views.base import (
 )
 
 DECKGL_ID = "Views/DeckGL"
-
-# Tile actions and MapLibre controls live in different shadow roots.
-_MAP_CONTROLS = """
-.maplibregl-ctrl-top-right, .mapboxgl-ctrl-top-right {
-  top: var(--fd-map-controls-top, 0px);
-}
-"""
 
 #: Maximum rows serialized to deck.gl in the browser to avoid exhausting WebGL memory.
 DECKGL_MAX_ROWS = 50_000
@@ -225,29 +221,6 @@ _GLOBALS = frozenset(
 )
 _FEATURE_KEYS = frozenset({"properties", "geometry", "type", "id"})
 _TEMPLATE = re.compile(r"\{([^{}]+)\}")
-
-
-_HIGHLIGHT_LAYERS = (
-    PREDICATE_TESTS
-    + """
-const plot = control
-// Panel has already expanded the local column sources into layer records.
-// Keep the full layers for the next brush and never sync those records back.
-if (plot.layers !== plot._highlighted) plot._original = plot.layers
-if (!plot._original || (!tests.length && !plot._highlighted)) return
-const layers = !tests.length ? plot._original : plot._original.flatMap((layer, i) => {
-  const rows = layer.data
-  const data = rows.features ? {...rows, features: rows.features.filter(f => tests.every(test => test(f.properties)))}
-                             : rows.filter(row => tests.every(test => test(row)))
-  // DeckGL emits no brush of its own, so all predicates share one mode.
-  if (control.tags[0].filter) return [{...layer, data}]
-  return [{...layer, opacity: (layer.opacity ?? 1)*0.25},
-          {...layer, id: '__selected_' + i, data}]
-})
-plot._highlighted = layers
-plot.setv({layers}, {sync: false})
-"""
-)
 
 
 def layer_type(layer: Mapping[str, t.Any]) -> str | None:
@@ -669,39 +642,24 @@ def map_summary(spec: Mapping[str, t.Any], frame: t.Any, truncated: bool = False
     return text
 
 
-class _LinkedDeck(pn.pane.DeckGL):
-    def _get_model(self, *args, **kwargs):
-        model = super()._get_model(*args, **kwargs)
-        update = CustomJS(args={"control": model}, code=_HIGHLIGHT_LAYERS)
+class _DeckGLPane(AssetStylesheets, pn.pane.DeckGL):
+    __abstract = True
+
+    # Tile actions and MapLibre controls live in different shadow roots.
+    _asset_stylesheets = (AssetSheet("deckgl-controls"),)
+
+    def _get_model(self, doc, *args, **kwargs):
+        model = super()._get_model(doc, *args, **kwargs)
+        update = selection_callback(doc, control=model)
         model.js_on_change("tags", update)
         model.js_on_event(DocumentReady, update)
         return model
 
 
-class WebGLGuard(JSComponent):
+class WebGLGuard(CompiledJSComponent):
     """Lightweight browser-side WebGL availability check shown only when WebGL is unavailable."""
 
     available = param.Boolean(default=True)
-
-    _esm = """
-    export function render({ model }) {
-      let ok = false;
-      try {
-        const canvas = document.createElement("canvas");
-        ok = !!(canvas.getContext("webgl2") || canvas.getContext("webgl"));
-      } catch (e) {
-        ok = false;
-      }
-      model.available = ok;
-      const el = document.createElement("div");
-      el.style.display = ok ? "none" : "block";
-      el.style.padding = "8px 12px";
-      el.style.fontSize = "var(--fd-text-md, 0.8125rem)";
-      el.style.color = "var(--mui-palette-text-secondary, inherit)";
-      el.textContent = "WebGL is unavailable in this browser; deck.gl maps require WebGL.";
-      return el;
-    }
-    """
 
 
 @register_view(
@@ -772,10 +730,10 @@ class DeckGL(ChartView):
     def _style(self, dark: bool) -> dict[str, t.Any]:
         # Panel's DeckGL only rerenders on a ``configuration`` change, so the value is
         # toggled between two equivalent settings to apply the new basemap.
-        sheets = [_MAP_CONTROLS]
-        if dark:
-            sheets.append(stylesheet("deckgl-dark"))
-        return {"configuration": "{}" if dark else "", "stylesheets": sheets}
+        return {
+            "configuration": "{}" if dark else "",
+            "stylesheets": [stylesheet("deckgl-dark")] if dark else [],
+        }
 
     def _layer_data(self, frame: nw.DataFrame[t.Any], layers: list[dict[str, t.Any]]) -> t.Any:
         native = frame.to_native()
@@ -816,7 +774,7 @@ class DeckGL(ChartView):
         for layer in layers:
             layer["data"] = data
 
-        pane = _LinkedDeck(
+        pane = _DeckGLPane(
             rendered_spec,
             tooltips=tooltip,
             sizing_mode="stretch_both",

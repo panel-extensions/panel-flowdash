@@ -12,11 +12,12 @@ from dataclasses import dataclass, replace
 
 import panel as pn
 import param
-from panel.custom import Child, JSComponent
+from panel.custom import Child
 from panel.viewable import Viewer
 
 from panel_flowdash.component_spec import ComponentSpec, _ports_from_metadata
 from panel_flowdash.registry import RegistryEntry
+from panel_flowdash.ui.compiled import CompiledJSComponent
 from panel_flowdash.ui.roles import ROLE_ICONS, component_role
 from panel_flowdash.ui.tokens import SURFACE_CARD
 
@@ -399,15 +400,13 @@ _SEARCH_SX = {
 }
 
 
-class SearchShortcut(JSComponent):
+class SearchShortcut(CompiledJSComponent):
     """Shows ``search`` and focuses its input when ``/`` is pressed outside a text field.
 
     Escape in the field clears it.
     """
 
     search = Child()
-
-    _esm = "palette_search_shortcut.js"
 
 
 class ComponentPalette(Viewer):

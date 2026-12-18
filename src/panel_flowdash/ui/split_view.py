@@ -20,11 +20,10 @@ import typing as t
 
 import panel as pn
 import param
-from panel.custom import JSComponent
 from panel.viewable import Viewer
 from panel_splitjs import HSplit
 
-from panel_flowdash.ui.compiled import AssetSheet, stylesheet
+from panel_flowdash.ui.compiled import AssetSheet, CompiledJSComponent, stylesheet
 from panel_flowdash.ui.sidecar import (
     CONTENT_MIN_WIDTH,
     SIDECAR_MAX_WIDTH,
@@ -247,7 +246,7 @@ def is_collapsed(collapsed: int | None, sizes: t.Any) -> int | None:
     return None
 
 
-class LocalPreference(JSComponent):
+class LocalPreference(CompiledJSComponent):
     """Keeps :attr:`value` in the browser's local storage under :attr:`key`.
 
     When it renders it sends what is stored to *on_load*; afterwards every
@@ -272,8 +271,6 @@ class LocalPreference(JSComponent):
         default=None, allow_None=True, doc="Width of the browser window in pixels."
     )
 
-    _esm = "split_view_local_preference.js"
-
     def __init__(self, on_load: t.Callable[[str | None], None] | None = None, **params):
         params.setdefault("height", 0)
         params.setdefault("margin", 0)
@@ -287,7 +284,7 @@ class LocalPreference(JSComponent):
             self.on_load(value if isinstance(value, str) else None)
 
 
-class SplitEvents(JSComponent):
+class SplitEvents(CompiledJSComponent):
     """Reports when the canvas pane is shown or the window resized.
 
     Placed in the canvas pane, the component calls *on_resize* once the pane
@@ -302,8 +299,6 @@ class SplitEvents(JSComponent):
     pane_size = param.List(
         default=[], item_type=(int, float), doc="Width and height of the canvas pane in pixels."
     )
-
-    _esm = "split_view_split_events.js"
 
     def __init__(self, on_resize: t.Callable[[], None] | None = None, **params):
         params.setdefault("height", 0)

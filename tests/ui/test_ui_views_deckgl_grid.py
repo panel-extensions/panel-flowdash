@@ -64,6 +64,8 @@ def test_brush_updates_resident_map_and_grid_without_resending_data(page, filter
         for chart in (deck, grid):
             chart.__flowdash_apply_selections__([event.new])
 
+    requests = []
+    page.on("request", lambda request: requests.append(request.url))
     source.param.watch(brush, "selection")
     serve_component(page, pn.Row(source, deck, grid, height=350, sizing_mode="stretch_width"))
     canvas = page.locator(".vega-embed canvas, .vega-embed svg.marks").first
@@ -107,6 +109,10 @@ def test_brush_updates_resident_map_and_grid_without_resending_data(page, filter
     }""",
         timeout=10000,
     )
+    bundles = [url for url in requests if "/panel-flowdash/Selection.bundle.js?v=" in url]
+    assert len(bundles) == 1
+    (update,) = mask.js_property_callbacks["change:tags"]
+    assert bundles[0].endswith(update.args["url"])
 
 
 def test_deckgl_and_grid_views_render_with_queryable_filters(page):

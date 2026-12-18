@@ -1,0 +1,11 @@
+/* A value only its repr describes, as compact as the Data tab's captions. */
+pre {
+  margin: 0;
+  max-height: 320px;
+  overflow: auto;
+  font-size: var(--fd-text-sm, 0.75rem);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--mui-palette-text-secondary, inherit);
+}

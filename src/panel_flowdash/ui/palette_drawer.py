@@ -13,9 +13,8 @@ import typing as t
 
 import panel as pn
 import param
-from panel.custom import JSComponent
 
-from panel_flowdash.ui.compiled import stylesheet
+from panel_flowdash.ui.compiled import CompiledJSComponent, stylesheet
 from panel_flowdash.ui.sidecar import FOLDED_WIDTH
 
 if t.TYPE_CHECKING:
@@ -40,7 +39,7 @@ def fold_button() -> pn.ui.IconButton:
     )
 
 
-class PaletteFoldBridge(JSComponent):
+class PaletteFoldBridge(CompiledJSComponent):
     """Gives the palette's fold buttons their ARIA state, moves the focus and opens it on ``/``.
 
     The buttons, the palette and its search field are found on the page by
@@ -65,8 +64,6 @@ class PaletteFoldBridge(JSComponent):
     label_count = param.Integer(
         default=0, doc="Bumped to label the buttons again, e.g. after they were rendered anew."
     )
-
-    _esm = "palette_drawer_palette_fold_bridge.js"
 
     def __init__(self, on_open: Callable[[], None] | None = None, **params):
         params.setdefault("width", 0)

@@ -1,9 +1,11 @@
 """The build hook compiles the component bundles the same way the components render."""
 
 import builtins
+import json
 import pathlib
 import re
 import shutil
+import subprocess
 import sys
 import tarfile
 import zipfile
@@ -33,7 +35,12 @@ def _compiled_components():
 @pytest.fixture
 def package(tmp_path, monkeypatch):
     """A copy of the components' sources for the compiler to work on."""
-    for source in (*compiler.COMPONENTS.values(), *compiler.JS_COMPONENTS.values()):
+    scripts = [source for group in compiler.SCRIPT_INPUTS.values() for source in group]
+    for source in (
+        *compiler.COMPONENTS.values(),
+        *compiler.JS_COMPONENTS.values(),
+        *scripts,
+    ):
         target = tmp_path / source
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes((compiler.PACKAGE / source).read_bytes())
@@ -154,7 +161,52 @@ def test_helpers_and_compiler_settings_invalidate_their_bundles(package, monkeyp
     helper.write_text("export const value = 2;")
     assert compiler.stale() == ["DashboardCamera"]
     monkeypatch.setattr(compiler, "ESBUILD_OPTIONS", ("--bundle", "--format=esm"))
-    assert compiler.stale() == list(compiler.COMPONENTS)
+    assert compiler.stale() == list(compiler.BUNDLES)
+
+
+@pytest.mark.parametrize(
+    ("source", "bundle"),
+    [
+        ("ui/editor_shortcuts.js", "Shell"),
+        ("ui/report_blocks.js", "Report"),
+        ("views/selection.js", "Selection"),
+    ],
+)
+def test_only_the_affected_group_rebuilds(package, source, bundle):
+    before = compiler.manifest()
+    with (package / source).open("a", encoding="utf-8") as f:
+        f.write("\nconsole.log('changed')\n")
+    assert compiler.stale() == [bundle]
+    assert compiler.main() == [compiler.bundle_path(bundle)]
+    assert compiler.manifest() != before
+    assert compiler.stale() == []
+    assert not compiler.missing()
+
+
+@pytest.mark.parametrize("name", compiler.SCRIPT_INPUTS)
+def test_script_fingerprint_covers_all_imports(name, tmp_path):
+    """A new helper must invalidate every group that imports it, even indirectly."""
+    meta = tmp_path / "inputs.json"
+    subprocess.run(
+        [
+            *compiler.esbuild(),
+            *compiler.ESBUILD_OPTIONS,
+            f"--metafile={meta}",
+            f"--outdir={tmp_path}",
+        ],
+        input=compiler.script_index(name).encode(),
+        cwd=compiler.PACKAGE,
+        check=True,
+    )
+    inputs = set(json.loads(meta.read_bytes())["inputs"]) - {"<stdin>"}
+    assert inputs == set(compiler.SCRIPT_INPUTS[name])
+
+
+def test_script_bundle_uses_lf(package, monkeypatch):
+    result = SimpleNamespace(stdout=b"export default {};\r\n")
+    monkeypatch.setattr(compiler.subprocess, "run", lambda *args, **kwargs: result)
+    out = compiler.compile_component("Shell")
+    assert out.read_bytes() == f"{compiler.header('Shell')}\nexport default {{}};\n".encode()
 
 
 def test_every_referenced_stylesheet_is_in_the_manifest():
@@ -185,7 +237,8 @@ def test_css_is_normalized_and_rebuilt_with_a_new_hash(package):
 @pytest.mark.parametrize(
     "asset",
     [f"css/{name}" for name in compiler.STYLESHEETS]
-    + ["DashboardCamera.bundle.js", "manifest.json"],
+    + [f"{name}.bundle.js" for name in compiler.BUNDLES]
+    + ["manifest.json"],
 )
 def test_skip_compile_requires_all_assets(package, monkeypatch, target, version, asset):
     (package / compiler.DIST / asset).unlink()
@@ -228,7 +281,11 @@ def test_sdist_can_build_a_wheel_offline(tmp_path, monkeypatch):
     monkeypatch.chdir(unpacked)
     (wheel,) = WheelBuilder(str(unpacked)).build(directory=str(tmp_path))
     with zipfile.ZipFile(wheel) as archive:
-        for path in [*compiler.assets(), compiler.PACKAGE / compiler.DIST / "manifest.json"]:
+        for path in [
+            *compiler.assets(),
+            compiler.PACKAGE / compiler.DIST / "manifest.json",
+            compiler.PACKAGE / "js.json",
+        ]:
             name = path.relative_to(compiler.PACKAGE.parent).as_posix()
             assert (
                 (unpacked / "src" / name).read_bytes() == archive.read(name) == path.read_bytes()

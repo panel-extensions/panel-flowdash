@@ -15,7 +15,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash.asset_store import DASHBOARD_KIND
 from panel_flowdash.ui.chips import chip, chip_sx
-from panel_flowdash.ui.compiled import stylesheet
+from panel_flowdash.ui.compiled import AssetSheet, stylesheet
 from panel_flowdash.ui.dialogs import cancel_button, dialog_actions, primary_button
 from panel_flowdash.ui.health import DashboardHealth
 from panel_flowdash.ui.health_popover import HealthPopover
@@ -74,70 +74,6 @@ def breakpoint_for_width(width: int) -> str:
 # line height, so an icon-only button is as tall as a labelled one.
 LABEL_LINE_HEIGHT = "calc(0.8125rem * 1.75)"
 
-# Icon-only controls without a tooltip of their own show their name like the
-# MUI tooltips of the buttons beside them: beside the control with an arrow,
-# after the same delay. Only a device that can hover shows them on hover, so a
-# tap on a touch screen does not leave one open.
-_TOOLTIP_CSS = """
-  position: absolute;
-  top: 50%;
-  z-index: 1500;
-  padding: 4px 8px;
-  border-radius: var(--mui-shape-borderRadius, 4px);
-  background: var(--mui-palette-Tooltip-bg, rgba(97, 97, 97, 0.92));
-  color: var(--mui-palette-common-white, #fff);
-  font-family: inherit;
-  font-size: 0.6875rem;
-  font-weight: 500;
-  line-height: 1.4em;
-  letter-spacing: normal;
-  text-transform: none;
-  white-space: nowrap;
-  pointer-events: none;
-  animation: fd-tooltip-in 150ms 500ms both;
-"""
-_TOOLTIP_ARROW_CSS = """
-  content: "";
-  position: absolute;
-  top: 50%;
-  z-index: 1500;
-  width: 8px;
-  height: 8px;
-  background: var(--mui-palette-Tooltip-bg, rgba(97, 97, 97, 0.92));
-  pointer-events: none;
-  animation: fd-tooltip-in 150ms 500ms both;
-"""
-_TOOLTIP_PLACEMENTS = {
-    "right": (
-        "left: calc(100% + 14px); transform: translateY(-50%);",
-        "left: calc(100% + 10px); transform: translateY(-50%) rotate(45deg);",
-    ),
-    "left": (
-        "right: calc(100% + 14px); transform: translateY(-50%);",
-        "right: calc(100% + 10px); transform: translateY(-50%) rotate(45deg);",
-    ),
-}
-TOOLTIP_KEYFRAMES = "@keyframes fd-tooltip-in { from { opacity: 0; } to { opacity: 1; } }"
-
-
-def tooltip_css(selector: str, content: str, placement: str = "right") -> str:
-    """Return CSS showing *content* as a tooltip beside *selector* while it is hovered or focused.
-
-    *selector* is completed with the hover or focus state by the caller's
-    ``{state}`` placeholder, e.g. ``".pa-toggle{state}"``. *placement* is
-    ``"right"`` or ``"left"``.
-    """
-    box, arrow = _TOOLTIP_PLACEMENTS[placement]
-
-    def rules(state):
-        target = selector.format(state=state)
-        return (
-            f"{target}::after {{ content: {content}; {_TOOLTIP_CSS} {box} }}"
-            f"{target}::before {{ {_TOOLTIP_ARROW_CSS} {arrow} }}"
-        )
-
-    return f"@media (hover: hover) {{ {rules(':hover')} }} {rules(':focus-visible')}"
-
 
 def icon_only_below(width: int, disabled_tooltip: str | None = None) -> str:
     """Return a stylesheet showing only the icons of a button or toggle group below *width*.
@@ -151,12 +87,12 @@ def icon_only_below(width: int, disabled_tooltip: str | None = None) -> str:
     cannot show, shows *disabled_tooltip*.
     """
     disabled = (
-        tooltip_css(":host({state}) .MuiButton-root.Mui-disabled", f'"{disabled_tooltip}"')
+        f'.MuiButton-root.Mui-disabled {{ --fd-tip: "{disabled_tooltip}"; --fd-arrow: ""; }}'
         if disabled_tooltip
         else ""
     )
     return f"""
-{TOOLTIP_KEYFRAMES}
+{AssetSheet("bar-tooltips").text()}
 @container {BAR_CONTAINER} (max-width: {width - 0.05}px) {{
   .MuiButton-root, .MuiToggleButton-root {{ font-size: 0 !important; min-width: 0 !important; }}
   .MuiButton-startIcon {{ margin: 0 !important; }}
@@ -165,7 +101,7 @@ def icon_only_below(width: int, disabled_tooltip: str | None = None) -> str:
     height: {LABEL_LINE_HEIGHT} !important;
     line-height: {LABEL_LINE_HEIGHT} !important;
   }}
-  {tooltip_css(".MuiToggleButton-root{state}", "attr(aria-label)")}
+  .MuiToggleButton-root {{ --fd-tip: attr(aria-label); --fd-arrow: ""; }}
   {disabled}
 }}
 """

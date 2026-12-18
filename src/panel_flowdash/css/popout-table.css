@@ -1,0 +1,15 @@
+/* Tabulator's sort arrow sits over the title unless the header leaves room for it. */
+.tabulator .tabulator-header .tabulator-col .tabulator-col-content .tabulator-col-title-holder {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.tabulator .tabulator-header .tabulator-col .tabulator-col-content .tabulator-col-sorter {
+  position: static !important;
+  margin-left: auto;
+}
+.tabulator .tabulator-tableholder {
+  overflow: auto !important;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+}

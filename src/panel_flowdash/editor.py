@@ -636,7 +636,6 @@ _PHONE_REVEAL_ZOOM = 0.75
 _PHONE_REVEAL_TOP = 24
 
 _CANVAS_MIN_HEIGHT = 600
-_CANVAS_MIN_WIDTH = 160
 # With the code panel under it, the canvas keeps this much and the panel starts this high.
 _CANVAS_MIN_HEIGHT_DOCKED = 160
 _CODE_PANEL_HEIGHT = 400
@@ -660,37 +659,6 @@ _FAILED_EDGE_STYLE = {"stroke": "var(--panel-danger-color, #d32f2f)", "strokeWid
 # A narrow window still gets a pop-out wide enough to read a chart or a few columns.
 _POPOUT_MIN_WIDTH = 560
 
-# A value only its repr describes, as compact as the Data tab's captions.
-_REPR_CSS = """
-pre {
-  margin: 0;
-  max-height: 320px;
-  overflow: auto;
-  font-size: var(--fd-text-sm, 0.75rem);
-  line-height: 1.45;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  color: var(--mui-palette-text-secondary, inherit);
-}
-"""
-
-# Tabulator's sort arrow sits over the title unless the header leaves room for it.
-_POPOUT_TABLE_CSS = """
-.tabulator .tabulator-header .tabulator-col .tabulator-col-content .tabulator-col-title-holder {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.tabulator .tabulator-header .tabulator-col .tabulator-col-content .tabulator-col-sorter {
-  position: static !important;
-  margin-left: auto;
-}
-.tabulator .tabulator-tableholder {
-  overflow: auto !important;
-  scrollbar-width: thin;
-  scrollbar-gutter: stable;
-}
-"""
 
 _FAILED_NODE_STYLE = {
     "borderColor": "var(--panel-danger-color, #d32f2f)",
@@ -3314,7 +3282,7 @@ class FlowDash(Viewer):
             f'<pre class="fd-value-repr">{html.escape(text)}</pre>',
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[_REPR_CSS],
+            stylesheets=[stylesheet("data-repr")],
         )
 
     def _build_value_popup(self, title: str, subtitle: str | None, value: t.Any) -> Viewable:
@@ -4866,7 +4834,7 @@ class FlowDash(Viewer):
             sizing_mode="stretch_both",
             scroll="y-auto",
             min_width=0,
-            stylesheets=[f":host {{ min-width: {_CANVAS_MIN_WIDTH}px !important; }}"],
+            stylesheets=[stylesheet("canvas-width")],
         )
         self._inspector = Inspector(editor=self)
         self._layout_panel = LayoutPanel(editor=self)
@@ -4909,7 +4877,7 @@ class FlowDash(Viewer):
             visible=False,
             css_classes=["fd-code-dock"],
             # Collapsed to its header, not the smallest height of its editor and result.
-            stylesheets=[".fd-code-panel { min-height: 0 !important; }"],
+            stylesheets=[stylesheet("code-panel-height")],
         )
         # Set while the window or the tab moves the panel, which is not a choice to remember.
         self._moving_code_dock = False
@@ -9087,7 +9055,7 @@ class FlowDash(Viewer):
             body = pn.widgets.Tabulator(
                 head,
                 layout="fit_data_table",
-                stylesheets=[_POPOUT_TABLE_CSS],
+                stylesheets=[stylesheet("popout-table")],
                 disabled=True,
                 selectable=False,
                 show_index=False,

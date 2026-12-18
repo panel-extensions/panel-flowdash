@@ -17,7 +17,6 @@ from pathlib import Path
 
 import panel as pn
 import param
-from panel.custom import JSComponent
 from panel.viewable import Viewer
 
 from panel_flowdash.admin.access import (
@@ -54,7 +53,7 @@ from panel_flowdash.project import (
     ProjectSection,
     register_section,
 )
-from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, CompiledJSComponent
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.tokens import SURFACE_CARD
 
@@ -615,12 +614,10 @@ def font_href(font_family: str | None) -> str | None:
     return f"https://fonts.googleapis.com/css2?family={family}&display=swap"
 
 
-class FontLoader(JSComponent):
+class FontLoader(CompiledJSComponent):
     """Adds a font's stylesheet to the document head, where its font faces apply page-wide."""
 
     href = param.String(default=None, allow_None=True)
-
-    _esm = "sections_font_loader.js"
 
 
 # ---------------------------------------------------------------------------

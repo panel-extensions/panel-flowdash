@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import param
-from panel.custom import JSComponent
 
-from panel_flowdash.ui.compiled import AssetSheet, AssetStylesheets
+from panel_flowdash.ui.compiled import AssetSheet, CompiledJSComponent
 
 #: Below this tile width the note shows only its icon.
 NARROW_TILE_WIDTH = 240
@@ -15,7 +14,7 @@ LABEL_MAX_WIDTH = 220
 LABEL_MAX_SHARE = 50
 
 
-class WarningNote(AssetStylesheets, JSComponent):
+class WarningNote(CompiledJSComponent):
     """A warning icon and its short ``label``, which a click or tap discloses the ``detail`` of.
 
     It is a button named "Warning: <label>", described by the detail, which
@@ -32,8 +31,6 @@ class WarningNote(AssetStylesheets, JSComponent):
     detail = param.String(default="", doc="The sentence the note discloses.")
 
     icon = param.String(default="warning", doc="A Material icon name.")
-
-    _esm = "warning_note.js"
 
     _asset_stylesheets = (AssetSheet("warning-note"),)
 

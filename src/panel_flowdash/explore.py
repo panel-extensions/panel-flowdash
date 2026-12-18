@@ -44,7 +44,6 @@ from functools import partial
 
 import panel as pn
 import param
-from panel.custom import JSComponent
 from panel.viewable import Viewable, Viewer
 from panel_agents import (
     ActionRegistry,
@@ -81,7 +80,11 @@ from panel_flowdash.ui.chat_page import (
     answers_meta,
 )
 from panel_flowdash.ui.chat_steps import AnswerChat
-from panel_flowdash.ui.compiled import AssetSheet, AssetStylesheets, stylesheet
+from panel_flowdash.ui.compiled import (
+    AssetSheet,
+    CompiledJSComponent,
+    stylesheet,
+)
 from panel_flowdash.ui.dialogs import make_dialog
 from panel_flowdash.ui.menus import menu_stylesheets
 from panel_flowdash.ui.text import escape_markdown, text_typography
@@ -196,34 +199,12 @@ def _message(run_id: str, key: str, role: str, text: str, at: float) -> list[ev.
     ]
 
 
-class DropSlot(AssetStylesheets, JSComponent):
+class DropSlot(CompiledJSComponent):
     """The dashed slot below the tiles that shows where an answer lands while its Add to this dashboard is hovered.
 
     The answer card announces the hover in the browser (see ``answer_card.py``),
     so showing and hiding the slot never asks the server. It renders nothing
     until then.
-    """
-
-    _esm = """
-    export function render({el, model}) {
-      const show = (event) => {
-        el.replaceChildren()
-        const {text, show} = event.detail || {}
-        if (!show || !text) { return }
-        const slot = document.createElement("div")
-        slot.className = "explore-drop-slot"
-        const what = document.createElement("div")
-        what.className = "what"
-        what.textContent = `+ ${text} goes here`
-        const why = document.createElement("div")
-        why.className = "why"
-        why.textContent = "Add to this dashboard puts it below the tiles."
-        slot.append(what, why)
-        el.append(slot)
-      }
-      window.addEventListener("fd-answer-slot", show)
-      model.on("remove", () => window.removeEventListener("fd-answer-slot", show))
-    }
     """
 
     _asset_stylesheets = (AssetSheet("drop-slot"),)

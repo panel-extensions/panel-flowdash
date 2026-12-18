@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import param
-from panel.custom import JSComponent
 
-from panel_flowdash.ui.compiled import AssetSheet, AssetStylesheets
+from panel_flowdash.ui.compiled import AssetSheet, CompiledJSComponent
 
 
-class DockHandle(AssetStylesheets, JSComponent):
+class DockHandle(CompiledJSComponent):
     """A bar dragged to resize the layout holding it, which reports its new :attr:`size`.
 
     A horizontal bar sits on top of a layout docked under the page and sets
@@ -64,8 +63,6 @@ class DockHandle(AssetStylesheets, JSComponent):
     # border; the bar straddles that border, a few pixels either side, and shows
     # a line in the theme's primary color on hover, focus or drag.
     _asset_stylesheets = (AssetSheet("dock-handle"),)
-
-    _esm = "dock_handle.js"
 
     def __init__(self, **params):
         super().__init__(**params)

@@ -22,14 +22,18 @@ from panel_flowdash.agent.camera import DashboardCamera
 from panel_flowdash.editor import _GROUP_FRAME_PAD
 from panel_flowdash.ui import compiled
 from panel_flowdash.ui.add_to_menu import AddToPicker
+from panel_flowdash.ui.command_palette import EditorShortcuts
 from panel_flowdash.ui.compiled import DIST_PATH, CompiledComponent
 from panel_flowdash.ui.dashboard_bar import PHONE_BREAKPOINT
+from panel_flowdash.ui.dialogs import DialogFocus
 from panel_flowdash.ui.flush_tables import FRAME_SURFACE
 from panel_flowdash.ui.gallery import GalleryBrowser
 from panel_flowdash.ui.node_preview import CHART_COLOR
 from panel_flowdash.ui.report_view import ReportContents
+from panel_flowdash.ui.sheet import ABOVE_SHEET_CLASS, BEHIND_SHEET_CLASS, INSPECTOR_SHEET_HEIGHT
 from panel_flowdash.ui.tile import _NOTE_GAP, _NOTES_TOP
 from panel_flowdash.ui.tokens import SURFACE_CARD
+from panel_flowdash.views.deckgl import _DeckGLPane
 
 from ._components import compiler
 
@@ -101,7 +105,10 @@ async def test_the_shared_bundle_is_anchored_at_the_server_root(
         picker = AddToPicker().get_root(doc)
         camera = DashboardCamera().get_root(doc)
         sheet = cell("x").get_root(doc).stylesheets[-1]
-        urls.append((picker.importmap["imports"], picker.esm, camera.esm, sheet.url))
+        shell = EditorShortcuts().get_root(doc)
+        assert shell.esm == DialogFocus().get_root(doc).esm
+        assert shell.bundle == "url" and not shell.importmap
+        urls.append((picker.importmap["imports"], picker.esm, camera.esm, sheet.url, shell.esm))
         return pn.pane.Markdown("x")
 
     port = _free_port()
@@ -123,12 +130,13 @@ async def test_the_shared_bundle_is_anchored_at_the_server_root(
         server.stop()
 
     assert response.code == 200
-    ((imports, picker, camera, sheet),) = urls
+    ((imports, picker, camera, sheet, shell),) = urls
     assert imports["react"].startswith(expected)
     assert imports["panel-material-ui"].startswith(expected)
     base = expected.replace("panel-material-ui", "panel-flowdash")
     assert picker.startswith(base + "AddToPicker.bundle.js?v=")
     assert camera.startswith(base + "DashboardCamera.bundle.js?v=")
+    assert shell.startswith(base + "Shell.bundle.js?v=")
     assert sheet.startswith(base + "css/admin-kit.css?v=")
 
 
@@ -162,7 +170,7 @@ def test_outside_a_server_session_the_shared_bundle_url_is_left_alone(monkeypatc
 
 
 def test_a_missing_bundle_is_reported_once(tmp_path, monkeypatch, caplog):
-    monkeypatch.setattr(CompiledComponent, "_warned_missing", False)
+    monkeypatch.setattr(compiled._Compiled, "_warned_missing", False)
 
     with caplog.at_level("WARNING", logger="panel_flowdash.ui.compiled"):
         for name in ("First", "Second"):
@@ -244,6 +252,11 @@ def test_shipped_styles_match_chart_and_layout_constants():
     assert f"@media (max-width: {PHONE_BREAKPOINT - 0.05}px)" in canvas
     assert f"padding: 0 {_GROUP_FRAME_PAD}px {_GROUP_FRAME_PAD}px 0;" in canvas
 
+    button = (css / "sheet-button.css").read_text(encoding="utf-8")
+    assert f":host(.{ABOVE_SHEET_CLASS})" in button
+    assert f"calc({INSPECTOR_SHEET_HEIGHT} + 16px)" in button
+    assert f":host(.{BEHIND_SHEET_CLASS})" in button
+
     tile = (css / "tile.css").read_text(encoding="utf-8")
     assert f"{FRAME_SURFACE}: {SURFACE_CARD};" in tile
     assert f"background-color: {SURFACE_CARD};" in tile
@@ -305,12 +318,19 @@ def _notebook_sheet():
     return root.select_one({"type": HTML}).stylesheets[-1]
 
 
+def _notebook_shortcuts():
+    root = EditorShortcuts().get_root(comm=Comm())
+    return root.select_one({"class_name": "EditorShortcuts"})
+
+
 def test_a_notebook_prefers_the_jupyter_endpoint(monkeypatch, cdn):
     monkeypatch.setattr(resources, "NOTEBOOK_RESOURCES", True)
     with pn.config.set(notebook_resources="jupyter"), set_resource_mode("cdn"):
         model = AddToPicker().get_root(comm=Comm())
         sheet = _notebook_sheet()
+        shell = _notebook_shortcuts()
     base = "/panel-preview/static/extensions/panel-flowdash/"
+    assert shell.esm.startswith(base + "Shell.bundle.js?v=")
     assert model.bundle == "url"
     assert model.esm.startswith(base + "AddToPicker.bundle.js?v=")
     assert sheet.url.startswith(base + "css/admin-kit.css?v=")
@@ -357,9 +377,38 @@ def test_a_notebook_without_a_jupyter_endpoint_uses_the_registered_cdn(monkeypat
     with set_resource_mode(mode):
         model = AddToPicker().get_root(comm=Comm())
         sheet = _notebook_sheet()
+        shell = _notebook_shortcuts()
     assert model.bundle == "url"
     assert model.esm == f"{cdn}/AddToPicker.bundle.js"
+    assert shell.esm == f"{cdn}/Shell.bundle.js"
     assert sheet.url == f"{cdn}/css/admin-kit.css"
+
+
+@pytest.mark.parametrize("notebook", ["cdn", "jupyter"])
+def test_inline_save_shares_a_self_contained_script_bundle(tmp_path, cdn, monkeypatch, notebook):
+    monkeypatch.setattr(resources, "NOTEBOOK_RESOURCES", True)
+    path = tmp_path / "shortcuts.html"
+    with pn.config.set(notebook_resources=notebook):
+        pn.Column(EditorShortcuts(), DialogFocus()).save(path, resources="inline")
+    html = path.read_text(encoding="utf-8")
+    assert html.count(compiler.header("Shell")) == 1
+    assert "Shell.bundle.js" not in html
+
+
+def test_map_uses_the_cdn_unless_saved_inline(cdn):
+    pane = _DeckGLPane({"layers": []})
+    with set_resource_mode("cdn"):
+        model = pane.get_root()
+    (update,) = model.js_property_callbacks["change:tags"]
+    assert update.args["url"] == f"{cdn}/Selection.bundle.js"
+    assert update.code == (DIST_PATH / "LoadSelection.bundle.js").read_text(encoding="utf-8")
+
+    with set_resource_mode("inline"):
+        model = pane.get_root()
+    (update,) = model.js_property_callbacks["change:tags"]
+    assert update.module is True
+    assert update.code == (DIST_PATH / "Selection.bundle.js").read_text(encoding="utf-8")
+    assert "url" not in update.args
 
 
 def test_inline_mode_ignores_the_registered_cdn(cdn):
@@ -398,7 +447,9 @@ def test_unserved_javascript_warns_once_about_missing_sidecars(
 def test_offline_export_embeds_the_cell_sheet_and_uses_bundle_sidecars(tmp_path, cdn, caplog):
     compiled._warn_unserved.cache_clear()
     path = tmp_path / "app.html"
-    compiled.save_offline(pn.Column(cell("first"), AddToPicker(), DashboardCamera()), path)
+    compiled.save_offline(
+        pn.Column(cell("first"), AddToPicker(), DashboardCamera(), EditorShortcuts()), path
+    )
     assert not any(r.name == compiled.__name__ for r in caplog.records)
     html = path.read_text(encoding="utf-8")
     assert ".k .chip" in html
@@ -409,17 +460,16 @@ def test_offline_export_embeds_the_cell_sheet_and_uses_bundle_sidecars(tmp_path,
     for name in (
         "panel-flowdash/AddToPicker.bundle.js",
         "panel-flowdash/DashboardCamera.bundle.js",
+        "panel-flowdash/Shell.bundle.js",
         "panel-material-ui/react-shim.js",
     ):
         assert f"./static/extensions/{name}" in html
         assert (tmp_path / "static/extensions" / name).is_file()
 
 
-@pytest.mark.parametrize("component", [AddToPicker, DashboardCamera])
+@pytest.mark.parametrize("component", [AddToPicker, DashboardCamera, EditorShortcuts])
 def test_autoreload_keeps_using_compiled_urls(component):
     with pn.config.set(autoreload=True):
         model = component().get_root()
     assert model.bundle == "url"
-    assert model.esm.startswith(
-        f"./static/extensions/panel-flowdash/{component.__name__}.bundle.js?v="
-    )
+    assert model.esm.startswith(f"./static/extensions/panel-flowdash/{component._bundle.name}?v=")

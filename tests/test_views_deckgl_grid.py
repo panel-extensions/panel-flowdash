@@ -390,6 +390,12 @@ class TestGridView:
         second = hv.render(view._hv_obj, backend="bokeh")
         assert first.x_range not in second.references()
         assert second.x_range not in first.references()
+        for fig in (first, second):
+            (mask,) = view._masks.intersection(fig.references())
+            (update,) = mask.js_property_callbacks["change:tags"]
+            assert update.module is True
+            assert update.args["xrange"] is fig.x_range
+            assert update.args["yrange"] is fig.y_range
 
     def test_grid_box_selection_emits_selection(self):
         hv = pytest.importorskip("holoviews")

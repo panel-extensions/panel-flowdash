@@ -26,10 +26,10 @@ import threading
 import typing as t
 
 import param
-from panel.custom import JSComponent
 
 from panel_flowdash._request import parse_ip, real_request, request_header, socket_peer
 from panel_flowdash.auth import Identity
+from panel_flowdash.ui.compiled import CompiledJSComponent
 
 TOKEN_ENV = "FLOWDASH_ADMIN_TOKEN"
 
@@ -324,7 +324,7 @@ def session_is_local(doc: t.Any, trusted_proxies: t.Iterable[str] = ()) -> bool:
     return is_loopback(client_address(request, trusted_proxies))
 
 
-class AdminTokenExchange(JSComponent):
+class AdminTokenExchange(CompiledJSComponent):
     """Hands the admin token in the page's URL fragment to the server.
 
     The fragment is removed from the address bar as soon as it is read, and
@@ -335,5 +335,3 @@ class AdminTokenExchange(JSComponent):
 
     def _log(self, msg: str, *args, level: str = "debug") -> None:
         super()._log(msg, *("<redacted>" for _ in args), level=level)
-
-    _esm = "access_admin_token_exchange.js"

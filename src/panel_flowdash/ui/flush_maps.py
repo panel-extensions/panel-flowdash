@@ -6,9 +6,12 @@ import typing as t
 from weakref import WeakKeyDictionary, WeakSet
 
 from bokeh.models import MercatorTicker, Plot, TileRenderer
+from panel.io.resources import imported_stylesheet
+from panel.io.state import state
 from panel.pane import DeckGL, HoloViews
 from panel.viewable import Viewable
 
+from panel_flowdash.ui.compiled import AssetSheet
 from panel_flowdash.ui.flush_tables import _is_frame
 from panel_flowdash.views._geo import LATITUDE_NAMES, LONGITUDE_NAMES
 
@@ -17,16 +20,8 @@ if t.TYPE_CHECKING:
 
 FLUSH_MAP_CLASS = "fd-flush-map"
 
-# Bokeh puts the attribution immediately after the canvas, before other panels.
-_ATTRIBUTION = ".bk-Canvas + .bk-Panel { translate: -6px -4px; }"
-_TOOLBAR = """
-:host(.bk-inner) {
-  background: var(--mui-palette-background-paper, white);
-  border-radius: var(--fd-radius-sm, 4px);
-  translate: 6px 6px;
-  height: calc(100% - 12px) !important;
-}
-"""
+_ATTRIBUTION = AssetSheet("map-attribution")
+_TOOLBAR = AssetSheet("map-toolbar")
 
 _map_frames: WeakKeyDictionary[Model, WeakSet[Viewable]] = WeakKeyDictionary()
 
@@ -116,10 +111,12 @@ def _style_map(plot: t.Any, element: t.Any) -> None:
             outline_line_color=None,
         )
         model.axis.visible = False
-        if _ATTRIBUTION not in model.stylesheets:
-            model.stylesheets = [*model.stylesheets, _ATTRIBUTION]
-        if _TOOLBAR not in model.toolbar.stylesheets:
-            model.toolbar.stylesheets = [*model.toolbar.stylesheets, _TOOLBAR]
+        for target, sheet in ((model, _ATTRIBUTION), (model.toolbar, _TOOLBAR)):
+            url = sheet.url(model.document or state.curdoc)
+            source = url or sheet.text()
+            if not any(getattr(s, "url", s) == source for s in target.stylesheets):
+                style = imported_stylesheet(url) if url else source
+                target.stylesheets = [*target.stylesheets, style]
     for legend in model.legend:
         if legend.location in ("top_left", "top_right"):
             legend.location = "center_right"

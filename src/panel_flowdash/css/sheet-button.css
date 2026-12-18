@@ -1,0 +1,5 @@
+/* Above the status bar and inspector (1200), below a modal backdrop (1300). */
+:host { position: fixed !important; right: 16px; bottom: 60px; z-index: 1250;
+  transition: bottom 225ms cubic-bezier(0, 0, 0.2, 1); }
+:host(.fd-above-sheet) { bottom: calc(55dvh + 16px); }
+:host(.fd-behind-sheet) { visibility: hidden; }
