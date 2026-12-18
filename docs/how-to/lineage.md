@@ -41,7 +41,8 @@ query, give `FlowDashApp.lineage_reads` a function that takes an
 plain source names:
 
 ```python
-from panel_flowdash import FlowDashApp
+from panel_flowdash import AssetStore
+from panel_flowdash.app import FlowDashApp
 from panel_flowdash.lineage import DataRead
 
 def lineage_reads(model):
@@ -50,7 +51,7 @@ def lineage_reads(model):
             for table in tables_in(item.config["sql"]):
                 yield DataRead(item.config["source"], table, item.instance_id)
 
-FlowDashApp(registry=..., lineage_reads=lineage_reads)
+app = FlowDashApp(project_dir="my_project", store=AssetStore("my_project/assets.db"), lineage_reads=lineage_reads)
 ```
 
 It replaces the default. It is called once per asset and again only after
@@ -75,9 +76,10 @@ lineage = app.lineage
 lineage.used_by_table("warehouse", "orders")  # Dependents
 lineage.used_by_source("warehouse")
 lineage.used_by_component("Chart")
-lineage.used_by_asset(asset_id)               # reports made from it, chats adding to it
 lineage.table_usage()                         # {(source, table): [AssetUse, ...]}
-lineage.reads(asset_id)                       # AssetReads: sources, tables, components, ...
+for asset in app.store.all_assets():
+    lineage.used_by_asset(asset.asset_id)       # reports made from it, chats adding to it
+    lineage.reads(asset.asset_id)               # sources, tables, components, ...
 ```
 
 These read the store the first time and after another process changes it,
@@ -96,7 +98,7 @@ table, say, use the helpers in `panel_flowdash.ui`:
 from panel_flowdash.ui import what_breaks_markup, what_breaks_pane
 
 pane = what_breaks_pane()  # put it in your confirmation dialog
-uses, hidden = app.lineage.used_by_table(source, table).visible_to(
+uses, hidden = app.lineage.used_by_table("warehouse", "orders").visible_to(
     app.identity, store=app.store
 )
 markup = what_breaks_markup(uses, hidden, "These dashboards will no longer find it.")

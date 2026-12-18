@@ -5,10 +5,10 @@ most CO₂, who is cutting it, and how clean each country's electricity is. It i
 built on Our World in Data's CO₂ and energy datasets, 223 countries from 1990 to
 2024, lives in
 [`examples/energy_transition`](https://github.com/panel-extensions/panel-flowdash/tree/main/examples/energy_transition)
-and runs offline; the data ships with it.
+and includes the data. From the [repository root](index.md):
 
 ```bash
-flowdash serve examples/energy_transition
+flowdash serve examples/energy_transition --address 127.0.0.1
 ```
 
 The dashboards need no model. The assistant and Ask use OpenRouter, as the
@@ -16,7 +16,8 @@ project's `flowdash.yaml` configures, so for them install
 `pip install "panel-flowdash[agent]" "pydantic-ai-slim[openrouter]"` and set
 `OPENROUTER_API_KEY` before serving.
 
-![Global Overview with KPIs, a world map and a ranking driven by the Year and Metric controls](../assets/images/energy-transition-overview.png)
+![Global Overview with a world map and country ranking](../assets/images/landing/hero-light.webp#only-light)
+![Global Overview with a world map and country ranking](../assets/images/landing/hero-dark.webp#only-dark)
 
 The launcher lists three dashboards, imported into the project's store on first
 start:
@@ -34,7 +35,10 @@ start:
 
 A page, *About the Data*, sits next to them.
 
-![The Global Overview report, with numbers from the dashboard's tables in the prose](../assets/images/energy-transition-report.png)
+On **Global Overview**, open **More actions** and choose **Create report from this dashboard**. Confirm with **Create report**, then choose **Done**. Change the year to update the figures in the opening paragraph.
+
+![Global Overview report with live figures](../assets/images/landing/report-light.webp#only-light)
+![Global Overview report with live figures](../assets/images/landing/report-dark.webp#only-dark)
 
 ## What it shows
 
@@ -51,7 +55,7 @@ A page, *About the Data*, sits next to them.
 | `__flowdash_provenance__` | *Country Energy & CO₂* and *Change Between Years* | [Node actions and provenance](../how-to/node-actions.md#3-report-provenance) |
 | Port types | `CountryYears` registered as a DataFrame subtype | [Define ports](../how-to/define-ports.md#registering-your-own-types) |
 | Component permissions | *Country Table* is limited to the `analysts` group | [Manage permissions](../how-to/manage-permissions.md#restricting-components) |
-| Ask and the assistant | **Ask** on any dashboard, the **Assistant** in edit mode | [Enable the agent](../how-to/enable-the-agent.md#ask-and-explore) |
+| Ask and the assistant | **Ask** in **Explore** mode for questions or **Edit** mode for changes | [Enable the agent](../how-to/enable-the-agent.md#ask-and-explore) |
 
 The example's README tells the story behind each dashboard, lists the files
 behind each feature and the sources, licenses and retrieval date of the data.

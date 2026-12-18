@@ -45,9 +45,10 @@ the setting, so it never marks the dashboard as changed (see
 [Previewing a component on the canvas](register-components.md#previewing-a-component-on-the-canvas)).
 
 ```python
-editor = FlowDash(components, store="assets.db")
-editor.load("sales")
-editor.settings.refresh_period  # 30.0, if the saved dashboard sets it
+from panel_flowdash import FlowDash, MemoryAssetStore
+
+editor = FlowDash("my_project", store=MemoryAssetStore())
+editor.new_dashboard("Sales")
 editor.settings.refresh_period = 10  # marks the dashboard as having unsaved changes
 editor.save()  # writes the current values with the dashboard
 ```
@@ -104,7 +105,7 @@ class SalesSettings(DashboardSettings):
     currency = param.Selector(default="EUR", objects=["EUR", "USD", "GBP"])
 
 
-editor = FlowDash(components, settings_class=SalesSettings)
+editor = FlowDash("my_project", settings_class=SalesSettings)
 app = FlowDashApp(
     project_dir="my_project",
     store=AssetStore("my_project/assets.db"),
