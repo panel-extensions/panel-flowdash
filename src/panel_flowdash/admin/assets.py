@@ -38,12 +38,14 @@ from panel_flowdash.component_settings import TURNED_OFF, placement_refusal
 from panel_flowdash.history import _size, compact
 from panel_flowdash.lineage import Dependents
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
+from panel_flowdash.project_archive import strip_secrets
 from panel_flowdash.routing_store import RoutingAssetStore
 from panel_flowdash.ui.chips import chip as role_chip, style_chip
 from panel_flowdash.ui.compiled import AssetSheet
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.lineage import show, what_breaks_markup, what_breaks_pane
+from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
@@ -799,7 +801,7 @@ class AssetsAdmin(Viewer):
     # ------------------------------------------------------------------
 
     def _show_error(self, message: str):
-        self._alert.param.update(object=message, visible=True)
+        self._alert.param.update(object=escape_markdown(message), visible=True)
 
     def _allowed(self) -> bool:
         if self._app is not None and self.editable and self._app._still_admin():
@@ -969,7 +971,10 @@ class AssetsAdmin(Viewer):
                     if {e.source, e.target} & set(restricted)
                 ]
                 text = export_text(
-                    export_model(model, restricted), "yaml", hidden, asset_id=model.asset_id
+                    strip_secrets(export_model(model, restricted))[0],
+                    "yaml",
+                    hidden,
+                    asset_id=model.asset_id,
                 )
                 files.append((export_filename(model.title, "yaml"), text))
         if not files:

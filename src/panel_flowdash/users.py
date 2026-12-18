@@ -1563,7 +1563,9 @@ class AccessGate:
     def route(self, path: str) -> str:
         """Return *path* without the URL prefix."""
         route = path or "/"
-        if self.url_prefix and route.startswith(self.url_prefix):
+        if self.url_prefix and (
+            route == self.url_prefix or route.startswith(self.url_prefix + "/")
+        ):
             route = route[len(self.url_prefix) :] or "/"
         return route
 
@@ -1637,7 +1639,12 @@ class AccessGate:
                 person = directory.person(email)
                 if person is None or not person.active:
                     invite = directory.invite_for(email)
-            elif directory is not None:
+            if (
+                directory is not None
+                and (person is None or not person.active)
+                and invite is None
+                and not (person and person.disabled_at)
+            ):
                 refused = directory.account_refused(provider, _subject(info), user)
         except Exception:
             logger.exception("Could not read who may sign in; refusing %s", user)

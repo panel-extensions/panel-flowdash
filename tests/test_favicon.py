@@ -322,11 +322,12 @@ class TestAdmin:
     def test_an_upload_that_is_not_an_image_is_refused(self, tmp_path, sections):
         form = _theme(_app(tmp_path))
         tools = _find_tools(form)
-        tools._upload.filename = "notes.png"
+        tools._upload.filename = "<notes>.png"
         tools._upload.value = b"hello"
         assert form._widgets["favicon"].value == ""
         assert tools._message.visible
         assert not (tmp_path / "favicon.png").exists()
+        assert "&lt;notes&gt;" in tools._message.object
 
     def test_a_favicon_set_in_code_locks_the_actions(self, tmp_path, sections):
         _png(tmp_path / "logo.png")
@@ -335,6 +336,10 @@ class TestAdmin:
         form._widgets["logo"].value = "logo.png"
         tools = _find_tools(form)
         assert tools._upload.disabled and tools._generate.disabled
+        tools._on_generate()
+        tools._upload.filename = "mine.svg"
+        tools._upload.value = SVG.encode()
+        assert not list(tmp_path.glob("favicon.*"))
 
     def test_the_wizards_branding_step_has_the_favicon(self, tmp_path, sections):
         from panel_flowdash.admin.wizard import theme_step

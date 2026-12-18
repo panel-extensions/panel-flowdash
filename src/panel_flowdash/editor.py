@@ -740,6 +740,15 @@ def export_model(
         del data[key]
     if not questions:
         data["turns"] = strip_questions(data["turns"])
+        kept = {turn["id"] for turn in data["turns"]}
+        for item in data["items"]:
+            if item.get("origin") not in kept:
+                item.pop("origin", None)
+        if data.get("report"):
+            names = {node.instance_id: node.instance_id for node in model.nodes()}
+            data["report"] = map_report(
+                data["report"], names, {g["id"] for g in data.get("groups", [])}, kept
+            )
     if restricted:
         data["parameters"] = {
             name: parameter

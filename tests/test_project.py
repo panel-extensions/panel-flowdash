@@ -62,6 +62,12 @@ def _write(path: Path, text: str) -> Path:
 
 
 class TestParse:
+    def test_set_before_document_end(self, registry, tmp_path):
+        register_section("limits", _limits)
+        project = load_project(_write(tmp_path / "flowdash.yaml", "---\nother: 1\n...\n"))
+        project.set("limits", {"rows": 42})
+        assert project.get("limits") == {"rows": 42}
+
     def test_registered_section_is_loaded(self, registry):
         register_section("limits", _limits)
         project = parse_project("limits:\n  rows: 10\n")
@@ -398,7 +404,7 @@ class TestWriteBack:
         path = _write(tmp_path / PROJECT_FILE, "a: 1\n")
         load_project(path).set("b", 2)
         assert load_project(path).data == {"a": 1, "b": 2}
-        assert [p.name for p in tmp_path.iterdir()] == [PROJECT_FILE]
+        assert {p.name for p in tmp_path.iterdir()} == {PROJECT_FILE, PROJECT_FILE + ".lock"}
 
     @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes and symlinks")
     def test_set_keeps_the_file_mode_and_follows_symlinks(self, registry, tmp_path):

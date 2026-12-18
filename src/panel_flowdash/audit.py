@@ -173,10 +173,12 @@ class AuditTrail:
     *sink* is a JSON Lines file to append to, a callable receiving each
     entry, or None to keep entries in memory only. The last
     ``MEMORY_SIZE`` entries are kept in memory too, which is what
-    `entries` lists when the sink is not a file.
+    `entries` lists when the sink is not a file. With ``max_bytes`` set,
+    rotate a full file before the next write, keeping one backup as ``.1``.
     """
 
-    def __init__(self, sink: AuditSink | None = None):
+    def __init__(self, sink: AuditSink | None = None, *, max_bytes: int | None = None):
+        self.max_bytes = max_bytes
         self.sink = sink
         self.path = Path(sink) if isinstance(sink, (str, os.PathLike)) else None
         self._memory: deque[dict[str, t.Any]] = deque(maxlen=MEMORY_SIZE)
@@ -209,7 +211,7 @@ class AuditTrail:
         }
         with self._lock:
             self._memory.append(entry)
-            written = self._write(entry)
+        written = self._write(entry)
         if strict and written is False:
             raise OSError("The audit entry couldn't be written")
         return entry
@@ -225,6 +227,12 @@ class AuditTrail:
                 # Other processes serving the project append to the same file;
                 # the lock keeps their lines whole where appends are not atomic.
                 with file_lock(self.path.with_name(self.path.name + ".lock")):
+                    if (
+                        self.max_bytes
+                        and self.path.exists()
+                        and self.path.stat().st_size >= self.max_bytes
+                    ):
+                        self.path.replace(self.path.with_name(self.path.name + ".1"))
                     with self.path.open("ab+") as f:
                         # A line left without its newline by a crash or a full disk
                         # is closed first, so it doesn't swallow this entry too.
@@ -252,11 +260,22 @@ class AuditTrail:
             return memory[-limit:] if limit else memory
         if not self.path.is_file():
             return []
-        with self._lock, self.path.open(encoding="utf-8") as f:
+        with self.path.open("rb") as f:
+            if limit:
+                remaining = limit + 1
+                pos = f.seek(0, os.SEEK_END)
+                while pos and remaining > 0:
+                    size = min(pos, 65536)
+                    pos -= size
+                    f.seek(pos)
+                    remaining -= f.read(size).count(b"\n")
+                f.seek(pos)
+                if pos:
+                    f.readline()
             # A line without its newline is still being written by another process;
             # the next write closes one a crash left behind.
             lines = deque(
-                (line for line in f if line.strip() and line.endswith("\n")),
+                (line for line in f if line.strip() and line.endswith(b"\n")),
                 maxlen=limit or None,
             )
         entries = []

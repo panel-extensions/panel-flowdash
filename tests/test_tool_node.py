@@ -673,8 +673,13 @@ def test_the_agent_cannot_write_a_standing_approval(calls, edit):
 
 
 async def test_cached_mcp_results_are_not_shared_between_projects():
-    def node(project_key):
-        service = ToolService(tools={}, project_key=project_key)
+    def node(project_key, user="alice"):
+        from panel_flowdash.mcp import MCPServerConfig
+
+        server = MCPServerConfig(name="db", url="https://db.example.org", auto_approve=("query",))
+        service = ToolService(
+            tools={}, project_key=project_key, user=user, mcp_servers=lambda: [server]
+        )
         editor = FlowDash(
             notifications=False, include_builtin_components=True, context={CONTEXT_KEY: service}
         )
@@ -690,6 +695,7 @@ async def test_cached_mcp_results_are_not_shared_between_projects():
             tool="mcp_db__query", key=key, kind="text", at="2026-12-06T10:00:00", value="a's rows"
         )
     )
+    assert node("project-a", "bob").text == ""
     second = node("project-b")
     assert second.key() != key
     assert second._result is None and second.text == ""

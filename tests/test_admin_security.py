@@ -411,6 +411,17 @@ class TestTheTokenIsNeverLogged:
         assert "received events" in caplog.text
         assert token not in caplog.text
 
+    def test_named_admin_keeps_session_after_failed_write(
+        self, tmp_path, sections, token, monkeypatch
+    ):
+        def fail(*args):
+            raise OSError("read-only")
+
+        monkeypatch.setattr("panel_flowdash.admin.sections.add_admin", fail)
+        app = _app(tmp_path)
+        app._claim_admin(token)
+        assert app._still_admin()
+
     def test_a_failing_claim_does_not_log_the_token(
         self, tmp_path, sections, token, caplog, monkeypatch
     ):

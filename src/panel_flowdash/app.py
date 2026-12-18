@@ -1350,7 +1350,7 @@ class FlowDashApp(Viewer):
         self._agent_session = self._build_agent_session()
         if self._agent_session is not None and self._shell is not None and self.chats:
             self._shell.refresh(CHATS_SECTION_ID)
-        if self._agent_session is not None and _served():
+        if _served():
             project = self.project if isinstance(self.project, Project) else None
             watch_models(
                 pn.state.curdoc, project or self._settings_file_path(), self._refresh_models
@@ -1583,6 +1583,7 @@ class FlowDashApp(Viewer):
         app._settings_path = None
         Viewer.__init__(app, **params)
         app._configure(registry, params)
+        app._apply_project_permissions()
         if app.store is not None:
             cls._migrate_aliases(app.store, app._registry, app.include_builtin_components)
         return app
@@ -1848,7 +1849,7 @@ class FlowDashApp(Viewer):
             if file_seen(path):
                 # What a deleted file granted no longer counts.
                 raise PermissionsUnavailable(f"The project file {path} is gone")
-        elif project.path and pathlib.Path(project.path).exists():
+        elif project.path:
             return project_permissions(project.path)
         try:
             return dict(project.get("permissions") or {})
@@ -1982,6 +1983,26 @@ class FlowDashApp(Viewer):
 
         def refresh():
             app._apply_project_settings()
+            app.auth_config = app._fresh_auth_config()
+
+        def workspace_groups(user):
+            directory = app._user_directory()
+            settings = user_directory.access_settings(
+                user_directory.users_section(app._settings_project(), strict=True),
+                directory.access() if directory else {},
+            )
+            person = directory.person(user) if directory and "@" in user else None
+            if directory and not person:
+                if directory.account_refused(pn.config.oauth_provider, login=user):
+                    return None
+                person = next((p for p in directory.everyone() if p.login == user), None)
+            email = person.email if person else (user if "@" in user else None)
+            if not user_directory.decide(email, settings, person=person, user=user).allowed:
+                return None
+            groups = set(app.auth_config.user_groups.get(user, ()))
+            if person and person.active:
+                groups.update(person.groups)
+            return groups
 
         def default_allow():
             return app._default_allow()
@@ -2024,6 +2045,7 @@ class FlowDashApp(Viewer):
             ),
             people=ledger.people,
             groups_of=self.user_groups_of,
+            workspace_groups=workspace_groups,
             audit=trail.record,
             default_allow=default_allow,
             base_url=lambda: delivery_settings(app._settings_project()).base_url,
@@ -2252,6 +2274,7 @@ class FlowDashApp(Viewer):
             )
         except (ProjectError, OSError) as exc:
             logger.warning("Could not record %s as an admin: %s", user, exc)
+            user = None
             self._notify("warning", f"You're admin until the server restarts: {error_text(exc)}")
         else:
             if outcome == "invalid":
@@ -2429,7 +2452,7 @@ class FlowDashApp(Viewer):
             doc is None
             or doc.session_context is None
             or self._identity.oauth_user is None
-            or not pn.config.oauth_provider
+            or shared_password_sign_in()
         ):
             return
         try:
@@ -2534,8 +2557,13 @@ class FlowDashApp(Viewer):
         added can deny a page (``deny_groups``) as well as grant one. Raises
         when they can't be read.
         """
-        fresh = self._fresh_identity(self._fresh_auth_config())
-        changed = fresh.groups != self._identity.groups
+        config = self._fresh_auth_config()
+        fresh = self._fresh_identity(config)
+        changed = (
+            fresh.groups != self._identity.groups
+            or config.default_allow != self._default_allow()
+            or config.admin_groups != self.auth_config.admin_groups
+        )
         self._identity = fresh
         if changed:
             self._retire_session()
@@ -3623,12 +3651,12 @@ class FlowDashApp(Viewer):
         if entries and not any(e.offered(self._identity, "assistant") for e in entries):
             return None
         models, model, explore_models = self._offered_models(ai, entries, default)
+        if entries and not models:
+            return None
         target = next((m.target for m in models if m.id == model), model)
         # With a choice the picker names every request's model, so an unusable default must not fail here.
         checks = {"defer_model_check": True} if len(models) > 1 else {}
-        exploring = self.explore_agent is not False and (
-            not entries or any(e.offered(self._identity, "explore") for e in entries)
-        )
+        exploring = self.explore_agent is not False and explore_models != []
         choice = next((m for m in models if m.id == model), None)
         # A model string given as `agent` is the default model, made with the project's provider key.
         try:
@@ -3721,17 +3749,24 @@ class FlowDashApp(Viewer):
         Explore's models are None when they are the assistant's.
         """
         from panel_flowdash.ai import model_choice
+        from panel_flowdash.secret_store import SecretError
 
-        offered = {
-            surface: [e for e in entries if e.offered(self._identity, surface)]
-            for surface in ("assistant", "explore")
-        }
-        models = [model_choice(e, ai, default) for e in offered["assistant"]]
+        offered = {"assistant": [], "explore": []}
+        for entry in entries:
+            surfaces = [s for s in offered if entry.offered(self._identity, s)]
+            if not surfaces:
+                continue
+            try:
+                choice = model_choice(entry, ai, default)
+            except SecretError as exc:
+                logger.warning("Not offering %s: %s", entry.id, exc)
+                continue
+            for surface in surfaces:
+                offered[surface].append(choice)
+        models = offered["assistant"]
         ids = [m.id for m in models]
         model = default if default in ids else next(iter(ids), None)
-        explore_models = None
-        if entries and [e.id for e in offered["explore"]] != ids:
-            explore_models = [model_choice(e, ai, default) for e in offered["explore"]]
+        explore_models = offered["explore"] if offered["explore"] != models else None
         return models, model, explore_models
 
     def _refresh_models(self):
@@ -3742,11 +3777,13 @@ class FlowDashApp(Viewer):
         with an empty picker, and its requests are refused.
         """
         session = self._agent_session
-        if session is None:
-            return
-        ai = self._project_section("ai")
+        ai = current_section(self._settings_project(), "ai", strict=True) or {}
         entries, default = self._model_entries(ai)
-        if not entries:
+        service = self._editor.context[MODELS_CONTEXT_KEY]
+        service.entries = {e.id: e for e in entries}
+        service.ai = ai
+        service.default = default
+        if session is None:
             return
         models, model, explore_models = self._offered_models(ai, entries, default)
         if not models:
@@ -6927,14 +6964,14 @@ class FlowDashApp(Viewer):
             # everyone it could have let in. The gate runs before a page exists, so
             # there is no request to read a proxy's group header from.
             user = pn.state.user
-            if not user:
+            if str(user or "").strip().lower() in ("", "anonymous", "guest"):
                 return False
             if is_admin(Identity(user=user, oauth_user=user), (), admins(strict=True)):
                 return True
             config = auth_now()
             if not config.admin_groups:
                 return False
-            identity = resolve_identity(config, with_directory=False)
+            identity = resolve_identity(config, with_directory=False, trusted_proxies=proxies)
             if identity.in_groups(config.admin_groups):
                 return True
             in_directory = gate.groups_for(pn.state.user_info, user, strict=True)
@@ -7027,12 +7064,21 @@ class FlowDashApp(Viewer):
             else resolved_dir / PROJECT_FILE
         )
         default_auth = AuthConfig() if auth_config is None else auth_config
-        get_auth = default_auth if callable(default_auth) else (lambda: default_auth)
+
+        def get_auth():
+            config = default_auth() if callable(default_auth) else default_auth
+            return effective_auth_config(
+                config,
+                project_permissions(resolved_file, strict=True),
+                auth_code_fields(config, {}, auth_config is not None),
+            )
 
         def get_admins():
-            if not resolved_file.is_file():
-                return []
-            return project_admins(_unloaded_project(resolved_file, {}))
+            project = _unloaded_project(resolved_file, {})
+            return [
+                *project_admins(project, fresh=True, strict=True),
+                *user_directory.env_admins(),
+            ]
 
         ctx = build_project_oauth_context(
             project_dir=resolved_dir,

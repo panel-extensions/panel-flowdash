@@ -53,14 +53,23 @@ import typing as t
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from panel_flowdash.project import ProjectError, SectionError, _retry_sharing, file_lock
-from panel_flowdash.secret_store import SecretError, check_secret, describe_secret, resolve_secret
+from panel_flowdash.secret_store import (
+    SecretError,
+    SecretInfo,
+    check_scope,
+    check_secret,
+    describe_secret,
+    env_reference,
+    resolve_secret,
+    valid_endpoint,
+)
 
 if t.TYPE_CHECKING:
     from panel_flowdash.auth import Identity
     from panel_flowdash.project import Section
-    from panel_flowdash.secret_store import SecretInfo
 
 logger = logging.getLogger(__name__)
 
@@ -148,6 +157,27 @@ PROVIDERS: dict[str, Provider] = {
 OLLAMA_URL = "http://127.0.0.1:11434"
 
 
+def _ai_key_problem(value):
+    return check_secret(value, "api_key") or check_scope(
+        value, "AI", {p.env for p in PROVIDERS.values()}
+    )
+
+
+def ai_reference(variable: str) -> str:
+    """Return a reference only if the operator allows it for AI providers."""
+    reference = env_reference(variable)
+    if problem := _ai_key_problem(reference):
+        raise SecretError(problem)
+    return reference
+
+
+def resolve_provider_key(value):
+    """Resolve an allowed AI key, including references typed into the admin form."""
+    if problem := _ai_key_problem(value):
+        raise SecretError(problem)
+    return resolve_secret(value)
+
+
 def provider_name(model_id: str) -> str | None:
     """Return the provider a pydantic-ai model id names, e.g. ``openai`` for ``openai:gpt-5``."""
     prefix, sep, _ = model_id.partition(":")
@@ -222,9 +252,9 @@ def load_ai(section: Section) -> dict[str, t.Any]:
             continue
         for key, item in config.items():
             if key == "api_key":
-                message = check_secret(item, "api_key")
+                message = _ai_key_problem(item)
             elif key == "base_url":
-                ok = isinstance(item, str) and item.lower().startswith(("http://", "https://"))
+                ok = valid_endpoint(item)
                 message = None if ok else "`base_url` is an http(s) URL."
             else:
                 message = f"Unknown provider setting {key!r}; known: {_known(_PROVIDER_KEYS)}."
@@ -545,7 +575,7 @@ def model_object(entry: ModelEntry, ai: Mapping[str, t.Any] | None) -> t.Any:
 
     The key goes to the provider's client, never into ``os.environ``. None
     leaves the id to pydantic-ai, which reads the usual environment
-    variable, e.g. when the file sets no key or pydantic-ai is missing.
+    variable. An unusable explicit configuration raises `SecretError`.
     """
     if entry.model is not None:
         return entry.model
@@ -556,23 +586,22 @@ def model_object(entry: ModelEntry, ai: Mapping[str, t.Any] | None) -> t.Any:
     try:
         from pydantic_ai.models import infer_model
         from pydantic_ai.providers import infer_provider_class
-    except ImportError:
-        return None
+    except ImportError as exc:
+        raise SecretError("The configured provider requires pydantic-ai.") from exc
     kwargs: dict[str, t.Any] = {}
-    try:
-        if "api_key" in config:
-            kwargs["api_key"] = resolve_secret(config["api_key"])
-    except SecretError as exc:
-        logger.warning("The %s key cannot be used: %s", PROVIDERS[name].label, exc)
-        return None
+    if "api_key" in config:
+        kwargs["api_key"] = resolve_provider_key(config["api_key"])
+        if not kwargs["api_key"]:
+            raise SecretError(f"The configured {name} key is missing.")
     if "base_url" in config:
+        if not valid_endpoint(config["base_url"]):
+            raise SecretError("Invalid provider URL.")
         base = config["base_url"].rstrip("/")
         kwargs["base_url"] = base if base.endswith("/v1") or name != "ollama" else f"{base}/v1"
     try:
         return infer_model(entry.id, provider_factory=lambda n: infer_provider_class(n)(**kwargs))
     except Exception as exc:
-        logger.warning("Could not make the model %s: %s", entry.id, type(exc).__name__)
-        return None
+        raise SecretError(f"Could not make the model {entry.id}: {type(exc).__name__}.") from None
 
 
 def model_fingerprint(entry: ModelEntry, ai: Mapping[str, t.Any] | None) -> str:
@@ -590,7 +619,7 @@ def model_fingerprint(entry: ModelEntry, ai: Mapping[str, t.Any] | None) -> str:
         config = provider_config(ai, entry.provider)
         if "api_key" in config:
             try:
-                config["api_key"] = resolve_secret(config["api_key"])
+                config["api_key"] = resolve_provider_key(config["api_key"])
             except SecretError:
                 pass
         data = {"provider": config}
@@ -614,6 +643,12 @@ def model_choice(entry: ModelEntry, ai: Mapping[str, t.Any] | None, default: str
 # ---------------------------------------------------------------------------
 # Spending
 # ---------------------------------------------------------------------------
+
+
+def check_cost(cost: float | None) -> None:
+    """Reject amounts that could reduce spend or disable a budget check."""
+    if cost is not None and (not math.isfinite(cost) or cost < 0):
+        raise ValueError("Cost must be finite and non-negative.")
 
 
 def month_key(when: dt.datetime | None = None) -> str:
@@ -669,10 +704,11 @@ class UsageLedger:
         try:
             # A ValueError covers bytes that are not UTF-8 as well as text that is not JSON.
             data = json.loads(raw.decode("utf-8"))
-        except ValueError:
-            logger.warning("%s is not JSON, so it is read as empty", self.path)
-            return {}
-        return _renamed_keys(data) if isinstance(data, dict) else {}
+        except ValueError as exc:
+            raise OSError(f"Invalid usage ledger: {self.path}") from exc
+        if not isinstance(data, dict):
+            raise OSError(f"Invalid usage ledger: {self.path}")
+        return _renamed_keys(data)
 
     def _write(self, data: dict[str, t.Any]) -> None:
         if self.path is None:
@@ -683,6 +719,8 @@ class UsageLedger:
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
                 json.dump(data, handle, indent=1, sort_keys=True)
+                handle.flush()
+                os.fsync(handle.fileno())
             _retry_sharing(lambda: os.replace(temporary, self.path))
         except BaseException:
             Path(temporary).unlink(missing_ok=True)
@@ -696,6 +734,7 @@ class UsageLedger:
         user: str | None = None,
     ) -> None:
         """Count a request by *user* to *model_id* that cost *cost* US dollars (None: unknown)."""
+        check_cost(cost)
         try:
             with self._lock():
                 self._add(model_id, cost, when, user)
@@ -722,7 +761,7 @@ class UsageLedger:
 
     def spent(self, model_id: str) -> float:
         """Return the US dollars spent on *model_id* this month."""
-        return self.month(model_id)[0]
+        return self._spend(model_id, None)
 
     def people_spent(self, model_id: str, when: dt.datetime | None = None) -> dict[str, float]:
         """Return the US dollars each person spent on *model_id* this month, by user name."""
@@ -732,7 +771,20 @@ class UsageLedger:
 
     def person_spent(self, model_id: str, user: str | None) -> float:
         """Return the US dollars *user* spent on *model_id* this month (0 without a user)."""
-        return self.people_spent(model_id).get(user, 0.0) if user else 0.0
+        return self._spend(model_id, user) if user else 0.0
+
+    def _spend(self, model_id, user):
+        try:
+            with self._lock():
+                spent = self._read().get("spend", {}).get(month_key(), {}).get(model_id, {})
+            amount = float(
+                spent.get("people", {}).get(user, 0.0) if user else spent.get("usd", 0.0)
+            )
+            check_cost(amount)
+            return amount
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            logger.warning("Could not read the spend of %s: %s", model_id, exc)
+            return math.inf
 
     def see(
         self,
@@ -1011,7 +1063,11 @@ async def _fetch(url: str, headers: Mapping[str, str]) -> tuple[int, str]:
 
     try:
         response = await AsyncHTTPClient().fetch(
-            url, headers=dict(headers), request_timeout=15, raise_error=False
+            url,
+            headers=dict(headers),
+            request_timeout=15,
+            raise_error=False,
+            follow_redirects=False,
         )
     except HTTPClientError as exc:  # pragma: no cover - raise_error=False
         return exc.code, exc.message or ""
@@ -1024,7 +1080,9 @@ def _request(
     """Return *url* (a path on a local server) and the headers that carry *key*."""
     headers: dict[str, str] = {}
     if provider.local:
-        return (base_url or OLLAMA_URL).rstrip("/").removesuffix("/v1") + url, headers
+        base = urlsplit(base_url or OLLAMA_URL)
+        path = base.path.rstrip("/").removesuffix("/v1") + url
+        return base._replace(path=path).geturl(), headers
     if key:
         if provider.auth == "bearer":
             headers["Authorization"] = f"Bearer {key}"
@@ -1042,6 +1100,8 @@ async def check_key(
     provider = PROVIDERS[name]
     if not provider.local and not key:
         return KeyCheck(False, "No key is set.")
+    if base_url is not None and not valid_endpoint(base_url):
+        return KeyCheck(False, "Invalid provider URL.")
     url, headers = _request(provider, key, base_url, provider.test_url)
     try:
         status, reason = await asyncio.wait_for((fetch or _fetch)(url, headers), 20)
@@ -1102,7 +1162,7 @@ async def _fetch_body(url: str, headers: Mapping[str, str]) -> tuple[int, str]:
     from tornado.httpclient import AsyncHTTPClient
 
     response = await AsyncHTTPClient().fetch(
-        url, headers=dict(headers), request_timeout=15, raise_error=False
+        url, headers=dict(headers), request_timeout=15, raise_error=False, follow_redirects=False
     )
     body = response.body.decode("utf-8", "replace") if response.body else ""
     return response.code, body
@@ -1160,6 +1220,8 @@ async def list_models(
     provider = PROVIDERS[name]
     if not provider.local and not key and name != "openrouter":
         return ModelList((), "No key is set.")
+    if base_url is not None and not valid_endpoint(base_url):
+        return ModelList((), "Invalid provider URL.")
     token = hashlib.sha256(f"{key or ''}|{base_url or ''}".encode()).hexdigest()[:16]
     cached = _MODEL_LISTS.get((name, token))
     if cached is not None and time.monotonic() - cached[0] < MODEL_LIST_TTL:
@@ -1182,4 +1244,8 @@ async def list_models(
 
 def key_status(ai: Mapping[str, t.Any] | None, name: str) -> tuple[SecretInfo, KeyCheck | None]:
     """Return where provider *name*'s key comes from and the last test of it."""
-    return describe_secret(provider_key(ai, name)), KEY_CHECKS.get(name)
+    key = provider_key(ai, name)
+    problem = _ai_key_problem(key)
+    return (SecretInfo(None, error=problem) if problem else describe_secret(key)), KEY_CHECKS.get(
+        name
+    )
