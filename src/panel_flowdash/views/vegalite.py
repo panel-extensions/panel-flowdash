@@ -1056,15 +1056,55 @@ def _selection_tuple(predicates, geo, temporal=()):
     return {"unit": [0], "fields": [fields], "values": [values], "active": [bool(fields)]}, missed
 
 
-def _highlight_spec(spec):
+def _layer_sort(encoding):
+    for axis, other in (("x", "y"), ("y", "x")):
+        group, measure = encoding.get(axis, {}), encoding.get(other, {})
+        if not group.get("field") or "aggregate" in group:
+            continue
+        sort = group.get("sort")
+        if sort in (other, f"-{other}"):
+            sort = {
+                "encoding": other,
+                "order": "descending" if sort.startswith("-") else "ascending",
+            }
+        if not isinstance(sort, dict):
+            continue
+        if sort.get("encoding") == other:
+            sort = {**sort, "op": measure.get("aggregate", "sum"), "field": measure.get("field")}
+        if "op" in sort:
+            return group, measure, sort
+    return None
+
+
+def _highlight_spec(spec, columns) -> str | None:
+    aggregate = _aggregates(spec)
+    encoding = spec.setdefault("encoding", {})
+    transforms = spec.get("transform", [])
+    shared = []
+    if aggregate and (layer_sort := _layer_sort(encoding)):
+        group, measure, sort = layer_sort
+        derived = _extract_as_keys(transforms)
+        if derived.intersection((group["field"], measure.get("field"), sort.get("field"))) or any(
+            "filter" not in step and "calculate" not in step for step in transforms
+        ):
+            return "Cannot highlight a sorted chart with these data transforms."
+        # Vega-Lite unions the layers' domains. Compute one sort key per group
+        # before the brush filter, so selected rows never count twice.
+        name = "__fd_order"
+        while name in columns or name in derived:
+            name += "_"
+        key = {"op": sort["op"], "as": name}
+        if sort.get("field") and sort["op"] != "count":
+            key["field"] = sort["field"]
+        shared = [*transforms, {"joinaggregate": [key], "groupby": [group["field"]]}]
+        group["sort"] = {"op": "max", "field": name, "order": sort.get("order", "ascending")}
+        transforms = []
     # Vega-Lite drops unreferenced datasets at compile time. Look up the active
     # bit so a change to the single selection tuple also invalidates the marks.
     selected = (
         f"(!datum.__fd_active || vlSelectionTest('{_BRUSHES}', datum)) && "
         "(!datum.__fd_mask || datum.__fd_mask[datum.__fd_row - 1])"
     )
-    aggregate = _aggregates(spec)
-    transforms = spec.pop("transform", [])
     spec["transform"] = [
         {"calculate": "0", "as": "__fd_key"},
         {
@@ -1078,8 +1118,9 @@ def _highlight_spec(spec):
             "from": {"data": {"name": _SHAPES}, "key": "unit", "fields": ["mask"]},
             "as": ["__fd_mask"],
         },
+        # Number rows before any chart filter so the mask indexes the original data.
+        *shared,
     ]
-    encoding = spec.setdefault("encoding", {})
     if not aggregate and _get_mark_type(spec) not in ("line", "area", "trail"):
         spec["transform"].extend(transforms)
         # Leave the fallback to Vega-Lite so mark and theme opacity still apply.
@@ -1357,7 +1398,7 @@ class VegaLite(SpecView):
                     "This aggregation cannot be pushed down and exceeds the row limit."
                 )
             else:
-                _highlight_spec(full_spec)
+                self.highlight_fallback = _highlight_spec(full_spec, drawn_frame.columns)
         if is_geodataframe(native):
             features = geometry_to_geojson(native, clockwise=True)["features"]
             encoded = {**full_spec, "data": {"values": features}}
