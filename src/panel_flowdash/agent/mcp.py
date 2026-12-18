@@ -409,8 +409,7 @@ class ResilientMCPToolset(AbstractToolset[t.Any]):
             return f"{REFUSED} you are not authorized to use tool {name!r}."
         if self._unavailable is not None or self._wrapped is None:
             return f"MCP server {self.config.name!r} is unavailable: {self._unavailable}"
-        parsed = parse_mcp_tool_name(name)
-        raw_name = parsed[1] if parsed is not None else name
+        raw_name = name.removeprefix(f"mcp_{self.config.name}__")
         raw_tool = replace(
             tool,
             toolset=self._wrapped,
@@ -457,8 +456,7 @@ def build_mcp_toolset(
     scope = project_key if project_key is not None else project_check_key(project, directory)
 
     def authorize(prefixed_name: str) -> bool:
-        parsed = parse_mcp_tool_name(prefixed_name)
-        raw_tool = parsed[1] if parsed is not None else prefixed_name
+        raw_tool = prefixed_name.removeprefix(f"mcp_{config.name}__")
         if not mcp_tool_authorized(config, raw_tool, identity, is_admin=is_admin):
             return False
         if tool_authorize is not None:

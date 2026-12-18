@@ -3,14 +3,13 @@ hide:
   - toc
 ---
 
-# Dashboards and reports the assistant builds, traceable to the source
+# Build dashboards and reports with FlowDash
 
-**Describe what you need and the assistant builds it.** FlowDash is a
-[Panel](https://panel.holoviz.org) framework and app for multi-page dashboards
-and written reports. The assistant places, wires and lays out the components
-from your request, and every number, chart and sentence traces back to where
-it came from: the node graph, each node's spec, the requests and tool calls
-behind each change, and YAML you can review and keep in git.
+FlowDash is a [Panel](https://panel.holoviz.org/) app for connecting data,
+charts and controls in the browser. Start with a dashboard like the one below.
+Change the year, follow a number back to its source or create a report that
+updates as you change the controls. You can edit the graph yourself or ask
+the assistant to change it.
 
 [Get started](quickstart.md){ .md-button .md-button--primary }
 [Examples](examples/index.md){ .md-button }
@@ -22,7 +21,7 @@ behind each change, and YAML you can review and keep in git.
 
 <div class="grid cards" markdown>
 
--   :material-creation-outline:{ .lg .middle } **Describe it, the assistant builds it**
+-   :material-creation-outline:{ .lg .middle } **Build with the assistant**
 
     ---
 
@@ -35,7 +34,7 @@ behind each change, and YAML you can review and keep in git.
 
     [:octicons-arrow-right-24: Enable Ask](how-to/enable-the-agent.md)
 
--   :material-source-branch:{ .lg .middle } **Trace every number to its source**
+-   :material-source-branch:{ .lg .middle } **See how a chart was made**
 
     ---
 
@@ -62,7 +61,7 @@ behind each change, and YAML you can review and keep in git.
 
     [:octicons-arrow-right-24: Builder path](paths/builder.md)
 
--   :material-chat-question-outline:{ .lg .middle } **Ask your data**
+-   :material-chat-question-outline:{ .lg .middle } **Ask about the data**
 
     ---
 
@@ -109,8 +108,8 @@ behind each change, and YAML you can review and keep in git.
     ![The admin view's General settings: administrators, assets and Explore defaults](assets/images/landing/admin-light.webp#only-light){ .fd-shot }
     ![The admin view's General settings: administrators, assets and Explore defaults](assets/images/landing/admin-dark.webp#only-dark){ .fd-shot }
 
-    Sign-in, groups and permissions, sharing, comments, scheduled reports,
-    model spend limits and an audit log, set up from the admin view.
+    Configure sign-in, manage groups and set spending limits for each model.
+    Use the audit log to check who ran a tool and what it cost.
 
     [:octicons-arrow-right-24: Admin path](paths/admin.md)
 
@@ -120,16 +119,18 @@ behind each change, and YAML you can review and keep in git.
 
 === "Run the example"
 
-    The example in the screenshots ships its data and runs offline.
+    The [Energy Transition Tracker](examples/energy-transition.md) includes its data.
+    With Python 3.12 or newer and Git, run:
 
     ```bash
-    pip install panel-flowdash
-    git clone https://github.com/panel-extensions/panel-flowdash
-    flowdash serve panel-flowdash/examples/energy_transition
+    python -m pip install panel-flowdash
+    git clone --depth 1 https://github.com/panel-extensions/panel-flowdash.git
+    cd panel-flowdash
+    flowdash serve examples/energy_transition --address 127.0.0.1
     ```
 
-    Add the `agent` extra and a model for **Ask**; see
-    [Enable the AI Agent](how-to/enable-the-agent.md).
+    Open `http://127.0.0.1:5006`, choose **Global Overview** and move the
+    **Year** slider. Only [Ask](examples/energy-transition.md) needs a model.
 
 === "Write a component"
 
@@ -148,20 +149,20 @@ behind each change, and YAML you can review and keep in git.
     ```
 
     ```bash
-    flowdash serve my_project/
+    flowdash serve my_project/ --address 127.0.0.1
     ```
 
     The [quickstart](quickstart.md) wires it to a second component.
 
 === "Embed the editor"
 
-    `FlowDash` is the editor on its own, for use inside a Panel app you are
-    already building:
+    After creating both components in the [quickstart](quickstart.md), put
+    this in `app.py` beside `my_project/` and run `panel serve app.py`:
 
     ```python
     from panel_flowdash import FlowDash
 
-    editor = FlowDash("my_project/", store="dashboards.db")
+    editor = FlowDash("my_project/", store="assets.db")
     src = editor.add_component("Analytics/selector")
     dst = editor.add_component("Analytics/chart")
     editor.connect(src, "company", dst, "company")
@@ -172,8 +173,7 @@ behind each change, and YAML you can review and keep in git.
 
 ## Who it's for
 
-Pick the path for what you do. Each takes about ten minutes on the same
-example project and links to the guides for the details.
+The [learning paths](paths/index.md) use the same Wind Energy Explorer project.
 
 <div class="grid cards" markdown>
 

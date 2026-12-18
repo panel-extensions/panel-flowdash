@@ -23,8 +23,18 @@ import panel as pn
 import param
 
 from panel_flowdash.queryable import ColumnMeta, Queryable, _unwrap_scalar
-from panel_flowdash.ui.compiled import AssetSheet, CompiledJSComponent, stylesheet
-from panel_flowdash.views._geo import geometry_to_geojson, is_geodataframe
+from panel_flowdash.ui.compiled import (
+    AssetSheet,
+    AssetStylesheets,
+    CompiledJSComponent,
+    stylesheet,
+)
+from panel_flowdash.views._geo import (
+    LATITUDE_NAMES,
+    LONGITUDE_NAMES,
+    geometry_to_geojson,
+    is_geodataframe,
+)
 from panel_flowdash.views.base import (
     SpecView,
     frame_to_records,
@@ -174,8 +184,6 @@ EXAMPLE = {
     "tooltip": {"text": "{name}: {capacity}"},
 }
 
-LONGITUDE_NAMES = ("lon", "lng", "long", "longitude", "xlong", "x_long")
-LATITUDE_NAMES = ("lat", "latitude", "ylat", "y_lat")
 _IDENTIFIER = re.compile(r"[A-Za-z_$][\w$]*")
 _SECOND_POINT = ("end", "dest", "destination", "dropoff", "to", "target", "arrival")
 
@@ -632,6 +640,13 @@ def map_summary(spec: Mapping[str, t.Any], frame: t.Any, truncated: bool = False
     return text
 
 
+class _DeckGLPane(AssetStylesheets, pn.pane.DeckGL):
+    __abstract = True
+
+    # Tile actions and MapLibre controls live in different shadow roots.
+    _asset_stylesheets = (AssetSheet("deckgl-controls"),)
+
+
 class WebGLGuard(CompiledJSComponent):
     """Lightweight browser-side WebGL availability check shown only when WebGL is unavailable."""
 
@@ -749,7 +764,7 @@ class DeckGL(SpecView):
         for layer in layers:
             layer["data"] = data
 
-        pane = pn.pane.DeckGL(
+        pane = _DeckGLPane(
             rendered_spec,
             tooltips=tooltip,
             sizing_mode="stretch_both",

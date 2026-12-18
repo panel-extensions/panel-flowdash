@@ -1,0 +1,6 @@
+:host(.bk-inner) {
+  background: var(--mui-palette-background-paper, white);
+  border-radius: var(--fd-radius-sm, 4px);
+  translate: 6px 6px;
+  height: calc(100% - 12px) !important;
+}

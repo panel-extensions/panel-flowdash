@@ -292,10 +292,10 @@ def validate_server_name(name: t.Any) -> str | None:
         return "A server id is a non-empty name."
     if "__" in name:
         return "A server id may not contain `__`."
-    if not _SERVER_NAME_RE.match(name):
+    if name.endswith("_") or not _SERVER_NAME_RE.fullmatch(name):
         return (
             "A server id starts with a letter or digit and uses only letters, digits, "
-            "hyphens and single underscores."
+            "hyphens and single underscores. It cannot end in an underscore."
         )
     return None
 

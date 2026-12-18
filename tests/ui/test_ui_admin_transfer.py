@@ -80,7 +80,9 @@ def test_import_shows_the_dry_run_then_imports(page, tmp_path):
     _dashboard(dev_store, "Sales")
     (tmp_path / "dev").mkdir()
     (tmp_path / "dev" / PROJECT_FILE).write_text("theme:\n  title: Dev Fleet\n")
-    data = export_project(load_project(tmp_path / "dev" / PROJECT_FILE), dev_store)
+    data = export_project(
+        load_project(tmp_path / "dev" / PROJECT_FILE), dev_store, exported_by="<b>Analyst</b>"
+    )
 
     store = MemoryAssetStore()
     _dashboard(store, "Fleet", note="prod")
@@ -90,6 +92,7 @@ def test_import_shows_the_dry_run_then_imports(page, tmp_path):
     )
     table = page.locator(".flowdash-import-plan")
     expect(table).to_contain_text("Sales")
+    expect(page.get_by_text("by <b>Analyst</b> on")).to_be_visible()
     expect(table).to_contain_text("Conflict")
     expect(table).to_contain_text("Added")
     expect(page.locator(".flowdash-admin-content")).to_contain_text("Nothing changes until")

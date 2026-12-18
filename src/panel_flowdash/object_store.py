@@ -250,7 +250,7 @@ class ObjectAssetStore(BaseAssetStore):
     def _all_assets(self):
         try:
             entries = self.fs.ls(self.root, detail=True)
-        except FileNotFoundError:
+        except self._missing:
             entries = []
         previous = self._listing
         listing = {}
@@ -350,11 +350,16 @@ class ObjectAssetStore(BaseAssetStore):
             comments = self.load_comments(aid)
             if any(not c.get("thread") for c in comments.get("comments") or []):
                 return False
-        if not self._write(aid, f"{aid}.json", None, token, model.revision):
-            return False
+        try:
+            if not self._write(aid, f"{aid}.json", None, token, model.revision):
+                return False
+        except AssetConflictError:
+            if check_comments:
+                return False
+            raise
         # Remove even a side document written just before the model disappeared.
         for key in (f"{_COMMENTS_DIR}/{aid}.json", f"{_HISTORY_DIR}/{aid}.jsonl"):
-            with contextlib.suppress(FileNotFoundError):
+            with contextlib.suppress(*self._missing):
                 self.fs.rm_file(f"{self.root}/{key}")
         return True
 

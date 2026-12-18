@@ -9,6 +9,7 @@ import panel as pn
 import param
 from panel.custom import Child
 
+from panel_flowdash.ui.flush_maps import FLUSH_MAP_CLASS
 from panel_flowdash.ui.flush_tables import FLUSH_TABLES_CLASS
 from panel_flowdash.ui.tokens import SPACE
 from panel_flowdash.ui.waiting import WaitingPlaceholder
@@ -500,6 +501,9 @@ class Tile(CompiledComponent):
                 show_close_button=True,
                 close_on_click=True,
                 open=False,
+                sx=param.rx(FLUSH_MAP_CLASS)
+                .rx.in_(self.param.css_classes)
+                .rx.where({"& .MuiDialogContent-root": {"p": 0, "overflow": "hidden"}}, {}),
             )
             self.dialog.param.watch(self._on_dialog_open, "open")
         self.param.update(object=None, expanded=True)

@@ -311,18 +311,22 @@ def test_a_ledger_read_that_fails_does_not_reset_the_ledger(tmp_path, monkeypatc
         return read_bytes(self)
 
     monkeypatch.setattr(Path, "read_bytes", sharing_violation)
+    assert ledger.spent("openai:luna") == float("inf")
     ledger.add("openai:luna", 1.0)
     monkeypatch.undo()
     assert ledger.month("openai:luna") == (5.0, 1)
 
 
-def test_a_ledger_that_is_not_utf8_reads_as_empty(tmp_path, caplog):
+def test_a_non_utf8_ledger_blocks_capped_requests_and_survives_writes(tmp_path, caplog):
     path = tmp_path / "usage.json"
-    path.write_bytes(b'\xff\xfe{"x":')
+    original = b'\xff\xfe{"x":'
+    path.write_bytes(original)
     ledger = UsageLedger(path)
-    ledger.add("openai:luna", 1.0)
-    assert ledger.spent("openai:luna") == 1.0
-    assert "not JSON" in caplog.text
+    model = ModelEntry(id="openai:luna", monthly_limit=LIMIT)
+    ledger.add(model.id, 1.0)
+    assert path.read_bytes() == original
+    assert "Invalid usage ledger" in caplog.text
+    assert select_model({model.id: model}, model.id, ledger.spent)[0] is None
 
 
 def test_the_audit_log_skips_a_line_another_process_is_still_writing(tmp_path, caplog):

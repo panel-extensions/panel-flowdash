@@ -1,0 +1,2 @@
+/* Bokeh puts the attribution immediately after the canvas, before other panels. */
+.bk-Canvas + .bk-Panel { translate: -6px -4px; }
