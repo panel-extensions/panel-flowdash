@@ -27,14 +27,17 @@ from panel.viewable import Viewer
 
 from panel_flowdash import DashboardSettings, current_dashboard, register
 from panel_flowdash.asset_store import (
+    AssetConflictError,
     AssetEdge,
     AssetItem,
     AssetModel,
+    AssetStore,
     MemoryAssetStore,
 )
 from panel_flowdash.auth import Permission
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.editor import FlowDash
+from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.placeholders import PLACEHOLDER_NODE_TYPE
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.waiting import WaitingPlaceholder
@@ -3938,6 +3941,55 @@ def _wired_export():
 
 
 class TestSaveKeepsStoredIdentity:
+    async def test_json_import_keeps_the_loaded_creation_id(self, tmp_path):
+        editor = FlowDash(
+            COMPONENTS, store=JSONFolderAssetStore(tmp_path), user="alice", notifications=False
+        )
+        editor.new_dashboard("Sales")
+        editor.import_dashboard(editor.export_dashboard())
+        assert editor.save().revision == 2
+
+    async def test_stale_tab_cannot_replace_recreated_dashboard(self, tmp_path):
+        store = JSONFolderAssetStore(tmp_path)
+        old = FlowDash(COMPONENTS, store=store, user="alice", notifications=False)
+        new = FlowDash(COMPONENTS, store=store, user="alice", notifications=False)
+        old.new_dashboard("Sales")
+        first = old.save()
+        store.delete_asset("alice", first.asset_id)
+        new.new_dashboard("Sales")
+        new.add_component(next(iter(new.component_specs)))
+        replacement = new.save()
+        assert replacement.revision == first.revision
+        with pytest.raises(AssetConflictError):
+            old.save()
+        assert store._load_any(replacement.asset_id) == replacement
+
+    @pytest.mark.parametrize("backend", [JSONFolderAssetStore, AssetStore])
+    @pytest.mark.parametrize("change", ["rename", "share"])
+    async def test_save_detects_metadata_change_during_write(
+        self, tmp_path, monkeypatch, backend, change
+    ):
+        store = backend(tmp_path / "assets")
+        editor = FlowDash(COMPONENTS, store=store, user="alice", notifications=False)
+        model = editor.new_dashboard("Sales")
+        save = store.save_asset
+        permission = Permission.from_spec(allow_users=["bob"])
+
+        def interleave(asset):
+            if change == "rename":
+                store.rename_asset("alice", asset.asset_id, "Quarterly")
+            else:
+                store.set_permission(asset.asset_id, permission)
+            save(asset)
+
+        monkeypatch.setattr(store, "save_asset", interleave)
+        with pytest.raises(AssetConflictError):
+            editor.save()
+        stored = store._load_any(model.asset_id)
+        assert (
+            stored.title == "Quarterly" if change == "rename" else stored.permission == permission
+        )
+
     async def test_save_does_not_revert_sharing_or_rename_made_elsewhere(self, store_editor):
         store = store_editor.store
         model = store_editor.new_dashboard("Quarterly")

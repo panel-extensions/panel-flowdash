@@ -26,7 +26,8 @@ from panel_flowdash import (
     grid_default,
 )
 from panel_flowdash.agent.ops import DashboardOps
-from panel_flowdash.export.build import ExportContext
+from panel_flowdash.export.build import FAILED_TEXT, ExportContext
+from panel_flowdash.export.document import Placeholder
 from panel_flowdash.registry import register
 from panel_flowdash.views.deckgl import (
     BASEMAPS,
@@ -264,7 +265,10 @@ class TestDeckGLView:
         assert map_inst._pane is pane
         assert not spy.log
         assert len(pane.object["layers"][0]["data"]) == 2
-        assert pane.tags == [Predicate("capacity", "ge", 150).to_dict()]
+        predicate = Predicate("capacity", "ge", 150).to_dict()
+        assert pane.tags == [predicate]
+        map_inst.filter_selections = True
+        assert pane.tags == [dict(predicate, filter=True)]
         editor.dispose()
 
 
@@ -344,7 +348,7 @@ class TestGridView:
         assert view.__export__(ctx) is not None
         view.spec = {"variable": "nope"}
         assert view._error
-        assert view.__export__(ctx) is None
+        assert view.__export__(ctx) == Placeholder(FAILED_TEXT, node="grid")
         view.spec = {"variable": "temp", "x": "x", "y": "y"}
         assert view.__export__(ctx) is not None
         view.data = _sample_dataset().isel(x=slice(0, 0))
@@ -361,26 +365,37 @@ class TestGridView:
         element = view._hv_obj
         root = view._rendered.get_root()
         stream.event(bounds=(1.0, 2.0, 5.0, 12.0))
-        peer = Selection((Predicate("x", "ge", 3.0),))
+        peer = Selection((Predicate("x", "ge", 3.0),), source="map")
         view.__flowdash_apply_selections__([view.selection, peer])
         assert not view._error
         assert view._hv_obj is element and stream.source is element
         assert np.isfinite(element.dimension_values("temp")).sum() == 30
         assert view._region in root.references() and view._region.visible
         assert view._region.left == 1 and view._region.top == 12
-        assert view._mask.tags == [
-            p.to_dict() for p in (*view.selection.predicates, *peer.predicates)
+        (mask,) = view._masks
+        assert mask.tags == [p.to_dict() for p in (*view.selection.predicates, *peer.predicates)]
+        view.filter_selections = True
+        assert mask.tags == [
+            *(p.to_dict() for p in view.selection.predicates),
+            dict(peer.predicates[0].to_dict(), filter=True),
         ]
         stream.event(bounds=None)
         assert not view._region.visible
         assert view.selection.empty
 
-    def test_rendering_a_grid_twice_keeps_one_selection_callback(self):
-        pytest.importorskip("holoviews")
+    def test_grid_renders_do_not_share_range_callbacks(self):
+        hv = pytest.importorskip("holoviews")
         view = Grid(data=_sample_dataset(), spec={"variable": "temp", "x": "x", "y": "y"})
-        for _ in range(2):
-            view._rendered.get_root()
-        assert len(view._mask.js_property_callbacks["change:tags"]) == 1
+        first = hv.render(view._hv_obj, backend="bokeh")
+        second = hv.render(view._hv_obj, backend="bokeh")
+        assert first.x_range not in second.references()
+        assert second.x_range not in first.references()
+        for fig in (first, second):
+            (mask,) = view._masks.intersection(fig.references())
+            (update,) = mask.js_property_callbacks["change:tags"]
+            assert update.module is True
+            assert update.args["xrange"] is fig.x_range
+            assert update.args["yrange"] is fig.y_range
 
     def test_grid_box_selection_emits_selection(self):
         hv = pytest.importorskip("holoviews")

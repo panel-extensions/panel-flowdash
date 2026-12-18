@@ -38,7 +38,7 @@ from panel_flowdash.views._geo import (
 )
 from panel_flowdash.views._resident import selection_callback
 from panel_flowdash.views.base import (
-    SpecView,
+    ChartView,
     frame_to_records,
     register_view,
     spec_param,
@@ -672,11 +672,11 @@ class WebGLGuard(CompiledJSComponent):
         "GeoJSON serialization, and WebGL-unavailable guard."
     ),
     summary="deck.gl map from layer specs such as scatterplot, arc, hexagon or GeoJSON.",
-    config=["row_limit"],
+    config=["row_limit", "filter_selections"],
     default_size={"height": 420},
     min_size={"height": 240},
 )
-class DeckGL(SpecView):
+class DeckGL(ChartView):
     """Built-in deck.gl map view over any Narwhals frame or :class:`Queryable`."""
 
     spec = spec_param(
@@ -698,8 +698,6 @@ class DeckGL(SpecView):
 
     themed = True
     _empty = "No map yet"
-
-    highlight_selections = True
 
     def __init__(self, **params: t.Any) -> None:
         self._dark: bool | None = None
@@ -798,11 +796,16 @@ class DeckGL(SpecView):
         self._follow_theme(bool(wrapper.dark_theme))
         return wrapper
 
-    def _highlight(self, predicates):
+    def _highlight(self, predicates, filters):
         if self._pane is None or self._last_frame is None:
             return {}
-        prepared, errors = NarwhalsQueryable(self._last_frame)._prepare_predicates(predicates)
-        self._pane.tags = [p.to_dict() for p, _ in prepared]
+        # DeckGL has no selection output, so all its brushes come from peers.
+        prepared, errors = NarwhalsQueryable(self._last_frame)._prepare_predicates(
+            filters or predicates
+        )
+        self._pane.tags = [
+            dict(p.to_dict(), filter=True) if filters else p.to_dict() for p, _ in prepared
+        ]
         return {e.column: e.reason for e in errors}
 
     def _follow_theme(self, dark: bool) -> None:

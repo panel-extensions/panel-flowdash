@@ -74,6 +74,8 @@ class ConfigDraft:
         results: dict[str, tuple[dict, tuple, CheckResult]] | None = None,
     ):
         self._editor = weakref.ref(editor)
+        self._generation = editor._draft_generation
+        self._original = editor.graph.get_config_state(instance_id)
         self.instance_id = instance_id
         self._runs = runs
         self._results = {} if results is None else results
@@ -97,6 +99,7 @@ class ConfigDraft:
         the draft, if any, is checked again.
         """
         values = {name: getattr(config_state, name) for name in names}
+        values.update(self._pending)
         self.state = state = type(config_state)(**values)
 
         def propose(*events):
@@ -185,7 +188,12 @@ class ConfigDraft:
 
     def propose(self, patch: dict[str, t.Any]):
         """Add *patch* to the draft and check it, applying the draft if the check passes."""
+        editor = self._editor()
+        if not self._current(editor):
+            return
         self._pending.update(patch)
+        if self._pending:
+            editor._pending_edits = {**editor._pending_edits, self.instance_id: self}
         run = self._runs.get(self.instance_id, 0) + 1
         self._runs[self.instance_id] = run
         self._scheduled += 1
@@ -206,9 +214,22 @@ class ConfigDraft:
             return CheckResult()
         self._checking += 1
         try:
+            if not self._current(editor):
+                return CheckResult()
             return await self._check(editor, run, pending)
         finally:
             self._checking -= 1
+            if not self.busy and editor._pending_edits.get(self.instance_id) is self:
+                editor._pending_edits = {
+                    k: v for k, v in editor._pending_edits.items() if v is not self
+                }
+
+    def _current(self, editor):
+        return (
+            editor is not None
+            and editor._draft_generation == self._generation
+            and editor.graph.get_config_state(self.instance_id) is self._original
+        )
 
     @property
     def busy(self) -> bool:
@@ -227,7 +248,7 @@ class ConfigDraft:
     async def _check(self, editor: FlowDash, run: int, pending: dict[str, t.Any]) -> CheckResult:
         wiring = self._current_wiring()
         result = await recheck_node(editor, self.instance_id, pending)
-        if self._runs.get(self.instance_id) != run:
+        if not self._current(editor) or self._runs.get(self.instance_id) != run:
             return result
         self._show(result, pending)
         if result:

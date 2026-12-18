@@ -809,7 +809,7 @@ class CommandPaletteController:
         elif action in ("move_to", "copy_to") and editor.may_move() and self._selected_nodes():
             editor.offer_move(self._selected_nodes(), "move" if action == "move_to" else "copy")
         elif action == "save" and editor.editable:
-            app._save_current_dashboard()
+            editor._save_from_button()
         elif action in ("undo", "redo") and editor.editable and not editor.read_only:
             self._step_history(action)
         elif action == "fullscreen" and not editor.editable:

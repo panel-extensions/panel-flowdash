@@ -13,6 +13,7 @@ import pytest
 
 from panel_flowdash.asset_store import (
     DASHBOARD_KIND,
+    AssetConflictError,
     AssetItem,
     AssetModel,
     AssetStoreError,
@@ -56,6 +57,17 @@ class TestFiles:
         assert "Café" in text
         assert AssetModel.from_dict(json.loads(text)) == model
         assert _dashboard_files(tmp_path) == ["d1.json"]
+
+    def test_direct_save_cannot_replace_a_recreated_dashboard(self, tmp_path):
+        store = JSONFolderAssetStore(tmp_path)
+        stale = store.create_asset("ana", "Sales")
+        store.delete_asset("ana", stale.asset_id)
+        replacement = store.create_asset("ana", "Sales")
+        assert (stale.asset_id, stale.revision) == (replacement.asset_id, replacement.revision)
+        stale.title = "Old dashboard"
+        with pytest.raises(AssetConflictError):
+            store.save_asset(stale)
+        assert store.load_asset("ana", replacement.asset_id) == replacement
 
     def test_picks_up_files_added_outside_the_store(self, tmp_path):
         store = JSONFolderAssetStore(tmp_path)

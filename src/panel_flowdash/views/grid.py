@@ -11,6 +11,7 @@ import copy
 import math
 import re
 import typing as t
+import weakref
 from collections.abc import Mapping
 
 import numpy as np
@@ -23,7 +24,7 @@ from panel_flowdash.queryable import ColumnMeta, Queryable, queryable_dataset
 from panel_flowdash.selection import DEBOUNCE, EMPTY, SELECTION_TYPE, Selection, link_selection
 from panel_flowdash.spec_settings import SpecSetting
 from panel_flowdash.views._resident import selection_callback
-from panel_flowdash.views.base import SpecView, register_view, spec_param
+from panel_flowdash.views.base import ChartView, register_view, spec_param
 
 GRID_ID = "Views/Grid"
 
@@ -284,12 +285,12 @@ def _select_slice(
         "and box-selection output."
     ),
     summary="Image, mesh, contour or line view of gridded (xarray) data.",
-    config=["debounce"],
+    config=["debounce", "filter_selections"],
     provides=[{"key": "selection", "type": SELECTION_TYPE}],
     default_size={"height": 400},
     min_size={"height": 220},
 )
-class Grid(SpecView):
+class Grid(ChartView):
     """Built-in gridded HoloViews/Bokeh view over xarray or :class:`Queryable` datasets."""
 
     spec = spec_param(
@@ -313,14 +314,14 @@ class Grid(SpecView):
         doc="Current box selection emitted from the gridded plot.",
     )
 
-    highlight_selections = True
     requires_spec = False
     _empty = "No grid view yet"
 
     def __init__(self, **params: t.Any) -> None:
         self._link = None
         self._stream = None
-        self._mask = None
+        self._masks: weakref.WeakSet[ColumnDataSource] = weakref.WeakSet()
+        self._mask_tags = []
         self._region = None
         self._hv_obj: t.Any = None
         self._last_dataset: t.Any = None
@@ -357,7 +358,8 @@ class Grid(SpecView):
         if "bokeh" not in hv.Store.renderers:
             hv.extension("bokeh", logo=False)
         hv.Store.set_current_backend("bokeh")
-        self._mask = None
+        self._masks.clear()
+        self._mask_tags = []
         da, var, x, y = _select_slice(ds, spec)
         if any(da.sizes[d] == 0 for d in da.dims):
             from panel_flowdash.ui.text import markdown_pane
@@ -410,23 +412,34 @@ class Grid(SpecView):
         self._region = BoxAnnotation(
             fill_alpha=0, line_color="#3785db", line_width=2, visible=False
         )
-        self._mask = ColumnDataSource(data=dict(left=[], right=[], bottom=[], top=[]))
-        mask, region = self._mask, self._region
+        region = self._region
+        args = {
+            "x": x,
+            "y": y,
+            "variable": var,
+            "xs": np.asarray(x_vals),
+            "ys": y_vals,
+            "values": values.ravel(),
+        }
 
         def overlay(plot, _element):
+            fig = plot.state
+            if region in fig.center:
+                return
+            # Each mask's callback owns this figure's ranges and color mapper.
+            mask = ColumnDataSource(
+                data=dict(left=[], right=[], bottom=[], top=[], alpha=[]), tags=self._mask_tags
+            )
+            self._masks.add(mask)
             update = selection_callback(
                 pn.state.curdoc,
                 control=mask,
-                x=x,
-                y=y,
-                variable=var,
-                xs=np.asarray(x_vals),
-                ys=y_vals,
-                values=values.ravel(),
+                xrange=fig.x_range,
+                yrange=fig.y_range,
+                mapper=plot.handles.get("color_mapper") if spec.get("clim") is None else None,
+                **args,
             )
-            # HoloViews can render the same mask again for a different document.
-            mask.js_property_callbacks["change:tags"] = [update]
-            fig = plot.state
+            mask.js_on_change("tags", update)
             fig.quad(
                 source=mask,
                 left="left",
@@ -434,7 +447,7 @@ class Grid(SpecView):
                 bottom="bottom",
                 top="top",
                 fill_color=fig.background_fill_color or "white",
-                fill_alpha=0.75,
+                fill_alpha="alpha",
                 line_alpha=0,
             )
             fig.add_layout(region)
@@ -474,13 +487,17 @@ class Grid(SpecView):
             return
         self._region.update(left=left, right=right, bottom=bottom, top=top, visible=True)
 
-    def _highlight(self, predicates):
-        if self._mask is None:
+    def _highlight(self, predicates, filters):
+        if self._hv_obj is None:
             return {}
-        self._mask.tags = [p.to_dict() for p in predicates if p.field in self._fields]
+        self._mask_tags = [p.to_dict() for p in predicates if p.field in self._fields] + [
+            dict(p.to_dict(), filter=True) for p in filters if p.field in self._fields
+        ]
+        for mask in self._masks:
+            mask.tags = self._mask_tags
         return {
             p.field: f"no displayed coordinate or variable {p.field!r}"
-            for p in predicates
+            for p in (*predicates, *filters)
             if p.field not in self._fields
         }
 
@@ -494,7 +511,9 @@ class Grid(SpecView):
 
     def __export__(self, ctx: t.Any) -> t.Any:
         """Export the gridded HoloViews plot as a static image via matplotlib."""
-        if self._error or self._hv_obj is None:
+        if self._error:
+            return ctx.failed()
+        if self._hv_obj is None:
             return None
         from panel_flowdash.export.build import _ViewReader
 

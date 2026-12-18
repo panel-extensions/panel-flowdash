@@ -874,7 +874,7 @@ class SettingsDialog(param.Parameterized):
         }
         if not changed:
             return
-        had_changes = editor.dirty
+        had_changes = editor.dirty or bool(editor._pending_edits)
         editor.settings.param.update(**changed)
         # Settings changed on their own are saved right away, also from view mode
         # where there is no Save button. Next to unsaved canvas changes they join

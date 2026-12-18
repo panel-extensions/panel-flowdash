@@ -660,7 +660,8 @@ class GlobalFilters(param.Parameterized):
                 filtered[name] = filtered_val
             except Exception as exc:
                 logger.error("Filtering input %r of %r failed: %s", name, instance_id, exc)
-                filtered[name], problems = value, {}
+                filtered[name] = value
+                problems = dict.fromkeys(predicates, "could not be filtered by the data source")
             if problems:
                 mismatched[name] = problems
             else:
@@ -700,9 +701,10 @@ class GlobalFilters(param.Parameterized):
         if not self.filters and instance_id not in self._linked:
             return
         instance = self.editor._component_instances.get(instance_id)
-        if accepts_filters(instance):
-            if self.columns(instance_id) != self._declared.get(instance_id):
-                self.refresh(instance_id)
+        if accepts_filters(instance) and self.columns(instance_id) != self._declared.get(
+            instance_id
+        ):
+            self.refresh(instance_id)
             return
         state = self.editor._dataflow_graph.get_state(instance_id)
         if state is None:
@@ -986,19 +988,33 @@ class GlobalFilters(param.Parameterized):
                 elif columns is not None:
                     missed = skipped_selections(linked, self.mismatched(instance_id), columns)
             fallback = getattr(instance, "highlight_fallback", None)
-            if linked and fallback:
+            filter_peers = getattr(instance, "filter_selections", False)
+            if (
+                linked
+                and fallback
+                and (not filter_peers or any(s.source == instance_id for s in linked))
+            ):
                 hint = "; ".join(filter(None, (hint, "Not highlighted")))
                 detail = "; ".join(filter(None, (detail, fallback)))
+            skipped_by_action = {}
             for source, reason in missed.items():
                 label = f"{self.editor.node_name(source)} selection"
-                verb = (
-                    "highlighted"
-                    if getattr(instance, "highlight_selections", False)
-                    else "filtered"
+                highlight = getattr(instance, "highlight_selections", False) and not (
+                    filter_peers and source != instance_id
                 )
-                hint = f"{hint}, {label}" if hint else f"Not {verb} by {label}"
+                verb = "highlighted" if highlight else "filtered"
+                skipped_by_action.setdefault(verb, []).append(label)
                 detail = "; ".join(filter(None, (detail, f"{label}: {reason}")))
+            for verb, labels in skipped_by_action.items():
+                message = f"Not {verb} by {', '.join(labels)}"
+                hint = "; ".join(filter(None, (hint, message)))
         return chips, hint, detail
+
+    def refresh_selection_notes(self, instance_id: str, errors: Mapping[str, str]):
+        """Update skipped selections when a chart changes mode with a brush active."""
+        linked = self._linked.get(instance_id, ())
+        self._selection_errors[instance_id] = skipped_selections(linked, errors)
+        self._sync_notes(instance_id)
 
     def _sync_notes(self, instance_id: str):
         editor = self.editor
