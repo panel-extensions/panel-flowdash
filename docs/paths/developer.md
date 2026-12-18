@@ -4,7 +4,7 @@ You extend FlowDash in Python: you write the components builders place,
 configure the app that serves them, connect it to the host application and
 its data, and swap in your own storage or agent. This path follows the code
 of the [Wind Energy Explorer](../examples/wind-energy.md), in
-`examples/wind_energy`, in about ten minutes. If you have not run a project
+`examples/wind_energy` in the [example checkout](index.md). If you have not run a project
 yet, start with the [Quickstart](../quickstart.md).
 
 ---
@@ -31,7 +31,8 @@ See [Define Ports](../how-to/define-ports.md) and
 
 ## 3. Make it configurable
 
-A component's `config` fields appear in the sidecar's Settings tab. Give them
+Open `Views/manufacturers.py`. Its `config=["top_n"]` puts the `top_n`
+parameter in the inspector's **Settings** tab. Give them
 a schema, choices, a code editor or your own editor, and check a config
 before it runs.
 
@@ -43,7 +44,7 @@ See [Configure Nodes](../how-to/configure-nodes.md).
 attributes as `FlowDashApp` options: the store, the title, dashboard settings,
 editor options, the home page and the authorization settings. The example
 sets `store`, `settings_class`, `user_groups` and `editor_options` there.
-Serve it as an importable package to keep module names stable.
+For projects distributed as Python packages, `--package` keeps module names stable.
 
 See [Project configuration](../how-to/serve-project.md#project-configuration),
 [Dashboard Settings and Refresh](../how-to/dashboard-settings.md#add-your-own-settings)

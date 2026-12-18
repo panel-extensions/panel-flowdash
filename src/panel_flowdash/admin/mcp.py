@@ -105,6 +105,7 @@ from panel_flowdash.secret_store import (
     storage_blocked,
 )
 from panel_flowdash.ui.compiled import AssetSheet
+from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.tokens import SURFACE_CARD, m
 from panel_flowdash.value_text import error_text, redact_secrets
 
@@ -509,7 +510,7 @@ class MCPSettings(Viewer):
 
     def _show_problems(self, problems: t.Sequence[Problem]) -> None:
         self._alert.param.update(
-            object="\n\n".join(p.message for p in problems),
+            object=escape_markdown("\n\n".join(p.message for p in problems)),
             visible=bool(problems),
         )
 
@@ -1343,7 +1344,7 @@ class MCPSettings(Viewer):
         self._render_secret_entries(kind)
 
     def _add_secret_entry(self, kind: str) -> None:
-        if self._editing_locked:
+        if self._editing_locked or not self._still_admin():
             return
         if kind == "headers":
             key = _text(self._header_name)
@@ -1366,7 +1367,7 @@ class MCPSettings(Viewer):
         if kind == "env":
             env_err = check_stdio_env([key], self._allowed_stdio_env())
             if env_err:
-                self._drawer_alert.param.update(object=env_err, visible=True)
+                self._drawer_alert.param.update(object=escape_markdown(env_err), visible=True)
                 return
         try:
             stored: t.Any = (
@@ -1375,11 +1376,11 @@ class MCPSettings(Viewer):
                 else encrypt_secret(raw_secret, signed_in=self._signed_in())
             )
         except SecretError as exc:
-            self._drawer_alert.param.update(object=str(exc), visible=True)
+            self._drawer_alert.param.update(object=escape_markdown(str(exc)), visible=True)
             return
         ref_err = check_mcp_secret_ref(stored, f"{kind}.{key}", self._allowed_secret_env_vars())
         if ref_err:
-            self._drawer_alert.param.update(object=ref_err, visible=True)
+            self._drawer_alert.param.update(object=escape_markdown(ref_err), visible=True)
             return
         self._drawer_alert.visible = False
         target[key] = stored
@@ -1778,14 +1779,17 @@ class MCPSettings(Viewer):
             return False
         name, entry, problems = self._drawer_payload()
         if name is None or entry is None:
-            self._drawer_alert.param.update(object="\n\n".join(problems), visible=True)
+            self._drawer_alert.param.update(
+                object=escape_markdown("\n\n".join(problems)), visible=True
+            )
             return False
         with _FILE_LOCK:
             data = self.mcp_data()
             servers = dict(data.get("servers") or {})
             if self._editing is None and name in {s.name for s in self.servers()}:
                 self._drawer_alert.param.update(
-                    object=f"An MCP server named {name!r} already exists.", visible=True
+                    object=escape_markdown(f"An MCP server named {name!r} already exists."),
+                    visible=True,
                 )
                 return False
             kept = servers.get(name) if self._editing is not None else None

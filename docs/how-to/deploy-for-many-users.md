@@ -320,6 +320,7 @@ the server runs can miss them or copy a torn page. Use SQLite's online
 backup, which is safe while every process keeps writing:
 
 ```bash
+mkdir -p backups
 sqlite3 my_project/assets.db ".backup 'backups/assets-$(date +%F).db'"
 ```
 
@@ -328,7 +329,9 @@ or, without the `sqlite3` command:
 ```python
 import sqlite3
 from contextlib import closing
+from pathlib import Path
 
+Path("backups").mkdir(exist_ok=True)
 with (
     closing(sqlite3.connect("my_project/assets.db")) as source,
     closing(sqlite3.connect("backups/assets.db")) as target,

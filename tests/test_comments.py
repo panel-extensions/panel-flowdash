@@ -32,10 +32,14 @@ RIGHTS = {
 PEOPLE = {"olga": ["admins"], "ed": ["analysts"], "vic": ["analysts", "field-ops"]}
 
 
-@pytest.fixture(params=["memory", "sqlite", "json"])
+@pytest.fixture(params=["memory", "sqlite", "json", "sql"])
 def store(request, tmp_path):
     if request.param == "memory":
         return MemoryAssetStore()
+    if request.param == "sql":
+        sql = _open_store("sql", tmp_path / "sql.db")
+        request.addfinalizer(sql.close)
+        return sql
     if request.param == "sqlite":
         return AssetStore(tmp_path / "assets.db")
     return JSONFolderAssetStore(tmp_path / "assets")
@@ -86,6 +90,14 @@ def test_comments_stay_beside_the_asset_and_survive_saving_it(store, asset):
     store.save_asset(model)
     assert [t.root.body for t in olga.threads(asset.asset_id)] == ["Note"]
     assert "comments" not in model.to_dict()
+
+
+def test_history_requires_an_existing_asset(store, asset):
+    aid = asset.asset_id
+    assert store.delete_asset_unless_discussed("olga", aid)
+    store.replace_history(aid, [{"version": 1}])
+    store.rewrite_history(aid, lambda rows: [*rows, {"version": 2}])
+    assert store.load_history(aid) == []
 
 
 def test_deleting_the_asset_deletes_its_comments(store, asset):
@@ -292,6 +304,10 @@ def test_concurrent_comments_are_all_kept(store, asset):
 
 
 def _open_store(kind, path):
+    if kind == "sql":
+        from panel_flowdash.sql_store import Database, SQLAssetStore
+
+        return SQLAssetStore(Database(f"sqlite:///{path}"))
     return AssetStore(path) if kind == "sqlite" else JSONFolderAssetStore(path)
 
 
@@ -301,10 +317,12 @@ def _post_from_another_process(kind, path, asset_id, count):
         service(store, OWNER).add(asset_id, f"from child {i}")
 
 
-@pytest.mark.parametrize("kind", ["sqlite", "json"])
-def test_processes_sharing_the_store_keep_every_comment(kind, tmp_path):
+@pytest.mark.parametrize("kind", ["sqlite", "json", "sql"])
+def test_processes_sharing_the_store_keep_every_comment(kind, tmp_path, request):
     path = tmp_path / ("assets.db" if kind == "sqlite" else "assets")
     store = _open_store(kind, path)
+    if kind == "sql":
+        request.addfinalizer(store.close)
     asset = store.create_asset("olga", "Sales")
     context = multiprocessing.get_context("spawn")
     children = [

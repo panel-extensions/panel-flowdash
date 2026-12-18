@@ -28,6 +28,14 @@ async def session(monkeypatch):
     return app._agent_session
 
 
+async def test_leaving_workspace_releases_queued_turns(session):
+    editor = session.app._editor
+    editor.running_pending = ["queued"]
+    session.chrome._queued.append(("Later", "queued"))
+    session.chrome.leave_workspace()
+    assert editor.running_pending == []
+
+
 def request(state, call_id="t1", description=None):
     state.apply_many(
         [

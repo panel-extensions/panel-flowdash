@@ -47,6 +47,7 @@ from panel_flowdash.ai import (
     SURFACES,
     KeyCheck,
     ModelEntry,
+    ai_reference,
     check_key,
     check_model_settings,
     default_model_id,
@@ -58,6 +59,7 @@ from panel_flowdash.ai import (
     provider_config,
     provider_key,
     provider_name,
+    resolve_provider_key,
 )
 from panel_flowdash.project import (
     _FILE_LOCK,
@@ -70,8 +72,6 @@ from panel_flowdash.project import (
 from panel_flowdash.secret_store import (
     SecretError,
     encrypt_secret,
-    env_reference,
-    resolve_secret,
     storage_blocked,
 )
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
@@ -499,8 +499,8 @@ class AISettings(Viewer):
             model_status = {"label": "Needs a key"}
         spent, requests = ledger.month(entry.id)
         spend: dict[str, t.Any] = {"value": spent, "text": _dollars(spent)}
-        if entry.monthly_limit:
-            share = min(spent / entry.monthly_limit, 1.0)
+        if entry.monthly_limit is not None:
+            share = min(spent / entry.monthly_limit, 1.0) if entry.monthly_limit else 1.0
             spend["text"] = f"{_dollars(spent)} of {_dollars(entry.monthly_limit)}"
             spend["bar"] = {
                 "share": share,
@@ -578,7 +578,7 @@ class AISettings(Viewer):
         ai = self.ai()
         provider = PROVIDERS[name]
         try:
-            key = None if provider.local else resolve_secret(provider_key(ai, name))
+            key = None if provider.local else resolve_provider_key(provider_key(ai, name))
         except SecretError as exc:
             result = KeyCheck(False, str(exc))
         else:
@@ -898,7 +898,7 @@ class AISettings(Viewer):
                 key = None
             else:
                 try:
-                    key = resolve_secret(provider_key(ai, name))
+                    key = resolve_provider_key(provider_key(ai, name))
                 except SecretError:
                     continue
                 if not key:
@@ -1206,9 +1206,9 @@ class AISettings(Viewer):
             return None, None
         if self._use_env.value or self._storage_blocked():
             variable = (self._env_name.value_input or self._env_name.value or "").strip()
-            reference = env_reference(variable)
+            reference = ai_reference(variable)
             try:
-                return reference, resolve_secret(reference)
+                return reference, resolve_provider_key(reference)
             except SecretError:
                 return reference, None
         typed = self._typed_key()
@@ -1228,7 +1228,7 @@ class AISettings(Viewer):
         except SecretError as exc:
             result = KeyCheck(False, str(exc))
         else:
-            base_url = (self._base_url.value or "").strip() or None
+            base_url = (self._base_url.value_input or self._base_url.value or "").strip() or None
             result = await check_key(name, key, base_url)
         self._show_key_check(result)
         return result
@@ -1248,7 +1248,7 @@ class AISettings(Viewer):
     def save_key(self) -> bool:
         """Write the dialog's key (as a reference, or encrypted) or server URL and close it."""
         name = self._key_provider
-        if name is None:
+        if name is None or not self._still_admin():
             return False
         provider = PROVIDERS[name]
         try:
@@ -1258,7 +1258,7 @@ class AISettings(Viewer):
                 what = "server URL"
             elif self._use_env.value or self._storage_blocked():
                 variable = (self._env_name.value_input or self._env_name.value or "").strip()
-                value = {"api_key": env_reference(variable)}
+                value = {"api_key": ai_reference(variable)}
                 what = f"key reference to {variable}"
             else:
                 typed = self._typed_key()

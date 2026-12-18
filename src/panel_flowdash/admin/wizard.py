@@ -39,7 +39,14 @@ from panel_flowdash.admin.sections import (
     ThemePreview,
     _project_directory,
 )
-from panel_flowdash.ai import PROVIDERS, KeyCheck, check_key, list_models, provider_name
+from panel_flowdash.ai import (
+    PROVIDERS,
+    KeyCheck,
+    ai_reference,
+    check_key,
+    list_models,
+    provider_name,
+)
 from panel_flowdash.asset_store import DEFAULT_DB_NAME, LEGACY_DB_NAME
 from panel_flowdash.project import (
     _FILE_LOCK,
@@ -58,7 +65,6 @@ from panel_flowdash.secret_store import (
     SecretError,
     describe_secret,
     encrypt_secret,
-    env_reference,
     resolve_secret,
     storage_blocked,
 )
@@ -684,7 +690,7 @@ class AIStep(WizardStep):
             return
         variable = self._variable()
         try:
-            info = describe_secret(env_reference(variable))
+            info = describe_secret(ai_reference(variable))
         except SecretError as exc:
             self._key_note.object = f'<div class="k error-text small">{esc(exc)}</div>'
             return
@@ -714,7 +720,7 @@ class AIStep(WizardStep):
                 raise ValueError("Paste the key, or use an environment variable.")
             self._pending_key = typed
             return dict(PENDING_SECRET)
-        return env_reference(self._variable())
+        return ai_reference(self._variable())
 
     def finalize(self, name: str, value: t.Any) -> t.Any:
         """Encrypt the key pasted when Review opened, in place of its placeholder."""
@@ -734,7 +740,7 @@ class AIStep(WizardStep):
     def _resolved_key(self) -> str | None:
         if self._source.value == "stored":
             return (self._key.value_input or self._key.value or "") or None
-        return resolve_secret(env_reference(self._variable()))
+        return resolve_secret(ai_reference(self._variable()))
 
     async def test(self) -> KeyCheck:
         """Ask the provider whether the key works, without saving it."""

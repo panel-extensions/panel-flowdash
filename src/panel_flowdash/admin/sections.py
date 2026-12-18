@@ -39,6 +39,7 @@ from panel_flowdash.admin.kit import toolbar
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, KINDS, REPORT_KIND
 from panel_flowdash.document_title import APP_TITLE
 from panel_flowdash.favicon import (
+    IMAGE_SUFFIXES,
     given_icon,
     image_uri,
     is_image,
@@ -54,6 +55,7 @@ from panel_flowdash.project import (
     register_section,
 )
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
+from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.tokens import SURFACE_CARD
 
 logger = logging.getLogger(__name__)
@@ -801,8 +803,6 @@ class ThemePreview(Viewer):
 # The favicon
 # ---------------------------------------------------------------------------
 
-_FAVICON_TYPES = (".png", ".svg", ".ico", ".jpg", ".jpeg", ".gif", ".webp")
-
 
 class FaviconTools(Viewer):
     """The favicon pages will show, with an upload and a "Generate from logo" action.
@@ -820,7 +820,7 @@ class FaviconTools(Viewer):
         )
         self._upload = pn.ui.FileInput(
             label="Upload",
-            accept=",".join(_FAVICON_TYPES),
+            accept=",".join(IMAGE_SUFFIXES),
             icon="upload_file",
             variant="outlined",
             size="small",
@@ -833,7 +833,9 @@ class FaviconTools(Viewer):
             size="small",
             margin=0,
         )
-        self._message = pn.ui.Typography("", variant="caption", visible=False, margin=0)
+        self._message = pn.ui.Typography(
+            "", variant="caption", disable_math=True, visible=False, margin=0
+        )
         self._upload.param.watch(self._on_upload, "value")
         self._generate.on_click(self._on_generate)
         for key in ("favicon", "logo"):
@@ -887,20 +889,30 @@ class FaviconTools(Viewer):
 
     def _say(self, message: str, error: bool = True):
         self._message.param.update(
-            object=message,
+            object=escape_markdown(message),
             visible=bool(message),
             sx={"color": "error.main" if error else "text.secondary"},
         )
 
+    def _may_write(self):
+        form = self._form
+        return (
+            form.editable
+            and "favicon" not in form.locks
+            and (form._app is None or form._app._still_admin())
+        )
+
     def _on_upload(self, event):
+        if not self._may_write():
+            return
         content, name = event.new, self._upload.filename or ""
         if not content or self._directory is None:
             return
         if isinstance(content, str):
             content = base64.b64decode(content.split(",", 1)[-1])
         suffix = Path(name).suffix.lower()
-        if suffix not in _FAVICON_TYPES or not is_image(content, suffix):
-            self._say(f"{name} is not an image; use one of {', '.join(_FAVICON_TYPES)}.")
+        if suffix not in IMAGE_SUFFIXES or not is_image(content, suffix):
+            self._say(f"{name} is not an image; use one of {', '.join(IMAGE_SUFFIXES)}.")
             return
         target = f"favicon{suffix}"
         try:
@@ -912,6 +924,8 @@ class FaviconTools(Viewer):
         self._form.widget("favicon").value = target
 
     def _on_generate(self, _event=None):
+        if not self._may_write():
+            return
         logo = self._resolve("logo")
         if not logo or self._directory is None:
             return

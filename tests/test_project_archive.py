@@ -29,6 +29,7 @@ from panel_flowdash.project_archive import (
     strip_secrets,
 )
 from panel_flowdash.sources import ConnectedSource, SourceRegistry
+from panel_flowdash.turns import AssetTurn
 
 from .fake_sources import FakeRegistry
 
@@ -60,6 +61,9 @@ components:
 
 @pytest.fixture
 def sections(monkeypatch):
+    monkeypatch.setenv(
+        "FLOWDASH_AI_ENV_VARS", "DEV_OPENAI_KEY,PROD_OPENAI_KEY,PROD_OPENROUTER_KEY"
+    )
     monkeypatch.setattr(project_module, "_SECTIONS", dict(project_module._SECTIONS))
     monkeypatch.setattr(project_module, "_entry_points_loaded", True)
     import panel_flowdash.admin.page  # noqa: F401
@@ -185,6 +189,34 @@ class TestExport:
         (source,) = manifest["sources"]
         assert source["values"] == {"host": "db"}
         assert "pw" not in source["location"]
+
+
+def test_secret_defaults_and_asset_credentials_are_not_exported(dev):
+    project, store, _ = dev
+    assert strip_secrets({"api_key": "${KEY:-sample}"})[0] == {}
+    model = _asset(store, "ana", "Fields", password="sample")
+    store.append_history(model.asset_id, {"api_key": "sample"})
+    archive = read_archive(export_project(project, store, history=True))
+    saved = next(asset for asset in archive.assets if asset.asset_id == model.asset_id)
+    assert "password" not in saved.items[0].config
+    assert archive.histories[model.asset_id] == [{}]
+
+
+def test_pending_question_and_history_round_trip_with_credentials_masked(dev):
+    project, store, _ = dev
+    url = "postgresql://user:example@host/db"
+    model = _asset(store, "ana", f"Sales on {url}", api_key="example")
+    model.turns.append(AssetTurn("t1", question=f"Read {url}?", status="pending"))
+    store.save_asset(model)
+    store.append_history(model.asset_id, {"question": f"Read {url}?"})
+    archive = read_archive(export_project(project, store, history=True))
+    saved = next(asset for asset in archive.assets if asset.asset_id == model.asset_id)
+    masked = "postgresql://user:***@host/db"
+    assert saved.turns[0].question == f"Read {masked}?"
+    assert saved.title == f"Sales on {masked}"
+    assert "api_key" not in saved.items[0].config
+    assert archive.histories[model.asset_id] == [{"question": f"Read {masked}?"}]
+    assert saved.title in {asset["title"] for asset in archive.manifest["assets"]}
 
 
 def test_strip_secrets_keeps_references_and_plain_values():
@@ -350,6 +382,14 @@ class TestImport:
                 MemoryAssetStore(),
                 secrets={"ai.providers.openrouter.api_key": "sk-plain"},
             )
+
+    def test_merge_reports_missing_provider_secrets(self, dev, tmp_path):
+        project, store, _ = dev
+        target = _project(tmp_path / "prod", "ai:\n  default: openai:gpt-6-luna\n")
+        plan = plan_import(
+            export_project(project, store), target, MemoryAssetStore(), policy="keep_both"
+        )
+        assert plan.secrets_needed() == ["ai.providers.openrouter.api_key"]
 
     def test_missing_secrets_and_sources_are_reported(self, dev, tmp_path):
         project, store, _ = dev
@@ -613,6 +653,73 @@ class TestArchiveChecks:
         with pytest.raises(ArchiveError, match="sources that is not a list"):
             read_archive(self._with_manifest(data, sources="dev_db"))
 
+    def test_only_theme_images_are_imported(self, dev, tmp_path):
+        project, store, _ = dev
+        data = export_project(project, store)
+        extra = self._replace(data, "files/extra.svg", b"<svg/>")
+        with pytest.raises(ArchiveError, match="theme"):
+            read_archive(self._with_manifest(extra, files=["extra.svg"]))
+        with pytest.raises(ArchiveError, match="image"):
+            read_archive(self._replace(data, "files/logo.svg", b"not an image"))
+        target = _project(tmp_path / "prod", "")
+        (tmp_path / "prod" / "logo.svg").mkdir()
+        with pytest.raises(ArchiveError):
+            plan_import(data, target, MemoryAssetStore())
+
+    def test_apply_refuses_a_symlink_added_after_planning(self, dev, tmp_path):
+        project, store, _ = dev
+        target = _project(tmp_path / "prod", "")
+        target_store = MemoryAssetStore()
+        plan = plan_import(
+            export_project(project, store), target, target_store, policy="overwrite"
+        )
+        outside = tmp_path / "outside.svg"
+        outside.write_text("original")
+        logo = tmp_path / "prod" / "logo.svg"
+        try:
+            logo.symlink_to(outside)
+        except OSError as exc:
+            pytest.skip(f"Symlinks not available: {exc}")
+        result = apply_import(plan, target, target_store)
+        assert any(
+            row.key == "file:logo.svg" and "destination" in msg for row, msg in result.failed
+        )
+        assert logo.is_symlink() and outside.read_text() == "original"
+
+    def test_total_expanded_size_is_bounded(self, dev, monkeypatch):
+        project, store, _ = dev
+        data = export_project(project, store)
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            limit = sum(entry.file_size for entry in archive.infolist()) - 1
+        monkeypatch.setattr("panel_flowdash.project_archive.MAX_ARCHIVE_BYTES", limit)
+        with pytest.raises(ArchiveError, match="bytes"):
+            read_archive(data)
+
+    def test_entry_read_is_bounded_even_if_size_is_underreported(self, dev, monkeypatch):
+        project, store, _ = dev
+        data = export_project(project, store)
+        original = zipfile.ZipFile.open
+
+        def open_entry(archive, info, *args, **kwargs):
+            if info.filename == "files/logo.svg":
+                assert info.file_size == 6
+                return io.BytesIO(b"<svg/> ")
+            return original(archive, info, *args, **kwargs)
+
+        monkeypatch.setattr(zipfile.ZipFile, "open", open_entry)
+        monkeypatch.setattr("panel_flowdash.project_archive.MAX_FILE_BYTES", 6)
+        with pytest.raises(ArchiveError, match="larger than 6 bytes"):
+            read_archive(data)
+
+    def test_manifest_size_is_bounded(self, dev, monkeypatch):
+        from panel_flowdash import project_archive
+
+        project, store, _ = dev
+        data = export_project(project, store)
+        monkeypatch.setattr(project_archive, "MAX_MANIFEST_BYTES", 16, raising=False)
+        with pytest.raises(ArchiveError, match=r"manifest\.json in the archive is larger"):
+            read_archive(data)
+
     def test_only_the_listed_files_are_read_and_large_ones_refused(self, dev, monkeypatch):
         from panel_flowdash import project_archive
 
@@ -769,6 +876,23 @@ class TestAdminSection:
         page = app._admin_view(f"{ADMIN_ROUTE}/transfer")
         assert "transfer" in page.sections
         return page.view("transfer")
+
+    def test_download_masks_credentials_in_questions_and_filenames(self, sections, tmp_path):
+        from panel_flowdash.admin import ADMIN_ROUTE
+
+        store = MemoryAssetStore()
+        url = "postgresql://user:example@host/db"
+        model = store.create_asset("ana", f"Sales on {url}")
+        model.turns.append(AssetTurn("t1", question=f"Read {url}?", status="pending"))
+        store.save_asset(model)
+        app = self._app(tmp_path, store)
+        view = app._admin_view(f"{ADMIN_ROUTE}/assets").view("assets")
+        app._downloader.transfer = lambda **kwargs: None
+        assert view.download([model.asset_id])
+        assert "example" not in app._downloader.filename
+        text = app._downloader.callback().getvalue()
+        assert "Read postgresql://user:***@host/db?" in text
+        assert "example" not in text
 
     def test_export_then_import_with_a_dry_run_first(self, sections, tmp_path):
         dev_store = MemoryAssetStore()

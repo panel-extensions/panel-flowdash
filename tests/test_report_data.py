@@ -128,6 +128,28 @@ def _refusal(ops, text):
 
 
 class TestCatalogue:
+    def test_arrow_table_appears_in_catalogue(self, ops, monkeypatch):
+        import pyarrow as pa
+
+        from panel_flowdash.agent import report_data
+
+        table = pa.table({"total": range(8)})
+        monkeypatch.setattr(report_data, "output_value", lambda *a: table)
+        assert "{{ q.data.total }}" in report_catalogue(ops)
+
+    async def test_template_accepts_queryable_columns(self, ops, monkeypatch):
+        from panel_flowdash.templates import DataBinding, data_columns
+
+        async def sample(*args, **kwargs):
+            return {
+                "nodes": {
+                    "data": {"outputs": {"data": {"type": "Table", "columns": {"total": "Int64"}}}}
+                }
+            }
+
+        monkeypatch.setattr(DashboardOps, "preview_async", sample)
+        assert await data_columns(ops.editor, DataBinding("D/query")) == {"total": "Int64"}
+
     def test_data_outputs_are_judged_by_value(self, ops):
         assert [port for port, _ in data_outputs(ops, "q")] == ["data", "count"]
         assert data_outputs(ops, "f") == [] and data_outputs(ops, "chart") == []

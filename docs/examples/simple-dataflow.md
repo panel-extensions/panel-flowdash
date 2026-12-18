@@ -11,7 +11,7 @@ flowdash serve examples/simple_dataflow
 
 ![A dashboard with the Category Selector wired to the Category Display, and an Item Counter](../assets/images/gallery/simple_dataflow.webp)
 
-The project ships no dashboards. Create one from **New dashboard**, add the
+The project ships no dashboards. Choose **Dashboards** in the rail, then **New dashboard**. Name it, click **Create dashboard**, select **Dataflow** and add the
 three components from the palette and draw an edge from the selector's
 `category` output to the display's `category` input. Until then the display
 shows a placeholder saying it needs a category; once wired it follows the
