@@ -575,7 +575,7 @@ def from_holoviews(
     ``Bars``, and the rows' positions otherwise, which filters refuse. A
     Lasso supplies a polygon in data coordinates. Pass ``viewport=(x_range,
     y_range, width, height)`` to simplify it to one pixel. Otherwise the
-    tolerance is one thousandth of the gesture's extent on each axis.
+    tolerance is 0.5% of the gesture's extent on each axis.
     Use :func:`from_geometry` for plain Bokeh geometry events. SelectionXY
     supplies ranges or explicit categories. For a ``DynamicMap``, the element
     it shows last is used, and for an ``Overlay`` its layer, if the layers

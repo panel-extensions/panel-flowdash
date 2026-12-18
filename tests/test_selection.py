@@ -441,8 +441,10 @@ def test_link_stream_simplifies_lasso_without_viewport(monkeypatch, bounds):
     monkeypatch.setattr(points, "dframe", lambda: pytest.fail("read source rows"))
     stream = hv.streams.Lasso(source=points)
     link = SelectionLink().link_stream(stream)
-    angles = np.linspace(0, 2 * np.pi, 600, endpoint=False)
-    stream.event(geometry=np.column_stack((1 + np.cos(angles), 1 + np.sin(angles))))
+    angles = np.linspace(0, 2 * np.pi, 1200, endpoint=False)
+    radius = 200 + 16 * np.sin(3 * angles + 1) + 8 * np.sin(11 * angles)
+    pixels = 200 + radius[:, None] * np.column_stack((np.cos(angles), np.sin(angles)))
+    stream.event(geometry=np.round(pixels) * 0.005)
     (predicate,) = link.value.predicates
     (ring,) = predicate.values[0].rings
     assert 8 < len(ring) - 1 < 100
@@ -476,7 +478,7 @@ def test_noisy_lasso_keeps_the_main_region():
     (predicate,) = selection.predicates
     points = pd.DataFrame({"x": [400, 50], "y": [400, 400]})
     assert predicate.mask(points).tolist() == [True, False]
-    pixel_area = np.prod(np.ptp(path, axis=0) / 1000)
+    pixel_area = np.prod(np.ptp(path, axis=0) / 200)
     assert all(Polygon(ring).geometry.area >= pixel_area for ring in predicate.values[0].rings)
 
 
@@ -492,6 +494,19 @@ def test_figure_eight_lasso_selects_both_lobes(viewport):
     assert Selection.from_dict(selection.to_dict()) == selection
     with pytest.raises(ValueError, match="cross"):
         Polygon(path)
+
+
+@pytest.mark.parametrize("seed", [16, 37, 48])
+@pytest.mark.parametrize("skew", [False, True])
+def test_crossed_lasso_keeps_touching_lobes_in_data_coordinates(seed, skew):
+    path = np.random.default_rng(seed).normal(size=(100, 2)).cumsum(axis=0)
+    if skew:
+        path = path * [0.013, 1700] + [1e5, -3]
+    selection = from_geometry({"type": "poly", "x": path[:, 0], "y": path[:, 1]}, "x", "y")
+    assert not selection.unsupported
+    (predicate,) = selection.predicates
+    assert len(predicate.values[0].rings) > 1
+    assert Selection.from_dict(selection.to_dict()) == selection
 
 
 def test_datashader_geometry_uses_vertices_not_indices():

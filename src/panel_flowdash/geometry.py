@@ -137,7 +137,7 @@ def shape_from_dict(data):
         raise ValueError("Malformed selection shape.") from exc
 
 
-def simplify_lasso(points, x_range=None, y_range=None, width=1000, height=1000) -> Polygon | None:
+def simplify_lasso(points, x_range=None, y_range=None, width=200, height=200) -> Polygon | None:
     """Simplify a lasso to one pixel, using the gesture's extent for unknown ranges.
 
     Crossings split the path into lobes. Only exterior rings are kept, so holes
@@ -163,26 +163,25 @@ def simplify_lasso(points, x_range=None, y_range=None, width=1000, height=1000) 
     scale = np.divide(spans, [width, height])
     if not np.all(np.isfinite(scale) & (scale > 0)):
         raise ValueError("A lasso needs nonzero axis ranges and positive plot dimensions.")
-    screen = shapely.Polygon(points / scale)
-    vertices = dict(zip(screen.exterior.coords, points, strict=False))
-    if not screen.is_valid:
+    # Simplify the pointer path before splitting crossings into separate lobes.
+    screen = points / scale
+    path = shapely.LineString(screen).simplify(1, preserve_topology=False)
+    if len(path.coords) < 3:
+        return None
+    # Compute intersections in data coordinates. Rescaling touching lobes
+    # separately can turn a shared vertex into an overlap through rounding.
+    vertices = dict(zip(map(tuple, screen), points, strict=True))
+    polygon = shapely.Polygon([vertices[p] for p in path.coords])
+    if not polygon.is_valid:
         # make_valid can return a collection containing both a MultiPolygon
         # and line segments where the pointer retraced its path.
-        parts = shapely.get_parts(shapely.get_parts(shapely.make_valid(screen)))
-        screen = shapely.union_all(
+        parts = shapely.get_parts(shapely.get_parts(shapely.make_valid(polygon)))
+        polygon = shapely.union_all(
             [shapely.Polygon(p.exterior) for p in parts if isinstance(p, shapely.Polygon)]
         )
-    parts = [part for part in shapely.get_parts(screen.simplify(1)) if part.area >= 1]
-    if not parts:
-        return None
-    if len(parts) > 1:
-        # Simplification can leave a small lobe inside another exterior ring.
-        parts = shapely.get_parts(shapely.union_all([shapely.Polygon(p.exterior) for p in parts]))
-    rings = []
-    for part in parts:
-        # Preserve the original coordinates except at new intersections.
-        rings.append([vertices[p] if p in vertices else p * scale for p in part.exterior.coords])
-    return Polygon(rings)
+    pixel_area = scale[0] * scale[1]
+    rings = [list(p.exterior.coords) for p in shapely.get_parts(polygon) if p.area >= pixel_area]
+    return Polygon(rings) if rings else None
 
 
 def within_mask(shape: Shape, x, y):

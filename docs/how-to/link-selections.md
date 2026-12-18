@@ -213,8 +213,8 @@ For HoloViews, pass the stream and the element it selects on:
   `SelectionXY` for explicit categories or ranges and `Lasso` for a polygon
   on two numeric dimensions. `from_holoviews` uses the stream's source if you
   omit the element. For a `DynamicMap`, it uses the last element shown.
-- **Lassos**: `link_stream` simplifies the path using one thousandth of the
-  gesture's extent on each axis.
+- **Lassos**: `link_stream` simplifies the path with a tolerance of 0.5% of
+  the gesture's extent on each axis.
   For a one-pixel tolerance at the current zoom, pass
   `viewport=(x_range, y_range, width, height)` to `from_holoviews`, with
   width and height in pixels. A figure eight selects both lobes. FlowDash
