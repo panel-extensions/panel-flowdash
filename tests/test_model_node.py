@@ -398,6 +398,9 @@ def test_the_app_gives_its_editor_the_models_and_the_ledger(tmp_path, monkeypatc
     assert service.entries["fn:luna"].person_limit == 2
     assert service.ledger is app._usage_ledger()
     assert service.label("fn:luna") == "Luna"
+    (tmp_path / PROJECT_FILE).write_text("ai:\n  models: [{id: 'fn:luna', person_limit: 1}]\n")
+    app._refresh_models()
+    assert service.entries["fn:luna"].person_limit == 1
 
 
 def test_the_node_is_a_builtin_component():

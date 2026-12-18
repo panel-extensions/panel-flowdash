@@ -309,7 +309,7 @@ _HIGHLIGHTS = """async ([count, brushes, priceRows]) => {
     const svg = new DOMParser().parseFromString(await view.toSVG(), 'image/svg+xml')
     const marks = [...svg.querySelectorAll('.role-mark [aria-label]')]
     const name = model.data.title
-    if (name === 'Prices' && priceRows && marks.length !== priceRows) return false
+    if (name === 'Prices' && marks.length !== priceRows) return false
     if (name === 'Layered' && marks.length !== count) return false
     charts[name] = marks.filter(m => +(m.getAttribute('opacity') ?? 1) > 0.25).length
     if (brushes.includes(name)) {
@@ -317,8 +317,15 @@ _HIGHLIGHTS = """async ([count, brushes, priceRows]) => {
       if (!brush || !/h[1-9]/.test(brush.getAttribute('d'))) return false
     }
   }
-  return charts.Revenue === count && charts.Prices === count
+  return charts.Revenue === count && charts.Prices === count &&
+    ('Trend' in charts || 'Layered' in charts)
 }"""
+
+
+def _wait_for_highlights(page, count, price_rows, *brushes):
+    wait_until(
+        lambda: page.evaluate(_HIGHLIGHTS, [count, brushes, price_rows]), page, timeout=8000
+    )
 
 
 @pytest.mark.parametrize("brush_second, filtered", [(False, False), (True, False), (True, True)])
@@ -364,7 +371,7 @@ def test_brushing_and_clearing_two_charts_independently(page, brush_second, filt
     assert 0 < len(selected) < len(FRAME)
     wait_until(lambda: len(table._last_frame) == len(selected), page)
     visible = len(selected) if filtered else len(FRAME)
-    page.wait_for_function(_HIGHLIGHTS, arg=[len(selected), ["Revenue"], visible], timeout=8000)
+    _wait_for_highlights(page, len(selected), visible, "Revenue")
     assert all(len(v._last_frame) == len(FRAME) for v in (chart, trend, prices))
     if brush_second:
         second_chart = prices if filtered else trend
@@ -378,19 +385,17 @@ def test_brushing_and_clearing_two_charts_independently(page, brush_second, filt
         subset = second_chart.selection.predicates[0].values
         overlap = set(selected).intersection(subset)
         assert 0 < len(overlap) < len(selected)
-        page.wait_for_function(
-            _HIGHLIGHTS,
-            arg=[len(overlap), ["Revenue", "Prices" if filtered else "Trend"], visible],
-            timeout=8000,
+        _wait_for_highlights(
+            page, len(overlap), visible, "Revenue", "Prices" if filtered else "Trend"
         )
         assert set(table._last_frame["category"].to_list()) == overlap
         assert chart._pane is pane and original.is_visible()
         page.mouse.click(second["x"] + second["width"] * 0.25, y)
         wait_until(lambda: second_chart.selection.empty, page)
-        page.wait_for_function(_HIGHLIGHTS, arg=[len(selected), ["Revenue"]], timeout=8000)
+        _wait_for_highlights(page, len(selected), visible, "Revenue")
     page.mouse.click(plot["x"] + plot["width"] * 0.9, plot["y"] + plot["height"] / 2)
     wait_until(lambda: chart.selection.empty and len(table._last_frame) == len(FRAME), page)
-    page.wait_for_function(_HIGHLIGHTS, arg=[len(FRAME), [], len(FRAME)], timeout=8000)
+    _wait_for_highlights(page, len(FRAME), len(FRAME))
 
 
 @pytest.mark.parametrize(

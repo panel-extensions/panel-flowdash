@@ -15,7 +15,7 @@ example needs a network connection and a Parquet reader.
 
 ![A dashboard with the source and State Filter as controls, a turbine map, a capacity chart and a table](../assets/images/gallery/complex_dataflow.webp)
 
-The project ships no dashboards. Create one from **New dashboard**, add the
+The project ships no dashboards. Choose **Dashboards** in the rail, then **New dashboard**. Name it, click **Create dashboard**, select **Dataflow** and add the
 five components and wire them:
 
 ```

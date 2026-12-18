@@ -885,6 +885,25 @@ class TestEntraGroupOverage:
 
 
 class TestTrustedHeaderGroups:
+    def test_workspace_gate_sees_trusted_proxy_admin(self, tmp_path, monkeypatch):
+        from panel_flowdash.app import FlowDashApp
+        from panel_flowdash.project import Project
+        from panel_flowdash.users import installed_gate
+
+        path = tmp_path / "flowdash.yaml"
+        path.write_text("users:\n  access: invited\n")
+        monkeypatch.setattr(pn.config, "authorize_callback", None)
+        monkeypatch.setattr(pn.config, "oauth_provider", "github")
+        doc = _doc("127.0.0.1", {"X-Forwarded-Groups": "admins"})
+        with set_curdoc(doc), panel_session("alice@example.com", {}):
+            FlowDashApp.build_routes(
+                registry={},
+                project=Project(str(path)),
+                trusted_proxies=["127.0.0.1"],
+                auth_config=AuthConfig(group_header="X-Forwarded-Groups", admin_groups=["admins"]),
+            )
+            assert installed_gate().check({}, "alice@example.com").reason == "admin"
+
     def test_header_ignored_without_trusted_proxies(self, caplog):
         cfg = AuthConfig(group_header="X-Forwarded-Groups")
         doc = _doc("127.0.0.1", {"X-Forwarded-Groups": "admins,finance"})

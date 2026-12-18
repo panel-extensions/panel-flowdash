@@ -97,6 +97,12 @@ A `source`, `transform`, `view` or `widget` tag overrides this, for example
 for a data source whose inputs only tune the query:
 
 ```python
+import panel as pn
+import param
+
+from panel_flowdash import register
+
+
 @register(component=True, title="Wind Turbines Source", icon="storage", tags=["source"])
 class WindTurbines(pn.viewable.Viewer):
     n_rows = param.Integer(default=1000)
@@ -785,7 +791,12 @@ flowdash serve my_project/ --component-library my_library
 ```
 
 ```python
-FlowDashApp(project_dir="my_project/", component_libraries=["my_library"])
+from panel_flowdash import AssetStore
+from panel_flowdash.app import FlowDashApp
+
+app = FlowDashApp(
+    project_dir="my_project", store=AssetStore("my_project/assets.db"), component_libraries=["my_library"]
+)
 ```
 
 Each entry is a module name or `module:attribute`. A module offers what its

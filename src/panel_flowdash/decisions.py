@@ -32,6 +32,8 @@ from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 
+from panel_flowdash.ai import check_cost
+
 if t.TYPE_CHECKING:
     from panel_flowdash.model_node import ModelService
 
@@ -276,6 +278,7 @@ class DecisionContext:
         # fallbacks itself, so it checks only the node's cap (limits=False).
         from panel_flowdash.model_node import ModelRefused, dollars
 
+        check_cost(cost)
         self.calls += 1
         self.spent += cost or 0.0
         if self._record is not None:
@@ -391,7 +394,7 @@ async def llm_decide(
     """
     from pydantic import BaseModel, Field
 
-    from panel_flowdash.model_node import ModelRefused, response_cost
+    from panel_flowdash.model_node import ModelRefused, result_cost
 
     try:
         from pydantic_ai import Agent
@@ -425,17 +428,17 @@ async def llm_decide(
                 chosen, None, status="failed", node=context.node if context is not None else None
             )
             raise
-        cost = response_cost(result.response)
+        cost = result_cost(result)
         if context is not None:
             try:
-                context._count(chosen, result.response.usage, cost, limits=False)
+                context._count(chosen, result.usage, cost, limits=False)
             except ModelRefused:
                 # The last batch is paid for and completes the run, so its answers are kept.
                 if start + len(chunk) < len(request.items):
                     raise
                 context.refused = None
         else:
-            service.record(chosen, cost, usage=result.response.usage)
+            service.record(chosen, cost, usage=result.usage)
         by_item = {a.item: a for a in result.output.answers}
         share = None if cost is None else cost / len(chunk)
         for i in range(start, start + len(chunk)):

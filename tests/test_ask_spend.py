@@ -1,12 +1,14 @@
 """Ask runs (Explore, the Ask home, chats) count against the models' spend limits like the assistant's."""
 
 import getpass
+from types import SimpleNamespace
 
 import pytest
 
 pytest.importorskip("pydantic_ai")
 
 from panel_agents import ModelChoice
+from pydantic_ai.messages import ModelResponse
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 from pydantic_ai.models.test import TestModel
 
@@ -27,8 +29,8 @@ def env(monkeypatch):
     for name in ("FLOWDASH_AGENT_MODEL", "FLOWDASH_AGENT_MODELS"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr("panel_flowdash.app.resolve_identity", lambda _c: Identity(user=ME))
-    # FunctionModel reports no price, so every request costs COST.
-    monkeypatch.setattr("panel_agents.adapters.pydantic_ai._response_cost", lambda _r: COST)
+    # Give the audit log and the budget check the same price for the test models.
+    monkeypatch.setattr(ModelResponse, "cost", lambda self: SimpleNamespace(total_price=COST))
 
 
 class Models:

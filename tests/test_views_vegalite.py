@@ -350,6 +350,14 @@ def _render_marks(spec):
     return [group["items"] for group in groups if group["role"] == "mark"]
 
 
+def _render_linked_marks(view):
+    datasets = {
+        "__flowdash_brushes": pd.DataFrame(view._pane.brushes).to_dict("records"),
+        "__flowdash_filters": pd.DataFrame(view._pane.filters).to_dict("records"),
+    }
+    return _render_marks({**view._pane.object, "datasets": datasets})
+
+
 class TestVegaLiteView:
     def test_renders_across_backends_and_pushes_projection_and_limit(self):
         spec = {
@@ -569,6 +577,22 @@ class TestVegaLiteView:
                 {"field": "speed", "bin": {"step": 1}, "type": "quantitative"},
                 {"aggregate": "count"},
             ),
+            (
+                {"field": "speed", "bin": {"step": 0.1}, "type": "quantitative"},
+                {"aggregate": "count"},
+            ),
+            (
+                {"field": "offset", "bin": {"step": 0.1}, "type": "quantitative"},
+                {"aggregate": "count"},
+            ),
+            (
+                {"field": "speed", "bin": {"step": 0.2}, "type": "quantitative"},
+                {"aggregate": "count"},
+            ),
+            (
+                {"field": "speed", "bin": {"step": 2.5, "anchor": 0.3}, "type": "quantitative"},
+                {"aggregate": "count"},
+            ),
             ({"field": "kind", "type": "nominal", "sort": "-y"}, {"aggregate": "count"}),
             (
                 {
@@ -579,21 +603,39 @@ class TestVegaLiteView:
                 {"aggregate": "sum", "field": "amount"},
             ),
         ],
-        ids=["histogram", "fixed-step", "sorted-count", "sum"],
+        ids=[
+            "histogram",
+            "fixed-step",
+            "tenths",
+            "offset",
+            "fifths",
+            "anchored",
+            "sorted-count",
+            "sum",
+        ],
     )
     @pytest.mark.parametrize("brushed", [False, True])
-    def test_pushed_bars_match_vega_lite(self, x, y, brushed):
-        """An aggregate implies a quantitative scale even when the assistant omits type."""
-        data = pd.DataFrame(
-            {
-                "speed": [1.1, 1.3, 1.5, 2.1, 2.6, 4.0],
-                "kind": list("CCCBBA"),
-                "amount": [1, 3, 4, 2, 1, 1],
-                "keep": [True, True, True, True, False, True],
-            }
-        )
+    @pytest.mark.parametrize("backend", ["pandas", "duckdb"])
+    def test_pushed_bars_match_vega_lite(self, x, y, brushed, backend):
+        """Both layers should match Vega-Lite's bin edges, counts, sorting and scale."""
+        if "bin" in x:
+            data = pd.DataFrame(
+                {
+                    "speed": [i / 10 for i in range(31)] + [0.1],
+                    "offset": [i / 10 for i in range(17, 48)] + [1.8],
+                    "keep": [True] * 31 + [False],
+                }
+            )
+        else:
+            data = pd.DataFrame(
+                {
+                    "kind": list("CCCBBA"),
+                    "amount": [1, 3, 4, 2, 1, 1],
+                    "keep": [True, True, True, True, False, True],
+                }
+            )
         spec = {"mark": "bar", "encoding": {"x": x, "y": {**y, "title": "Vessels"}}}
-        view = VegaLite(data=data, spec=spec)
+        view = VegaLite(data=duckdb.from_df(data) if backend == "duckdb" else data, spec=spec)
         if brushed:
             view.__flowdash_apply_selections__([Selection((Predicate("keep", "eq", True),))])
         rendered = view._pane.object
@@ -613,8 +655,137 @@ class TestVegaLiteView:
         total, selected = bars(rendered)
         for actual, rows in ((total, data), (selected, data[data.keep] if brushed else data)):
             (expected,) = bars({**spec, "data": {"values": rows.to_dict("records")}})
-            assert actual == expected
-            assert all(bottom == 200 for _, _, bottom, _ in actual)
+            for bar, reference in zip(actual, expected, strict=True):
+                assert bar == pytest.approx(reference, abs=1e-10)
+                assert bar[2] == 200
+
+    @pytest.mark.parametrize(
+        ("axis", "sort", "measure", "time_unit"),
+        [
+            ("x", "-y", {"aggregate": "count"}, None),
+            ("x", {"op": "count", "order": "descending"}, {"aggregate": "count"}, None),
+            ("y", "x", {"aggregate": "sum", "field": "amount"}, None),
+            ("y", "-x", {"aggregate": "sum", "field": "amount"}, None),
+            ("y", {"encoding": "x", "order": "descending"}, {"aggregate": "count"}, None),
+            ("x", {"op": "sum", "field": "amount"}, {"aggregate": "count"}, None),
+            ("x", "-y", {"aggregate": "count"}, "month"),
+            ("x", "-y", {"aggregate": "count"}, {"unit": "month"}),
+        ],
+    )
+    @pytest.mark.parametrize("brushed", [False, True])
+    def test_client_bar_order_matches_unbrushed_vega_lite(
+        self, axis, sort, measure, time_unit, brushed
+    ):
+        """Both layers should rank whole groups by their totals before and after brushing."""
+        if time_unit:
+            # February has more rows, but January has the busiest day.
+            data = pd.DataFrame(
+                {
+                    "date": [
+                        "2024-03-10",
+                        "2024-02-10",
+                        "2024-02-11",
+                        "2024-02-12",
+                        "2024-01-10",
+                        "2024-01-10",
+                    ],
+                    "keep": [True, True, False, False, True, True],
+                }
+            )
+            group = {"field": "date", "type": "ordinal", "timeUnit": time_unit, "title": "Month"}
+        else:
+            data = pd.DataFrame(
+                {
+                    "kind": list("BBBBCCCDDA"),
+                    "amount": [4, 4, 4, 1, 3, 3, 3, 2, 2, 1],
+                    "keep": [False, False, False, True, True, True, True, False, True, True],
+                }
+            )
+            group = {"field": "kind", "type": "nominal"}
+        spec = {
+            "mark": "bar",
+            "encoding": {
+                axis: {**group, "sort": sort},
+                "y" if axis == "x" else "x": {**measure, "type": "quantitative"},
+            },
+        }
+        if not time_unit:
+            spec["encoding"]["tooltip"] = [group]  # Keep the aggregation in the browser.
+        if sort == "-x":
+            # The chart's own filter changes the order before the linked brush applies.
+            spec["transform"] = [{"filter": "datum.amount < 4"}]
+        view = VegaLite(data=data, spec=spec)
+        (plain,) = _render_marks({**spec, "data": {"values": data.to_dict("records")}})
+
+        def ordered_values(marks):
+            bars = sorted(marks, key=lambda bar: bar[axis])
+            if time_unit:
+                # vl_convert labels every ordinal month as "undefined".
+                return [int(bar["description"].split("Count of Records: ")[1]) for bar in bars]
+            return [bar["description"].split("kind: ")[1].split(";")[0] for bar in bars]
+
+        if brushed:
+            view.__flowdash_apply_selections__([Selection((Predicate("keep", "eq", True),))])
+        assert view._pane.brushes["active"] == [brushed]
+        background, foreground = _render_linked_marks(view)
+        if time_unit:
+            assert ordered_values(background) == ordered_values(plain) == [3, 2, 1]
+            assert ordered_values(foreground) == ([1, 2, 1] if brushed else [3, 2, 1])
+        else:
+            assert (
+                ordered_values(background) == ordered_values(foreground) == ordered_values(plain)
+            )
+        if brushed:
+            size = "height" if axis == "x" else "width"
+            assert sum(bar[size] for bar in foreground) < sum(bar[size] for bar in background)
+
+    def test_client_bars_rank_by_peer_filtered_totals(self):
+        """The peer filter reverses the order of the bars, but the chart's own brush must not."""
+        data = pd.DataFrame({"kind": list("AAABB"), "value": [1, 2, 3, 1, 1]})
+        spec = {
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "kind", "type": "nominal", "sort": "-y"},
+                "y": {"aggregate": "count", "type": "quantitative"},
+                "tooltip": [{"field": "kind", "type": "nominal"}],
+            },
+        }
+        view = VegaLite(data=data, spec=spec, filter_selections=True)
+        peer = Selection((Predicate("value", "eq", 1),), source="map")
+        own = Selection((Predicate("kind", "eq", "A"),), source=view.node_id())
+        view.__flowdash_apply_selections__([peer, own])
+        background, foreground = _render_linked_marks(view)
+        left, right = sorted(background, key=lambda bar: bar["x"])
+        assert left["height"] == 2 * right["height"]
+        assert [bar["x"] for bar in foreground] == [right["x"]]
+
+    @pytest.mark.parametrize("binning", [True, {}])
+    def test_sorted_client_bins_report_highlight_fallback(self, binning):
+        spec = {
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "year", "type": "ordinal", "bin": binning, "sort": "-y"},
+                "y": {"field": "capacity", "aggregate": "mean", "type": "quantitative"},
+            },
+        }
+        view = VegaLite(data=_sample_pandas(), spec=spec)
+        assert "bin" in view.highlight_fallback
+        assert "layer" not in view._pane.object
+
+    @pytest.mark.parametrize("derived", ["kind", "amount"])
+    def test_sorted_bars_with_derived_fields_report_highlight_fallback(self, derived):
+        spec = {
+            "mark": "bar",
+            "transform": [{"calculate": "datum.capacity", "as": derived}],
+            "encoding": {
+                "x": {"field": "kind", "type": "nominal", "sort": "-y"},
+                "y": {"field": "amount", "type": "quantitative", "aggregate": "sum"},
+            },
+        }
+        data = _sample_pandas().assign(kind="A", amount=1).drop(columns=derived)
+        view = VegaLite(data=data, spec=spec)
+        assert "sort" in view.highlight_fallback
+        assert "layer" not in view._pane.object
 
     @pytest.mark.parametrize(
         ("mark", "opacity"),
@@ -641,14 +812,7 @@ class TestVegaLiteView:
         if opacity:
             spec["encoding"]["opacity"] = opacity
         view = VegaLite(data=data, spec=spec)
-        chart = {
-            **view._pane.object,
-            "datasets": {
-                "__flowdash_brushes": [{"unit": 0, "active": False}],
-                "__flowdash_filters": [{"unit": 0, "active": False}],
-            },
-        }
-        *background, foreground = _render_marks(chart)
+        *background, foreground = _render_linked_marks(view)
         (expected,) = _render_marks({**spec, "data": {"values": data.to_dict("records")}})
         assert all(m["opacity"] == 0 for layer in background for m in layer)
         assert sorted((m["y"], m["opacity"]) for m in foreground) == sorted(
@@ -688,6 +852,20 @@ class TestVegaLiteView:
         view = VegaLite(data=native(_sample_pandas()), spec=spec)
         view.__flowdash_apply_selections__([Selection((Predicate("year", "eq", 2020),))])
         assert view._last_frame["__selected"].to_list() == expected
+
+    def test_decimal_histogram_counts_all_rows_in_duckdb(self):
+        """DECIMAL prices must be binned before the row limit applies."""
+        data = duckdb.sql("SELECT ((i % 300) / 10)::DECIMAL(10,2) AS price FROM range(3000) t(i)")
+        spec = {
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "price", "bin": True, "type": "quantitative"},
+                "y": {"aggregate": "count"},
+            },
+        }
+        view = VegaLite(data=data, spec=spec, row_limit=8)
+        assert view._last_frame["price"].to_list() == [0, 5, 10, 15, 20, 25]
+        assert view._last_frame["__total"].to_list() == [500] * 6
 
     def test_histogram_only_collects_bins_and_tests_rows_before_binning(self, monkeypatch):
         data = duckdb.sql("SELECT i % 20 AS speed FROM range(10000) t(i)")

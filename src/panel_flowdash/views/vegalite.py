@@ -1054,12 +1054,29 @@ def _selection_tuple(predicates, geo, temporal=()):
     return {"unit": [0], "fields": [fields], "values": [values], "active": [bool(fields)]}, missed
 
 
-def _highlight_spec(spec, *, filter_only=False):
-    # Vega-Lite drops unreferenced datasets at compile time. Look up the active
-    # bits so each predicate update invalidates the marks. Filter before any
-    # chart transforms so both the domain and any aggregates use matching rows.
-    aggregate = _aggregates(spec)
-    transforms = spec.pop("transform", [])
+def _layer_sort(encoding):
+    for axis, other in (("x", "y"), ("y", "x")):
+        group, measure = encoding.get(axis, {}), encoding.get(other, {})
+        if not group.get("field") or "aggregate" in group:
+            continue
+        sort = group.get("sort")
+        if sort in (other, f"-{other}"):
+            sort = {
+                "encoding": other,
+                "order": "descending" if sort.startswith("-") else "ascending",
+            }
+        if not isinstance(sort, dict):
+            continue
+        if sort.get("encoding") == other:
+            sort = {**sort, "op": measure.get("aggregate", "sum"), "field": measure.get("field")}
+        if "op" in sort:
+            return group, measure, sort
+    return None
+
+
+def _filter_spec(spec):
+    # Filter before the chart's transforms and shared sort keys, even when
+    # the chart cannot display a separate highlight layer.
     spec["transform"] = [
         {"calculate": "0", "as": "__fd_key"},
         {
@@ -1068,19 +1085,56 @@ def _highlight_spec(spec, *, filter_only=False):
             "as": ["__fd_filter"],
         },
         {"filter": f"!datum.__fd_filter || vlSelectionTest('{_FILTERS}', datum)"},
+        *spec.get("transform", []),
     ]
-    if filter_only:
-        spec["transform"].extend(transforms)
-        return
+
+
+def _highlight_spec(spec, columns) -> str | None:
+    aggregate = _aggregates(spec)
+    encoding = spec.setdefault("encoding", {})
+    transforms = spec.get("transform", [])
+    shared = []
+    if aggregate and (layer_sort := _layer_sort(encoding)):
+        group, measure, sort = layer_sort
+        if "bin" in group and group["bin"] is not False:
+            return "Cannot highlight a chart sorted by a measure on a binned axis."
+        derived = _extract_as_keys(transforms)
+        if derived.intersection((group["field"], measure.get("field"), sort.get("field"))) or any(
+            "filter" not in step and "calculate" not in step for step in transforms
+        ):
+            return "Cannot highlight a sorted chart with these data transforms."
+        # Vega-Lite unions the layers' domains. Compute one sort key per group
+        # before the brush filter, so selected rows never count twice.
+        shared.extend(transforms)
+        used = derived.union(columns)
+        groupby = group["field"]
+        if unit := group.get("timeUnit"):
+            # Rank the displayed periods, not the individual timestamps within them.
+            period = "__fd_period"
+            while period in used or f"{period}_end" in used:
+                period += "_"
+            shared.append({"timeUnit": unit, "field": groupby, "as": period})
+            groupby = period
+        name = "__fd_order"
+        while name in used:
+            name += "_"
+        key = {"op": sort["op"], "as": name}
+        if sort.get("field") and sort["op"] != "count":
+            key["field"] = sort["field"]
+        shared.append({"joinaggregate": [key], "groupby": [groupby]})
+        group["sort"] = {"op": "max", "field": name, "order": sort.get("order", "ascending")}
+        transforms = []
+    # Vega-Lite drops unreferenced datasets at compile time. Look up the active
+    # bit so a change to the single selection tuple also invalidates the marks.
     selected = f"!datum.__fd_active || vlSelectionTest('{_BRUSHES}', datum)"
-    spec["transform"].append(
+    spec["transform"] = [
+        *shared,
         {
             "lookup": "__fd_key",
             "from": {"data": {"name": _BRUSHES}, "key": "unit", "fields": ["active"]},
             "as": ["__fd_active"],
-        }
-    )
-    encoding = spec.setdefault("encoding", {})
+        },
+    ]
     if not aggregate and _get_mark_type(spec) not in ("line", "area", "trail"):
         spec["transform"].extend(transforms)
         # Leave the fallback to Vega-Lite so mark and theme opacity still apply.
@@ -1365,8 +1419,10 @@ class VegaLite(ChartView):
                 self.highlight_fallback = (
                     "This aggregation cannot be pushed down and exceeds the row limit."
                 )
+            if not self.highlight_fallback:
+                self.highlight_fallback = _highlight_spec(full_spec, drawn_frame.columns)
             if not (self._truncated and self.highlight_fallback):
-                _highlight_spec(full_spec, filter_only=bool(self.highlight_fallback))
+                _filter_spec(full_spec)
         if is_geodataframe(native):
             features = geometry_to_geojson(native, clockwise=True)["features"]
             encoded = {**full_spec, "data": {"values": features}}

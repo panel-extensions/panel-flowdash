@@ -52,6 +52,7 @@ def test_reading_the_usage_of_a_project_with_none_yet_creates_nothing(cwd):
     ledger = app._usage_ledger()
     assert ledger.people() == {}
     assert ledger.spent("openai:gpt-5") == 0.0
+    assert ledger.person_spent("openai:gpt-5", "ada") == 0.0
     assert ledger.preference("ada", "home") is None
     assert ledger.admin_log() == []
     assert list(cwd.iterdir()) == []

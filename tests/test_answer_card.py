@@ -255,7 +255,8 @@ async def _asked(store, monkeypatch, calls=CHART_CALLS, kind=CHAT_KIND, question
     feed.shown = True
     runner = app._agent_session.explore_runner
     await runner.run(question or "How much new capacity came online each year since 2010?")
-    feed.sync()
+    # RunFinished reaches the feed before the runner records the answers.
+    assert feed._cards, "The answer should appear without a manual feed sync"
     ((run, node),) = list(feed._cards)
     return app, feed, feed.answer_card(run, node), run
 

@@ -713,7 +713,13 @@ def _decode_revision(value: Any) -> int | None:
 
 
 #: The store methods that change what is derived from the stored assets, such as their lineage.
-CHANGING_METHODS = ("save_asset", "delete_asset", "rename_asset", "set_owner")
+CHANGING_METHODS = (
+    "save_asset",
+    "delete_asset",
+    "delete_asset_unless_discussed",
+    "rename_asset",
+    "set_owner",
+)
 
 
 #: How many recent changes a store remembers by asset id, so what is derived
@@ -1625,7 +1631,7 @@ class AssetStore(BaseAssetStore):
         try:
             yield conn
             conn.commit()
-        except Exception:
+        except BaseException:
             conn.rollback()
             raise
 
@@ -1756,6 +1762,11 @@ class AssetStore(BaseAssetStore):
     def replace_history(self, asset_id: str, records: list[dict[str, Any]]) -> None:
         with self._get_conn() as conn:
             conn.execute("DELETE FROM asset_history WHERE asset_id = ?", (asset_id,))
+            if (
+                conn.execute("SELECT 1 FROM assets WHERE asset_id = ?", (asset_id,)).fetchone()
+                is None
+            ):
+                return
             conn.executemany(
                 "INSERT INTO asset_history (asset_id, record_json) VALUES (?, ?)",
                 [(asset_id, json.dumps(record)) for record in records],
@@ -1775,6 +1786,11 @@ class AssetStore(BaseAssetStore):
             if not conn.in_transaction:
                 # Taken before reading, so no other connection appends in between.
                 conn.execute("BEGIN IMMEDIATE")
+            if (
+                conn.execute("SELECT 1 FROM assets WHERE asset_id = ?", (asset_id,)).fetchone()
+                is None
+            ):
+                return []
             rows = conn.execute(
                 "SELECT record_json FROM asset_history WHERE asset_id = ? ORDER BY seq",
                 (asset_id,),
@@ -1990,6 +2006,8 @@ class AssetStore(BaseAssetStore):
             if cursor.rowcount > 0:
                 conn.execute("DELETE FROM asset_history WHERE asset_id = ?", (asset_id,))
                 conn.execute("DELETE FROM asset_comments WHERE asset_id = ?", (asset_id,))
+        if cursor.rowcount:
+            self._invalidate_cache(asset_id)
         return cursor.rowcount > 0
 
     def set_owner(self, asset_id: str, owner: str) -> bool:

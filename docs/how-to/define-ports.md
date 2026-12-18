@@ -6,6 +6,15 @@ compile-time validation and `param.watch` for runtime propagation.
 
 ---
 
+The examples below use these imports:
+
+```python
+import panel as pn
+import param
+
+from panel_flowdash import register
+```
+
 ## Port declarations in `@register`
 
 ### String shorthand

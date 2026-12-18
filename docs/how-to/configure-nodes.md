@@ -281,7 +281,7 @@ that it names a column of one of the node's inputs:
 
 ```python
 @register(component=True, config=["column"])
-class Histogram(Viewer):
+class Histogram(pn.viewable.Viewer):
     data = param.DataFrame(default=None, allow_None=True)
     column = param.String(default="", metadata={"flowdash": {"choices": "columns", "of": "data"}})
 ```
@@ -309,7 +309,7 @@ def choices(config, inputs):
     }
 
 @register(component=True, config=["table", "title"], config_choices=choices)
-class TableView(Viewer):
+class TableView(pn.viewable.Viewer):
     source = param.Parameter()
     table = param.String(default="")
     title = param.String(default="")
@@ -353,7 +353,7 @@ sql = param.String(default="", metadata={"flowdash": {"widget": "code", "languag
 The field is edited in the code panel, highlighted for the `language` (any
 language Panel's `CodeEditor` knows, e.g. `sql`, `python`, `markdown` or
 `json`; `text` without one), and applied on Run, so a `check_config` runs once
-per edit. The code panel sits under the canvas in the Dataflow and Split tabs,
+per edit. The code panel sits below the canvas, including in split view,
 or in the sidecar's Spec tab, which the panel's "Open in sidecar" and "Open
 below the canvas" buttons switch between; the browser remembers the choice. In
 the Layout tab, and in windows narrower than 960 pixels, it is always in the
@@ -365,9 +365,11 @@ few highlighted lines whose Edit button opens the code panel. In a JSON schema t
 The code panel's Format button (Shift+Alt+F) lays out specs, as YAML or JSON,
 and JSON code fields. Other languages get it once they have a formatter: a function from the
 text to the formatted text, raising if it cannot format it. Register one for a
-language, or give a single field its own with `"formatter"`:
+language, or give a single field its own with `"formatter"`. For this example,
+install `sqlglot` with `python -m pip install sqlglot`:
 
 ```python
+import param
 import sqlglot
 
 from panel_flowdash.ui import register_formatter
