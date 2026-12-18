@@ -21,9 +21,11 @@ from collections.abc import Mapping
 import narwhals as nw
 import panel as pn
 import param
+from bokeh.events import DocumentReady
+from bokeh.models import CustomJS
 from panel.custom import JSComponent
 
-from panel_flowdash.queryable import ColumnMeta, Queryable, _unwrap_scalar
+from panel_flowdash.queryable import ColumnMeta, NarwhalsQueryable, Queryable, _unwrap_scalar
 from panel_flowdash.ui.compiled import AssetSheet, stylesheet
 from panel_flowdash.views._geo import (
     LATITUDE_NAMES,
@@ -31,6 +33,7 @@ from panel_flowdash.views._geo import (
     geometry_to_geojson,
     is_geodataframe,
 )
+from panel_flowdash.views._resident import PREDICATE_TESTS
 from panel_flowdash.views.base import (
     SpecView,
     frame_to_records,
@@ -222,6 +225,27 @@ _GLOBALS = frozenset(
 )
 _FEATURE_KEYS = frozenset({"properties", "geometry", "type", "id"})
 _TEMPLATE = re.compile(r"\{([^{}]+)\}")
+
+
+_HIGHLIGHT_LAYERS = (
+    PREDICATE_TESTS
+    + """
+const plot = control
+// Panel has already expanded the local column sources into layer records.
+// Keep the full layers for the next brush and never sync those records back.
+if (plot.layers !== plot._highlighted) plot._original = plot.layers
+if (!plot._original || (!tests.length && !plot._highlighted)) return
+const layers = !tests.length ? plot._original : plot._original.flatMap((layer, i) => {
+  const rows = layer.data
+  const data = rows.features ? {...rows, features: rows.features.filter(f => tests.every(test => test(f.properties)))}
+                             : rows.filter(row => tests.every(test => test(row)))
+  return [{...layer, opacity: (layer.opacity ?? 1)*0.25},
+          {...layer, id: '__selected_' + i, data}]
+})
+plot._highlighted = layers
+plot.setv({layers}, {sync: false})
+"""
+)
 
 
 def layer_type(layer: Mapping[str, t.Any]) -> str | None:
@@ -643,6 +667,15 @@ def map_summary(spec: Mapping[str, t.Any], frame: t.Any, truncated: bool = False
     return text
 
 
+class _LinkedDeck(pn.pane.DeckGL):
+    def _get_model(self, *args, **kwargs):
+        model = super()._get_model(*args, **kwargs)
+        update = CustomJS(args={"control": model}, code=_HIGHLIGHT_LAYERS)
+        model.js_on_change("tags", update)
+        model.js_on_event(DocumentReady, update)
+        return model
+
+
 class WebGLGuard(JSComponent):
     """Lightweight browser-side WebGL availability check shown only when WebGL is unavailable."""
 
@@ -705,6 +738,8 @@ class DeckGL(SpecView):
 
     themed = True
     _empty = "No map yet"
+
+    highlight_selections = True
 
     def __init__(self, **params: t.Any) -> None:
         self._dark: bool | None = None
@@ -774,13 +809,14 @@ class DeckGL(SpecView):
         color = SCHEME_COLORS.get(self._color_scheme() or "", SCHEME_COLORS["tableau10"])
         layers = rendered_spec.get("layers") or []
         for layer in layers:
-            for prop in COLOR_PROPS.get(layer_type(layer) or "", ()):
+            kind = layer_type(layer) or ""
+            for prop in COLOR_PROPS.get(kind, ()):
                 layer.setdefault(prop, color)
         data = self._layer_data(frame, layers)
         for layer in layers:
             layer["data"] = data
 
-        pane = pn.pane.DeckGL(
+        pane = _LinkedDeck(
             rendered_spec,
             tooltips=tooltip,
             sizing_mode="stretch_both",
@@ -801,6 +837,13 @@ class DeckGL(SpecView):
         wrapper.param.watch(_follow, "dark_theme")
         self._follow_theme(bool(wrapper.dark_theme))
         return wrapper
+
+    def _highlight(self, predicates):
+        if self._pane is None or self._last_frame is None:
+            return {}
+        prepared, errors = NarwhalsQueryable(self._last_frame)._prepare_predicates(predicates)
+        self._pane.tags = [p.to_dict() for p, _ in prepared]
+        return {e.column: e.reason for e in errors}
 
     def _follow_theme(self, dark: bool) -> None:
         self._dark = dark

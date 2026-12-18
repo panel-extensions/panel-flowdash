@@ -380,6 +380,19 @@ def dashboard_schema(
                     },
                 },
             },
+            "selections": {
+                "type": "array",
+                "description": "Linked selection groups. Without groups, all dashboard views are linked.",
+                "items": {
+                    "type": "object",
+                    "patternProperties": _EXTENSIONS,
+                    "additionalProperties": False,
+                    "properties": {
+                        "group": {"type": "string", "pattern": "\\S"},
+                        "exclude": {"type": "array", "items": names},
+                    },
+                },
+            },
             "filters": {
                 "type": "array",
                 "description": (

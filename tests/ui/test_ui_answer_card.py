@@ -76,20 +76,14 @@ def _chat(store, title="Capacity"):
     return store.create_asset(resolve_identity().user, title, kind=CHAT_KIND)
 
 
-def _ask(page, apps, question="How much new capacity came online each year since 2010?"):
+def _ask(page, question="How much new capacity came online each year since 2010?"):
     explore = page.locator(".flowdash-explore")
     expect(explore).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     composer = explore.locator("textarea").first
     composer.fill(question)
     composer.press("Enter")
-    runner = apps[0]._agent_session.explore_runner
-    wait_until(
-        lambda: bool(runner.state.runs) and not runner.state.running,
-        page,
-        timeout=AGENT_RUN_TIMEOUT,
-    )
-    card = page.locator(".answer-card").last
-    expect(card).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    card = page.locator(".pa-answer-card-inner")
+    expect(card).to_be_visible(timeout=AGENT_RUN_TIMEOUT)
     return card
 
 
@@ -102,7 +96,7 @@ def test_a_chart_answer_has_a_title_caption_and_chart_data_sql_tabs(page, scheme
     page.set_viewport_size({"width": 1440, "height": 900})
     _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True,
            page_options={"dark_theme": scheme == "dark"})  # fmt: skip
-    card = _ask(page, apps)
+    card = _ask(page)
 
     expect(card.locator(".pa-answer-card-title")).to_have_text("New capacity by year online")
     expect(card.locator(".pa-answer-card-caption")).to_have_text(
@@ -152,7 +146,7 @@ def test_a_table_answer_shows_only_data_and_sql_tabs(page):
     apps = []
     page.set_viewport_size({"width": 1440, "height": 900})
     _serve(page, store, f"/asset/{chat.asset_id}", apps, calls=TABLE_VIEW_CALLS, chats=True)
-    card = _ask(page, apps)
+    card = _ask(page)
 
     tabs = card.locator(".pa-answer-card-tabs")
     expect(tabs.get_by_role("button")).to_have_text(["Data", "SQL"])
@@ -174,7 +168,7 @@ def test_an_answer_card_is_raised_off_the_page_and_its_content_sits_on_it(page, 
     page.set_viewport_size({"width": 1440, "height": 900})
     _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True,
            page_options={"dark_theme": scheme == "dark"})  # fmt: skip
-    card = _ask(page, apps)
+    card = _ask(page)
 
     page_bg = shown_background(page.locator("body"))
     cell = shown_background(page.locator(".artifact-cell", has=card).last)
@@ -201,7 +195,7 @@ def test_add_to_opens_a_menu_upwards_then_adds_and_undoes_from_the_snackbar(page
     apps = []
     page.set_viewport_size({"width": 1440, "height": 900})
     _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True)
-    card = _ask(page, apps)
+    card = _ask(page)
 
     add = card.get_by_role("button", name="Add to…")
     add.click()
@@ -240,7 +234,7 @@ def test_refine_puts_the_card_in_the_composer_and_the_follow_up_builds_on_it(pag
     page.set_viewport_size({"width": 1440, "height": 900})
     calls = {"2015": FOLLOW_UP_CALLS, "": TABLE_CALLS}
     _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True, calls=calls)
-    card = _ask(page, apps, "Turbines since 2010 by year")
+    card = _ask(page, "Turbines since 2010 by year")
     expect(card.locator(".pa-answer-card-title")).to_have_text("Turbines since 2010 by year")
     # A table answer shows its rows first.
     expect(card.locator(".pa-answer-card-data")).to_contain_text("Year online")
@@ -251,12 +245,9 @@ def test_refine_puts_the_card_in_the_composer_and_the_follow_up_builds_on_it(pag
     textarea = composer.locator("textarea").first
     textarea.fill("Only since 2015")
     textarea.press("Enter")
-    runner = apps[0]._agent_session.explore_runner
-    wait_until(lambda: len(runner.state.runs) >= 2 and not runner.state.running, page,
-               timeout=AGENT_RUN_TIMEOUT)  # fmt: skip
-    follow_up = page.locator(".answer-card").last
+    follow_up = composer.locator(".pa-answer-card-inner").nth(1)
     expect(follow_up.locator(".pa-answer-card-builds-on")).to_contain_text(
-        "Builds on Turbines since 2010 by year"
+        "Builds on Turbines since 2010 by year", timeout=AGENT_RUN_TIMEOUT
     )
 
 
@@ -268,7 +259,7 @@ def test_on_a_phone_add_to_opens_a_sheet_and_the_tabs_move_into_the_menu(page):
     apps = []
     page.set_viewport_size({"width": 390, "height": 844})
     _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True)
-    card = _ask(page, apps)
+    card = _ask(page)
     expect(card.locator(".pa-answer-card-tabs")).to_be_hidden()
     expect(card.locator(".pa-answer-card-copy")).to_be_hidden()
     card.get_by_role("button", name="More").click()
@@ -303,7 +294,7 @@ def test_ask_docked_on_a_dashboard_adds_to_this_dashboard(page, scheme):
     expect(ask).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     ask.click()
     expect(page.locator(".explore-dock-title")).to_have_text("Ask about Fleet Overview")
-    card = _ask(page, apps)
+    card = _ask(page)
     add = card.get_by_role("button", name="Add to this dashboard")
     expect(add).to_be_visible()
     # Hovering it shows where the tile lands.
@@ -355,7 +346,7 @@ def test_a_step_that_ran_sql_opens_the_cards_sql_tab(page):
     apps = []
     page.set_viewport_size({"width": 1440, "height": 900})
     _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True)
-    card = _ask(page, apps)
+    card = _ask(page)
     tabs = card.locator(".pa-answer-card-tabs")
     expect(tabs.get_by_role("button", name="Chart")).to_have_attribute("aria-pressed", "true")
 
@@ -377,7 +368,7 @@ def test_a_tall_add_to_menu_scrolls_its_list_and_keeps_the_search_in_view(page):
     apps = []
     page.set_viewport_size({"width": 1280, "height": 620})
     _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True)
-    card = _ask(page, apps)
+    card = _ask(page)
 
     card.get_by_role("button", name="Add to…").click()
     menu = page.locator(".fd-add-to-menu .MuiPopover-paper")
@@ -408,7 +399,7 @@ def test_copy_and_download_fetch_the_rows_when_clicked(page):
     page.context.grant_permissions(["clipboard-read", "clipboard-write"])
     page.set_viewport_size({"width": 1440, "height": 900})
     _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True)
-    card = _ask(page, apps)
+    card = _ask(page)
 
     card.get_by_role("button", name="Copy data").click()
     wait_until(
@@ -437,7 +428,7 @@ def test_add_to_filters_in_the_page_and_picks_from_the_keyboard(page):
     apps = []
     page.set_viewport_size({"width": 1440, "height": 900})
     _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True)
-    card = _ask(page, apps)
+    card = _ask(page)
 
     card.get_by_role("button", name="Add to…").click()
     menu = page.locator(".fd-add-to-menu .MuiPopover-paper")

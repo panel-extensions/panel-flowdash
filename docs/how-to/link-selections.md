@@ -1,26 +1,50 @@
 # Link Selections
 
-A brush, click or lasso on a chart can drive the rest of a dashboard: the
-chart outputs what is selected, a filter keeps the matching rows, and KPIs,
-tables and other charts read the filter. The selection travels as one value,
-a `Selection`, on ports of type `Selection`.
+Brush a chart to highlight matching rows on every linked chart, including
+that chart. Tables, KPIs and text show only the matching rows.
 
----
+For example, brush a region on a longitude-latitude scatter plot and select
+10 to 20 knots on a speed histogram. Both charts highlight ships travelling at
+10 to 20 knots in that region. The other ships stay visible but dimmed. A table
+lists just the highlighted ships. Clear either brush to keep only the other
+condition, or clear both to restore the full view. Global filters still apply.
 
 ## The pattern
 
-The chart you select on reads the **unfiltered** data and draws its own
-selection, as Vega-Lite and HoloViews do by dimming what is not selected. Only
-the other views read the filtered data:
+Connect each view directly to its data. For example, connect three Vega-Lite
+charts to the same table and give each chart an interval selection on its x
+axis. FlowDash handles the highlighting:
 
-```
-data --> chart (selection) --> filter <-- data
-                                  |
-                                  +--> KPI, table, other charts
+```yaml
+params:
+  - name: brush
+    select: {type: interval, encodings: [x]}
+mark: point
+encoding:
+  x: {field: price, type: quantitative}
+  y: {field: category, type: nominal}
 ```
 
-Feeding the chart from the filter its own selection drives would be a cycle,
-and the editor refuses that connection.
+FlowDash links views by default, including on saved dashboards. You don't
+need edges between charts. A linked view that cannot apply a selection shows
+*Not highlighted* on a chart or *Not filtered by* on a table, for example
+when the data has no `price` column. Hover over the hint for the reason.
+
+Vega-Lite, DeckGL and Grid views update marks in the browser. For simple
+Vega-Lite counts and sums by category or bin, FlowDash queries the totals and
+the selected amounts together and draws them as two layers. DuckDB tables
+fetch a page at a time and KPIs compute the aggregate in the database.
+
+A chart of individual rows still shows at most `row_limit` rows. An
+aggregation that can't run at the source uses the rows in the browser if
+they fit. If they're truncated, or the spec combines several views or
+layers, the chart keeps its data and shows *Not highlighted*.
+
+In the **Tile** tab, turn off **Linked selections** to stop a view from
+both sending and receiving selections. In YAML, use the
+[`selections` list](../reference/dashboard-yaml.md#selections) to exclude
+views or define independent groups. The dashboard saves the groups, not
+the current brushes.
 
 ## The value
 
@@ -48,7 +72,8 @@ on fields instead.
 
 ## Filter a DataFrame by a selection
 
-The built-in **Filter by selection** node (`Data/FilterBySelection`) takes a
+Use **Filter by selection** (`Data/FilterBySelection`) for a transform or
+Python function that needs selected rows, not to link views. It takes a
 DataFrame on `data` and a selection on `selection`, and outputs the matching
 rows on `filtered`. Until a selection arrives, and whenever it is empty, every
 row passes. Its tile says how many rows the selection keeps, such as
@@ -60,15 +85,16 @@ ops.add_node("Data/FilterBySelection", {}, name="brushed")
 ops.connect("sales.data", "chart.data")
 ops.connect("sales.data", "brushed.data")
 ops.connect("chart.selection", "brushed.selection")
-ops.connect("brushed.filtered", "revenue.value", [
-    {"op": "column", "column": "price"},
-    {"op": "aggregate", "how": "sum"},
-])
+ops.connect("brushed.filtered", "calculate_revenue.data")
 ```
 
-A data source with its own query engine can do better than filtering fetched
-rows: Lumen's filter node, for example, turns a selection into a `WHERE`
-clause its source runs.
+A view that implements the [global filter protocol](filter-dashboards.md)
+opts into linked selections by implementing
+`__flowdash_apply_selections__(selections)`. For a chart, highlight the
+intersection of all the selections, including its own. For a table or KPI,
+push the predicates into the same query as the global filters. Return
+`{source: reason}` for selections the query could not apply.
+An empty sequence clears the linked selections.
 
 ## Give a component a selection output
 
@@ -87,6 +113,7 @@ from panel_flowdash.selection import EMPTY
 @register(
     component=True,
     page=False,
+    tags=["view"],
     requires=[{"key": "data", "type": "DataFrame", "required": True}],
     provides=[{"key": "selection", "type": SELECTION_TYPE}],
 )
@@ -109,6 +136,7 @@ class BrushChart(Viewer):
             "encoding": {
                 "x": {"field": "category", "type": "nominal"},
                 "y": {"aggregate": "sum", "field": "price", "type": "quantitative"},
+                "opacity": {"condition": {"param": "brush", "value": 1}, "value": 0.2},
             },
         }
 
@@ -123,8 +151,9 @@ class BrushChart(Viewer):
 Giving the pane a new chart, as `_update` does when the data changes, clears
 the selection. A component that builds a new pane instead passes the link
 back, `link_selection(self, new_pane, link=self._link)`, so the output keeps
-following one chart. The editor unlinks the component's links when its node
-is removed.
+following one chart. Restore the brush with the new selection parameter's
+`value` or call `self._link.clear()` to discard it. The editor unlinks the
+component when its node is removed.
 
 For HoloViews, pass the stream and the element it selects on:
 `link_selection(self, hv.streams.BoundsXY(source=points), element=points)`.
@@ -147,8 +176,7 @@ For HoloViews, pass the stream and the element it selects on:
   so such a brush is unsupported.
 - **Binned fields**: on a chart that aggregates, such as a histogram, a fixed
   `bin.step` lets the brush keep the whole bins whose midpoint it covers.
-  Without a step Vega derives the bins from the data in the browser, so the
-  brushed range is kept as it is and partly covered bins are cut. Give
+  Without a step the brush keeps the exact range and can cut through a bin. Give
   selectable histograms a `step`.
 - **Aggregated charts** select their grouping field: brushing a bar chart of
   the sum per category gives `category in [...]`, which a filter applies to the
@@ -175,4 +203,6 @@ reported once. Selections that arrive while one is being reported, for
 example while the filters it drives run their queries, replace each other,
 and only the newest is reported next. After a slow report the link waits half
 as long, up to 200 milliseconds, before the next one, so a drag's selections
-collect rather than each running its own queries.
+collect rather than each running its own queries. If a linked query takes
+more than a second, the tile shows *Updating*. Only the latest result is
+used.

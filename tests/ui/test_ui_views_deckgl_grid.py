@@ -15,12 +15,73 @@ from panel_flowdash.registry import register
 from panel_flowdash.views.deckgl import BASEMAPS, DECKGL_ID
 from panel_flowdash.views.grid import GRID_ID
 
-from .util import serve_component, wait_until
+from .util import serve_component, stable_box, wait_until
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+
+
+def test_brush_updates_resident_map_and_grid_without_resending_data(page):
+    xr = pytest.importorskip("xarray")
+    pytest.importorskip("holoviews")
+    from panel_flowdash.views import DeckGL, Grid, VegaLite
+
+    points = pl.DataFrame({"x": list(range(10)), "y": list(range(10))})
+    source = VegaLite(
+        data=points,
+        spec={
+            "mark": "point",
+            "params": [{"name": "brush", "select": {"type": "interval", "encodings": ["x"]}}],
+            "encoding": {
+                "x": {"field": "x", "type": "quantitative"},
+                "y": {"field": "y", "type": "quantitative"},
+            },
+        },
+    )
+    deck = DeckGL(
+        data=points,
+        spec={
+            "mapStyle": None,
+            "layers": [
+                {"@@type": "ScatterplotLayer", "getPosition": "@@=[x, y]", "getRadius": 10000}
+            ],
+        },
+    )
+    grid = Grid(
+        data=xr.Dataset(
+            {"z": (("y", "x"), np.arange(100).reshape(10, 10))},
+            coords={"x": np.arange(10), "y": np.arange(10)},
+        )
+    )
+
+    def brush(event):
+        for chart in (deck, grid):
+            chart.__flowdash_apply_selections__([event.new])
+
+    source.param.watch(brush, "selection")
+    serve_component(page, pn.Row(source, deck, grid, height=350, sizing_mode="stretch_width"))
+    canvas = page.locator(".vega-embed canvas, .vega-embed svg.marks").first
+    canvas.wait_for(state="visible", timeout=15000)
+    box = stable_box(canvas, page)
+    y = box["y"] + box["height"] / 2
+    page.mouse.move(box["x"] + box["width"] * 0.3, y)
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] * 0.7, y, steps=6)
+    page.mouse.up()
+    page.wait_for_function(
+        """() => {
+      const models = [...Bokeh.documents[0].all_models]
+      const map = models.find(m => m.type.endsWith('DeckGLPlot'))
+      const mask = models.find(m => m.type === 'ColumnDataSource' && m.data.left)
+      return map.layers.length === 2 && map.layers[0].data.length === 10 &&
+        map.layers[1].data.length > 0 && map.layers[1].data.length < 10 && mask.data.left.length > 0
+    }""",
+        timeout=10000,
+    )
+    assert len(deck._pane.object["layers"]) == 1
+    assert not len(grid._mask.data["left"])
 
 
 def test_deckgl_and_grid_views_render_with_queryable_filters(page):
