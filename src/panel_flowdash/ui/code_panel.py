@@ -1,4 +1,4 @@
-"""The code panel docked under the canvas, or in the sidecar's Spec tab: a node's spec beside its result.
+"""The inspector's Spec tab: a node's spec and its result.
 
 The editor opens it for one node, see
 :meth:`~panel_flowdash.editor.FlowDash.open_code_panel`, and while it is open
@@ -270,24 +270,7 @@ class CodePanel(Viewer):
         doc="The syntax of a spec's text, the one last picked; a spec without a form shows it.",
     )
 
-    collapsed = param.Boolean(default=False, doc="Whether only the header is shown.")
-
     dirty = param.Boolean(default=False, doc="Whether the draft differs from the node's config.")
-
-    on_close = param.Callable(default=None, doc="Called when the panel's close button is pressed.")
-
-    dock = param.Selector(
-        default="bottom",
-        objects=["bottom", "sidecar"],
-        doc="""
-        Where the panel is shown: under the canvas, or in the sidecar's Spec
-        tab, where its code and result are stacked.""",
-    )
-
-    can_dock_bottom = param.Boolean(
-        default=True,
-        doc="Whether the window is wide enough to offer moving the panel under the canvas.",
-    )
 
     def __init__(self, **params):
         super().__init__(**params)
@@ -320,13 +303,6 @@ class CodePanel(Viewer):
         # The table the result shows, which an output that converts to one is read as.
         self._frame: t.Any = None
 
-        self._title = AssetHTML(
-            "",
-            margin=0,
-            align="center",
-            stylesheets=[AssetSheet("code-header")],
-            css_classes=["fd-cp-title-pane"],
-        )
         self.run_switch = pn.ui.Switch(
             label="Run on change",
             value=self.param.run_on_change,
@@ -360,53 +336,11 @@ class CodePanel(Viewer):
             css_classes=["fd-code-discard"],
         )
         self.discard_button.on_click(lambda _event: self.discard())
-        self.collapse_button = pn.ui.IconButton(
-            icon="expand_more",
-            description="Collapse the code panel",
-            size="small",
-            margin=(0, 2),
-            align="center",
-            css_classes=["fd-code-collapse"],
-        )
-        self.collapse_button.on_click(lambda _event: setattr(self, "collapsed", True))
-        self.expand_button = pn.ui.IconButton(
-            icon="expand_less",
-            description="Expand the code panel",
-            size="small",
-            margin=(0, 2),
-            align="center",
-            visible=False,
-            css_classes=["fd-code-expand-panel"],
-        )
-        self.expand_button.on_click(lambda _event: setattr(self, "collapsed", False))
-        self.close_button = pn.ui.IconButton(
-            icon="close",
-            description="Close the code panel",
-            size="small",
-            margin=(0, 8, 0, 2),
-            align="center",
-            css_classes=["fd-code-close"],
-        )
-        self.close_button.on_click(lambda _event: self.on_close and self.on_close())
-        self.dock_button = pn.ui.IconButton(
-            icon="view_sidebar",
-            description="Open in sidecar",
-            size="small",
-            margin=(0, 2),
-            align="center",
-            css_classes=["fd-code-dock-toggle"],
-        )
-        self.dock_button.on_click(lambda _event: self.toggle_dock())
         self._header = pn.Row(
-            self._title,
             pn.layout.HSpacer(),
             self.discard_button,
             self.run_switch,
             self.run_button,
-            self.dock_button,
-            self.collapse_button,
-            self.expand_button,
-            self.close_button,
             height=HEADER_HEIGHT,
             margin=0,
             sizing_mode="stretch_width",
@@ -760,20 +694,16 @@ class CodePanel(Viewer):
             sx={"bgcolor": "background.paper"},
             css_classes=["fd-code-panel"],
         )
-        self.param.watch(self._sync_collapsed, "collapsed")
         self.param.watch(self._sync_run_button, ["dirty", "run_on_change", "field"])
         self.param.watch(self._run_on_change_set, "run_on_change")
         self.param.watch(lambda *_events: self._sync_stale(), ["running", "dirty", "instance_id"])
         self.param.watch(self._spec_view_set, ["spec_view", "spec_text"])
-        self.param.watch(self._sync_dock, ["dock", "can_dock_bottom"])
-        self._sync_dock()
-        self._sync_collapsed()
         self._sync_kind()
         self._sync_run_button()
 
     def _make_body(self) -> HSplit | VSplit:
         """Lay out the code and the result side by side, or one above the other in the sidecar."""
-        if self.dock == "sidecar":
+        if not self._flowdash._inspector.bottom:
             split, sizes, least = VSplit, STACKED_SIZES, MIN_PANE_HEIGHT
         else:
             split, sizes, least = HSplit, SPLIT_SIZES, MIN_PANE_WIDTH
@@ -787,36 +717,18 @@ class CodePanel(Viewer):
             gutter_size=8,
             margin=0,
             sizing_mode="stretch_both",
-            visible=not self.collapsed,
             stylesheets=[stylesheet("split-gutter")],
             css_classes=["fd-code-panel-body"],
         )
 
-    def toggle_dock(self):
-        """Move the panel into the sidecar's Spec tab, or back under the canvas."""
-        self.dock = "bottom" if self.dock == "sidecar" else "sidecar"
-
-    @pn.io.hold()
-    def _sync_dock(self, *events):
-        side = self.dock == "sidecar"
-        self.dock_button.param.update(
-            icon="horizontal_split" if side else "view_sidebar",
-            description="Open below the canvas" if side else "Open in sidecar",
-            visible=not side or self.can_dock_bottom,
-        )
-        # The sidecar names the node and closes itself.
-        self._title.visible = self.close_button.visible = not side
-        if side and self.collapsed:
-            self.collapsed = False
-        if any(e.name == "dock" for e in events):
-            self._keep_text()
-            editor = self._flowdash
-            if editor is not None:
-                editor._detach_code_panel(self)
-            self._body.objects = []
-            self._body = self._make_body()
-            self._layout[:] = [self._header, self._body]
-        self._sync_collapsed()
+    def sync_split(self):
+        """Stack code and result on the right, and put them side by side at the bottom."""
+        if isinstance(self._body, HSplit) == self._flowdash._inspector.bottom:
+            return
+        self._keep_text()
+        self._body.objects = []
+        self._body = self._make_body()
+        self._layout[:] = [self._header, self._body]
 
     def _keep_text(self):
         """Make the text typed in the editors what they show when rendered again, e.g. once moved.
@@ -892,18 +804,14 @@ class CodePanel(Viewer):
         """Show the node *instance_id*, editing its spec field *field*, keeping the draft if it is already shown.
 
         Another node's draft not run yet is held until it is shown again.
-        With *focus*, as when asked for rather than following the selection,
-        a collapsed panel expands and the editor takes the keyboard.
+        With *focus*, the editor takes the keyboard.
         """
         if (instance_id, field) == (self.instance_id, self.field):
             if focus:
-                self.collapsed = False
                 self._focus()
             return
         self.release()
         self.param.update(instance_id=instance_id, field=field)
-        if focus:
-            self.collapsed = False
         editor = self._flowdash
         spec = self._spec()
         state = editor._dataflow_graph.get_config_state(instance_id)
@@ -970,7 +878,6 @@ class CodePanel(Viewer):
             value=_VIEW if _VIEW in options.values() else self._default_output(node, outputs),
         )
         self.outputs.visible = len(options) > 1
-        self._title.object = self._title_html(spec)
         if spec.check_config is not None and kind is not None:
             inspector = editor._inspector
             draft = ConfigDraft(
@@ -1301,27 +1208,6 @@ class CodePanel(Viewer):
             "<span>Its settings are in the inspector. Select a node with a query or a spec "
             "to edit it here.</span></div>"
         )
-
-    def _title_html(self, spec: ComponentSpec) -> str:
-        editor = self._flowdash
-        name = editor.node_name(self.instance_id) if editor else self.instance_id
-        icon = html.escape(spec.icon or "code") if spec.icon and " " not in spec.icon else "code"
-        status = "error" if self._failed or self._result else ""
-        return (
-            '<div class="fd-cp-title">'
-            f'<span class="fd-cp-icon" aria-hidden="true">{icon}</span>'
-            f'<span class="fd-cp-name">{html.escape(name)}</span>'
-            f'<span class="fd-cp-kind">{html.escape(spec.title)}</span>'
-            f'<span class="fd-cp-dot {status}" title="{"Failing" if status else "Up to date"}"></span>'
-            "</div>"
-        )
-
-    def _sync_collapsed(self, *_events):
-        # In the sidecar the panel has the sidecar's height, so it is not folded to its header.
-        foldable = self.dock == "bottom"
-        self._body.visible = not self.collapsed
-        self.collapse_button.visible = foldable and not self.collapsed
-        self.expand_button.visible = self.collapsed
 
     @pn.io.hold()
     def _sync_run_button(self, *_events):
@@ -1775,9 +1661,6 @@ class CodePanel(Viewer):
             status = f'<span class="fd-cp-warn">{_icon("warning")}{html.escape(self._format_error)}</span>'
 
         self._code_status.object = _bar(status)
-        spec = self._spec()
-        if spec is not None:
-            self._title.object = self._title_html(spec)
 
     def _complete(self):
         """Offer the words a code field completes, or the choices of a spec form's settings."""
@@ -1867,8 +1750,6 @@ class CodePanel(Viewer):
         self._result_body[:] = objects
         self._show_result_footer()
         self.show_consumers()
-        if spec is not None:
-            self._title.object = self._title_html(spec)
 
     def _show_view(self, editor: FlowDash):
         """Show a node without outputs, a view, unless the tile grid shows it already."""

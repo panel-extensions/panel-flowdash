@@ -377,6 +377,10 @@ def test_split_on_report_links_selection_and_scrolls(page):
         timeout=8000,
     )
 
+    page.get_by_role("button", name="Dock at bottom").click()
+    handle = page.get_by_role("separator", name="Resize the bottom panel")
+    expect(handle).to_be_visible(timeout=8000)
+
     # Switching Report -> Dataflow -> Report (Layout returns to Report) keeps click-to-select attached.
     page.get_by_role("button", name="Dataflow", exact=True).click()
     wait_until(
@@ -392,6 +396,9 @@ def test_split_on_report_links_selection_and_scrolls(page):
         lambda: (editor._flow.selection or {}).get("nodes") == [chart_id], page, timeout=8000
     )
     expect(chart_block).to_have_class(re.compile(r"\bfd-report-selected\b"))
+
+    expect(handle).to_be_visible()
+    expect(page.locator(".fd-inspector-title")).to_contain_text(editor.node_name(chart_id))
 
     # Closing split clears the selection outline and disables click-to-select in full-width Report edit mode.
     page.get_by_role("button", name=SPLIT_BUTTON).click()

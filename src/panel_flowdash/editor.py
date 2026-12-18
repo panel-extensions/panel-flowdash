@@ -168,7 +168,7 @@ from panel_flowdash.turns import (
     summary_cut_short,
 )
 from panel_flowdash.ui import tile_layout
-from panel_flowdash.ui.code_panel import HEADER_HEIGHT, CodePanel
+from panel_flowdash.ui.code_panel import CodePanel
 from panel_flowdash.ui.compiled import AssetSheet, AssetStylesheets, stylesheet
 from panel_flowdash.ui.controls_bar import ControlsBar
 from panel_flowdash.ui.dashboard_bar import (
@@ -247,7 +247,7 @@ from panel_flowdash.ui.sheet import (
     inspector_sheet,
     sheet_button,
 )
-from panel_flowdash.ui.sidecar import FOLDED_WIDTH, SidecarFold
+from panel_flowdash.ui.sidecar import CANVAS_STRIP, SidecarFold
 from panel_flowdash.ui.split_view import (
     ASK_MAX_RATIO,
     ASK_MIN_WIDTH,
@@ -636,11 +636,6 @@ _PHONE_REVEAL_ZOOM = 0.75
 _PHONE_REVEAL_TOP = 24
 
 _CANVAS_MIN_HEIGHT = 600
-# With the code panel under it, the canvas keeps this much and the panel starts this high.
-_CANVAS_MIN_HEIGHT_DOCKED = 160
-_CODE_PANEL_HEIGHT = 400
-# Narrower windows show the code panel in the sidecar's Spec tab rather than under the canvas.
-_CODE_PANEL_MIN_WIDTH = 960
 
 
 def _has_selection(selection: dict | None) -> bool:
@@ -1586,7 +1581,7 @@ class FlowDash(Viewer):
         default=None,
         allow_None=True,
         constant=True,
-        doc="The id of the node the code panel under the canvas shows, or None while it is closed.",
+        doc="The id of the node open in the spec editor, or None while it is closed.",
     )
 
     node_previews = param.Boolean(
@@ -3874,6 +3869,8 @@ class FlowDash(Viewer):
     def _on_show_in_editor(self, instance_id: str):
         if self._can_show_in_editor():
             self.show_in_editor(instance_id)
+            if self._spec_to_edit(instance_id):
+                self.edit_spec(instance_id)
 
     def _tile_heading_rx(self, item: dict) -> t.Any:
         """Return a tile's heading, reactive on the ``title`` and ``spec`` parameters it is read from.
@@ -4865,30 +4862,19 @@ class FlowDash(Viewer):
         self._flow.param.watch(self._sync_tile_selection, "selection")
         self._flow.param.watch(self._on_selection_for_sidecar, "selection")
         self._inspector.param.watch(self._on_sidecar_collapsed, "collapsed")
-        self._inspector.param.watch(self._on_sidecar_resized, "width")
-        self._inspector.param.watch(lambda _event: self._sidecar.sync(), "visible")
+        self._inspector.param.watch(self._on_sidecar_resized, ["width", "height"])
+        self._inspector.param.watch(self._sync_inspector_dock, ["dock", "sheet", "visible"])
         self._split_view.storage.param.watch(self._on_window_resized, "window_width")
         self._code_panel: CodePanel | None = None
-        self._code_dock_height = _CODE_PANEL_HEIGHT
         self._code_panel_was_allowed = self._code_panel_allowed()
-        self._code_dock = pn.Column(
-            margin=0,
-            sizing_mode="stretch_width",
-            visible=False,
-            css_classes=["fd-code-dock"],
-            # Collapsed to its header, not the smallest height of its editor and result.
-            stylesheets=[stylesheet("code-panel-height")],
-        )
-        # Set while the window or the tab moves the panel, which is not a choice to remember.
-        self._moving_code_dock = False
 
-        # The sidecar's slot, hidden with it, since an empty Column still takes
-        # the width of its scroll button.
-        self._panel_slot = pn.Column(
+        # Change direction in place so docking never remounts the workspace or its tabs.
+        self._workspace_row = pn.Row(
+            self._workspace_area,
             self._inspector,
-            margin=0,
-            sizing_mode="stretch_height",
-            css_classes=[_SIDE_PANEL_CLASS],
+            sizing_mode="stretch_both",
+            min_width=0,
+            stylesheets=[stylesheet("side-panel")],
         )
 
         self._build_phone_sheets()
@@ -4898,8 +4884,7 @@ class FlowDash(Viewer):
         self._stamp_refresh()
         self._editor_row = pn.Row(
             self._side_panel,
-            self._workspace_area,
-            self._panel_slot,
+            self._workspace_row,
             sizing_mode="stretch_both",
             stylesheets=[stylesheet("side-panel")],
         )
@@ -4950,8 +4935,6 @@ class FlowDash(Viewer):
         return pn.Column(
             bar,
             self._ask_row,
-            # Under the palette, the canvas and the inspector, so it has the window's width.
-            self._code_dock,
             self._status_bar,
             self._sheet_host,
             self._dialogs,
@@ -5024,7 +5007,7 @@ class FlowDash(Viewer):
         self._palette_panel.touch = self._inspector.sheet = phone
         if phone:
             self._palette_drawer.detach()
-            self._panel_slot[:] = []
+            self._workspace_row.pop(1)
             self._palette_sheet_body[:] = [self._palette_section]
             self._layout_sheet_body[:] = [self._layout_panel]
             self._inspector_sheet[:] = [self._inspector_label, self._inspector]
@@ -5035,13 +5018,12 @@ class FlowDash(Viewer):
             self._layout_sheet_body[:] = []
             self._palette_sheet_body[:] = []
             self._palette_drawer.attach()
-            self._panel_slot[:] = [self._inspector]
+            self._workspace_row.append(self._inspector)
             # A sheet dismissed on the phone is not a fold of the column.
             self._sidecar.left_phone()
         self._sync_min_width()
         self._apply_mode_state()
         self._place_output()
-        self._sync_code_dock_side()
         if self._inspector.visible:
             # Fit to the canvas's new width once the browser has laid it out.
             pn.state.execute(self._fit_canvas, schedule=True)
@@ -5050,7 +5032,6 @@ class FlowDash(Viewer):
         """Show the side panels beside the workspace, or on a phone the buttons opening their sheets."""
         phone = self._phone
         self._side_panel.visible = showing_canvas and not phone
-        self._panel_slot.visible = not phone and self._inspector.visible
         # Shown on phones only, by their stylesheet.
         self._add_button.visible = showing_canvas and self.editable and not self.preview
         self._layout_button.visible = layout
@@ -6385,11 +6366,15 @@ class FlowDash(Viewer):
     def _on_split_preferences_loaded(self):
         self._restore_split = self._restore_split and self._split_view.preferences.split
         self._apply_stored_split()
-        self._inspector.width = self._split_view.preferences.sidecar_width
+        preferences = self._split_view.preferences
+        self._inspector.param.update(
+            width=preferences.sidecar_width,
+            height=preferences.bottom_height,
+            dock=preferences.code_dock,
+        )
         self._palette_drawer.open = self._split_view.preferences.palette_open
         self._auto_folded_palette = False
         self._ask_dock.width = self._split_view.preferences.ask_width
-        self._sync_code_dock_side()
         if self._code_panel is not None:
             self._sync_code_spec_view()
         self._sync_split_sizes(auto_fold_palette=True)
@@ -6410,19 +6395,14 @@ class FlowDash(Viewer):
                 self.split = True
 
     # ------------------------------------------------------------------
-    # The code panel docked under the canvas
+    # The node editor and its Spec tab
     # ------------------------------------------------------------------
 
     @property
     def code_panel(self) -> CodePanel:
-        """The :class:`~panel_flowdash.ui.code_panel.CodePanel` docked under the canvas, made on first use."""
+        """The inspector's spec editor, made on first use."""
         if self._code_panel is None:
-            panel = self._code_panel = CodePanel(editor=self, on_close=self.close_code_panel)
-            self._code_handle = DockHandle(sizing_mode="stretch_width", margin=0)
-            self._code_handle.param.watch(self._on_code_dock_resized, "size")
-            self._sync_code_dock_side()
-            panel.param.watch(self._on_code_dock_moved, "dock")
-            panel.param.watch(self._sync_code_dock, ["collapsed", "instance_id"])
+            panel = self._code_panel = CodePanel(editor=self)
             panel.param.watch(self._sync_code_panel_node, "instance_id")
             panel.param.watch(self._on_code_drafts, "dirty")
             self._sync_code_spec_view()
@@ -6468,30 +6448,11 @@ class FlowDash(Viewer):
 
     @property
     def code_panel_open(self) -> bool:
-        """Whether the code panel shows a node, under the canvas or in the sidecar's Spec tab."""
+        """Whether a node is open in the spec editor."""
         return self._code_panel is not None and self._code_panel.instance_id is not None
 
     def _code_panel_allowed(self) -> bool:
         return self.editable and not self.preview
-
-    def _code_bottom_allowed(self) -> bool:
-        """Whether the window is wide enough for the code panel under the canvas."""
-        width = self._split_view.storage.window_width
-        return (
-            self._code_panel_allowed()
-            and not self._phone
-            and (width is None or width >= _CODE_PANEL_MIN_WIDTH)
-        )
-
-    def _code_panel_fits(self) -> bool:
-        """Whether the code panel can be shown under the canvas now."""
-        showing_canvas = self._is_split or (self.mode == "wiring" and self.surface == "workspace")
-        return self._code_bottom_allowed() and showing_canvas
-
-    def _code_placement(self) -> str:
-        """Return where the code panel goes: ``"bottom"`` as the browser last chose and where it fits, else ``"sidecar"``."""
-        wanted = self._split_view.preferences.code_dock
-        return "bottom" if wanted == "bottom" and self._code_panel_fits() else "sidecar"
 
     def _spec_to_edit(self, instance_id: str) -> str | None:
         """Return what the code panel offers for the node *instance_id*: its ``"spec"``, its read-only ``"definition"``, or None."""
@@ -6524,68 +6485,36 @@ class FlowDash(Viewer):
     def open_code_panel(
         self, instance_id: str, field: str | None = None, *, focus: bool = True
     ) -> bool:
-        """Edit the spec field *field* of the node *instance_id* in the code panel.
+        """Open the node's Spec tab on *field*, or show Data for a node without a spec.
 
-        *field* defaults to the node's first spec field, a code field or a
-        spec dict; a node without one shows its result only. The panel opens
-        under the canvas where it was last docked there and fits, otherwise
-        in the sidecar's Spec tab, which then shows the node. Returns False,
-        leaving the panel as it was, where it cannot be shown: to viewers, or
-        for a node or field it cannot edit. Callers then fall back to the
-        field's own editor.
+        Return False for viewers and fields the spec editor cannot edit.
         """
         if field is None:
             field = self._primary_spec_field(instance_id)
         if not self._code_panel_allowed() or not self.code_panel.can_edit(instance_id, field):
             return False
-        docking = not self.code_panel_open
-        self._sync_code_dock_side()
+        if self.surface != "workspace" and not self._is_split:
+            self.split = True
         self.code_panel.open(instance_id, field, focus=focus)
-        if self._code_panel.dock == "sidecar":
-            self._show_spec_tab(instance_id)
-            self._place_code_panel()
-        elif not self._code_dock.objects:
-            # Added once it shows a field, so the browser builds the editor with its language
-            # and text: a change arriving before the code/result split has rendered is lost.
-            self._place_code_panel()
-            if focus:
-                self._code_panel._focus()
-        if docking and self._code_panel.dock == "bottom":
-            self._keep_in_view(instance_id)
+        tab = SPEC if self._spec_to_edit(instance_id) else DATA
+        self._show_in_sidecar(instance_id, tab)
+        self._inspector.sync_spec_tab()
         return True
 
-    def _show_spec_tab(self, instance_id: str):
-        """Select the node *instance_id* alone and show its Spec tab in the open sidecar."""
-        selection = self._flow.selection or {}
-        if selection.get("nodes") != [instance_id] or selection.get("edges"):
-            self._select_node(instance_id)
-        self._inspector.open_tab(instance_id, SPEC)
-        if self._inspector.collapsed:
-            self._inspector.fold(False)
-
     def open_spec_in_sidecar(self, instance_id: str) -> bool:
-        """Move the code panel into the sidecar's Spec tab, remembered for the browser, showing *instance_id*."""
-        self._split_view.preferences.code_dock = "sidecar"
-        self._sync_code_dock_side()
+        """Dock the inspector on the right and open the node's Spec tab."""
+        self._inspector.dock = "sidecar"
         return self.open_code_panel(instance_id)
 
     def close_code_panel(self):
-        """Close the code panel, holding a draft it shows until the field is opened again."""
+        """Leave the Spec tab, holding any draft until the field is opened again."""
         if self.code_panel_open:
+            if self._inspector._spec_tab_active():
+                self._inspector._node_tabs.active = 0
             self._code_panel.release()
 
     def edit_spec(self, instance_id: str, field: str | None = None) -> bool:
-        """Open the spec of the node *instance_id* in the code panel, showing the canvas if needed.
-
-        Where the browser keeps the panel in the sidecar, or the window is too
-        narrow for it under the canvas, the sidecar's Spec tab shows it in the
-        tab already open. Returns False to viewers.
-        """
-        if not self._code_panel_allowed():
-            return False
-        if self._split_view.preferences.code_dock == "bottom" and self._code_bottom_allowed():
-            if not self._code_panel_fits():
-                self.split = True
+        """Open the node's Spec tab without changing the workspace view."""
         return self.open_code_panel(instance_id, field)
 
     def _follow_selection(self, selection: dict | None):
@@ -6600,121 +6529,53 @@ class FlowDash(Viewer):
         if node == panel.instance_id or not panel.can_edit(node):
             return
         panel.open(node, self._primary_spec_field(node), focus=False)
-        if panel.dock == "sidecar":
-            self._place_code_panel()
-
-    def _sync_code_dock_side(self):
-        """Show the code panel where the browser last had it, in the sidecar where it does not fit under the canvas."""
-        panel = self._code_panel
-        if panel is None:
-            return
-        self._moving_code_dock = True
-        try:
-            panel.param.update(
-                can_dock_bottom=self._code_bottom_allowed(), dock=self._code_placement()
-            )
-        finally:
-            self._moving_code_dock = False
-
-    def _detach_code_panel(self, panel: CodePanel):
-        # Rebuilding a mounted split starts an Ace view in the outgoing dock
-        # that can interrupt undo in the new editor.
-        dock = self._code_dock if panel.dock == "sidecar" else self._inspector._spec_column
-        if dock is not None and panel._layout in dock.objects:
-            dock[:] = []
-
-    def _on_code_dock_moved(self, event):
-        if not self._moving_code_dock:
-            # Moved with its button, as the person chose.
-            self._split_view.preferences.code_dock = event.new
-            if event.new == "bottom" and not self._code_panel_fits():
-                self.split = True
-            elif event.new == "sidecar" and self.code_panel_open:
-                self._show_spec_tab(self._code_panel.instance_id)
-            self._sync_code_dock_side()
-        # Even a closed panel can leave a note in the Spec tab pointing to its old dock.
-        self._place_code_panel()
-        if self.code_panel_open and self._code_panel.dock == "bottom":
-            # The canvas changes shape, so it may zoom out to keep the whole node in view.
-            self._keep_in_view(self._code_panel.instance_id, keep_zoom=False)
-
-    def _keep_in_view(self, instance_id: str, keep_zoom: bool = True):
-        """Once the canvas has resized, e.g. for the code panel, keep the node in view.
-
-        With *keep_zoom* it pans at the current zoom, otherwise it may zoom out
-        to fit the node, never in.
-        """
-        if not self._flow._models or (doc := pn.state.curdoc) is None:
-            return
-        zoom = (self._flow.viewport or {}).get("zoom") or 1
-        least = zoom if keep_zoom else None
-        doc.add_timeout_callback(
-            lambda: self._flow.fit_view(instance_id, min_zoom=least, max_zoom=zoom, duration=300),
-            # A moved panel renders afresh first.
-            200 if keep_zoom else 400,
-        )
 
     @pn.io.hold()
-    def _place_code_panel(self):
-        """Put the code panel under the canvas or in the sidecar's Spec tab, as its :attr:`dock` says.
-
-        It is in one place at a time, so a node's spec has one editor.
-        """
-        panel = self._code_panel
-        if panel.dock == "sidecar":
-            self._code_dock[:] = []
-        elif self.code_panel_open and not self._code_dock.objects:
-            self._code_dock[:] = [self._code_handle, panel]
-        self._inspector.sync_spec_tab()
-        self._sync_code_dock()
-
-    @pn.io.hold()
-    def _sync_code_dock(self, *_events):
-        """Show the code panel under the canvas, at its size for the session or as its header."""
-        panel = self._code_panel
-        if panel is None:
-            return
-        shown = self.code_panel_open and panel.dock == "bottom" and self._code_panel_fits()
-        collapsed = shown and panel.collapsed
-        self._code_handle.visible = shown and not collapsed
-        height = HEADER_HEIGHT if collapsed else self._code_dock_height
-        # Set as a style: the layout would read a height param as a share of the room.
-        self._code_dock.param.update(
-            visible=shown, styles={"flex": "none", "height": f"{height}px", "min-height": "0"}
-        )
-        # Their minimum heights were worked out from the canvas's own while it had the window.
+    def _sync_inspector_dock(self, *_events):
+        inspector = self._inspector
+        self._split_view.preferences.code_dock = inspector.dock
+        bottom = inspector.bottom and inspector.visible
+        self._workspace_row.styles = {"flex-direction": "column" if bottom else "row"}
+        if self._code_panel is not None:
+            self._code_panel.sync_split()
+        self._sidecar.sync()
+        self._sync_split_sizes(auto_fold_palette=True)
+        # The canvas's normal minimum must not push the bottom handle off screen.
         for layout in (
             self._view,
             self._ask_row,
             self._editor_row,
+            self._workspace_row,
             self._workspace_area,
             self._split_view.left,
             self._split_view.split,
         ):
-            styles = {k: v for k, v in (layout.styles or {}).items() if k != "min-height"}
-            if shown:
+            styles = dict(layout.styles or {})
+            if bottom:
                 styles["min-height"] = "0"
+            else:
+                styles.pop("min-height", None)
             if styles != (layout.styles or {}):
                 layout.styles = styles
-        docked = [c for c in self._flow.css_classes if c != "fd-docked"]
+        classes = [c for c in self._flow.css_classes if c != "fd-docked"]
         self._flow.param.update(
-            min_height=_CANVAS_MIN_HEIGHT_DOCKED if shown else _CANVAS_MIN_HEIGHT,
-            css_classes=[*docked, "fd-docked"] if shown else docked,
+            min_height=CANVAS_STRIP if bottom else _CANVAS_MIN_HEIGHT,
+            css_classes=[*classes, "fd-docked"] if bottom else classes,
         )
+        if self._canvas_shown and inspector._shown and inspector._shown[0] == "node":
+            self._keep_in_view(inspector._shown[1])
 
-    def _on_code_dock_resized(self, event):
-        if event.new:
-            self._code_dock_height = int(event.new)
-            if self.code_panel_open and not self._code_panel.collapsed:
-                self._sync_code_dock()
-
-    @param.depends("mode", "split", "surface", watch=True)
-    def _on_code_dock_tab(self):
-        """Move the code panel into the sidecar when the canvas is hidden, and back under it when shown."""
-        if self._code_panel is None:
+    def _keep_in_view(self, instance_id: str):
+        """After docking resizes the canvas, fit the selection without zooming in."""
+        if not self._flow._models or (doc := pn.state.curdoc) is None:
             return
-        self._sync_code_dock_side()
-        self._sync_code_dock()
+        zoom = (self._flow.viewport or {}).get("zoom") or 1
+
+        def fit():
+            if self._canvas_shown and self._inspector._shown == ("node", instance_id):
+                self._flow.fit_view(instance_id, max_zoom=zoom, duration=300)
+
+        doc.add_timeout_callback(fit, 400)
 
     @param.depends("editable", "preview", watch=True)
     def _close_code_panel_if_hidden(self):
@@ -6733,15 +6594,8 @@ class FlowDash(Viewer):
         if width is not None and not self._dashboard_bar._page_managed:
             self._dashboard_bar.breakpoint = breakpoint_for_width(width)
         self._close_code_panel_if_hidden()
-        panel = self._code_panel
-        under = panel is not None and self.code_panel_open and self._code_dock.visible
-        self._sync_code_dock_side()
         self._sidecar.window_resized()
         self._sync_split_sizes(auto_fold_palette=True)
-        if under and panel.dock == "sidecar":
-            # Narrowed out from under the canvas, the spec being edited moves to the Spec tab.
-            self._show_spec_tab(panel.instance_id)
-            self._place_code_panel()
 
     def _canvas_node_ids(self) -> frozenset[str]:
         return frozenset(node["id"] for node in self._flow.nodes)
@@ -6793,8 +6647,10 @@ class FlowDash(Viewer):
         """Fold the component palette beside the canvas, or open it and focus its search field."""
         self._palette_drawer.toggle(not self._palette_drawer.open, focus=True)
 
-    def _on_sidecar_resized(self, event):
-        self._split_view.preferences.sidecar_width = event.new
+    def _on_sidecar_resized(self, *_events):
+        self._split_view.preferences.param.update(
+            sidecar_width=self._inspector.width, bottom_height=self._inspector.height
+        )
         self._sidecar.sync()
         self._sync_split_sizes(auto_fold_palette=True)
 
@@ -6827,8 +6683,7 @@ class FlowDash(Viewer):
             taken = 0
             if self._side_panel.visible:
                 taken += self._side_panel.width or 0
-            if self._inspector.visible:
-                taken += FOLDED_WIDTH if self._inspector.collapsed else self._inspector.width
+            taken += self._inspector.current_width
             if self._sidecar.drawer_open:
                 taken += self._sidecar.drawer_width
             available = width - taken

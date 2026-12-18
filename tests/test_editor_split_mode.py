@@ -55,6 +55,7 @@ class TestPreferences:
             json.dumps({"sizes": [100, 0]}),
             json.dumps({"sizes": [50, 50, 0]}),
             json.dumps({"sizes": [True, False]}),
+            json.dumps({"bottom_height": True, "sidecar_width": "big", "code_dock": "top"}),
         ],
     )
     async def test_malformed_entries_are_ignored(self, stored):
@@ -260,6 +261,17 @@ class TestRevealingTheNodeOfAClickedTile:
 
 
 class TestSidecarInNarrowWindows:
+    @pytest.mark.parametrize("width", [44, 1440])
+    async def test_resizing_the_sidecar_overrides_the_split_budget(self, editor, width):
+        editor._split_view.storage.window_width = 1700
+        editor.param.update(mode="dashboard", split=True)
+        inspector = editor._inspector
+        inspector.handle.size = width
+        assert inspector.current_width == width
+        restored = SplitPreferences()
+        restored.load(editor._split_view.preferences.to_json())
+        assert restored.sidecar_width == width
+
     async def test_folded_where_the_split_has_no_room(self, editor):
         map_id = editor.add_component(MAP)
         editor._split_view.storage.window_width = 1280
@@ -363,7 +375,8 @@ class TestToggleAndCollapse:
         assert json.loads(split_view.storage.value) == {
             "split": True,
             "sizes": [70.0, 30.0],
-            "code_dock": "bottom",
+            "code_dock": "sidecar",
+            "bottom_height": 400,
             "spec_view": "form",
             "spec_text": "yaml",
             "sidecar_width": 360,

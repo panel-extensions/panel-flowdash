@@ -1,4 +1,4 @@
-"""The code panel under the canvas or in the sidecar's Spec tab: draft, Run, problems on their lines and the result."""
+"""The inspector's Spec tab: draft, Run, problems on their lines and the result."""
 
 import asyncio
 import json
@@ -318,60 +318,24 @@ class TestOpening:
         assert panel.code.value == "p_year > 2014"
         assert panel.code.language == "python"
 
-    def test_the_panel_spans_the_editor_under_the_canvas(self, setup):
-        editor, query = setup
-        view = editor._view
-        assert not editor._code_dock.visible
-        editor.open_code_panel(query, "expr")
-        index = list(view).index(editor._code_dock)
-        assert view[index - 1] is editor._ask_row and editor._ask_row[1] is editor._editor_row
-        assert editor._workspace_area[0] is editor._flow
-        assert editor._code_dock.visible
-        assert editor._code_dock.styles["height"] == "400px"
-        assert editor._flow.min_height == 160
-
-    def test_closing_hides_the_panel(self, setup):
+    def test_closing_leaves_the_spec_tab(self, setup):
         editor, query = setup
         editor.open_code_panel(query, "expr")
         editor.close_code_panel()
         assert not editor.code_panel_open
-        assert not editor._code_dock.visible
-        assert editor._flow.min_height == 600
+        assert active_tab(editor) == "Settings"
 
-    def test_collapsed_shows_the_header(self, setup):
+    @pytest.mark.parametrize("split", [True, False])
+    def test_bottom_dock_stays_open_in_layout_and_split(self, setup, split):
         editor, query = setup
+        editor._inspector.toggle_dock()
         editor.open_code_panel(query, "expr")
-        editor.code_panel.collapsed = True
-        assert editor._code_dock.styles["height"] == "48px"
-        assert not editor._code_handle.visible
-        assert not editor.code_panel._body.visible
-        editor.code_panel.collapsed = False
-        assert editor._code_dock.styles["height"] == "400px"
-
-    def test_the_size_is_remembered_for_the_session(self, setup):
-        editor, query = setup
-        editor.open_code_panel(query, "expr")
-        editor._code_handle.size = 520
-        assert editor._code_dock.styles["height"] == "520px"
-        editor.close_code_panel()
-        editor.open_code_panel(query, "expr")
-        assert editor._code_dock.styles["height"] == "520px"
-
-    def test_split_tab_keeps_it(self, setup):
-        editor, query = setup
-        editor.param.update(mode="dashboard", split=True)
-        editor.open_code_panel(query, "expr")
-        assert editor._split_view.left[0] is editor._flow
-        assert editor._code_dock.visible
-
-    def test_hidden_in_the_layout_tab_and_back_after(self, setup):
-        editor, query = setup
-        editor.open_code_panel(query, "expr")
-        editor.mode = "dashboard"
-        assert editor.code_panel_open
-        assert not editor._code_dock.visible
-        editor.mode = "wiring"
-        assert editor._code_dock.visible
+        editor.param.update(mode="dashboard", split=split)
+        assert editor._inspector.bottom and editor._inspector.visible
+        assert active_tab(editor) == "Spec"
+        assert spec_tab(editor).objects == [editor.code_panel._layout]
+        if split:
+            assert editor._split_view.left[0] is editor._flow
 
     @pytest.mark.parametrize(
         "change",
@@ -395,25 +359,8 @@ class TestOpening:
         editor.mode = "dashboard"
         assert editor.open_code_panel(query, "expr")
         assert editor.mode == "dashboard"
-        assert editor.code_panel.dock == "sidecar"
-        assert not editor._code_dock.visible
+        assert active_tab(editor) == "Spec"
         assert spec_tab(editor).objects == [editor.code_panel._layout]
-
-    def test_a_narrow_window_opens_it_in_the_spec_tab(self, setup):
-        editor, query = setup
-        editor._split_view.storage.window_width = 800
-        assert editor.open_code_panel(query, "expr")
-        assert editor.code_panel.dock == "sidecar"
-        assert not editor._code_dock.visible
-
-    def test_a_narrowed_window_moves_it_into_the_spec_tab(self, setup):
-        editor, query = setup
-        editor.open_code_panel(query, "expr")
-        editor._split_view.storage.window_width = 800
-        assert editor.code_panel_open
-        assert editor.code_panel.dock == "sidecar"
-        assert spec_tab(editor).objects == [editor.code_panel._layout]
-        assert not editor._code_dock.visible and not editor._code_dock.objects
 
     @pytest.mark.parametrize("field", ["limit", "nope"])
     def test_not_for_other_fields(self, setup, field):
@@ -429,7 +376,6 @@ class TestOpening:
         editor.open_code_panel(query, "expr")
         editor.remove_component(query)
         assert not editor.code_panel_open
-        assert not editor._code_dock.visible
 
     def test_settings_stay_in_the_inspector(self, setup):
         editor, query = setup
@@ -630,6 +576,7 @@ class TestRun:
         from panel_flowdash.ui.code_panel import SPLIT_SIZES
 
         editor, query = setup
+        editor._inspector.toggle_dock()
         editor.open_code_panel(query, "expr")
         panel = editor.code_panel
         assert isinstance(panel._body, HSplit)
@@ -688,12 +635,22 @@ class TestInspector:
         editor.editable = True
         assert editor._node_cards()[query].edit == "spec"
 
-    def test_edit_shows_the_canvas_from_the_layout_tab(self, setup):
+    def test_edit_opens_spec_without_leaving_layout(self, setup):
         editor, query = setup
         editor.mode = "dashboard"
+        editor._inspector.fold(True)
         assert editor.edit_spec(query)
-        assert (editor.mode, editor.split) == ("dashboard", True)
-        assert editor._code_dock.visible
+        assert (editor.mode, editor.split) == ("dashboard", False)
+        assert not editor._inspector.collapsed
+        assert active_tab(editor) == "Spec"
+
+    def test_show_in_editor_opens_the_nodes_spec(self, setup):
+        editor, query = setup
+        editor.editable = False
+        editor.show_in_editor = lambda _: editor.param.update(editable=True)
+        editor._on_show_in_editor(query)
+        assert editor.code_panel.instance_id == query
+        assert active_tab(editor) == "Spec"
 
     def test_edit_is_refused_to_viewers(self):
         editor, query = make_editor(editable=False)
@@ -984,10 +941,17 @@ class TestFollowsSelection:
         editor, query = setup
         note = editor.add_component("D/note", position=(0, 300))
         editor.open_code_panel(query, "expr")
-        editor.code_panel.collapsed = True
+        editor._inspector.fold(True)
         select_on_canvas(editor._flow, node_id=note)
         assert editor.code_panel.instance_id == note
-        assert editor.code_panel.collapsed
+        assert editor._inspector.collapsed
+
+    def test_a_requested_tab_takes_priority_over_following_the_spec(self, setup):
+        editor, query = setup
+        note = editor.add_component("D/note", position=(0, 300))
+        editor.open_code_panel(query)
+        editor._show_in_sidecar(note, "Tile")
+        assert active_tab(editor) == "Tile"
 
     def test_following_does_not_take_the_keyboard(self, setup):
         editor, query = setup
@@ -1123,84 +1087,58 @@ def active_tab(editor) -> str:
 
 
 class TestSpecTab:
-    def test_moves_into_the_spec_tab_and_back(self, setup):
+    @pytest.mark.parametrize("height", [44, 1200])
+    def test_the_whole_inspector_moves_and_remembers_both_sizes(self, setup, height):
         editor, query = setup
+        inspector = editor._inspector
         select_on_canvas(editor._flow, node_id=query)
+        inspector.handle.size = 820
+        inspector.open_tab(query, "Data")
+        inspector.toggle_dock()
+        assert active_tab(editor) == "Data"
+        assert inspector.current_width == 0
+        inspector.bottom_handle.size = height
+        assert inspector._frame.styles["height"] == f"{height}px"
+        other, _ = make_editor()
+        other._split_view._on_stored(editor._split_view.storage.value)
+        restored = other._inspector
+        assert restored.dock == "bottom"
+        assert restored.height == height
+        restored.toggle_dock()
+        assert restored.current_width == 820
+
+    def test_moving_the_inspector_changes_only_the_split_inside_spec(self, setup):
+        editor, query = setup
         editor.open_code_panel(query, "expr")
         panel = editor.code_panel
-        assert panel.dock_button.description == "Open in sidecar"
         assert editor._inspector._tab_labels == ["Settings", "Spec", "Data", "Tile"]
-        assert "fd-spec-elsewhere" in spec_tab(editor)[0].css_classes
-        panel.dock_button.clicks += 1
-        assert panel.dock == "sidecar"
-        assert active_tab(editor) == "Spec"
-        assert spec_tab(editor).objects == [panel._layout]
-        assert not editor._code_dock.visible and not editor._code_dock.objects
-        assert editor._flow.min_height == 600
+        tabs = editor._inspector._node_tabs
         assert type(panel._body).__name__ == "VSplit"
-        assert panel.dock_button.description == "Open below the canvas"
-        assert not panel.close_button.visible and not panel._title.visible
-        panel.dock_button.clicks += 1
-        assert panel.dock == "bottom"
-        assert editor._code_dock.visible and panel._layout in editor._code_dock.objects
-        assert panel._layout not in spec_tab(editor).objects
-        assert type(panel._body).__name__ == "HSplit"
-
-    def test_the_place_is_remembered_for_the_browser(self, setup):
-        editor, query = setup
-        editor.open_code_panel(query, "expr")
-        editor.code_panel.toggle_dock()
-        assert json.loads(editor._split_view.storage.value)["code_dock"] == "sidecar"
-        other, query = make_editor()
-        other._split_view._on_stored(editor._split_view.storage.value)
-        other.open_code_panel(query, "expr")
-        assert other.code_panel.dock == "sidecar"
-        assert spec_tab(other).objects == [other.code_panel._layout]
+        for split in ("HSplit", "VSplit"):
+            editor._inspector.toggle_dock()
+            assert editor._inspector._node_tabs is tabs
+            assert active_tab(editor) == "Spec"
+            assert spec_tab(editor).objects == [panel._layout]
+            assert type(panel._body).__name__ == split
 
     def test_docked_right_before_opens_in_the_spec_tab(self, setup):
         editor, query = setup
         editor._split_view._on_stored(json.dumps({"code_dock": "right"}))
         assert editor._split_view.preferences.code_dock == "sidecar"
         editor.open_code_panel(query, "expr")
-        assert editor.code_panel.dock == "sidecar"
+        assert editor._inspector.dock == "sidecar"
 
-    def test_a_narrower_window_keeps_the_choice_of_under_the_canvas(self, setup):
+    def test_a_phone_sheet_does_not_change_the_desktop_dock(self, setup):
         editor, query = setup
+        editor._inspector.toggle_dock()
         editor.open_code_panel(query, "expr")
-        panel = editor.code_panel
-        editor._split_view.storage.window_width = 800
-        assert panel.dock == "sidecar" and not panel.dock_button.visible
+        editor._on_phone_changed(True)
+        assert editor._inspector.sheet and not editor._inspector.bottom
         assert editor._split_view.preferences.code_dock == "bottom"
-        editor._split_view.storage.window_width = 1440
-        assert panel.dock == "bottom" and editor._code_dock.visible
-
-    def test_narrowing_after_close_clears_the_spec_tab_note(self, setup):
-        editor, query = setup
-        select_on_canvas(editor._flow, node_id=query)
-        editor.open_code_panel(query, "expr")
-        editor.close_code_panel()
-        assert "fd-spec-elsewhere" in spec_tab(editor)[0].css_classes
-
-        editor._split_view.storage.window_width = 800
-        assert not editor.code_panel_open
-        assert not spec_tab(editor).objects
-
-    def test_the_layout_tab_moves_it_into_the_spec_tab_and_back(self, setup):
-        editor, query = setup
-        select_on_canvas(editor._flow, node_id=query)
-        editor.open_code_panel(query, "expr")
-        panel = editor.code_panel
-        panel.code.value_input = "p_year > 2015"
-        editor.mode = "dashboard"
-        assert panel.dock == "sidecar" and panel.dock_button.visible
-        assert panel.code.value == "p_year > 2015" and panel.dirty
-        editor._inspector.open_tab(query, "Spec")
-        assert spec_tab(editor).objects == [panel._layout]
-        # Open below goes back to the canvas.
-        panel.dock_button.clicks += 1
-        assert (editor.mode, editor.split) == ("dashboard", True)
-        assert panel.dock == "bottom" and editor._code_dock.visible
-        assert editor._split_view.preferences.code_dock == "bottom"
+        assert not editor._inspector.bottom_handle.visible
+        editor._on_phone_changed(False)
+        assert editor._inspector.bottom and editor._inspector.bottom_handle.visible
+        assert active_tab(editor) == "Spec"
 
     def test_the_inspector_says_where_the_panel_is(self, setup):
         editor, query = setup
@@ -1213,8 +1151,8 @@ class TestSpecTab:
                 )
             )
         )
-        assert "under the canvas" in caption.object
-        editor.code_panel.toggle_dock()
+        assert "Spec tab" in caption.object
+        editor._inspector.toggle_dock()
         assert "Spec tab" in caption.object
 
     def test_showing_the_spec_tab_opens_the_panel_on_the_node(self, setup):
@@ -1226,57 +1164,15 @@ class TestSpecTab:
         assert editor.code_panel.instance_id == query
         assert spec_tab(editor).objects == [editor.code_panel._layout]
 
-    def test_the_spec_tab_offers_to_open_a_spec_under_the_canvas_here(self, setup):
-        editor, query = setup
-        select_on_canvas(editor._flow, node_id=query)
-        editor._inspector.open_tab(query, "Spec")
-        assert not editor.code_panel_open
-        note = spec_tab(editor)[0]
-        buttons = {b.label: b for b in note.select(pn.ui.Button)}
-        # The header's edit button opens it below.
-        assert set(buttons) == {"Open in sidecar"}
-        buttons["Open in sidecar"].clicks += 1
-        assert editor.code_panel.dock == "sidecar"
-        assert spec_tab(editor).objects == [editor.code_panel._layout]
-        assert editor._split_view.preferences.code_dock == "sidecar"
-
-    def test_one_editor_at_a_time(self, setup):
-        editor, query = setup
-        select_on_canvas(editor._flow, node_id=query)
-        editor.open_code_panel(query, "expr")
-        panel = editor.code_panel
-        for _ in range(2):
-            panel.toggle_dock()
-            in_tab = panel._layout in spec_tab(editor).objects
-            under = panel._layout in editor._code_dock.objects
-            assert in_tab != under
-
-    def test_the_split_changes_only_between_docks(self, setup):
-        """Starting an Ace view in the outgoing dock can interrupt undo in the new editor."""
-        editor, query = setup
-        select_on_canvas(editor._flow, node_id=query)
-        editor.open_code_panel(query, "expr")
-        panel = editor.code_panel
-
-        def check_detached(event):
-            assert panel._layout not in editor._code_dock.objects
-            assert panel._layout not in spec_tab(editor).objects
-
-        panel._layout.param.watch(check_detached, "objects")
-        panel.toggle_dock()
-        panel.toggle_dock()
-
     def test_the_draft_survives_the_move(self, setup):
         editor, query = setup
         editor.open_code_panel(query, "expr")
         panel = editor.code_panel
         panel.code.value_input = "p_year > 2015"
-        panel.toggle_dock()
-        assert panel.code.value == "p_year > 2015"
-        assert panel.dirty
-        panel.toggle_dock()
-        assert panel.code.value == "p_year > 2015"
-        assert panel.dirty
+        for _ in range(2):
+            editor._inspector.toggle_dock()
+            assert panel.code.value == "p_year > 2015"
+            assert panel.dirty
 
     def test_typed_text_is_kept_when_leaving_the_spec_tab(self, setup):
         editor, query = setup

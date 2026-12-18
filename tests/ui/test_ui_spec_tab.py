@@ -1,4 +1,4 @@
-"""UI tests for the sidecar's Spec tab, where the code panel edits a spec unless it is under the canvas."""
+"""UI tests for the Spec tab in both inspector positions."""
 
 import json
 
@@ -46,7 +46,7 @@ def test_a_spec_edited_in_the_spec_tab_updates_the_tile(page):
     page.get_by_role("button", name="Layout").click()
     wait_until(lambda: editor.mode == "dashboard", page, timeout=TIMEOUT)
     _sidecar_tab(page, "Spec").click(timeout=TIMEOUT)
-    # Outside the canvas tabs the panel is in the sidecar, opened on the node.
+    # Opening the spec leaves the grid in Layout.
     panel = page.locator(".fd-spec-tab .fd-code-panel")
     expect(panel).to_be_visible(timeout=TIMEOUT)
     assert editor.mode == "dashboard"
@@ -62,15 +62,15 @@ def test_a_spec_edited_in_the_spec_tab_updates_the_tile(page):
     wait_until(lambda: _chart_shows(page, "Capacity by year"), page, timeout=TIMEOUT)
 
 
-def test_a_draft_survives_moving_between_the_bottom_panel_and_the_spec_tab(page):
+def test_a_draft_survives_moving_the_whole_inspector(page):
     editor = FlowDash(SPEC_COMPONENTS, notifications=False, include_builtin_components=False)
     node = editor.add_component("D/json", position=(0, 0))
     page.set_viewport_size(WIDE)
     serve_component(page, editor)
     _select(page, editor, node)
     page.locator(".fd-edit-spec").first.click(timeout=TIMEOUT)
-    expect(page.locator(".fd-code-dock .fd-code-panel")).to_be_visible(timeout=TIMEOUT)
-    editor.code_panel.run_on_change = False
+    page.locator(".fd-code-run-on-change input").click(timeout=TIMEOUT)
+    wait_until(lambda: not editor.code_panel.run_on_change, page, timeout=TIMEOUT)
     page.locator(".fd-code-spec-view button", has_text="JSON").click()
     text = page.locator(".fd-code-panel-spec-json")
     text.locator(".ace_content").click()
@@ -78,17 +78,14 @@ def test_a_draft_survives_moving_between_the_bottom_panel_and_the_spec_tab(page)
     page.keyboard.insert_text('{"title": "Draft"}')
     wait_until(lambda: editor.code_panel.dirty, page, timeout=TIMEOUT)
 
-    toggle = page.locator(".fd-code-dock-toggle button")
-    expect(toggle).to_have_attribute("aria-label", "Open in sidecar")
-    toggle.click()
-    expect(page.locator(".fd-spec-tab .fd-code-panel")).to_be_visible(timeout=TIMEOUT)
-    expect(page.locator(".fd-code-dock .fd-code-panel")).to_have_count(0)
+    page.get_by_role("button", name="Dock at bottom").click()
+    expect(page.get_by_role("button", name="Dock on right")).to_be_visible(timeout=TIMEOUT)
     expect(_sidecar_tab(page, "Spec")).to_have_attribute("aria-selected", "true")
     expect(page.locator(".fd-spec-tab .fd-code-panel-spec-json .ace_content")).to_contain_text(
         "Draft", timeout=TIMEOUT
     )
     stored = json.loads(page.evaluate(f"localStorage.getItem({STORAGE_KEY!r})"))
-    assert stored["code_dock"] == "sidecar"
+    assert stored["code_dock"] == "bottom"
 
     # Leaving the tab and coming back keeps it too.
     _sidecar_tab(page, "Settings").click()
@@ -97,9 +94,9 @@ def test_a_draft_survives_moving_between_the_bottom_panel_and_the_spec_tab(page)
         "Draft", timeout=TIMEOUT
     )
 
-    page.locator(".fd-spec-tab .fd-code-dock-toggle button").click()
-    expect(page.locator(".fd-code-dock .fd-code-panel")).to_be_visible(timeout=TIMEOUT)
-    expect(page.locator(".fd-spec-tab .fd-code-panel")).to_have_count(0)
+    page.get_by_role("button", name="Dock on right").click()
+    expect(page.get_by_role("button", name="Dock at bottom")).to_be_visible(timeout=TIMEOUT)
+    expect(page.locator(".fd-spec-tab .fd-code-panel")).to_have_count(1)
     wait_until(
         lambda: _ace_text(page, "fd-code-panel-spec-json") == '{"title": "Draft"}',
         page,
@@ -120,9 +117,7 @@ def test_a_narrow_window_edits_in_the_spec_tab_instead_of_a_dialog(page):
     code = page.locator(".fd-spec-tab .fd-code-panel-editor")
     expect(code.locator(".ace_content")).to_contain_text("p_year > 2014", timeout=TIMEOUT)
     expect(page.get_by_role("dialog")).to_have_count(0)
-    expect(page.locator(".fd-code-dock .fd-code-panel")).to_have_count(0)
-    # The window is too narrow for the panel under the canvas, so it is not offered.
-    expect(page.locator(".fd-spec-tab .fd-code-dock-toggle button")).to_be_hidden()
+    expect(page.get_by_role("button", name="Dock at bottom")).to_be_visible()
 
     code.locator(".ace_content").click()
     page.keyboard.press("End")
@@ -135,36 +130,19 @@ def test_a_narrow_window_edits_in_the_spec_tab_instead_of_a_dialog(page):
     )
 
 
-def test_narrowing_the_window_moves_the_panel_into_the_spec_tab(page):
+def test_the_card_opens_spec_in_the_bottom_dock_even_in_a_narrow_window(page):
     editor, query = make_editor()
-    page.set_viewport_size(WIDE)
-    serve_component(page, editor)
-    _select(page, editor, query)
-    page.locator(".fd-edit-spec").first.click(timeout=TIMEOUT)
-    expect(page.locator(".fd-code-dock .fd-code-panel")).to_be_visible(timeout=TIMEOUT)
     page.set_viewport_size(NARROW)
-    expect(page.locator(".fd-spec-tab .fd-code-panel")).to_be_visible(timeout=TIMEOUT)
-    expect(page.locator(".fd-code-dock .fd-code-panel")).to_have_count(0)
-    page.set_viewport_size(WIDE)
-    expect(page.locator(".fd-code-dock .fd-code-panel")).to_be_visible(timeout=TIMEOUT)
-    expect(page.locator(".fd-spec-tab .fd-code-panel")).to_have_count(0)
-
-
-def test_narrowing_after_close_replaces_the_spec_note_with_the_editor(page):
-    editor, query = make_editor()
-    page.set_viewport_size(WIDE)
     serve_component(page, editor)
-    _select(page, editor, query)
-    page.locator(".fd-edit-spec").first.click(timeout=TIMEOUT)
-    _sidecar_tab(page, "Spec").click(timeout=TIMEOUT)
-    page.locator(".fd-code-close").click()
-    expect(page.locator(".fd-code-dock")).to_be_hidden(timeout=TIMEOUT)
-    expect(page.locator(".fd-spec-elsewhere")).to_be_visible(timeout=TIMEOUT)
-
-    page.set_viewport_size(NARROW)
-    code = page.locator(".fd-spec-tab .fd-code-panel-editor")
-    expect(code.locator(".ace_content")).to_contain_text("p_year > 2014", timeout=TIMEOUT)
-    expect(page.locator(".fd-spec-elsewhere")).to_have_count(0)
+    page.get_by_role("button", name="Dock at bottom").click(timeout=TIMEOUT)
+    page.get_by_role("button", name="Hide inspector").click()
+    card = page.locator(f".react-flow__node[data-id='{query}']")
+    card.get_by_role("button", name="Edit spec").press("Enter")
+    expect(_sidecar_tab(page, "Spec")).to_have_attribute("aria-selected", "true", timeout=TIMEOUT)
+    expect(page.get_by_role("separator", name="Resize the bottom panel")).to_be_visible()
+    expect(page.locator(".fd-spec-tab .ace_content").first).to_contain_text(
+        "p_year > 2014", timeout=TIMEOUT
+    )
 
 
 def test_a_definition_only_node_shows_its_definition_read_only(page):
@@ -174,8 +152,6 @@ def test_a_definition_only_node_shows_its_definition_read_only(page):
     serve_component(page, editor)
     _select(page, editor, defined)
     _sidecar_tab(page, "Spec").click(timeout=TIMEOUT)
-    # Under the canvas by default, so the tab offers the sidecar.
-    page.locator(".fd-spec-open-here button").click(timeout=TIMEOUT)
     definition = page.locator(".fd-spec-tab .fd-code-definition")
     expect(definition.locator(".ace_content")).to_contain_text("tables:", timeout=TIMEOUT)
     expect(page.locator(".fd-spec-tab")).to_contain_text("Read only")
@@ -193,7 +169,7 @@ def test_undo_reaches_edits_made_before_a_move(page):
     serve_component(page, editor)
     _select(page, editor, query)
     page.locator(".fd-edit-spec").first.click(timeout=TIMEOUT)
-    code = page.locator(".fd-code-dock .fd-code-panel-editor")
+    code = page.locator(".fd-spec-tab .fd-code-panel-editor")
     expect(code.locator(".ace_content")).to_contain_text("p_year > 2014", timeout=TIMEOUT)
     code.locator(".ace_content").click()
     page.keyboard.press("ControlOrMeta+End")
@@ -201,7 +177,8 @@ def test_undo_reaches_edits_made_before_a_move(page):
     draft = "p_year > 2014 and p_cap > 1"
     wait_until(lambda: editor.code_panel.code.value_input == draft, page, timeout=TIMEOUT)
 
-    page.locator(".fd-code-dock-toggle button").click()
+    page.get_by_role("button", name="Dock at bottom").click()
+    expect(page.get_by_role("button", name="Dock on right")).to_be_visible(timeout=TIMEOUT)
     moved = page.locator(".fd-spec-tab .fd-code-panel-editor")
     expect(moved.locator(".ace_content")).to_contain_text("p_cap > 1", timeout=TIMEOUT)
     moved.locator(".ace_content").click()
@@ -211,7 +188,8 @@ def test_undo_reaches_edits_made_before_a_move(page):
     )
     assert _ace_text(page, "fd-code-panel-editor") == "p_year > 2014"
 
-    page.locator(".fd-spec-tab .fd-code-dock-toggle button").click()
+    page.get_by_role("button", name="Dock on right").click()
+    expect(page.get_by_role("button", name="Dock at bottom")).to_be_visible(timeout=TIMEOUT)
     code.locator(".ace_content").click()
     page.keyboard.press("ControlOrMeta+Shift+z")
     wait_until(lambda: editor.code_panel.code.value_input == draft, page, timeout=TIMEOUT)

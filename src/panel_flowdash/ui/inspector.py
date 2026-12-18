@@ -63,8 +63,9 @@ from panel_flowdash.ui.node_preview import (
 )
 from panel_flowdash.ui.provenance import provenance_chip, update_provenance_chip
 from panel_flowdash.ui.sidecar import (
+    BOTTOM_HEIGHT,
+    CANVAS_STRIP,
     FOLDED_WIDTH,
-    SIDECAR_MAX_WIDTH,
     SIDECAR_MIN_WIDTH,
     SIDECAR_WIDTH,
 )
@@ -155,7 +156,7 @@ _HEADER_ICON_SX = {
     "flexShrink": 0,
 }
 
-_PANEL_SX = {"borderLeft": 1, "borderColor": "divider", "bgcolor": "background.paper"}
+_PANEL_SX = {"borderColor": "divider", "bgcolor": "background.paper"}
 
 # In a bottom sheet on a touch screen the header's buttons are 44 px touch targets.
 _SHEET_TARGET_SX = {"width": "44px", "height": "44px", "minWidth": "44px"}
@@ -662,21 +663,27 @@ def _pair_fields(layout: pn.Column) -> None:
 
 
 class Inspector(Viewer):
-    """The sidecar: a panel beside the canvas or the tile grid showing what is selected.
+    """The selected node's editor, docked beside or below the workspace.
 
-    It is shown in the Dataflow, Split and Layout tabs, follows the editor's
-    one selection, and for a component shows the tabs Settings, Spec (where it
-    has a spec, or a definition to show), Data, Tile and, when the assistant
-    made it, History. The Spec tab holds the editor's code panel wherever it
-    is not under the canvas, see :meth:`sync_spec_tab`. Whether it is open or
-    folded is decided by the editor's :class:`~panel_flowdash.ui.sidecar.SidecarFold`.
+    On phones the same tabs are shown in a sheet. The editor's
+    :class:`~panel_flowdash.ui.sidecar.SidecarFold` decides when to fold it.
     """
 
     collapsed = param.Boolean(default=False, doc="Whether the panel is folded to a narrow strip.")
 
+    dock = param.Selector(
+        default="sidecar", objects=["sidecar", "bottom"], doc="The preferred desktop dock."
+    )
+
+    height = param.Integer(
+        default=BOTTOM_HEIGHT,
+        bounds=(SIDECAR_MIN_WIDTH, None),
+        doc="The height of the bottom panel, set by dragging its top edge.",
+    )
+
     width = param.Integer(
         default=SIDECAR_WIDTH,
-        bounds=(SIDECAR_MIN_WIDTH, SIDECAR_MAX_WIDTH),
+        bounds=(SIDECAR_MIN_WIDTH, None),
         doc="The width of the open panel, set by dragging its left edge.",
     )
 
@@ -734,11 +741,7 @@ class Inspector(Viewer):
         self._history_column: pn.Column | None = None
         self._history_turn: str | None = None
         self._history_release: t.Callable[[], None] | None = None
-        # The Spec tab's content: the code panel, or where to find it.
         self._spec_column: pn.Column | None = None
-        # What the Spec tab says while the code panel is under the canvas, and for which state.
-        self._spec_note: tuple[tuple, Viewable] | None = None
-        self._opening_spec = False
         self._opening = False
         self._refresh_inputs: t.Callable[[], None] = lambda: None
         self._filling_inputs = False
@@ -777,30 +780,46 @@ class Inspector(Viewer):
         self._body = pn.ui.Column(
             sizing_mode="stretch_both", scroll="y-auto", margin=(0, 16, 16, 16)
         )
-        self._panel = pn.ui.Column(
+        self._node_dock_button = self._dock_button()
+        self._actions = pn.Row(
+            pn.layout.HSpacer(),
+            self._dock_button(),
             self.collapse_button,
+            sizing_mode="stretch_width",
+            margin=0,
+        )
+        self._panel = pn.ui.Column(
+            self._actions,
             self._body,
             self.expand_button,
-            width=self.width,
-            sizing_mode="stretch_height",
+            sizing_mode="stretch_both",
             margin=0,
+            styles={"overflow": "auto", "min-width": "0", "min-height": "0"},
             sx=_PANEL_SX,
         )
         self.handle = DockHandle(
             orientation="vertical",
             min_size=SIDECAR_MIN_WIDTH,
-            max_size=SIDECAR_MAX_WIDTH,
-            max_ratio=0.5,
+            reserve=CANVAS_STRIP,
             label="Resize the side panel",
             sizing_mode="stretch_height",
             margin=0,
         )
+        self.bottom_handle = DockHandle(
+            min_size=SIDECAR_MIN_WIDTH,
+            reserve=CANVAS_STRIP,
+            label="Resize the bottom panel",
+            sizing_mode="stretch_width",
+            margin=0,
+        )
         self.handle.param.watch(self._on_resized, "size")
+        self.bottom_handle.param.watch(self._on_resized, "size")
         self._frame = pn.Row(
             self.handle,
+            self.bottom_handle,
             self._panel,
             margin=0,
-            sizing_mode="stretch_height",
+            sizing_mode="stretch_both",
             visible=self.param.visible,
             css_classes=["fd-sidecar"],
         )
@@ -839,15 +858,45 @@ class Inspector(Viewer):
         else:
             sidecar.user_toggle(not folded)
 
+    @property
+    def bottom(self) -> bool:
+        return self.dock == "bottom" and not self.sheet
+
+    def _dock_button(self):
+        bottom = self.param.dock.rx() == "bottom"
+        button = pn.ui.IconButton(
+            icon=bottom.rx.where("view_sidebar", "horizontal_split"),
+            description=bottom.rx.where("Dock on right", "Dock at bottom"),
+            visible=self.param.sheet.rx.not_(),
+            icon_size="18px",
+            size="small",
+            margin=0,
+            align="center",
+            sx=_HEADER_ICON_SX,
+            css_classes=["fd-inspector-dock", "fd-passive"],
+            stylesheets=[stylesheet("bar-actions")],
+        )
+        button.on_click(lambda _event: self.toggle_dock())
+        return button
+
+    @pn.io.hold()
+    def toggle_dock(self):
+        """Move all tabs together without changing the selection."""
+        self.dock = "sidecar" if self.bottom else "bottom"
+        self.fold(False)
+
     def _on_resized(self, event):
         if event.new:
-            width = int(event.new)
-            self.width = max(SIDECAR_MIN_WIDTH, min(SIDECAR_MAX_WIDTH, width))
+            size = max(SIDECAR_MIN_WIDTH, event.new)
+            if event.obj is self.handle:
+                self.width = size
+            else:
+                self.height = size
 
     @property
     def current_width(self) -> int:
         """The width the panel takes beside the canvas: open, folded or 0 when hidden."""
-        if not self.visible:
+        if not self.visible or self.bottom or self.sheet:
             return 0
         return FOLDED_WIDTH if self.collapsed else self.width
 
@@ -883,6 +932,7 @@ class Inspector(Viewer):
             self.refresh(force=True)
         else:
             self._release()
+            self.editing_spec = False
             self._shown = None
             self._body[:] = []
 
@@ -1196,7 +1246,8 @@ class Inspector(Viewer):
                 margin=0,
                 align="center",
                 sx={**_HEADER_ICON_SX, **_SHEET_TARGET_SX} if self.sheet else _HEADER_ICON_SX,
-                css_classes=["fd-edit-spec", "fd-inspector-edit"],
+                css_classes=["fd-edit-spec", "fd-inspector-edit", "fd-passive"],
+                stylesheets=[stylesheet("bar-actions")],
             )
             edit_btn.on_click(lambda _event: on_edit())
             row_items.append(edit_btn)
@@ -1220,6 +1271,7 @@ class Inspector(Viewer):
                 menu.on_click(on_menu)
             row_items.append(menu)
         if show_close:
+            row_items.append(self._node_dock_button)
             close_btn = pn.ui.IconButton(
                 icon="close",
                 icon_size="18px",
@@ -1228,7 +1280,8 @@ class Inspector(Viewer):
                 margin=0,
                 align="center",
                 sx={**_HEADER_ICON_SX, **_SHEET_TARGET_SX} if self.sheet else _HEADER_ICON_SX,
-                css_classes=["fd-inspector-close"],
+                css_classes=["fd-inspector-close", "fd-passive"],
+                stylesheets=[stylesheet("bar-actions")],
             )
             close_btn.on_click(lambda _event: self.fold(True))
             row_items.append(close_btn)
@@ -1632,6 +1685,7 @@ class Inspector(Viewer):
                 margin=0,
                 sizing_mode="stretch_width" if self.sheet else "stretch_both",
                 css_classes=["fd-spec-tab", "fd-in-sheet"] if self.sheet else ["fd-spec-tab"],
+                styles=self._spec_styles(),
                 stylesheets=[stylesheet("inspector-spec")],
             )
             pages.insert(1, (SPEC, self._spec_column))
@@ -1641,6 +1695,9 @@ class Inspector(Viewer):
         self._tab_labels = [label for label, _ in pages]
         kind = editor._node_role(item["component_id"])
         tab = self._tab_memory.get(kind, SETTINGS)
+        # Follow a spec across node kinds unless a tile or action requested another tab.
+        if self.editing_spec and SPEC in self._tab_labels:
+            tab = SPEC
         # Kept while the component stays shown, as its view may be rebuilt meanwhile.
         pending = self._pending_tab
         if pending is not None and pending[0] == instance_id:
@@ -1813,47 +1870,27 @@ class Inspector(Viewer):
         """Whether the component has a Spec tab: a spec field to edit, or a definition to read."""
         return self.editor._spec_to_edit(instance_id) is not None
 
+    def _spec_styles(self):
+        # The two panes share the height only in the sidebar.
+        if self.bottom:
+            return {"min-height": "220px", "min-width": "500px"}
+        return {"min-height": "360px", "min-width": "0"}
+
     def _spec_tab_active(self) -> bool:
         tabs = self._node_tabs
         return tabs is not None and self._tab_labels[tabs.active] == SPEC
 
     def sync_spec_tab(self):
-        """Fill the shown component's Spec tab: the code panel, or where it is.
-
-        The editor has one code panel, shown in one place at a time. Unless it
-        is under the canvas, this tab holds it, opened on the component when
-        the tab is shown.
-        """
+        """Attach the one spec editor when the selected node's tab opens."""
         column = self._spec_column
-        if column is None or (self._shown or ("",))[0] != "node":
+        if column is None or not self._spec_tab_active() or self._selected() != self._shown:
             return
         instance_id = self._shown[1]
-        editor = self.editor
-        panel = editor._code_panel
-        if panel is not None and panel.dock == "sidecar" and panel.instance_id == instance_id:
-            objects = [panel._layout]
-        elif editor._code_placement() == "bottom":
-            objects = [self._spec_elsewhere(instance_id)]
-        elif (
-            self._spec_tab_active()
-            and not self._opening_spec
-            # Not while the selection moves on and the tab is about to show another node.
-            and self._selected() == self._shown
-        ):
-            self._opening_spec = True
-            try:
-                opened = editor.open_code_panel(instance_id, focus=False)
-            finally:
-                self._opening_spec = False
-            if opened:
-                # Opening it filled the tab.
-                return
-            objects = []
-        else:
-            objects = []
-        if list(column.objects) != objects:
-            self._keep_spec_text()
-            column[:] = objects
+        panel = self.editor.code_panel
+        if panel.instance_id != instance_id:
+            panel.open(instance_id, self.editor._primary_spec_field(instance_id), focus=False)
+        if not column.objects:
+            column[:] = [panel]
 
     def _keep_spec_text(self, column: pn.Column | None = None):
         """Apply text typed in the code panel the Spec tab holds, before it renders afresh."""
@@ -1863,45 +1900,10 @@ class Inspector(Viewer):
             panel._keep_text()
 
     def _release_spec_tab(self):
-        """Let go of the code panel, which the Spec tab shown next or the canvas takes."""
         column, self._spec_column = self._spec_column, None
-        self._spec_note = None
         if column is not None and column.objects:
             self._keep_spec_text(column)
             column[:] = []
-
-    def _spec_elsewhere(self, instance_id: str) -> Viewable:
-        """Say the spec is edited under the canvas, offering to edit it here instead."""
-        editor = self.editor
-        panel = editor._code_panel
-        here = panel is not None and panel.instance_id == instance_id
-        key = (instance_id, here)
-        if self._spec_note is not None and self._spec_note[0] == key:
-            return self._spec_note[1]
-        caption = (
-            "The spec is open in the code panel under the canvas."
-            if here
-            else "Specs open in the code panel under the canvas."
-        )
-        move = pn.ui.Button(
-            label="Open in sidecar",
-            icon="view_sidebar",
-            variant="outlined",
-            size="small",
-            margin=(0, 0, 4, 0),
-            sx={"textTransform": "none"},
-            css_classes=["fd-spec-open-here"],
-        )
-        move.on_click(lambda _event: editor.open_spec_in_sidecar(instance_id))
-        note = pn.Column(
-            _caption(caption, margin=(0, 0, 8, 0)),
-            move,
-            margin=m(4, 5, 5),
-            sizing_mode="stretch_width",
-            css_classes=["fd-spec-elsewhere"],
-        )
-        self._spec_note = (key, note)
-        return note
 
     def _new_history_column(self) -> pn.Column:
         return pn.Column(
@@ -1980,11 +1982,7 @@ class Inspector(Viewer):
         labels = {name: field_label(config_state.param[name]) or name for name in fields}
 
         def text(*_events) -> str:
-            where = (
-                "Edited in the Spec tab."
-                if panel.dock == "sidecar"
-                else "Edited in the code panel under the canvas."
-            )
+            where = "Edited in the Spec tab."
             drafted = [labels[n] for n in fields if n in panel.drafted_fields(instance_id)]
             if drafted:
                 where += f" {', '.join(drafted)}: draft not run."
@@ -1995,7 +1993,7 @@ class Inspector(Viewer):
         def sync(*_events):
             caption.object = escape_markdown(text())
 
-        watcher = panel.param.watch(sync, ["dirty", "instance_id", "field", "dock"])
+        watcher = panel.param.watch(sync, ["dirty", "instance_id", "field"])
         self._releases.append(partial(panel.param.unwatch, watcher))
         return pn.Column(
             caption,
@@ -2609,24 +2607,44 @@ class Inspector(Viewer):
     # Collapsing
     # ------------------------------------------------------------------
 
-    @param.depends("collapsed", "width", watch=True)
+    @pn.io.hold()
+    @param.depends("collapsed", "width", "height", "dock", watch=True)
     def _sync_collapsed(self):
-        collapsed = self.collapsed
+        collapsed = self.collapsed and not self.sheet
+        bottom = self.bottom
+        self._actions.visible = self.collapse_button.visible = (
+            not collapsed and not self._has_inline_close
+        )
+        self._body.visible = not collapsed
+        self.expand_button.param.update(
+            visible=collapsed, icon="expand_less" if bottom else "keyboard_double_arrow_left"
+        )
+        self.handle.visible = not self.sheet and not collapsed and not bottom
+        self.bottom_handle.visible = not collapsed and bottom
         if self.sheet:
-            # The sheet closes when folded, so its body stays as it was.
-            self.collapse_button.visible = not self._has_inline_close
-            self._body.visible = True
-            self.expand_button.visible = False
-            self.handle.visible = False
             self._frame.styles = {}
             return
-        self.collapse_button.visible = not collapsed and not self._has_inline_close
-        self._body.visible = not collapsed
-        self.expand_button.visible = collapsed
-        self.handle.visible = not collapsed
-        self._panel.width = FOLDED_WIDTH if collapsed else self.width
-        width = FOLDED_WIDTH if collapsed else self.width
-        self._frame.styles = {"flex": "none", "width": f"{width}px", "min-width": f"{width}px"}
+        self.collapse_button.icon = "expand_more" if bottom else "keyboard_double_arrow_right"
+        # Only the content scrolls at strip sizes. The handle stays on the outer edge.
+        sx = {"borderTop" if bottom else "borderLeft": 1, **_PANEL_SX}
+        if not collapsed:
+            sx.update(minWidth="300px", minHeight="220px")
+        self._panel.sx = sx
+        if self._spec_column is not None:
+            self._spec_column.styles = self._spec_styles()
+        size = self.height if bottom else self.width
+        dimension = "height" if bottom else "width"
+        self._frame.styles = {
+            "flex": "none",
+            "flex-direction": "column" if bottom else "row",
+            "min-width": "0",
+            "min-height": "0",
+            "width": "100%",
+            "height": "100%",
+            dimension: f"{FOLDED_WIDTH if collapsed else size}px",
+            "max-width": "none" if bottom else f"calc(100% - {CANVAS_STRIP}px)",
+            "max-height": f"calc(100% - {CANVAS_STRIP}px)" if bottom else "none",
+        }
         self._sync_badge()
 
     def _sync_badge(self):
@@ -2659,9 +2677,9 @@ class Inspector(Viewer):
             self._body.param.update(sizing_mode="stretch_width", scroll=False)
             self._frame.sizing_mode = "stretch_width"
         else:
-            self._panel.param.update(sizing_mode="stretch_height", sx=_PANEL_SX)
+            self._panel.sizing_mode = "stretch_both"
             self._body.param.update(sizing_mode="stretch_both", scroll="y-auto")
-            self._frame.sizing_mode = "stretch_height"
+            self._frame.sizing_mode = "stretch_both"
         self._sync_collapsed()
         # The header's buttons follow the sheet's touch target size.
         if self.visible:
