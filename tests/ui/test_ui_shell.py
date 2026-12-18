@@ -562,8 +562,8 @@ def test_rail_menu_refreshes_its_section_once_after_resizes_and_keyboard(page):
     _serve_app(page, store, "/", apps=apps, sections=[reports])
 
     page.set_viewport_size({"width": 1280, "height": 800})
-    nav = page.get_by_role("navigation")
-    reports_button = nav.get_by_role("button", name="Reports", exact=True)
+    rail = page.locator(".pmui-navigation-rail")
+    reports_button = rail.get_by_role("button", name="Reports", exact=True)
     expect(reports_button).to_be_visible()
 
     # Cross the 600 px breakpoint three times so the rail and the observer re-render repeatedly.

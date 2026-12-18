@@ -988,7 +988,9 @@ class ReportView(Viewer):
         if self._article.objects[1] is not body:
             self._article.objects = [self._header, body]
 
-        self._wrappers = {k: v for k, v in self._wrappers.items() if k[0] in self._used}
+        self._wrappers = {
+            k: v for k, v in self._wrappers.items() if self._node_wrappers.get(k[0]) is v
+        }
         self._group_sections = {
             gid: entry for gid, entry in self._group_sections.items() if gid in self._used_groups
         }

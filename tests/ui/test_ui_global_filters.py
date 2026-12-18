@@ -10,6 +10,7 @@ from panel.viewable import Viewer
 from panel_flowdash import FlowDash, register
 from panel_flowdash.agent import DashboardOps
 from panel_flowdash.port_types import register_port_type
+from panel_flowdash.queryable import NarwhalsQueryable
 
 from .util import DASHBOARD_LOAD_TIMEOUT, in_session, open_assistant, serve_component
 
@@ -90,6 +91,23 @@ def _choose(page, label, option):
     page.get_by_role("combobox", name=label).click()
     page.get_by_role("listbox").get_by_text(option, exact=True).click()
     page.keyboard.press("Escape")
+
+
+def test_backend_failure_marks_unfiltered_tiles(page, monkeypatch):
+    def fail(*args):
+        raise RuntimeError("could not filter")
+
+    editor = _editor(editable=False)
+    serve_component(page, editor)
+    expect(page.get_by_text("By state: 4 rows")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    with monkeypatch.context() as patch:
+        patch.setattr(NarwhalsQueryable, "apply_filters", fail)
+        _choose(page, "State", "TX")
+        hints = page.locator(".flowdash-tile-filter-hint")
+        expect(hints).to_have_count(3)
+    _choose(page, "State", "OK")
+    expect(page.get_by_text("By state: 3 rows")).to_be_visible()
+    expect(hints).to_have_count(1)
 
 
 def test_the_filter_bar_filters_matching_views_and_hints_on_the_rest(page):
@@ -196,6 +214,19 @@ def test_tile_switch_unlinks_and_relinks_selections(page):
     switch.click()
     wait_until(lambda: not editor.selections, page)
     expect(switch).to_be_checked()
+    mode = page.get_by_role("switch", name="Filter instead of highlight")
+    expect(mode).to_have_count(0)
+    key = next(c for c in editor._inspect_tiles["chart"].css_classes if "-key-" in c)
+    page.locator(".muuri-grid-item").filter(has=page.locator(f".{key}")).click()
+    page.get_by_role("tab", name="Tile").click()
+    expect(mode).not_to_be_checked()
+    mode.click()
+    wait_until(lambda: ops.node_config("chart").get("filter_selections") is True, page)
+    switch.click()
+    expect(mode).to_be_disabled()
+    switch.click()
+    expect(mode).to_be_enabled()
+    expect(mode).to_be_checked()
 
 
 def test_filters_are_added_in_edit_mode_and_shown_in_the_report(page):

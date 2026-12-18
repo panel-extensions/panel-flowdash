@@ -1315,7 +1315,7 @@ class DashboardBar(Viewer):
         editor = self.editor
         if editor.read_only:
             return ("Read-only" if editor.dashboard is not None else ""), False
-        if editor.dirty:
+        if editor.dirty or editor._pending_edits:
             return "Unsaved changes", True
         if editor._has_code_drafts():
             return "Edits not run", True
@@ -1460,7 +1460,7 @@ class DashboardBar(Viewer):
             self.on_mode(mode)
         elif mode == "edit":
             self.editor.editable = True
-        elif self.editor.dirty:
+        elif self.editor.dirty or self.editor._pending_edits:
             self._confirm_leave()
         else:
             self.editor.editable = False
@@ -1491,7 +1491,7 @@ class DashboardBar(Viewer):
 
         keep.on_click(answer_with(lambda: None))
         discard.on_click(answer_with(discard_and_view))
-        save.on_click(answer_with(save_and_view))
+        save.on_click(answer_with(lambda: self.editor._after_config_checks(save_and_view)))
         open_dialog(
             "Save changes before leaving?",
             markdown_pane("Save your changes before returning to the dashboard?"),

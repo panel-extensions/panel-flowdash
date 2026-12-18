@@ -13,6 +13,7 @@ from panel_flowdash.app import ASSET_ROUTE_PREFIX, FlowDashApp
 from panel_flowdash.asset_store import (
     CHAT_KIND,
     REPORT_KIND,
+    AssetConflictError,
     AssetEdge,
     AssetItem,
     AssetModel,
@@ -232,6 +233,22 @@ class TestCopyDashboard:
         copy = copy_dashboard(store, source, "alice", "Sales copy")
         assert copy.asset_id == "sales-copy"
         assert store.load_asset("alice", "sales-copy").title == "Sales copy"
+
+    def test_copy_conflict_preserves_a_replacement_at_the_same_slug(self, tmp_path, monkeypatch):
+        store = JSONFolderAssetStore(tmp_path / "dashboards")
+        source = store.create_asset("alice", "Sales")
+        save = store.save_asset
+
+        def replace_before_save(model):
+            store.delete_asset("alice", model.asset_id)
+            replacement = store.create_asset("alice", "Sales Copy")
+            assert replacement.asset_id == model.asset_id
+            save(model)
+
+        monkeypatch.setattr(store, "save_asset", replace_before_save)
+        with pytest.raises(AssetConflictError):
+            copy_dashboard(store, source, "alice", "Sales copy")
+        assert store.load_asset("alice", "sales-copy").title == "Sales Copy"
 
     def test_failed_save_leaves_no_empty_dashboard(self):
         class FailingStore(MemoryAssetStore):

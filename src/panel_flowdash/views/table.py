@@ -617,6 +617,8 @@ class Table(SpecView):
 
     def __export__(self, ctx: t.Any) -> t.Any:
         """Export the visible table columns with their configured titles via Narwhals."""
+        if self._error:
+            return ctx.failed()
         if self._last_frame is None:
             return None
         display = self._display_frame(self._last_spec or self.spec or {}, self._last_frame)

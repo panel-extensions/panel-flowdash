@@ -385,6 +385,11 @@ async def app(tmp_path):
         sys.path.remove(str(tmp_path))
 
 
+def _undo_copy(app):
+    undo = next(b for b in app._snackbar._actions_row.objects if b.label == "Undo")
+    undo.clicks += 1
+
+
 def _save_fleet(app) -> AssetModel:
     created = app.store.create_asset(app._user_id, "Fleet")
     fleet = _fleet()
@@ -602,9 +607,28 @@ class TestApp:
         app._load_dashboard_sync(fleet.asset_id)
         report = app._make_standalone_report(title="Temp report")
         assert app.store._load_any(report.asset_id) is not None
-        app._undo_created_copy(report.asset_id, report.user_id, report.title, fleet.asset_id)
+        _undo_copy(app)
         assert app.store._load_any(report.asset_id) is None
         assert pn.state.location.pathname == f"{ASSET_ROUTE_PREFIX}{fleet.asset_id}"
+
+    async def test_copy_does_not_overwrite_or_delete_a_reused_json_slug(
+        self, app, tmp_path, monkeypatch
+    ):
+        app.store = JSONFolderAssetStore(tmp_path / "json")
+        fleet = _save_fleet(app)
+        app._load_dashboard_sync(fleet.asset_id)
+        create = app.store.create_asset
+
+        def replace(owner, title, *, kind):
+            original = create(owner, title, kind=kind)
+            app.store.delete_asset(owner, original.asset_id)
+            create(owner, title, kind=kind)
+            return original
+
+        monkeypatch.setattr(app.store, "create_asset", replace)
+        assert app._make_standalone_report(title="Review") is None
+        (replacement,) = app.store.list_assets(app._user_id, REPORT_KIND)
+        assert replacement.title == "Review" and replacement.source is None
 
     async def test_a_viewer_who_may_not_copy_cannot_make_one(self, app):
         fleet = _save_fleet(app)
@@ -729,15 +753,25 @@ class TestApp:
         assert pn.state.location.pathname == f"{ASSET_ROUTE_PREFIX}{promoted.asset_id}"
         assert pn.state.location.search == "?edit=true"
         # Undo restores the embedded report on the dashboard and removes the promoted report.
-        app._undo_created_copy(
-            promoted.asset_id,
-            promoted.user_id,
-            promoted.title,
-            fleet.asset_id,
-            restored_report=fleet.report,
-        )
+        _undo_copy(app)
         assert app.store._load_any(promoted.asset_id) is None
         assert app.store._load_any(fleet.asset_id).report == fleet.report
+
+    async def test_undo_uses_the_source_title_at_the_time_of_promotion(self, app, monkeypatch):
+        fleet = _save_fleet(app)
+        app._load_dashboard_sync(fleet.asset_id)
+        save = app._editor.save
+
+        def rename_then_save():
+            app.store.rename_asset(fleet.user_id, fleet.asset_id, "Renamed")
+            return save()
+
+        monkeypatch.setattr(app._editor, "save", rename_then_save)
+        promoted = app._open_embedded_report()
+        _undo_copy(app)
+        restored = app.store._load_any(fleet.asset_id)
+        assert restored.title == "Renamed" and restored.report == fleet.report
+        assert app.store._load_any(promoted.asset_id) is None
 
     async def test_command_palette_offers_create_report_and_create_dashboard(self, app):
         fleet = _save_fleet(app)
@@ -842,11 +876,33 @@ class TestApp:
             is None
         )
 
+    @pytest.mark.parametrize("change", ["source", "report", "dirty", "delete_failed"])
+    async def test_undo_promotion_keeps_intervening_edits(self, app, monkeypatch, change):
+        fleet = _save_fleet(app)
+        app._load_dashboard_sync(fleet.asset_id)
+        report = app._open_embedded_report()
+        if change == "dirty":
+            app._editor.dirty = True
+        elif change == "delete_failed":
+            monkeypatch.setattr(app.store, "delete_asset_unless_discussed", lambda *a, **kw: False)
+        else:
+            edited = app.store._load_any(fleet.asset_id if change == "source" else report.asset_id)
+            edited.report = {"blocks": [], "title": "Newer"}
+            app.store.save_asset(edited)
+        _undo_copy(app)
+        current = app.store._load_any(report.asset_id)
+        assert current is not None
+        assert current.report == (edited.report if change == "report" else report.report)
+        assert app.store._load_any(fleet.asset_id).report == (
+            edited.report if change == "source" else None
+        )
+        if change == "dirty":
+            assert app._editor.dirty
+
     async def test_undo_promoted_report_preserves_copy_on_restore_failure_or_revoked_edit(
         self, app
     ):
         fleet = _save_fleet(app)
-        original_report = dict(fleet.report)
         app._load_dashboard_sync(fleet.asset_id)
         promoted = app._open_embedded_report()
         assert promoted is not None
@@ -854,15 +910,9 @@ class TestApp:
 
         # Revoked edit access on the source dashboard fails closed without deleting the report.
         orig_can_edit = app._can_edit_dashboard
-        app._can_edit_dashboard = lambda _a: False
+        app._can_edit_dashboard = lambda asset: asset.asset_id != fleet.asset_id
         try:
-            app._undo_created_copy(
-                promoted.asset_id,
-                promoted.user_id,
-                promoted.title,
-                fleet.asset_id,
-                restored_report=original_report,
-            )
+            _undo_copy(app)
             assert app.store._load_any(promoted.asset_id) is not None
             assert app.store._load_any(fleet.asset_id).report is None
         finally:
@@ -878,13 +928,7 @@ class TestApp:
 
         app.store.save_asset = _failing_save
         try:
-            app._undo_created_copy(
-                promoted.asset_id,
-                promoted.user_id,
-                promoted.title,
-                fleet.asset_id,
-                restored_report=original_report,
-            )
+            _undo_copy(app)
             assert app.store._load_any(promoted.asset_id) is not None
             assert app.store._load_any(fleet.asset_id).report is None
         finally:

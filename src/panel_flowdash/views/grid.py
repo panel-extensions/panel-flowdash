@@ -11,6 +11,7 @@ import copy
 import math
 import re
 import typing as t
+import weakref
 from collections.abc import Mapping
 
 import numpy as np
@@ -23,7 +24,7 @@ from panel_flowdash.queryable import ColumnMeta, Queryable, queryable_dataset
 from panel_flowdash.selection import DEBOUNCE, EMPTY, SELECTION_TYPE, Selection, link_selection
 from panel_flowdash.spec_settings import SpecSetting
 from panel_flowdash.views._resident import PREDICATE_TESTS
-from panel_flowdash.views.base import SpecView, register_view, spec_param
+from panel_flowdash.views.base import ChartView, register_view, spec_param
 
 GRID_ID = "Views/Grid"
 
@@ -32,7 +33,11 @@ _GRID_MASK = (
     + """
 // Cover each contiguous run of unselected cells once. All computations and
 // the resulting quads stay local, including when a brush covers no cells.
-const mask = {left: [], right: [], bottom: [], top: []}
+const mask = {left: [], right: [], bottom: [], top: [], alpha: []}
+const filters = tests.filter((_, i) => control.tags[i].filter)
+const highlights = tests.filter((_, i) => !control.tags[i].filter)
+let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity
+let low = Infinity, high = -Infinity
 const edge = (a, i) => {
   if (a.length === 1) return a[0] + i - 0.5
   if (i === 0) return a[0] - (a[1] - a[0])/2
@@ -43,23 +48,58 @@ if (tests.length) {
   const row = {}
   for (let j = 0; j < (ys?.length ?? 1); ++j) {
     if (ys) row[y] = ys[j]
-    let start = -1
+    let start = 0, alpha = 0
     for (let i = 0; i <= xs.length; ++i) {
       row[x] = xs[i]
       row[variable] = values[j*xs.length+i]
-      if (i < xs.length && !tests.every(test => test(row))) {
-        if (start < 0) start = i
-      } else if (start >= 0) {
+      const keep = i < xs.length && filters.every(test => test(row))
+      if (filters.length && keep) {
+        xmin = Math.min(xmin, i)
+        xmax = Math.max(xmax, i)
+        ymin = Math.min(ymin, j)
+        ymax = Math.max(ymax, j)
+        if (Number.isFinite(row[variable])) {
+          low = Math.min(low, row[variable])
+          high = Math.max(high, row[variable])
+        }
+      }
+      // Hide filtered cells completely, but only dim cells outside our own box.
+      const next = i === xs.length ? 0 : !keep ? 1 : highlights.every(test => test(row)) ? 0 : 0.75
+      if (next === alpha) continue
+      if (alpha) {
+        mask.alpha.push(alpha)
         mask.left.push(edge(xs, start))
         mask.right.push(edge(xs, i))
         mask.bottom.push(ys ? edge(ys, j) : -Infinity)
         mask.top.push(ys ? edge(ys, j+1) : Infinity)
-        start = -1
       }
+      start = i
+      alpha = next
     }
   }
 }
 control.setv({data: mask}, {sync: false})
+// Keep the full grid resident and restore the original axes when the last peer clears.
+const fit = (range, a, b) => {
+  if (!range._unfiltered) range._unfiltered = {start: range.start, end: range.end}
+  if (xmin > xmax || !Number.isFinite(a) || !Number.isFinite(b)) {
+    range.setv(range._unfiltered, {sync: false})
+    delete range._unfiltered
+    return
+  }
+  const pad = a === b ? 0.5 : 0
+  range.setv({start: Math.min(a,b)-pad, end: Math.max(a,b)+pad}, {sync: false})
+}
+if (filters.length || control._filtered) {
+  control._filtered = filters.length > 0
+  fit(xrange, edge(xs, xmin), edge(xs, xmax+1))
+  if (ys) fit(yrange, edge(ys, ymin), edge(ys, ymax+1))
+  else fit(yrange, low, high)
+  if (mapper) {
+    if (!mapper._unfiltered) mapper._unfiltered = {low: mapper.low, high: mapper.high}
+    mapper.setv(low < high ? {low, high} : mapper._unfiltered, {sync: false})
+  }
+}
 """
 )
 
@@ -321,12 +361,12 @@ def _select_slice(
         "and box-selection output."
     ),
     summary="Image, mesh, contour or line view of gridded (xarray) data.",
-    config=["debounce"],
+    config=["debounce", "filter_selections"],
     provides=[{"key": "selection", "type": SELECTION_TYPE}],
     default_size={"height": 400},
     min_size={"height": 220},
 )
-class Grid(SpecView):
+class Grid(ChartView):
     """Built-in gridded HoloViews/Bokeh view over xarray or :class:`Queryable` datasets."""
 
     spec = spec_param(
@@ -350,14 +390,14 @@ class Grid(SpecView):
         doc="Current box selection emitted from the gridded plot.",
     )
 
-    highlight_selections = True
     requires_spec = False
     _empty = "No grid view yet"
 
     def __init__(self, **params: t.Any) -> None:
         self._link = None
         self._stream = None
-        self._mask = None
+        self._masks: weakref.WeakSet[ColumnDataSource] = weakref.WeakSet()
+        self._mask_tags = []
         self._region = None
         self._hv_obj: t.Any = None
         self._last_dataset: t.Any = None
@@ -394,7 +434,8 @@ class Grid(SpecView):
         if "bokeh" not in hv.Store.renderers:
             hv.extension("bokeh", logo=False)
         hv.Store.set_current_backend("bokeh")
-        self._mask = None
+        self._masks.clear()
+        self._mask_tags = []
         da, var, x, y = _select_slice(ds, spec)
         if any(da.sizes[d] == 0 for d in da.dims):
             from panel_flowdash.ui.text import markdown_pane
@@ -447,24 +488,38 @@ class Grid(SpecView):
         self._region = BoxAnnotation(
             fill_alpha=0, line_color="#3785db", line_width=2, visible=False
         )
-        self._mask = ColumnDataSource(data=dict(left=[], right=[], bottom=[], top=[]))
-        mask, region = self._mask, self._region
-        update = CustomJS(
-            args={
-                "control": mask,
-                "x": x,
-                "y": y,
-                "variable": var,
-                "xs": np.asarray(x_vals),
-                "ys": y_vals,
-                "values": values.ravel(),
-            },
-            code=_GRID_MASK,
-        )
-        mask.js_on_change("tags", update)
+        region = self._region
+        args = {
+            "x": x,
+            "y": y,
+            "variable": var,
+            "xs": np.asarray(x_vals),
+            "ys": y_vals,
+            "values": values.ravel(),
+        }
 
         def overlay(plot, _element):
             fig = plot.state
+            if region in fig.center:
+                return
+            # Each mask's callback owns this figure's ranges and color mapper.
+            mask = ColumnDataSource(
+                data=dict(left=[], right=[], bottom=[], top=[], alpha=[]), tags=self._mask_tags
+            )
+            self._masks.add(mask)
+            update = CustomJS(
+                args={
+                    **args,
+                    "control": mask,
+                    "xrange": fig.x_range,
+                    "yrange": fig.y_range,
+                    "mapper": plot.handles.get("color_mapper")
+                    if spec.get("clim") is None
+                    else None,
+                },
+                code=_GRID_MASK,
+            )
+            mask.js_on_change("tags", update)
             fig.quad(
                 source=mask,
                 left="left",
@@ -472,7 +527,7 @@ class Grid(SpecView):
                 bottom="bottom",
                 top="top",
                 fill_color=fig.background_fill_color or "white",
-                fill_alpha=0.75,
+                fill_alpha="alpha",
                 line_alpha=0,
             )
             fig.add_layout(region)
@@ -512,13 +567,17 @@ class Grid(SpecView):
             return
         self._region.update(left=left, right=right, bottom=bottom, top=top, visible=True)
 
-    def _highlight(self, predicates):
-        if self._mask is None:
+    def _highlight(self, predicates, filters):
+        if self._hv_obj is None:
             return {}
-        self._mask.tags = [p.to_dict() for p in predicates if p.field in self._fields]
+        self._mask_tags = [p.to_dict() for p in predicates if p.field in self._fields] + [
+            dict(p.to_dict(), filter=True) for p in filters if p.field in self._fields
+        ]
+        for mask in self._masks:
+            mask.tags = self._mask_tags
         return {
             p.field: f"no displayed coordinate or variable {p.field!r}"
-            for p in predicates
+            for p in (*predicates, *filters)
             if p.field not in self._fields
         }
 
@@ -532,7 +591,9 @@ class Grid(SpecView):
 
     def __export__(self, ctx: t.Any) -> t.Any:
         """Export the gridded HoloViews plot as a static image via matplotlib."""
-        if self._error or self._hv_obj is None:
+        if self._error:
+            return ctx.failed()
+        if self._hv_obj is None:
             return None
         from panel_flowdash.export.build import _ViewReader
 

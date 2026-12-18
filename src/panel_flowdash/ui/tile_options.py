@@ -183,6 +183,19 @@ class TileOptions:
         self._elsewhere = _caption("", margin=(12, 0, 0, 0))
         # A switch for each global filter, off where the view opts out of it.
         self._filter_switches: dict[tuple[str, str | None], pn.ui.Switch] = {}
+        config = editor._dataflow_graph.get_config_state(instance_id)
+        self._selection_mode = None
+        if config is not None and "filter_selections" in config.param:
+            self._selection_mode = pn.ui.Switch(
+                label=config.param.filter_selections.label,
+                value=config.filter_selections,
+                margin=0,
+            )
+            self._selection_mode.param.watch(
+                partial(self._on_filter, "selection-mode", None), "value"
+            )
+            watcher = config.param.watch(self._on_changed, "filter_selections")
+            self._releases.append(partial(config.param.unwatch, watcher))
         self.filters = pn.Column(margin=(12, 0, 0, 0), sizing_mode="stretch_width", visible=False)
         self.layout = pn.Column(
             margin=0, sizing_mode="stretch_width", css_classes=["fd-tile-options"]
@@ -348,6 +361,13 @@ class TileOptions:
             switch.value = self.instance_id not in entry.get("exclude", ())
             switches.append(switch)
         self._filter_switches = {k: self._filter_switches[k] for k in entries}
+        links = [s for (kind, _), s in self._filter_switches.items() if kind == "selection"]
+        if links and self._selection_mode is not None:
+            config = self.editor._dataflow_graph.get_config_state(self.instance_id)
+            self._selection_mode.param.update(
+                value=config.filter_selections, disabled=not any(s.value for s in links)
+            )
+            switches.append(self._selection_mode)
         objects = []
         if switches:
             objects = [
@@ -368,10 +388,13 @@ class TileOptions:
             return
         self._syncing = True
         try:
-            if kind == "selection":
+            if kind == "selection-mode":
+                self.editor._apply_config_patch(self.instance_id, {"filter_selections": event.new})
+            elif kind == "selection":
                 self.editor.exclude_from_selections(
                     self.instance_id, excluded=not event.new, group=name
                 )
+                self._sync_filters()
             else:
                 self.editor.exclude_from_filter(name, self.instance_id, excluded=not event.new)
         finally:

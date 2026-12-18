@@ -720,6 +720,17 @@ class TestNodeHash:
         )
         assert node_hash(m3, sink_a.uid) == node_hash(m3, sink_b.uid)
 
+    def test_copy_keeps_order_within_one_input_port(self):
+        a, b = [AssetItem(k, "G/num", config={"amount": k}) for k in ("a", "b")]
+        pick = AssetItem("pick", "Any of")
+        edges = [AssetEdge(k, "value", "pick", "values") for k in ("a", "b")]
+        source = self._model([a, b, pick], edges)
+        target = self._model([a, b, pick], reversed(edges))
+        copied = copy_nodes(source, ["pick"], target, deduplicate=True)
+        assert copied.id_map["pick"] != "pick"
+        assert [e.source for e in copied.edges] == ["a", "b"]
+        assert node_hash(source, pick.uid) != node_hash(target, pick.uid)
+
     def test_unknown_uid_raises_and_cycle_terminates(self):
         a = AssetItem("a", "G/doubler")
         b = AssetItem("b", "G/doubler")
