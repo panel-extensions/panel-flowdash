@@ -3,14 +3,16 @@
 import panel as pn
 import param
 import pytest
+from bokeh.plotting import figure
 from panel.tests.util import wait_until
 from panel.viewable import Viewer
 
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
+from panel_flowdash.ui.tile_layout import update_tile
 from tests.ui.test_ui_tile_fill import CHART, SPEC, ContainerChart
 
-from .util import serve_component
+from .util import serve_component, stable_box
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -54,8 +56,8 @@ DRAWN = """() => {
     if (!tile) continue
     out.push({
       height: view.vega_view.height(),
-      box: view.el.getBoundingClientRect().height,
-      tile: tile.getBoundingClientRect().height,
+      box: view.el.offsetHeight,
+      tile: tile.offsetHeight,
     })
   }
   return out
@@ -98,6 +100,37 @@ def _show(page, editor, tab, mode):
         return
     page.get_by_role("button", name=tab, exact=True).click()
     wait_until(lambda: editor.mode == mode, page, timeout=8000)
+
+
+@register(component=True, page=False, title="Points")
+def points(config):
+    plot = figure(
+        x_range=(0, 1),
+        y_range=(0, 1),
+        sizing_mode="stretch_both",
+        toolbar_location=None,
+        tooltips=[("Site", "@site")],
+    )
+    plot.axis.visible = False
+    plot.scatter(x="x", y="y", size=30, source={"x": [0.75], "y": [0.5], "site": ["Market"]})
+    return pn.pane.Bokeh(plot)
+
+
+def test_scaled_split_chart_uses_the_desktop_canvas_and_hover_coordinates(page):
+    page.set_viewport_size({"width": 1440, "height": 900})
+    editor = FlowDash(
+        {"Demo/points": points}, notifications=False, include_builtin_components=False
+    )
+    instance_id = editor.add_component("Demo/points")
+    update_tile(editor, instance_id, width=100, height=360)
+    serve_component(page, editor)
+    _show(page, editor, "Split", "split")
+    events = page.locator(".muuri-grid .bk-events").first
+    box = stable_box(events, page)
+    assert box["width"] < 600
+    assert events.evaluate("el => el.clientWidth") > 1000
+    page.mouse.move(box["x"] + box["width"] * 0.75, box["y"] + box["height"] / 2)
+    expect(page.get_by_text("Market", exact=True)).to_be_visible()
 
 
 def test_a_container_sized_chart_fills_its_tile_in_the_split(page):

@@ -144,6 +144,23 @@ function MoreMenu({items, label, onAction}) {
   )
 }
 
+// Bokeh sizes the plot and its canvas from their transformed bounds. Use
+// the CSS size instead so it doesn't shrink them a second time in Split.
+function plotElements(view, plots) {
+  if (view?.canvas_view) {
+    plots.add(view.el)
+    plots.add(view.canvas_view.el)
+  } else {
+    for (const child of view?.child_views ?? []) { plotElements(child, plots) }
+  }
+}
+
+function plotBox() {
+  const box = Element.prototype.getBoundingClientRect.call(this)
+  if (Math.round(box.width) === this.offsetWidth) { return box }
+  return new DOMRect(box.x, box.y, this.offsetWidth, this.offsetHeight)
+}
+
 export function render({model, view}) {
   const [title] = model.useState("title")
   const [subtitle] = model.useState("subtitle")
@@ -165,7 +182,21 @@ export function render({model, view}) {
   const dialog = model.get_child("dialog")
 
   useEffect(() => {
-    const handler = () => fill(view.get_child_view(model.object))
+    let plots = new Set()
+    const handler = () => {
+      const child = view.get_child_view(model.object)
+      fill(child)
+      if (chrome || !view.el.closest(".muuri-grid-item")) { return }
+      const current = new Set()
+      plotElements(child, current)
+      for (const el of current) {
+        if (!plots.has(el)) { el.getBoundingClientRect = plotBox }
+      }
+      for (const el of plots) {
+        if (!current.has(el)) { delete el.getBoundingClientRect }
+      }
+      plots = current
+    }
     // TileGrid can mount a plot before Layout has a height. Its host then
     // grows with the grid but Bokeh needs to measure the canvas again.
     const resize = () => view.schedule_layout()
@@ -174,10 +205,11 @@ export function render({model, view}) {
     handler()
     resize()
     return () => {
+      for (const el of plots) { delete el.getBoundingClientRect }
       model.off("lifecycle:update_layout", handler)
       model.off("lifecycle:resize", resize)
     }
-  }, [])
+  }, [chrome])
   fill(model.object ? view.get_child_view(model.object) : null)
 
   const send = (msg) => model.send_msg(msg)

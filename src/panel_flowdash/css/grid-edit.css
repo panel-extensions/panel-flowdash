@@ -37,3 +37,25 @@
   outline-offset: 5px;
 }
 .muuri-grid.muuri-constrained { outline: none; border-radius: 0; }
+
+/* A transform doesn't change scroll dimensions. Reserve just the painted
+   height and keep the unscaled box from widening the workspace. */
+.fd-screen {
+  overflow: clip;
+  min-height: var(--fd-screen-height);
+}
+.fd-screen .muuri-grid.muuri-constrained {
+  width: var(--fd-screen-width);
+  /* TileGrid records the client width (inside the border) on edit. */
+  border-inline-width: 0 !important;
+  max-width: none !important;
+  left: 50%;
+  margin-left: calc(-0.5 * var(--fd-screen-width));
+  transform-origin: top center;
+  transform: scale(var(--fd-screen-scale));
+  transition: none;
+  box-shadow: var(--fd-screen-edges, none);
+}
+.fd-screen.fd-screen-inset .muuri-grid.muuri-constrained {
+  min-height: 100%;
+}

@@ -1,10 +1,30 @@
-:host(.fd-arrange-for),
+:host(.fd-arrange-for) {
+  box-sizing: border-box;
+  padding: 6px 8px;
+  container-type: inline-size;
+  border-bottom: 1px solid var(--mui-palette-divider);
+  background: var(--mui-palette-background-paper, #fff);
+}
+.fd-layout-scale {
+  font: 12px/20px var(--mui-typography-fontFamily, Roboto, sans-serif);
+  font-variant-numeric: tabular-nums;
+  color: var(--mui-palette-text-secondary);
+  white-space: nowrap;
+}
+@container (width < 380px) {
+  .fd-arrange-label { display: none; }
+}
+
 :host(.fd-controls-bar) {
   padding-top: 12px;
+  zoom: var(--fd-screen-scale, 1);
 }
 
 :host(.fd-controls-sticky) {
   position: sticky;
+  width: min(100%, var(--fd-screen-width, 100%));
+  align-self: center;
+  box-shadow: var(--fd-screen-edges, none);
   top: 0;
   z-index: 3;
   background: var(--mui-palette-background-default, #fff);
