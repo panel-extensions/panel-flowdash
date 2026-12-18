@@ -45,14 +45,14 @@ import re
 import typing as t
 import weakref
 from collections import OrderedDict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import asdict, dataclass, field, replace
 
 import panel as pn
 import param
 from panel.viewable import Viewer
 
-from panel_flowdash.ai import ModelEntry, UsageLedger, model_object, select_model
+from panel_flowdash.ai import ModelEntry, UsageLedger, check_cost, model_object, select_model
 from panel_flowdash.decisions import (
     DEFAULT_INSTRUCTIONS,
     KINDS,
@@ -426,16 +426,26 @@ def response_cost(response: t.Any) -> float | None:
         return None
 
 
-def result_cost(result):
-    """Include model responses that prompted a validation retry."""
+def response_costs(response: t.Any) -> Iterator[float | None]:
+    """Include failed attempts attached to the answer rather than sent as separate messages."""
+    for attempt in getattr(response, "failed_attempts", None) or ():
+        yield response_cost(attempt)
+    yield response_cost(response)
+
+
+def result_cost(result: t.Any) -> float | None:
+    """Count known charges across provider retries and validation retries."""
     from pydantic_ai.messages import ModelResponse
 
-    costs = [
-        response_cost(message)
-        for message in result.new_messages()
-        if isinstance(message, ModelResponse)
-    ]
-    return sum(c for c in costs if c is not None) if any(c is not None for c in costs) else None
+    costs = []
+    for message in result.new_messages():
+        if not isinstance(message, ModelResponse):
+            continue
+        for cost in response_costs(message):
+            if cost is not None:
+                check_cost(cost)
+                costs.append(cost)
+    return sum(costs) if costs else None
 
 
 def estimate_cost(model_id: str, input_tokens: int, output_tokens: int) -> float | None:
