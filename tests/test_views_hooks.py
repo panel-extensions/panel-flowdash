@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import gc
 import typing as t
+import weakref
 from collections.abc import Sequence
 
 import narwhals as nw
@@ -14,6 +16,9 @@ from panel.viewable import Viewer
 
 from panel_flowdash import FlowDash, NarwhalsQueryable, Predicate, Table, UnappliedFilter, VegaLite
 from panel_flowdash.agent.ops import DashboardOps
+from panel_flowdash.editor import _dispose_on_session_end
+from panel_flowdash.export.build import FAILED_TEXT, ExportContext
+from panel_flowdash.export.document import Placeholder
 from panel_flowdash.registry import register
 from panel_flowdash.views.table import TABLE_ID
 from panel_flowdash.views.vegalite import VEGALITE_ID
@@ -181,6 +186,48 @@ def _placed(editor, component, config):
     view = editor._component_instances[ops._instance("view")]
     view.data = ROWS
     return view
+
+
+@pytest.mark.parametrize("component", [TABLE_ID, VEGALITE_ID])
+def test_session_end_releases_view_and_editor(component):
+    editor = FlowDash(notifications=False)
+    view = _placed(editor, component, {})
+    editor_ref, view_ref = weakref.ref(editor), weakref.ref(view)
+    _dispose_on_session_end(editor_ref, None)
+    del editor, view
+    gc.collect()
+    assert editor_ref() is None
+    assert view_ref() is None
+
+
+@pytest.mark.parametrize("component", [TABLE_ID, VEGALITE_ID])
+@pytest.mark.parametrize("failure", ["schema", "collect"])
+def test_failed_refresh_does_not_export_last_data(
+    labelled_editor, component, failure, monkeypatch
+):
+    spec = (
+        CHART_SPEC if component == VEGALITE_ID else {"sorters": [{"field": "state", "dir": "asc"}]}
+    )
+    view = _placed(labelled_editor, component, {"spec": spec})
+    ctx = ExportContext(format="html", node="view")
+    assert view._last_frame is not None
+    if failure == "schema":
+        view.data = ROWS.rename(columns={"state": "region"})
+    else:
+
+        def fail(*args, **kwargs):
+            raise RuntimeError("could not collect")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(view, "_materialize", fail)
+            view.data = ROWS.iloc[:2]
+    assert view._error
+    assert view.__export__(ctx) == Placeholder(FAILED_TEXT, node="view")
+    assert view._last_frame is None and view._last_spec is None
+    view.data = ROWS.iloc[-1:]
+    assert not view._error
+    assert view.__export__(ctx) != Placeholder(FAILED_TEXT, node="view")
+    assert len(view._last_frame) == 1
 
 
 class TestColumnLabels:

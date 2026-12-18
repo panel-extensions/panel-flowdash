@@ -1,5 +1,6 @@
 """UI tests: every node card on the canvas renders its content after a burst of edits or palette drops."""
 
+import panel as pn
 import pytest
 from panel.tests.util import wait_until
 
@@ -8,12 +9,58 @@ expect = pytest.importorskip("playwright.sync_api").expect
 
 from panel_flowdash.agent import DashboardOps
 from panel_flowdash.editor import FlowDash
+from panel_flowdash.ui.node_card import CardBridge
+from panel_flowdash.ui.status_bar import CanvasShortcuts
 
 from .test_ui_palette import _editor, _item, _search
 from .test_ui_view_header import COMPONENTS
 from .util import serve_component
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+
+
+def test_canvas_handlers_are_removed_on_unmount(page):
+    actions, keys = [], []
+    holder = pn.Column()
+    toggle = pn.widgets.Button(label="Toggle handlers")
+
+    def mount(event):
+        holder[:] = (
+            []
+            if holder.objects
+            else [CardBridge(on_action=actions.append), CanvasShortcuts(on_key=keys.append)]
+        )
+
+    toggle.on_click(mount)
+    node = pn.pane.HTML(
+        '<div class="react-flow__node" data-id="a"><button data-fd-action="edit">Edit</button></div>'
+    )
+    serve_component(page, pn.Column(toggle, holder, node))
+    page.evaluate("""() => {
+      window.handlers = new Set()
+      const add = window.addEventListener, remove = window.removeEventListener
+      window.addEventListener = function(type, fn, ...args) {
+        if (type === 'keydown' || type === 'click') handlers.add(fn)
+        return add.call(this, type, fn, ...args)
+      }
+      window.removeEventListener = function(type, fn, ...args) {
+        handlers.delete(fn)
+        return remove.call(this, type, fn, ...args)
+      }
+    }""")
+    button = page.get_by_role("button", name="Toggle handlers")
+    for _ in range(2):
+        button.click()
+        page.wait_for_function("handlers.size === 2", timeout=5000)
+        button.click()
+        page.wait_for_function("handlers.size === 0", timeout=5000)
+    button.click()
+    page.wait_for_function("handlers.size === 2", timeout=5000)
+    page.get_by_role("button", name="Edit").click()
+    page.keyboard.press("p")
+    wait_until(lambda: bool(actions and keys), page)
+    assert keys == ["p"]
+    assert [a["action"] for a in actions] == ["edit"]
 
 
 def _node_heights(page):
