@@ -260,12 +260,6 @@ class TileOptions:
         finally:
             self._syncing = False
 
-    def _arranging(self) -> bool:
-        editor = self.editor
-        return (
-            editor.surface == "workspace" and editor.mode == "dashboard" and not editor._is_split
-        )
-
     def _show_area(self, area: str | None):
         on_grid = area == GRID
         self._elsewhere.object = (
@@ -277,7 +271,7 @@ class TileOptions:
         self._elsewhere.visible = not on_grid
         for widget in self._grid_options:
             widget.visible = on_grid
-        self.arrange_button.visible = on_grid and not self._arranging()
+        self.arrange_button.visible = on_grid and not self.editor._layout_panel.visible
         targets = move_targets(self.editor, self.item)
         for target, button in self._move_buttons.items():
             button.visible = target in targets
@@ -331,7 +325,7 @@ class TileOptions:
             self.frame_select.param.trigger("value")
         self.size_hint.object = size_hints(spec)
         self.size_hint.visible = bool(self.size_hint.object)
-        arranging = self._arranging()
+        arranging = editor._layout_panel.visible
         band = editor._layout_panel.band_hint() if arranging else ""
         self.band_hint.object = band
         self.band_hint.visible = bool(band)

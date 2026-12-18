@@ -1,9 +1,8 @@
 """The dashboard sections of the sidecar, shown while nothing is selected.
 
 They are the screen size the tiles are arranged for and the placed components
-that have no tile on the dashboard; "Arrange for" is shown in the Layout tab
-only. The options of one tile are in the sidecar's Tile tab, see
-:mod:`panel_flowdash.ui.tile_options`.
+that have no tile on the dashboard. For a single tile, see the sidecar's
+Tile tab in :mod:`panel_flowdash.ui.tile_options`.
 """
 
 from __future__ import annotations
@@ -105,6 +104,25 @@ class LayoutPanel(Viewer):
         self.band_select = pn.ui.RadioButtonGroup(
             options={}, size="small", sizing_mode="stretch_width", margin=(0, 0, 8, 0)
         )
+        # Picking a tile replaces the summary, so keep the edit target in the pane too.
+        self._split_label = _heading("", margin=0)
+        self._split_label.align = "center"
+        self.split_preview = pn.ui.Toggle(
+            label="Preview",
+            icon="visibility",
+            icon_size="18px",
+            size="small",
+            margin=0,
+            description="Preview the dashboard at the pane's width",
+            sx={"textTransform": "none", "gap": "4px", "py": "2px", "px": 1},
+        )
+        self.split_bar = pn.Row(
+            self._split_label,
+            pn.HSpacer(),
+            self.split_preview,
+            sizing_mode="stretch_width",
+            margin=(4, 8),
+        )
         self.band_summary = _caption("", margin=0)
         self.reset_band_button = pn.ui.Button(
             label="Reset to automatic",
@@ -189,6 +207,9 @@ class LayoutPanel(Viewer):
         finally:
             self._syncing = False
         self._bands.visible = len(names) > 1
+        self._split_label.object = (
+            "Pane width" if self.split_preview.value else f"Editing {names.get(band, 'layout')}"
+        )
         self.band_summary.object = band_summary(names, sources)
         self.reset_band_button.visible = sources.get(band) == CUSTOM
 

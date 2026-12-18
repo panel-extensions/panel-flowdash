@@ -368,9 +368,6 @@ MAX_NAME_LENGTH = 64
 
 _EMPTY_GRID_CONFIG = {"breakpoints": [], "responsive_layouts": {}, "reference_width": None}
 
-# Set on the tile grid in the Split tab, which shows the dashboard at the pane's width.
-_SPLIT_PREVIEW = "fd-split-preview"
-
 
 # TileGrid aligns its layout entries with its objects by position. The editor
 # stores and persists them keyed by the tile's instance id instead, so removing
@@ -4838,6 +4835,7 @@ class FlowDash(Viewer):
         )
         self._inspector = Inspector(editor=self)
         self._layout_panel = LayoutPanel(editor=self)
+        self._layout_panel.split_preview.param.watch(self._on_split_preview, "value")
         self._sidecar = SidecarFold(self)
         self._status_bar = StatusBar(editor=self)
         # The Full screen button may sit in an app's top bar, outside the editor.
@@ -5737,8 +5735,7 @@ class FlowDash(Viewer):
         controls = self._view_controls
         split = self._split_shown
         enabled = (
-            self.editable
-            and not self.preview
+            self._tile_grid.editable
             and self._grid_on_screen
             and self.controls_bar
             and not self.fullscreen
@@ -5841,15 +5838,12 @@ class FlowDash(Viewer):
     def _preview_band(self) -> str | None:
         """Return the band the grid is laid out and edited for, or None to follow its width.
 
-        The Layout tab arranges the band picked in its layout panel, so its
-        edits land in that band however narrow the grid is. The Split tab
-        follows the pane's width and shows the dashboard as it would look at
-        that width; its tiles can't be dragged or resized there, since an
-        edit would otherwise go to whichever band the pane happens to fall in.
+        TileGrid scales the chosen band's columns to the available space,
+        but records edits at a width inside that band, even beside the canvas.
         """
-        if not self.editable or self.preview or self.mode != "dashboard" or self._is_split:
-            return None
         grid = self._tile_grid
+        if not grid.editable or not self._grid_on_screen:
+            return None
         band = self._layout_panel.band
         if band is not None and band in grid.param.preview_band.objects:
             return band
@@ -5861,9 +5855,6 @@ class FlowDash(Viewer):
             return
         grid = self._tile_grid
         band = self._preview_band()
-        classes = [c for c in grid.css_classes if c != _SPLIT_PREVIEW]
-        if self._is_split and self.surface == "workspace":
-            classes.append(_SPLIT_PREVIEW)
         stylesheets = [
             s
             for s in grid.stylesheets
@@ -5871,16 +5862,12 @@ class FlowDash(Viewer):
         ]
         if edges := band_edges_css(band_max_width(grid.breakpoints, band)):
             stylesheets.append(edges)
-        grid.param.update(preview_band=band, css_classes=classes, stylesheets=stylesheets)
+        grid.param.update(preview_band=band, stylesheets=stylesheets)
         layout_panel.sync_bands()
 
     # ------------------------------------------------------------------
     # The selected tile and the selected node
     # ------------------------------------------------------------------
-
-    @property
-    def _tiles_selectable(self) -> bool:
-        return self.editable and not self.preview
 
     def _selected_tile_id(self) -> str | None:
         index = self._tile_grid.selected
@@ -5897,7 +5884,7 @@ class FlowDash(Viewer):
         selection = self._flow.selection or {}
         nodes = selection.get("nodes") or []
         target = None
-        if self._tiles_selectable:
+        if self._tile_grid.editable:
             current = self._selected_tile_id()
             target = (
                 current
@@ -5924,13 +5911,12 @@ class FlowDash(Viewer):
         A tile that is closed, or whose component is removed, is no longer
         selected on the grid, but its component stays selected on the canvas.
         """
-        if self._rebuilding_grid or not self._tiles_selectable:
+        if self._rebuilding_grid or not self._tile_grid.editable:
             return
         instance_id = self._selected_tile_id()
         if instance_id is None or not self._tile_selection_follows:
             return
-        if self.mode == "dashboard" and not self._is_split:
-            # Entered from the Layout tab, the sidecar shows the tile's options first.
+        if self._grid_on_screen:
             self._inspector.open_tab(instance_id, TILE)
             self._phone_tile_tapped = True
         self._select_node(instance_id)
@@ -6258,11 +6244,17 @@ class FlowDash(Viewer):
     )
     def _apply_mode_state(self):
         """Reconcile the dashboard bar, side panel and workspace with the display params."""
-        interactive = self.editable and not self.preview
         was_split = self._split_shown
         split = self._is_split
         showing_grid = self.surface == "workspace" and (
             split or self.mode == "dashboard" or not self.editable
+        )
+        # TileGrid installs its drag handlers only when mounted editable.
+        # A new split must open in edit mode, even if the last one ended in Preview.
+        if not (split and showing_grid):
+            self._layout_panel.split_preview.value = False
+        interactive = (
+            self.editable and not self.preview and not self._layout_panel.split_preview.value
         )
         showing_canvas = split or (
             self.editable and self.surface == "workspace" and self.mode == "wiring"
@@ -6273,10 +6265,12 @@ class FlowDash(Viewer):
         self._inspector.visible = showing_canvas or (interactive and showing_grid)
         if self._inspector.visible and self._inspect_dialog.open:
             self._close_sheet_for_mode()
-        self._layout_panel.visible = interactive and showing_grid and not split
+        self._layout_panel.visible = interactive and showing_grid
         self._sync_phone_panels(showing_canvas, self._layout_panel.visible)
         self._status_bar.visible = self.editable and (self.surface == "workspace" or split)
-        self._split_view.events.active = split
+        self._split_view.events.active = split or (
+            showing_canvas and self._flow.viewport is not None
+        )
         self._view_controls.param.update(
             beside_canvas=split and self.surface == "workspace",
             editing=interactive and showing_grid,
@@ -6299,6 +6293,8 @@ class FlowDash(Viewer):
                 self._ask_row[1] = self._editor_row
             if self.surface == "workspace":
                 right, scroll = self._view_controls.layout(self._tile_grid), "both-auto"
+                if not self.preview:
+                    right.insert(0, self._layout_panel.split_bar)
             elif self.surface == "report":
                 self._stash_tile_layout()
                 right, scroll = [self.report_view.__panel__()], False
@@ -6320,7 +6316,12 @@ class FlowDash(Viewer):
         elif showing_canvas:
             self._split_view.clear()
             self._stash_tile_layout()
-            self._workspace_area[:] = [self._flow]
+            # On remount React Flow can fit before the cards have their final
+            # sizes. Request a fit once the new pane has settled, as in Split.
+            canvas = [self._flow]
+            if self._split_view.events.active:
+                canvas.append(self._split_view.events)
+            self._workspace_area[:] = canvas
             self._rebuild_sidebar()
         else:
             self._split_view.clear()
@@ -6336,8 +6337,11 @@ class FlowDash(Viewer):
         self._sync_split_sizes(auto_fold_palette=True)
         if self._report_view is not None:
             self._report_view.sync_selection_active()
-        # "Arrange for" is shown in the Layout tab only.
         self._inspector.refresh_summary()
+
+    def _on_split_preview(self, _event):
+        if self._is_split and self.surface == "workspace":
+            self._apply_mode_state()
 
     @param.depends("mode", watch=True)
     def _remember_mode(self):

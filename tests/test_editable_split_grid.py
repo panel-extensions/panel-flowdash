@@ -1,4 +1,4 @@
-"""Tests for the tile grid in the Split tab, which shows the dashboard at the pane's width."""
+"""Tests for the tile grid in Split, which shares the Layout tab's edit band."""
 
 import pytest
 
@@ -23,26 +23,30 @@ async def test_split_grid_is_arranged_like_the_layout_tab(editor):
     assert not editor._inspect_tiles[map_id].chrome
 
 
-async def test_split_grid_follows_the_pane_width(editor):
+async def test_split_grid_defaults_to_the_base_band(editor):
     editor.add_component(MAP)
     editor.param.update(mode="dashboard", split=True)
     grid = editor._tile_grid
-    assert _band(editor) is None
-    assert (grid.min_width, grid.max_width) == (None, None)
+    assert _band(editor) == "md"
     assert not grid.show_breakpoint_toolbar
-    # A recorded width moves the Layout tab's base band, not the Split tab's.
     grid.reference_width = 1000
-    assert _band(editor) is None
+    assert _band(editor) == "sm"
     editor.split = False
     assert _band(editor) == "sm"
 
 
-async def test_split_grid_hides_the_tile_handles(editor):
+async def test_split_preview_locks_only_the_grid(editor):
     editor.add_component(MAP)
     editor.param.update(mode="dashboard", split=True)
-    assert "fd-split-preview" in editor._tile_grid.css_classes
-    editor.split = False
-    assert "fd-split-preview" not in editor._tile_grid.css_classes
+    editor._layout_panel.split_preview.value = True
+    assert not editor._tile_grid.editable
+    assert not editor._tile_drag.enabled
+    assert not editor._layout_panel.visible
+    assert editor._flow.editable
+    assert _band(editor) is None
+    editor._layout_panel.split_preview.value = False
+    assert editor._tile_grid.editable
+    assert _band(editor) == "md"
 
 
 async def test_wiring_tab_lets_the_grid_follow_its_width(editor):
@@ -50,7 +54,7 @@ async def test_wiring_tab_lets_the_grid_follow_its_width(editor):
     editor.param.update(mode="dashboard", split=True)
     editor.mode = "wiring"
     assert _band(editor) is None
-    assert "fd-split-preview" not in editor._tile_grid.css_classes
+    assert not editor._layout_panel.visible
 
 
 async def test_view_mode_grid_follows_the_page_width(editor):
@@ -59,14 +63,14 @@ async def test_view_mode_grid_follows_the_page_width(editor):
     editor.editable = False
     assert _band(editor) is None
     assert not editor._tile_grid.editable
-    assert "fd-split-preview" not in editor._tile_grid.css_classes
+    assert not editor._layout_panel.visible
 
 
-async def test_loaded_dashboard_keeps_the_split_following_its_width(editor):
+async def test_loaded_dashboard_sets_the_split_to_its_base_band(editor):
     editor.add_component(MAP)
     editor.param.update(mode="dashboard", split=True)
     model = editor.to_model()
     model.reference_width = 1000
     editor.load_model(model)
     assert (editor.mode, editor.split) == ("dashboard", True)
-    assert _band(editor) is None
+    assert _band(editor) == "sm"
