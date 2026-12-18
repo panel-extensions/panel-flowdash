@@ -1093,7 +1093,12 @@ class KPI(Viewer):
     )
 
     def __init__(self, **params):
+        from panel_flowdash.editor import current_dashboard, current_node_id
+
         self._aggregated = None
+        self._node = current_node_id()
+        editor = current_dashboard()
+        self._editor = weakref.ref(editor) if editor is not None else None
         super().__init__(**params)
         # As tall as its text, so the dashboard grid sizes a KPI's tile to it.
         self._pane = AssetHTML(
@@ -1203,6 +1208,27 @@ class KPI(Viewer):
         watch=True,
     )
     def _update(self):
+        from panel_flowdash.queryable import (
+            NarwhalsQueryable,
+            queryable_aggregate,
+            try_as_queryable,
+        )
+
+        editor = self._editor() if self._editor else None
+        if editor is not None and self._node:
+            editor._global_filters.queries.cancel(self._node)
+            q = try_as_queryable(self.data) if self.value is None else None
+            if isinstance(q, NarwhalsQueryable) and q.is_lazy:
+                data, column, agg = self.data, self.column, self.aggregation
+
+                def display(scalar):
+                    self._aggregated = ((id(data), column, agg), scalar, data)
+                    self._pane.object = self._html()
+
+                editor._global_filters.queries.submit(
+                    editor, self._node, q, lambda: queryable_aggregate(q, column, agg), display
+                )
+                return
         self._pane.object = self._html()
 
     def __export__(self, ctx):

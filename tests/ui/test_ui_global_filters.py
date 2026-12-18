@@ -186,6 +186,36 @@ def test_a_view_opts_out_in_the_tile_tab(page):
     expect(page.get_by_text("By state: 2 rows")).to_be_visible()
 
 
+def test_tile_switch_unlinks_and_relinks_selections(page):
+    editor = _editor(editable=True)
+    ops = DashboardOps(editor)
+    ops.add_node(
+        "Views/VegaLite",
+        {
+            "spec": {
+                "mark": "bar",
+                "encoding": {"x": {"field": "state", "type": "nominal"}},
+                "params": [{"name": "pick", "select": {"type": "point", "fields": ["state"]}}],
+            }
+        },
+        name="chart",
+    )
+    ops.connect("fleet.data", "chart.data")
+    page.set_viewport_size({"width": 1600, "height": 1000})
+    serve_component(page, editor)
+    page.get_by_role("button", name="Layout", exact=True).click()
+    page.get_by_text("Whole fleet: 4 rows").click(timeout=DASHBOARD_LOAD_TIMEOUT)
+    page.get_by_role("tab", name="Tile").click()
+    switch = page.get_by_role("switch", name="Linked selections")
+    expect(switch).to_be_checked()
+    switch.click()
+    wait_until(lambda: editor.selections == [{"exclude": ["everything"]}], page)
+    expect(switch).not_to_be_checked()
+    switch.click()
+    wait_until(lambda: not editor.selections, page)
+    expect(switch).to_be_checked()
+
+
 def test_filters_are_added_in_edit_mode_and_shown_in_the_report(page):
     editor = _editor(editable=True)
     editor.set_filters([])

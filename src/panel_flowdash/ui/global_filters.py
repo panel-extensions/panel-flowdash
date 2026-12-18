@@ -22,6 +22,7 @@ import typing as t
 import weakref
 from collections.abc import Mapping
 from contextlib import contextmanager
+from dataclasses import replace
 
 import narwhals as nw
 import pandas as pd
@@ -44,10 +45,13 @@ from panel_flowdash.global_filters import (
     frame_columns,
     hint_detail,
     hint_text,
+    needs_input_filtering,
     plain_value,
     predicate,
     resolve_view,
+    selection_predicates,
     skipped_filters,
+    skipped_selections,
     widget_for,
 )
 from panel_flowdash.port_types import column_reader, normalize_port_type
@@ -66,6 +70,8 @@ from panel_flowdash.queryable import (
     queryable_span,
     try_as_queryable,
 )
+from panel_flowdash.selection import Selection
+from panel_flowdash.selection_queries import SelectionQueries
 from panel_flowdash.ui.chips import chip as role_chip
 from panel_flowdash.ui.column_types import column_label, column_type
 from panel_flowdash.ui.compiled import stylesheet
@@ -102,6 +108,8 @@ class GlobalFilters(param.Parameterized):
         default=[], doc="The dashboard's filters, views they exclude by instance id."
     )
 
+    selections = param.List(default=[], doc="Linked selection groups, with exclusions by node id.")
+
     values = param.Dict(default={}, doc="The current value of each filter, by column.")
 
     revision = param.Integer(
@@ -120,6 +128,11 @@ class GlobalFilters(param.Parameterized):
         self._editor = weakref.ref(editor)
         # The predicates handed to each view, by instance id.
         self._applied: dict[str, dict[str, Predicate]] = {}
+        self.queries = SelectionQueries()
+        self.selection_sources: set[str] = set()
+        self._published: dict[str, Selection] = {}
+        self._linked: dict[str, tuple[Selection, ...]] = {}
+        self._selection_errors: dict[str, dict[str, str]] = {}
         self._notes: dict[str, tuple] = {}
         # Why a filter could not be applied to an input of a view, by view, input and column.
         self._mismatched: dict[str, dict[str, dict[str, str]]] = {}
@@ -145,7 +158,7 @@ class GlobalFilters(param.Parameterized):
         self._bars: weakref.WeakSet[FilterBar] = weakref.WeakSet()
         self._batch_filter_cache: dict[t.Any, tuple[t.Any, t.Any, dict[str, str]]] | None = None
         self._batch_items: dict[str, dict[str, t.Any]] | None = None
-        self.param.watch(lambda *_: self.apply(), ["filters", "values"])
+        self.param.watch(lambda *_: self.apply(), ["filters", "values", "selections"])
         GlobalFilters._live.add(self)
 
     @contextmanager
@@ -538,6 +551,60 @@ class GlobalFilters(param.Parameterized):
             columns |= self.columns(iid) or set()
         return sorted(c for c in columns if c not in taken)
 
+    def publish(self, instance_id: str, selection: t.Any):
+        """Publish the current output, including for components that omit the source id."""
+        if isinstance(selection, Selection) and not selection.empty:
+            if selection.source != instance_id:
+                selection = replace(selection, source=instance_id)
+            self._published[instance_id] = selection
+        elif self._published.pop(instance_id, None) is None:
+            return
+        if instance_id not in self._targets:
+            return
+        # Interrupt superseded reads before preparing any new filter on the
+        # same connection, regardless of which tile receives the brush first.
+        for iid in self.queries.pending_nodes:
+            if self._selections_for(iid) != self._linked.get(iid, ()):
+                self.queries.cancel(iid)
+        for iid in self._targets:
+            instance = self.editor._component_instances.get(iid)
+            if instance is not None and self._update(iid, instance, self.predicates_for(iid)):
+                self._sync_notes(iid)
+
+    def can_link(self, iid: str) -> bool:
+        """Only views and selection producers participate, never upstream transforms."""
+        if iid in self.selection_sources:
+            return True
+        item = self._tile_item(self.editor, iid)
+        return item is not None and self.editor._node_role(item["component_id"]) == "view"
+
+    def _selections_for(self, iid: str) -> tuple[Selection, ...]:
+        if not self._published or iid not in self._targets or not self.can_link(iid):
+            return ()
+        return tuple(
+            sel
+            for source, sel in self._published.items()
+            if source in self._targets
+            and any(
+                iid not in group.get("exclude", ()) and source not in group.get("exclude", ())
+                for group in self.selections or [{}]
+            )
+        )
+
+    def _apply_selections(self, iid: str, instance, incoming: tuple[Selection, ...]):
+        self._selection_errors.pop(iid, None)
+        apply = getattr(instance, "__flowdash_apply_selections__", None)
+        if not callable(apply):
+            return
+        sources = [sel.source for sel in incoming]
+        try:
+            skipped = skipped_filters(apply(incoming), sources)
+        except Exception as exc:
+            logger.error("Applying selections to %r failed: %s", iid, exc)
+            skipped = dict.fromkeys(sources, f"failed: {exception_text(exc)}")
+        if skipped:
+            self._selection_errors[iid] = skipped
+
     def predicates_for(self, instance_id: str) -> dict[str, Predicate]:
         """Return the predicates a view gets now: the active filters it has not opted out of."""
         if instance_id not in self._applied:
@@ -554,11 +621,16 @@ class GlobalFilters(param.Parameterized):
         instance = editor._component_instances.get(instance_id) if editor else None
         item = self._tile_item(editor, instance_id)
         spec = editor._component_specs.get(item["component_id"]) if item and editor else None
+        extra = (
+            selection_predicates(self._linked.get(instance_id, ()))
+            if needs_input_filtering(instance)
+            else ()
+        )
         cache = self._batch_filter_cache
-        pred_key: tuple[tuple[str, Predicate], ...] | None = None
+        pred_key: tuple[Predicate, ...] | None = None
         if cache is not None:
             try:
-                pred_key = tuple((k, predicates[k]) for k in sorted(predicates))
+                pred_key = (*predicates.values(), *extra)
                 hash(pred_key)
             except TypeError:
                 pred_key = None
@@ -574,7 +646,9 @@ class GlobalFilters(param.Parameterized):
                 if cached_entry is not None and cached_entry[0] is value:
                     _, filtered_val, problems = cached_entry
                 else:
-                    filtered_val, problems = filter_frame_checked(value, predicates, unwrap=False)
+                    filtered_val, problems = filter_frame_checked(
+                        value, predicates, unwrap=False, selection_predicates=extra
+                    )
                     if not _implements_queryable(value) and isinstance(
                         filtered_val, NarwhalsQueryable
                     ):
@@ -623,12 +697,12 @@ class GlobalFilters(param.Parameterized):
         text, is left out for that view, whose tile then says so.
         """
         predicates = self._applied.get(instance_id)
-        if not predicates:
+        if not predicates and instance_id not in self._linked:
             return values
         instance = self.editor._component_instances.get(instance_id)
         if accepts_filters(instance):
             return values
-        return self._filtered(instance_id, values, predicates)
+        return self._filtered(instance_id, values, predicates or {})
 
     def inputs_changed(self, instance_id: str, names: t.Iterable[str]):
         """Note that new values arrived at a view's inputs, which may change its columns and notes.
@@ -636,7 +710,7 @@ class GlobalFilters(param.Parameterized):
         A view applying filters itself is asked for its columns again, since
         any input, e.g. a query, can change them.
         """
-        if not self.filters:
+        if not self.filters and instance_id not in self._linked:
             return
         instance = self.editor._component_instances.get(instance_id)
         if accepts_filters(instance) and self.columns(instance_id) != self._declared.get(
@@ -681,15 +755,27 @@ class GlobalFilters(param.Parameterized):
         return reaching
 
     def _update(self, instance_id: str, instance, reaching: dict[str, Predicate], force=False):
-        if not force and reaching == self._applied.get(instance_id, {}):
-            return
+        incoming = self._selections_for(instance_id)
+        filters_changed = force or reaching != self._applied.get(instance_id, {})
+        linked_changed = incoming != self._linked.get(instance_id, ()) or (
+            force and bool(incoming)
+        )
+        if not filters_changed and not linked_changed:
+            return False
+        if incoming:
+            self._linked[instance_id] = incoming
+        else:
+            self._linked.pop(instance_id, None)
         if reaching:
             self._applied[instance_id] = reaching
         else:
             self._applied.pop(instance_id, None)
         self._handing.add(instance_id)
         try:
-            self._hand_over(instance_id, instance, reaching)
+            if filters_changed or needs_input_filtering(instance):
+                self._hand_over(instance_id, instance, reaching)
+            if linked_changed:
+                self._apply_selections(instance_id, instance, incoming)
         finally:
             self._handing.discard(instance_id)
         if instance_id in self._deferred:
@@ -703,6 +789,7 @@ class GlobalFilters(param.Parameterized):
                 )
             finally:
                 self._replaying.discard(instance_id)
+        return True
 
     def apply(self):
         """Hand every view the predicates that reach it now, and update the notes on its tile."""
@@ -716,13 +803,13 @@ class GlobalFilters(param.Parameterized):
         try:
             self._active = self.active()
             shown = self.targets()
-            targets = set(shown) if self.filters else set()
+            self._targets = set(shown)
+            targets = self._targets if self.filters else set()
             for iid, instance in list(editor._component_instances.items()):
                 self._update(iid, instance, self._reaching(iid, instance, targets))
             for kept in (self._applied, self._reported, self._declared):
                 for iid in [i for i in kept if i not in editor._component_instances]:
                     del kept[iid]
-            self._targets = set(shown)
             if self._hold_depth > 0:
                 self._held_chips = True
                 self._held_notes.update(set(self._notes) | self._targets)
@@ -810,6 +897,11 @@ class GlobalFilters(param.Parameterized):
     def forget(self, instance_id: str):
         """Drop what is kept about a node that went away."""
         self._applied.pop(instance_id, None)
+        self.queries.cancel(instance_id)
+        self.selection_sources.discard(instance_id)
+        self._published.pop(instance_id, None)
+        self._linked.pop(instance_id, None)
+        self._selection_errors.pop(instance_id, None)
         self._notes.pop(instance_id, None)
         self._mismatched.pop(instance_id, None)
         self._reported.pop(instance_id, None)
@@ -897,6 +989,29 @@ class GlobalFilters(param.Parameterized):
                 )
                 hint = hint_text(self.filters, skipped)
                 detail = hint_detail(self.filters, skipped, mismatched, reported)
+            missed = self._selection_errors.get(instance_id, {})
+            linked = self._linked.get(instance_id)
+            if linked and needs_input_filtering(instance):
+                if summary:
+                    missed = {
+                        s.source: "this view shows a number worked out before the filters"
+                        for s in linked
+                    }
+                elif columns is not None:
+                    missed = skipped_selections(linked, self.mismatched(instance_id), columns)
+            fallback = getattr(instance, "highlight_fallback", None)
+            if linked and fallback:
+                hint = "; ".join(filter(None, (hint, "Not highlighted")))
+                detail = "; ".join(filter(None, (detail, fallback)))
+            for source, reason in missed.items():
+                label = f"{self.editor.node_name(source)} selection"
+                verb = (
+                    "highlighted"
+                    if getattr(instance, "highlight_selections", False)
+                    else "filtered"
+                )
+                hint = f"{hint}, {label}" if hint else f"Not {verb} by {label}"
+                detail = "; ".join(filter(None, (detail, f"{label}: {reason}")))
         return chips, hint, detail
 
     def _sync_notes(self, instance_id: str):

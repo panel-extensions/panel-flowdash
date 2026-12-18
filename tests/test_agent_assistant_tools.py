@@ -1,6 +1,7 @@
 """The assistant's tools for the dashboard as a whole: global filters, the title, the step labels and parallel calls."""
 
 import asyncio
+import os
 
 import panel as pn
 import param
@@ -17,6 +18,7 @@ from pydantic_ai.models.function import FunctionModel
 
 from panel_flowdash import FlowDash, MemoryAssetStore, register
 from panel_flowdash.agent import DashboardOps, OperationError
+from panel_flowdash.agent.assistant import create_agent
 from panel_flowdash.agent.chrome import TOOL_LABELS
 from panel_flowdash.agent.live import LiveDashboardOps
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
@@ -88,6 +90,72 @@ def ops(store):
     ops.connect("count.count", "total.value")
     yield ops
     editor.dispose()
+
+
+@pytest.fixture
+def crossfilter_ops():
+    editor = FlowDash({"T/Fleet": FILTER_COMPONENTS["T/Fleet"]}, notifications=False, user="alice")
+    ops = DashboardOps(editor)
+    ops.new_dashboard("Fleet")
+    ops.add_node("T/Fleet", {}, name="fleet")
+    yield ops
+    editor.dispose()
+
+
+async def _check_three_chart_crossfilter(ops, model):
+    editor = ops.editor
+    prompt = (
+        "Make three Vega-Lite charts (a scatter, line and bar chart) of year against mw "
+        "from fleet.data. Put mw on x and give each an x interval brush. "
+        "Highlight rows matching all the brushes on all three charts."
+    )
+    deps = FlowDashDeps(ops)
+    deps.start_request(prompt)
+    try:
+        await create_agent(model).run(prompt, deps=deps)
+    finally:
+        deps.end_request()
+    doc = yaml.safe_load(ops.get_dashboard())
+    nodes = doc["nodes"]
+    assert all("Filter" not in n["component"] for n in nodes.values())
+    charts = [
+        editor._component_instances[ops._instance(name)]
+        for name, n in nodes.items()
+        if n["component"] == "Views/VegaLite"
+    ]
+    assert len(charts) == 3
+    for chart in charts:
+        (brush,) = [name for name in chart._pane.selection.param if name != "name"]
+        setattr(chart._pane.selection, brush, {"mw": [2, 4]})
+        for view in charts:
+            assert len(view._last_frame) == 5
+            assert view._pane.brushes["values"] == [[[2, 4]]]
+        setattr(chart._pane.selection, brush, None)
+
+
+async def test_live_three_chart_crossfilter(crossfilter_ops):
+    """Set FLOWDASH_CROSSFILTER_MODEL to a provider:model name to evaluate the assistant."""
+    if not (model := os.environ.get("FLOWDASH_CROSSFILTER_MODEL")):
+        pytest.skip("Set FLOWDASH_CROSSFILTER_MODEL to run the live crossfilter scenario")
+    await _check_three_chart_crossfilter(crossfilter_ops, model)
+
+
+async def test_brushing_any_chart_highlights_all_three(crossfilter_ops):
+    calls = []
+    for mark in ("point", "line", "bar"):
+        spec = {
+            "mark": mark,
+            "params": [{"name": "brush", "select": {"type": "interval", "encodings": ["x"]}}],
+            "encoding": {
+                "x": {"field": "mw", "type": "quantitative"},
+                "y": {"field": "year", "type": "quantitative"},
+            },
+        }
+        calls.append(
+            ("add_node", {"component": "Views/VegaLite", "name": mark, "config": {"spec": spec}})
+        )
+        calls.append(("connect", {"source": "fleet.data", "target": f"{mark}.data"}))
+    await _check_three_chart_crossfilter(crossfilter_ops, scripted(*calls))
 
 
 class TestAddFilter:

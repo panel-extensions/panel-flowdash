@@ -92,6 +92,10 @@ from panel_flowdash.queryable import (
     try_as_queryable,
 )
 
+if t.TYPE_CHECKING:
+    from panel_flowdash.selection import Selection
+
+SELECTION_KEYS = ("group", "exclude")
 FILTER_KEYS = ("column", "label", "widget", "value", "exclude")
 WIDGETS = ("select", "range")
 MAX_LABEL_LENGTH = 200
@@ -113,7 +117,10 @@ class FilterError(ValueError):
 
 @t.runtime_checkable
 class FilterTarget(t.Protocol):
-    """A component that applies global filters itself, e.g. by pushing them into a query."""
+    """A component that applies global filters itself, e.g. by pushing them into a query.
+
+    Also implement :class:`SelectionTarget` to handle linked chart selections.
+    """
 
     def __flowdash_columns__(self) -> Iterable[str] | Mapping[str, t.Any] | None:
         """Return the columns the component can filter on, or None while it does not know.
@@ -130,9 +137,37 @@ class FilterTarget(t.Protocol):
         """
 
 
+class SelectionTarget(FilterTarget, t.Protocol):
+    """Optional extension of FilterTarget for views that apply selections themselves."""
+
+    def __flowdash_apply_selections__(
+        self, selections: Iterable[Selection]
+    ) -> Mapping[str, str] | None:
+        """Apply all linked selections, including this view's own.
+
+        Return {source: reason} for any skipped.
+
+        An empty sequence clears the linked selections, leaving global filters in place.
+        """
+
+
 def accepts_filters(component: t.Any) -> bool:
     """Whether *component* applies global filters itself, see :class:`FilterTarget`."""
     return callable(getattr(component, "__flowdash_apply_filters__", None))
+
+
+def needs_input_filtering(component: t.Any) -> bool:
+    """Filter incoming frames only for views that do not handle filtering themselves."""
+    return not accepts_filters(component) and not callable(
+        getattr(component, "__flowdash_apply_selections__", None)
+    )
+
+
+def selection_predicates(selections: Iterable[Selection]) -> tuple[Predicate, ...]:
+    """Keep every field predicate, including several ranges on the same column."""
+    return tuple(
+        p for s in selections if s.index is None and s.unsupported is None for p in s.predicates
+    )
 
 
 def request_filters(component: t.Any) -> bool:
@@ -145,6 +180,30 @@ def request_filters(component: t.Any) -> bool:
     from panel_flowdash.ui.global_filters import GlobalFilters
 
     return GlobalFilters.request(component)
+
+
+def skipped_selections(
+    selections: Iterable[Selection],
+    problems: Mapping[str, str],
+    columns: Collection[str] | None = None,
+) -> dict[str, str]:
+    """Attribute unapplied predicates to the charts that supplied them."""
+    skipped = {}
+    for selection in selections:
+        try:
+            selection.check_filterable()
+        except ValueError as exc:
+            skipped[selection.source] = str(exc)
+            continue
+        reasons = []
+        for field in selection.fields:
+            if columns is not None and field not in columns:
+                reasons.append(f"no column {field!r}")
+            elif field in problems:
+                reasons.append(problems[field])
+        if reasons:
+            skipped[selection.source] = "; ".join(reasons)
+    return skipped
 
 
 def skipped_filters(result: t.Any, filters: Collection[str]) -> dict[str, str]:
@@ -256,6 +315,11 @@ def check_filter(value: t.Any, key: str = "filter") -> dict[str, t.Any]:
     filter_value = _check_value(value.get("value"), widget, f"{key}.value")
     if filter_value is not None:
         checked["value"] = filter_value
+    _check_exclude(value, key, checked)
+    return checked
+
+
+def _check_exclude(value: Mapping, key: str, checked: dict):
     exclude = value.get("exclude")
     if exclude is not None:
         if not isinstance(exclude, (list, tuple)) or not all(
@@ -264,7 +328,33 @@ def check_filter(value: t.Any, key: str = "filter") -> dict[str, t.Any]:
             raise FilterError(f"{key}.exclude", f"must be a list of node names, got {exclude!r}.")
         if exclude:
             checked["exclude"] = list(dict.fromkeys(exclude))
-    return checked
+
+
+def check_selections(value: t.Any) -> list[dict[str, t.Any]]:
+    """Validate selection groups. An absent or empty list means one group of all views."""
+    if value is None:
+        return []
+    if not isinstance(value, (list, tuple)):
+        raise FilterError("selections", f"must be a list, not {type(value).__name__}.")
+    groups = []
+    seen = set()
+    for i, entry in enumerate(value):
+        key = f"selections[{i}]"
+        if not isinstance(entry, Mapping):
+            raise FilterError(key, "must be a mapping.")
+        for k in entry:
+            if k not in SELECTION_KEYS and not str(k).startswith(EXTENSION_PREFIX):
+                raise FilterError(key, f"unknown key {k!r}.")
+        name = entry.get("group")
+        if "group" in entry and (not isinstance(name, str) or not name.strip()):
+            raise FilterError(f"{key}.group", "must be a non-empty string.")
+        if name in seen:
+            raise FilterError(f"{key}.group", "each group must have a distinct name.")
+        seen.add(name)
+        checked = {"group": name} if name else {}
+        _check_exclude(entry, key, checked)
+        groups.append(checked)
+    return groups
 
 
 def check_filters(value: t.Any) -> list[dict[str, t.Any]]:
@@ -393,6 +483,7 @@ def filter_frame_checked(
     predicates: Mapping[str, Predicate],
     *,
     unwrap: bool = True,
+    selection_predicates: Iterable[Predicate] = (),
 ) -> tuple[t.Any, dict[str, str]]:
     """Return *frame* filtered by every predicate it can apply, and why it could not apply the others.
 
@@ -402,13 +493,14 @@ def filter_frame_checked(
     ``{"year": "holds numbers, and 'n/a' is not one"}``. A predicate that
     cannot be applied is left out rather than failing the whole frame.
     """
-    if not predicates:
+    if not predicates and not selection_predicates:
         return frame, {}
     q = try_as_queryable(frame)
     if q is None:
         return frame, {}
     schema = q.schema()
     applicable = [p for column, p in predicates.items() if column in schema]
+    applicable.extend(p for p in selection_predicates if p.column in schema)
     if not applicable:
         return frame, {}
     filtered_q, unapplied = q.apply_filters(applicable)

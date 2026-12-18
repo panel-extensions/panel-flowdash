@@ -16,7 +16,7 @@ import narwhals as nw
 import panel as pn
 from panel.io.model import JSCode
 
-from panel_flowdash.queryable import ColumnMeta, Queryable
+from panel_flowdash.queryable import ColumnMeta, NarwhalsQueryable, Predicate, Queryable
 from panel_flowdash.spec_settings import SpecSetting
 from panel_flowdash.views._geo import geometry_to_wkt, is_geodataframe
 from panel_flowdash.views.base import PREVIEW_ROWS, SpecView, register_view, spec_param
@@ -391,6 +391,41 @@ def table_labels(
     return label
 
 
+def _table_values(frame):
+    pdf = frame.to_pandas()
+    return geometry_to_wkt(pdf) if is_geodataframe(pdf) else pdf
+
+
+def _page(q, page, size, order, filters):
+    if filters:
+        predicates = [
+            Predicate(f["field"], "contains" if f["type"] == "like" else "eq", f["value"])
+            for f in filters
+        ]
+        q, _ = q.apply_filters(predicates)
+    count = int(q.frame.select(nw.len().alias("n")).collect()["n"][0])
+    page = min(page, max(1, (count + size - 1) // size))
+    if order:
+        q = q.sorted(order)
+    relation = q.to_native().limit(size, (page - 1) * size)
+    return NarwhalsQueryable(relation).to_frame(), count, page
+
+
+class _PagedTable(pn.widgets.Tabulator):
+    """Tabulator with a server-side count and an already paged value."""
+
+    def __init__(self, value, count, **params):
+        self.count = count
+        super().__init__(value, pagination="remote", **params)
+
+    @property
+    def _length(self):
+        return self.count
+
+    def _get_data(self):
+        return self._process_df_and_convert_to_cds(self.value)
+
+
 @register_view(
     title="Table",
     icon="table_view",
@@ -422,6 +457,66 @@ class Table(SpecView):
 
     check_spec = staticmethod(check_table)
     spec_fields = staticmethod(table_fields)
+
+    def _resolve_view(self, checked_spec, filtered_q, schema):
+        if (
+            not isinstance(filtered_q, NarwhalsQueryable)
+            or not filtered_q.frame.implementation.is_duckdb()
+        ):
+            return super()._resolve_view(checked_spec, filtered_q, schema)
+        size = min(checked_spec.get("page_size") or 25, self.row_limit)
+        order = self._sort_order(checked_spec)
+        cols = self._needed_columns(checked_spec, schema)
+        source = filtered_q.select(cols) if cols else filtered_q
+        frame, count, _ = _page(source, 1, size, order, [])
+        self._last_frame, self._last_spec = frame, checked_spec
+        table = self._build_pane(checked_spec, frame, source, count=count, size=size)
+        table.param.watch(self._load_page, ["page", "page_size", "sorters", "filters"])
+        return table
+
+    def _selection_changed(self):
+        table = self._rendered
+        if isinstance(table, _PagedTable):
+            self._load_page()
+        elif isinstance(table, pn.widgets.Tabulator):
+            q, self._unapplied_filters = self._apply_effective_filters(self._input_queryable())
+            self._last_queryable = q
+            previous = self._truncated
+            self._last_frame = self._materialize(q, self._last_spec, q.schema())
+            table.param.update(value=_table_values(self._last_frame), page=1)
+            if self._truncated != previous:
+                self._sync_container()
+        else:
+            super()._selection_changed()
+
+    def _load_page(self, *events):
+        table = self._rendered
+        if (
+            self._loading_page
+            or not isinstance(table, _PagedTable)
+            or (events and events[0].obj is not table)
+        ):
+            return
+        q, self._unapplied_filters = self._apply_effective_filters(self._input_queryable())
+        self._last_queryable = q
+        cols = self._needed_columns(self._last_spec, q.schema())
+        source = q.select(cols) if cols else q
+        page = table.page if events and events[0].name == "page" else 1
+        size = min(table.page_size or 25, self.row_limit)
+        order = [(s["field"], s["dir"] == "desc") for s in table.sorters]
+        filters = table.filters
+
+        def display(result):
+            self._last_frame, table.count, number = result
+            self._loading_page = True
+            try:
+                table.param.update(value=_table_values(self._last_frame), page=number)
+            finally:
+                self._loading_page = False
+
+        self._query(source, lambda: _page(source, page, size, order, filters), display)
+
+    _loading_page = False
 
     def _needed_columns(
         self, spec: dict[str, t.Any], schema: Mapping[str, ColumnMeta]
@@ -461,6 +556,9 @@ class Table(SpecView):
         spec: dict[str, t.Any],
         frame: nw.DataFrame[t.Any],
         queryable: Queryable,
+        *,
+        count=None,
+        size=None,
     ) -> pn.widgets.Tabulator:
         whole = _whole_columns_from_frame(frame)
         opts = tabulator_options(spec, whole)
@@ -475,9 +573,11 @@ class Table(SpecView):
                 opts["hidden_columns"] = remaining
             else:
                 opts.pop("hidden_columns", None)
-        pdf = frame.to_pandas()
-        if is_geodataframe(pdf):
-            pdf = geometry_to_wkt(pdf)
+        pdf = _table_values(frame)
+        if count is not None:
+            opts.pop("pagination", None)
+            opts["page_size"] = size
+            return _PagedTable(pdf, count, disabled=True, sizing_mode="stretch_both", **opts)
         return pn.widgets.Tabulator(pdf, disabled=True, sizing_mode="stretch_both", **opts)
 
     def _display_frame(

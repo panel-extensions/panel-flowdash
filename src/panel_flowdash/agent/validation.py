@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 import param
 
+from panel_flowdash.asset_store import legacy_selection_edge
 from panel_flowdash.component_aliases import component_aliases
 from panel_flowdash.component_spec import ComponentSpec
 from panel_flowdash.dataflow_engine import _is_list_port, connection_type
@@ -310,6 +311,9 @@ class _Checker:
             path = f"edges[{i}]"
             source, source_port = split_ref(edge["from"], f"{path}.from")
             target, target_port = split_ref(edge["to"], f"{path}.to")
+            target_spec = self.spec_for(components[target])
+            if legacy_selection_edge(target_spec, source_port, target_port):
+                continue
             key = (source, source_port, target, target_port)
             if key in seen:
                 self.error(path, f"Duplicate of an earlier edge {edge['from']} -> {edge['to']}.")
@@ -330,13 +334,11 @@ class _Checker:
                 # A stored connection with a hidden port: the input it feeds is taken.
                 graph[source].add(target)
                 if target_port is not None and self.restricted_edges is None:
-                    target_spec = self.spec_for(components[target])
                     port = target_spec.resolve_name(target_port) if target_spec else target_port
                     hidden[(target, port)] = path
                 continue
             graph[source].add(target)
             source_spec = self.spec_for(components[source])
-            target_spec = self.spec_for(components[target])
             output = input_ = None
             if source_spec is not None:
                 output = next(

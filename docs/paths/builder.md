@@ -56,9 +56,10 @@ and [Transform Edges](../how-to/transform-edges.md#add-a-transform-in-the-editor
 ## 5. Let viewers filter
 
 Components marked as controls, such as the year range, sit in a row above the
-tiles. In **Layout**, **Add filter** in that row adds a global filter on a column, which
-filters every view whose data has it without any wiring. A chart that outputs
-a selection can drive the other views through a filter node.
+tiles. In **Layout**, use **Add filter** in that row to filter every view
+whose data has the chosen column. Brushing a chart highlights matching rows
+on all linked charts and filters tables, KPIs and text to those rows.
+Neither needs wiring.
 
 See [Filter Dashboards](../how-to/filter-dashboards.md) and
 [Link Selections](../how-to/link-selections.md).

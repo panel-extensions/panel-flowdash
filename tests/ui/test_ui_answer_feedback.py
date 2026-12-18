@@ -28,7 +28,7 @@ def test_an_answer_is_rated_flagged_wrong_with_a_note_and_taken_back(page):
     apps = []
     page.set_viewport_size({"width": 1440, "height": 900})
     _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True)
-    card = _ask(page, apps)
+    card = _ask(page)
 
     def stored():
         return list(feedback_of(store._load_any(chat.asset_id)).values())
