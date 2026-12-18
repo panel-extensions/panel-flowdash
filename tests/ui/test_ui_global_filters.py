@@ -196,6 +196,19 @@ def test_tile_switch_unlinks_and_relinks_selections(page):
     switch.click()
     wait_until(lambda: not editor.selections, page)
     expect(switch).to_be_checked()
+    mode = page.get_by_role("switch", name="Filter instead of highlight")
+    expect(mode).to_have_count(0)
+    key = next(c for c in editor._inspect_tiles["chart"].css_classes if "-key-" in c)
+    page.locator(".muuri-grid-item").filter(has=page.locator(f".{key}")).click()
+    page.get_by_role("tab", name="Tile").click()
+    expect(mode).not_to_be_checked()
+    mode.click()
+    wait_until(lambda: ops.node_config("chart").get("filter_selections") is True, page)
+    switch.click()
+    expect(mode).to_be_disabled()
+    switch.click()
+    expect(mode).to_be_enabled()
+    expect(mode).to_be_checked()
 
 
 def test_filters_are_added_in_edit_mode_and_shown_in_the_report(page):

@@ -21,6 +21,7 @@ from panel_flowdash.dataflow_engine import failure_text
 from panel_flowdash.global_filters import request_filters, selection_predicates, skipped_selections
 from panel_flowdash.queryable import (
     ColumnMeta,
+    NarwhalsQueryable,
     Predicate,
     Queryable,
     _duckdb_lock,
@@ -409,13 +410,7 @@ class SpecView(Viewer):
         if self._linked_selections != incoming:
             self._linked_selections = incoming
             if self.highlight_selections:
-                predicates = selection_predicates(incoming)
-                if not self.highlight_fallback and any(
-                    p.field in self._projected_out for p in predicates
-                ):
-                    self._refresh(from_selections=True)
-                else:
-                    self._highlight_errors = self._highlight(predicates)
+                self._update_highlights()
             else:
                 self._selection_changed()
         errors = self._highlight_errors if self.highlight_selections else self._unapplied_filters
@@ -424,12 +419,12 @@ class SpecView(Viewer):
     def _selection_changed(self):
         self._refresh(from_selections=True)
 
-    def _highlight(self, predicates: Sequence[Predicate]) -> Mapping[str, str]:
+    def _update_highlights(self) -> None:
         raise NotImplementedError
 
     def _query(self, source, fetch, apply):
         editor = self.editor
-        if editor is None or not source.is_lazy:
+        if editor is None or not isinstance(source, NarwhalsQueryable) or not source.is_lazy:
             with _duckdb_lock(source):
                 result = fetch()
             apply(result)
@@ -478,7 +473,7 @@ class SpecView(Viewer):
     ) -> nw.DataFrame[t.Any]:
         """Materialize *q* with projection and row limit push-down."""
         cols = self._needed_columns(spec, schema)
-        if self.highlight_selections and cols is not None and not self.highlight_fallback:
+        if self.highlight_selections and cols is not None:
             # Keep brushed columns resident so moving or clearing a brush needs no fetch.
             self._extra_columns.update(
                 p.field for p in selection_predicates(self._linked_selections)
@@ -616,9 +611,7 @@ class SpecView(Viewer):
             self._error = ""
             self._rendered = pane
             if self.highlight_selections and self._linked_selections:
-                self._highlight_errors = self._highlight(
-                    selection_predicates(self._linked_selections)
-                )
+                self._update_highlights()
         except Exception as exc:
             self._error = str(exc)
             self._rendered = None
@@ -742,3 +735,47 @@ class SpecView(Viewer):
     def __panel__(self) -> pn.Column:
         """Return the stable container holding this view's rendered output."""
         return self._container
+
+
+class ChartView(SpecView):
+    """A chart with independent controls for peer selections and its own brush."""
+
+    __abstract = True
+
+    filter_selections = param.Boolean(
+        default=False,
+        label="Filter instead of highlight",
+        doc="""Filter the chart by other views' selections. Its own brush still highlights.""",
+    )
+
+    highlight_selections = True
+
+    @param.depends("filter_selections", watch=True)
+    def _selection_mode_changed(self) -> None:
+        if not self._linked_selections:
+            return
+        self._update_highlights()
+        if self.editor is not None:
+            self.editor._global_filters.refresh_selection_notes(
+                self.node_id(), self._highlight_errors
+            )
+
+    def _update_highlights(self) -> None:
+        highlights, filters = [], []
+        own = self.node_id()
+        for selection in self._linked_selections:
+            if self.filter_selections and selection.source != own:
+                filters.append(selection)
+            else:
+                highlights.append(selection)
+        predicates = () if self.highlight_fallback else selection_predicates(highlights)
+        peers = selection_predicates(filters)
+        if any(p.field in self._projected_out for p in (*predicates, *peers)):
+            self._refresh(from_selections=True)
+            return
+        self._highlight_errors = self._highlight(predicates, peers)
+
+    def _highlight(
+        self, predicates: Sequence[Predicate], filters: Sequence[Predicate]
+    ) -> Mapping[str, str]:
+        raise NotImplementedError
