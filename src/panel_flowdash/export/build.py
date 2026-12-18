@@ -219,6 +219,10 @@ class ExportContext:
         block.node = self.node
         return block
 
+    def failed(self) -> Placeholder:
+        """Mark a failed output without exposing the backend error in the report."""
+        return Placeholder(FAILED_TEXT, node=self.node)
+
     def table(self, frame: t.Any, caption: str = "") -> Table | Placeholder:
         """Return the first :attr:`max_rows` rows of a DataFrame as a :class:`Table`."""
         block = table_block(frame, self.max_rows, caption=caption)

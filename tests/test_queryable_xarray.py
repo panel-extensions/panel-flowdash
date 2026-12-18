@@ -251,6 +251,31 @@ def test_distinct_values_and_column_span():
     assert queryable_span(q, "precip") == (0, 4)
 
 
+@pytest.mark.parametrize("chained", [True, False])
+@pytest.mark.parametrize(
+    "first", [Predicate("y", "in", [1, 2]), Predicate("v", "ge", 20), Predicate("aux", "ge", 2)]
+)
+def test_bare_dimension_keeps_original_labels(chained, first):
+    q = XarrayQueryable(xr.Dataset({"v": ("y", [10, 20, 30])}, coords={"aux": ("y", [1, 2, 3])}))
+    predicates = [first, Predicate("y", "eq", 1)]
+    if chained:
+        q, unapplied = q.apply_filters([predicates.pop(0)])
+        assert not unapplied
+    filtered, unapplied = q.apply_filters(predicates)
+    assert not unapplied
+    frame = filtered.to_frame()
+    assert frame["v"].to_list() == [20]
+    assert frame["y"].to_list() == [1]
+
+
+def test_where_limit_includes_broadcast_dimensions():
+    ds = xr.Dataset({"mask": (("x", "y"), np.eye(10)), "v": ("t", np.arange(100))})
+    q = XarrayQueryable(ds, max_where_cells=100)
+    filtered, unapplied = q.apply_filters([Predicate("mask", "eq", 1)])
+    assert filtered is q
+    assert "limit" in unapplied[0].reason
+
+
 def test_bare_dimension_without_coordinate():
     ds = xr.Dataset({"v": (("x", "y"), np.arange(6).reshape(2, 3))})
     q = as_queryable(ds)

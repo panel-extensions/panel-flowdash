@@ -46,6 +46,16 @@ DEFAULT_DOWNSTREAM = DOWNSTREAM_COPY
 _CANVAS_GAP = 160
 
 
+def _port_positions(edges):
+    """List-valued inputs consume edges in insertion order within their port."""
+    counts = {}
+    for edge in edges:
+        key = edge.target, edge.target_port
+        position = counts.get(key, 0)
+        counts[key] = position + 1
+        yield position, edge
+
+
 class RenamedNode(t.NamedTuple):
     """A node of a copy whose instance id changed, as :func:`copy_nodes` tells *renamed_config*."""
 
@@ -148,13 +158,14 @@ def _compute_node_hash(
     edge_records = [
         _canonical_value(
             [
+                position,
                 upstream_hash_for(edge.source),
                 edge.source_port,
                 edge.target_port,
                 edge.transform or [],
             ]
         )
-        for edge in incoming_edges
+        for position, edge in _port_positions(incoming_edges)
     ]
     edge_records.sort(key=lambda record: json.dumps(record, sort_keys=True, separators=(",", ":")))
     payload = {
@@ -239,8 +250,8 @@ def node_hash(
     The hash covers the node's component id (resolved via *resolve_component*
     if given), config, literal inputs, and incoming edges with the hashes of
     their upstream nodes. Presentation fields (instance_id, uid, position,
-    origin, copied_from, preview_output, collapsed) and dictionary/edge order
-    do not affect the hash.
+    origin, copied_from, preview_output, collapsed), dictionary order and
+    the order of edges to different ports do not affect the hash.
 
     Raises
     ------
@@ -409,7 +420,7 @@ def copy_nodes(
     target_items_by_id: dict[str, AssetItem] = {}
     target_hashes: dict[str, str] = {}
     target_by_hash: dict[str, list[str]] = {}
-    target_incoming_keys: dict[str, set[tuple[str, str, str, str]]] = {}
+    target_incoming_keys: dict[str, set[tuple[int, str, str, str, str]]] = {}
     excluded = set(exclude_target_ids)
     taken: set[str] = set(taken_names or ())
     keep = set(keep_uids)
@@ -426,10 +437,11 @@ def copy_nodes(
                     continue
                 digest = target_hashes[item.instance_id]
                 target_by_hash.setdefault(digest, []).append(item.instance_id)
-            for edge in target.all_edges():
+            for position, edge in _port_positions(target.all_edges()):
                 if edge.target in target_items_by_id:
                     target_incoming_keys.setdefault(edge.target, set()).add(
                         (
+                            position,
                             edge.source,
                             edge.source_port,
                             edge.target_port,
@@ -484,12 +496,13 @@ def copy_nodes(
                 candidates = target_by_hash[candidate_hash]
                 pinned_edges = {
                     (
+                        position,
                         id_map[edge.source],
                         edge.source_port,
                         edge.target_port,
                         _canonical_json(edge.transform or []),
                     )
-                    for edge in incoming[src_iid]
+                    for position, edge in _port_positions(incoming[src_iid])
                     if edge.source in id_map
                 }
                 existing_iid = next(

@@ -1487,6 +1487,8 @@ class VegaLite(ChartView):
 
     def __export__(self, ctx: t.Any) -> t.Any:
         """Export the chart via vl-convert in light theme without materializing pandas."""
+        if self._error:
+            return ctx.failed()
         if self._last_spec is None or self._last_frame is None:
             return None
         export_spec, _ = self._render_spec(self._last_spec, self._last_frame, for_export=True)

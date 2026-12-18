@@ -18,6 +18,7 @@ from panel_flowdash.asset_store import (
     CHAT_KIND,
     DASHBOARD_KIND,
     REPORT_KIND,
+    AssetConflictError,
     AssetModel,
     BaseAssetStore,
 )
@@ -111,6 +112,7 @@ def copy_dashboard(
     model.asset_id, model.user_id = created.asset_id, created.user_id
     model.title, model.revision = created.title, created.revision
     model.kind = created.kind
+    model._creation_id = created._creation_id
     # A copy was made from *source*, not from the dashboard *source* was made from.
     model.source = None
     model.permission = Permission()
@@ -118,6 +120,9 @@ def copy_dashboard(
     model.updated_at = None
     try:
         store.save_asset(model)
+    except AssetConflictError:
+        # Another dashboard may have taken the reserved slug.
+        raise
     except Exception:
         # Leave no empty dashboard behind for a copy that could not be written.
         store.delete_asset(created.user_id, created.asset_id)

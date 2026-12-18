@@ -277,6 +277,7 @@ class SpecView(Viewer):
         super().__init__(**params)
         editor = self.editor
         settings = getattr(editor, "settings", None)
+        # The editor releases these subscriptions with the node's wiring.
         if self.themed and settings is not None and "color_scheme" in settings.param:
             ref = weakref.ref(self)
 
@@ -284,8 +285,7 @@ class SpecView(Viewer):
                 if (view := ref()) is not None:
                     view._refresh()
 
-            watcher = settings.param.watch(_follow_scheme, "color_scheme")
-            weakref.finalize(self, settings.param.unwatch, watcher)
+            settings.param.watch(_follow_scheme, "color_scheme")
         if self.labelled and editor is not None and "column_labels" in editor.param:
             ref = weakref.ref(self)
 
@@ -293,8 +293,7 @@ class SpecView(Viewer):
                 if (view := ref()) is not None:
                     view._refresh()
 
-            watcher = editor.param.watch(_relabel, "column_labels")
-            weakref.finalize(self, editor.param.unwatch, watcher)
+            editor.param.watch(_relabel, "column_labels")
         self._refresh()
 
     @property
@@ -613,8 +612,10 @@ class SpecView(Viewer):
             if self.highlight_selections and self._linked_selections:
                 self._update_highlights()
         except Exception as exc:
-            self._error = str(exc)
+            self._error = str(exc) or type(exc).__name__
             self._rendered = None
+            self._last_frame = self._last_spec = self._last_queryable = None
+            self._truncated = None
         if (
             not from_selections
             and self._unapplied_filters != prev_unapplied

@@ -20,5 +20,5 @@ export function render({ el, model }) {
     }
   };
   window.addEventListener("keydown", onKeyDown);
-  return () => window.removeEventListener("keydown", onKeyDown);
+  model.on("remove", () => window.removeEventListener("keydown", onKeyDown));
 }

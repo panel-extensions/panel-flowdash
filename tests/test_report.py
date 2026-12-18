@@ -866,6 +866,16 @@ class TestAuthoringView:
         view._resize_block(2, None)
         assert "height" not in _blocks(author)[2]
 
+    def test_resize_only_keeps_the_active_wrapper(self, author):
+        view = author.report_view
+        for height in (380, 420, 480):
+            view._resize_block(2, height)
+            view.sync()
+        assert len(view._wrappers) == len(view._node_wrappers)
+        active = dict(view._wrappers)
+        view.sync()
+        assert view._wrappers == active
+
     def test_resize_reset_and_undo(self, author):
         view = author.report_view
         history = author._history

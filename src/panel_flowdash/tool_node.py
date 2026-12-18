@@ -63,6 +63,7 @@ from panel_flowdash.model_node import (
     ModelNodeVisibility,
     ModelRefused,
     ModelService,
+    _AutoRefresh,
     dollars,
 )
 from panel_flowdash.registry import register
@@ -993,7 +994,7 @@ _ids = itertools.count()
     ],
     default_size={"height": 340},
 )
-class Tool(Viewer):
+class Tool(_AutoRefresh, Viewer):
     """A call to a tool with arguments from the node's config and inputs, its result published by kind."""
 
     data = param.Parameter(default=None, doc="A table an argument may take with `{{ data }}`.")
@@ -1104,8 +1105,6 @@ class Tool(Viewer):
         editor = current_dashboard()
         self._editor = None if editor is None else weakref.ref(editor)
         self._result = ToolResult.from_data(self.output)
-        self._task: asyncio.Task | None = None
-        self._calling = False
         self._key: str | None = None
         self._approval: tuple[t.Any, t.Any, asyncio.Future] | None = None
         self._card = self._standing_button = None
@@ -1196,6 +1195,7 @@ class Tool(Viewer):
     @param.depends("data", "context", "value", "tool", "arguments", watch=True)
     def _check(self):
         """Use the result of the current call if there is one, else mark it stale and maybe run."""
+        self._cancel_pending()
         self._key = key = self.key()
         if self._approval is not None and self._approval[1] != key:
             self._drop_approval()
@@ -1238,21 +1238,13 @@ class Tool(Viewer):
         if event.new and self.refresh == "when_shown" and (self.stale or self._result is None):
             self._schedule(0)
 
-    def _schedule(self, delay: float):
-        if not self.can_run or self.service is None or self._calling:
-            return
-        if self._task is not None and not self._task.done():
-            self._task.cancel()
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return
-        self._task = loop.create_task(self._debounced(delay))
+    async def _refresh(self):
+        if self._key is not None and self._key == self.key():
+            await self.run()
 
-    async def _debounced(self, delay: float):
-        if delay:
-            await asyncio.sleep(delay)
-        await self.run()
+    def dispose(self):
+        super().dispose()
+        self._drop_approval()
 
     def _use(self, result: ToolResult, store: bool = True):
         self._result = result
@@ -1295,26 +1287,31 @@ class Tool(Viewer):
         the result, or None when the node may not run or the call was denied
         or failed, with the reason in ``message``.
         """
-        if self._calling:
+        if self._calling or self._disposed:
             return None
+        self._cancel_pending()
+        key = self.key()
         self._calling = True
         try:
             return await self._run(force)
         except ToolRefused as exc:
-            self.message = str(exc)
+            if not self._disposed:
+                self.message = str(exc)
             return None
         finally:
             self._calling = False
             self.param.update(running=False, waiting=False)
-            if self.key() != self._key:
+            if not self._disposed and self.key() != key:
                 self._check()
+                if self._key is not None and self._result is None:
+                    self.stale = True
             else:
                 self._update_view()
 
     def _can_reuse(self, service, args):
         return self.approval != "always" and service.approval_rule(self.tool, args) is None
 
-    async def _run(self, force: bool) -> ToolResult:
+    async def _run(self, force: bool) -> ToolResult | None:
         service = self.service
         if service is None:
             raise ToolRefused("No tools are configured for this app.")
@@ -1341,7 +1338,11 @@ class Tool(Viewer):
             key = self._call_key(args)
         if info is not None and (problem := _missing_required(info.schema, args)):
             raise ToolRefused(problem)
+        if self._disposed:
+            return None
         args = await self._approve(service, args, key)
+        if self._disposed or key != self.key():
+            return None
         self.param.update(running=True, message="")
         ctx = None
         if service.models is not None:
@@ -1382,6 +1383,8 @@ class Tool(Viewer):
             by=service.user,
             cost=ctx.spent if ctx is not None and ctx.calls else None,
         )
+        if self._disposed or key != self.key():
+            return None
         remember(result)
         self._use(result)
         return result
