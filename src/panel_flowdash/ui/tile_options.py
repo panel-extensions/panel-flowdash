@@ -182,7 +182,7 @@ class TileOptions:
         self._moves = pn.FlexBox(*self._move_buttons.values(), margin=0, gap="0px 16px")
         self._elsewhere = _caption("", margin=(12, 0, 0, 0))
         # A switch for each global filter, off where the view opts out of it.
-        self._filter_switches: dict[str, pn.ui.Switch] = {}
+        self._filter_switches: dict[tuple[str, str | None], pn.ui.Switch] = {}
         self.filters = pn.Column(margin=(12, 0, 0, 0), sizing_mode="stretch_width", visible=False)
         self.layout = pn.Column(
             margin=0, sizing_mode="stretch_width", css_classes=["fd-tile-options"]
@@ -196,7 +196,7 @@ class TileOptions:
             (editor.settings, ["tile_cards"]),
             (editor._view_controls, ["placed"]),
             (editor, ["mode", "split", "surface"]),
-            (editor._global_filters, ["filters"]),
+            (editor._global_filters, ["filters", "selections"]),
         ):
             watcher = owner.param.watch(self._on_changed, names)
             self._releases.append(partial(owner.param.unwatch, watcher))
@@ -328,24 +328,26 @@ class TileOptions:
         """Show a switch per global filter, on unless this view opts out of it."""
         from panel_flowdash.global_filters import filter_label
 
-        filters = self.editor._global_filters.filters
+        state = self.editor._global_filters
+        entries = {("filter", f["column"]): f for f in state.filters}
+        if state.selection_sources and state.can_link(self.instance_id):
+            entries.update({("selection", g.get("group")): g for g in state.selections or [{}]})
         switches = []
-        for entry in filters:
-            column = entry["column"]
-            switch = self._filter_switches.get(column)
+        for key, entry in entries.items():
+            kind, name = key
+            switch = self._filter_switches.get(key)
             if switch is None:
-                switch = self._filter_switches[column] = pn.ui.Switch(
-                    margin=(0, 0, 0, 0), css_classes=["fd-tile-filter-switch"]
+                switch = self._filter_switches[key] = pn.ui.Switch(
+                    margin=0, css_classes=[f"fd-tile-{kind}-switch"]
                 )
-                switch.param.watch(partial(self._on_filter, column), "value")
-            switch.label = f"Filtered by {filter_label(entry)}"
+                switch.param.watch(partial(self._on_filter, kind, name), "value")
+            if kind == "filter":
+                switch.label = f"Filtered by {filter_label(entry)}"
+            else:
+                switch.label = f"Linked selections: {name}" if name else "Linked selections"
             switch.value = self.instance_id not in entry.get("exclude", ())
             switches.append(switch)
-        self._filter_switches = {
-            c: w
-            for c, w in self._filter_switches.items()
-            if any(f["column"] == c for f in filters)
-        }
+        self._filter_switches = {k: self._filter_switches[k] for k in entries}
         objects = []
         if switches:
             objects = [
@@ -361,12 +363,17 @@ class TileOptions:
             self.filters[:] = objects
         self.filters.visible = bool(switches)
 
-    def _on_filter(self, column: str, event):
+    def _on_filter(self, kind: str, name: str | None, event):
         if self._syncing:
             return
         self._syncing = True
         try:
-            self.editor.exclude_from_filter(column, self.instance_id, excluded=not event.new)
+            if kind == "selection":
+                self.editor.exclude_from_selections(
+                    self.instance_id, excluded=not event.new, group=name
+                )
+            else:
+                self.editor.exclude_from_filter(name, self.instance_id, excluded=not event.new)
         finally:
             self._syncing = False
 

@@ -444,13 +444,16 @@ class UserDirectory:
         """Whether the account *subject* or *login* of *provider* was seen before and is refused here.
 
         Matched on what `see` recorded of an earlier sign-in, never on an
-        email, for a sign-in that comes without a verified one.
+        email, for a sign-in that comes without a verified one. A standalone
+        scheduler may know only the login, so check it across providers.
         """
         import sqlalchemy as sa
 
         users, members = self._users, self._members
-        accounts = [c == v for c, v in ((users.c.subject, subject), (users.c.login, login)) if v]
-        if not provider or not accounts:
+        accounts = [users.c.login == login] if login else []
+        if provider and subject:
+            accounts.append(users.c.subject == subject)
+        if not accounts:
             return False
         join = users.outerjoin(
             members,
@@ -459,8 +462,10 @@ class UserDirectory:
         query = (
             sa.select(members.c.revoked_at, users.c.disabled_at)
             .select_from(join)
-            .where(users.c.provider == provider, sa.or_(*accounts))
+            .where(sa.or_(*accounts))
         )
+        if provider:
+            query = query.where(users.c.provider == provider)
         rows = self.db.run(lambda conn: conn.execute(query).all(), write=False)
         return any(r.revoked_at is not None or r.disabled_at is not None for r in rows)
 
@@ -1563,7 +1568,9 @@ class AccessGate:
     def route(self, path: str) -> str:
         """Return *path* without the URL prefix."""
         route = path or "/"
-        if self.url_prefix and route.startswith(self.url_prefix):
+        if self.url_prefix and (
+            route == self.url_prefix or route.startswith(self.url_prefix + "/")
+        ):
             route = route[len(self.url_prefix) :] or "/"
         return route
 
@@ -1637,7 +1644,12 @@ class AccessGate:
                 person = directory.person(email)
                 if person is None or not person.active:
                     invite = directory.invite_for(email)
-            elif directory is not None:
+            if (
+                directory is not None
+                and (person is None or not person.active)
+                and invite is None
+                and not (person and person.disabled_at)
+            ):
                 refused = directory.account_refused(provider, _subject(info), user)
         except Exception:
             logger.exception("Could not read who may sign in; refusing %s", user)

@@ -251,8 +251,20 @@ class TestDeckGLView:
         editor.set_filters([{"column": "state", "label": "State", "value": ["TX"]}])
         assert len(map_inst._pane.object["layers"][0]["data"]) == 2
 
-        map_inst.filter_selection = Selection(predicates=(Predicate("capacity", "ge", 150),))
-        assert len(map_inst._pane.object["layers"][0]["data"]) == 1
+        assert map_inst._last_frame.columns == ["lon", "lat"]
+        map_inst.__flowdash_apply_selections__(
+            [Selection(predicates=(Predicate("capacity", "ge", 100),))]
+        )
+        assert map_inst._last_frame.columns == ["lon", "lat", "capacity"]
+        pane = map_inst._pane
+        spy.log.clear()
+        map_inst.__flowdash_apply_selections__(
+            [Selection(predicates=(Predicate("capacity", "ge", 150),))]
+        )
+        assert map_inst._pane is pane
+        assert not spy.log
+        assert len(pane.object["layers"][0]["data"]) == 2
+        assert pane.tags == [Predicate("capacity", "ge", 150).to_dict()]
         editor.dispose()
 
 
@@ -341,6 +353,27 @@ class TestGridView:
     def test_check_grid_rejects_bad_slice_values(self):
         with pytest.raises(ValueError, match="slices"):
             check_grid({"slices": {"time": [1, 2]}}, [])
+
+    def test_grid_highlights_the_intersection_and_keeps_the_brush(self):
+        hv = pytest.importorskip("holoviews")
+        view = Grid(data=_sample_dataset(), spec={"variable": "temp", "x": "x", "y": "y"})
+        stream = next(s for s in view._hv_obj._streams if isinstance(s, hv.streams.BoundsXY))
+        element = view._hv_obj
+        root = view._rendered.get_root()
+        stream.event(bounds=(1.0, 2.0, 5.0, 12.0))
+        peer = Selection((Predicate("x", "ge", 3.0),))
+        view.__flowdash_apply_selections__([view.selection, peer])
+        assert not view._error
+        assert view._hv_obj is element and stream.source is element
+        assert np.isfinite(element.dimension_values("temp")).sum() == 30
+        assert view._region in root.references() and view._region.visible
+        assert view._region.left == 1 and view._region.top == 12
+        assert view._mask.tags == [
+            p.to_dict() for p in (*view.selection.predicates, *peer.predicates)
+        ]
+        stream.event(bounds=None)
+        assert not view._region.visible
+        assert view.selection.empty
 
     def test_grid_box_selection_emits_selection(self):
         hv = pytest.importorskip("holoviews")

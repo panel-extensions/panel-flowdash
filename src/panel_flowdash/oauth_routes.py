@@ -18,6 +18,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+import panel as pn
 from panel.io.state import set_curdoc
 from tornado.httputil import HTTPServerRequest
 from tornado.web import RequestHandler
@@ -28,6 +29,7 @@ from panel_flowdash.admin.access import (
     has_sign_in,
     is_admin as check_is_admin,
     is_loopback,
+    shared_password_sign_in,
 )
 from panel_flowdash.auth import AuthConfig, Identity, resolve_identity
 from panel_flowdash.mcp import (
@@ -47,6 +49,7 @@ from panel_flowdash.oauth import (
     oauth_storage_blocked,
     safe_return_to,
 )
+from panel_flowdash.users import ADMIN, installed_gate
 from panel_flowdash.value_text import error_text
 
 logger = logging.getLogger(__name__)
@@ -88,7 +91,9 @@ class _RequestDocument:
 
     def __init__(self, request: HTTPServerRequest):
         cookies = {name: morsel.value for name, morsel in request.cookies.items()}
-        session_request = types.SimpleNamespace(cookies=cookies, headers=request.headers)
+        session_request = types.SimpleNamespace(
+            cookies=cookies, headers=request.headers, connection=request.connection
+        )
         self.session_context = types.SimpleNamespace(request=session_request)
 
 
@@ -102,20 +107,29 @@ def _resolve_request_identity(
     nor comes from this machine has none.
     """
     is_local = is_loopback(client_address(handler.request, ctx.trusted_proxies))
-    auth_config = ctx.get_auth_config()
     try:
+        auth_config = ctx.get_auth_config()
         with set_curdoc(t.cast(t.Any, _RequestDocument(handler.request))):
             identity = resolve_identity(
                 auth_config, trusted_proxies=ctx.trusted_proxies, request=handler.request
             )
             signed_in = has_sign_in(identity)
+            login_required = pn.config.oauth_provider or (
+                pn.config.basic_auth and not shared_password_sign_in()
+            )
+            if not signed_in and (login_required or not is_local):
+                return None, False, False, False
+            admin = check_is_admin(identity, auth_config.admin_groups, ctx.get_project_admins())
+            gate = installed_gate()
+            if gate is not None and pn.config.oauth_provider:
+                decision = gate.check(identity.user_info, identity.oauth_user)
+                if not decision.allowed:
+                    return None, False, False, False
+                admin = admin or decision.role == ADMIN
     except Exception as exc:
         # Panel raises on a sign-in cookie whose signature doesn't verify.
         logger.warning("Could not read the signed-in user of an OAuth request: %s", exc)
         return None, False, False, False
-    if not signed_in and not is_local:
-        return None, False, False, False
-    admin = check_is_admin(identity, auth_config.admin_groups, ctx.get_project_admins())
     return identity, signed_in, is_local, admin
 
 
@@ -276,7 +290,18 @@ class OAuthCallbackHandler(_FlowHandler):
         identity, signed_in, is_local, _admin = self._identity(
             "Sign in before completing OAuth authorization."
         )
+
+        def authorize(server):
+            config = self.oauth_ctx.get_servers().get(server)
+            return bool(
+                config
+                and config.enabled
+                and config.auth
+                and mcp_server_authorized(config, identity, is_admin=_admin)
+            )
+
         _info, return_to = await self.oauth_ctx.get_manager().finish_authorization(
+            authorize=authorize,
             state=self._arg("state"),
             code=self._arg("code"),
             iss=self._arg("iss") or None,

@@ -50,6 +50,7 @@ from panel_flowdash.sources import (
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.lineage import show, used_by_icons, what_breaks_markup, what_breaks_pane
+from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.util import run_locked
 from panel_flowdash.value_text import error_text, redact_secrets
 
@@ -316,7 +317,7 @@ class SourcesAdmin(Viewer):
             self._app._notify(severity, message, duration=5000)
 
     def _show_problem(self, message: str | None) -> None:
-        self._alert.param.update(object=message or "", visible=bool(message))
+        self._alert.param.update(object=escape_markdown(message or ""), visible=bool(message))
 
     # ------------------------------------------------------------------
     # The list
@@ -798,7 +799,9 @@ class SourcesAdmin(Viewer):
         request, problems = self._request()
         if request is None or problems:
             message = " ".join(problems)
-            self._result.param.update(object=message, severity="error", visible=True)
+            self._result.param.update(
+                object=escape_markdown(message), severity="error", visible=True
+            )
             return SourceCheck(False, message)
         kind = self._current_kind()
         self._test_button.loading = True
@@ -817,11 +820,15 @@ class SourcesAdmin(Viewer):
             if result.tables:
                 message += f" Found {found}: {', '.join(result.tables[:5])}"
                 message += "…" if len(result.tables) > 5 else "."
-            self._result.param.update(object=message, severity="success", visible=True)
+            self._result.param.update(
+                object=escape_markdown(message), severity="success", visible=True
+            )
         else:
             self._passed = None
             self._result.param.update(
-                object=result.message or "The connection failed.", severity="error", visible=True
+                object=escape_markdown(result.message or "The connection failed."),
+                severity="error",
+                visible=True,
             )
         self._sync_dialog()
         return result
@@ -847,7 +854,9 @@ class SourcesAdmin(Viewer):
             self._audit(
                 "updated" if request.replaces else "connected", request.name, request.kind, False
             )
-            self._result.param.update(object=_message(exc), severity="error", visible=True)
+            self._result.param.update(
+                object=escape_markdown(_message(exc)), severity="error", visible=True
+            )
             return None
         finally:
             self._save_button.loading = False

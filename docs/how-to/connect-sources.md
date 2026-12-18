@@ -104,7 +104,8 @@ values = request_values(
 ## 3. Provide the registry
 
 ```python
-from panel_flowdash import FlowDashApp
+from panel_flowdash import AssetStore
+from panel_flowdash.app import FlowDashApp
 from panel_flowdash.sources import SourceRegistry
 
 
@@ -127,7 +128,7 @@ class Sources(SourceRegistry):
         ...  # test it again with its stored credentials
 
 
-FlowDashApp(registry=..., source_registry=Sources())
+app = FlowDashApp(project_dir="my_project", store=AssetStore("my_project/assets.db"), source_registry=Sources())
 ```
 
 The Sources section reads `kinds` and `sources` in a worker thread when it
@@ -201,6 +202,9 @@ the caption, as they do for other warning provenance (see
 [Node Actions and Provenance](node-actions.md)):
 
 ```python
+from panel.viewable import Viewer
+
+
 class SQLNode(Viewer):
     def __flowdash_reads__(self):
         return [("warehouse", "orders")]

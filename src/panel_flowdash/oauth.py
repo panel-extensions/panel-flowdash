@@ -30,7 +30,7 @@ import time
 import typing as t
 import uuid
 import weakref
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -55,9 +55,9 @@ OAUTH_STATE_TTL_SECONDS = 600.0
 #: How long a process holds a connection's refresh lease before others may take it.
 LEASE_SECONDS = 60.0
 
-_LOOP_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple, asyncio.Lock]] = (
-    weakref.WeakKeyDictionary()
-)
+_LOOP_LOCKS: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, weakref.WeakValueDictionary[tuple, asyncio.Lock]
+] = weakref.WeakKeyDictionary()
 _LOOP_LOCKS_GUARD = threading.Lock()
 
 
@@ -221,7 +221,9 @@ class OAuthConnectionInfo:
 def _loop_lock(key: tuple) -> asyncio.Lock:
     loop = asyncio.get_running_loop()
     with _LOOP_LOCKS_GUARD:
-        return _LOOP_LOCKS.setdefault(loop, {}).setdefault(key, asyncio.Lock())
+        return _LOOP_LOCKS.setdefault(loop, weakref.WeakValueDictionary()).setdefault(
+            key, asyncio.Lock()
+        )
 
 
 @contextlib.asynccontextmanager
@@ -370,6 +372,7 @@ class OAuthTokenManager:
         iss: str | None,
         user_id: str,
         cookie_nonce: str | None,
+        authorize: Callable[[str], bool] | None = None,
         signed_in: bool = False,
         is_local: bool = False,
     ) -> tuple[OAuthConnectionInfo, str]:
@@ -394,6 +397,8 @@ class OAuthTokenManager:
 
         from panel_flowdash import oauth_client
 
+        if authorize is not None and not authorize(pending["server"]):
+            raise OAuthError("Access to this MCP server is no longer allowed.")
         verifier = decrypt_json(pending["verifier"])
         tokens, client_info = await oauth_client.exchange_code(pending, code, verifier, iss)
         server = pending["server"]

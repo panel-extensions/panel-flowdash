@@ -1,23 +1,50 @@
 # Examples
 
-Each project in the repository's
-[`examples/`](https://github.com/panel-extensions/panel-flowdash/tree/main/examples)
-directory runs with `flowdash serve examples/<name>`. Their pages say what each
-one shows, how to run it and where its source is.
+## Two projects to try
+
+Install FlowDash with Python 3.12 or newer and clone the examples once:
+
+```bash
+python -m pip install panel-flowdash
+git clone --depth 1 https://github.com/panel-extensions/panel-flowdash.git
+cd panel-flowdash
+```
+
+Run either command below and open `http://127.0.0.1:5006`. Both projects include
+their data and work without a model. Stop the server with Ctrl+C before
+starting another project.
 
 <div class="grid cards" markdown>
 
--   [![Wind Energy Explorer: KPIs, a turbine map and a manufacturer ranking](../assets/images/gallery/wind_energy.webp)](wind-energy.md)
-
-    **[Wind Energy Explorer](wind-energy.md)**
-
-    A complete project with seeded dashboards that uses every FlowDash feature on real data.
-
--   [![Energy Transition Tracker: KPIs, a world map and a ranking of countries](../assets/images/gallery/energy_transition.webp)](energy-transition.md)
+-   [![Global emissions, a world map and a ranking by country](../assets/images/gallery/energy_transition.webp)](energy-transition.md)
 
     **[Energy Transition Tracker](energy-transition.md)**
 
-    CO₂ and energy data for 223 countries, with linked selections, a live report, a dashboard template and dashboards built by the assistant.
+    Open **Global Overview**. Change the year, compare CO₂ per person across countries and create a report from the dashboard.
+
+    ```bash
+    flowdash serve \
+      examples/energy_transition \
+      --address 127.0.0.1
+    ```
+
+-   [![Fleet capacity, a turbine map and a manufacturer ranking](../assets/images/gallery/wind_energy.webp)](wind-energy.md)
+
+    **[Wind Energy Explorer](wind-energy.md)**
+
+    Filter **Fleet Overview** by commissioning year. In **State Deep Dive**, pick a wind farm to see its turbines and capacity.
+
+    ```bash
+    flowdash serve \
+      examples/wind_energy \
+      --address 127.0.0.1
+    ```
+
+</div>
+
+## More examples
+
+<div class="grid cards" markdown>
 
 -   [![City Climate: station trends, annual temperatures and heat extremes](../assets/images/gallery/climate.webp)](climate.md)
 

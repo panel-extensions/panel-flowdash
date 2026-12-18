@@ -18,12 +18,12 @@ from panel.viewable import Viewer
 
 from panel_flowdash.config_check import CheckDiagnostic, CheckWarning
 from panel_flowdash.dataflow_engine import failure_text
-from panel_flowdash.global_filters import request_filters
+from panel_flowdash.global_filters import request_filters, selection_predicates, skipped_selections
 from panel_flowdash.queryable import (
     ColumnMeta,
     Predicate,
     Queryable,
-    UnappliedFilter,
+    _duckdb_lock,
     _unwrap_scalar,
     queryable_frame,
     queryable_span,
@@ -31,7 +31,7 @@ from panel_flowdash.queryable import (
 )
 from panel_flowdash.registry import register
 from panel_flowdash.report import PlaceholderHint
-from panel_flowdash.selection import EMPTY, SELECTION_TYPE, Selection
+from panel_flowdash.selection import Selection
 from panel_flowdash.spec_settings import problems as spec_settings_problems
 from panel_flowdash.util import is_failure
 
@@ -199,13 +199,6 @@ def register_view(
             if requires is not None
             else [
                 {"key": "data", "label": "Data", "type": "Queryable", "required": False},
-                {
-                    "key": "filter_selection",
-                    "label": "Selection",
-                    "type": SELECTION_TYPE,
-                    "required": False,
-                    "blocking": False,
-                },
             ]
         )
         return register(
@@ -227,10 +220,8 @@ class SpecView(Viewer):
 
     Accepts any Narwhals-compatible frame (pandas, Polars eager/lazy, PyArrow,
     DuckDB, Ibis, ...) or :class:`~panel_flowdash.queryable.Queryable` on
-    ``data``, pushes global filters (minus view opt-outs) and incoming
-    cross-filter selections down via :meth:`Queryable.apply_filters` without
-    mutating upstream data, projects only needed columns, and materializes at
-    most ``row_limit`` rows.
+    ``data``. Global filters constrain the source. Linked selections filter
+    non-chart views and update highlights on charts without replacing the pane.
     """
 
     __abstract = True
@@ -238,13 +229,6 @@ class SpecView(Viewer):
     data = param.Parameter(
         default=None,
         doc="Tabular or gridded input: any Narwhals-compatible frame or Queryable.",
-    )
-
-    filter_selection = param.ClassSelector(
-        class_=Selection,
-        default=EMPTY,
-        allow_None=True,
-        doc="Optional incoming cross-filter Selection pushed down alongside global filters.",
     )
 
     spec = spec_param("The view specification, without inline data.")
@@ -256,6 +240,9 @@ class SpecView(Viewer):
         doc="Maximum rows materialized from the input Queryable.",
     )
 
+    highlight_selections: t.ClassVar[bool] = False
+    highlight_fallback: str | None = None
+    _linked_selections: tuple[Selection, ...] = ()
     _global_filters = param.Dict(default={}, precedence=-1)
     _unapplied_filters = param.Dict(default={}, precedence=-1)
     _error = param.String(default="", precedence=-1)
@@ -278,6 +265,9 @@ class SpecView(Viewer):
         dashboard = current_dashboard()
         self._editor = None if dashboard is None else weakref.ref(dashboard)
         self._node_id = current_node_id()
+        self._highlight_errors: Mapping[str, str] = {}
+        self._projected_out: set[str] = set()
+        self._extra_columns: set[str] = set()
         self._last_frame: nw.DataFrame[t.Any] | None = None
         self._last_spec: dict[str, t.Any] | None = None
         self._last_queryable: Queryable | None = None
@@ -409,7 +399,42 @@ class SpecView(Viewer):
             self._global_filters = incoming
         else:
             self._refresh()
-        return dict(self._unapplied_filters) if self._unapplied_filters else None
+        return {k: v for k, v in self._unapplied_filters.items() if k in incoming} or None
+
+    def __flowdash_apply_selections__(
+        self, selections: Iterable[Selection]
+    ) -> Mapping[str, str] | None:
+        """Apply the intersection of all brushes alongside the active global filters."""
+        incoming = tuple(selections)
+        if self._linked_selections != incoming:
+            self._linked_selections = incoming
+            if self.highlight_selections:
+                predicates = selection_predicates(incoming)
+                if not self.highlight_fallback and any(
+                    p.field in self._projected_out for p in predicates
+                ):
+                    self._refresh(from_selections=True)
+                else:
+                    self._highlight_errors = self._highlight(predicates)
+            else:
+                self._selection_changed()
+        errors = self._highlight_errors if self.highlight_selections else self._unapplied_filters
+        return skipped_selections(incoming, errors) or None
+
+    def _selection_changed(self):
+        self._refresh(from_selections=True)
+
+    def _highlight(self, predicates: Sequence[Predicate]) -> Mapping[str, str]:
+        raise NotImplementedError
+
+    def _query(self, source, fetch, apply):
+        editor = self.editor
+        if editor is None or not source.is_lazy:
+            with _duckdb_lock(source):
+                result = fetch()
+            apply(result)
+            return
+        editor._global_filters.queries.submit(editor, self.node_id(), source, fetch, apply)
 
     # ------------------------------------------------------------------
     # Subclass hooks
@@ -453,6 +478,14 @@ class SpecView(Viewer):
     ) -> nw.DataFrame[t.Any]:
         """Materialize *q* with projection and row limit push-down."""
         cols = self._needed_columns(spec, schema)
+        if self.highlight_selections and cols is not None and not self.highlight_fallback:
+            # Keep brushed columns resident so moving or clearing a brush needs no fetch.
+            self._extra_columns.update(
+                p.field for p in selection_predicates(self._linked_selections)
+            )
+            keep = set(cols) | self._extra_columns
+            cols = [c for c in schema if c in keep]
+            self._projected_out = set(schema) - keep
         limit = self.row_limit
         sort = self._sort_order(spec)
         if not limit:
@@ -488,29 +521,14 @@ class SpecView(Viewer):
     # Filtering, defaulting, and rendering
     # ------------------------------------------------------------------
 
-    def _effective_predicates(self) -> tuple[list[Predicate], set[str]]:
-        """Combine global filters and incoming cross-filter selection predicates."""
-        preds: list[Predicate] = []
-        global_cols: set[str] = set()
-        for col, pred in (self._global_filters or {}).items():
-            preds.append(pred)
-            global_cols.add(col)
-        sel = self.filter_selection
-        if sel is not None and not sel.empty:
-            sel.check_filterable()
-            preds.extend(sel.predicates)
-        return preds, global_cols
-
-    def _apply_effective_filters(
-        self, q: Queryable
-    ) -> tuple[Queryable, list[UnappliedFilter], dict[str, str]]:
-        """Apply global and cross-filter predicates to *q* without mutating it."""
-        preds, global_cols = self._effective_predicates()
-        if not preds:
-            return q, [], {}
-        filtered_q, unapplied = q.apply_filters(preds)
-        reported = {u.column: u.reason for u in unapplied if u.column in global_cols}
-        return filtered_q, unapplied, reported
+    def _apply_effective_filters(self, q: Queryable) -> tuple[Queryable, dict[str, str]]:
+        filters = list(self._global_filters.values())
+        if not self.highlight_selections:
+            filters.extend(selection_predicates(self._linked_selections))
+        if not filters:
+            return q, {}
+        filtered, unapplied = q.apply_filters(filters)
+        return filtered, {u.column: u.reason for u in unapplied}
 
     def _apply_default(self, q: Queryable) -> bool:
         """Populate a default spec on new placement if none is configured."""
@@ -540,9 +558,14 @@ class SpecView(Viewer):
         self.spec = default
         return True
 
-    @param.depends("data", "spec", "filter_selection", "row_limit", "_global_filters", watch=True)
-    def _refresh(self, *_events: t.Any) -> None:
+    @param.depends("data", "spec", "row_limit", "_global_filters", watch=True)
+    def _refresh(self, *_events: t.Any, from_selections: bool = False) -> None:
+        if self.editor is not None:
+            self.editor._global_filters.queries.cancel(self.node_id())
         raw = self.data
+        self._projected_out.clear()
+        if not from_selections:
+            self._extra_columns.clear()
         self._truncated = None
         self._connected = raw is not None
         if raw is None:
@@ -585,16 +608,25 @@ class SpecView(Viewer):
             schema = q.schema()
             columns = schema_to_columns(schema)
             checked = self.check_spec(self.spec or {}, columns)
-            filtered_q, _unapplied, reported = self._apply_effective_filters(q)
+            filtered_q, reported = self._apply_effective_filters(q)
             self._unapplied_filters = reported
             self._last_queryable = filtered_q
-            pane = self._resolve_view(checked, filtered_q, schema)
+            with _duckdb_lock(filtered_q):
+                pane = self._resolve_view(checked, filtered_q, schema)
             self._error = ""
             self._rendered = pane
+            if self.highlight_selections and self._linked_selections:
+                self._highlight_errors = self._highlight(
+                    selection_predicates(self._linked_selections)
+                )
         except Exception as exc:
             self._error = str(exc)
             self._rendered = None
-        if self._unapplied_filters != prev_unapplied and self._global_filters:
+        if (
+            not from_selections
+            and self._unapplied_filters != prev_unapplied
+            and (self._global_filters or self._linked_selections)
+        ):
             request_filters(self)
         self._sync_container()
 
@@ -678,16 +710,15 @@ class SpecView(Viewer):
             )
         else:
             body = self._empty_state()
+        objects = [body]
         note = self.truncation_note if body is self._rendered else None
         if note:
             from panel_flowdash.ui.text import alert_pane
 
-            self._container.objects = [
-                body,
-                alert_pane(note, alert_type="warning", sizing_mode="stretch_width", margin=0),
-            ]
-        else:
-            self._container.objects = [body]
+            objects.append(
+                alert_pane(note, alert_type="warning", sizing_mode="stretch_width", margin=0)
+            )
+        self._container.objects = objects
 
     def _summary(self, spec: dict[str, t.Any], frame: nw.DataFrame[t.Any] | None) -> str:
         title = (

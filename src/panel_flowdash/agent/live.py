@@ -147,6 +147,8 @@ class LiveDashboardOps(DashboardOps):
 
     def _check_can_create(self) -> None:
         app = self.app
+        if not app._kind_on(DASHBOARD_KIND):
+            raise PermissionError("Dashboards are disabled.")
         current = app._current_dashboard
         if current is not None and not app._can_edit_dashboard(current):
             raise PermissionError(

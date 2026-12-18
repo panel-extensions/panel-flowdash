@@ -391,12 +391,16 @@ class ScheduleStore:
             self._write(data)
         return schedule
 
-    def update(self, schedule_id: str, **changes: t.Any) -> Schedule | None:
+    def update(
+        self, schedule_id: str, *, expected_alert=None, **changes: t.Any
+    ) -> Schedule | None:
         """Change fields of the stored schedule *schedule_id*, without checking them."""
         with self._lock():
             data = self._read()
             stored = (data.get("schedules") or {}).get(schedule_id)
             if stored is None:
+                return None
+            if expected_alert is not None and stored.get("alert") != expected_alert:
                 return None
             stored.update(changes)
             self._write(data)
@@ -578,6 +582,9 @@ async def current_identity(
     the sign-in provider stops applying within that time, and the note says
     why.
     """
+    workspace = context.workspace_groups(user) if context.workspace_groups else set()
+    if workspace is None:
+        return None, "no longer a workspace member"
     if context.groups_of is not None:
         try:
             groups = context.groups_of(user)
@@ -588,8 +595,11 @@ async def current_identity(
             return None, "their groups could not be looked up"
         if groups is None:
             return None, "unknown to the sign-in provider"
-        return Identity(user=user, groups=frozenset(groups)), None
+        return Identity(user=user, groups=frozenset(groups) | workspace), None
     identity = identity_of(user, people)
+    if context.workspace_groups:
+        provider = people.get(user, {}).get("provider_groups", identity.groups)
+        identity = Identity(user=user, groups=frozenset(provider))
     when = _parse(last_seen(user, people))
     if (
         context.stale_after is not None
@@ -597,8 +607,10 @@ async def current_identity(
         and (when is None or now - when > context.stale_after)
     ):
         seen = when.date().isoformat() if when else "never"
-        return Identity(user=user), f"last seen {seen}, too long ago to count their groups"
-    return identity, None
+        return Identity(
+            user=user, groups=frozenset(workspace)
+        ), f"last seen {seen}, too long ago to count their groups"
+    return Identity(user=user, groups=identity.groups | workspace), None
 
 
 @dataclass
@@ -638,6 +650,7 @@ class ScheduleContext:
     stale_after: dt.timedelta | None = STALE_AFTER
     #: Called before each run, e.g. to read the project file's settings again.
     refresh: Callable[[], None] | None = None
+    workspace_groups: Callable[[str], set[str] | None] | None = None
 
     def allow_by_default(self) -> bool:
         """Whether a report without sharing rules is open to everyone, as configured now."""
@@ -746,6 +759,10 @@ async def run_schedule(
         if context.refresh is not None:
             context.refresh()
         await _deliver(context, schedule, model, record, reason, now)
+        if schedule.alert and record["sent"]:
+            alert = schedule.alert
+            if crossed(record["alert"]["value"], alert["op"], float(alert["threshold"])):
+                context.schedules.update(schedule.id, alert_state=True, expected_alert=alert)
     except Exception as error:
         logger.exception("Schedule %s failed", schedule.id)
         record["error"] = str(error) if isinstance(error, DeliveryError) else type(error).__name__
@@ -808,7 +825,10 @@ async def _deliver(
         checked = await render(context, owner, model.asset_id, alert=a)
         state = crossed(checked.value, a["op"], float(a["threshold"]))
         previous = schedule.alert_state
-        context.schedules.update(schedule.id, alert_state=bool(state))
+        if state is None and reason != "manual":
+            raise DeliveryError("The alert value is unavailable.")
+        if state is False:
+            context.schedules.update(schedule.id, alert_state=False, expected_alert=a)
         alert_info = {**a, "value": _plain(checked.value)}
         record["alert"] = alert_info
         if reason != "manual" and not (state and not previous):

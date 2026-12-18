@@ -381,6 +381,27 @@ def _app(store, monkeypatch, user="alice", components=COMPONENTS, **params):
     )
 
 
+async def test_reports_only_app_does_not_store_a_dashboard(store, monkeypatch):
+    app = _app(store, monkeypatch)
+    monkeypatch.setattr(app, "_kind_on", lambda kind: kind == "report")
+    with pytest.raises(PermissionError):
+        await LiveDashboardOps(app).new_dashboard_async()
+    assert not store.all_assets(None)
+
+
+async def test_save_conflict_is_not_applied(ops, monkeypatch):
+    from panel_flowdash.asset_store import AssetStoreError
+
+    def conflict():
+        raise AssetStoreError("Changed elsewhere")
+
+    monkeypatch.setattr(ops.editor, "save", conflict)
+    runner = _runner(ops, ("save_dashboard", {}))
+    _resolve(runner.state, True)
+    await runner.run("Save")
+    assert "not applied" in str(runner.state.tool_calls["call-1"].result).lower()
+
+
 async def test_live_edits_switch_the_app_to_edit_mode(store, monkeypatch):
     model = store.create_asset("alice", "Live")
     app = _app(store, monkeypatch)
@@ -642,6 +663,10 @@ class TestSensitiveComponents:
         policy = approval_policy(sensitive_components=["T/query"], ops=ops)
         return ops, policy, yaml.safe_load(ops.get_dashboard())
 
+    async def test_preset_requires_approval(self, wired):
+        _, policy, _ = wired
+        assert policy.requires_approval("run_command", {"command": "preset:prod:T/query"})
+
     @staticmethod
     def _asks(policy, doc, tool="replace_dashboard"):
         text = doc if isinstance(doc, str) else yaml.safe_dump(doc, sort_keys=False)
@@ -692,6 +717,9 @@ class TestSensitiveComponents:
                 lambda d: d["nodes"]["f"].update(config={"sql": "SELECT 2"}), id="config"
             ),
             pytest.param(lambda d: d["nodes"]["f"].pop("config"), id="config-to-default"),
+            pytest.param(
+                lambda d: d["nodes"]["g"].update(inputs={"table": "orders"}), id="literal-input"
+            ),
             pytest.param(lambda d: d["edges"].pop(0), id="disconnect"),
             pytest.param(lambda d: d["edges"][0].update({"from": "f.rows"}), id="rewire"),
             pytest.param(

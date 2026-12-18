@@ -6,8 +6,9 @@ runtime errors via `param.watch`.
 
 In the editor you build this graph visually: each component becomes a node whose
 ports are the handles on its left (inputs) and right (outputs), and dragging
-between handles creates an edge. The example below wires three sidebar filters
-into a data source that feeds a table, a chart, and a map.
+between handles creates an edge. In the [wind example](../examples/wind-energy.md), **Filter Turbines**
+receives a table and a year range. Its `filtered` output feeds several
+views, including the selected **Manufacturers** chart.
 
 ![Components wired together on the flow canvas](../assets/images/wiring-canvas.png)
 
@@ -15,9 +16,17 @@ into a data source that feeds a table, a chart, and a map.
 
 ## Create a graph
 
-```python
-from panel_flowdash import DataflowGraph, build_component_specs
+Run this from the directory containing the [quickstart](../quickstart.md)
+project. The graph uses the port declarations, so you can test the wiring
+without rendering the components.
 
+```python
+from pathlib import Path
+
+from panel_flowdash import DataflowGraph, build_component_specs
+from panel_flowdash.registry import build_registry
+
+registry = build_registry(Path("my_project"))
 specs = build_component_specs(registry)
 graph = DataflowGraph(specs)
 ```
@@ -42,7 +51,7 @@ Each node is an instance of a component. The instance ID is unique on the
 dashboard; the component ID references the spec:
 
 ```python
-graph.add_node("filter_1", "Analytics/filter")
+graph.add_node("selector_1", "Analytics/selector")
 graph.add_node("chart_1", "Analytics/chart")
 ```
 
@@ -53,16 +62,18 @@ This creates a `NodeState` parameterized instance with one param per port.
 ## Connect edges
 
 ```python
-result = graph.add_edge("filter_1", "filtered", "chart_1", "data")
+result = graph.add_edge("selector_1", "company", "chart_1", "company")
+assert result is True
+graph.get_state("selector_1").company = "Globex"
+assert graph.get_state("chart_1").company == "Globex"
 ```
 
 `add_edge` returns `True` on success, or an error message string on failure.
 Use this for user-facing notifications:
 
 ```python
-result = graph.add_edge(src_id, src_port, tgt_id, tgt_port)
 if result is not True:
-    pn.state.notifications.warning(result)
+    print(f"Cannot connect: {result}")
 ```
 
 ---
@@ -81,7 +92,7 @@ on their respective node states.
 Each input port accepts at most one incoming connection. Attempting a second
 connection returns:
 
-> Input 'data' already has a connection. Disconnect it first.
+> Input 'company' already has a connection. Disconnect it first.
 
 ### Cycle detection
 
@@ -102,22 +113,12 @@ accept any connection. See
 
 After an edge is wired, value changes propagate via `param.watch`. If the
 target raises an exception on assignment (e.g. a param validation error), the
-`on_error` callback fires rather than crashing the application:
+`on_error` callback receives the exception. To check for these errors in a
+test, record the arguments passed to the callback:
 
 ```python
 errors = []
-
-def collect_errors(*args):
-    errors.append(args)
-
-graph = DataflowGraph(specs, on_error=collect_errors)
-graph.add_node("a", "comp_a")
-graph.add_node("b", "comp_b")
-graph.add_edge("a", "output", "b", "input")
-
-# If setting b.input raises, on_error is called
-state_a = graph.get_state("a")
-state_a.output = "invalid_value"
+checked_graph = DataflowGraph(specs, on_error=lambda *args: errors.append(args))
 ```
 
 ### Shared values
@@ -150,7 +151,8 @@ mixed old and new inputs should be placed with this in mind.
 
 To wire many edges at once, e.g. when restoring a saved graph, wrap the calls in
 `graph.batch()`. List inputs are then bound once at the end of the block instead
-of once per edge:
+of once per edge. For example, given a list of source IDs and a summary node
+with a multi-value `items` input:
 
 ```python
 with graph.batch():
@@ -172,7 +174,7 @@ propagation:
 from panel_flowdash import AssetStore, FlowDash
 from panel_flowdash.app import FlowDashApp
 
-editor = FlowDash(components, propagate_failures=True)
+editor = FlowDash("my_project", propagate_failures=True)
 app = FlowDashApp(
     project_dir="my_project",
     store=AssetStore("my_project/assets.db"),
@@ -273,14 +275,14 @@ untouched.
 ## Remove edges and nodes
 
 ```python
-graph.remove_edge("filter_1", "filtered", "chart_1", "data")
+graph.remove_edge("selector_1", "company", "chart_1", "company")
 ```
 
 Removing an edge unsubscribes the watcher and resets the target port to its
 default value, or to the literal value set on it.
 
 ```python
-graph.remove_node("filter_1")
+graph.remove_node("selector_1")
 ```
 
 Removing a node clears all connected edges automatically and detaches its
@@ -296,8 +298,9 @@ store it under the node's `inputs` (see
 [Nodes](../reference/dashboard-yaml.md#nodes)). On a graph:
 
 ```python
-graph.set_literal("kpi_1", "reference", 1200)
-graph.clear_literal("kpi_1", "reference")
+graph.set_literal("chart_1", "company", "ACME")
+assert graph.get_state("chart_1").company == "ACME"
+graph.clear_literal("chart_1", "company")
 ```
 
 A connection always wins: the literal applies while the input is unwired and
@@ -313,8 +316,8 @@ value.
 ## Query state
 
 ```python
-state = graph.get_state("filter_1")
-current_value = state.filtered
+state = graph.get_state("chart_1")
+current_value = state.company
 
 all_edges = graph.edges
 all_node_ids = graph.node_ids

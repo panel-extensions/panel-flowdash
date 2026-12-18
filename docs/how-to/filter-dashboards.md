@@ -1,11 +1,11 @@
 # Filter Dashboards
 
-A dashboard can filter its views in two ways. **Global filters** sit in a bar
-above the tiles and filter every view whose data has the filtered column, with
-no wiring. **Filter nodes** are ordinary nodes on the canvas that filter what
-they feed, for one view or a group of views, for filters driven by a chart's
-selection, or for side-by-side comparisons such as this year against last
-year. Both can apply to the same view: it gets the global filters and its own.
+**Global filters** sit in a bar above the tiles and filter every view whose
+data has the filtered column. A [chart selection](link-selections.md)
+highlights matching rows on all linked charts and filters tables, KPIs and
+text to those rows. Neither needs wiring.
+Use **Filter nodes** to filter a particular branch of the dataflow, for
+example to compare this year's sales with last year's side by side.
 
 ---
 
@@ -46,10 +46,12 @@ which keeps the corner free so a long heading wraps beside the notes rather
 than running under them:
 
 ```python
+import panel as pn
+
 from panel_flowdash import VIEW_HEADING_CLASS, VIEW_HEADING_STYLESHEET
 
 heading = pn.Column(
-    pn.ui.Typography(title, variant="subtitle2"),
+    pn.ui.Typography("Sales by region", variant="subtitle2"),
     css_classes=[VIEW_HEADING_CLASS],
     stylesheets=[VIEW_HEADING_STYLESHEET],
 )
@@ -156,6 +158,9 @@ filtered. If `__flowdash_apply_filters__` raises, every filter it was handed
 counts as not applied.
 
 ```python
+from panel.viewable import Viewer
+
+
 class SalesTable(Viewer):
     ...
 
@@ -171,11 +176,14 @@ query it was handed has run, calls `request_filters` to have its columns read
 again and its filters handed over anew:
 
 ```python
+import param
+from panel.viewable import Viewer
+
 from panel_flowdash import request_filters
 
 
 class SalesTable(Viewer):
-    ...
+    table = param.String(default="sales")
 
     @param.depends("table", watch=True)
     def _on_table(self):

@@ -23,15 +23,18 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from panel_flowdash._deprecated import warn_deprecated
 from panel_flowdash.auth import Identity, Permission, can_administer, can_edit, is_authorized
-from panel_flowdash.global_filters import decode_filters
+from panel_flowdash.global_filters import check_selections, decode_filters
 from panel_flowdash.groups import DashboardGroup, decode_groups
 from panel_flowdash.parameters import DashboardParameter, decode_parameters
 from panel_flowdash.report import decode_report
 from panel_flowdash.turns import AssetTurn, _clone_turn, decode_turns
+
+if TYPE_CHECKING:
+    from panel_flowdash.component_spec import ComponentSpec
 
 logger = logging.getLogger(__name__)
 
@@ -401,6 +404,27 @@ class AssetEdge:
         )
 
 
+def legacy_selection_edge(
+    target: ComponentSpec | str | None, source_port: str | None, target_port: str | None
+) -> bool:
+    """Identify saved view links now supplied by the default selection group."""
+    if source_port != "selection" or target_port != "filter_selection":
+        return False
+    if isinstance(target, str):
+        # AssetModel has no registry. Leave custom components for the editor to resolve.
+        return target in (
+            "Views/VegaLite",
+            "Views/Table",
+            "Views/Grid",
+            "Views/DeckGL",
+            "Views/Perspective",
+        )
+    if target is None or "view" not in target.tags:
+        return False
+    port = target.resolve_name(target_port)
+    return not any(p.name == port for p in target.inputs)
+
+
 @dataclass
 class AssetModel:
     """A persisted dashboard: nodes + edges + tile layout, and the turns that made them."""
@@ -448,8 +472,18 @@ class AssetModel:
     # The asset this one was made from, e.g. the dashboard a standalone report
     # was cloned from; a link back only, nothing is shared with it.
     source: str | None = None
+    selections: list[dict[str, Any]] = field(default_factory=list)
 
     def __post_init__(self) -> None:  # noqa: D105
+        if any(edge.target_port == "filter_selection" for edge in self.edges):
+            components = {item.instance_id: item.component_id for item in self.items}
+            self.edges = [
+                edge
+                for edge in self.edges
+                if not legacy_selection_edge(
+                    components.get(edge.target, ""), edge.source_port, edge.target_port
+                )
+            ]
         for item in self.items:
             if not item.uid:
                 item.uid = default_node_uid(self.asset_id, item.instance_id)
@@ -600,6 +634,8 @@ class AssetModel:
         # Left out without one, so dashboards without a report are written as before.
         if self.report is not None:
             data["report"] = copy.deepcopy(self.report)
+        if self.selections:
+            data["selections"] = copy.deepcopy(self.selections)
         if self.filters:
             data["filters"] = copy.deepcopy(self.filters)
         if self.kind != DASHBOARD_KIND:
@@ -638,6 +674,7 @@ class AssetModel:
             groups=decode_groups(data.get("groups")),
             report=decode_report(data.get("report")),
             filters=decode_filters(data.get("filters")),
+            selections=check_selections(data.get("selections")),
             revision=_decode_revision(data.get("revision")),
             kind=decode_kind(data.get("kind")),
             source=decode_source(data.get("source")),
@@ -676,7 +713,13 @@ def _decode_revision(value: Any) -> int | None:
 
 
 #: The store methods that change what is derived from the stored assets, such as their lineage.
-CHANGING_METHODS = ("save_asset", "delete_asset", "rename_asset", "set_owner")
+CHANGING_METHODS = (
+    "save_asset",
+    "delete_asset",
+    "delete_asset_unless_discussed",
+    "rename_asset",
+    "set_owner",
+)
 
 
 #: How many recent changes a store remembers by asset id, so what is derived
@@ -1504,8 +1547,8 @@ def _clone_asset_model(model: AssetModel) -> AssetModel:
     d["responsive_layouts"] = _clone_json(d["responsive_layouts"])
     settings = d["settings"]
     d["settings"] = _clone_json(settings) if settings else {}
-    filters = d["filters"]
-    d["filters"] = _clone_json(filters) if filters else []
+    for key in ("filters", "selections"):
+        d[key] = _clone_json(d[key]) if d[key] else []
     bp = d["breakpoints"]
     d["breakpoints"] = list(bp) if type(bp) is list else _clone_json(bp)
     turns = d["turns"]
@@ -1588,7 +1631,7 @@ class AssetStore(BaseAssetStore):
         try:
             yield conn
             conn.commit()
-        except Exception:
+        except BaseException:
             conn.rollback()
             raise
 
@@ -1631,6 +1674,7 @@ class AssetStore(BaseAssetStore):
                 ("groups_json", "TEXT NOT NULL DEFAULT '[]'"),
                 ("report_json", "TEXT NOT NULL DEFAULT 'null'"),
                 ("filters_json", "TEXT NOT NULL DEFAULT '[]'"),
+                ("selections_json", "TEXT NOT NULL DEFAULT '[]'"),
                 ("kind", "TEXT NOT NULL DEFAULT 'dashboard'"),
                 ("source_json", "TEXT NOT NULL DEFAULT 'null'"),
                 ("revision", "INTEGER NOT NULL DEFAULT 0"),
@@ -1718,6 +1762,11 @@ class AssetStore(BaseAssetStore):
     def replace_history(self, asset_id: str, records: list[dict[str, Any]]) -> None:
         with self._get_conn() as conn:
             conn.execute("DELETE FROM asset_history WHERE asset_id = ?", (asset_id,))
+            if (
+                conn.execute("SELECT 1 FROM assets WHERE asset_id = ?", (asset_id,)).fetchone()
+                is None
+            ):
+                return
             conn.executemany(
                 "INSERT INTO asset_history (asset_id, record_json) VALUES (?, ?)",
                 [(asset_id, json.dumps(record)) for record in records],
@@ -1737,6 +1786,11 @@ class AssetStore(BaseAssetStore):
             if not conn.in_transaction:
                 # Taken before reading, so no other connection appends in between.
                 conn.execute("BEGIN IMMEDIATE")
+            if (
+                conn.execute("SELECT 1 FROM assets WHERE asset_id = ?", (asset_id,)).fetchone()
+                is None
+            ):
+                return []
             rows = conn.execute(
                 "SELECT record_json FROM asset_history WHERE asset_id = ? ORDER BY seq",
                 (asset_id,),
@@ -1866,6 +1920,7 @@ class AssetStore(BaseAssetStore):
             "groups_json": json.dumps([group.to_dict() for group in dashboard.groups]),
             "report_json": json.dumps(dashboard.report),
             "filters_json": json.dumps(dashboard.filters),
+            "selections_json": json.dumps(dashboard.selections),
             "kind": dashboard.kind,
             "source_json": json.dumps(dashboard.source),
         }
@@ -1951,6 +2006,8 @@ class AssetStore(BaseAssetStore):
             if cursor.rowcount > 0:
                 conn.execute("DELETE FROM asset_history WHERE asset_id = ?", (asset_id,))
                 conn.execute("DELETE FROM asset_comments WHERE asset_id = ?", (asset_id,))
+        if cursor.rowcount:
+            self._invalidate_cache(asset_id)
         return cursor.rowcount > 0
 
     def set_owner(self, asset_id: str, owner: str) -> bool:
@@ -2062,7 +2119,12 @@ class AssetStore(BaseAssetStore):
             parameters=self._row_parameters(row) if "parameters_json" in keys else {},
             groups=self._row_groups(row) if "groups_json" in keys else [],
             report=self._row_report(row) if "report_json" in keys else None,
-            filters=self._row_filters(row) if "filters_json" in keys else [],
+            filters=self._row_filters(row, "filters", decode_filters)
+            if "filters_json" in keys
+            else [],
+            selections=self._row_filters(row, "selections", check_selections)
+            if "selections_json" in keys
+            else [],
             revision=row["revision"] if "revision" in keys else 0,
             created_at=_parse_sqlite_time(row["created_at"]) if "created_at" in keys else None,
             updated_at=_parse_sqlite_time(row["updated_at"]),
@@ -2160,18 +2222,20 @@ class AssetStore(BaseAssetStore):
                 )
             return None
 
-    def _row_filters(self, row: sqlite3.Row) -> list[dict[str, Any]]:
-        """Decode a row's global filters, or log (once per revision) and drop them if malformed."""
-        raw = row["filters_json"]
+    def _row_filters(
+        self, row: sqlite3.Row, name: str, decode: Callable[[Any], list[dict[str, Any]]]
+    ) -> list[dict[str, Any]]:
+        """Decode filters or linked selections, logging malformed entries once per revision."""
+        raw = row[f"{name}_json"]
         if raw == "[]" or raw == "null":
             return []
         try:
-            return decode_filters(json.loads(raw))
+            return decode(json.loads(raw))
         except MALFORMED_ERRORS as exc:
-            key = (row["asset_id"], row["updated_at"], "filters")
+            key = (row["asset_id"], row["updated_at"], name)
             if key not in self._warned:
                 self._warned.add(key)
                 logger.warning(
-                    "Ignoring malformed filters of dashboard %r (%r)", row["asset_id"], exc
+                    "Ignoring malformed %s of dashboard %r (%r)", name, row["asset_id"], exc
                 )
             return []

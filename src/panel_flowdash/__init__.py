@@ -58,7 +58,7 @@ from panel_flowdash.editor import (
     placement_context,
     using_dashboard,
 )
-from panel_flowdash.global_filters import FilterTarget, request_filters
+from panel_flowdash.global_filters import FilterTarget, SelectionTarget, request_filters
 from panel_flowdash.home import DataAction, DataChip, Suggestion
 from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.node_actions import (
@@ -237,6 +237,7 @@ __all__: list[str] = [
     "RoutingAssetStore",
     "Selection",
     "SelectionLink",
+    "SelectionTarget",
     "SidebarAction",
     "SidebarContext",
     "SidebarItem",

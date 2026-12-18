@@ -12,15 +12,18 @@ from panel_flowdash import FlowDash, register
 
 @register(component=True, page=False, title="Ticker", provides=[{"key": "ticker", "type": "str"}])
 def ticker_select(config):
-    ...
+    select = pn.ui.Select(label="Ticker", options=["MSFT", "AAPL"])
+    config.ticker = select.param.value
+    return select
 
 
 @register(component=True, page=False, title="Chart", requires=[{"key": "ticker", "type": "str"}])
 def price_chart(config):
-    ...
+    return pn.pane.Markdown(pn.bind(lambda ticker: f"## {ticker} prices", config.param.ticker))
 
 
-editor = FlowDash([ticker_select, price_chart])
+components = [ticker_select, price_chart]
+editor = FlowDash(components)
 editor.servable()
 ```
 
@@ -91,7 +94,7 @@ editor = FlowDash({"Market/ticker": ticker_select, "Market/chart": price_chart})
 
 src = editor.add_component("Market/ticker", position=(0, 0))
 dst = editor.add_component("Market/chart", position=(350, 0))
-editor.connect(src, "ticker", dst, "ticker")
+result = editor.connect(src, "ticker", dst, "ticker")
 ```
 
 `add_component` returns the new instance's id, which is what `connect`,
@@ -100,7 +103,6 @@ or a message explaining the rejection, so wiring mistakes surface as values
 rather than exceptions:
 
 ```python
-result = editor.connect(src, "ticker", dst, "ticker")
 if result is not True:
     print(f"Rejected: {result}")   # unknown port, type mismatch, cycle, occupied input
 ```
@@ -130,8 +132,8 @@ want in tests.
 ```python
 from panel_flowdash import FlowDash, MemoryAssetStore
 
-editor = FlowDash(components, store="assets.db", user="alice")
-editor = FlowDash(components, store=MemoryAssetStore())
+store = MemoryAssetStore()  # or use "assets.db" to save to disk
+editor = FlowDash(components, store=store)
 ```
 
 Then the usual lifecycle applies:
@@ -147,6 +149,7 @@ To move a dashboard between editors, or to persist to something that is not a
 
 ```python
 model = editor.to_model(title="Snapshot")
+other_editor = FlowDash(components)
 other_editor.load_model(model)
 ```
 
@@ -183,7 +186,7 @@ These parameters control what the user sees:
 So a read-only dashboard viewer is just:
 
 ```python
-FlowDash(components, store="assets.db", dashboard="Sales Overview", editable=False)
+FlowDash(components, store=store, dashboard="Sales Overview", editable=False)
 ```
 
 Passing `dashboard=` at construction loads it immediately, either as a
@@ -194,7 +197,7 @@ status dot, its ports labelled with their types (required inputs are marked
 with `*`) and a one-line summary of its current value, such as the rows and
 columns of a DataFrame or a widget's selection. The component itself is only
 rendered in the tile grid. Selecting a card opens it in the inspector on the
-right, the sidecar shared by the *Dataflow*, *Split* and *Layout* tabs. Its
+right, shared by *Dataflow*, *Layout* and split view. Its
 *Settings*, *Spec*, *Data*, *Tile* and *History* tabs hold the config form (or
 your `config_editor`) and the inputs wired to it, the code panel, the data it
 currently outputs, how its tile is shown on the dashboard and, for a node the
@@ -218,7 +221,7 @@ On the wiring canvas, clicking a port opens a popup with the value it currently 
 
 ```python
 editor = FlowDash(
-    components, store="assets.db", dashboard="Sales Overview", editable=False, inspect_outputs=True
+    components, store=store, dashboard="Sales Overview", editable=False, inspect_outputs=True
 )
 ```
 
@@ -282,7 +285,18 @@ editor = FlowDash(components, column_labels={"cap_mw": "Capacity (MW)"}.get)
 
 ## Fitting it into your own layout
 
-The dashboard bar runs across the top of the editor. In view mode (`editable=False`) it shows the dashboard title, its health, the *Dashboard*/*Report* switch, *Ask*, *Edit* (unless the editor is `read_only`), *Refresh* with the auto-refresh period, full screen and a menu with *Download*, *Download as YAML* and *Settings*. In edit mode it shows the title with the save state (*Unsaved changes*, *Saved 16:24* or *Read-only*), the same *Dashboard*/*Report* switch, the *Dataflow*/*Layout*/*Split* tabs that switch `mode`, *Settings*, a menu with *Download*, *Download as YAML*, *Import file* (JSON or YAML) and *Clear canvas*, and *Discard* (reloads the saved dashboard after asking), *Save* (enabled while there are unsaved changes) and *Done*, which returns to view mode and asks first when there are unsaved changes. Hide the bar with `toolbar=False`, leaving only the component palette, or extend it with your own controls through `toolbar_extra`, which places them in the bar's actions in both modes. Small text buttons match the built-in actions:
+In view mode (`editable=False`), the dashboard bar shows the title, health,
+**Ask**, **Edit** (unless `read_only`), **Refresh** and **Full screen**.
+**More actions** includes **Download as file**, **Download as YAML** and
+**Settings** when your permissions allow them.
+
+In edit mode, use **Dataflow** or **Layout** to switch views, or **Show the
+dataflow beside** to see both. **More actions** includes **Import a file**
+(JSON or YAML) and **Clear canvas**. **Discard** reloads the saved dashboard
+and **Done** returns to view mode, asking before leaving unsaved changes.
+
+Hide the bar with `toolbar=False` or add controls to both modes with
+`toolbar_extra`. Small text buttons match the built-in actions:
 
 ```python
 import panel as pn
@@ -347,11 +361,12 @@ The dialog belongs to the session that is current when the editor is built, so c
 ```python
 import panel as pn
 
+from panel_flowdash import AssetStore
 from panel_flowdash.app import FlowDashApp
 
 
 def app():
-    flowdash = FlowDashApp(project_dir="my_project")
+    flowdash = FlowDashApp(project_dir="my_project", store=AssetStore("my_project/assets.db"))
     about = pn.ui.Dialog("Built by the data team.", title="About", open=False)
     flowdash.overlay.append(about)
     return flowdash
@@ -384,6 +399,10 @@ editor counterpart of `page_options`:
 ```python
 from panel_flowdash import AssetStore
 from panel_flowdash.app import FlowDashApp
+
+def summarize(value):
+    return type(value).__name__
+
 
 app = FlowDashApp(
     project_dir="my_project",

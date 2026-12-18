@@ -177,7 +177,11 @@ def decode_turns(value: t.Any) -> list[AssetTurn]:
 
 def strip_questions(turns: t.Iterable[dict[str, t.Any]]) -> list[dict[str, t.Any]]:
     """Return copies of exported turns without the questions asked in them."""
-    return [{k: copy.deepcopy(v) for k, v in turn.items() if k != "question"} for turn in turns]
+    return [
+        {k: copy.deepcopy(v) for k, v in turn.items() if k != "question"}
+        for turn in turns
+        if turn.get("status") != "pending"
+    ]
 
 
 @dataclass(frozen=True)
@@ -563,11 +567,11 @@ def change_labels(old: t.Any, new: t.Any) -> list[str]:
             label = "Changed the tile layout"
         elif path[0] == "settings":
             label = "Changed the settings"
-        elif path[0] == "filters":
+        elif path[0] in ("filters", "selections"):
             # A removed node stops being excluded with it.
             if _without_excluded(change.old, placed) == (change.new or []):
                 continue
-            label = "Changed the filters"
+            label = "Changed the filters" if path[0] == "filters" else "Changed linked selections"
         elif path[0] == "report":
             # The blocks of a removed node go with it.
             if _without_removed(change.old, placed) == change.new:

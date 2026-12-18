@@ -76,10 +76,11 @@ How to work:
   input takes one edge unless it accepts a list.
 - After changing the dataflow, run preview_dashboard and fix nodes that failed
   or still wait for input.
-- To let a brush or click on a chart filter other views, feed the chart the
-  unfiltered data and connect its `selection` output to a Filter by selection
-  node on the same data; feed the other views from that node, never the chart
-  itself.
+- Connect each view directly to its data. To brush or click a chart, give it
+  a selection param on the fields to select. FlowDash highlights rows matching
+  every brush on all linked charts, including the brushed chart. It filters
+  tables, KPIs and text to the same rows. Omit the selection opacity condition.
+  Do not build Filter nodes or filtered copies for views.
 """
 
 _DASHBOARD_LAYOUT = """\
@@ -259,9 +260,10 @@ How to work:
   not have may be added as offered, without config of its own.
 - Earlier answers stay as they are. Changing a node of one changes a copy of
   it, whose new name the tool result gives; use that name from then on.
-- When the question is about what the user will select on a view, place that
-  view and connect what follows its selection to it in the same answer: the
-  feed shows them together, and adding one to a dashboard adds them all.
+- Put charts and views that should respond to a selection in the same answer.
+  Give each brushable chart a selection param on the fields to select.
+  FlowDash highlights the intersection on all charts and filters tables,
+  KPIs and text automatically. Do not add opacity conditions or Filter nodes.
 """
 
 #: The dashboard tools the Explore agent gets: reading the dashboard and adding its own nodes.
