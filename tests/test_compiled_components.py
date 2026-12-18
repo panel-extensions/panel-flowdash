@@ -33,6 +33,7 @@ from panel_flowdash.ui.report_view import ReportContents
 from panel_flowdash.ui.sheet import ABOVE_SHEET_CLASS, BEHIND_SHEET_CLASS, INSPECTOR_SHEET_HEIGHT
 from panel_flowdash.ui.tile import _NOTE_GAP, _NOTES_TOP
 from panel_flowdash.ui.tokens import SURFACE_CARD
+from panel_flowdash.views.deckgl import _DeckGLPane
 
 from ._components import compiler
 
@@ -392,6 +393,22 @@ def test_inline_save_shares_a_self_contained_script_bundle(tmp_path, cdn, monkey
     html = path.read_text(encoding="utf-8")
     assert html.count(compiler.header("Shell")) == 1
     assert "Shell.bundle.js" not in html
+
+
+def test_map_uses_the_cdn_unless_saved_inline(cdn):
+    pane = _DeckGLPane({"layers": []})
+    with set_resource_mode("cdn"):
+        model = pane.get_root()
+    (update,) = model.js_property_callbacks["change:tags"]
+    assert update.args["url"] == f"{cdn}/Selection.bundle.js"
+    assert update.code == (DIST_PATH / "LoadSelection.bundle.js").read_text(encoding="utf-8")
+
+    with set_resource_mode("inline"):
+        model = pane.get_root()
+    (update,) = model.js_property_callbacks["change:tags"]
+    assert update.module is True
+    assert update.code == (DIST_PATH / "Selection.bundle.js").read_text(encoding="utf-8")
+    assert "url" not in update.args
 
 
 def test_inline_mode_ignores_the_registered_cdn(cdn):

@@ -3,8 +3,9 @@
 Each MaterialUIComponent bundle imports React and Material UI through the
 import map from the panel-material-ui bundle the rest of the page loads, so
 it is a few kilobytes and follows the page's theme. This runs esbuild
-directly for those bundles and the JSComponent groups in js.json. Panel
-compiles the camera separately with its dependency installed from npm.
+directly for those bundles, the JSComponent groups in js.json and the Bokeh
+callbacks. Panel compiles the camera separately with its dependency installed
+from npm.
 
 The bundles are not checked in: the build hook in ``hatch_build.py`` runs
 this for every wheel, sdist and editable install, and only recompiles the
@@ -219,8 +220,11 @@ COMPONENTS = {
 # The camera needs Panel's npm build. The other JSComponents have no
 # external dependencies and share an entry point per feature.
 SCRIPTS = json.loads((PACKAGE / "js.json").read_bytes())
-SCRIPT_HELPERS = {"Report": ("ui/report_blocks.js",)}
-BUNDLES = (*COMPONENTS, *SCRIPTS)
+CALLBACKS = {"Selection": "views/selection.js", "LoadSelection": "views/load_selection.js"}
+SCRIPT_INPUTS = {name: tuple(group.values()) for name, group in SCRIPTS.items()}
+SCRIPT_INPUTS["Report"] += ("ui/report_blocks.js",)
+SCRIPT_INPUTS.update({name: (source,) for name, source in CALLBACKS.items()})
+BUNDLES = (*COMPONENTS, *SCRIPT_INPUTS)
 
 JS_COMPONENTS = {"DashboardCamera": "agent/camera.py"}
 
@@ -273,9 +277,12 @@ def jsx_source(cls) -> str:
 
 
 def script_index(name: str) -> str:
-    """Export each module under the class name Panel looks up in the bundle."""
+    """Export a Bokeh callback or a group of Panel components keyed by class name."""
     from panel.io.compile import generate_index
 
+    if name in CALLBACKS:
+        # Bokeh calls the default export directly, without Panel's class lookup.
+        return f'export {{default}} from "./{CALLBACKS[name]}"\n'
     entries = SCRIPTS[name]
     imports = "".join(f'import * as {key} from "./{path}"\n' for key, path in entries.items())
     return generate_index(imports, list(entries), {})
@@ -283,9 +290,9 @@ def script_index(name: str) -> str:
 
 def header(name: str) -> str:
     """Fingerprint all inputs, including the shared modules staged for this entry."""
-    if name in SCRIPTS:
+    if name in SCRIPT_INPUTS:
         source = script_index(name)
-        paths = (*SCRIPTS[name].values(), *SCRIPT_HELPERS.get(name, ()))
+        paths = SCRIPT_INPUTS[name]
         settings = {
             "options": ESBUILD_OPTIONS,
             "modules": {path: (PACKAGE / path).read_text(encoding="utf-8") for path in paths},
@@ -417,7 +424,7 @@ def compile_component(name: str) -> pathlib.Path:
 
     if name in JS_COMPONENTS:
         return compile_js_component(name)
-    if name in SCRIPTS:
+    if name in SCRIPT_INPUTS:
         result = subprocess.run(
             [*esbuild(), *ESBUILD_OPTIONS],
             input=script_index(name).encode(),

@@ -56,6 +56,7 @@ from panel_flowdash.asset_store import (
     BaseAssetStore,
     decode_output_schema,
     extract_frame_schema,
+    legacy_selection_edge,
     new_node_uid,
     normalize_description,
 )
@@ -89,6 +90,7 @@ from panel_flowdash.failure_overlay import (
 )
 from panel_flowdash.global_filters import (
     check_filters,
+    check_selections,
     map_filters,
     without_nodes as without_filtered_nodes,
 )
@@ -2195,6 +2197,7 @@ class FlowDash(Viewer):
             panel.drop_drafts(instance_id)
         instance = self._component_instances.pop(instance_id, None)
         if instance is not None:
+            self._global_filters.forget(instance_id)
             release_links(instance)
         hook = getattr(instance, "dispose", None)
         if not callable(hook):
@@ -2897,7 +2900,10 @@ class FlowDash(Viewer):
         self._drop_from_groups(node_id)
         self._card_heights.pop(node_id, None)
         self._report = without_nodes(self._report, {node_id})
-        self._global_filters.forget(node_id)
+        if any(node_id in g.get("exclude", ()) for g in self._global_filters.selections):
+            self._global_filters.selections = without_filtered_nodes(
+                self._global_filters.selections, {node_id}
+            )
         if any(node_id in f.get("exclude", ()) for f in self._global_filters.filters):
             self._global_filters.filters = without_filtered_nodes(
                 self._global_filters.filters, {node_id}
@@ -4648,6 +4654,17 @@ class FlowDash(Viewer):
                 and hasattr(node_state.param, port.name)
             ):
                 setattr(node_state, port.name, instance.param[port.name])
+
+        if spec and any(port.name == "selection" for port in spec.outputs):
+
+            def publish(event):
+                if (owner := editor()) is not None:
+                    owner._global_filters.publish(node_id, event.new)
+
+            self._global_filters.selection_sources.add(node_id)
+            watcher = node_state.param.watch(publish, "selection")
+            wiring.append(partial(node_state.param.unwatch, watcher))
+            self._global_filters.publish(node_id, node_state.selection)
 
         return panel_viewer(instance, runs=_ViewRuns(editor, node_id, wiring))
 
@@ -8507,6 +8524,44 @@ class FlowDash(Viewer):
             {item["instance_id"]: item["instance_id"] for item in self._tile_items},
         )
 
+    @property
+    def selections(self) -> list[dict[str, t.Any]]:
+        """The linked selection groups, without the current brushes. Empty links all views."""
+        return map_filters(
+            self._global_filters.selections,
+            {item["instance_id"]: item["instance_id"] for item in self._tile_items},
+        )
+
+    def set_selections(self, groups: t.Iterable[t.Mapping[str, t.Any]]):
+        """Replace the linked selection groups as one undoable edit."""
+        checked = check_selections(list(groups))
+        placed = {item["instance_id"] for item in self._tile_items}
+        for i, group in enumerate(checked):
+            for node in group.get("exclude", ()):
+                if node not in placed:
+                    raise ValueError(f"selections[{i}].exclude: names no node: {node!r}.")
+        if checked == self.selections:
+            return
+        self._global_filters.selections = checked
+        self._history.flush()
+        self._record_edit("Changed linked selections", op="set_selections")
+        self._history.flush()
+
+    def exclude_from_selections(
+        self, instance_id: str, excluded: bool = True, *, group: str | None = None
+    ):
+        """Opt a view out of sending and receiving selections in a group, or back in."""
+        groups = self.selections or [{}]
+        entry = next((g for g in groups if g.get("group") == group), None)
+        if entry is None:
+            raise KeyError(f"The dashboard has no selection group {group!r}.")
+        exclude = [n for n in entry.pop("exclude", ()) if n != instance_id]
+        if excluded:
+            exclude.append(instance_id)
+        if exclude:
+            entry["exclude"] = exclude
+        self.set_selections([] if groups == [{}] else groups)
+
     def set_filters(self, filters: t.Iterable[t.Mapping[str, t.Any]], *, label: str | None = None):
         """Replace the dashboard's global filters, views they exclude by instance id, as one undoable edit.
 
@@ -10208,6 +10263,7 @@ class FlowDash(Viewer):
         self._origins = {}
         self._groups = {}
         self._report = None
+        self._global_filters.selections = []
         self._global_filters.load([])
         self._pushed = {}
         self._rebuild_sidebar()
@@ -10311,6 +10367,9 @@ class FlowDash(Viewer):
             {turn.id for turn in model.turns},
         )
         model.filters = map_filters(self._global_filters.filters, {iid: iid for iid in placed})
+        model.selections = map_filters(
+            self._global_filters.selections, {iid: iid for iid in placed}
+        )
         edges = [
             AssetEdge(
                 source=edge["source"],
@@ -10614,7 +10673,18 @@ class FlowDash(Viewer):
                         )
                 self._place_placeholder(item, placeholder)
             placeholders = self._placeholders()
-            for edge in model.all_edges():
+            edges = model.all_edges()
+            if any(edge.target_port == "filter_selection" for edge in edges):
+                targets = {item["instance_id"]: self._tile_spec(item) for item in self._tile_items}
+                edges = [
+                    edge
+                    for edge in edges
+                    if not legacy_selection_edge(
+                        targets.get(edge.target), edge.source_port, edge.target_port
+                    )
+                ]
+                model.replace_nodes(nodes, edges)
+            for edge in edges:
                 if edge.source in placeholders or edge.target in placeholders:
                     result = "One of its components could not be restored."
                 else:
@@ -10647,6 +10717,7 @@ class FlowDash(Viewer):
         self._turned_off_notice = self._turned_off_summary(model)
         self._draw_groups(model.groups)
         self._report = copy.deepcopy(model.report)
+        self._global_filters.selections = model.selections
         self._global_filters.load(model.filters)
 
         legacy_ids = self._legacy_layout_ids(model)
@@ -11523,6 +11594,7 @@ class FlowDash(Viewer):
         self._request_canvas_layout(everything=True)
         self._lay_out_canvas()
         self._report = copy.deepcopy(model.report)
+        self._global_filters.selections = model.selections
         self._global_filters.load(model.filters)
         self._sync_placed()
         self._sync_toolbar_state()

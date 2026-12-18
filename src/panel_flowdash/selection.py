@@ -5,10 +5,9 @@ of the chart's data, such as ``category in [A, B]`` or ``10 <= price <= 20``,
 and the node that made it. A filter takes it and keeps the rows matching every
 predicate; an empty selection keeps every row.
 
-The chart a selection is made on should read the unfiltered data and show its
-own selection, as Vega-Lite and HoloViews do, so only other views are filtered
-by it. Feeding the chart from the filter its selection drives is a cycle,
-which the editor refuses.
+Linked charts highlight rows matching every selection, including their own.
+Tables and other non-chart views filter to those rows. This needs no edges
+between views, which would form a cycle in the dataflow graph.
 
 :func:`from_vega` and :func:`from_holoviews` turn what those libraries report
 into a ``Selection``, and :func:`link_selection` gives a component a debounced
@@ -695,10 +694,9 @@ class SelectionLink(param.Parameterized):
         """Follow the selections of *pane*, replacing what was linked before.
 
         The pane's ``debounce`` is set to this link's unless it was set
-        before. *spec* defaults to the pane's object. Replacing a linked pane
-        or stream clears the selection.
+        before. *spec* defaults to the pane's object. A replacement pane can
+        restore the current brush without publishing an intermediate clear.
         """
-        relinked = bool(self._unwatch)
         self.unlink()
         if pane.debounce == pane.param.debounce.default:
             pane.debounce = self.debounce
@@ -740,8 +738,6 @@ class SelectionLink(param.Parameterized):
             lambda: state["unwatch"](),
             lambda: pane.param.unwatch(pane_watcher),
         ]
-        if relinked:
-            self.clear()
         return self
 
     def link_stream(self, stream, element=None, *, key: str | None = None) -> SelectionLink:
@@ -808,8 +804,8 @@ def link_selection(
     editor unlinks it when the component is removed.
 
     Pass the *link* returned before when the component replaces its pane,
-    e.g. after its data changed, so the output keeps one link; the new pane
-    starts with nothing selected. Pass *source*, the node id or a function
+    e.g. after its data changed, so the output keeps one link. Restore
+    the brush in the new Vega spec or call ``link.clear()`` to discard it. Pass *source*, the node id or a function
     returning it, when linking outside the component's creation and outside
     a served session, where the node cannot be looked up.
     """
@@ -866,12 +862,11 @@ def _set(ref, name, value):
     title="Filter by selection",
     icon="filter_alt",
     description=(
-        "Keeps the rows of a DataFrame that match a chart's selection, wired from the chart's "
-        "selection output: within each brushed range and among the clicked values. An empty "
-        "selection keeps every row. Feed the chart itself the unfiltered data, so it keeps "
-        "showing everything with its selection highlighted."
+        "Filter a DataFrame for a transform or Python function using a chart's selection output. "
+        "An empty selection keeps every row. Do not use this node for views: dashboard views "
+        "already follow linked selections."
     ),
-    summary="Keeps a DataFrame's rows that match a chart's selection; feed the chart the unfiltered data.",
+    summary="Filter a DataFrame by selection for a transform or Python function, not for views.",
     tags=["transform", "filter"],
     requires=[
         {"key": "data", "type": "DataFrame", "required": True},

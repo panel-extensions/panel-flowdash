@@ -21,8 +21,9 @@ from collections.abc import Mapping
 import narwhals as nw
 import panel as pn
 import param
+from bokeh.events import DocumentReady
 
-from panel_flowdash.queryable import ColumnMeta, Queryable, _unwrap_scalar
+from panel_flowdash.queryable import ColumnMeta, NarwhalsQueryable, Queryable, _unwrap_scalar
 from panel_flowdash.ui.compiled import (
     AssetSheet,
     AssetStylesheets,
@@ -35,6 +36,7 @@ from panel_flowdash.views._geo import (
     geometry_to_geojson,
     is_geodataframe,
 )
+from panel_flowdash.views._resident import selection_callback
 from panel_flowdash.views.base import (
     SpecView,
     frame_to_records,
@@ -646,6 +648,13 @@ class _DeckGLPane(AssetStylesheets, pn.pane.DeckGL):
     # Tile actions and MapLibre controls live in different shadow roots.
     _asset_stylesheets = (AssetSheet("deckgl-controls"),)
 
+    def _get_model(self, doc, *args, **kwargs):
+        model = super()._get_model(doc, *args, **kwargs)
+        update = selection_callback(doc, control=model)
+        model.js_on_change("tags", update)
+        model.js_on_event(DocumentReady, update)
+        return model
+
 
 class WebGLGuard(CompiledJSComponent):
     """Lightweight browser-side WebGL availability check shown only when WebGL is unavailable."""
@@ -689,6 +698,8 @@ class DeckGL(SpecView):
 
     themed = True
     _empty = "No map yet"
+
+    highlight_selections = True
 
     def __init__(self, **params: t.Any) -> None:
         self._dark: bool | None = None
@@ -758,7 +769,8 @@ class DeckGL(SpecView):
         color = SCHEME_COLORS.get(self._color_scheme() or "", SCHEME_COLORS["tableau10"])
         layers = rendered_spec.get("layers") or []
         for layer in layers:
-            for prop in COLOR_PROPS.get(layer_type(layer) or "", ()):
+            kind = layer_type(layer) or ""
+            for prop in COLOR_PROPS.get(kind, ()):
                 layer.setdefault(prop, color)
         data = self._layer_data(frame, layers)
         for layer in layers:
@@ -785,6 +797,13 @@ class DeckGL(SpecView):
         wrapper.param.watch(_follow, "dark_theme")
         self._follow_theme(bool(wrapper.dark_theme))
         return wrapper
+
+    def _highlight(self, predicates):
+        if self._pane is None or self._last_frame is None:
+            return {}
+        prepared, errors = NarwhalsQueryable(self._last_frame)._prepare_predicates(predicates)
+        self._pane.tags = [p.to_dict() for p, _ in prepared]
+        return {e.column: e.reason for e in errors}
 
     def _follow_theme(self, dark: bool) -> None:
         self._dark = dark

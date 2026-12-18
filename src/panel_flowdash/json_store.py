@@ -37,7 +37,7 @@ from panel_flowdash.asset_store import (
     initial_permission,
 )
 from panel_flowdash.auth import Identity, Permission
-from panel_flowdash.global_filters import decode_filters
+from panel_flowdash.global_filters import check_selections, decode_filters
 from panel_flowdash.groups import decode_groups
 from panel_flowdash.parameters import decode_parameters
 from panel_flowdash.report import decode_report
@@ -88,6 +88,7 @@ def _decode_model(fields: dict, warn) -> AssetModel:
         "groups": decode_groups,
         "report": decode_report,
         "filters": decode_filters,
+        "selections": check_selections,
     }
     if not isinstance(fields, dict):
         raise TypeError("Expected a JSON object.")

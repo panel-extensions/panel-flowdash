@@ -35,13 +35,11 @@ def _compiled_components():
 @pytest.fixture
 def package(tmp_path, monkeypatch):
     """A copy of the components' sources for the compiler to work on."""
-    scripts = [source for group in compiler.SCRIPTS.values() for source in group.values()]
-    helpers = [source for group in compiler.SCRIPT_HELPERS.values() for source in group]
+    scripts = [source for group in compiler.SCRIPT_INPUTS.values() for source in group]
     for source in (
         *compiler.COMPONENTS.values(),
         *compiler.JS_COMPONENTS.values(),
         *scripts,
-        *helpers,
     ):
         target = tmp_path / source
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -168,7 +166,11 @@ def test_helpers_and_compiler_settings_invalidate_their_bundles(package, monkeyp
 
 @pytest.mark.parametrize(
     ("source", "bundle"),
-    [("ui/editor_shortcuts.js", "Shell"), ("ui/report_blocks.js", "Report")],
+    [
+        ("ui/editor_shortcuts.js", "Shell"),
+        ("ui/report_blocks.js", "Report"),
+        ("views/selection.js", "Selection"),
+    ],
 )
 def test_only_the_affected_group_rebuilds(package, source, bundle):
     before = compiler.manifest()
@@ -181,7 +183,7 @@ def test_only_the_affected_group_rebuilds(package, source, bundle):
     assert not compiler.missing()
 
 
-@pytest.mark.parametrize("name", compiler.SCRIPTS)
+@pytest.mark.parametrize("name", compiler.SCRIPT_INPUTS)
 def test_script_fingerprint_covers_all_imports(name, tmp_path):
     """A new helper must invalidate every group that imports it, even indirectly."""
     meta = tmp_path / "inputs.json"
@@ -197,7 +199,7 @@ def test_script_fingerprint_covers_all_imports(name, tmp_path):
         check=True,
     )
     inputs = set(json.loads(meta.read_bytes())["inputs"]) - {"<stdin>"}
-    assert inputs == {*compiler.SCRIPTS[name].values(), *compiler.SCRIPT_HELPERS.get(name, ())}
+    assert inputs == set(compiler.SCRIPT_INPUTS[name])
 
 
 def test_script_bundle_uses_lf(package, monkeypatch):

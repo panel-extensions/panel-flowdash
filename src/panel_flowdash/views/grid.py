@@ -1,9 +1,8 @@
 """Built-in Grid spec view for xarray / gridded :class:`Queryable` datasets via HoloViews/Bokeh.
 
 Accepts any ``xr.Dataset``, ``xr.DataArray``, :class:`XarrayQueryable`, or
-custom :class:`Queryable` implementing ``to_dataset()``, pushes global filters
-and cross-filter selections down through ``apply_filters()`` without flattening
-to pandas, and renders 2D images/quadmeshes or 1D curves with HoloViews/Bokeh.
+custom :class:`Queryable` implementing ``to_dataset()``. Global filters slice the grid;
+linked selections mask a second layer over the full image, mesh or curve.
 """
 
 from __future__ import annotations
@@ -14,12 +13,16 @@ import re
 import typing as t
 from collections.abc import Mapping
 
+import numpy as np
 import panel as pn
 import param
+from bokeh.events import DocumentReady
+from bokeh.models import BoxAnnotation, ColumnDataSource
 
 from panel_flowdash.queryable import ColumnMeta, Queryable, queryable_dataset
 from panel_flowdash.selection import DEBOUNCE, EMPTY, SELECTION_TYPE, Selection, link_selection
 from panel_flowdash.spec_settings import SpecSetting
+from panel_flowdash.views._resident import selection_callback
 from panel_flowdash.views.base import SpecView, register_view, spec_param
 
 GRID_ID = "Views/Grid"
@@ -310,11 +313,15 @@ class Grid(SpecView):
         doc="Current box selection emitted from the gridded plot.",
     )
 
+    highlight_selections = True
     requires_spec = False
     _empty = "No grid view yet"
 
     def __init__(self, **params: t.Any) -> None:
         self._link = None
+        self._stream = None
+        self._mask = None
+        self._region = None
         self._hv_obj: t.Any = None
         self._last_dataset: t.Any = None
         super().__init__(**params)
@@ -350,6 +357,7 @@ class Grid(SpecView):
         if "bokeh" not in hv.Store.renderers:
             hv.extension("bokeh", logo=False)
         hv.Store.set_current_backend("bokeh")
+        self._mask = None
         da, var, x, y = _select_slice(ds, spec)
         if any(da.sizes[d] == 0 for d in da.dims):
             from panel_flowdash.ui.text import markdown_pane
@@ -362,71 +370,119 @@ class Grid(SpecView):
         title = spec.get("title") or str(da.attrs.get("long_name") or var)
         max_cells = int(spec.get("max_cells") or DEFAULT_MAX_CELLS)
 
+        y_vals = None
         if y and y in da.dims and x and x in da.dims and kind != "line":
             da = _coarsen_2d(da, x, y, max_cells)
             x_vals = da.coords[x].values if x in da.coords else list(range(da.sizes[x]))
             y_vals = da.coords[y].values if y in da.coords else list(range(da.sizes[y]))
-            z_vals = da.transpose(y, x).values
-            resolved_kind = kind
-            if resolved_kind == "auto":
-                resolved_kind = (
+            if kind == "auto":
+                kind = (
                     "image"
                     if _regular_spacing(x_vals) and _regular_spacing(y_vals)
                     else "quadmesh"
                 )
-            if resolved_kind == "image":
-                element: t.Any = hv.Image((x_vals, y_vals, z_vals), kdims=[x, y], vdims=[var])
-            elif resolved_kind == "contourf":
-                element = hv.QuadMesh((x_vals, y_vals, z_vals), kdims=[x, y], vdims=[var])
+            opts: dict[str, t.Any] = {"cmap": cmap, "colorbar": colorbar}
+            if spec.get("clim") is not None:
+                opts["clim"] = tuple(spec["clim"])
+
+            cls = hv.Image if kind == "image" else hv.QuadMesh
+            values = da.transpose(y, x).values
+            element = cls((x_vals, y_vals, values), kdims=[x, y], vdims=[var])
+            if kind == "contourf":
                 from holoviews.operation import contours
 
                 element = contours(element, filled=True)
-            else:
-                element = hv.QuadMesh((x_vals, y_vals, z_vals), kdims=[x, y], vdims=[var])
-            opts: dict[str, t.Any] = {
-                "cmap": cmap,
-                "colorbar": colorbar,
-                "title": title,
-                "responsive": True,
-                "tools": ["hover", "box_select"],
-            }
-            if spec.get("clim") is not None:
-                opts["clim"] = tuple(spec["clim"])
             element = element.opts(**opts)
-            stream = hv.streams.BoundsXY(source=element)
-            self._link = link_selection(
-                self,
-                stream,
-                element=element,
-                debounce=self.debounce,
-                link=self._link,
-                source=self.node_id,
-            )
+            stream_type = hv.streams.BoundsXY
         elif x and x in da.dims:
             if da.sizes[x] > max_cells:
                 stride = max(1, math.ceil(da.sizes[x] / max_cells))
                 da = da.isel({x: slice(None, None, stride)})
             x_vals = da.coords[x].values if x in da.coords else list(range(da.sizes[x]))
-            y_vals = da.values
-            element = hv.Curve((x_vals, y_vals), kdims=[x], vdims=[var]).opts(
-                title=title,
-                responsive=True,
-                tools=["hover", "box_select"],
+
+            values = da.values
+            element = hv.Curve((x_vals, values), kdims=[x], vdims=[var])
+            stream_type = hv.streams.BoundsX
+        else:
+            raise ValueError(f"Cannot plot variable {var!r} with dimensions {list(da.dims)}.")
+
+        self._fields = {x, var} | ({y} if y else set())
+        self._region = BoxAnnotation(
+            fill_alpha=0, line_color="#3785db", line_width=2, visible=False
+        )
+        self._mask = ColumnDataSource(data=dict(left=[], right=[], bottom=[], top=[]))
+        mask, region = self._mask, self._region
+
+        def overlay(plot, _element):
+            update = selection_callback(
+                pn.state.curdoc,
+                control=mask,
+                x=x,
+                y=y,
+                variable=var,
+                xs=np.asarray(x_vals),
+                ys=y_vals,
+                values=values.ravel(),
             )
-            stream = hv.streams.BoundsX(source=element)
+            # HoloViews can render the same mask again for a different document.
+            mask.js_property_callbacks["change:tags"] = [update]
+            fig = plot.state
+            fig.quad(
+                source=mask,
+                left="left",
+                right="right",
+                bottom="bottom",
+                top="top",
+                fill_color=fig.background_fill_color or "white",
+                fill_alpha=0.75,
+                line_alpha=0,
+            )
+            fig.add_layout(region)
+            fig.js_on_event(DocumentReady, update)
+
+        element = element.opts(
+            title=title, responsive=True, tools=["hover", "box_select"], hooks=[overlay]
+        )
+        if isinstance(self._stream, stream_type) and self._last_axes == (x, y):
+            self._stream.source = element
+        else:
+            self._last_axes = (x, y)
+            self._stream = stream_type(source=element)
             self._link = link_selection(
                 self,
-                stream,
+                self._stream,
                 element=element,
                 debounce=self.debounce,
                 link=self._link,
                 source=self.node_id,
             )
-        else:
-            raise ValueError(f"Cannot plot variable {var!r} with dimensions {list(da.dims)}.")
-
+            self._stream.add_subscriber(self._draw_region)
+        self._draw_region()
         self._hv_obj = element
         return pn.pane.HoloViews(element, sizing_mode="stretch_both", margin=0)
+
+    def _draw_region(self, **_):
+        bounds = getattr(self._stream, "bounds", None)
+        interval = getattr(self._stream, "boundsx", None)
+        if bounds is not None:
+            left, bottom, right, top = bounds
+        elif interval is not None:
+            left, right = interval
+            top = bottom = None
+        else:
+            self._region.visible = False
+            return
+        self._region.update(left=left, right=right, bottom=bottom, top=top, visible=True)
+
+    def _highlight(self, predicates):
+        if self._mask is None:
+            return {}
+        self._mask.tags = [p.to_dict() for p in predicates if p.field in self._fields]
+        return {
+            p.field: f"no displayed coordinate or variable {p.field!r}"
+            for p in predicates
+            if p.field not in self._fields
+        }
 
     def _summary(self, spec: dict[str, t.Any], frame: t.Any) -> str:
         ds = self._last_dataset

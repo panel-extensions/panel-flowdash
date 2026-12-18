@@ -130,6 +130,22 @@ class TestTableValidationAndOptions:
 
 
 class TestTableView:
+    def test_duckdb_selection_pages_in_sql_and_resets_to_first_page(self):
+        rows = duckdb.sql("SELECT i FROM range(1000) t(i)")
+        view = Table(data=rows, spec={"page_size": 10})
+        table = view._rendered
+        assert table.count == 1000 and len(table.value) == 10
+        table.page = 3
+        assert table.value.i.tolist() == list(range(20, 30))
+        view.__flowdash_apply_selections__([Selection((Predicate("i", "range", (950, 970)),))])
+        assert view._rendered is table
+        assert table.page == 1 and table.count == 21
+        assert table.value.i.tolist() == list(range(950, 960))
+        table.page = 3
+        assert table.value.i.tolist() == [970]
+        view.__flowdash_apply_selections__([])
+        assert table.page == 1 and table.count == 1000
+
     def test_renders_across_backends_and_pushes_projection_and_limit(self):
         pdf = _sample_df()
         pl_lf = pl.from_pandas(pdf).lazy()
@@ -210,7 +226,9 @@ class TestTableView:
         assert "rejected by backend" in detail
 
         # Incoming cross-filter selection composes with global filters
-        tbl.filter_selection = Selection(predicates=(Predicate("turbines", "ge", 80),))
+        tbl.__flowdash_apply_selections__(
+            [Selection(predicates=(Predicate("turbines", "ge", 80),))]
+        )
         assert list(tbl._rendered.value["turbines"]) == [100]
 
         # Export drops hidden_columns and applies titles
