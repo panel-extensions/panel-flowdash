@@ -6898,7 +6898,7 @@ class FlowDash(Viewer):
         if self._split_shown or not self._grid_on_screen:
             return
         controls = self._view_controls
-        placed = (controls._row, controls._left_row, self._tile_grid)
+        placed = (controls.__panel__(), controls._left_row, self._tile_grid)
         rest = [o for o in self._workspace_area if not any(o is p for p in placed)]
         self._workspace_area[:] = [*controls.layout(self._tile_grid), *rest]
 

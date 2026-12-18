@@ -147,7 +147,7 @@ class TestSwitcher:
         editor = FlowDash({MAP: MapView}, notifications=False, breakpoints=[])
         editor.add_component(MAP)
         editor.mode = "dashboard"
-        assert not editor._layout_panel._bands.visible
+        assert editor._layout_panel.arrange_section not in editor._view_controls.__panel__()
         assert editor._tile_grid.preview_band is None
 
     async def test_loading_a_dashboard_returns_to_the_base_band(self, editor):
@@ -209,12 +209,12 @@ class TestCustomArrangements:
         panel = editor._layout_panel
         panel.band_select.value = "sm"
         assert not panel.reset_band_button.visible
-        assert "Tablet and Phone follow the Desktop layout" in panel.band_summary.object
+        assert "Tablet and Phone follow the Desktop layout" in panel.band_summary.title
         assert panel.band_hint() == "Width and height set here apply to the Desktop layout."
 
         editor._tile_grid.responsive_layouts = {"sm": _custom_layout(2)}
         assert panel.reset_band_button.visible
-        assert panel.band_summary.object.startswith("Tablet is arranged separately.")
+        assert panel.band_summary.title.startswith("Tablet is arranged separately.")
 
         editor.dirty = False
         panel._on_reset_band(None)

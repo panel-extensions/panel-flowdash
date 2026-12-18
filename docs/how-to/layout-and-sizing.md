@@ -36,21 +36,21 @@ selecting a component on the canvas selects its tile in turn. The selection
 carries over between *Dataflow*, *Layout* and split view, and is not a
 change to save.
 
+Use **Arrange for** above the grid to pick the screen size you want to edit:
+*Desktop*, *Tablet* or *Phone* (see [Responsive layouts](#responsive-layouts)).
+It starts on the main layout, usually *Desktop*. Hover over the buttons to see
+which sizes follow the main layout automatically. **Reset to automatic**
+discards the separate arrangement for the selected size.
+
 The inspector on the right is the same in all three views. Click a tile and it shows that component's tabs, opening on **Tile**;
 *Settings*, *Data* and, for a node the assistant made, *History* are a click
-away. With nothing selected it shows the dashboard:
+away. With nothing selected, **Not on the dashboard** lists the placed components
+that have no tile and why:
 
-- **Arrange for** picks the screen size you arrange the tiles for: *Desktop*,
-  *Tablet* or *Phone*, one per band of the grid's `breakpoints` (see
-  [Responsive layouts](#responsive-layouts)). It starts at the band of the
-  main layout, usually *Desktop*. Under it the panel says which sizes follow
-  the main layout automatically and which were arranged separately, and
-  **Reset to automatic** discards the separate arrangement of the size shown.
-- **Not on the dashboard** lists the placed components that have no tile and
-  why: *in top bar* or *in sidebar* for components shown beside the grid (*in
-  sidebar* when `controls_bar` is off), with a **Move to grid** action, and
-  *hidden* for tiles you hid and for the tiles of sources and transforms the
-  agent added, with a **Show** action that puts the tile back.
+- *In top bar* or *in sidebar* marks components shown beside the grid (*in sidebar*
+  when `controls_bar` is off). Click **Move to grid** to give one a tile.
+- *Hidden* marks tiles you hid and the tiles of sources and transforms the agent
+  added. Click **Show** to put a tile back.
 
 The **Tile** tab sets the tile's **Width** in columns of the 12-column grid
 (*Half (6/12)*, *Quarter (3/12)* and so on) and its **Height** in pixels, or
@@ -248,13 +248,14 @@ the frame shows in view mode.
 
 Arrange the tiles once, at the width you are working at, and the grid adapts the arrangement to narrower screens. The grid records the width you arranged the tiles at as `reference_width`. On a narrower screen each tile may shrink to half its authored width; once it would shrink further, it wraps onto a new line instead. Tiles in a row that no longer fits are split into evenly balanced lines, and a tile alone on a line takes the full width. In the `complex_dataflow` example the chart and map share a row on a desktop and stack above the table on a laptop with both side panels open.
 
-The grid's `breakpoints` divide the viewport into bands; the default `[768, 1200]` yields `xs` below 768px (*Phone*), `sm` between (*Tablet*), and `md` above 1200px (*Desktop*). With one breakpoint the bands are *Phone* and *Desktop*, with three a *Laptop* band comes between *Tablet* and *Desktop*, and with more the bands between *Phone* and *Desktop* are named by their widths. **Arrange for** in the Layout tab's panel picks the band the grid shows and edits:
+The grid's `breakpoints` divide the viewport into bands; the default `[768, 1200]` yields `xs` below 768px (*Phone*), `sm` between (*Tablet*), and `md` above 1200px (*Desktop*). With one breakpoint the bands are *Phone* and *Desktop*, with three a *Laptop* band comes between *Tablet* and *Desktop*, and with more the bands between *Phone* and *Desktop* are named by their widths. **Arrange for** above the grid picks the band the grid shows and edits:
 
 - The band containing `reference_width` is the main layout. Editing it changes the authored layout, `tile_layout`, however narrow the grid is on your screen: the grid keeps the tiles' widths relative to the row and never mistakes a narrow editor for a tablet.
 - Any other band is shown at a width inside it, framed, with the layout generated from the main one. Editing it saves a separate layout for that band in `responsive_layouts`, and **Reset to automatic** discards it again. Width and height set in the sidecar's **Tile** tab always apply to the main layout.
 
-The split view always arranges the main layout, fitted to the width of its
-pane.
+Split view edits the same screen size as *Layout*. Click **Preview** to see how
+the dashboard fits the pane's width. The picker returns when you turn off
+**Preview**.
 
 Custom layouts are stored in `responsive_layouts`, a mapping from band label to a list of tile entries. Each entry names its tile's node (`instance_id`) and records its position in the band (`index`), its width as a percentage of the row, its height in pixels and its visibility:
 
