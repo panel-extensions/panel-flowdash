@@ -598,7 +598,8 @@ class GlobalFilters(param.Parameterized):
                 filtered[name] = filtered_val
             except Exception as exc:
                 logger.error("Filtering input %r of %r failed: %s", name, instance_id, exc)
-                filtered[name], problems = value, {}
+                filtered[name] = value
+                problems = dict.fromkeys(predicates, "could not be filtered by the data source")
             if problems:
                 mismatched[name] = problems
             else:
@@ -638,9 +639,10 @@ class GlobalFilters(param.Parameterized):
         if not self.filters:
             return
         instance = self.editor._component_instances.get(instance_id)
-        if accepts_filters(instance):
-            if self.columns(instance_id) != self._declared.get(instance_id):
-                self.refresh(instance_id)
+        if accepts_filters(instance) and self.columns(instance_id) != self._declared.get(
+            instance_id
+        ):
+            self.refresh(instance_id)
             return
         state = self.editor._dataflow_graph.get_state(instance_id)
         if state is None:

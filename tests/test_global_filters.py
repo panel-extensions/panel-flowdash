@@ -33,8 +33,11 @@ from panel_flowdash.global_filters import (
 )
 from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.port_types import register_port_type
+from panel_flowdash.queryable import NarwhalsQueryable
 from panel_flowdash.turns import change_labels
+from panel_flowdash.ui.global_filters import FilterBar
 from panel_flowdash.value_text import RESTRICTED_ERROR_TEXT
+from panel_flowdash.views.table import TABLE_ID
 
 FLEET = pd.DataFrame(
     {
@@ -185,6 +188,39 @@ def notes(ops, name):
 
 
 class TestMatching:
+    def test_filter_failure_marks_the_tile_until_recovery(self, ops, monkeypatch):
+        def fail(*args):
+            raise RuntimeError("backend unavailable")
+
+        editor = ops.editor
+        editor.mode = "dashboard"
+        tile = editor._inspect_tiles[ops._instance("by_state")]
+        with monkeypatch.context() as patch:
+            patch.setattr(NarwhalsQueryable, "apply_filters", fail)
+            editor.set_filters([{"column": "state", "value": ["TX"]}])
+            assert rows(ops, "by_state") == FLEET.mw.tolist()
+            assert [n["label"] for n in tile.notes] == ["Not filtered by state"]
+            assert "backend unavailable" not in notes(ops, "by_state")[2]
+        editor.set_filter_value("state", ["OK"])
+        assert rows(ops, "by_state") == [2.0]
+        assert not tile.notes
+
+    def test_same_schema_changes_choices_and_range_on_builtin_table(self):
+        editor = FlowDash(COMPONENTS, notifications=False)
+        source = editor.add_component("T/Fleet")
+        table = editor.add_component(TABLE_ID)
+        editor.connect(source, "data", table, "data")
+        editor.set_filters(
+            [{"column": "state", "widget": "select"}, {"column": "year", "widget": "range"}]
+        )
+        bar = FilterBar(filters=editor._global_filters, editable=True)
+        select, slider = bar._widgets["state"][0], bar._widgets["year"][0]
+        assert "CA" in select.options and slider.end == 2021
+        editor._component_instances[source].data = FLEET.iloc[:2]
+        assert select.options == ["OK", "TX"]
+        assert (slider.start, slider.end) == (2001, 2005)
+        editor.dispose()
+
     def test_a_filter_reaches_every_view_with_the_column(self, ops):
         editor = ops.editor
         editor.set_filters([{"column": "state", "widget": "select"}])
