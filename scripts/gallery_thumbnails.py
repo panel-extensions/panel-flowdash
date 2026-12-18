@@ -105,6 +105,12 @@ EXAMPLES: dict[str, Shot] = {
         settle=6.0,
         requires=("pyarrow",),
     ),
+    "climate": Shot(
+        path="/asset/city-climate",
+        ready="Warming per decade",
+        db_env=("CLIMATE_DB",),
+        requires=("pyarrow",),
+    ),
     "energy_transition": Shot(
         path="/asset/energy-overview",
         ready="Electricity mix of the selected countries",

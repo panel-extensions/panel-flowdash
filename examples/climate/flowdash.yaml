@@ -1,0 +1,10 @@
+general:
+  controls_position: top
+  tile_cards: true
+  live_values: hover
+
+theme:
+  title: City Climate
+  primary_color: "#286B84"
+  font_family: Inter
+  border_radius: 8

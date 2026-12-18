@@ -46,7 +46,11 @@ starting another project.
 
 <div class="grid cards" markdown>
 
-<!-- Climate showcase: insert the climate example card here. -->
+-   [![City Climate: station trends, annual temperatures and heat extremes](../assets/images/gallery/climate.webp)](climate.md)
+
+    **[City Climate](climate.md)**
+
+    Compare warming and hot days across 60 cities, then read a report with numbers from the same weather stations.
 
 -   [![Complex Dataflow: a turbine map, a capacity chart and a table filtered by state](../assets/images/gallery/complex_dataflow.webp)](complex-dataflow.md)
 
