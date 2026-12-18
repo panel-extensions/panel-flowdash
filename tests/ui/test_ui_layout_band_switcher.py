@@ -68,9 +68,35 @@ def test_band_switcher_replaces_the_chip_toolbar(page):
         expect(_band_button(page, name)).to_be_visible()
     expect(page.locator(".muuri-breakpoint-toolbar")).to_be_hidden()
     assert editor._tile_grid.preview_band == "md"
+    _band_button(page, "Desktop").hover()
     expect(
         page.get_by_text("Tablet and Phone follow the Desktop layout automatically.")
     ).to_be_visible()
+
+
+def test_switch_bands_with_a_tile_selected_and_the_inspector_hidden(page):
+    editor, ids = _editor()
+    editor._tile_grid.responsive_layouts = {
+        "xs": [{"index": i, "width": 100, "height": 300, "visible": True} for i in range(2)]
+    }
+    _open_layout(page, editor)
+    first, second = (_tile(page, editor, i) for i in ids)
+    phone = _band_button(page, "Phone")
+    expect(phone).to_be_visible()
+    first.click(position={"x": 40, "y": 60})
+    tile_tab = page.get_by_role("tab", name="Tile", selected=True)
+    expect(tile_tab).to_be_visible()
+    expect(phone).to_be_visible()
+
+    page.get_by_role("button", name="Hide inspector").click()
+    expect(tile_tab).to_be_hidden()
+    expect(phone).to_be_visible()
+    phone.press("Enter")
+    expect(phone).to_have_attribute("aria-pressed", "true")
+    top = stable_box(first, page)
+    wait_until(lambda: second.bounding_box()["y"] >= top["y"] + top["height"], page)
+    _band_button(page, "Desktop").click()
+    wait_until(lambda: abs(second.bounding_box()["y"] - first.bounding_box()["y"]) < 1, page)
 
 
 def test_edits_under_tablet_go_to_its_own_layout(page):
@@ -92,8 +118,7 @@ def test_edits_under_tablet_go_to_its_own_layout(page):
     assert editor._tile_grid.layout == base
     assert editor._tile_grid.reference_width is None
     wait_until(lambda: editor.dirty, page, timeout=8000)
-    # The sidecar shows the bands while nothing is selected.
-    editor._clear_selection()
+    _band_button(page, "Tablet").hover()
     expect(page.get_by_text("Tablet is arranged separately.")).to_be_visible()
     reset = page.get_by_role("button", name="Reset to automatic")
     expect(reset).to_be_visible()
@@ -106,6 +131,7 @@ def test_edits_under_tablet_go_to_its_own_layout(page):
     _band_button(page, "Tablet").click()
     reset.click()
     wait_until(lambda: editor._tile_grid.responsive_layouts == {}, page, timeout=8000)
+    _band_button(page, "Tablet").hover()
     expect(
         page.get_by_text("Tablet and Phone follow the Desktop layout automatically.")
     ).to_be_visible()

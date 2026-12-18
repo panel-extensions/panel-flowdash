@@ -1,10 +1,4 @@
-"""The dashboard sections of the sidecar, shown while nothing is selected.
-
-They are the screen size the tiles are arranged for and the placed components
-that have no tile on the dashboard; "Arrange for" is shown in the Layout tab
-only. The options of one tile are in the sidecar's Tile tab, see
-:mod:`panel_flowdash.ui.tile_options`.
-"""
+"""The screen size picker above the grid and the list of components off it."""
 
 from __future__ import annotations
 
@@ -15,7 +9,7 @@ import panel as pn
 import param
 from panel.viewable import Viewer
 
-from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tile_bands import (
     BASE,
@@ -103,24 +97,45 @@ class LayoutPanel(Viewer):
         self._syncing = False
         self._listed: list[OffGrid] | None = None
         self.band_select = pn.ui.RadioButtonGroup(
-            options={}, size="small", sizing_mode="stretch_width", margin=(0, 0, 8, 0)
+            options={},
+            size="small",
+            margin=0,
+            sx={
+                "flexWrap": "wrap",
+                "& .MuiToggleButton-root": {
+                    "width": "auto",
+                    "textTransform": "none",
+                    "px": 1.25,
+                    "py": 0.5,
+                },
+            },
         )
-        self.band_summary = _caption("", margin=0)
+        self.band_summary = pn.ui.Tooltip(
+            self.band_select,
+            title="",
+            describe_child=True,
+            enter_delay=500,
+            margin=0,
+            css_classes=["fd-passive"],
+            stylesheets=[stylesheet("bar-actions")],
+        )
         self.reset_band_button = pn.ui.Button(
             label="Reset to automatic",
             icon="restart_alt",
             variant="text",
             size="small",
-            margin=(4, 0, 0, 0),
+            margin=0,
             sx={"textTransform": "none"},
         )
-        self._bands = pn.Column(
-            _heading("Arrange for", margin=(0, 0, 8, 0)),
-            self.band_select,
+        self.arrange_section = pn.FlexBox(
+            _heading("Arrange for", margin=0),
             self.band_summary,
             self.reset_band_button,
-            margin=0,
-            sizing_mode="stretch_width",
+            align_items="center",
+            gap="8px",
+            margin=(0, 10, 8, 10),
+            sizing_mode=None,
+            styles={"width": "fit-content", "max-width": "100%"},
             css_classes=["fd-arrange-for"],
         )
         self.band_select.param.watch(self._on_band_selected, "value")
@@ -144,11 +159,6 @@ class LayoutPanel(Viewer):
         self.editor._tile_grid.param.watch(lambda _event: self.sync_bands(), "responsive_layouts")
         self.editor._view_controls.param.watch(self._on_layout, "placed")
         self.sync_bands()
-
-    @property
-    def arrange_section(self) -> Viewable:
-        """The band picker, shown only when the grid has more than one band."""
-        return self._bands
 
     def _on_layout(self, _event):
         if self.editor.editable and not self._syncing and self._shown():
@@ -188,8 +198,7 @@ class LayoutPanel(Viewer):
             )
         finally:
             self._syncing = False
-        self._bands.visible = len(names) > 1
-        self.band_summary.object = band_summary(names, sources)
+        self.band_summary.title = band_summary(names, sources)
         self.reset_band_button.visible = sources.get(band) == CUSTOM
 
     def band_hint(self) -> str:
@@ -285,7 +294,7 @@ class LayoutPanel(Viewer):
         self.refresh()
 
     def __panel__(self):
-        """Render the sections, as the sidecar does while nothing is selected."""
+        """Show the components off the grid in the phone's Layout sheet."""
         return pn.Column(
-            self._bands, self.off_grid_section, margin=(0, 16, 16, 16), sizing_mode="stretch_width"
+            self.off_grid_section, margin=(0, 16, 16, 16), sizing_mode="stretch_width"
         )

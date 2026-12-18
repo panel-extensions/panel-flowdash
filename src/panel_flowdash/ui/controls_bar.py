@@ -393,6 +393,21 @@ class ControlsBar(Viewer):
         self._holds = 0
         self._shown: list[pn.Column] = []
         self.editor.param.watch(lambda *_events: self.sync(), ["controls_bar", "fullscreen"])
+        self.editor._tile_grid.param.watch(lambda _event: self._sync_row(), "preview_band")
+
+    def _sync_row(self):
+        editor = self.editor
+        shown = editor.controls_bar or editor.fullscreen
+        # A width-driven preview has no band to edit, even beside the canvas.
+        arranging = self.editing and editor._tile_grid.preview_band is not None
+        items = [editor._layout_panel.arrange_section] if arranging else []
+        if shown:
+            items.extend([self._filter_bar.__panel__(), self._controls])
+        if list(self._row) != items:
+            self._row[:] = items
+        self._row.visible = arranging or (
+            shown and (bool(self._controls) or self._filter_bar.has_content)
+        )
 
     def _on_narrow(self, event):
         # Only on narrowing: a sidebar opened on a phone stays open when it turns.
@@ -573,7 +588,7 @@ class ControlsBar(Viewer):
             )
         if list(self._controls) != top:
             self._controls[:] = top
-        self._row.visible = bool(top) or (shown and self._filter_bar.has_content)
+        self._sync_row()
         classes = [c for c in self._row.css_classes if c != STICKY_CLASS]
         self._row.css_classes = [*classes, STICKY_CLASS] if self.editing else classes
         body = side if not self.collapsed else []

@@ -204,12 +204,20 @@ class TestSidecarInLayout:
         editor.mode = "dashboard"
         assert "Every placed component has a tile." in _texts(editor._layout_panel._off_grid)
 
-    async def test_arrange_for_only_in_the_layout_tab(self, editor):
+    @pytest.mark.parametrize("controls_bar", [True, False])
+    async def test_arrange_for_stays_with_the_grid_while_editing(self, editor, controls_bar):
+        editor.controls_bar = controls_bar
         _place(editor, MAP)
         section = editor._layout_panel.arrange_section
-        assert section in editor._inspector._body.objects
-        editor.mode = "wiring"
+        row = editor._view_controls._row
+        assert row.visible and section in row
         assert section not in editor._inspector._body.objects
+        editor.preview = True
+        assert section not in row
+        editor.preview = False
+        assert row.visible and section in row
+        editor.mode = "wiring"
+        assert section not in row
 
 
 class TestLayoutGrid:

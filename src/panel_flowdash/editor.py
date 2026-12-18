@@ -6336,7 +6336,6 @@ class FlowDash(Viewer):
         self._sync_split_sizes(auto_fold_palette=True)
         if self._report_view is not None:
             self._report_view.sync_selection_active()
-        # "Arrange for" is shown in the Layout tab only.
         self._inspector.refresh_summary()
 
     @param.depends("mode", watch=True)

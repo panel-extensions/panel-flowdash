@@ -51,7 +51,8 @@ class TestControlsInTheSplit:
         editor.split = False
         controls = editor._view_controls
         assert editor._workspace_area.objects[0] is controls._left_row
-        assert controls._panel.visible and not controls._row.visible
+        assert controls._panel.visible and not controls._controls.objects
+        assert controls._row.visible and editor._layout_panel.arrange_section in controls._row
         assert editor._tile_grid in controls._grid_slot
 
     def test_switching_position_in_the_dashboard_tab_lays_out_again(self):
