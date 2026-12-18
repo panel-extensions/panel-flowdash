@@ -1455,6 +1455,8 @@ class _ExploreRunner(_SessionRunner):
             self.deps.ops.record_answers(exploration, run_id, self.questions.get(run_id))
             exploration.note_run(run_id, keep=self.deps.ops.MAX_RUNS)
             self.deps.ops.save_chat(exploration)
+            # The feed may already have processed RunFinished before the answers existed.
+            self._session.ops.editor.explore_feed._schedule()
 
     def _run_id(self, given: str | None) -> str:
         if given:
