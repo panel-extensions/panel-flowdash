@@ -80,10 +80,14 @@ log never holds a comment's text.
 
 FlowDash sends no email or chat messages itself. Set
 [`comment_hook`](../reference/generated/app-parameters.md#comment_hook) to be
-told of each change and send your own:
+told of each change. In this example, supply your own `send_mail` function:
 
 ```python
 import threading
+
+from panel_flowdash import AssetStore
+from panel_flowdash.app import FlowDashApp
+
 
 def notify(event):
     # event["action"]: "add", "reply", "edit", "resolve" or "reopen"
@@ -91,7 +95,9 @@ def notify(event):
     # event["person"]: who acted; event["recipients"]: whom to tell
     threading.Thread(target=send_mail, args=(event,), daemon=True).start()
 
-app = FlowDashApp(comment_hook=notify)
+app = FlowDashApp(
+    project_dir="my_project", store=AssetStore("my_project/assets.db"), comment_hook=notify
+)
 ```
 
 The recipients are the people mentioned (and the members of mentioned groups),
@@ -107,11 +113,14 @@ From Python, `panel_flowdash.comments.Comments` does the same for one person
 without the UI:
 
 ```python
+from panel_flowdash import MemoryAssetStore
 from panel_flowdash.auth import Identity
 from panel_flowdash.comments import Comments, Rights
 
+store = MemoryAssetStore()
+asset_id = store.create_asset("ana", "Sales").asset_id
 comments = Comments(store, Identity(user="ana"), rights=lambda model: Rights(view=True, edit=True))
-thread = comments.add(asset_id, "Is Q3 net of returns? @erin", anchor={"node": "revenue"})
+thread = comments.add(asset_id, "Is Q3 net of returns?")
 comments.add(asset_id, "Yes", reply_to=thread.id)
 comments.resolve(asset_id, thread.id)
 ```

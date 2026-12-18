@@ -16,7 +16,9 @@ import datetime as dt
 import json
 import multiprocessing
 import traceback
+from contextlib import nullcontext
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -95,6 +97,12 @@ def cwd(monkeypatch, tmp_path_factory):
 # --------------------------------------------------------------------------
 # The usage ledger, held to the file's semantics
 # --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("amount", [-1.0, float("nan"), float("inf")])
+def test_invalid_spend_is_rejected(ledger, amount):
+    with pytest.raises(ValueError):
+        ledger.add("openai:luna", amount)
 
 
 def test_spend_adds_up_by_model_month_and_person(ledger):
@@ -182,6 +190,13 @@ def test_while_the_spend_cannot_be_read_a_limited_model_gives_way(sql_database):
 # --------------------------------------------------------------------------
 
 
+def test_audit_retention_is_opt_in(sql_database):
+    trail = SQLAuditTrail(sql_database, max_entries=2)
+    for table in ("one", "two", "three"):
+        trail.record("data_access", person="ada", table=table)
+    assert [entry["table"] for entry in trail.entries()] == ["two", "three"]
+
+
 def test_the_audit_log_lists_entries_oldest_first(sql_database):
     trail = SQLAuditTrail(sql_database)
     for n in range(5):
@@ -251,6 +266,42 @@ def test_the_password_is_not_shown(sql_database, tmp_path):
     _, description = _resolve_store(None, tmp_path, None, config)
     password = sql_database.url.password
     assert not password or password not in description
+
+
+@pytest.mark.parametrize("dialect", ["mysql", "mariadb"])
+def test_existing_invites_index_is_dropped(monkeypatch, dialect):
+    ddl = []
+    conn = sa.create_mock_engine(
+        f"{dialect}+pymysql://",
+        lambda statement, *a, **kw: ddl.append(
+            str(statement.compile(dialect=conn.dialect)).strip()
+        ),
+    )
+    db = Database("sqlite://")
+    inspector = Mock()
+    inspector.get_indexes.return_value = [{"name": "flowdash_invites_pending"}]
+    monkeypatch.setattr(sa, "inspect", lambda connection: inspector)
+    monkeypatch.setattr(db, "begin", lambda write: nullcontext(conn))
+    monkeypatch.setattr(db, "run", lambda check: None)
+    try:
+        db.create()
+    finally:
+        db.engine.dispose()
+    inspector.get_indexes.assert_called_once_with("flowdash_invites")
+    assert "DROP INDEX flowdash_invites_pending ON flowdash_invites" in ddl
+
+
+def test_mysql_invites_allow_multiple_consumed_rows():
+    from sqlalchemy import create_mock_engine
+
+    ddl = []
+    engine = create_mock_engine(
+        "mysql+pymysql://",
+        lambda statement, *a, **kw: ddl.append(str(statement.compile(dialect=engine.dialect))),
+    )
+    metadata, _ = sql_store._tables("flowdash_")
+    metadata.create_all(engine)
+    assert not any("UNIQUE INDEX flowdash_invites_pending" in sql for sql in ddl)
 
 
 def test_mysql_compares_owners_ids_and_titles_byte_for_byte():
@@ -596,6 +647,7 @@ def _sqlite_project(directory: Path) -> tuple[str, str]:
     store.save_asset(dashboard)
     store.append_history(dashboard.asset_id, {"version": 1})
     store.append_history(dashboard.asset_id, {"version": 2})
+    store.update_comments(dashboard.asset_id, lambda _: {"viewers_comment": True})
     chat = store.create_asset("bob", "Question", kind=CHAT_KIND)
     store.close()
     ledger = UsageLedger(directory / ".flowdash" / "usage.json")
@@ -623,6 +675,7 @@ def test_migrate_copies_a_project_into_the_database(sql_database, tmp_path, caps
     assert copied.updated_at == original.updated_at
     assert store._load_any(chat_id).kind == CHAT_KIND
     assert store.load_history(dashboard_id) == [{"version": 1}, {"version": 2}]
+    assert store.load_comments(dashboard_id) == {"viewers_comment": True}
     # Saving the copy continues from its revision.
     copied.title = "Sales 2"
     store.save_asset(copied)

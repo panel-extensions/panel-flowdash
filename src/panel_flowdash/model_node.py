@@ -427,6 +427,18 @@ def response_cost(response: t.Any) -> float | None:
         return None
 
 
+def result_cost(result):
+    """Include model responses that prompted a validation retry."""
+    from pydantic_ai.messages import ModelResponse
+
+    costs = [
+        response_cost(message)
+        for message in result.new_messages()
+        if isinstance(message, ModelResponse)
+    ]
+    return sum(c for c in costs if c is not None) if any(c is not None for c in costs) else None
+
+
 def estimate_cost(model_id: str, input_tokens: int, output_tokens: int) -> float | None:
     """Return about what a request of so many tokens to *model_id* costs, None when its price is unknown."""
     try:
@@ -661,10 +673,9 @@ class ModelService:
             # A failed or cancelled request may still have been billed.
             self.record(chosen, None, status="failed", node=node)
             raise
-        response = result.response
-        cost = response_cost(response)
-        self.record(chosen, cost, usage=response.usage, node=node)
-        usage = response.usage
+        cost = result_cost(result)
+        usage = result.usage
+        self.record(chosen, cost, usage=usage, node=node)
         return ModelResult(
             text=str(result.output).strip(),
             key="",

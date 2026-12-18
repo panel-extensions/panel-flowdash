@@ -248,6 +248,12 @@ def test_s3_save_after_concurrent_delete(s3_race):
     assert store.get_asset(model.asset_id) is None
 
 
+def test_s3_conditional_delete_declines_concurrent_save(s3_race):
+    store, model, before_commit = s3_race
+    before_commit(lambda other: other.save_asset(model))
+    assert not store.delete_asset_unless_discussed("ana", model.asset_id, model.revision)
+
+
 def test_s3_delete_preserves_concurrent_save(s3_race):
     store, model, before_commit = s3_race
     before_commit(lambda other: other.save_asset(model))

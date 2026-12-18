@@ -165,6 +165,15 @@ def test_extension_keys_are_ignored_in_turns():
     assert data["turns"][0] == {"id": "t1", "actor": "user", "at": "2026-11-17T20:10:12Z"}
 
 
+def test_redacted_export_omits_pending_turns_and_their_blocks():
+    model = _model(report={"blocks": [{"turn": "t3"}]})
+    model.turns.append(AssetTurn("t3", question="Next?", status="pending"))
+    data = export_model(model, questions=False)
+    assert [turn["id"] for turn in data["turns"]] == ["t1", "t2"]
+    assert not data["report"]["blocks"]
+    assert len(dashboard_from_yaml(dashboard_to_yaml(model, questions=False))["turns"]) == 2
+
+
 def test_questions_can_be_left_out_of_an_export():
     model = _model()
     data = export_model(model, questions=False)

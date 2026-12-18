@@ -1544,6 +1544,7 @@ class DashboardOps:
         try:
             model = scratch._imported_model(without_provenance(copy.deepcopy(doc)))
             await self._within(scratch.load_model_async(model), timeout)
+            await scratch._pending.settled(timeout)
             graph = scratch.graph
             for name in names:
                 instance = scratch._component_instances.get(name)
@@ -1644,6 +1645,9 @@ class DashboardOps:
             include_builtin_components=False,
             authorize_component=editor.authorize_component,
             authorize_dashboard=editor.authorize_dashboard,
+            refuse_placement=editor.refuse_placement,
+            project=editor.project,
+            asset_kinds=editor.asset_kinds,
             import_unknown_components=editor.import_unknown_components,
             settings_class=editor.settings_class,
             propagate_failures=editor.propagate_failures,
@@ -2140,8 +2144,8 @@ class DashboardOps:
     def _config_patch(self, name: str, config: dict[str, t.Any]) -> tuple[str, dict[str, t.Any]]:
         self._require_edit()
         instance_id, item = self._changeable(name)
-        spec = self.editor.component_specs[item["component_id"]]
-        return instance_id, self._check_config(spec, config)
+        cid = self.editor._resolve_component_id(item["component_id"])
+        return instance_id, self._check_config(self.editor.component_specs[cid], config)
 
     def _apply_config(
         self,

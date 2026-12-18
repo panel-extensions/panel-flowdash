@@ -246,6 +246,8 @@ def test_save_discovers_an_external_move(routed):
     model = routed.create_asset("ana", "Fleet")
     other = RoutingAssetStore(routed.stores, RULES)
     other.move(model.asset_id, "local")
+    assert routed.rename_asset("ana", model.asset_id, "Renamed")
+    model = routed.get_asset(model.asset_id)
     model.title = "Forecast"
     routed.save_asset(model)
     assert routed.stores["team"].get_asset(model.asset_id) is None

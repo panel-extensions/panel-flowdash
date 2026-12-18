@@ -46,6 +46,8 @@ import datetime as dt
 import io
 import json
 import re
+import stat
+import tempfile
 import typing as t
 import uuid
 import zipfile
@@ -60,6 +62,7 @@ from panel_flowdash.asset_store import (
     AssetModel,
     BaseAssetStore,
 )
+from panel_flowdash.favicon import IMAGE_SUFFIXES, is_image
 from panel_flowdash.project import (
     Project,
     ProjectError,
@@ -127,6 +130,8 @@ MAX_FILE_BYTES = 5 * 1024 * 1024
 
 #: The largest asset or edit history an archive may hold, uncompressed.
 MAX_ENTRY_BYTES = 256 * 1024 * 1024
+MAX_MANIFEST_BYTES = 4 * 1024 * 1024
+MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 
 #: The access settings, as (section, key): who administers the project and who may see
 #: and do what. ``None`` is the whole section. An import keeps the project's own unless
@@ -140,7 +145,7 @@ _ACCESS_LABELS = {"general": "Admins", "permissions": "Permissions"}
 KEPT_SECTIONS = ("users", "database", "stores", "store_routing")
 _KEPT_DETAIL = "Kept: imports never change who can sign in or where assets are stored"
 
-_REFERENCE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}$")
+_REFERENCE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
 _REMOVED = object()
 _ASSET_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 _ANY_REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)((?::-[^}]*)?)\}")
@@ -169,17 +174,9 @@ _KEY_VALUE = re.compile(
 )
 
 
-def _holds_secret(text: str, env_values: Sequence[str] = ()) -> bool:
-    from panel_flowdash.audit import _SECRET_VALUE
-
-    return (
-        redact_secrets(text) != text
-        or bool(_SECRET_VALUE.search(text) or _KEY_VALUE.search(text))
-        or any(secret in text for secret in env_values)
-    )
-
-
-def strip_secrets(value: t.Any, path: tuple = ()) -> tuple[t.Any, list[tuple]]:
+def strip_secrets(
+    value: t.Any, path: tuple = (), *, redact_inline: bool = False
+) -> tuple[t.Any, list[tuple]]:
     """Return a copy of *value* without its secrets, and the paths of the values left out.
 
     Left out are encrypted values, text under a credential-like key that is
@@ -187,9 +184,10 @@ def strip_secrets(value: t.Any, path: tuple = ()) -> tuple[t.Any, list[tuple]]:
     anywhere: a URL's password or ``key=`` parameter, a bearer token, a
     private key, a key of a well-known shape (``sk-...``, ``ghp_...``,
     ``xoxb-...``) or the value of one of the server's secret environment
-    variables.
+    variables. With *redact_inline*, mask credentials in text rather than
+    dropping required asset fields such as a pending turn's question.
     """
-    from panel_flowdash.audit import _secret_env_values
+    from panel_flowdash.audit import _redact_text, _secret_env_values
 
     env_values = _secret_env_values()
     removed: list[tuple] = []
@@ -212,7 +210,13 @@ def strip_secrets(value: t.Any, path: tuple = ()) -> tuple[t.Any, list[tuple]]:
                 out_list.append(None if kept is _REMOVED else kept)
             return out_list
         if isinstance(node, str) and not _REFERENCE.match(node.strip()):
-            if (secret_key and node) or _holds_secret(node, env_values):
+            if secret_key and node:
+                removed.append(where)
+                return _REMOVED
+            masked = _KEY_VALUE.sub("***", _redact_text(node, env_values))
+            if masked != node:
+                if redact_inline:
+                    return masked
                 removed.append(where)
                 return _REMOVED
         return node
@@ -410,13 +414,13 @@ def export_project(
         for rel, path in sorted(files.items()):
             archive.write(path, _FILES_DIR + rel)
         for model in sorted(models, key=lambda m: (m.kind, m.title.casefold(), m.asset_id)):
-            data = model.to_dict()
+            data, _ = strip_secrets(model.to_dict(), redact_inline=True)
             data["revision"] = None
             entry = f"{_ASSETS_DIR}{model.asset_id}.json"
             archive.writestr(entry, json.dumps(data, indent=1, default=str))
-            meta = {"id": model.asset_id, "title": model.title, "kind": model.kind}
+            meta = {"id": model.asset_id, "title": data["title"], "kind": model.kind}
             if history:
-                records = store.load_history(model.asset_id)
+                records, _ = strip_secrets(store.load_history(model.asset_id), redact_inline=True)
                 if records:
                     archive.writestr(
                         f"{_ASSETS_DIR}{model.asset_id}.history.json",
@@ -488,6 +492,32 @@ def _safe_relative(name: str) -> str | None:
     return path.as_posix()
 
 
+def _theme_target(sections, rel, content, directory=None):
+    theme = sections.get("theme")
+    name = PurePosixPath(rel)
+    if (
+        not isinstance(theme, Mapping)
+        or not any(theme.get(key) == rel for key in _THEME_FILES)
+        or _safe_relative(rel) != rel
+        or any(part.startswith(".") or ":" in part for part in name.parts)
+        or name.suffix.lower() not in IMAGE_SUFFIXES
+    ):
+        raise ArchiveError(f"{rel!r} is not a local theme image.")
+    if len(content) > MAX_FILE_BYTES or not is_image(content, name.suffix):
+        raise ArchiveError(f"{rel!r} is not a valid image.")
+    if directory is None:
+        return None
+    target = directory.resolve()
+    for i, part in enumerate(name.parts):
+        target /= part
+        if target.is_symlink() or (
+            target.exists()
+            and not (target.is_file() if i == len(name.parts) - 1 else target.is_dir())
+        ):
+            raise ArchiveError(f"Invalid theme image destination: {rel!r}.")
+    return target
+
+
 def read_archive(data: bytes | t.BinaryIO | str | Path) -> Archive:
     """Read an archive written by `export_project`; raises `ArchiveError` when it isn't one."""
     try:
@@ -504,10 +534,27 @@ def _read_archive(data: bytes | t.BinaryIO | str | Path) -> Archive:
         raise ArchiveError(f"Not a FlowDash project archive: {exc}") from None
     with archive:
         names = set(archive.namelist())
+        remaining = MAX_ARCHIVE_BYTES
+
+        def read(name: str, limit: int, what: str) -> bytes:
+            nonlocal remaining
+            info = archive.getinfo(name)
+            if stat.S_IFMT(info.external_attr >> 16) not in (0, stat.S_IFREG):
+                raise ArchiveError(f"{what} is not a regular file.")
+            limit = min(limit, remaining)
+            if info.file_size <= limit:
+                with archive.open(info) as stream:
+                    raw = stream.read(limit + 1)
+                if len(raw) <= limit:
+                    remaining -= len(raw)
+                    return raw
+            size = f"{limit} bytes" if limit < 1024**2 else f"{limit // 1024**2} MB"
+            raise ArchiveError(f"{what} in the archive is larger than {size}.")
+
         if MANIFEST not in names:
             raise ArchiveError("Not a FlowDash project archive: it has no manifest.json.")
         try:
-            manifest = json.loads(archive.read(MANIFEST))
+            manifest = json.loads(read(MANIFEST, MAX_MANIFEST_BYTES, MANIFEST))
         except ValueError as exc:
             raise ArchiveError(f"The archive's manifest.json is not JSON: {exc}") from None
         if not isinstance(manifest, dict) or manifest.get("format") != ARCHIVE_FORMAT:
@@ -529,13 +576,6 @@ def _read_archive(data: bytes | t.BinaryIO | str | Path) -> Archive:
             if not isinstance(manifest.get(key, []), list):
                 raise ArchiveError(f"The archive's manifest.json has {key} that is not a list.")
 
-        def read(name: str, limit: int, what: str) -> bytes:
-            if archive.getinfo(name).file_size > limit:
-                raise ArchiveError(
-                    f"{what} in the archive is larger than {limit // (1024 * 1024)} MB."
-                )
-            return archive.read(name)
-
         try:
             text = (
                 read(PROJECT_ENTRY, MAX_ENTRY_BYTES, "flowdash.yaml").decode("utf-8")
@@ -553,6 +593,7 @@ def _read_archive(data: bytes | t.BinaryIO | str | Path) -> Archive:
             rel = _safe_relative(listed) if isinstance(listed, str) else None
             if rel is not None and _FILES_DIR + rel in names:
                 files[rel] = read(_FILES_DIR + rel, MAX_FILE_BYTES, f"The file {rel}")
+                _theme_target(project_data, rel, files[rel])
         assets, histories = [], {}
         for meta in manifest.get("assets", []):
             asset_id = meta.get("id") if isinstance(meta, dict) else None
@@ -750,7 +791,7 @@ def _section_value(
         if isinstance(current, Mapping) and key in current:
             incoming[key] = copy.deepcopy(current[key])
     if plan_policy == "keep_both" and current is not None:
-        return _merge(current, incoming), []
+        return _merge(current, incoming), empty
     return incoming, empty
 
 
@@ -1029,7 +1070,7 @@ def plan_import(
             if name in KEPT_SECTIONS and status != UNCHANGED:
                 action, detail = "skip", _KEPT_DETAIL
             rows.append(PlanRow(f"section:{name}", "section", label, status, action, detail))
-            if action in ("add", "overwrite"):
+            if action in ("add", "overwrite", "merge"):
                 for path in empty:
                     rows.append(
                         PlanRow(
@@ -1045,7 +1086,7 @@ def plan_import(
         rows += _access_rows(archive, project, policy, env_map, secrets, include_access)
         directory = project.directory if project is not None and project.path else None
         for rel, content in sorted(archive.files.items()):
-            existing = (directory / rel) if directory is not None else None
+            existing = _theme_target(archive.sections, rel, content, directory)
             if existing is None:
                 rows.append(
                     PlanRow(f"file:{rel}", "file", rel, ADDED, "none", "No project directory.")
@@ -1262,14 +1303,18 @@ def apply_import(
         row = rows.get(f"file:{rel}")
         if row is None or row.action != "write" or directory is None:
             continue
-        target = (directory / rel).resolve()
-        if not target.is_relative_to(directory.resolve()):
-            result.failed.append((row, "The file would be written outside the project."))
-            continue
         try:
+            target = _theme_target(archive.sections, rel, content, directory)
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(content)
-        except OSError as exc:
+            if plan.policy == "overwrite":
+                with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+                    image = Path(tmp) / target.name
+                    image.write_bytes(content)
+                    image.replace(target)
+            else:
+                with target.open("xb") as f:
+                    f.write(content)
+        except (OSError, ArchiveError) as exc:
             result.failed.append((row, error_text(exc)))
             continue
         result.written.append(row)

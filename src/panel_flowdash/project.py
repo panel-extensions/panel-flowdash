@@ -413,24 +413,35 @@ class Project:
         are not kept. Text a YAML 1.1 reader would take for something else,
         such as ``no`` or ``1:20``, is quoted.
         """
+        with self._write_lock():
+            self._set(name, value)
+
+    @contextlib.contextmanager
+    def _write_lock(self):
+        with FILE_LOCK, contextlib.ExitStack() as stack:
+            if self.path is not None:
+                target = Path(self.path).resolve()
+                stack.enter_context(file_lock(target.with_name(target.name + ".lock")))
+            yield
+
+    def _set(self, name, value):
         section = sections().get(name)
         data = section.dump(value) if section is not None and section.dump is not None else value
-        with FILE_LOCK:
-            target = Path(self.path).resolve() if self.path is not None else None
-            text = _read(target) if target is not None else (_dump(self.data) if self.data else "")
-            old_data, old_positions = parse_project_data(text, self.path)
-            new_text = _replace_section(text, old_data, old_positions, name, data, self.path)
-            new_data, new_positions = parse_project_data(new_text, self.path)
-            _check_written(name, data, old_data, new_data, self.path)
-            candidate = Project(self.path, new_data, new_positions, self.context)
-            if section is not None:
-                problems: list[Problem] = []
-                candidate._load(name, section, problems)
-                if problems:
-                    raise ProjectError(problems)
-            if target is not None:
-                _write_atomically(target, new_text)
-                note_file(target)
+        target = Path(self.path).resolve() if self.path is not None else None
+        text = _read(target) if target is not None else (_dump(self.data) if self.data else "")
+        old_data, old_positions = parse_project_data(text, self.path)
+        new_text = _replace_section(text, old_data, old_positions, name, data, self.path)
+        new_data, new_positions = parse_project_data(new_text, self.path)
+        _check_written(name, data, old_data, new_data, self.path)
+        candidate = Project(self.path, new_data, new_positions, self.context)
+        if section is not None:
+            problems: list[Problem] = []
+            candidate._load(name, section, problems)
+            if problems:
+                raise ProjectError(problems)
+        if target is not None:
+            _write_atomically(target, new_text)
+            note_file(target)
         for key in list(self._values):
             if key != name and new_data.get(key) != self.data.get(key):
                 del self._values[key]
@@ -460,9 +471,9 @@ class Project:
         from this process comes in between. An exception from ``change``
         leaves the file alone. Returns the value written.
         """
-        with FILE_LOCK:
+        with self._write_lock():
             value = change(current_raw_section(self, name))
-            self.set(name, value)
+            self._set(name, value)
         return value
 
     def load_all(self) -> None:
@@ -683,11 +694,19 @@ def _replace_section(
     lines = text.splitlines(keepends=True)
     if lines and not lines[-1].endswith("\n"):
         lines[-1] += "\n"
+    stop = next(
+        (
+            i
+            for i, line in enumerate(lines)
+            if line.startswith("...") and line.split()[:1] == ["..."]
+        ),
+        len(lines),
+    )
     if name not in data:
-        return "".join(lines) + section_text
+        return "".join([*lines[:stop], section_text, *lines[stop:]])
     starts = {key: positions[(key, KEY)][0] - 1 for key in data}
     start = starts[name]
-    end = min((line for line in starts.values() if line > start), default=len(lines))
+    end = min((line for line in starts.values() if line > start), default=stop)
     # Comments and blank lines before the next section belong to it.
     while end > start + 1 and (not lines[end - 1].strip() or lines[end - 1].startswith("#")):
         end -= 1
@@ -917,11 +936,14 @@ def current_section(project: Project, name: str, *, strict: bool = False) -> Any
                 if strict and file_seen(path):
                     raise OSError(f"The project file {path} is gone")
                 return project.get(name)
-            data, _ = parse_project_data(path.read_text(encoding="utf-8"), str(path))
-            note_file(path)
-            if name not in data:
-                return None
-            return section.loader(Section(name, data[name], project))
+            with FILE_LOCK:
+                text = _retry_sharing(lambda: path.read_text(encoding="utf-8"))
+                data, positions = parse_project_data(text, str(path))
+                note_file(path)
+                if name not in data:
+                    return None
+                fresh = Project(project.path, data, positions, project.context)
+                return section.loader(Section(name, data[name], fresh))
         except (OSError, UnicodeDecodeError, ProjectError, SectionError, TypeError, ValueError):
             if strict:
                 raise

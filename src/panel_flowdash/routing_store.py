@@ -400,9 +400,9 @@ class RoutingAssetStore(BaseAssetStore):
 
     def store_name(self, asset_id: str) -> str | None:
         """Return the owning store, discovering assets another process created."""
-        if asset_id not in self._index:
-            self._load_any(asset_id)
-        return self._index.get(asset_id)
+        with self._asset_lock(asset_id):
+            self._locate(asset_id)
+            return self._index.get(asset_id)
 
     def _store(self, asset_id):
         return self.stores.get(self.store_name(asset_id))
@@ -442,16 +442,19 @@ class RoutingAssetStore(BaseAssetStore):
         return deleted
 
     def rename_asset(self, user_id, asset_id, new_title):
-        store = self._store(asset_id)
-        return store is not None and store.rename_asset(user_id, asset_id, new_title)
+        with self._asset_lock(asset_id):
+            store = self._store(asset_id)
+            return store is not None and store.rename_asset(user_id, asset_id, new_title)
 
     def set_permission(self, asset_id, permission):
-        store = self._store(asset_id)
-        return store is not None and store.set_permission(asset_id, permission)
+        with self._asset_lock(asset_id):
+            store = self._store(asset_id)
+            return store is not None and store.set_permission(asset_id, permission)
 
     def set_owner(self, asset_id, owner):
-        store = self._store(asset_id)
-        return store is not None and store.set_owner(asset_id, owner)
+        with self._asset_lock(asset_id):
+            store = self._store(asset_id)
+            return store is not None and store.set_owner(asset_id, owner)
 
     def guessable_id(self, asset_id):
         store = self._store(asset_id)
@@ -470,33 +473,39 @@ class RoutingAssetStore(BaseAssetStore):
         return store.load_history(asset_id) if store else []
 
     def append_history(self, asset_id, record):
-        if store := self._store(asset_id):
-            store.append_history(asset_id, record)
+        with self._asset_lock(asset_id):
+            if store := self._store(asset_id):
+                store.append_history(asset_id, record)
 
     def replace_history(self, asset_id, records):
-        if store := self._store(asset_id):
-            store.replace_history(asset_id, records)
+        with self._asset_lock(asset_id):
+            if store := self._store(asset_id):
+                store.replace_history(asset_id, records)
 
     def rewrite_history(self, asset_id, rewrite):
-        store = self._store(asset_id)
-        return store.rewrite_history(asset_id, rewrite) if store else []
+        with self._asset_lock(asset_id):
+            store = self._store(asset_id)
+            return store.rewrite_history(asset_id, rewrite) if store else []
 
     def delete_history(self, asset_id):
-        if store := self._store(asset_id):
-            store.delete_history(asset_id)
+        with self._asset_lock(asset_id):
+            if store := self._store(asset_id):
+                store.delete_history(asset_id)
 
     def load_comments(self, asset_id):
         store = self._store(asset_id)
         return store.load_comments(asset_id) if store else {}
 
     def update_comments(self, asset_id, change):
-        if store := self._store(asset_id):
-            return store.update_comments(asset_id, change)
-        return None
+        with self._asset_lock(asset_id):
+            if store := self._store(asset_id):
+                return store.update_comments(asset_id, change)
+            return None
 
     def delete_comments(self, asset_id):
-        if store := self._store(asset_id):
-            store.delete_comments(asset_id)
+        with self._asset_lock(asset_id):
+            if store := self._store(asset_id):
+                store.delete_comments(asset_id)
 
     def move(self, asset_id: str, destination: str) -> None:
         """Copy and verify an asset before deleting the original. Stop other writers first."""

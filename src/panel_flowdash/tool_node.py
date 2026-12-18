@@ -655,7 +655,7 @@ class ToolService:
         """Return what the result of a call to the tool *name* depends on beyond its arguments."""
         from panel_flowdash.mcp import is_mcp_tool
 
-        return self.project_key if is_mcp_tool(name) else ""
+        return json.dumps((self.project_key, self.user)) if is_mcp_tool(name) else ""
 
     def asset_id(self) -> str | None:
         """Return the id of the dashboard open in the session, None if unknown."""
@@ -1204,9 +1204,11 @@ class Tool(_AutoRefresh, Viewer):
         elif self._result is not None and self._result.key == key:
             self.stale = False
         elif (
-            (hit := cached(key)) is not None
+            self.can_run
             and self.service is not None
             and self.service.allowed(self.tool)
+            and self._can_reuse(self.service, self._bind()[0])
+            and (hit := cached(key)) is not None
         ):
             self._use(hit)
         else:
@@ -1306,6 +1308,9 @@ class Tool(_AutoRefresh, Viewer):
             else:
                 self._update_view()
 
+    def _can_reuse(self, service, args):
+        return self.approval != "always" and service.approval_rule(self.tool, args) is None
+
     async def _run(self, force: bool) -> ToolResult | None:
         service = self.service
         if service is None:
@@ -1320,7 +1325,7 @@ class Tool(_AutoRefresh, Viewer):
         if missing:
             raise ToolRefused(f"Connect {', '.join(missing)}: an argument takes it.")
         key = self._call_key(args)
-        if not force and (hit := cached(key)) is not None:
+        if not force and self._can_reuse(service, args) and (hit := cached(key)) is not None:
             self._use(hit)
             return hit
         info = self._info()

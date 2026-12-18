@@ -1374,10 +1374,10 @@ def resolve_identity(
     oauth_user = pn.state.user or None
     # Panel sets pn.state.user to a non-None placeholder when no provider is
     # configured; treat the well-known anonymous sentinel as "no OAuth user".
-    if oauth_user in (ANONYMOUS_USER, "anonymous"):
+    if str(oauth_user or "").strip().lower() in ("", ANONYMOUS_USER, "guest"):
         oauth_user = None
 
-    system_user = None if oauth_user else _system_user()
+    system_user = None if oauth_user or pn.config.oauth_provider else _system_user()
     user = oauth_user or system_user or ANONYMOUS_USER
 
     user_info = dict(pn.state.user_info or {})
@@ -1724,7 +1724,7 @@ def make_authorize_callback(
 
     def authorize(user_info: dict[str, Any] | None, path: str = "") -> bool | str:
         route = path or ""
-        if url_prefix and route.startswith(url_prefix):
+        if url_prefix and (route == url_prefix or route.startswith(url_prefix.rstrip("/") + "/")):
             route = route[len(url_prefix) :]
         route = "/" + route.strip("/") if route.strip("/") else "/"
         entry = pages.get(route)

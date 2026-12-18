@@ -807,7 +807,11 @@ async def data_columns(
     if not isinstance(outputs, dict):
         return None
     sample = outputs.get(binding.port) if binding.port else next(iter(outputs.values()), None)
-    if not isinstance(sample, dict) or sample.get("type") != "DataFrame":
+    if (
+        not isinstance(sample, dict)
+        or sample.get("type") == "failure"
+        or not isinstance(sample.get("columns"), dict)
+    ):
         return None
     return dict(sample.get("columns") or {})
 

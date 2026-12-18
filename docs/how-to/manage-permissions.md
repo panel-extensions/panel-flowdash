@@ -172,6 +172,7 @@ as `authorize_component`, a callable that takes the component's
 `RegistryEntry` and returns whether it may be used:
 
 ```python
+from panel_flowdash import FlowDash
 from panel_flowdash.auth import entry_authorized, resolve_identity
 
 identity = resolve_identity()

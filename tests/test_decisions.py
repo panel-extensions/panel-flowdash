@@ -671,6 +671,24 @@ def _structured(calls):
     return respond
 
 
+async def test_structured_retry_counts_every_response(monkeypatch):
+    monkeypatch.setattr(model_node, "response_cost", lambda response: 0.01)
+    calls = []
+
+    def respond(messages, info):
+        if not calls:
+            calls.append(messages[-1].parts[-1].content)
+            return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {})])
+        return _structured(calls)(messages[:1], info)
+
+    ledger = UsageLedger()
+    editor, _, node = _editor(
+        _service(ledger=ledger, function=respond), question="Plausible?", per_row=True
+    )
+    await _i(editor, node).regenerate()
+    assert ledger.spent("fn:luna") == pytest.approx(0.02)
+
+
 async def test_without_a_provider_the_model_decides_uncalibrated_and_spends(monkeypatch):
     monkeypatch.setattr(model_node, "response_cost", lambda _r: 0.01)
     calls = []

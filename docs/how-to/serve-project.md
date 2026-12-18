@@ -18,7 +18,8 @@ This:
 3. Builds the component registry and specs
 4. Opens the asset store, `my_project/assets.db` unless the project defines a
    [`store`](#custom-dashboard-store)
-5. Serves the app on `http://0.0.0.0:5006`
+5. Serves the app on port 5006. Open `http://localhost:5006` locally. To
+   listen only on the local machine, pass `--address 127.0.0.1`.
 
 The homepage (`/`) shows Browse, the launcher, unless the project sets a
 [home dashboard](#homepage-dashboard) or [Ask on the homepage](#ask-on-the-homepage),
@@ -38,14 +39,14 @@ rename, duplicate, share, download or delete. Below the assets are the
 project's code pages. An empty project says so in one line, with New where
 it always is.
 
-![The FlowDash launcher with its dashboard cards](../assets/images/launcher.png)
+![Browse showing the three dashboards and two pages of Wind Energy Explorer](../assets/images/launcher.png)
 
 ---
 
 ## CLI options
 
 ```bash
-flowdash serve <directory> [options]
+flowdash serve --help
 ```
 
 Every option is listed in the [Command Line reference](../reference/generated/cli.md).
@@ -262,7 +263,7 @@ On a chat's answer, **Add to…** asks where to, in three groups: New
 most recently changed dashboards they may edit, and their recent reports
 they may edit. The chat remembers the last pick (in its settings, under
 `add_target`) and offers it first next time. The answer is copied the same
-way Add to dashboard copies it inside a dashboard's own Explore view, with
+way **Add to this dashboard** copies it inside a dashboard's own Explore view, with
 the nodes it is built from, reusing those the target already has, and the
 target is saved at once. On a dashboard the answer gets a tile; on a report
 it gets a block at the end of the report document. The card then offers
@@ -289,7 +290,7 @@ answer whose component is gone or fails to load says so on its card.
 You can also run FlowDash without the entry point script:
 
 ```bash
-python -m panel_flowdash.command serve my_project/
+python -m panel_flowdash serve my_project/
 ```
 
 ---
@@ -346,16 +347,19 @@ optional, and a name that is missing or set to `None` keeps its default:
 `agent`, `agent_approval_rules`, `agent_authorize`, `agent_model`,
 `agent_model_settings`, `agent_models`, `agent_sensitive_components`,
 `agent_starters`, `breakpoints`, `chats`, `component_libraries`,
-`configure_layout`, `controls_position`, `data_chips`, `editor_class`,
+`configure_layout`, `controls_position`, `data_chips`, `database_url`, `deliveries`,
+`editor_class`,
 `editor_options`, `header_layout`, `home`, `home_dashboard`,
 `include_builtin_components`, `mcp_secret_env_vars`, `mcp_servers`,
 `mcp_stdio_commands`, `mcp_stdio_env`, `nav_variant`, `notifications`,
-`page_options`, `propagate_failures`, `sections`, `settings_class`,
-`suggest_questions`, `title`, `tool_authorize` and `trusted_proxies`.
+`page_options`, `propagate_failures`, `schedule_reports`, `sections`, `settings_class`,
+`suggest_questions`, `title`, `tool_authorize`, `trusted_proxies` and
+`user_groups_of`.
 
 `store` is read too, see [Custom dashboard store](#custom-dashboard-store), and
-so are the authorization names `group_claims`, `user_groups`, `resolve_groups`,
-`admin_groups` and `default_allow`, see
+so are the authorization names `group_claims`, `group_map`, `unmapped_groups`,
+`entra_graph`, `group_header`, `user_groups`, `resolve_groups`, `admin_groups`
+and `default_allow`, see
 [Manage Permissions](manage-permissions.md#project-level-configuration). Any
 other `FlowDashApp` parameter, such as `comments`, `audit_sink`, `data_overview`
 or `explore_agent`, is not read from `__init__.py`: set it on `FlowDashApp` or
@@ -366,7 +370,7 @@ Serve `build_routes` on every subpath, with the trailing-slash redirect:
 ```python
 import panel as pn
 
-from panel_flowdash import FlowDashApp
+from panel_flowdash.app import FlowDashApp
 from panel_flowdash.routing import trailing_slash_redirect
 
 pn.serve(
@@ -645,7 +649,7 @@ Next to those sits a chip linking to the report made from the dashboard, if
 there is one. On the right it has Ask, Edit, Refresh with the
 auto-refresh period (its tooltip says when the dashboard was last refreshed),
 Full screen and a menu of further actions. In edit mode the same row holds
-the save state, the Dataflow/Layout/Split tabs, Ask,
+the save state, **Dataflow**, **Layout**, **Show the dataflow beside**, Ask,
 Settings, Share (for admins), Discard, Save and Done. The search field
 shrinks to an icon button on a dashboard unless the window is very wide.
 

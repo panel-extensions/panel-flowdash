@@ -860,6 +860,54 @@ def _with_sources(store, monkeypatch, *calls):
     return _open(store, monkeypatch, explore_agent=_agent(*calls), components=WITH_FETCH)
 
 
+async def test_explore_checks_source_changes(store, monkeypatch):
+    app, _ = _with_sources(
+        store,
+        monkeypatch,
+        ("add_node", {"component": "P/srca", "name": "srca"}),
+        ("set_config", {"name": "srca", "config": {"value": "different"}}),
+    )
+    runner = app._agent_session.explore_runner
+    await runner.run("Change source")
+    assert str(runner.state.tool_calls["call-2"].result).startswith("Refused:")
+
+
+def test_explore_checks_source_changes_under_a_former_id(store, monkeypatch):
+    app, _ = _with_sources(store, monkeypatch)
+    ops = app._agent_session.explorations
+    ops.add_node("P/srca", name="srca")
+    monkeypatch.setattr(ops.editor, "_component_aliases", lambda: {"Old/srca": "P/srca"})
+    ops._item(ops.instance_id("srca"))["component_id"] = "Old/srca"
+    with pytest.raises(PermissionError, match="does not offer"):
+        ops._config_patch("srca", {"value": "different"})
+
+
+async def test_explore_approval_uses_its_own_nodes(store, monkeypatch):
+    from .test_agent_tools import WITH_FETCH
+
+    app, _ = _open(
+        store,
+        monkeypatch,
+        explore_agent=_agent(),
+        components=WITH_FETCH,
+        agent_sensitive_components=["T/query"],
+    )
+    session = app._agent_session
+    session.explorations.add_node("T/query", name="q")
+    policy = session.explore_runner.approval_policy
+    assert policy.requires_approval("set_config", {"name": "q", "config": {"sql": "select 1"}})
+
+
+def test_scratch_editor_inherits_placement_policy(explore):
+    ops, _ = explore
+    ops.editor.refuse_placement = lambda cid: "Disabled" if cid == "T/doubler" else None
+    scratch = ops._scratch_editor()
+    try:
+        assert scratch.refuse_placement("T/doubler") == "Disabled"
+    finally:
+        scratch.dispose()
+
+
 async def test_explore_adds_a_source_the_host_offers_as_it_is(store, monkeypatch):
     app, _ = _with_sources(
         store,

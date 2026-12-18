@@ -1,1 +1,11 @@
 :host { height: auto !important; flex: 0 0 auto !important; }
+:host(.fd-flush-map) .MuiPaper-root {
+  padding: 0;
+}
+:host(.fd-flush-map) .child-wrapper:not(:first-child) > * {
+  box-sizing: border-box;
+  padding-inline: 8px;
+}
+:host(.fd-flush-map) .child-wrapper:last-child:not(:first-child) > * {
+  padding-bottom: 8px;
+}

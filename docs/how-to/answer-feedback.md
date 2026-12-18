@@ -88,6 +88,10 @@ its `inputs` and `expected` mappings are merged into the exported case, so a
 host can name the fixture to run on or what the answer should contain:
 
 ```python
+from panel_flowdash import AssetStore
+from panel_flowdash.app import FlowDashApp
+
+
 def feedback_context(rating):
     return {
         "inputs": {"fixture": "sales"},
@@ -95,7 +99,9 @@ def feedback_context(rating):
         "tables": ["sales"],
     }
 
-FlowDashApp(..., feedback_context=feedback_context)
+app = FlowDashApp(
+    project_dir="my_project", store=AssetStore("my_project/assets.db"), feedback_context=feedback_context
+)
 ```
 
 It runs as the rating is stored, so keep it quick. A hook that fails is

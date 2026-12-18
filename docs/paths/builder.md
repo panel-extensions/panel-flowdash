@@ -11,18 +11,18 @@ minutes.
 
 ## 1. Open a dashboard in edit mode
 
-Open **Fleet Overview** and press **Edit** (or <kbd>E</kbd>). The top bar
-gains three tabs: **Dataflow**, the node graph; **Layout**, the tile grid
-viewers see; and **Split**, both side by side. Selecting a node or a tile
-opens the sidecar with its Settings, Spec, Data, Tile and History tabs.
-**Done** returns to view mode, which is also the preview.
+On the [running example](index.md), open **Fleet Overview** and press **Edit**
+(or <kbd>E</kbd>). **Dataflow** shows the node graph and **Layout** shows
+the tile grid. On a wide screen, **Show the dataflow beside** (<kbd>S</kbd>)
+shows both. Select a node or tile to open the inspector. Its tabs depend on
+what you picked. **Done** returns to view mode.
 
 See [Navigation](../how-to/serve-project.md#navigation) and
 [Layout & Sizing](../how-to/layout-and-sizing.md).
 
 ## 2. Read the graph
 
-On the Dataflow tab each component on the dashboard is a node with typed
+Choose **Dataflow**. Each component on the dashboard is a node with typed
 input and output ports, and each edge carries one output into one input.
 Click a port to see the value it carries. Values flow along the edges when
 they change, so picking a year range reruns every node downstream of the
@@ -34,17 +34,17 @@ behind this.
 ## 3. Add and configure a component
 
 The palette beside the canvas groups the project's components into data
-sources, transforms, views and widgets; <kbd>/</kbd> searches it. Drop
-*Manufacturers* onto the canvas and set its options in the sidecar's
-Settings tab. A component whose spec is code, SQL or a dict is edited in its
-Spec tab.
+sources, transforms, views and widgets; <kbd>/</kbd> searches it. Find
+**Manufacturers** and click it to add a second copy. In **Settings**, set
+**Top n** to 5. The tile needs a table before it can show the chart.
 
 See [The component palette](../how-to/register-components.md#the-component-palette)
 and [Configure Nodes](../how-to/configure-nodes.md#in-the-editor-and-on-disk).
 
 ## 4. Wire it and reshape values on the way
 
-Drag from an output port to an input port. The editor refuses a connection
+Drag from the `filtered` output of **Filter Turbines** to the `turbines`
+input of the new **Manufacturers** node. The editor refuses a connection
 whose types don't fit, a second source for the same input and a cycle. To
 pick a column, filter rows, sort or aggregate along the way, select the edge
 and add **Transform steps** instead of another component.
@@ -56,7 +56,7 @@ and [Transform Edges](../how-to/transform-edges.md#add-a-transform-in-the-editor
 ## 5. Let viewers filter
 
 Components marked as controls, such as the year range, sit in a row above the
-tiles. **Add filter** in that row adds a global filter on a column, which
+tiles. In **Layout**, **Add filter** in that row adds a global filter on a column, which
 filters every view whose data has it without any wiring. A chart that outputs
 a selection can drive the other views through a filter node.
 
@@ -65,9 +65,9 @@ See [Filter Dashboards](../how-to/filter-dashboards.md) and
 
 ## 6. Lay out the tiles
 
-On the Layout tab, drag tiles to reorder them and drag their edges to resize
-them. Each tile's Tile tab sets its frame and title, and the dashboard's
-settings choose whether tiles are framed at all and how the controls sit.
+In **Layout**, drag tiles by their top handles to reorder them. Drag the
+lower-right grip to resize a tile. The **Tile** tab sets its frame and title.
+Use the dashboard settings to choose the default frame and where controls sit.
 
 See [Arranging tiles](../how-to/layout-and-sizing.md#arranging-tiles) and
 [Tile frames](../how-to/layout-and-sizing.md#tile-frames).
@@ -82,14 +82,15 @@ See [Dashboard Settings and Refresh](../how-to/dashboard-settings.md#the-setting
 
 ## 8. Let a model read and decide
 
+This step is optional. Configure a model under **Admin** > **AI** first.
 A **Model** node, among the views in the palette, summarizes the table, chart
 or text wired into it, or answers a closed question about it. Its answer
 feeds a text tile or the report, and a **Gate** or **Route** node uses a
 decision to hold back what runs behind it. You choose how much of the data
 the model sees and cap what a run may cost.
 
-A **Tool** node calls one tool of the project's MCP servers or one the app
-registers, with its arguments typed in or wired from upstream, and can wait
+If the project offers tools, a **Tool** node calls an MCP tool or one the
+app registers, with its arguments typed in or wired from upstream, and can wait
 for your approval before each run.
 
 See [Model Nodes](../how-to/model-nodes.md),
@@ -98,11 +99,12 @@ See [Model Nodes](../how-to/model-nodes.md),
 
 ## 9. Write the report
 
-**Create report from this dashboard** makes a report asset from the
-dashboard, with its own copy of the dataflow and a document seeded from the
-dashboard's groups and tiles. In edit mode, write in place: headings, prose
-with live `{{ node.port }}` values, and blocks showing nodes, groups and
-questions, each change one undoable edit.
+Click **Save**, then **Done**. In **More actions**, choose **Create report
+from this dashboard**, then **Create report**. The report opens in edit mode
+with its own copy of the graph and a document based on the dashboard's
+groups and tiles. Add headings, prose with live `{{ node.port }}` values,
+or blocks showing nodes, groups and questions. Save the report before
+returning to the dashboard.
 
 See [Report](../how-to/enable-the-agent.md#report),
 [the report format](../reference/dashboard-yaml.md#report) and
@@ -110,7 +112,8 @@ See [Report](../how-to/enable-the-agent.md#report),
 
 ## 10. Ask for a change
 
-Choose **Ask** in edit mode and describe the change: "add a table of the ten
+With a [model configured](index.md), return to **Fleet Overview**, choose
+**Edit**, open **Ask** and describe the change: "add a table of the ten
 largest projects next to the map". Its edits land on your canvas as unsaved
 changes, outlined until your next request, and each request can be undone as
 a whole. Saving, deleting and sharing always ask you first.
@@ -122,8 +125,9 @@ and [The agent and its limits](../concepts/agent.md).
 
 **Save** (<kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>S</kbd>) stores the dashboard;
 if someone else saved it meanwhile, you are told rather than overwriting
-their work. Every edit is a version you can undo, across sessions. **Share**
-gives people or groups view or edit rights.
+their work. With history enabled, you can undo saved edits across sessions. On a
+[server with sign-in](../how-to/sign-in-and-invite.md), the owner can use
+**Share** to give other people or groups view or edit rights.
 
 See [Undo, redo and the edit history](../how-to/persist-dashboards.md#undo-redo-and-the-edit-history),
 [Concurrent edits](../how-to/persist-dashboards.md#concurrent-edits) and

@@ -26,7 +26,7 @@ or encrypted as the admin view stores them (see
         password: ${SMTP_PASSWORD}
         sender: FlowDash <reports@example.com>
       webhooks:
-        ops: {url: '${OPS_WEBHOOK_URL}'}
+        ops: {url: '${FLOWDASH_WEBHOOK_OPS}'}
 """
 
 from __future__ import annotations
@@ -46,7 +46,13 @@ from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 
 from panel_flowdash.project import Project, SectionError, current_section, register_section
-from panel_flowdash.secret_store import is_secret, resolve_secret
+from panel_flowdash.secret_store import (
+    SecretError,
+    check_scope,
+    is_secret,
+    resolve_secret,
+    valid_endpoint,
+)
 
 if t.TYPE_CHECKING:
     from panel_flowdash.export import ExportFile
@@ -164,7 +170,18 @@ def _text(value: t.Any, key: tuple, required: bool = False) -> str | None:
     return value
 
 
+def _resolve(value, scope):
+    if problem := check_scope(value, scope, ("SMTP_PASSWORD",) if scope == "SMTP" else ()):
+        raise DeliveryError(problem)
+    try:
+        return resolve_secret(value)
+    except SecretError as exc:
+        raise DeliveryError(str(exc)) from None
+
+
 def _secret(value: t.Any, key: tuple) -> t.Any:
+    if problem := check_scope(value, "SMTP", ("SMTP_PASSWORD",)):
+        raise SectionError(problem, key)
     if value is None or value == "" or is_secret(value):
         return value or None
     raise SectionError(
@@ -238,8 +255,10 @@ def load_delivery(section) -> DeliverySettings:
             raise SectionError("needs a `url`.", ("webhooks", name))
         url = hook["url"]
         if isinstance(url, str) and not url.startswith("${"):
-            if not url.startswith(("https://", "http://")):
+            if not valid_endpoint(url):
                 raise SectionError("is an http(s) URL.", ("webhooks", name, "url"))
+        elif problem := check_scope(url, "WEBHOOK"):
+            raise SectionError(problem, ("webhooks", name, "url"))
         elif not is_secret(url):
             raise SectionError("is an http(s) URL or a secret.", ("webhooks", name, "url"))
         webhooks[str(name)] = {"url": url}
@@ -365,6 +384,7 @@ class SMTPDelivery:
 
     def _connect(self) -> smtplib.SMTP:
         s = self.settings
+        password = _resolve(s.password, "SMTP") if s.username else None
         if s.security == "ssl":
             server: smtplib.SMTP = smtplib.SMTP_SSL(
                 s.host, s.port, timeout=TIMEOUT, context=ssl.create_default_context()
@@ -374,10 +394,6 @@ class SMTPDelivery:
             if s.security == "starttls":
                 server.starttls(context=ssl.create_default_context())
         if s.username:
-            password = resolve_secret(s.password) if s.password is not None else None
-            if s.password is not None and password is None:
-                server.close()
-                raise DeliveryError("The SMTP password cannot be read; enter it again.")
             server.login(s.username, password or "")
         return server
 
@@ -396,6 +412,11 @@ class SMTPDelivery:
             raise DeliveryError(f"The SMTP server {self.settings.host} refused: {error}") from None
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 class WebhookDelivery:
     """Posts a message as JSON (see :meth:`DeliveryMessage.to_json`) to a webhook's URL."""
 
@@ -405,17 +426,19 @@ class WebhookDelivery:
 
     def __call__(self, message: DeliveryMessage) -> None:
         """Post *message*; raises :class:`DeliveryError` on an error status or no answer."""
-        url = resolve_secret(self.url) if is_secret(self.url) else self.url
+        url = _resolve(self.url, "WEBHOOK") if is_secret(self.url) else self.url
         if not url:
             raise DeliveryError(f"The URL of webhook {self.name!r} cannot be read.")
-        if not str(url).startswith(("https://", "http://")):
+        if not valid_endpoint(url):
             raise DeliveryError(f"The URL of webhook {self.name!r} is not an http(s) URL.")
         body = json.dumps(message.to_json()).encode("utf-8")
         request = urllib.request.Request(
             url, data=body, method="POST", headers={"Content-Type": "application/json"}
         )
         try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+            with urllib.request.build_opener(_NoRedirect()).open(
+                request, timeout=TIMEOUT
+            ) as response:
                 status = response.status
         except urllib.error.HTTPError as error:
             error.close()
