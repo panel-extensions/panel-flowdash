@@ -155,6 +155,7 @@ def test_drag_and_resize_in_split_edit_the_band_picked_in_layout(page):
     wait_until(lambda: _order(grid.responsive_layouts.get("sm", [])) == [1, 0], page)
     expect(page.get_by_role("tab", name="Tile", selected=True)).to_be_visible()
     expect(page.get_by_text("Editing Tablet")).to_be_visible()
+    expect(_band_button(page, "Tablet")).to_have_attribute("aria-pressed", "true")
     expect(
         page.get_by_text("Width and height set here apply to the Desktop layout.")
     ).to_be_visible()
@@ -184,6 +185,7 @@ def test_leaving_split_preview_restores_dragging(page, reopen):
     preview = page.get_by_role("button", name="Preview the dashboard")
     preview.click()
     expect(page.get_by_text("Pane width")).to_be_visible()
+    expect(_band_button(page, "Desktop")).to_be_hidden()
     if reopen:
         split.click()
         expect(page.locator(".gutter")).to_have_count(0)
@@ -191,6 +193,7 @@ def test_leaving_split_preview_restores_dragging(page, reopen):
     else:
         preview.click()
     expect(page.get_by_text("Editing Desktop")).to_be_visible()
+    expect(_band_button(page, "Desktop")).to_be_visible()
     _swap(page, *(_tile(page, editor, i) for i in ids))
     wait_until(lambda: _order(editor._tile_grid.layout) == [1, 0], page, timeout=8000)
     assert editor._tile_grid.reference_width >= 1200

@@ -253,8 +253,9 @@ The grid's `breakpoints` divide the viewport into bands; the default `[768, 1200
 - The band containing `reference_width` is the main layout. Editing it changes the authored layout, `tile_layout`, however narrow the grid is on your screen: the grid keeps the tiles' widths relative to the row and never mistakes a narrow editor for a tablet.
 - Any other band is shown at a width inside it, framed, with the layout generated from the main one. Editing it saves a separate layout for that band in `responsive_layouts`, and **Reset to automatic** discards it again. Width and height set in the sidecar's **Tile** tab always apply to the main layout.
 
-The split view always arranges the main layout, fitted to the width of its
-pane.
+Split view edits the same screen size as *Layout*. Click **Preview** to see how
+the dashboard fits the pane's width. The picker returns when you turn off
+**Preview**.
 
 Custom layouts are stored in `responsive_layouts`, a mapping from band label to a list of tile entries. Each entry names its tile's node (`instance_id`) and records its position in the band (`index`), its width as a percentage of the row, its height in pixels and its visibility:
 
