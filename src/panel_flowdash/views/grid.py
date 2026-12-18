@@ -438,7 +438,9 @@ class Grid(SpecView):
 
     def __export__(self, ctx: t.Any) -> t.Any:
         """Export the gridded HoloViews plot as a static image via matplotlib."""
-        if self._error or self._hv_obj is None:
+        if self._error:
+            return ctx.failed()
+        if self._hv_obj is None:
             return None
         from panel_flowdash.export.build import _ViewReader
 

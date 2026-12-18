@@ -26,7 +26,8 @@ from panel_flowdash import (
     grid_default,
 )
 from panel_flowdash.agent.ops import DashboardOps
-from panel_flowdash.export.build import ExportContext
+from panel_flowdash.export.build import FAILED_TEXT, ExportContext
+from panel_flowdash.export.document import Placeholder
 from panel_flowdash.registry import register
 from panel_flowdash.views.deckgl import (
     BASEMAPS,
@@ -332,7 +333,7 @@ class TestGridView:
         assert view.__export__(ctx) is not None
         view.spec = {"variable": "nope"}
         assert view._error
-        assert view.__export__(ctx) is None
+        assert view.__export__(ctx) == Placeholder(FAILED_TEXT, node="grid")
         view.spec = {"variable": "temp", "x": "x", "y": "y"}
         assert view.__export__(ctx) is not None
         view.data = _sample_dataset().isel(x=slice(0, 0))
