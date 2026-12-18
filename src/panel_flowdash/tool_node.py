@@ -1301,7 +1301,7 @@ class Tool(_AutoRefresh, Viewer):
             self.param.update(running=False, waiting=False)
             if not self._disposed and self.key() != key:
                 self._check()
-                if self._result is None:
+                if self._key is not None and self._result is None:
                     self.stale = True
             else:
                 self._update_view()

@@ -263,7 +263,8 @@ async def test_on_change_runs_again_once_the_inputs_settle(calls, monkeypatch):
 
 
 @pytest.mark.parametrize("refresh", ["manual", "on_change"])
-async def test_input_changes_during_tool_call(calls, monkeypatch, refresh):
+@pytest.mark.parametrize("disconnect", [False, True])
+async def test_input_changes_during_tool_call(calls, monkeypatch, refresh, disconnect):
     monkeypatch.setattr(asyncio, "sleep", _fast_sleep(asyncio.sleep))
     service = _service(_tools(calls))
     call = service.call
@@ -279,10 +280,15 @@ async def test_input_changes_during_tool_call(calls, monkeypatch, refresh):
     tool = _tool(editor, node)
     task = tool._task if refresh == "on_change" else asyncio.create_task(tool.run())
     await asyncio.wait_for(started.wait(), 3)
-    editor._component_instances[source].subtype = "b"
+    if disconnect:
+        editor.disconnect_input(node, "data")
+    else:
+        editor._component_instances[source].subtype = "b"
     release.set()
     await task
-    if refresh == "manual":
+    if disconnect:
+        assert tool.key() is None and not tool.stale and tool.table is None
+    elif refresh == "manual":
         assert tool.stale and tool.table is None
     else:
         await _until(lambda: tool.table is not None)
