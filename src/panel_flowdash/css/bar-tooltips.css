@@ -5,7 +5,7 @@
 
 /* Only compact controls supply content. A tap must not leave a tooltip open. */
 @media (hover: hover) {
-  .MuiToggleButton-root:hover, .pa-toggle:hover,
+  .MuiToggleButton-root:hover:not(:focus), .pa-toggle:hover,
   :host(:hover) .MuiButton-root.Mui-disabled {
     &::after { content: var(--fd-tip, none); }
     &::before { content: var(--fd-arrow, none); }
