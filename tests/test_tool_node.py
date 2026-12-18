@@ -262,6 +262,52 @@ async def test_on_change_runs_again_once_the_inputs_settle(calls, monkeypatch):
     assert len(calls.args) == 2
 
 
+@pytest.mark.parametrize("refresh", ["manual", "on_change"])
+async def test_input_changes_during_tool_call(calls, monkeypatch, refresh):
+    monkeypatch.setattr(asyncio, "sleep", _fast_sleep(asyncio.sleep))
+    service = _service(_tools(calls))
+    call = service.call
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def delayed(*args, **kwargs):
+        started.set()
+        await release.wait()
+        return await call(*args, **kwargs)
+
+    monkeypatch.setattr(service, "call", delayed)
+    editor, source, node = _editor(service, refresh=refresh)
+    tool = _tool(editor, node)
+    task = tool._task if refresh == "on_change" else asyncio.create_task(tool.run())
+    await asyncio.wait_for(started.wait(), 3)
+    editor._component_instances[source].subtype = "b"
+    release.set()
+    await task
+    if refresh == "manual":
+        assert tool.stale and tool.table is None
+    else:
+        await _until(lambda: tool.table is not None)
+        assert len(calls.args) == 2
+        assert list(tool.table["kind"]) == ["b"] and not tool.stale
+
+
+@pytest.mark.parametrize("remove", [False, True])
+async def test_tool_refresh_after_held_load_or_removal(calls, monkeypatch, remove):
+    monkeypatch.setattr(asyncio, "sleep", _fast_sleep(asyncio.sleep))
+    editor, _, node = _editor(_service(_tools(calls)), refresh="on_change")
+    task = _tool(editor, node)._task
+    if remove:
+        editor.remove_component(node)
+        await asyncio.gather(task, return_exceptions=True)
+        assert not calls.args
+    else:
+        task.cancel()
+        with editor.holding_inputs():
+            editor.load_model(editor.to_model())
+        await editor.settle_held_inputs()
+        await _until(lambda: _tool(editor, node).table is not None)
+        assert len(calls.args) == 1
+
+
 def _fast_sleep(sleep):
     async def fast(delay, *args, **kwargs):
         return await sleep(min(delay, 0.01), *args, **kwargs)

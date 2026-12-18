@@ -700,6 +700,50 @@ def app_service(app: t.Any) -> ModelService:
 # --------------------------------------------------------------------------
 
 
+class _AutoRefresh:
+    """Debounce on the session loop, even when held inputs arrive from a worker."""
+
+    def __init__(self, **params):
+        self._disposed = False
+        self._calling = False
+        self._task: asyncio.Task | None = None
+        try:
+            self._loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self._loop = None
+        super().__init__(**params)
+
+    def _cancel_pending(self):
+        task, self._task = self._task, None
+        if task is not None and not task.done() and not task.get_loop().is_closed():
+            task.get_loop().call_soon_threadsafe(task.cancel)
+
+    def dispose(self):
+        self._disposed = True
+        self._cancel_pending()
+
+    def _schedule(self, delay: float):
+        if self._disposed or self._calling or not self.can_run or self.service is None:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            if self._loop is not None and not self._loop.is_closed():
+                self._loop.call_soon_threadsafe(self._schedule, delay)
+        else:
+            self._cancel_pending()
+            self._task = loop.create_task(self._debounced(delay))
+
+    async def _debounced(self, delay):
+        if delay:
+            await asyncio.sleep(delay)
+        if self._disposed or self._task is not asyncio.current_task():
+            return
+        self._task = None
+        if self.refresh == "on_change" or (self.refresh == "when_shown" and self._shown.shown):
+            await self._refresh()
+
+
 class _Plan(t.NamedTuple):
     """A run on the current inputs: its cache key, the message sent and the model asked.
 
@@ -831,7 +875,7 @@ def decision_html(decision: Decision) -> str:
     ],
     default_size={"height": 220},
 )
-class Model(Viewer):
+class Model(_AutoRefresh, Viewer):
     """A model call over the node's inputs, its answer published as text."""
 
     data = param.Parameter(default=None, doc="The table the model reads.")
@@ -985,8 +1029,6 @@ class Model(Viewer):
         self._result = ModelResult.from_data(self.output)
         if self._result is not None:
             self.text = self._result.text
-        self._task: asyncio.Task | None = None
-        self._asking = False
         self._prepared: _Plan | None = None
         self._estimate: float | None = None
         self._pending_rows: int | None = None
@@ -1106,13 +1148,14 @@ class Model(Viewer):
             self._update_view()
 
     def _check_inputs(self):
+        self._cancel_pending()
         self._prepared = prepared = self._prepare()
+        if self.decision is not None and (prepared is None or self.decision.key != prepared.key):
+            self.param.update(decision=None, table=None)
         self._estimate = None
         self._pending_rows = None
         if prepared is None:
             self.stale = False
-            if self.mode == "decide" and self._result is not None:
-                self.param.update(decision=None, table=None)
             return
         key = prepared.key
         if self._result is not None and self._result.key == key:
@@ -1173,24 +1216,14 @@ class Model(Viewer):
                 return
             self._schedule(0)
 
-    def _schedule(self, delay: float):
-        if not self.can_run or self.service is None:
+    async def _refresh(self):
+        plan = self._prepare()
+        if plan is None or self._prepared is None or plan.key != self._prepared.key:
             return
-        if self._asking:
-            # A request in flight is not cancelled, since it is billed anyway;
-            # the node checks its inputs again once the answer is in.
+        if self._result is not None and self._result.key == plan.key:
             return
-        if self._task is not None and not self._task.done():
-            self._task.cancel()
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
+        if plan.row_keys and len(self._unknown_rows(plan)) > self.confirm_above:
             return
-        self._task = loop.create_task(self._debounced(delay))
-
-    async def _debounced(self, delay: float):
-        if delay:
-            await asyncio.sleep(delay)
         await self.regenerate()
 
     def _use(self, result: ModelResult, store: bool):
@@ -1293,26 +1326,29 @@ class Model(Viewer):
         viewer, at a model's limit or over the node's cap, with the reason in
         ``message``.
         """
-        if self._asking:
+        if self._calling or self._disposed:
             return None
+        self._cancel_pending()
         prepared = self._prepare()
         if prepared is not None:
             hit = cached(prepared.key)
             if hit is not None:
                 self._use(hit, store=True)
                 return hit
-        self._asking = True
+        self._calling = True
         try:
             return await self._ask(prepared)
         except ModelRefused as exc:
+            if self._disposed or (prepared is not None and prepared.key != self.key()):
+                return None
             self.message = str(exc)
             if self.mode == "decide" and (self.stale or self._result is None):
                 # A gate behind a decision that could not be made applies its failure policy.
                 self.decision = Decision(self._question(), node=self._node_name(), error=str(exc))
             return None
         finally:
-            self._asking = False
-            if prepared is not None and self._prepared != prepared:
+            self._calling = False
+            if not self._disposed and prepared is not None and prepared.key != self.key():
                 self._check()
 
     def _refuse_unless_allowed(self, prepared: _Plan | None) -> tuple[ModelService, _Plan]:
@@ -1347,7 +1383,7 @@ class Model(Viewer):
                 f"{dollars(self.cost_cap)} per run."
             )
 
-    async def _ask(self, prepared: _Plan | None) -> ModelResult:
+    async def _ask(self, prepared: _Plan | None) -> ModelResult | None:
         service, prepared = self._refuse_unless_allowed(prepared)
         if self.mode == "decide":
             return await self._decide(service, prepared)
@@ -1364,6 +1400,8 @@ class Model(Viewer):
         finally:
             self.running = False
         result = ModelResult(**{**asdict(result), "key": key})
+        if self._disposed or key != self.key():
+            return result
         remember(result)
         self._use(result, store=True)
         return result
@@ -1372,10 +1410,9 @@ class Model(Viewer):
         logger.exception("A model node's request failed")
         from panel_flowdash.value_text import redact_secrets
 
-        self.message = f"The model could not answer: {redact_secrets(str(exc))}"
-        return ModelRefused(self.message)
+        return ModelRefused(f"The model could not answer: {redact_secrets(str(exc))}")
 
-    async def _decide(self, service: ModelService, plan: _Plan) -> ModelResult:
+    async def _decide(self, service: ModelService, plan: _Plan) -> ModelResult | None:
         """Answer the node's question about the whole input, or about each row not answered before."""
         question = self._question()
         if (reason := question.ready) is not None:
@@ -1435,7 +1472,9 @@ class Model(Viewer):
         elif provider is not None and cost is not None:
             # A provider that reports costs only on its answers is counted once it is done.
             service.record(plan.model_id or label, cost, node=context.node, provider=label)
-        if self.per_row:
+        if self._disposed or plan.key != self.key():
+            return None
+        if unknown is not None:
             new = {plan.row_keys[i]: a for i, a in zip(unknown, answers, strict=True)}
             for k, a in new.items():
                 remember_answer(k, a)
