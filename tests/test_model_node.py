@@ -1,7 +1,10 @@
 """Model nodes: the answer cache, staleness, refresh policies, spend limits and who may run them."""
 
 import asyncio
+import datetime as dt
 import getpass
+from decimal import Decimal
+from types import SimpleNamespace
 
 import pandas as pd
 import panel as pn
@@ -11,8 +14,9 @@ from panel.viewable import Viewer
 
 pytest.importorskip("pydantic_ai")
 
-from pydantic_ai.messages import ModelResponse, TextPart
+from pydantic_ai.messages import ModelRequestAttempt, ModelResponse, TextPart
 from pydantic_ai.models.function import FunctionModel
+from pydantic_ai.usage import RequestUsage
 
 from panel_flowdash import model_node, register
 from panel_flowdash.ai import ModelEntry, UsageLedger
@@ -545,9 +549,45 @@ async def test_an_anonymous_viewer_cannot_spend_under_a_per_person_limit(calls):
     assert calls.messages == []
 
 
-def test_the_cost_of_a_response_is_priced_from_its_usage():
-    from pydantic_ai.usage import RequestUsage
+@pytest.mark.parametrize("limit", ["monthly_limit", "person_limit"])
+@pytest.mark.parametrize(("price", "expected"), [(None, 0.75), (Decimal("0.25"), 1.0)])
+async def test_billed_attempts_count_towards_limits(tmp_path, monkeypatch, limit, price, expected):
+    monkeypatch.setattr(model_node, "response_cost", REAL_RESPONSE_COST)
 
+    def respond(messages, info):
+        attempt = ModelRequestAttempt(
+            model_name="fn:luna",
+            outcome="rejected",
+            timestamp=dt.datetime.now(dt.UTC),
+            duration=dt.timedelta(seconds=1),
+            usage=RequestUsage(cost=Decimal("0.75")),
+        )
+        return ModelResponse(
+            parts=[TextPart("Answer")], usage=RequestUsage(cost=price), failed_attempts=[attempt]
+        )
+
+    path = tmp_path / "usage.json"
+    service = _service(respond, ledger=UsageLedger(path), **{limit: 1.0})
+    service.ledger.add("fn:luna", 0.25, user=ME)
+    answer = await service.ask("fn:luna", "", "Question")
+
+    assert answer.cost == expected
+    ledger = UsageLedger(path)
+    assert ledger.spent("fn:luna") == ledger.person_spent("fn:luna", ME) == 0.25 + expected
+    assert service.plan("fn:luna")[0] is None
+
+
+def test_a_negative_retry_cost_cannot_reduce_the_total(monkeypatch):
+    monkeypatch.setattr(model_node, "response_cost", REAL_RESPONSE_COST)
+    messages = [
+        ModelResponse(parts=[], usage=RequestUsage(cost=Decimal(price)))
+        for price in ("1", "-0.25")
+    ]
+    with pytest.raises(ValueError, match="non-negative"):
+        model_node.result_cost(SimpleNamespace(new_messages=lambda: messages))
+
+
+def test_the_cost_of_a_response_is_priced_from_its_usage():
     pytest.importorskip("genai_prices")
     response = ModelResponse(
         parts=[TextPart("x")],

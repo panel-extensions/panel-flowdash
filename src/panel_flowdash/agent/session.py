@@ -1283,11 +1283,10 @@ class _Budget(AbstractCapability):
         return request_context
 
     async def after_model_request(self, ctx, *, request_context, response):
-        from panel_flowdash.model_node import response_cost
+        from panel_flowdash.model_node import response_costs
 
-        for attempt in getattr(response, "failed_attempts", None) or ():
-            self.ledger.add(self.entry.id, response_cost(attempt), user=self.user)
-        self.ledger.add(self.entry.id, response_cost(response), user=self.user)
+        for cost in response_costs(response):
+            self.ledger.add(self.entry.id, cost, user=self.user)
         return response
 
 
