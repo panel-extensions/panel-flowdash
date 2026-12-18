@@ -134,14 +134,16 @@ status and who got it, with who was left out and why ("no email address",
 
 `FlowDashApp.deliveries` adds channels by name. Each is a callable taking a
 `panel_flowdash.delivery.DeliveryMessage`, sync or async, that raises to
-report a failure. A Slack poster:
+report a failure. For example, install `httpx` and set `SLACK_WEBHOOK_URL`
+to post to Slack:
 
 ```python
 import os
 
 import httpx
 
-from panel_flowdash import FlowDashApp
+from panel_flowdash import AssetStore
+from panel_flowdash.app import FlowDashApp
 
 def slack(message):
     httpx.post(
@@ -150,7 +152,7 @@ def slack(message):
         timeout=30,
     ).raise_for_status()
 
-FlowDashApp(project_dir="my-project", deliveries={"slack": slack})
+app = FlowDashApp(project_dir="my_project", store=AssetStore("my_project/assets.db"), deliveries={"slack": slack})
 ```
 
 Under `flowdash serve`, define the mapping in the project's `__init__.py`

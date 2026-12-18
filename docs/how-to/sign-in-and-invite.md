@@ -31,13 +31,13 @@ it keeps in the cookie. Make the last two once and keep them with your other
 secrets; every process of a deployment needs the same values.
 
 ```bash
-export PANEL_OAUTH_KEY=<client id>
-export PANEL_OAUTH_SECRET=<client secret>
+export PANEL_OAUTH_KEY="<client id>"
+export PANEL_OAUTH_SECRET="<client secret>"
 export PANEL_COOKIE_SECRET=$(python -c "import secrets; print(secrets.token_urlsafe(32))")
 export PANEL_OAUTH_ENCRYPTION=$(python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
 
 flowdash serve my_project --oauth-provider google \
-  --oauth-redirect-uri https://<host>/login
+  --oauth-redirect-uri "https://<host>/login"
 ```
 
 `PANEL_OAUTH_PROVIDER=google` works in place of `--oauth-provider`, which is

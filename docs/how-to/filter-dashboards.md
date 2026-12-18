@@ -46,10 +46,12 @@ which keeps the corner free so a long heading wraps beside the notes rather
 than running under them:
 
 ```python
+import panel as pn
+
 from panel_flowdash import VIEW_HEADING_CLASS, VIEW_HEADING_STYLESHEET
 
 heading = pn.Column(
-    pn.ui.Typography(title, variant="subtitle2"),
+    pn.ui.Typography("Sales by region", variant="subtitle2"),
     css_classes=[VIEW_HEADING_CLASS],
     stylesheets=[VIEW_HEADING_STYLESHEET],
 )
@@ -175,7 +177,7 @@ from panel_flowdash import request_filters
 
 
 class SalesTable(Viewer):
-    ...
+    table = param.String(default="sales")
 
     @param.depends("table", watch=True)
     def _on_table(self):

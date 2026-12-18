@@ -1,24 +1,23 @@
 # Learning Paths
 
-FlowDash serves four kinds of people, and each needs a different slice of
-these docs. Pick the path that matches what you do. Each one takes about ten
-minutes to read, lists its steps in order and links to the how-to guides
-that hold the details, so you can stop at any step and come back later.
-
-All four paths use the same project, the
-[Wind Energy Explorer](../examples/wind-energy.md), which ships with
-FlowDash and runs offline:
+Start with [Wind Energy Explorer](../examples/wind-energy.md). It includes
+three dashboards and their data. With Python 3.12 or newer and Git, run:
 
 ```bash
-pip install "panel-flowdash[agent]" "pydantic-ai-slim[openai]"
-git clone https://github.com/panel-extensions/panel-flowdash
-flowdash serve panel-flowdash/examples/wind_energy
+python -m pip install panel-flowdash
+git clone --depth 1 https://github.com/panel-extensions/panel-flowdash.git
+cd panel-flowdash
+flowdash serve examples/wind_energy --address 127.0.0.1
 ```
 
-Asking questions needs a model. Set one before serving, for example
-`export FLOWDASH_AGENT_MODEL=openai:<model>` with `OPENAI_API_KEY`; see
-[Enable the AI Agent](../how-to/enable-the-agent.md#install-and-choose-a-model).
-Without one, everything except Ask and the assistant works as described.
+Open `http://localhost:5006`. All paths below use the repository root as the
+working directory. Leave the server running, or stop it with Ctrl+C before
+changing its configuration and running the last command again.
+
+**Optional: ask a question or edit with a model.** Before starting the server,
+[install the agent and choose a model](../how-to/enable-the-agent.md#install-and-choose-a-model).
+The wind project doesn't supply a model, MCP tools or a report. You can still
+build a dashboard and [create a report](builder.md#9-write-the-report) by hand.
 
 <div class="grid cards" markdown>
 

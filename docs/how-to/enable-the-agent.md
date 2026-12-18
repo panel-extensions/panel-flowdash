@@ -19,11 +19,12 @@ whose components it builds on. The agent also needs the `agent` extra, which add
 pip install "panel-flowdash[agent]" "pydantic-ai-slim[openai]"
 ```
 
-Name the model in the environment and serve the project as usual:
+Set your provider key and model before starting the server. Replace the
+example values with your own:
 
 ```bash
-export OPENAI_API_KEY=...
-export FLOWDASH_AGENT_MODEL=openai:<model>
+export OPENAI_API_KEY="your-api-key"
+export FLOWDASH_AGENT_MODEL="openai:gpt-6-luna"
 flowdash serve my_project/
 ```
 
@@ -32,8 +33,8 @@ needs its client; for [OpenRouter](https://openrouter.ai), for example:
 
 ```bash
 pip install "panel-flowdash[agent]" "pydantic-ai-slim[openrouter]"
-export OPENROUTER_API_KEY=...
-export FLOWDASH_AGENT_MODEL=openrouter:anthropic/<model>
+export OPENROUTER_API_KEY="your-api-key"
+export FLOWDASH_AGENT_MODEL="openrouter:openai/gpt-6-luna"
 ```
 
 An admin can also add providers, keys and models in the browser, under Admin, AI
@@ -62,7 +63,7 @@ or repeat `--agent-model` on the command line (it also takes a comma-separated l
 which overrides the project's `agent_model`, `agent_models` and an `agent` model string:
 
 ```bash
-flowdash serve my_project/ --agent-model "openai:<model>=Fast" --agent-model anthropic:<model>
+flowdash serve my_project/ --agent-model "openai:<model>=Fast" --agent-model "anthropic:<model>"
 ```
 
 or set `agent_models` in the project's `__init__.py` (or on `FlowDashApp`), where a
@@ -176,8 +177,8 @@ a request runs on it. `explore_agent_factory` does the same for the Explore view
 otherwise gets the default Explore agent on the same model:
 
 ```python
-from panel_flowdash import FlowDashApp
 from panel_flowdash.agent import create_agent, create_explore_agent
+from panel_flowdash.app import FlowDashApp
 
 
 def build_assistant(model, choice):
@@ -225,8 +226,8 @@ those are built: its defaults, a factory's, or one passed as `agent`.
 ```python
 from pydantic_ai import FunctionToolset
 
-from panel_flowdash import FlowDashApp
 from panel_flowdash.agent import AgentTools
+from panel_flowdash.app import FlowDashApp
 
 FlowDashApp.build_routes(
     "my_project/",
@@ -388,8 +389,9 @@ def agent_starters(context):
 the Explore feed left of the dashboard or the report, which stay on screen beside it.
 Drag its right edge to resize it, from 320 pixels to half the window; the width is
 remembered by the browser, and the feed keeps to half the window as the window narrows.
-In edit mode Ask opens the assistant's drawer instead, resized within the same bounds and
-kept to half the window as it narrows.
+In edit mode Ask opens the assistant's drawer instead. In **Ask**, choose
+**Explore** to ask about the data or **Edit** to change the open dashboard
+or report. The label above the conversation tells you which one you are working on.
 Edit mode starts with Ask as view mode left it, and Done gives view mode back its own
 Ask: the feed comes back if it was open before, whatever happened to the assistant
 meanwhile, and opening the assistant in edit mode or from the command palette never
@@ -419,7 +421,7 @@ made?**. While the feed is shown the drawer stays closed, and an approval the Ex
 agent asks for is answered in the feed. An approval waiting on the surface out of sight
 shows a notice whose Review button brings it back, and leaving Explore with an approval
 of the drawer's pending opens the drawer on it. People who may only view the dashboard get the feed
-without the question box and without **Add to dashboard**.
+without the question box or the option to add answers.
 
 In the feed, and on a chat's page, an approval shows the tool (for an MCP tool, its server
 and name), why the project asks, and the arguments, with an argument that names one of the
@@ -449,7 +451,7 @@ their nodes changes a copy of it, and of the earlier nodes it is built from, nam
 a dashboard node it is built on changed or was removed since, and keeps showing that
 node's last output once it is removed. Answers last as long as the session.
 
-**Add to dashboard** on an answer's card copies the answer and the nodes it is built from
+**Add to this dashboard** on an answer's card copies the answer and the nodes it is built from
 onto the dashboard, connected to the dashboard nodes it reads. A node the dashboard
 already has, with the same component, config and inputs, is reused, and a name the
 dashboard uses for another node gets a `_2` suffix. Only the answer's tile is placed on
@@ -457,7 +459,7 @@ the grid. The copy is one turn of the Explore request, with its question, and on
 Undo; the card then says "On dashboard as `name`", and **Show** goes to the dashboard and
 marks the tile. When the dashboard shows that answer already, nothing is added and the
 card says "Already on dashboard as `name`". A failed addition takes back what it wrote.
-On a standalone report the button reads **Add to report**: the answer's nodes go into the
+On a standalone report the button reads **Add to this report**: the answer's nodes go into the
 report's graph the same way, and a block showing the answer is appended to the end of the
 report document; the card then says "In report as `name`". The component palette does the
 same on a report, so a component added there is shown as a block at the end.
@@ -650,13 +652,16 @@ sometimes:
 
 The operations are plain Python, so they also work without the default agent or
 without a page. `DashboardOps` edits through any `FlowDash` editor with that
-editor's rights:
+editor's rights. Run this from the repository root after serving the
+[Wind Energy Explorer](../examples/wind-energy.md) once as your local user:
 
 ```python
-from panel_flowdash import FlowDash
+from panel_flowdash import FlowDash, resolve_identity
 from panel_flowdash.agent import DashboardOps
 
-editor = FlowDash("my_project/", store="assets.db", user="alice")
+editor = FlowDash(
+    "examples/wind_energy", store="examples/wind_energy/assets.db", user=resolve_identity().user
+)
 ops = DashboardOps(editor)
 # Refuses while the editor has unsaved changes, unless discard=True.
 ops.open_dashboard("wind-overview")

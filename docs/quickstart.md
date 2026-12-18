@@ -1,20 +1,22 @@
 # Quickstart
 
-Get a FlowDash project running with two wired components and a CLI-served
-dashboard. By the end of this page you will have a working dataflow app.
+Connect a company selector to a heading. When you select a different company,
+the heading updates without a page reload. You need Python 3.12 or newer.
 
 ## Install
 
 ```bash
-pip install panel-flowdash
+python -m pip install panel-flowdash
 ```
 
-panel-flowdash needs Python 3.12 or newer and Panel 1.12 or newer.
+This installs Panel too. You can follow the whole quickstart without a model
+or an API key.
 
 ## Create a project
 
 FlowDash expects a directory with section folders containing Python modules.
-Each module exports an `app` object decorated with `@register`:
+Create the following folders and files. Leave `__init__.py` empty. The other
+two modules each export a function named `app` decorated with `@register`:
 
 ```
 my_project/
@@ -56,7 +58,7 @@ def app(config):
     import panel as pn
 
     def title(company):
-        return f"## Revenue chart for {company}"
+        return f"## Revenue for {company}"
 
     return pn.pane.Markdown(pn.bind(title, config.param.company))
 ```
@@ -68,7 +70,7 @@ it: assigning the widget's `value` parameter, rather than its current value,
 keeps the output following the selection. An input is read the same way, here
 through `config.param.company` so the Markdown updates whenever a new value
 arrives. When the two are wired together, picking a company in the selector
-updates the chart.
+updates the heading in the Company Chart tile.
 
 Until the chart's `company` input receives a value its tile shows a "This tile
 needs company" placeholder, because inputs are required by default. See
@@ -77,18 +79,23 @@ needs company" placeholder, because inputs are required by default. See
 ## Serve
 
 ```bash
-flowdash serve my_project/
+flowdash serve my_project/ --address 127.0.0.1
 ```
 
-This scans `my_project/`, discovers the two components, builds the application,
-and serves it on port 5006. Open `http://localhost:5006` in your browser,
-create a dashboard, drop both components onto the wiring canvas and drag from
-the selector's `company` output to the chart's `company` input.
+Run that command from the directory containing `my_project`. Leave the server
+running and open `http://localhost:5006`.
+
+1. On Home, choose **New**, then **Dashboard**. Enter a name and click **Create dashboard**.
+2. Choose **Dataflow**. In the component palette, click **Company Selector** and **Company Chart** to add them to the canvas.
+3. Zoom out with **−** if needed so you can see both nodes. Drag from the `company` output on the right of **Company Selector** to the `company` input on the left of **Company Chart**.
+4. Choose **Layout**. Change **Company** from **ACME** to **Globex** and look for **Revenue for Globex**.
+5. Click **Save**, then **Done**. Reopen the dashboard from **Home** to see the saved connection.
 
 ## Wire it in Python
 
 The same dashboard can be built without the browser, which is also how you
-would test it. `FlowDash` scans the project the way `flowdash serve` does:
+would test it. Run this from the directory containing `my_project`. It uses
+an in-memory store, so it leaves the dashboard you just saved alone:
 
 ```python
 from panel_flowdash import FlowDash, MemoryAssetStore
@@ -109,7 +116,7 @@ can do from code.
 1. `build_registry()` imports each module and extracts `@register` metadata.
 2. `build_component_specs()` creates typed port definitions for each component.
 3. `DataflowGraph` manages wiring between component node states.
-4. `AssetStore` persists the layout to `my_project/assets.db`.
+4. On the server, **Save** writes the layout and connections to `my_project/assets.db`.
 
 ## Next steps
 
