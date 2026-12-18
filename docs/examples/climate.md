@@ -19,7 +19,7 @@ Choose **More actions**, **Report**. **How much warmer have our cities got?** co
 
 ![The report compares two periods and shows annual temperature differences against the same baseline](../assets/images/climate-report.webp)
 
-## Build on the example
+## What it shows
 
 The [dashboard YAML](https://github.com/panel-extensions/panel-flowdash/blob/main/examples/climate/_dashboards/city-climate.yaml) uses [global filters](../how-to/filter-dashboards.md), built-in views and a [report with live values](../reference/dashboard-yaml.md#report). Try changing the frost card to count wet days: replace `column: frost_days` with `column: wet_days` and update the label and caption. A wet day has at least 1 mm of precipitation.
 
