@@ -594,6 +594,17 @@ class SQLAssetStore(BaseAssetStore):
             row = conn.execute(
                 self.db.lock(self._assets, c.asset_id == dashboard.asset_id)
             ).first()
+            if dashboard._expected_metadata is not None:
+                dashboard._check_metadata(
+                    None
+                    if row is None
+                    else (
+                        row.user_id,
+                        row.title,
+                        Permission.from_dict(json.loads(row.permission_json)),
+                        None,
+                    )
+                )
             revision = check_revision(dashboard, None if row is None else row.revision)
             model_json = json.dumps({**data, "revision": revision})
             now = _now()

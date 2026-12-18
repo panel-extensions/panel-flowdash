@@ -2029,11 +2029,14 @@ class Inspector(Viewer):
             return pn.Column(caption, holder, margin=0, sizing_mode="stretch_width")
         draft = None
         if spec.check_config is not None:
-            draft = ConfigDraft(editor, instance_id, self._check_runs, self._check_results)
+            draft = editor._pending_edits.get(instance_id) or ConfigDraft(
+                editor, instance_id, self._check_runs, self._check_results
+            )
             draft.on_result = partial(self._set_config_status, draft)
             self._draft = draft
             # A node placed from the palette or gallery has not been checked yet.
-            draft.show_current()
+            if not draft.busy:
+                draft.show_current()
         if spec.config_editor is not None:
             type_key = spec.component_id.replace("/", "__")
             node_type = editor._flow.node_types.get(type_key) or {}
@@ -2210,10 +2213,13 @@ class Inspector(Viewer):
         body = pn.Column(*self._body)
         return any(field.unsent for field in (*body.select(CodeField), *body.select(SpecEditor)))
 
-    async def settle(self) -> None:
-        """Wait for the config check of an edit in the form shown, so a save includes it."""
-        if self._draft is not None:
-            await self._draft.settle()
+    async def settle(self) -> bool:
+        """Wait for all pending edits, including forms no longer on screen."""
+        while self.editor._pending_edits:
+            for draft in list(self.editor._pending_edits.values()):
+                if not await draft.settle() or draft._pending:
+                    return False
+        return True
 
     def _watch_choices(self, instance_id, spec, config_state, edited, names, holder):
         """Offer the node's config choices in *holder*'s form, asking again as its inputs or config change."""

@@ -1,5 +1,6 @@
 """Decide mode, gates, routes, row gates and lazy evaluation behind a closed gate."""
 
+import asyncio
 import getpass
 import json
 
@@ -218,7 +219,7 @@ async def test_nothing_behind_a_closed_gate_runs():
     _i(editor, source).subtype = "a"
     assert RUNS == []
     skipped = editor.graph.skipped(first)
-    assert skipped is not None and "0.32" in skipped.reason
+    assert skipped is not None and "no decision yet" in skipped.reason
     assert editor.graph.skipped(second) == skipped
 
 
@@ -545,6 +546,82 @@ async def test_per_row_decisions_add_columns_and_ask_only_about_new_rows():
     _i(editor, source).subtype = "b"
     assert len(provider.requests) == 2
     assert list(model.table.gene) == ["KRAS", "NKX2-1"] and not model.stale
+
+
+async def test_debounce_rechecks_confirmation(monkeypatch):
+    monkeypatch.setattr(model_node, "DEBOUNCE", 0)
+    provider = Provider()
+    editor, source, node = _editor(
+        _service(provider), question="Pass?", per_row=True, confirm_above=2, refresh="on_change"
+    )
+    model = _i(editor, node)
+    _i(editor, source).subtype = "a"
+    scheduled = model._task
+    _i(editor, source).subtype = "All"
+    await asyncio.gather(scheduled, return_exceptions=True)
+    assert not provider.requests
+    await model.regenerate()
+    assert len(provider.requests[0].items) == 4
+
+
+async def test_stale_decision_closes_gate_before_new_rows_run():
+    editor, source, node = _editor(_service(Provider()), question="Pass?")
+    gate, _, _ = _gated(editor, source, node)
+    model = _i(editor, node)
+    await model.regenerate()
+    assert _i(editor, gate).state == "open"
+    RUNS.clear()
+    _i(editor, source).subtype = "b"
+    assert not RUNS
+    assert model.decision is None and model.stale
+    await model.regenerate()
+    assert len(RUNS) == 2
+
+
+@pytest.mark.parametrize("change", ["rows", "to_rows", "to_whole", "remove"])
+async def test_late_decision_does_not_replace_current_output(change):
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def delayed(request):
+        started.set()
+        await release.wait()
+        return Provider()(request)
+
+    editor, source, node = _editor(
+        _service(delayed), question="Pass?", per_row=change == "to_whole"
+    )
+    model = _i(editor, node)
+    run = asyncio.create_task(model.regenerate())
+    await asyncio.wait_for(started.wait(), 3)
+    if change == "rows":
+        _i(editor, source).subtype = "a"
+    elif change == "remove":
+        editor.remove_component(node)
+    else:
+        model.per_row = not model.per_row
+    release.set()
+    await run
+    assert model.decision is None and model.table is None
+
+
+@pytest.mark.parametrize("remove", [False, True])
+async def test_model_refresh_after_held_load_or_removal(monkeypatch, remove):
+    monkeypatch.setattr(model_node, "DEBOUNCE", 0)
+    provider = Provider()
+    editor, _, node = _editor(_service(provider), question="Pass?", refresh="on_change")
+    if remove:
+        task = _i(editor, node)._task
+        editor.remove_component(node)
+        await asyncio.gather(task, return_exceptions=True)
+        assert not provider.requests
+    else:
+        _i(editor, node)._task.cancel()
+        with editor.holding_inputs():
+            editor.load_model(editor.to_model())
+        await editor.settle_held_inputs()
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert len(provider.requests) == 1
 
 
 async def test_a_large_per_row_run_waits_to_be_started_and_respects_the_row_cap(monkeypatch):

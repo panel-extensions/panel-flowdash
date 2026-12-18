@@ -678,6 +678,26 @@ class TestInspectorDraft:
         await ops.set_config_async(ops.nodes()[0]["name"], {"rows": 4})
         assert form.object.rows == 4
 
+    @pytest.mark.parametrize("replace", ["load", "re-add"])
+    async def test_a_passing_check_cannot_edit_a_replacement(self, editor, replace):
+        query = editor.add_component(QUERY, instance_id="query")
+        form = self._form(editor, query)
+        await _checked(editor)
+        draft = editor._inspector._draft
+        form._widgets["sql"].value = "SELECT 42 SLOW"
+        await _check_started("SELECT 42 SLOW")
+        if replace == "load":
+            model = editor.to_model()
+            model.items[0].config["sql"] = "SELECT 77"
+            editor.load_model(model)
+        else:
+            editor.remove_component(query)
+            editor.add_component(QUERY, instance_id=query, config={"sql": "SELECT 77"})
+        assert await draft.settle(5)
+        assert editor.graph.get_config_state(query).sql == "SELECT 77"
+        if replace == "load":
+            assert not editor.dirty
+
     async def test_the_latest_edit_wins(self, editor):
         query = editor.add_component(ASYNC)
         runs = {}

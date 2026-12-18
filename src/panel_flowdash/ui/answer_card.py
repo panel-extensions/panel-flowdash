@@ -21,7 +21,6 @@ import typing as t
 
 import panel as pn
 import param
-from panel.custom import JSComponent
 from panel.viewable import Viewable
 from panel_agents import AnswerAction, AnswerCard as _BaseAnswerCard
 from panel_agents.components.answer_card import (
@@ -38,7 +37,7 @@ from panel_agents.components.answer_card import (
 
 from panel_flowdash.ui._material import Reveal
 from panel_flowdash.ui.add_to_menu import AddTarget, AddToMenu
-from panel_flowdash.ui.compiled import AssetSheet, AssetStylesheets
+from panel_flowdash.ui.compiled import AssetSheet, AssetStylesheets, CompiledJSComponent
 from panel_flowdash.ui.controls_bar import STICKY_CLASS
 from panel_flowdash.util import run_locked
 from panel_flowdash.value_text import is_plain, safe_frame, safe_str
@@ -225,77 +224,10 @@ def card_time(timestamp: float | None) -> str:
 # ----------------------------------------------------------------------
 
 
-class SlotBridge(JSComponent):
+class SlotBridge(CompiledJSComponent):
     """Forward hover and focus on the card's primary button to Explore's DropSlot."""
 
     text = param.String(default="")
-
-    _esm = """
-    export function render({el, model}) {
-      let current = null
-      const dispatch = (show) => {
-        if (!show || model.text) {
-          window.dispatchEvent(new CustomEvent("fd-answer-slot", {detail: {text: model.text, show}}))
-        }
-      }
-      const onEnter = () => dispatch(true)
-      const onLeave = () => dispatch(false)
-      const events = [
-        ["pointerenter", onEnter],
-        ["pointerleave", onLeave],
-        ["focusin", onEnter],
-        ["focusout", onLeave],
-      ]
-      const detach = () => {
-        if (current) {
-          for (const [name, fn] of events) current.removeEventListener(name, fn)
-          current = null
-        }
-      }
-      const findRoot = () => {
-        let root = el.getRootNode()
-        while (root && root.host) {
-          if (root.querySelector(".pa-answer-card-inner")) return root
-          root = root.host.getRootNode()
-        }
-        return null
-      }
-      const bind = () => {
-        const root = findRoot()
-        const btn = model.text && root ? root.querySelector(".pa-answer-card-primary") : null
-        if (btn === current) return
-        detach()
-        if (btn) {
-          current = btn
-          for (const [name, fn] of events) current.addEventListener(name, fn)
-        }
-      }
-      let observer = null
-      let observed = null
-      const sync = () => {
-        const root = findRoot()
-        const target = root ? (root.querySelector(".pa-answer-card-footer") ?? root) : null
-        if (target && target !== observed) {
-          observer?.disconnect()
-          observer = new MutationObserver(bind)
-          observer.observe(target, {childList: true, subtree: true})
-          observed = target
-        }
-        bind()
-        if (!model.text) dispatch(false)
-      }
-      queueMicrotask(sync)
-      model.on("after_layout", sync)
-      model.on("text", sync)
-      model.on("remove", () => {
-        observer?.disconnect()
-        observer = null
-        observed = null
-        detach()
-        dispatch(false)
-      })
-    }
-    """
 
 
 class AnswerCard(AssetStylesheets, _BaseAnswerCard):

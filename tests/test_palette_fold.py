@@ -121,7 +121,7 @@ def test_drag_guard_covers_every_kind_of_drag():
         ".fd-report-handle",
         "[draggable='true']",
     } <= set(HANDLES)
-    assert json.dumps(list(HANDLES)) in DragGuard._esm
+    assert DragGuard().get_root().data.esm_constants["handles"] == HANDLES
 
 
 def test_the_editor_holds_one_drag_guard():

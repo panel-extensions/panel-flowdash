@@ -40,6 +40,7 @@ from panel_flowdash.asset_store import (
     MemoryAssetStore,
 )
 from panel_flowdash.audit import AuditTrail
+from panel_flowdash.auth import Permission
 from panel_flowdash.command import main
 from panel_flowdash.command.serve import _resolve_store
 from panel_flowdash.database import DATABASE_ENV, database_config
@@ -350,6 +351,24 @@ def test_a_server_connection_times_out(monkeypatch):
     assert seen[0]["connect_args"] == {"connect_timeout": sql_store.CONNECT_TIMEOUT}
     assert "connect_timeout" not in seen[1].get("connect_args", {})
     assert seen[2]["connect_args"] == {"connect_timeout": 3}
+
+
+@pytest.mark.parametrize("change", ["rename", "share", "transfer"])
+def test_save_checks_metadata_even_when_the_revision_is_unchanged(sql_database, change):
+    store = SQLAssetStore(sql_database)
+    model = store.create_asset("ada", "Sales")
+    model._expected_metadata = model._metadata()
+    if change == "rename":
+        store.rename_asset("ada", model.asset_id, "New sales")
+    elif change == "share":
+        store.set_permission(model.asset_id, Permission.from_spec(allow_users=["bob"]))
+    else:
+        store.set_owner(model.asset_id, "bob")
+    updated = store.get_asset(model.asset_id)
+    assert updated.revision == model.revision
+    with pytest.raises(AssetConflictError):
+        store.save_asset(model)
+    assert store.get_asset(model.asset_id) == updated
 
 
 def test_a_save_based_on_an_old_revision_is_refused(sql_database):

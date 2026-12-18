@@ -298,7 +298,7 @@ class GalleryBrowser(CompiledComponent):
 
     _bundle = DIST_PATH / "GalleryBrowser.bundle.js"
 
-    _esm = "gallery_browser.jsx"
+    _esm = pathlib.Path(__file__).with_name("gallery_browser.jsx")
 
     def __init__(self, **params):
         params.setdefault("sizing_mode", "stretch_both")

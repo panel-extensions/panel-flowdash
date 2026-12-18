@@ -30,7 +30,6 @@ from dataclasses import dataclass, field
 
 import panel as pn
 import param
-from panel.custom import JSComponent
 from panel.viewable import Viewable, Viewer
 from panel_tiles import TileGrid
 
@@ -56,7 +55,12 @@ from panel_flowdash.report import (
     value_choices,
 )
 from panel_flowdash.ui import tile_layout
-from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, AssetStylesheets, stylesheet
+from panel_flowdash.ui.compiled import (
+    AssetHTML,
+    AssetSheet,
+    CompiledJSComponent,
+    stylesheet,
+)
 from panel_flowdash.ui.controls_bar import (
     _ROW_ALIGN,
     _ROW_GAP,
@@ -123,7 +127,7 @@ _COALESCE_MS = 50
 _FRAME_SX = {"p": 1, "gap": "8px", "overflow": "hidden", "bgcolor": "transparent"}
 
 
-class ReportContents(AssetStylesheets, JSComponent):
+class ReportContents(CompiledJSComponent):
     """The report's contents: a list of its sections, or on phones a chip opening that list.
 
     A click scrolls the section's heading into view; the list marks the
@@ -134,8 +138,6 @@ class ReportContents(AssetStylesheets, JSComponent):
     items = param.List(default=[], doc="The sections, each a dict with label, key and badge.")
 
     variant = param.Selector(default="list", objects=["list", "chip"])
-
-    _esm = "report_view_report_contents.js"
 
     _asset_stylesheets = (AssetSheet("report-contents"),)
 
@@ -215,7 +217,7 @@ _NODE_KEY_PREFIX = "fd-report-node-key-"
 _SELECTED_CLASS = "fd-report-selected"
 
 
-class ReportSelection(JSComponent):
+class ReportSelection(CompiledJSComponent):
     """Scrolls a selected report block into view and reports clicks on node blocks."""
 
     active = param.Boolean(default=False, doc="Whether clicks select blocks on the canvas.")
@@ -223,8 +225,6 @@ class ReportSelection(JSComponent):
     scroll_target = param.Dict(
         default={}, doc="Key and sequence of the block to scroll into view."
     )
-
-    _esm = "report_view_report_selection.js"
 
     def __init__(self, on_select: t.Callable[[str], None] | None = None, **params):
         params.setdefault("width", 0)
@@ -988,7 +988,9 @@ class ReportView(Viewer):
         if self._article.objects[1] is not body:
             self._article.objects = [self._header, body]
 
-        self._wrappers = {k: v for k, v in self._wrappers.items() if k[0] in self._used}
+        self._wrappers = {
+            k: v for k, v in self._wrappers.items() if self._node_wrappers.get(k[0]) is v
+        }
         self._group_sections = {
             gid: entry for gid, entry in self._group_sections.items() if gid in self._used_groups
         }

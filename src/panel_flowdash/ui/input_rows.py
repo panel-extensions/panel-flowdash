@@ -9,6 +9,7 @@ as children, so typing into one keeps its text while the rows change.
 
 from __future__ import annotations
 
+import pathlib
 import typing as t
 from collections.abc import Callable
 
@@ -57,7 +58,7 @@ class InputRows(CompiledComponent):
 
     _bundle = DIST_PATH / "InputRows.bundle.js"
 
-    _esm = "input_rows.jsx"
+    _esm = pathlib.Path(__file__).with_name("input_rows.jsx")
 
     def __init__(self, **params):
         params.setdefault("sizing_mode", "stretch_width")
@@ -112,7 +113,7 @@ class IssueList(CompiledComponent):
 
     _bundle = DIST_PATH / "IssueList.bundle.js"
 
-    _esm = "issue_list.jsx"
+    _esm = pathlib.Path(__file__).with_name("issue_list.jsx")
 
     def __init__(self, **params):
         params.setdefault("sizing_mode", "stretch_width")

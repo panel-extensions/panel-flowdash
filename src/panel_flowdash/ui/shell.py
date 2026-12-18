@@ -7,7 +7,6 @@ import typing as t
 from urllib.parse import parse_qsl, urlencode
 
 import panel as pn
-from panel.custom import JSComponent
 
 # The app module imports this one; its route constants are only read at runtime.
 from panel_flowdash import app as app_module
@@ -22,7 +21,7 @@ from panel_flowdash.sidebar import (
 )
 from panel_flowdash.ui.breadcrumb import Breadcrumb
 from panel_flowdash.ui.chats import CHATS_ROUTE, CHATS_SECTION_ID, own_chats
-from panel_flowdash.ui.compiled import stylesheet
+from panel_flowdash.ui.compiled import CompiledJSComponent, stylesheet
 from panel_flowdash.ui.dashboards import (
     DASHBOARD_ICON,
     DASHBOARDS_ROUTE,
@@ -110,20 +109,8 @@ RAIL_TOGGLE = "rail_open" in pn.ui.Page.param
 NARROW_BREAKPOINT = BREAKPOINTS["sm"]
 
 
-class UrlOpener(JSComponent):
+class UrlOpener(CompiledJSComponent):
     """Opens external ``http(s)://`` URLs in a new browser tab."""
-
-    _esm = """
-    export function render({ model }) {
-      const onMsg = (msg) => {
-        if (msg && msg.type === "open_url" && typeof msg.url === "string") {
-          window.open(msg.url, "_blank", "noopener,noreferrer")
-        }
-      }
-      model.on("msg:custom", onMsg)
-      model.on("remove", () => model.off("msg:custom", onMsg))
-    }
-    """
 
     def __init__(self, **params):
         super().__init__(width=0, height=0, margin=0, styles={"display": "none"}, **params)

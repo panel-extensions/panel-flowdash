@@ -3,8 +3,9 @@
 Each MaterialUIComponent bundle imports React and Material UI through the
 import map from the panel-material-ui bundle the rest of the page loads, so
 it is a few kilobytes and follows the page's theme. This runs esbuild
-directly for those bundles. Panel compiles the camera, a plain JSComponent,
-with the library on its import map installed from npm.
+directly for those bundles, the JSComponent groups in js.json and the Bokeh
+callbacks. Panel compiles the camera separately with its dependency installed
+from npm.
 
 The bundles are not checked in: the build hook in ``hatch_build.py`` runs
 this for every wheel, sdist and editable install, and only recompiles the
@@ -75,6 +76,7 @@ STYLESHEETS = (
     "bar-tooltips.css",
     "breadcrumb-shrink.css",
     "breadcrumb-stretch.css",
+    "canvas-width.css",
     "canvas.css",
     "changed-tiles.css",
     "chart-preview.css",
@@ -85,6 +87,7 @@ STYLESHEETS = (
     "code-header.css",
     "code-message.css",
     "code-number.css",
+    "code-panel-height.css",
     "code-snippet.css",
     "code-stale.css",
     "code-strip.css",
@@ -98,6 +101,8 @@ STYLESHEETS = (
     "control-row.css",
     "controls-inline.css",
     "controls.css",
+    "data-repr.css",
+    "deckgl-controls.css",
     "deckgl-dark.css",
     "dock-handle.css",
     "drawer-align.css",
@@ -105,6 +110,7 @@ STYLESHEETS = (
     "drawer-handle.css",
     "drop-slot.css",
     "explore-feed.css",
+    "filter-remove.css",
     "follow-up.css",
     "gate.css",
     "grid-content.css",
@@ -138,6 +144,8 @@ STYLESHEETS = (
     "launcher-paper.css",
     "layout-icon.css",
     "lineage.css",
+    "map-attribution.css",
+    "map-toolbar.css",
     "markdown.css",
     "menu-danger.css",
     "menus.css",
@@ -149,6 +157,7 @@ STYLESHEETS = (
     "palette-fold.css",
     "phone-only.css",
     "phone-touch.css",
+    "popout-table.css",
     "queued-question.css",
     "rail-align.css",
     "rendered-text.css",
@@ -173,6 +182,7 @@ STYLESHEETS = (
     "report-side.css",
     "report-slot.css",
     "report-sticky.css",
+    "sheet-button.css",
     "side-panel.css",
     "spec-gutter.css",
     "spec-hidden-label.css",
@@ -207,8 +217,15 @@ COMPONENTS = {
     "DashboardCamera": "agent/camera.js",
 }
 
-#: The plain JSComponents, compiled by ``panel compile`` from the real class,
-#: and their modules, which import nothing of panel_flowdash.
+# The camera needs Panel's npm build. The other JSComponents have no
+# external dependencies and share an entry point per feature.
+SCRIPTS = json.loads((PACKAGE / "js.json").read_bytes())
+CALLBACKS = {"Selection": "views/selection.js", "LoadSelection": "views/load_selection.js"}
+SCRIPT_INPUTS = {name: tuple(group.values()) for name, group in SCRIPTS.items()}
+SCRIPT_INPUTS["Report"] += ("ui/report_blocks.js",)
+SCRIPT_INPUTS.update({name: (source,) for name, source in CALLBACKS.items()})
+BUNDLES = (*COMPONENTS, *SCRIPT_INPUTS)
+
 JS_COMPONENTS = {"DashboardCamera": "agent/camera.py"}
 
 
@@ -259,20 +276,39 @@ def jsx_source(cls) -> str:
     )
 
 
+def script_index(name: str) -> str:
+    """Export a Bokeh callback or a group of Panel components keyed by class name."""
+    from panel.io.compile import generate_index
+
+    if name in CALLBACKS:
+        # Bokeh calls the default export directly, without Panel's class lookup.
+        return f'export {{default}} from "./{CALLBACKS[name]}"\n'
+    entries = SCRIPTS[name]
+    imports = "".join(f'import * as {key} from "./{path}"\n' for key, path in entries.items())
+    return generate_index(imports, list(entries), {})
+
+
 def header(name: str) -> str:
     """Fingerprint all inputs, including the shared modules staged for this entry."""
-    plain = name in JS_COMPONENTS
-    cls = load_class(name) if plain else stand_in(name)
-    settings = {
-        "esbuild": ESBUILD_VERSION,
-        "options": PANEL_OPTIONS if plain else ESBUILD_OPTIONS,
-        "exports": cls._exports__,
-        "externals": cls._esm_externals if plain else externals(),
-        "importmap": cls._importmap,
-        "shared": shared_modules(cls),
-    }
-    # Text mode normalizes CRLF checkouts before hashing.
-    source = source_path(name).read_text(encoding="utf-8") if plain else jsx_source(cls)
+    if name in SCRIPT_INPUTS:
+        source = script_index(name)
+        paths = SCRIPT_INPUTS[name]
+        settings = {
+            "options": ESBUILD_OPTIONS,
+            "modules": {path: (PACKAGE / path).read_text(encoding="utf-8") for path in paths},
+        }
+    else:
+        plain = name in JS_COMPONENTS
+        cls = load_class(name) if plain else stand_in(name)
+        settings = {
+            "options": PANEL_OPTIONS if plain else ESBUILD_OPTIONS,
+            "exports": cls._exports__,
+            "externals": cls._esm_externals if plain else externals(),
+            "importmap": cls._importmap,
+            "shared": shared_modules(cls),
+        }
+        source = source_path(name).read_text(encoding="utf-8") if plain else jsx_source(cls)
+    settings["esbuild"] = ESBUILD_VERSION
     digest = hashlib.sha256(source.encode())
     digest.update(json.dumps(settings, sort_keys=True).encode())
     return f"// source {digest.hexdigest()[:16]}"
@@ -280,7 +316,7 @@ def header(name: str) -> str:
 
 def assets() -> list[pathlib.Path]:
     """List required outputs independently of what exists on disk."""
-    return [bundle_path(name) for name in COMPONENTS] + [
+    return [bundle_path(name) for name in BUNDLES] + [
         PACKAGE / DIST / "css" / name for name in STYLESHEETS
     ]
 
@@ -306,7 +342,7 @@ def missing() -> list[str]:
 def stale() -> list[str]:
     """List the bundles and sheets whose inputs changed or whose output is missing."""
     names = []
-    for name in COMPONENTS:
+    for name in BUNDLES:
         bundle = bundle_path(name)
         if not bundle.is_file():
             names.append(name)
@@ -388,6 +424,19 @@ def compile_component(name: str) -> pathlib.Path:
 
     if name in JS_COMPONENTS:
         return compile_js_component(name)
+    if name in SCRIPT_INPUTS:
+        result = subprocess.run(
+            [*esbuild(), *ESBUILD_OPTIONS],
+            input=script_index(name).encode(),
+            cwd=PACKAGE,
+            stdout=subprocess.PIPE,
+            check=True,
+        )
+        out = bundle_path(name)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        bundle = result.stdout.replace(b"\r\n", b"\n")
+        out.write_bytes(f"{header(name)}\n".encode() + bundle)
+        return out
 
     cls = stand_in(name)
     externals_args = [
@@ -422,7 +471,7 @@ def compile_component(name: str) -> pathlib.Path:
 def main(force: bool = False) -> list[pathlib.Path]:
     """Build stale assets, or all entries with *force*, and refresh the manifest."""
     outs = []
-    for name in [*COMPONENTS, *STYLESHEETS] if force else stale():
+    for name in [*BUNDLES, *STYLESHEETS] if force else stale():
         if name in STYLESHEETS:
             out = PACKAGE / DIST / "css" / name
             out.parent.mkdir(parents=True, exist_ok=True)

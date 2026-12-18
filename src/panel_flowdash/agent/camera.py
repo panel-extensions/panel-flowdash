@@ -113,7 +113,7 @@ class DashboardCamera(JSComponent):
 
     _bundle = BUNDLE if bundled() else None
 
-    _esm = "camera.js"
+    _esm = pathlib.Path(__file__).with_name("camera.js")
 
     _importmap: t.ClassVar[dict] = {"imports": {"modern-screenshot": MODERN_SCREENSHOT}}
 

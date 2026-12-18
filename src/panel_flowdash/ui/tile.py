@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pathlib
 import typing as t
 
 import panel as pn
@@ -196,7 +197,7 @@ class Tile(CompiledComponent):
 
     _bundle = DIST_PATH / "Tile.bundle.js"
 
-    _esm = "tile.jsx"
+    _esm = pathlib.Path(__file__).with_name("tile.jsx")
 
     def __init__(
         self,

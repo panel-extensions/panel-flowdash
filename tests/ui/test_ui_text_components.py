@@ -9,6 +9,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
+from panel_flowdash.ui.text_editor import RenderedText
 
 from .util import in_session, serve_component
 
@@ -16,6 +17,17 @@ pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
 pytestmark = pytest.mark.ui
+
+
+def test_saved_text_renders_without_a_server_or_sidecars(page, tmp_path):
+    path = tmp_path / "text.html"
+    view = RenderedText(on_open=lambda: None, html="<strong>Offline</strong>", editable=False)
+    # The Material UI wrapper also needs to embed its own bundle.
+    with pn.config.set(inline=True):
+        view.save(path, resources="inline")
+    page.context.set_offline(True)
+    page.goto(path.as_uri())
+    expect(page.locator(".fd-text-view strong")).to_have_text("Offline")
 
 
 def test_text_components_render_in_tiles(page):

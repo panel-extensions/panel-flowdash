@@ -12,20 +12,26 @@ import narwhals as nw
 import panel as pn
 import param
 from bokeh.events import DocumentReady
-from bokeh.models import ColumnDataSource, CustomJS
+from bokeh.models import ColumnDataSource
 from bokeh.util.serialization import convert_datetime_type, is_datetime_type
 from panel.pane.vega import ds_as_cds
 
-from panel_flowdash.queryable import ColumnMeta, NarwhalsQueryable, Queryable
+from panel_flowdash.queryable import (
+    ColumnMeta,
+    NarwhalsQueryable,
+    Queryable,
+    apply_predicates,
+    queryable_frame,
+)
 from panel_flowdash.selection import DEBOUNCE, EMPTY, SELECTION_TYPE, Selection, link_selection
 from panel_flowdash.spec_settings import SpecSetting
 from panel_flowdash.ui.node_preview import PREVIEW_KIND_KEY, preview_kinds
 from panel_flowdash.views._bins import Bins, plan_bins
 from panel_flowdash.views._geo import geometry_to_geojson, is_geodataframe
-from panel_flowdash.views._resident import PREDICATE_TESTS, highlight_rows, prepare_highlights
+from panel_flowdash.views._resident import highlight_rows, prepare_highlights, selection_callback
 from panel_flowdash.views.base import (
     PREVIEW_ROWS,
-    SpecView,
+    ChartView,
     _clean_cell,
     frame_to_records,
     register_view,
@@ -44,6 +50,7 @@ from panel_flowdash.views.chart_design import (
 VEGALITE_ID = "Views/VegaLite"
 _BRUSHES = "__flowdash_brushes"
 _SHAPES = "__flowdash_shapes"
+_FILTERS = "__flowdash_filters"
 
 COLOR_SCHEMES = [
     "tableau10",
@@ -1076,6 +1083,29 @@ def _layer_sort(encoding):
     return None
 
 
+def _filter_spec(spec):
+    # Filter before the chart's transforms and shared sort keys, even when
+    # the chart cannot display a separate highlight layer.
+    spec["transform"] = [
+        {"calculate": "0", "as": "__fd_key"},
+        # Both masks index the original rows, before peer and chart filters.
+        {"window": [{"op": "row_number", "as": "__fd_row"}]},
+        {
+            "lookup": "__fd_key",
+            "from": {"data": {"name": _SHAPES}, "key": "unit", "fields": ["mask", "filterMask"]},
+            "as": ["__fd_mask", "__fd_filter_mask"],
+        },
+        {"filter": "!datum.__fd_filter_mask || datum.__fd_filter_mask[datum.__fd_row - 1]"},
+        {
+            "lookup": "__fd_key",
+            "from": {"data": {"name": _FILTERS}, "key": "unit", "fields": ["active"]},
+            "as": ["__fd_filter"],
+        },
+        {"filter": f"!datum.__fd_filter || vlSelectionTest('{_FILTERS}', datum)"},
+        *spec.get("transform", []),
+    ]
+
+
 def _highlight_spec(spec, columns) -> str | None:
     aggregate = _aggregates(spec)
     encoding = spec.setdefault("encoding", {})
@@ -1118,20 +1148,12 @@ def _highlight_spec(spec, columns) -> str | None:
         "(!datum.__fd_mask || datum.__fd_mask[datum.__fd_row - 1])"
     )
     spec["transform"] = [
-        {"calculate": "0", "as": "__fd_key"},
+        *shared,
         {
             "lookup": "__fd_key",
             "from": {"data": {"name": _BRUSHES}, "key": "unit", "fields": ["active"]},
             "as": ["__fd_active"],
         },
-        {"window": [{"op": "row_number", "as": "__fd_row"}]},
-        {
-            "lookup": "__fd_key",
-            "from": {"data": {"name": _SHAPES}, "key": "unit", "fields": ["mask"]},
-            "as": ["__fd_mask"],
-        },
-        # Number rows before any chart filter so the mask indexes the original data.
-        *shared,
     ]
     if not aggregate and _get_mark_type(spec) not in ("line", "area", "trail"):
         spec["transform"].extend(transforms)
@@ -1217,43 +1239,43 @@ def _restore_brush(spec, previous):
     return restored
 
 
-_GEOMETRY_MASK = (
-    PREDICATE_TESTS
-    + """
-let mask = null
-if (tests.length) {
-  const row = {}, fields = new Set(control.tags.flatMap(t => t.op === 'within' ? [t.field, t.y] : []))
-  mask = Array.from({length: rows.get_length()}, (_, i) => {
-    for (const f of fields) row[f] = rows.data[f]?.[i] ?? rows.data.properties?.[i]?.[f]
-    return tests.every(test => test(row, i))
-  })
-}
-control.setv({data: {unit: [0], mask: [mask]}}, {sync: false})
-"""
-)
-
-
 class _LinkedVega(pn.pane.Vega):
     brushes = None
     shapes = ()
+    filters = None
 
     def _get_sources(self, json, sources=None):
         sources = super()._get_sources(json, sources)
         if self.brushes is not None and _BRUSHES not in sources:
             sources[_BRUSHES] = ColumnDataSource(data=self.brushes)
-            control = ColumnDataSource(data={"unit": [0], "mask": [None]}, tags=list(self.shapes))
-            sources[_SHAPES] = control
-            if "data" in sources:
-                update = CustomJS(
-                    args={"control": control, "rows": sources["data"]}, code=_GEOMETRY_MASK
-                )
-                control.js_on_change("tags", update)
-                control.js_on_event(DocumentReady, update)
+        if self.filters is not None and _FILTERS not in sources:
+            sources[_FILTERS] = ColumnDataSource(data=self.filters)
+            sources[_SHAPES] = ColumnDataSource(
+                data={"unit": [0], "mask": [None], "filterMask": [None]}, tags=list(self.shapes)
+            )
         return sources
+
+    def _get_model(self, doc, *args, **kwargs):
+        model = super()._get_model(doc, *args, **kwargs)
+        sources = model.data_sources
+        if _SHAPES in sources and "data" in sources:
+            control = sources[_SHAPES]
+            update = selection_callback(doc, control=control, rows=sources["data"])
+            control.js_on_change("tags", update)
+            control.js_on_event(DocumentReady, update)
+        return model
 
     def update_dataset(self, name, data):
         # Panel patches changed sources into the existing Vega View. Replacing
         # pane.object would reset the selection signals and redraw both axes.
+        if name == _BRUSHES:
+            if self.brushes == data:
+                return
+            self.brushes = data
+        elif name == _FILTERS:
+            if self.filters == data:
+                return
+            self.filters = data
         for model, _ in self._models.values():
             model.data_sources[name].data = data
 
@@ -1268,15 +1290,14 @@ class _LinkedVega(pn.pane.Vega):
         "linking."
     ),
     summary="Vega-Lite chart with linked highlighting and a selection output.",
-    config=["debounce", "row_limit"],
+    config=["debounce", "row_limit", "filter_selections"],
     provides=[{"key": "selection", "type": SELECTION_TYPE}],
     default_size={"height": 380},
     min_size={"height": 200},
 )
-class VegaLite(SpecView):
+class VegaLite(ChartView):
     """Built-in Vega-Lite chart view over any Narwhals frame or :class:`Queryable`."""
 
-    highlight_selections = True
     labelled = True
 
     spec = spec_param(
@@ -1332,44 +1353,82 @@ class VegaLite(SpecView):
         self._last_spec = self._bins.layers(checked_spec)
         return self._build_pane(self._last_spec, self._last_frame, filtered_q)
 
-    def _highlight(self, predicates):
-        if self._pane is None or self.highlight_fallback or self._last_frame is None:
+    def _highlight(self, predicates, filters):
+        if self._pane is None or self._last_frame is None:
             return {}
-        if self._bins is None:
+        if self._pane.filters is not None:
             ready, remote, errors = prepare_highlights(self, predicates)
+            peers, remote_filters, missed = prepare_highlights(self, filters)
             temporal = {
                 channel.get("field")
-                for channel in self._last_spec.get("encoding", {}).values()
+                for view in _all_views(self._last_spec)
+                for channel in view.get("encoding", {}).values()
                 if isinstance(channel, dict) and channel.get("type") == "temporal"
             }
-            data, missed = _selection_tuple(
-                [p for p in ready if p.op != "within"],
-                is_geodataframe(self._last_frame.to_native()),
-                temporal,
-            )
+            geo = is_geodataframe(self._last_frame.to_native())
+            shapes = []
+            datasets = {}
+            for name, items in ((_FILTERS, peers), (_BRUSHES, ready)):
+                if name == _BRUSHES and self.highlight_fallback:
+                    continue
+                shapes.extend(
+                    dict(p.to_dict(), filter=True) if name == _FILTERS else p.to_dict()
+                    for p in items
+                    if p.op == "within"
+                )
+                data, unsupported = _selection_tuple(
+                    [p for p in items if p.op != "within"], geo, temporal
+                )
+                missed.update(unsupported)
+                datasets[name] = data
 
-            def update(mask):
-                shapes = [p.to_dict() for p in ready if p.op == "within"]
-                if mask is not None:
-                    shapes.append({"op": "mask", "values": mask})
+            def update(masks):
                 pane = self._pane
-                pane.brushes = data
-                pane.update_dataset(_BRUSHES, data)
-                pane.shapes = shapes
+                for name, data in datasets.items():
+                    pane.update_dataset(name, data)
+                pane.shapes = shapes + masks
                 for model, _ in pane._models.values():
-                    model.data_sources[_SHAPES].tags = shapes
+                    model.data_sources[_SHAPES].tags = pane.shapes
 
-            return missed | errors | highlight_rows(self, remote, update)
+            highlight_rows(self, remote, update, remote_filters)
+            return errors | missed
         source, bins, limit = self._last_queryable, self._bins, self.row_limit
-        prepared, errors = source._prepare_predicates(predicates)
-        self._query(source, lambda: bins.collect(source, prepared, limit), self._update_bins)
-        return {e.column: e.reason for e in errors}
+        if bins is None and not filters and not self._filtered:
+            return {}
+        source, unapplied = apply_predicates(source, filters)
+        if bins is None:
+            # A truncated fallback chart cannot filter just the rows in the browser.
+            # Apply the peer predicates before the limit and patch the existing pane.
+            columns = self._last_frame.columns
+            self._filtered = True
 
-    def _update_bins(self, frame):
+            def apply(frame):
+                self._filtered = bool(filters)
+                self._update_data(frame)
+
+            self._query(
+                source,
+                lambda: queryable_frame(source, columns=columns, limit=limit + 1),
+                apply,
+            )
+            return {e.column: e.reason for e in unapplied}
+        prepared, errors = source._prepare_predicates(predicates)
+        self._query(source, lambda: bins.collect(source, prepared, limit), self._update_data)
+        return {e.column: e.reason for e in (*unapplied, *errors)}
+
+    def _update_data(self, frame):
+        truncated = self.row_limit if len(frame) > self.row_limit else None
+        if self._truncated != truncated:
+            self._truncated = truncated
+            self._sync_container()
         self._last_frame = frame.head(self.row_limit)
-        records = frame_to_records(self._last_frame)
+        if self._bins is None:
+            encoded, _ = self._render_spec(self._last_spec, self._last_frame, for_export=True)
+            records = encoded["data"]["values"]
+        else:
+            records = frame_to_records(self._last_frame)
         self._pane.object["data"]["values"] = records
-        self._pane.update_dataset("data", ds_as_cds(records))
+        self._pane.update_dataset("data", ds_as_cds(records) or {k: [] for k in frame.columns})
 
     def _needed_columns(
         self, spec: dict[str, t.Any], schema: Mapping[str, ColumnMeta]
@@ -1404,13 +1463,15 @@ class VegaLite(SpecView):
         full_spec = _escape_field_names(full_spec, set(drawn_frame.columns))
 
         native = drawn_frame.to_native()
-        if not for_export and self._bins is None and not self.highlight_fallback:
-            if self._truncated and _aggregates(spec):
+        if not for_export and self._bins is None:
+            if self._truncated and not self.highlight_fallback and _aggregates(spec):
                 self.highlight_fallback = (
                     "This aggregation cannot be pushed down and exceeds the row limit."
                 )
-            else:
+            if not self.highlight_fallback:
                 self.highlight_fallback = _highlight_spec(full_spec, drawn_frame.columns)
+            if not (self._truncated and self.highlight_fallback):
+                _filter_spec(full_spec)
         if is_geodataframe(native):
             features = geometry_to_geojson(native, clockwise=True)["features"]
             encoded = {**full_spec, "data": {"values": features}}
@@ -1447,8 +1508,14 @@ class VegaLite(SpecView):
             pane.selection.param.update(restored)
         elif self._link is not None and not self._link.value.empty:
             self._link.clear()
-        if self._bins is None and not self.highlight_fallback:
-            pane.brushes, _ = _selection_tuple([], False)
+        self._filtered = False
+        if self._truncated and self.highlight_fallback:
+            # The source can filter on columns that the marks don't use.
+            self._projected_out.clear()
+        elif self._bins is None:
+            pane.filters, _ = _selection_tuple([], False)
+            if not self.highlight_fallback:
+                pane.brushes, _ = _selection_tuple([], False)
         self._pane = pane
         self._link = link_selection(
             self,
@@ -1469,6 +1536,8 @@ class VegaLite(SpecView):
 
     def __export__(self, ctx: t.Any) -> t.Any:
         """Export the chart via vl-convert in light theme without materializing pandas."""
+        if self._error:
+            return ctx.failed()
         if self._last_spec is None or self._last_frame is None:
             return None
         export_spec, _ = self._render_spec(self._last_spec, self._last_frame, for_export=True)

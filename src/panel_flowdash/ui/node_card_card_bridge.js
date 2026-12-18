@@ -53,6 +53,7 @@ const VIEW_ONLY = new Set(["toggle_collapse"]);
 export function render({ el, model }) {
   el.style.display = "none";
   let rafId = null;
+  let pollTimer = null;
   let observer = null;
   let observedNodesEl = null;
 
@@ -80,7 +81,7 @@ export function render({ el, model }) {
     const ok = syncAll(model.canvas_class, model.handles);
     attachObserver();
     if (!ok && tries < 30) {
-      setTimeout(() => pollInitial(tries + 1), 150);
+      pollTimer = setTimeout(() => pollInitial(tries + 1), 150);
     }
   };
 
@@ -128,10 +129,11 @@ export function render({ el, model }) {
   const presses = ["pointerdown", "mousedown", "dblclick"];
   presses.forEach((type) => window.addEventListener(type, onPress, true));
   window.addEventListener("click", onClick, true);
-  return () => {
+  model.on("remove", () => {
+    clearTimeout(pollTimer);
     presses.forEach((type) => window.removeEventListener(type, onPress, true));
     window.removeEventListener("click", onClick, true);
     if (observer) observer.disconnect();
     if (rafId !== null) cancelAnimationFrame(rafId);
-  };
+  });
 }

@@ -280,6 +280,47 @@ def test_within_bare_dimensions_keep_original_positions_after_bbox_crop():
     q, skipped = XarrayQueryable(ds).apply_filters([Predicate("i", "within", polygon, y="j")])
     assert not skipped
     assert q.to_dataset().z.values.tolist() == [[55]]
+    q, skipped = q.apply_filters([Predicate("i", "eq", 5)])
+    assert not skipped
+    assert q.to_frame()["j"].to_list() == [5]
+
+
+def test_within_checks_broadcast_size_before_allocating_mask(monkeypatch):
+    def unexpected_mask(*args):
+        pytest.fail("over-budget grid reached within_mask")
+
+    monkeypatch.setattr("panel_flowdash.queryable_xarray.within_mask", unexpected_mask)
+    ds = xr.Dataset({"z": (("j", "i"), np.zeros((10, 10)))})
+    q = XarrayQueryable(ds, max_where_cells=25)
+    predicate = Predicate("i", "within", Polygon([(0, 0), (9, 0), (0, 9)]), y="j")
+    filtered, skipped = q.apply_filters([predicate])
+    assert filtered is q
+    assert "limit" in skipped[0].reason
+
+
+@pytest.mark.parametrize("chained", [True, False])
+@pytest.mark.parametrize(
+    "first", [Predicate("y", "in", [1, 2]), Predicate("v", "ge", 20), Predicate("aux", "ge", 2)]
+)
+def test_bare_dimension_keeps_original_labels(chained, first):
+    q = XarrayQueryable(xr.Dataset({"v": ("y", [10, 20, 30])}, coords={"aux": ("y", [1, 2, 3])}))
+    predicates = [first, Predicate("y", "eq", 1)]
+    if chained:
+        q, unapplied = q.apply_filters([predicates.pop(0)])
+        assert not unapplied
+    filtered, unapplied = q.apply_filters(predicates)
+    assert not unapplied
+    frame = filtered.to_frame()
+    assert frame["v"].to_list() == [20]
+    assert frame["y"].to_list() == [1]
+
+
+def test_where_limit_includes_broadcast_dimensions():
+    ds = xr.Dataset({"mask": (("x", "y"), np.eye(10)), "v": ("t", np.arange(100))})
+    q = XarrayQueryable(ds, max_where_cells=100)
+    filtered, unapplied = q.apply_filters([Predicate("mask", "eq", 1)])
+    assert filtered is q
+    assert "limit" in unapplied[0].reason
 
 
 def test_bare_dimension_without_coordinate():

@@ -363,6 +363,10 @@ from the other. A view in both groups receives each selection only once.
 Current selection values are not saved. Older connections to a built-in
 view's `filter_selection` input are replaced by default linking on load.
 
+Set `filter_selections: true` in a Vega-Lite, DeckGL or Grid node's `config`
+(not its `spec`) to filter that chart by other linked views' selections.
+The chart never filters out rows based on its own brush. The default is `false`.
+
 ## Report
 
 A report is the dashboard read as a document: headings and prose around the nodes'

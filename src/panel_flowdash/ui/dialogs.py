@@ -24,7 +24,8 @@ from collections.abc import Iterable
 
 import panel as pn
 import param
-from panel.custom import JSComponent
+
+from panel_flowdash.ui.compiled import CompiledJSComponent
 
 #: The three dialog widths, as panel-material-ui ``width_option`` values:
 #: small (444 px) for confirmations and one-field prompts, medium (600 px) for
@@ -41,7 +42,7 @@ _PMUI_OBJECT_INSET = 10
 PRIMARY_CLASS = "fd-dialog-primary"
 
 
-class DialogFocus(JSComponent):
+class DialogFocus(CompiledJSComponent):
     """Focuses the first field of the dialog it sits in whenever :attr:`opened` is bumped.
 
     It renders nothing. A dialog without a field keeps the focus Material UI
@@ -49,8 +50,6 @@ class DialogFocus(JSComponent):
     """
 
     opened = param.Integer(default=0, doc="Bumped each time the dialog opens.")
-
-    _esm = "dialogs_focus.js"
 
     def __init__(self, **params):
         super().__init__(width=0, height=0, margin=0, styles={"display": "none"}, **params)

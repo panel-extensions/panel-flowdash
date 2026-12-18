@@ -120,6 +120,8 @@ def _check_map(page, card, selector, controls, dashboard):
 
 @pytest.mark.parametrize("surface", ["dashboard", "report"])
 def test_maps_fill_the_card(page, surface):
+    requests = []
+    page.on("request", lambda request: requests.append(request.url))
     cards = _serve(page, surface, dark=surface == "report")
     dashboard = surface == "dashboard"
     deck = cards.filter(has=page.locator(".deckgl"))
@@ -138,6 +140,8 @@ def test_maps_fill_the_card(page, surface):
         assert _fills(tiles, tiles.locator(".bk-CartesianFrame"))
         credit = tiles.locator(".bk-Panel").filter(has=page.locator("a"))
         expect(credit).to_have_css("translate", "-6px -4px")
+    for sheet in ("deckgl-controls", "map-attribution", "map-toolbar"):
+        assert any(f"/panel-flowdash/css/{sheet}.css?v=" in url for url in requests), sheet
 
 
 @pytest.mark.parametrize("surface", ["dashboard", "report"])

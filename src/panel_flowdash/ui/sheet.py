@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import panel as pn
 import param
-from panel.custom import JSComponent
 
-from panel_flowdash.ui.compiled import stylesheet
+from panel_flowdash.ui.compiled import CompiledJSComponent, stylesheet
 
 # A sheet scrolls as a whole; the panels in it take their natural height.
 SHEET_SX = {"borderTopLeftRadius": 12, "borderTopRightRadius": 12, "overflowY": "auto"}
@@ -22,18 +21,8 @@ ABOVE_SHEET_CLASS = "fd-above-sheet"
 # Set on a sheet button while the inspector's sheet is at its tall height.
 BEHIND_SHEET_CLASS = "fd-behind-sheet"
 
-# Over the canvas's bottom right corner, clear of the status bar and the canvas
-# attribution, or above the inspector's sheet while it is open. Over that sheet
-# (z-index 1200) but under a modal sheet's backdrop (1300).
-_BUTTON_CSS = f"""
-:host {{ position: fixed !important; right: 16px; bottom: 60px; z-index: 1250;
-  transition: bottom 225ms cubic-bezier(0, 0, 0.2, 1); }}
-:host(.{ABOVE_SHEET_CLASS}) {{ bottom: calc({INSPECTOR_SHEET_HEIGHT} + 16px); }}
-:host(.{BEHIND_SHEET_CLASS}) {{ visibility: hidden; }}
-"""
 
-
-class SheetLabel(JSComponent):
+class SheetLabel(CompiledJSComponent):
     """Names the sheet it is placed in for assistive technology.
 
     The Drawer's paper takes no attributes, and an ``aria-labelledby`` cannot
@@ -43,8 +32,6 @@ class SheetLabel(JSComponent):
     """
 
     label = param.String(doc="The sheet's accessible name, its visible title.")
-
-    _esm = "sheet_sheet_label.js"
 
 
 def bottom_sheet(title: str, css_class: str, height: str) -> tuple[pn.ui.Drawer, pn.Column]:
@@ -98,6 +85,6 @@ def sheet_button(icon: str, label: str, css_class: str) -> pn.ui.Fab:
         color="primary",
         visible=False,
         margin=0,
-        stylesheets=[_BUTTON_CSS, stylesheet("phone-only")],
+        stylesheets=[stylesheet("sheet-button"), stylesheet("phone-only")],
         css_classes=[css_class],
     )

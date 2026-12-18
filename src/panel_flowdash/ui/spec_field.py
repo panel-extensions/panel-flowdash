@@ -29,7 +29,6 @@ from functools import partial
 
 import panel as pn
 import param
-from panel.custom import JSComponent
 from panel.layout import Column
 from panel.widgets import CodeEditor
 from panel.widgets.base import CompositeWidget
@@ -49,7 +48,7 @@ from panel_flowdash.spec_settings import (
     text_spans,
     unrepresented_paths,
 )
-from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, CompiledJSComponent, stylesheet
 from panel_flowdash.ui.tokens import m
 from panel_flowdash.value_text import error_text
 
@@ -94,7 +93,7 @@ _GROUP_SX = {
 }
 
 
-class AceGoto(JSComponent):
+class AceGoto(CompiledJSComponent):
     """Puts the cursor on a line of the visible Ace editor beside it, scrolled into view and focused."""
 
     goto = param.Dict(
@@ -104,8 +103,6 @@ class AceGoto(JSComponent):
         editor, scrolled into view, and gives it focus; *count* tells requests
         for the same line apart.""",
     )
-
-    _esm = "spec_field_ace_goto.js"
 
 
 def _css_name(key: str) -> str:

@@ -636,7 +636,6 @@ _PHONE_REVEAL_ZOOM = 0.75
 _PHONE_REVEAL_TOP = 24
 
 _CANVAS_MIN_HEIGHT = 600
-_CANVAS_MIN_WIDTH = 160
 # With the code panel under it, the canvas keeps this much and the panel starts this high.
 _CANVAS_MIN_HEIGHT_DOCKED = 160
 _CODE_PANEL_HEIGHT = 400
@@ -660,37 +659,6 @@ _FAILED_EDGE_STYLE = {"stroke": "var(--panel-danger-color, #d32f2f)", "strokeWid
 # A narrow window still gets a pop-out wide enough to read a chart or a few columns.
 _POPOUT_MIN_WIDTH = 560
 
-# A value only its repr describes, as compact as the Data tab's captions.
-_REPR_CSS = """
-pre {
-  margin: 0;
-  max-height: 320px;
-  overflow: auto;
-  font-size: var(--fd-text-sm, 0.75rem);
-  line-height: 1.45;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  color: var(--mui-palette-text-secondary, inherit);
-}
-"""
-
-# Tabulator's sort arrow sits over the title unless the header leaves room for it.
-_POPOUT_TABLE_CSS = """
-.tabulator .tabulator-header .tabulator-col .tabulator-col-content .tabulator-col-title-holder {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.tabulator .tabulator-header .tabulator-col .tabulator-col-content .tabulator-col-sorter {
-  position: static !important;
-  margin-left: auto;
-}
-.tabulator .tabulator-tableholder {
-  overflow: auto !important;
-  scrollbar-width: thin;
-  scrollbar-gutter: stable;
-}
-"""
 
 _FAILED_NODE_STYLE = {
     "borderColor": "var(--panel-danger-color, #d32f2f)",
@@ -1468,6 +1436,9 @@ class FlowDash(Viewer):
         `new_dashboard` and `save`. May be passed at construction as either a
         AssetModel or, when a store is configured, a dashboard id or title.""",
     )
+
+    _pending_edits = param.Dict(default={})
+    _draft_generation = 0
 
     code_drafts = param.Boolean(
         default=False,
@@ -2926,6 +2897,7 @@ class FlowDash(Viewer):
         starts with a fresh tile rather than the removed one's.
         """
         self._dataflow_graph.remove_node(node_id)
+        self._forget_config_edit(node_id)
         self._pending.refresh()
         self._node_outlines.pop(node_id, None)
         self._forget_layout(node_id)
@@ -3310,7 +3282,7 @@ class FlowDash(Viewer):
             f'<pre class="fd-value-repr">{html.escape(text)}</pre>',
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[_REPR_CSS],
+            stylesheets=[stylesheet("data-repr")],
         )
 
     def _build_value_popup(self, title: str, subtitle: str | None, value: t.Any) -> Viewable:
@@ -4862,7 +4834,7 @@ class FlowDash(Viewer):
             sizing_mode="stretch_both",
             scroll="y-auto",
             min_width=0,
-            stylesheets=[f":host {{ min-width: {_CANVAS_MIN_WIDTH}px !important; }}"],
+            stylesheets=[stylesheet("canvas-width")],
         )
         self._inspector = Inspector(editor=self)
         self._layout_panel = LayoutPanel(editor=self)
@@ -4905,7 +4877,7 @@ class FlowDash(Viewer):
             visible=False,
             css_classes=["fd-code-dock"],
             # Collapsed to its header, not the smallest height of its editor and result.
-            stylesheets=[".fd-code-panel { min-height: 0 !important; }"],
+            stylesheets=[stylesheet("code-panel-height")],
         )
         # Set while the window or the tab moves the panel, which is not a choice to remember.
         self._moving_code_dock = False
@@ -5267,7 +5239,7 @@ class FlowDash(Viewer):
         if self.read_only:
             return
         if mode == "Explore":
-            if not self.dirty and not self._has_code_drafts():
+            if not self.dirty and not self._has_unsent_edits():
                 self._dashboard_bar.request_mode("view")
             self.show_ask()
         elif mode == "Edit":
@@ -5703,7 +5675,7 @@ class FlowDash(Viewer):
         self._settings_view = SettingsDialog(self)
         return self._settings_view.dialog
 
-    @param.depends("dirty", "read_only", watch=True)
+    @param.depends("dirty", "read_only", "_pending_edits", watch=True)
     def _sync_toolbar_state(self):
         """Reflect canvas contents and save state in the dashboard bar and palette."""
         self._dashboard_bar.sync()
@@ -8106,6 +8078,9 @@ class FlowDash(Viewer):
             if item is not None and "placeholder" in item:
                 continue
             spec = self._component_specs.get(item["component_id"]) if item is not None else None
+            if spec is not None:
+                first, dot, suffix = parameter.field.partition(".")
+                parameter.field = spec.resolve_name(first) + dot + suffix
             if (
                 item is None
                 or spec is None
@@ -9080,7 +9055,7 @@ class FlowDash(Viewer):
             body = pn.widgets.Tabulator(
                 head,
                 layout="fit_data_table",
-                stylesheets=[_POPOUT_TABLE_CSS],
+                stylesheets=[stylesheet("popout-table")],
                 disabled=True,
                 selectable=False,
                 show_index=False,
@@ -10269,6 +10244,7 @@ class FlowDash(Viewer):
 
     def _reset_canvas(self):
         """Tear down all node/edge state, clear the ReactFlow canvas and dispose the components."""
+        self._drop_config_edits()
         if not self._hold_loaded_inputs:
             self.hide_loading()
         for node_id in list(self._dataflow_graph.node_ids):
@@ -10340,6 +10316,7 @@ class FlowDash(Viewer):
             model.permission = current.permission
             model.revision = current.revision
             model.created_at = current.created_at
+            model._creation_id = current._creation_id
             model.kind = current.kind
             model.source = current.source
         # Keys this editor has no parameter for stay, so saving does not erase
@@ -11027,6 +11004,8 @@ class FlowDash(Viewer):
         """
         if self.read_only:
             raise _ReadOnlyEditorError("This dashboard is read-only.")
+        if self._pending_edits:
+            raise AssetStoreError("Wait for the configuration checks to finish before saving.")
         self._apply_queued_defaults()
         self._record_defaults()
         self._compute_expects()
@@ -11039,6 +11018,9 @@ class FlowDash(Viewer):
                     "You no longer have edit access to this dashboard, so it was not saved."
                 )
             if stored is not None:
+                if model._creation_id != stored._creation_id:
+                    raise AssetConflictError(model.asset_id, model.revision, stored.revision)
+                model._expected_metadata = stored._metadata()
                 model.user_id = stored.user_id
                 model.permission = stored.permission
                 model.created_at = stored.created_at
@@ -11057,7 +11039,9 @@ class FlowDash(Viewer):
                     model.title = stored.title
             else:
                 model.user_id = self.user
+                model._expected_metadata = ()
             self.store.save_asset(model)
+            model._expected_metadata = None
         self.dashboard = model
         self.dirty = False
         self._history.saved()
@@ -11078,6 +11062,8 @@ class FlowDash(Viewer):
         """
         if self.read_only:
             raise _ReadOnlyEditorError("This dashboard is read-only.")
+        if self._pending_edits:
+            raise AssetStoreError("Wait for the configuration checks to finish before saving.")
         self._apply_queued_defaults()
         self._record_defaults()
         model = self.to_model(title=title)
@@ -11096,6 +11082,7 @@ class FlowDash(Viewer):
             created = self.store.create_asset(self.user, title)
             model.asset_id, model.user_id = created.asset_id, created.user_id
             model.title, model.revision = created.title, created.revision
+            model._creation_id = created._creation_id
             self.store.save_asset(model)
         else:
             model.asset_id, model.user_id = uuid.uuid4().hex[:12], self.user
@@ -11840,6 +11827,7 @@ class FlowDash(Viewer):
             }
         )
         model.permission, model.revision = current.permission, current.revision
+        model._creation_id = current._creation_id
         reference = self._restricted_reference(current)
         known = {item.instance_id for item in reference.nodes()}
         refused = [
@@ -12143,6 +12131,7 @@ class FlowDash(Viewer):
         if current is not None:
             model.permission = current.permission
             model.revision = current.revision
+            model._creation_id = current._creation_id
         stored = self.store._load_any(current.asset_id) if current and self.store else None
         return self._prepare_import(model, stored or current)
 
@@ -12428,7 +12417,7 @@ class FlowDash(Viewer):
         inspector = getattr(self, "_inspector", None)
         if inspector is not None and inspector.has_unsent_text():
             return True
-        return self._has_code_drafts()
+        return bool(self._pending_edits) or self._has_code_drafts()
 
     def _on_code_drafts(self, *_events):
         self.code_drafts = self._has_code_drafts()
@@ -12445,27 +12434,42 @@ class FlowDash(Viewer):
         panel = getattr(self, "_code_panel", None)
         return panel is not None and panel.has_drafts
 
-    def _save_from_button(self):
-        """Save, once an edit the click just applied, e.g. by leaving a code field, is checked.
+    def _forget_config_edit(self, node_id):
+        if node_id in self._pending_edits:
+            self._pending_edits = {k: v for k, v in self._pending_edits.items() if k != node_id}
+        self._inspector._check_results.pop(node_id, None)
+        self._inspector._check_runs.pop(node_id, None)
 
-        Leaving the field sends its text before the click, but the config
-        check that applies it finishes later, so saving at once would store
-        the config without it.
-        """
-        inspector = getattr(self, "_inspector", None)
-        draft = inspector._draft if inspector is not None else None
-        if draft is None or not draft.busy:
-            self._on_save_clicked()
-            return
+    def _drop_config_edits(self):
+        self._draft_generation += 1
+        self._pending_edits = {}
+        self._inspector._check_results.clear()
+        self._inspector._check_runs.clear()
+
+    def _save_from_button(self):
+        return self._after_config_checks(self._on_save_clicked)
+
+    def _after_config_checks(self, action):
+        """Include edits from previously selected nodes, or stop if the canvas changed."""
+        if not self._pending_edits:
+            return action()
+        generation = self._draft_generation
 
         async def save_when_checked():
-            # The button shows it is busy while the check runs.
             self._save_button.loading = True
             try:
-                await inspector.settle()
+                settled = await self._inspector.settle()
+                if generation != self._draft_generation:
+                    return
+                if not settled:
+                    self._notify(
+                        "warning",
+                        "An edit could not be applied. Check the configuration before saving.",
+                    )
+                    return
+                action()
             finally:
                 self._save_button.loading = False
-            self._on_save_clicked()
 
         param.parameterized.async_executor(save_when_checked)
 
@@ -12510,7 +12514,7 @@ class FlowDash(Viewer):
 
         keep.on_click(answer_with(lambda: None))
         reload.on_click(answer_with(self._reload_from_store))
-        copy.on_click(answer_with(self._save_copy_from_ui))
+        copy.on_click(answer_with(partial(self._after_config_checks, self._save_copy_from_ui)))
         open_dialog(
             "Dashboard changed since you opened it",
             pn.Column(

@@ -1,6 +1,7 @@
 """UI tests for the Ctrl/Cmd+K command palette and the keyboard shortcuts."""
 
 import re
+import threading
 import time
 from urllib.parse import urlparse
 
@@ -74,6 +75,22 @@ def _open_with_keyboard(page):
 
 def _path(page):
     return urlparse(page.url).path
+
+
+def test_dashboard_loads_shared_scripts_once_and_skips_report_and_code(page):
+    store, (plant,) = _store_with("Plant")
+    requests = []
+    page.on("request", lambda request: requests.append(request.url))
+    _serve_app(page, store, f"/asset/{plant}", [])
+    page.get_by_text("note tile").wait_for()
+    _open_with_keyboard(page)
+
+    base = "/static/extensions/panel-flowdash/"
+    scripts = [urlparse(url).path for url in requests if base in url]
+    assert scripts.count(base + "Shell.bundle.js") == 1
+    assert scripts.count(base + "Editor.bundle.js") == 1
+    assert base + "Report.bundle.js" not in scripts
+    assert base + "Code.bundle.js" not in scripts
 
 
 def test_ctrl_k_opens_and_enter_switches_dashboards(page):
@@ -217,6 +234,33 @@ def test_add_from_the_palette_and_save_with_ctrl_s(page):
     page.keyboard.press("ControlOrMeta+s")
     wait_until(lambda: not apps[0]._editor.dirty, page, timeout=10000)
     assert len(store._load_any(plant).items) == 2
+
+
+def test_save_shortcut_waits_for_the_inspector_check(page, monkeypatch):
+    from tests import test_config_check as checks
+
+    release = threading.Event()
+    monkeypatch.setattr(checks, "HANG", release)
+    monkeypatch.setitem(COMPONENTS, checks.QUERY, checks.Query)
+    store, (plant,) = _store_with("Plant", component=checks.QUERY)
+    apps = []
+    _serve_app(page, store, f"/asset/{plant}?edit=true", apps)
+    page.get_by_role("button", name="Dataflow", exact=True).click()
+    page.locator(".react-flow__node[data-id='n1']").click()
+    sql = page.get_by_role("textbox", name="Sql")
+    sql.fill("SELECT HANG")
+    sql.press("Enter")
+    sql.blur()
+    editor = apps[0]._editor
+    try:
+        wait_until(lambda: bool(editor._pending_edits), page)
+        page.keyboard.press("ControlOrMeta+s")
+        wait_until(lambda: editor._save_button.loading, page)
+        assert not store._load_any(plant).items[0].config
+    finally:
+        release.set()
+    wait_until(lambda: not editor._save_button.loading, page)
+    assert store._load_any(plant).items[0].config["sql"] == "SELECT HANG"
 
 
 def test_question_mark_lists_the_shortcuts(page):

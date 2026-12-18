@@ -841,6 +841,13 @@ class XarrayQueryable:
         if col in ds.sizes and col in ds.coords and ds.coords[col].dims == (col,):
             return self._apply_dim_coord(ds, cell_mask, p, col, kind)
 
+        # A mask on a coordinate or data variable can also slice bare dimensions.
+        # Give them their original positions before isel/where renumbers them.
+        if col in ds and (
+            bare := {d: ds.get_index(d) for d in ds[col].dims if d not in ds.coords}
+        ):
+            ds = ds.assign_coords(bare)
+
         # 3. Non-index coordinate
         if col in ds.coords:
             if p.nearest:
@@ -882,11 +889,14 @@ class XarrayQueryable:
                 keep = inside if coord.ndim == 1 else inside.any(axis=1 - i)
                 indexers[dim] = keep & indexers[dim] if dim in indexers else keep
         crop = {dim: _positions_to_indexer(np.flatnonzero(keep)) for dim, keep in indexers.items()}
-        subset = ds.isel(crop)
-        # Slice the original coordinates: bare dimensions would restart at zero on subset.
-        x, y = xr.broadcast(*(ds[f].isel(crop, missing_dims="ignore") for f in p.fields))
-        if x.ndim > 2:
+        if len(crop) > 2:
             raise _FilterMismatch("within requires coordinates on the same grid")
+        if math.prod(np.count_nonzero(keep) for keep in indexers.values()) > self._max_where_cells:
+            raise _FilterMismatch("region exceeds the in-memory filter limit")
+        # Later brushes must see the original positions, not indices into the crop.
+        bare = {d: ds.get_index(d)[idx] for d, idx in crop.items() if d not in ds.coords}
+        subset = ds.isel(crop).assign_coords(bare)
+        x, y = xr.broadcast(*(subset[f] for f in p.fields))
         mask = within_mask(shape, x.values, y.values)
         return self._apply_where_mask(subset, _slice_mask(cell_mask, crop), x, mask)
 
@@ -908,6 +918,7 @@ class XarrayQueryable:
         if size == 0:
             return ds, cell_mask, True
         positions = np.arange(size, dtype=np.int64)
+        ds = ds.assign_coords({dim: positions})
         if p.nearest:
             targets = [v for v in coerced if v is not None]
             if not targets:
@@ -1152,6 +1163,13 @@ class XarrayQueryable:
             dims=template.dims,
             coords={d: template.coords[d] for d in template.dims if d in template.coords},
         )
+        if (
+            cell_mask is not None
+            and math.prod({**cell_mask.sizes, **mask_da.sizes}.values()) > self._max_where_cells
+        ):
+            raise _FilterMismatch(
+                f"filtering on {template.name!r} exceeds the in-memory filter limit"
+            )
         effective_mask = (cell_mask & mask_da) if cell_mask is not None else mask_da
 
         # All-False mask: empty selection via isel without loading any data variables.
@@ -1181,7 +1199,8 @@ class XarrayQueryable:
                 f"filtering on {template.name!r} would require loading lazy data variables"
             )
         for v in ds.data_vars.values():
-            if _is_in_memory(v) and v.size > self._max_where_cells:
+            sizes = {**v.sizes, **cropped_mask.sizes}
+            if _is_in_memory(v) and math.prod(sizes.values()) > self._max_where_cells:
                 raise _FilterMismatch(
                     f"filtering on {template.name!r} exceeds the in-memory filter limit"
                 )

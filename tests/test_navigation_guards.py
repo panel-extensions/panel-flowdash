@@ -1,12 +1,18 @@
 """Every navigation or mode change that would discard edits asks about them first."""
 
+import asyncio
 import sys
 
 import panel as pn
+import param
 import pytest
 
+from panel_flowdash.agent.live import LiveDashboardOps
 from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, FlowDashApp
 from panel_flowdash.asset_store import AssetStore
+from panel_flowdash.config_check import CheckResult
+from panel_flowdash.ui import config_draft
+from panel_flowdash.ui.status_bar import select_on_canvas
 
 from .test_navigation import FakeLocation, _create_project
 
@@ -239,7 +245,104 @@ class TestCreateWithUnsavedChanges:
         assert app._current_dashboard.title == "Depot"
 
 
+class TestPendingSaves:
+    async def test_live_save_refuses_without_scheduling_a_write(self, app, monkeypatch):
+        _open(app)
+        editor = app._editor
+        node = editor.add_component("Widgets/Select")
+        monkeypatch.setattr(config_draft, "_schedule", lambda callback: None)
+        config_draft.ConfigDraft(editor, node, {}).propose({"label": "After"})
+        scheduled, notices = [], []
+        monkeypatch.setattr(param.parameterized, "async_executor", scheduled.append)
+        monkeypatch.setattr(editor, "_notify", lambda level, text, **kw: notices.append(text))
+
+        with pytest.raises(PermissionError, match="not saved"):
+            LiveDashboardOps(app).save()
+        assert not scheduled
+        assert "configuration checks" in notices[0]
+
+    @pytest.mark.parametrize("reset", [False, True])
+    async def test_palette_waits_for_checks_on_the_original_canvas(self, app, monkeypatch, reset):
+        model = _open(app)
+        editor = app._editor
+        node = editor.add_component("Widgets/Select")
+        draft = config_draft.ConfigDraft(editor, node, {})
+        checks, saves, notices = [], [], []
+        monkeypatch.setattr(config_draft, "_schedule", checks.append)
+        draft.propose({"label": "After"})
+        with monkeypatch.context() as patch:
+            patch.setattr(param.parameterized, "async_executor", saves.append)
+            app._command_palette.run("action:save")
+        assert app.store._load_any(model.asset_id).revision == model.revision
+        monkeypatch.setattr(editor, "_notify", lambda level, text, **kw: notices.append(level))
+
+        async def settle():
+            if reset:
+                editor._reset_canvas()
+            await checks[0]()
+            return True
+
+        monkeypatch.setattr(draft, "settle", settle)
+        await saves[0]()
+        stored = app.store._load_any(model.asset_id)
+        if reset:
+            assert not notices and stored.revision == model.revision
+        else:
+            assert stored.items[0].config["label"] == "After"
+
+
 class TestLeavingThePage:
+    @pytest.mark.parametrize("dirty", [True, False])
+    async def test_save_and_leave_waits_for_another_forms_edit(self, app, dirty, monkeypatch):
+        model = _open(app)
+        editor = app._editor
+        node = editor.add_component("Widgets/Select", config={"label": "Before"})
+        other = editor.add_component("Analytics/selector")
+        editor.save()
+        if dirty:
+            editor.add_component("Analytics/chart")
+        release = asyncio.Event()
+
+        async def held(*args):
+            await release.wait()
+            return CheckResult()
+
+        monkeypatch.setattr(config_draft, "recheck_node", held)
+        select_on_canvas(editor._flow, node_id=node)
+        draft = config_draft.ConfigDraft(editor, node, {})
+        draft.propose({"label": "After"})
+        select_on_canvas(editor._flow, node_id=other)
+        left = asyncio.Event()
+        app._confirm_unsaved(left.set)
+        assert app._unsaved_dialog.open and app._page.leave_confirmation
+        app._unsaved_view.save_button.clicks += 1
+        assert not left.is_set()
+        release.set()
+        await asyncio.wait_for(left.wait(), 5)
+        assert app.store._load_any(model.asset_id).items[0].config["label"] == "After"
+
+    async def test_save_and_leave_stops_when_checks_time_out(self, app, monkeypatch):
+        model = _open(app)
+        editor = app._editor
+        node = editor.add_component("Widgets/Select")
+        draft = config_draft.ConfigDraft(editor, node, {})
+        waited = asyncio.Event()
+
+        async def timeout():
+            waited.set()
+            return False
+
+        monkeypatch.setattr(draft, "settle", timeout)
+        monkeypatch.setattr(config_draft, "_schedule", lambda callback: None)
+        draft.propose({"label": "After"})
+        left = asyncio.Event()
+        app._confirm_unsaved(left.set)
+        app._unsaved_view.save_button.clicks += 1
+        await asyncio.wait_for(waited.wait(), 2)
+        assert not left.is_set()
+        assert app._pending_action is None
+        assert app.store._load_any(model.asset_id).revision == model.revision
+
     async def test_browser_asks_only_with_unsaved_changes(self, app):
         assert not app._page.leave_confirmation
 
