@@ -89,9 +89,7 @@ class LayoutPanel(Viewer):
 
     editor = param.Parameter(doc="The FlowDash editor whose tile grid is arranged.")
 
-    visible = param.Boolean(
-        default=True, doc="Whether the Layout tab, which arranges the tiles, is shown."
-    )
+    visible = param.Boolean(default=True, doc="Whether tiles can be arranged in Layout or Split.")
 
     def __init__(self, **params):
         super().__init__(**params)
@@ -119,6 +117,24 @@ class LayoutPanel(Viewer):
             margin=0,
             css_classes=["fd-passive"],
             stylesheets=[stylesheet("bar-actions")],
+        )
+        self._split_label = _heading("", margin=0)
+        self._split_label.align = "center"
+        self.split_preview = pn.ui.Toggle(
+            label="Preview",
+            icon="visibility",
+            icon_size="18px",
+            size="small",
+            margin=0,
+            description="Preview the dashboard at the pane's width",
+            sx={"textTransform": "none", "gap": "4px", "py": "2px", "px": 1},
+        )
+        self.split_bar = pn.Row(
+            self._split_label,
+            pn.HSpacer(),
+            self.split_preview,
+            sizing_mode="stretch_width",
+            margin=(4, 8),
         )
         self.reset_band_button = pn.ui.Button(
             label="Reset to automatic",
@@ -199,6 +215,9 @@ class LayoutPanel(Viewer):
             )
         finally:
             self._syncing = False
+        self._split_label.object = (
+            "Pane width" if self.split_preview.value else f"Editing {names.get(band, 'layout')}"
+        )
         self.band_summary.title = band_summary(names, sources)
         self.reset_band_button.visible = sources.get(band) == CUSTOM
 

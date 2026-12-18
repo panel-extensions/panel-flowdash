@@ -117,15 +117,15 @@ class TestSwitcher:
         assert editor._tile_grid.preview_band == "xs"
         assert not editor.dirty
 
-    async def test_split_follows_the_width_and_layout_tab_keeps_its_band(self, editor):
+    async def test_layout_and_split_share_the_band_but_preview_follows_the_width(self, editor):
         _layout_tab(editor)
         editor._layout_panel.band_select.value = "sm"
         editor.param.update(mode="dashboard", split=True)
+        assert editor._tile_grid.preview_band == "sm"
+        editor._layout_panel.split_preview.value = True
         assert editor._tile_grid.preview_band is None
-        assert "fd-split-preview" in editor._tile_grid.css_classes
         editor.split = False
         assert editor._tile_grid.preview_band == "sm"
-        assert "fd-split-preview" not in editor._tile_grid.css_classes
         assert editor._layout_panel.band_select.value == "sm"
 
     async def test_base_band_follows_the_reference_width(self, editor):
@@ -181,8 +181,9 @@ class TestSwitcher:
         editor._layout_panel.band_select.value = "xs"
         assert len(edges()) == 1
         assert "(width > 768px)" in edges()[0]
-        # The Split tab previews no band, so it has no edges to mark.
-        editor.param.update(mode="dashboard", split=True)
+        editor.split = True
+        assert "(width > 768px)" in edges()[0]
+        editor.preview = True
         assert editor._tile_grid.preview_band is None
         assert edges() == []
 
