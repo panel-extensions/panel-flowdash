@@ -19,6 +19,7 @@ from bokeh.embed.bundle import extension_dirs
 from bokeh.settings import settings as _settings
 from packaging.version import Version
 from panel.config import config
+from panel.custom import JSComponent
 from panel.io.reload import watch
 from panel.io.resources import (
     EXTENSION_CDN,
@@ -46,6 +47,14 @@ _PACKAGE_PATH = pathlib.Path(__file__).parents[1]
 #: directory at ``static/extensions/panel-flowdash/``, and the Jupyter server
 #: extension finds it from the package name without importing it.
 DIST_PATH = _PACKAGE_PATH / "dist"
+
+# Panel selects the export by class name. Share the source and bundle names
+# with the build hook, which cannot import FlowDash in an isolated build.
+_SCRIPTS = {
+    name: (_PACKAGE_PATH / source, DIST_PATH / f"{bundle}.bundle.js")
+    for bundle, entries in json.loads((_PACKAGE_PATH / "js.json").read_bytes()).items()
+    for name, source in entries.items()
+}
 
 try:
     __version__ = importlib.metadata.version("panel-flowdash")
@@ -97,11 +106,11 @@ def _warn_unserved() -> None:
     )
 
 
-def asset_url(path: pathlib.Path, doc: Document | None) -> str:
+def asset_url(path: pathlib.Path, doc: Document | None, *, inline_fallback: bool = False) -> str:
     """Resolve a dist path for the document instead of the current browser route.
 
-    Outside a server, JavaScript needs a Jupyter endpoint, a registered CDN
-    or HTTP-served sidecars as written by save_offline.
+    Outside a server, bundles without an inline fallback need a Jupyter
+    endpoint, a registered CDN or HTTP-served sidecars from save_offline.
     """
     name = path.relative_to(DIST_PATH).as_posix()
     endpoint = f"static/extensions/panel-flowdash/{name}"
@@ -123,7 +132,7 @@ def asset_url(path: pathlib.Path, doc: Document | None) -> str:
         )
     url = prefixed(endpoint, doc) if served else notebook
     if not url:
-        if path.suffix == ".js" and not isinstance(doc, _OfflineDocument):
+        if path.suffix == ".js" and not inline_fallback and not isinstance(doc, _OfflineDocument):
             _warn_unserved()
         url = f"./{endpoint}"
     return f"{url}?v={digest}"
@@ -230,7 +239,69 @@ class AssetHTML(AssetStylesheets, HTML):
         return [*super()._synced_params, "stylesheets"]
 
 
-class CompiledComponent(AssetStylesheets, MaterialUIComponent):
+class _Compiled(AssetStylesheets):
+    """Use the manifest for both plain JavaScript and Material UI bundles."""
+
+    _self_contained: t.ClassVar[bool] = False
+    _warned_missing: t.ClassVar[bool] = False
+
+    def __init_subclass__(cls, **kwargs: t.Any) -> None:
+        """Warn once when a component's bundle was never compiled.
+
+        Panel serves a bundle path without checking it exists, so such a
+        component would silently fail to render.
+        """
+        super().__init_subclass__(**kwargs)
+        bundle = cls.__dict__.get("_bundle")
+        if isinstance(bundle, os.PathLike) and not os.path.isfile(bundle):
+            if not _Compiled._warned_missing:
+                _Compiled._warned_missing = True
+                logger.warning(
+                    "panel-flowdash's compiled component bundles are missing (%s). "
+                    "Run `pixi run compile` or `python scripts/compile_components.py` "
+                    "in the checkout, or reinstall the package.",
+                    os.fspath(bundle),
+                )
+
+    def _get_properties(self, doc):
+        props = super()._get_properties(doc)
+        if self._bundle is not None:
+            # Panel can share a self-contained bundle in a standalone document.
+            # React imports need the page's import map and HTTP sidecars instead.
+            inline = (
+                self._self_contained
+                and not isinstance(doc, _OfflineDocument)
+                and props["bundle"] not in (None, "url")
+            )
+            url = asset_url(self._bundle, doc, inline_fallback=inline)
+            if not inline or not url.startswith("./static/extensions/"):
+                props.update(bundle="url", esm=url)
+        return props
+
+    def _setup_autoreload(self):
+        # Watch the manifest instead of letting Panel send raw source on edits.
+        Reactive._setup_autoreload(self)
+
+
+class CompiledJSComponent(_Compiled, JSComponent):
+    """A JSComponent loaded from a built FlowDash module."""
+
+    _self_contained = True
+
+    def __init_subclass__(cls, **kwargs: t.Any) -> None:
+        """Use the same class name to find the sources here and the export in Panel."""
+        cls._esm, cls._bundle = _SCRIPTS[cls.__name__]
+        super().__init_subclass__(**kwargs)
+
+    @classmethod
+    def _notebook_bundle_url(cls, esm_path):
+        # save(resources="inline") inside Jupyter must still embed the file.
+        if _settings.resources(default="server") == "inline":
+            return None
+        return super()._notebook_bundle_url(esm_path)
+
+
+class CompiledComponent(_Compiled, MaterialUIComponent):
     """A MaterialUIComponent whose import map holds in any route it is first shown on.
 
     panel-material-ui points the import map at its bundle relative to the
@@ -244,36 +315,6 @@ class CompiledComponent(AssetStylesheets, MaterialUIComponent):
     (JupyterHub, jupyter-server-proxy, nginx), the ``--root-path`` the
     server must then be given, as Panel documents for such proxies.
     """
-
-    _warned_missing: t.ClassVar[bool] = False
-
-    def __init_subclass__(cls, **kwargs: t.Any) -> None:
-        """Warn once when a component's bundle was never compiled.
-
-        Panel serves a bundle path without checking it exists, so such a
-        component would silently fail to render.
-        """
-        super().__init_subclass__(**kwargs)
-        bundle = cls.__dict__.get("_bundle")
-        if isinstance(bundle, os.PathLike) and not os.path.isfile(bundle):
-            if not CompiledComponent._warned_missing:
-                CompiledComponent._warned_missing = True
-                logger.warning(
-                    "panel-flowdash's compiled component bundles are missing (%s). "
-                    "Run `pixi run compile` or `python scripts/compile_components.py` "
-                    "in the checkout, or reinstall the package.",
-                    os.fspath(bundle),
-                )
-
-    def _get_properties(self, doc):
-        props = super()._get_properties(doc)
-        if self._bundle is not None:
-            props.update(bundle="url", esm=asset_url(self._bundle, doc))
-        return props
-
-    def _setup_autoreload(self):
-        # Watch the manifest instead of letting Panel send raw JSX on source edits.
-        Reactive._setup_autoreload(self)
 
     @classmethod
     def _shared_bundle_url(cls, doc: Document | None, comm: Comm | None) -> str:

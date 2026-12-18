@@ -20,7 +20,6 @@ import typing as t
 
 import panel as pn
 import param
-from panel.custom import JSComponent
 from panel.layout import Column
 from panel.widgets import CodeEditor
 from panel.widgets.base import CompositeWidget
@@ -29,7 +28,7 @@ from panel_flowdash.component_spec import widget_hint
 from panel_flowdash.ui.compiled import (
     AssetHTML,
     AssetSheet,
-    AssetStylesheets,
+    CompiledJSComponent,
     stylesheet,
 )
 from panel_flowdash.ui.dialogs import make_dialog, primary_button
@@ -315,7 +314,7 @@ def code_formatter(parameter: param.Parameter) -> t.Callable[[str], str] | None:
     return FORMATTERS.get(language.lower())
 
 
-class AceFocus(JSComponent):
+class AceFocus(CompiledJSComponent):
     """Focuses the Ace editor with the :attr:`focus_class` CSS class when :attr:`focus` is bumped.
 
     The editor may render in a dialog, outside this component's layout, once
@@ -326,10 +325,8 @@ class AceFocus(JSComponent):
 
     focus_class = param.String(default="")
 
-    _esm = "code_field_ace_focus.js"
 
-
-class AceTools(AssetStylesheets, JSComponent):
+class AceTools(CompiledJSComponent):
     """Adds diagnostics, completions and a Run key to the Ace editor with :attr:`target_class`.
 
     Each diagnostic, ``{"row", "column", "end_column", "text", "suggestion"}``
@@ -365,8 +362,6 @@ class AceTools(AssetStylesheets, JSComponent):
     )
 
     _asset_stylesheets = (AssetSheet("ace-position"),)
-
-    _esm = "code_field_ace_tools.js"
 
     def __init__(
         self,

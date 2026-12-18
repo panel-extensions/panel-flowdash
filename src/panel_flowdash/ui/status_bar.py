@@ -9,11 +9,10 @@ from functools import partial
 
 import panel as pn
 import param
-from panel.custom import JSComponent
 from panel.viewable import Viewer
 
 from panel_flowdash.groups import component_nodes
-from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, CompiledJSComponent, stylesheet
 from panel_flowdash.ui.node_card import NodeCard
 from panel_flowdash.ui.tile_layout import GRID_COLUMNS, layout_summary
 from panel_flowdash.ui.tokens import m
@@ -22,7 +21,7 @@ from panel_flowdash.ui.tokens import m
 _BAR_PADDING = 12
 
 
-class CanvasShortcuts(JSComponent):
+class CanvasShortcuts(CompiledJSComponent):
     """Listens for single-key canvas shortcuts (P for previews, C for collapse all)."""
 
     active = param.Boolean(default=True)
@@ -30,8 +29,6 @@ class CanvasShortcuts(JSComponent):
     def __init__(self, *, on_key: t.Callable[[str], None] | None = None, **params):
         self._on_key = on_key
         super().__init__(**params)
-
-    _esm = "status_bar_canvas_shortcuts.js"
 
     def _handle_msg(self, data: t.Any) -> None:
         if callable(self._on_key) and isinstance(data, dict) and data.get("key"):

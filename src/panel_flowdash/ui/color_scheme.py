@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import typing as t
+
 import param
-from panel.custom import JSComponent
+
+from panel_flowdash.ui.compiled import CompiledJSComponent
 
 #: The localStorage key under which the browser remembers the user's light or dark pick.
 STORAGE_KEY = "flowdash.color_scheme"
 
 
-class ColorSchemeFollower(JSComponent):
+class ColorSchemeFollower(CompiledJSComponent):
     """Keeps a page's ``dark_theme`` on the browser's ``prefers-color-scheme``.
 
     Once the user toggles the theme, their pick wins: it is remembered in the
@@ -27,24 +30,7 @@ class ColorSchemeFollower(JSComponent):
         doc="The scheme the user picked, which wins over the system's.",
     )
 
-    _esm = f"""
-    const KEY = "{STORAGE_KEY}"
-    export function render({{model}}) {{
-      try {{
-        const stored = window.localStorage.getItem(KEY)
-        if (stored === "light" || stored === "dark") {{ model.choice = stored }}
-      }} catch (e) {{}}
-      const query = window.matchMedia("(prefers-color-scheme: dark)")
-      model.system_dark = query.matches
-      const onChange = (event) => {{ model.system_dark = event.matches }}
-      query.addEventListener("change", onChange)
-      model.on("choice", () => {{
-        if (model.choice == null) {{ return }}
-        try {{ window.localStorage.setItem(KEY, model.choice) }} catch (e) {{}}
-      }})
-      model.on("remove", () => query.removeEventListener("change", onChange))
-    }}
-    """
+    _constants: t.ClassVar[dict] = {"key": STORAGE_KEY}
 
     def __init__(self, page=None, following=True, **params):
         params.setdefault("height", 0)

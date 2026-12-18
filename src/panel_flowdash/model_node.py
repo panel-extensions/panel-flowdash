@@ -50,7 +50,6 @@ from dataclasses import asdict, dataclass, field, replace
 
 import panel as pn
 import param
-from panel.custom import JSComponent
 from panel.viewable import Viewer
 
 from panel_flowdash.ai import ModelEntry, UsageLedger, model_object, select_model
@@ -77,7 +76,7 @@ from panel_flowdash.decisions import (
 )
 from panel_flowdash.registry import register
 from panel_flowdash.text_components import MultilineText
-from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, CompiledJSComponent, stylesheet
 from panel_flowdash.ui.text import escape_markdown, markdown_pane
 from panel_flowdash.util import is_failure
 
@@ -716,12 +715,10 @@ class _Plan(t.NamedTuple):
     row_keys: tuple[str, ...] = ()
 
 
-class ModelNodeVisibility(JSComponent):
+class ModelNodeVisibility(CompiledJSComponent):
     """Reports whether the view holding it is on screen."""
 
     shown = param.Boolean(default=False)
-
-    _esm = "model_node_visibility.js"
 
 
 def _model_choices(config: Mapping[str, t.Any], inputs: Mapping[str, t.Any]) -> dict:

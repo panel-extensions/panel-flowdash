@@ -12,7 +12,8 @@ from __future__ import annotations
 import typing as t
 
 import param
-from panel.custom import JSComponent
+
+from panel_flowdash.ui.compiled import CompiledJSComponent
 
 if t.TYPE_CHECKING:
     from collections.abc import Callable
@@ -20,7 +21,7 @@ if t.TYPE_CHECKING:
 REFUSAL = "Charts and tables stay on the grid"
 
 
-class TileDrag(JSComponent):
+class TileDrag(CompiledJSComponent):
     """Watches drags of tiles and of the components beside the grid, and reports drops.
 
     ``tiles`` and ``controls`` map the keys the dragged elements carry on the
@@ -53,8 +54,6 @@ class TileDrag(JSComponent):
     )
 
     refusal = param.String(default=REFUSAL, doc="The hint on targets a component may not go to.")
-
-    _esm = "tile_drag.js"
 
     def __init__(
         self,

@@ -7,12 +7,11 @@ from contextlib import contextmanager
 
 import panel as pn
 import param
-from panel.custom import JSComponent
 from panel.ui.base import MaterialWidget
 from panel.viewable import Viewer
 
 from panel_flowdash.auto_layout import TILE_GUTTER
-from panel_flowdash.ui.compiled import AssetSheet, stylesheet
+from panel_flowdash.ui.compiled import AssetSheet, CompiledJSComponent, stylesheet
 from panel_flowdash.ui.tokens import BREAKPOINTS, SURFACE_EDGE, m, px, space
 
 # The report view also uses these rules for its controls and content wrappers.
@@ -37,7 +36,7 @@ NARROW_BREAKPOINT = BREAKPOINTS["md"]
 _NARROW_KNOWN = "fd-narrow-known"
 
 
-class NarrowQuery(JSComponent):
+class NarrowQuery(CompiledJSComponent):
     """Reports a window narrower than ``breakpoint``, where the open sidebar lies over the grid.
 
     There Escape, or a tap outside the elements marked with the class ``area``,
@@ -53,8 +52,6 @@ class NarrowQuery(JSComponent):
     area = param.String(default="", doc="The CSS class of the sidebar's elements.")
 
     open = param.Boolean(default=False, doc="Whether the sidebar is open.")
-
-    _esm = "controls_bar_narrow_query.js"
 
     def focus_toggle(self):
         """Focus the sidebar's toggle once it shows, as the one pressed hides on its click."""

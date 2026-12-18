@@ -18,12 +18,11 @@ import typing as t
 from functools import partial
 
 import param
-from panel.custom import JSComponent
 from panel.io.state import set_curdoc
 from panel.viewable import Viewer
 
 from panel_flowdash.port_types import port_type_color, port_types_compatible
-from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, CompiledJSComponent
 from panel_flowdash.ui.node_preview import (
     HEIGHTS,
     PREVIEW_HOOK,
@@ -173,7 +172,7 @@ def select_preview_output(
     return spec.outputs[0]
 
 
-class CardBridge(JSComponent):
+class CardBridge(CompiledJSComponent):
     """Relays clicks on the actions inside card HTML and styles each card's handles.
 
     Handle positions are not set here: they are CSS variables in each node's
@@ -187,8 +186,6 @@ class CardBridge(JSComponent):
     def __init__(self, *, on_action: t.Callable[[dict], None] | None = None, **params):
         self._on_action = on_action
         super().__init__(**params)
-
-    _esm = "node_card_card_bridge.js"
 
     def _handle_msg(self, data: t.Any) -> None:
         if callable(self._on_action) and isinstance(data, dict):

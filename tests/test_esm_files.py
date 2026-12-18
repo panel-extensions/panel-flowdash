@@ -1,10 +1,13 @@
+import ast
 import inspect
 import pathlib
 
 import pytest
 from panel.custom import ReactiveESM
 
-from ._components import import_all, subclasses
+from panel_flowdash.ui.compiled import CompiledJSComponent
+
+from ._components import compiler, import_all, subclasses
 
 
 def _file_esm_components():
@@ -13,9 +16,7 @@ def _file_esm_components():
         {
             cls
             for cls in subclasses(ReactiveESM)
-            if cls.__module__.startswith("panel_flowdash.")
-            and isinstance(cls.__dict__.get("_esm"), str)
-            and cls.__dict__["_esm"].endswith(".js")
+            if cls.__module__.startswith("panel_flowdash.") and "_esm" in cls.__dict__
         },
         key=lambda cls: f"{cls.__module__}.{cls.__name__}",
     )
@@ -24,15 +25,30 @@ def _file_esm_components():
 COMPONENTS = _file_esm_components()
 
 
-def test_components_with_esm_files_are_found():
-    assert len(COMPONENTS) >= 20
+def test_no_inline_component_sources():
+    """Check class bodies too, before a build-time lookup can replace a literal."""
+    for path in compiler.PACKAGE.rglob("*.py"):
+        tree = ast.parse(path.read_bytes())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id == "_esm" for target in node.targets
+            ):
+                assert not isinstance(node.value, (ast.Constant, ast.JoinedStr)), path
+    assert all(isinstance(cls._esm, pathlib.Path) for cls in COMPONENTS)
+
+
+def test_all_script_entries_have_components_and_bundles():
+    scripts = [cls for cls in COMPONENTS if issubclass(cls, CompiledJSComponent)]
+    entries = [name for group in compiler.SCRIPTS.values() for name in group]
+    assert sorted(cls.__name__ for cls in scripts) == sorted(entries)
+    for cls in COMPONENTS:
+        assert cls._bundle_path in compiler.assets()
+        assert cls._bundle_path.is_file()
 
 
 @pytest.mark.parametrize("cls", COMPONENTS, ids=lambda cls: cls.__name__)
 def test_esm_file_exists_next_to_its_module(cls):
-    path = cls._esm_path(compiled=False)
-    assert path is not None, f"{cls.__name__}._esm = {cls._esm!r} does not resolve"
-    path = pathlib.Path(path)
+    path = cls._esm
     assert path.is_file()
     assert path.parent == pathlib.Path(inspect.getfile(cls)).parent
 

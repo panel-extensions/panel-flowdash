@@ -1,0 +1,51 @@
+{
+  "Code": {
+    "AceFocus": "ui/code_field_ace_focus.js",
+    "AceGoto": "ui/spec_field_ace_goto.js",
+    "AceTools": "ui/code_field_ace_tools.js",
+    "ViewFrame": "ui/code_panel_view_frame.js"
+  },
+  "Editor": {
+    "CanvasShortcuts": "ui/status_bar_canvas_shortcuts.js",
+    "CardBridge": "ui/node_card_card_bridge.js",
+    "DockHandle": "ui/dock_handle.js",
+    "DragGuard": "ui/drag_guard.js",
+    "LocalPreference": "ui/split_view_local_preference.js",
+    "NarrowQuery": "ui/controls_bar_narrow_query.js",
+    "PaletteFoldBridge": "ui/palette_drawer_palette_fold_bridge.js",
+    "SearchShortcut": "ui/palette_search_shortcut.js",
+    "SheetLabel": "ui/sheet_sheet_label.js",
+    "SplitEvents": "ui/split_view_split_events.js",
+    "TileDrag": "ui/tile_drag.js"
+  },
+  "Explore": {
+    "DropSlot": "drop_slot.js",
+    "SlotBridge": "ui/slot_bridge.js"
+  },
+  "ModelNodeVisibility": {
+    "ModelNodeVisibility": "model_node_visibility.js"
+  },
+  "Report": {
+    "AskPromptKeys": "ui/ask_prompt_keys.js",
+    "BlockDrag": "ui/block_drag.js",
+    "BlockResize": "ui/block_resize.js",
+    "RenderedText": "ui/rendered_text.js",
+    "ReportContents": "ui/report_view_report_contents.js",
+    "ReportSelection": "ui/report_view_report_selection.js"
+  },
+  "Shell": {
+    "AdminTokenExchange": "admin/access_admin_token_exchange.js",
+    "ColorSchemeFollower": "ui/color_scheme_follower.js",
+    "DialogFocus": "ui/dialogs_focus.js",
+    "EditorShortcuts": "ui/editor_shortcuts.js",
+    "FontLoader": "admin/sections_font_loader.js",
+    "NavigationProgress": "ui/navigation_progress.js",
+    "UrlOpener": "ui/url_opener.js"
+  },
+  "WarningNote": {
+    "WarningNote": "ui/warning_note.js"
+  },
+  "WebGLGuard": {
+    "WebGLGuard": "views/webgl_guard.js"
+  }
+}

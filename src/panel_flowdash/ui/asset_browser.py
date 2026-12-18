@@ -9,6 +9,7 @@ item of New.
 
 from __future__ import annotations
 
+import pathlib
 import typing as t
 from collections.abc import Callable
 
@@ -118,7 +119,7 @@ class AssetBrowser(CompiledComponent):
 
     _bundle = DIST_PATH / "AssetBrowser.bundle.js"
 
-    _esm = "asset_browser.jsx"
+    _esm = pathlib.Path(__file__).with_name("asset_browser.jsx")
 
     def __init__(self, **params):
         params.setdefault("sizing_mode", "stretch_width")

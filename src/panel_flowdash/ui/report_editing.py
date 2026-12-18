@@ -16,10 +16,9 @@ import typing as t
 
 import panel as pn
 import param
-from panel.custom import JSComponent
 from panel.viewable import Viewer
 
-from panel_flowdash.ui.compiled import AssetSheet, AssetStylesheets
+from panel_flowdash.ui.compiled import AssetSheet, CompiledJSComponent
 from panel_flowdash.ui.menus import menu_stylesheets
 from panel_flowdash.ui.text_editor import TextEditor
 from panel_flowdash.ui.tokens import m
@@ -55,43 +54,8 @@ MIN_BLOCK_HEIGHT = 120
 #: How many pixels an arrow key resizes a block by.
 RESIZE_STEP = 10
 
-# Finds the first element matching a selector, through the shadow roots below *root*.
-_FIND_JS = """
-    function find(root, selector) {
-      const found = root.querySelector(selector)
-      if (found) { return found }
-      for (const el of root.querySelectorAll("*")) {
-        if (el.shadowRoot) {
-          const inner = find(el.shadowRoot, selector)
-          if (inner) { return inner }
-        }
-      }
-      return null
-    }
-"""
 
-# Returns the block elements of a report list sorted by visual CSS flex order.
-_BLOCKS_JS = (
-    _FIND_JS
-    + """
-    function orderOf(el) {
-      const value = parseInt(getComputedStyle(el).order, 10)
-      return Number.isNaN(value) ? 0 : value
-    }
-    function orderedBlocks(listClass, blockClass) {
-      const list = find(document, `.${listClass}`)
-      const root = list?.shadowRoot
-      return root
-        ? [...root.children]
-            .filter((el) => el.classList.contains(blockClass))
-            .sort((a, b) => orderOf(a) - orderOf(b))
-        : []
-    }
-"""
-)
-
-
-class BlockDrag(AssetStylesheets, JSComponent):
+class BlockDrag(CompiledJSComponent):
     """Moves the blocks of a report being edited by their handles, with the pointer or the arrow keys.
 
     The blocks are the children carrying ``block_class`` of the layout
@@ -108,159 +72,6 @@ class BlockDrag(AssetStylesheets, JSComponent):
     handle_class = param.String(default="fd-report-handle")
 
     enabled = param.Boolean(default=False, doc="Whether blocks can be moved.")
-
-    _esm = (
-        _BLOCKS_JS
-        + """
-
-    export function render({ model }) {
-      const blocks = () => orderedBlocks(model.list_class, model.block_class)
-      const handleOf = (event) => event.composedPath().find(
-        (el) => el.classList?.contains(model.handle_class)
-      )
-      const blockOf = (handle) => {
-        const all = blocks()
-        return all.findIndex((block) => block === handle || block.shadowRoot?.contains(handle) ||
-          find(block.shadowRoot ?? block, `.${model.handle_class}`) === handle)
-      }
-      const line = document.createElement("div")
-      line.className = "fd-report-drop-line"
-      Object.assign(line.style, {
-        position: "fixed", height: "3px", borderRadius: "var(--fd-radius-full, 999px)", pointerEvents: "none", zIndex: "2000",
-        background: "var(--mui-palette-primary-main, #0072b5)", display: "none",
-      })
-      document.body.appendChild(line)
-
-      // Moves are announced to screen readers through a polite live region.
-      const live = document.createElement("div")
-      live.className = "fd-report-move-status"
-      live.setAttribute("role", "status")
-      live.setAttribute("aria-live", "polite")
-      Object.assign(live.style, {
-        position: "fixed", width: "1px", height: "1px", overflow: "hidden",
-        clip: "rect(0 0 0 0)", whiteSpace: "nowrap", left: "0", top: "0",
-      })
-      document.body.appendChild(live)
-      // Emptied first, so the same words said again, after an undo, are announced again.
-      let announced = 0
-      model.on("msg:custom", (msg) => {
-        if (typeof msg?.announce !== "string") { return }
-        const n = ++announced
-        live.textContent = ""
-        setTimeout(() => { if (n === announced) { live.textContent = msg.announce } }, 100)
-      })
-
-      // The moved block's handle takes the focus back once the server has
-      // re-rendered the blocks in their new order: focusing it any earlier
-      // lands on the block about to move away, and the re-render drops it.
-      // Until then the block's index is `focusAfter.to`, not where the stale
-      // DOM shows it, so a second quick press moves it on from there. Once the
-      // DOM shows it there, the DOM is right again, as an undo can move it on.
-      let focusAfter = null
-      const handleButton = (block) => find(block.shadowRoot ?? block, `.${model.handle_class}`)
-        ?.shadowRoot?.querySelector("button")
-      const owns = (block, handle) => block === handle || block.shadowRoot?.contains(handle) ||
-        find(block.shadowRoot ?? block, `.${model.handle_class}`) === handle
-      let refocusing = false
-      const refocus = (started = performance.now()) => {
-        if (focusAfter === null) { refocusing = false; return }
-        refocusing = true
-        const now = performance.now()
-        const shown = blocks()[focusAfter.to] === focusAfter.block
-        focusAfter.settled ||= shown
-        const button = shown && handleButton(focusAfter.block)
-        if (button) {
-          const lost = !document.activeElement || document.activeElement === document.body
-          if (focusAfter.placed === undefined || lost) {
-            button.focus()
-            focusAfter.placed ??= now
-          }
-          // Keep it for a moment, as the last re-render can still replace the button.
-          if (now - focusAfter.placed > 300) { focusAfter = null; refocusing = false; return }
-        }
-        if (now - started < 10000) {
-          requestAnimationFrame(() => refocus(started))
-        } else {
-          focusAfter = null
-          refocusing = false
-        }
-      }
-
-      const onDown = (event) => {
-        // A click moves the focus on purpose: the handle no longer takes it back,
-        // and an arrow key on the page scrolls rather than moving the block.
-        focusAfter = null
-        if (!model.enabled || event.button !== 0) { return }
-        const handle = handleOf(event)
-        if (!handle) { return }
-        const all = blocks()
-        const index = blockOf(handle)
-        if (index < 0) { return }
-        event.preventDefault()
-        const dragged = all[index]
-        dragged.style.opacity = "0.45"
-        let target = null
-        const move = (e) => {
-          // The gap nearest the pointer: before block i, or after the last one.
-          const boxes = all.map((block) => block.getBoundingClientRect())
-          let best = boxes.length
-          for (let i = 0; i < boxes.length; i++) {
-            if (e.clientY < boxes[i].top + boxes[i].height / 2) { best = i; break }
-          }
-          target = best === index || best === index + 1 ? null : best
-          if (target === null) { line.style.display = "none"; return }
-          const ref = boxes[Math.min(target, boxes.length - 1)]
-          const y = target < boxes.length ? ref.top - 14 : ref.bottom + 12
-          Object.assign(line.style, {
-            display: "block", top: `${y}px`, left: `${ref.left}px`, width: `${ref.width}px`,
-          })
-        }
-        const up = (e) => {
-          document.removeEventListener("pointermove", move, true)
-          document.removeEventListener("pointerup", up, true)
-          document.removeEventListener("pointercancel", up, true)
-          dragged.style.opacity = ""
-          line.style.display = "none"
-          if (target !== null && e.type === "pointerup") {
-            model.send_msg({ index, to: target > index ? target - 1 : target })
-          }
-        }
-        document.addEventListener("pointermove", move, true)
-        document.addEventListener("pointerup", up, true)
-        document.addEventListener("pointercancel", up, true)
-      }
-      const onKey = (event) => {
-        if (!model.enabled || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) { return }
-        const handle = handleOf(event)
-        const lost = !document.activeElement || document.activeElement === document.body
-        let index, block
-        if (focusAfter !== null && (handle ? owns(focusAfter.block, handle) : lost)) {
-          block = focusAfter.block
-          index = focusAfter.settled ? blocks().indexOf(block) : focusAfter.to
-        } else if (handle) {
-          index = blockOf(handle)
-          block = blocks()[index]
-        } else {
-          return
-        }
-        const to = index + (event.key === "ArrowUp" ? -1 : 1)
-        if (index < 0 || to < 0 || to >= blocks().length) { return }
-        event.preventDefault()
-        focusAfter = { block, to }
-        model.send_msg({ index, to })
-        if (!refocusing) { refocus() }
-      }
-      document.addEventListener("pointerdown", onDown, true)
-      document.addEventListener("keydown", onKey, true)
-      model.on("remove", () => {
-        document.removeEventListener("pointerdown", onDown, true)
-        document.removeEventListener("keydown", onKey, true)
-        line.remove()
-        live.remove()
-      })
-    }
-    """
-    )
 
     _asset_stylesheets = (AssetSheet("hidden-bridge"),)
 
@@ -283,7 +94,7 @@ class BlockDrag(AssetStylesheets, JSComponent):
         self._send_msg({"announce": text})
 
 
-class BlockResize(AssetStylesheets, JSComponent):
+class BlockResize(CompiledJSComponent):
     """Resizes the blocks of a report being edited by the handles on their bottom edge.
 
     A block is a child carrying ``block_class`` of the layout carrying
@@ -310,117 +121,6 @@ class BlockResize(AssetStylesheets, JSComponent):
     step = param.Integer(default=RESIZE_STEP, bounds=(1, None))
 
     enabled = param.Boolean(default=False, doc="Whether blocks can be resized.")
-
-    _esm = (
-        _BLOCKS_JS
-        + """
-    export function render({ model }) {
-      const blocks = () => orderedBlocks(model.list_class, model.block_class)
-      const has = (cls) => (el) => el.classList?.contains(cls)
-      // The block a handle belongs to, its index and the part of it that takes the height,
-      // which is missing for a moment while the block re-renders after an edit.
-      const target = (event) => {
-        const path = event.composedPath()
-        if (!path.find(has(model.handle_class))) { return null }
-        const block = path.find(has(model.block_class))
-        const index = block ? blocks().indexOf(block) : -1
-        if (index < 0) { return null }
-        const sized = find(block.shadowRoot ?? block, `.${model.sized_class}`)
-        return { block, index, sized }
-      }
-      // The height last asked for by a key, as the block's re-render can show an older one.
-      const asked = new WeakMap()
-      const fit = (height) => Math.max(model.min_height, Math.round(height))
-      // Bokeh sizes a fixed-height layout by its flex basis as well as its height.
-      const preview = (sized, height) => {
-        const value = height === null ? "" : `${height}px`
-        sized.style.height = value
-        sized.style.flexBasis = value
-        // A table that fits its content scrolls once it is dragged shorter than it.
-        sized.style.overflowY = height === null ? "" : "auto"
-      }
-
-      let dragging = null
-      const onDown = (event) => {
-        if (!model.enabled || event.button !== 0) { return }
-        const found = target(event)
-        if (!found?.sized) { return }
-        event.preventDefault()
-        const { block, index, sized } = found
-        asked.delete(block)
-        const start = sized.getBoundingClientRect().height
-        const y = event.clientY
-        let height = start
-        const cursor = document.body.style.cursor
-        document.body.style.cursor = "ns-resize"
-        const move = (e) => {
-          height = fit(start + e.clientY - y)
-          preview(sized, height)
-        }
-        const end = (commit) => {
-          document.removeEventListener("pointermove", move, true)
-          document.removeEventListener("pointerup", up, true)
-          document.removeEventListener("pointercancel", cancel, true)
-          document.body.style.cursor = cursor
-          dragging = null
-          if (commit && height !== start) {
-            model.send_msg({ index, height })
-          } else {
-            preview(sized, null)
-          }
-        }
-        const up = () => end(true)
-        const cancel = () => end(false)
-        dragging = cancel
-        document.addEventListener("pointermove", move, true)
-        document.addEventListener("pointerup", up, true)
-        document.addEventListener("pointercancel", cancel, true)
-      }
-      const onKey = (event) => {
-        if (event.key === "Escape" && dragging) {
-          event.preventDefault()
-          event.stopPropagation()
-          dragging()
-          return
-        }
-        if (!model.enabled || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) { return }
-        const found = target(event)
-        if (!found) { return }
-        event.preventDefault()
-        event.stopPropagation()
-        const { block, index, sized } = found
-        const step = event.key === "ArrowUp" ? -model.step : model.step
-        const last = asked.get(block)
-        const now = performance.now()
-        const recent = last && (now - last.at < 2000 || !sized)
-        const from = recent ? last.height : sized?.getBoundingClientRect().height
-        if (from === undefined) { return }
-        const height = fit(from + step)
-        asked.set(block, { height, at: now })
-        // Shown at once, so a quick second press grows the block on from there.
-        if (sized) { preview(sized, height) }
-        model.send_msg({ index, height, key: true })
-      }
-      const onDouble = (event) => {
-        if (!model.enabled) { return }
-        const found = target(event)
-        if (!found?.sized) { return }
-        event.preventDefault()
-        asked.delete(found.block)
-        model.send_msg({ index: found.index, height: null })
-      }
-      document.addEventListener("pointerdown", onDown, true)
-      document.addEventListener("keydown", onKey, true)
-      document.addEventListener("dblclick", onDouble, true)
-      model.on("remove", () => {
-        if (dragging) { dragging() }
-        document.removeEventListener("pointerdown", onDown, true)
-        document.removeEventListener("keydown", onKey, true)
-        document.removeEventListener("dblclick", onDouble, true)
-      })
-    }
-    """
-    )
 
     _asset_stylesheets = (AssetSheet("hidden-bridge"),)
 
@@ -627,45 +327,10 @@ class TextBlockEditor(Viewer):
             self.editor.insert(f"{{{{ {ref} }}}}")
 
 
-class AskPromptKeys(AssetStylesheets, JSComponent):
+class AskPromptKeys(CompiledJSComponent):
     """Focuses the inline Ask field when opened and cancels the insert bar on Escape."""
 
     active = param.Boolean(default=False)
-
-    _esm = (
-        _FIND_JS
-        + """
-    export function render({ model }) {
-      const focusInput = () => {
-        if (!model.active) { return }
-        requestAnimationFrame(() => {
-          const bar = find(document, ".fd-report-insert-bar")
-          const field = bar && find(bar.shadowRoot ?? bar, ".fd-insert-ask-input")
-          const input = field && find(field.shadowRoot ?? field, "input")
-          if (input) { input.focus() }
-        })
-      }
-      const onKey = (event) => {
-        if (!model.active || event.key !== "Escape") { return }
-        const path = event.composedPath()
-        if (path.some((el) => el.classList?.contains("MuiMenu-root")
-            || el.classList?.contains("MuiPopover-root")
-            || el.classList?.contains("pa-model-menu"))) {
-          return
-        }
-        if (path.some((el) => el.classList?.contains("fd-report-insert-bar"))) {
-          event.preventDefault()
-          event.stopPropagation()
-          model.send_msg({ cancel: true })
-        }
-      }
-      document.addEventListener("keydown", onKey, true)
-      model.on("active", focusInput)
-      model.on("remove", () => document.removeEventListener("keydown", onKey, true))
-      focusInput()
-    }
-    """
-    )
 
     _asset_stylesheets = (AssetSheet("hidden-bridge"),)
 

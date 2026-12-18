@@ -7,6 +7,7 @@ Python hears only the pick.
 
 from __future__ import annotations
 
+import pathlib
 import typing as t
 from dataclasses import dataclass
 
@@ -66,7 +67,7 @@ class AddToPicker(CompiledComponent):
 
     _bundle = DIST_PATH / "AddToPicker.bundle.js"
 
-    _esm = "add_to_picker.jsx"
+    _esm = pathlib.Path(__file__).with_name("add_to_picker.jsx")
 
     def __init__(self, **params):
         params.setdefault("width", 0)

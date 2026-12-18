@@ -21,10 +21,9 @@ from collections.abc import Mapping
 import narwhals as nw
 import panel as pn
 import param
-from panel.custom import JSComponent
 
 from panel_flowdash.queryable import ColumnMeta, Queryable, _unwrap_scalar
-from panel_flowdash.ui.compiled import AssetSheet, stylesheet
+from panel_flowdash.ui.compiled import AssetSheet, CompiledJSComponent, stylesheet
 from panel_flowdash.views._geo import geometry_to_geojson, is_geodataframe
 from panel_flowdash.views.base import (
     SpecView,
@@ -633,30 +632,10 @@ def map_summary(spec: Mapping[str, t.Any], frame: t.Any, truncated: bool = False
     return text
 
 
-class WebGLGuard(JSComponent):
+class WebGLGuard(CompiledJSComponent):
     """Lightweight browser-side WebGL availability check shown only when WebGL is unavailable."""
 
     available = param.Boolean(default=True)
-
-    _esm = """
-    export function render({ model }) {
-      let ok = false;
-      try {
-        const canvas = document.createElement("canvas");
-        ok = !!(canvas.getContext("webgl2") || canvas.getContext("webgl"));
-      } catch (e) {
-        ok = false;
-      }
-      model.available = ok;
-      const el = document.createElement("div");
-      el.style.display = ok ? "none" : "block";
-      el.style.padding = "8px 12px";
-      el.style.fontSize = "var(--fd-text-md, 0.8125rem)";
-      el.style.color = "var(--mui-palette-text-secondary, inherit)";
-      el.textContent = "WebGL is unavailable in this browser; deck.gl maps require WebGL.";
-      return el;
-    }
-    """
 
 
 @register_view(

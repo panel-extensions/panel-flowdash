@@ -76,6 +76,22 @@ def _path(page):
     return urlparse(page.url).path
 
 
+def test_dashboard_loads_shared_scripts_once_and_skips_report_and_code(page):
+    store, (plant,) = _store_with("Plant")
+    requests = []
+    page.on("request", lambda request: requests.append(request.url))
+    _serve_app(page, store, f"/asset/{plant}", [])
+    page.get_by_text("note tile").wait_for()
+    _open_with_keyboard(page)
+
+    base = "/static/extensions/panel-flowdash/"
+    scripts = [urlparse(url).path for url in requests if base in url]
+    assert scripts.count(base + "Shell.bundle.js") == 1
+    assert scripts.count(base + "Editor.bundle.js") == 1
+    assert base + "Report.bundle.js" not in scripts
+    assert base + "Code.bundle.js" not in scripts
+
+
 def test_ctrl_k_opens_and_enter_switches_dashboards(page):
     store, (plant, depot) = _store_with("Plant", "Depot")
     apps = []

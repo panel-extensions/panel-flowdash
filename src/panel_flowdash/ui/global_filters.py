@@ -79,18 +79,6 @@ _FILTER_WIDTH = 240
 # The port types of a number worked out upstream, such as a KPI shows.
 _NUMBER_TYPES = ("number", "int")
 
-# The remove button sits on the filter's top-right corner, so it reads as the filter's own.
-_REMOVE_CSS = """
-:host {
-  position: absolute;
-  right: 0;
-  top: -5px;
-  z-index: 2;
-  background: var(--mui-palette-background-default, #fff);
-  border-radius: 50%;
-}
-"""
-
 
 class GlobalFilters(param.Parameterized):
     """The global filters of a :class:`~panel_flowdash.editor.FlowDash` editor and the views they reach."""
@@ -1021,7 +1009,7 @@ class FilterBar(Viewer):
                     size="small",
                     margin=0,
                     css_classes=["fd-filter-remove"],
-                    stylesheets=[_REMOVE_CSS],
+                    stylesheets=[stylesheet("filter-remove")],
                 )
                 remove.on_click(lambda _event, c=column: self._remove(c))
                 wrapper = pn.Column(

@@ -41,7 +41,7 @@ from functools import partial
 
 import panel as pn
 import param
-from panel.custom import Child, JSComponent
+from panel.custom import Child
 from panel.viewable import Viewer
 from panel.widgets import CodeEditor
 from panel_splitjs import HSplit, VSplit
@@ -66,7 +66,12 @@ from panel_flowdash.ui.code_field import (
     code_formatter,
     code_language,
 )
-from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, AssetStylesheets, stylesheet
+from panel_flowdash.ui.compiled import (
+    AssetHTML,
+    AssetSheet,
+    CompiledJSComponent,
+    stylesheet,
+)
 from panel_flowdash.ui.config_draft import ConfigDraft
 from panel_flowdash.ui.inspector import hooked_preview, value_preview, wants_preview_hook
 from panel_flowdash.ui.node_preview import call_definition_hook, run_off_loop, summarize_value
@@ -213,15 +218,13 @@ def _output_label(port: t.Any) -> str:
     return label[:1].upper() + label[1:]
 
 
-class ViewFrame(AssetStylesheets, JSComponent):
+class ViewFrame(CompiledJSComponent):
     """Holds a node's own view inside the code panel's padding."""
 
     object = Child()
 
     # Charts sized to the container leave room for their axes inside the padding.
     _asset_stylesheets = (AssetSheet("code-frame"),)
-
-    _esm = "code_panel_view_frame.js"
 
 
 class CodePanel(Viewer):
