@@ -37,7 +37,7 @@
   -webkit-mask-image: none;
   mask-image: none;
   color: var(--mui-palette-text-secondary, rgba(0, 0, 0, 0.6));
-  background: radial-gradient(circle, currentColor 1.2px, transparent 1.6px) center / 6px 6px
+  background: radial-gradient(circle, currentColor 1.2px, transparent 1.6px) 0 0 / 6px 6px
       repeat content-box,
     var(--mui-palette-action-selected, rgba(127, 127, 127, 0.16));
 }

@@ -237,14 +237,17 @@ def test_icon_only_controls_show_their_name_on_hover(page, _header_server, edit,
         wait_until(lambda b=button, n=name: b.evaluate(_TOOLTIP) == f'"{n}"', page)
 
 
-def test_clicking_layout_dismisses_its_tooltip_without_moving_the_pointer(page, _header_server):
+@pytest.mark.parametrize(("name", "tooltip"), [("Layout", "Layout"), ("Ask", ASK)])
+def test_clicking_a_toggle_dismisses_its_tooltip_without_moving_the_pointer(
+    page, _header_server, name, tooltip
+):
     _serve(page, _header_server, 1200, edit=True)
-    layout = _button(page, "Layout")
-    layout.hover()
-    wait_until(lambda: layout.evaluate(_TOOLTIP) == '"Layout"', page)
-    layout.click()
-    expect(layout).to_have_attribute("aria-pressed", "true")
-    wait_until(lambda: layout.evaluate(_TOOLTIP) == "none", page)
+    button = _button(page, name)
+    button.hover()
+    wait_until(lambda: button.evaluate(_TOOLTIP) == f'"{tooltip}"', page)
+    button.click()
+    expect(button).to_have_attribute("aria-pressed", "true")
+    wait_until(lambda: button.evaluate(_TOOLTIP) == "none", page)
 
 
 @pytest.mark.parametrize("width", [1200, 1535])
