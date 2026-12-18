@@ -1083,6 +1083,8 @@ def _highlight_spec(spec, columns) -> str | None:
     shared = []
     if aggregate and (layer_sort := _layer_sort(encoding)):
         group, measure, sort = layer_sort
+        if "bin" in group and group["bin"] is not False:
+            return "Cannot highlight a chart sorted by a measure on a binned axis."
         derived = _extract_as_keys(transforms)
         if derived.intersection((group["field"], measure.get("field"), sort.get("field"))) or any(
             "filter" not in step and "calculate" not in step for step in transforms
@@ -1090,13 +1092,23 @@ def _highlight_spec(spec, columns) -> str | None:
             return "Cannot highlight a sorted chart with these data transforms."
         # Vega-Lite unions the layers' domains. Compute one sort key per group
         # before the brush filter, so selected rows never count twice.
+        shared.extend(transforms)
+        used = derived.union(columns)
+        groupby = group["field"]
+        if unit := group.get("timeUnit"):
+            # Rank the displayed periods, not the individual timestamps within them.
+            period = "__fd_period"
+            while period in used or f"{period}_end" in used:
+                period += "_"
+            shared.append({"timeUnit": unit, "field": groupby, "as": period})
+            groupby = period
         name = "__fd_order"
-        while name in columns or name in derived:
+        while name in used:
             name += "_"
         key = {"op": sort["op"], "as": name}
         if sort.get("field") and sort["op"] != "count":
             key["field"] = sort["field"]
-        shared = [*transforms, {"joinaggregate": [key], "groupby": [group["field"]]}]
+        shared.append({"joinaggregate": [key], "groupby": [groupby]})
         group["sort"] = {"op": "max", "field": name, "order": sort.get("order", "ascending")}
         transforms = []
     # Vega-Lite drops unreferenced datasets at compile time. Look up the active
