@@ -70,6 +70,72 @@ def test_mercator_axes_identify_projected_points():
     assert pane.sizing_mode == "stretch_both"
 
 
+def test_fixed_size_points_keep_tile_padding():
+    points = hv.Points([(1, 2)], ["lon", "lat"]).opts(width=400, height=300)
+    pane = pn.pane.HoloViews(points)
+    tile = Tile(pane, title="", label="Map")
+    root = tile.get_root()
+    plot = pane._models[root.id][0]
+    assert (plot.width, plot.height) == (400, 300)
+    assert plot.margin != 0
+    assert FLUSH_MAP_CLASS not in tile.css_classes
+
+
+@pytest.mark.parametrize("dynamic_overlay", [False, True])
+def test_widget_update_keeps_map_flush(dynamic_overlay):
+    slider = pn.widgets.IntSlider()
+    tiles = hv.element.tiles.OSM()
+
+    def ships(n):
+        points = hv.Points([(n * 1e5, n * 1e5)], label="Ships")
+        return tiles * points if dynamic_overlay else points
+
+    def label_map(plot, element):
+        plot.state.title.text = f"Ships: {slider.value}"
+
+    dmap = hv.DynamicMap(pn.bind(ships, slider))
+    overlay = dmap if dynamic_overlay else (tiles * dmap).opts(hooks=[label_map])
+    pane = pn.pane.HoloViews(overlay)
+    tile = Tile(pane, title="", label="Map")
+    root = tile.get_root()
+    plot = pane._models[root.id][0]
+    for value in (0, 1, 2):
+        slider.value = value
+        if not dynamic_overlay:
+            assert plot.title.text == f"Ships: {value}"
+        assert plot.margin == 0
+        assert plot.min_border_left == 0
+        assert plot.sizing_mode == "stretch_both"
+        assert plot.legend[0].location == "center_right"
+        assert plot.toolbar_location == "left"
+        assert not any(axis.visible for axis in plot.axis)
+
+
+def test_replacing_one_tile_does_not_restyle_another():
+    pane = pn.pane.HoloViews(hv.element.tiles.OSM())
+    tile = Tile(pane, title="", label="Map")
+    other = pn.Column()
+    root = pn.Row(tile, Tile(other, title="", label="Other")).get_root()
+    plot = pane._models[root.id][0]
+    plot.toolbar_location = "below"
+    other.objects = [pn.pane.DeckGL({"layers": []})]
+    assert plot.toolbar_location == "below"
+    other.clear()
+    assert plot.toolbar_location == "below"
+
+
+def test_expanded_tile_follows_map_replacements():
+    view = pn.Column(pn.pane.DeckGL({"layers": []}))
+    tile = Tile(view, title="", label="Map")
+    tile.get_root()
+    tile.expand()
+    assert tile.dialog.sx["& .MuiDialogContent-root"]["p"] == 0
+    view.objects = [pn.pane.Markdown("No data")]
+    assert not tile.dialog.sx
+    view.objects = [pn.pane.HoloViews(hv.element.tiles.OSM())]
+    assert tile.dialog.sx["& .MuiDialogContent-root"]["p"] == 0
+
+
 def test_map_only_loses_its_inset_inside_a_frame():
     overlay = (
         hv.element.tiles.OSM()

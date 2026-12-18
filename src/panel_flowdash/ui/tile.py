@@ -500,13 +500,11 @@ class Tile(CompiledComponent):
                 show_close_button=True,
                 close_on_click=True,
                 open=False,
+                sx=param.rx(FLUSH_MAP_CLASS)
+                .rx.in_(self.param.css_classes)
+                .rx.where({"& .MuiDialogContent-root": {"p": 0, "overflow": "hidden"}}, {}),
             )
             self.dialog.param.watch(self._on_dialog_open, "open")
-        self.dialog.sx = (
-            {"& .MuiDialogContent-root": {"p": 0, "overflow": "hidden"}}
-            if FLUSH_MAP_CLASS in self.css_classes
-            else {}
-        )
         self.param.update(object=None, expanded=True)
         self.dialog.param.update(objects=[self.view], open=True)
 

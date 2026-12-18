@@ -25,7 +25,12 @@ from panel.custom import JSComponent
 
 from panel_flowdash.queryable import ColumnMeta, Queryable, _unwrap_scalar
 from panel_flowdash.ui.compiled import AssetSheet, stylesheet
-from panel_flowdash.views._geo import geometry_to_geojson, is_geodataframe
+from panel_flowdash.views._geo import (
+    LATITUDE_NAMES,
+    LONGITUDE_NAMES,
+    geometry_to_geojson,
+    is_geodataframe,
+)
 from panel_flowdash.views.base import (
     SpecView,
     frame_to_records,
@@ -182,8 +187,6 @@ EXAMPLE = {
     "tooltip": {"text": "{name}: {capacity}"},
 }
 
-LONGITUDE_NAMES = ("lon", "lng", "long", "longitude", "xlong", "x_long")
-LATITUDE_NAMES = ("lat", "latitude", "ylat", "y_lat")
 _IDENTIFIER = re.compile(r"[A-Za-z_$][\w$]*")
 _SECOND_POINT = ("end", "dest", "destination", "dropoff", "to", "target", "arrival")
 

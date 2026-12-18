@@ -3,32 +3,32 @@
 from __future__ import annotations
 
 import typing as t
-from weakref import WeakSet
+from weakref import WeakKeyDictionary, WeakSet
 
 from bokeh.models import MercatorTicker, Plot, TileRenderer
 from panel.pane import DeckGL, HoloViews
 from panel.viewable import Viewable
 
 from panel_flowdash.ui.flush_tables import _is_frame
-from panel_flowdash.views.deckgl import LATITUDE_NAMES, LONGITUDE_NAMES
+from panel_flowdash.views._geo import LATITUDE_NAMES, LONGITUDE_NAMES
 
 if t.TYPE_CHECKING:
     from bokeh.model import Model
 
 FLUSH_MAP_CLASS = "fd-flush-map"
 
-# Keep the credit and toolbar clear of the card's rounded corners.
-_ATTRIBUTION = ".bk-Panel { translate: -6px -4px; }"
+# Bokeh puts the attribution immediately after the canvas, before other panels.
+_ATTRIBUTION = ".bk-Canvas + .bk-Panel { translate: -6px -4px; }"
 _TOOLBAR = """
 :host(.bk-inner) {
   background: var(--mui-palette-background-paper, white);
-  border-radius: 6px;
+  border-radius: var(--fd-radius-sm, 4px);
   translate: 6px 6px;
   height: calc(100% - 12px) !important;
 }
 """
 
-_map_roots: WeakSet[Model] = WeakSet()
+_map_frames: WeakKeyDictionary[Model, WeakSet[Viewable]] = WeakKeyDictionary()
 
 
 def is_map(element: t.Any, plot: Plot | None = None) -> bool:
@@ -59,7 +59,11 @@ def is_map(element: t.Any, plot: Plot | None = None) -> bool:
     return False
 
 
-def _flush_map(pane: Viewable, ref: str) -> bool:
+def _has_basemap(model: Plot) -> bool:
+    return any(isinstance(renderer, TileRenderer) for renderer in model.renderers)
+
+
+def _flush_map(pane: DeckGL | HoloViews, ref: str) -> bool:
     model, _ = pane._models.get(ref, (None, None))
     if model is None:
         return False
@@ -70,23 +74,39 @@ def _flush_map(pane: Viewable, ref: str) -> bool:
         return True
     if not isinstance(model, Plot):
         return False
-    basemap = any(isinstance(renderer, TileRenderer) for renderer in model.renderers)
-    if not basemap and not is_map(pane.object, model):
-        return False
-    model.margin = 0
-    # TileGrid measures fixed panes by content. Stretch the pane too, unless
-    # the author explicitly sized a scientific grid without a basemap.
-    if model.sizing_mode != "stretch_both" and (
-        basemap
-        or model.sizing_mode != "fixed"
-        or not pane.object.opts.get("plot", backend="bokeh", defaults=False).kwargs.get("height")
-    ):
+    if not _has_basemap(model):
+        if not is_map(pane.object, model):
+            return False
+        # Respect an explicitly sized scientific grid without a basemap.
+        if model.sizing_mode == "fixed":
+            opts = pane.object.opts.get("plot", backend="bokeh", defaults=False)
+            if opts.kwargs.get("height"):
+                return False
+    if model.sizing_mode != "stretch_both":
         pane.param.update(width=None, height=None, sizing_mode="stretch_both")
-        model.update(width=None, height=None, sizing_mode="stretch_both")
+    # HoloViews reapplies plot options on each frame. Only hook this render,
+    # since the same element may also be displayed outside a tile.
+    plot, _ = pane._plots[ref]
+    if _style_map not in plot.hooks:
+        plot.hooks = [*plot.hooks, _style_map]
+        plot.param.watch(_restore_map_hook, "hooks")
+    _style_map(plot, pane.object)
+    return True
+
+
+def _restore_map_hook(event) -> None:
+    # A frame with its own .opts(hooks=...) replaces the plot's hook list.
+    if _style_map not in event.new:
+        event.obj.hooks = [*event.new, _style_map]
+
+
+def _style_map(plot: t.Any, element: t.Any) -> None:
+    model = plot.state
+    model.update(margin=0, width=None, height=None, sizing_mode="stretch_both")
     # Floating tile actions occupy the top right.
     if model.toolbar_location:
         model.toolbar_location = "left"
-    if basemap:
+    if _has_basemap(model):
         model.update(
             min_border_top=0,
             min_border_left=0,
@@ -103,7 +123,6 @@ def _flush_map(pane: Viewable, ref: str) -> bool:
     for legend in model.legend:
         if legend.location in ("top_left", "top_right"):
             legend.location = "center_right"
-    return True
 
 
 def _map_pane(view: Viewable) -> bool:
@@ -112,20 +131,25 @@ def _map_pane(view: Viewable) -> bool:
 
 def flush_framed_maps(view: Viewable, root: Model, changed: Viewable, old_models: t.Any) -> None:
     """Follow the rendered pane, including lazy report blocks and replaced views."""
-    # A replacement can also remove the last map. Skip unrelated updates on
-    # pages without maps instead of walking the whole app on each change.
-    if root not in _map_roots and not changed.select(_map_pane):
-        return
+    panes = set(changed.select(_map_pane))
+    # A replacement with no plots can still remove a map. Only frames that
+    # already have one need checking in that case.
+    frames = view.select(_is_frame) if panes else list(_map_frames.get(root, ()))
     ref = root.ref["id"]
-    for frame in view.select(_is_frame):
+    for frame in frames:
         model, _ = frame._models.get(ref, (None, None))
         if model is None:
             continue
-        maps = [_flush_map(pane, ref) for pane in frame.select(_map_pane)]
+        children = frame.select(lambda child: child is changed or _map_pane(child))
+        if changed not in children and panes.isdisjoint(children):
+            continue
+        maps = [_flush_map(pane, ref) for pane in children if _map_pane(pane)]
         classes = frame.css_classes
         flush = any(maps)
         if flush:
-            _map_roots.add(root)
+            _map_frames.setdefault(root, WeakSet()).add(frame)
+        elif root in _map_frames:
+            _map_frames[root].discard(frame)
         if flush == (FLUSH_MAP_CLASS in classes):
             continue
         frame.css_classes = (

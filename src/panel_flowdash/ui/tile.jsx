@@ -166,19 +166,17 @@ export function render({model, view}) {
 
   useEffect(() => {
     const handler = () => fill(view.get_child_view(model.object))
+    // TileGrid can mount a plot before Layout has a height. Its host then
+    // grows with the grid but Bokeh needs to measure the canvas again.
+    const resize = () => view.schedule_layout()
     model.on("lifecycle:update_layout", handler)
-    handler()
-    return () => model.off("lifecycle:update_layout", handler)
-  }, [])
-  // TileGrid can mount a map before the Layout tab has a height. The
-  // figure's host then grows with the grid but its canvas stays at zero.
-  useEffect(() => {
-    const resize = () => {
-      if (view.el.classList.contains("fd-flush-map")) view.schedule_layout()
-    }
     model.on("lifecycle:resize", resize)
+    handler()
     resize()
-    return () => model.off("lifecycle:resize", resize)
+    return () => {
+      model.off("lifecycle:update_layout", handler)
+      model.off("lifecycle:resize", resize)
+    }
   }, [])
   fill(model.object ? view.get_child_view(model.object) : null)
 

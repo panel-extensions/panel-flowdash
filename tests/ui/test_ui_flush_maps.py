@@ -7,7 +7,7 @@ from panel.tests.util import wait_until
 
 from panel_flowdash import DeckGL, FlowDash, register
 
-from .util import DASHBOARD_LOAD_TIMEOUT, center, serve_component, stable_box
+from .util import DASHBOARD_LOAD_TIMEOUT, center, serve_component, stable_box, stable_boxes
 
 expect = pytest.importorskip("playwright.sync_api").expect
 hv = pytest.importorskip("holoviews")
@@ -43,10 +43,15 @@ def locations(config):
     return pn.pane.HoloViews(overlay)
 
 
+@register(page=False, component=True, title="Curve")
+def curve(config):
+    return pn.pane.HoloViews(hv.Curve([1, 2, 3]).opts(responsive=True))
+
+
 DOC = """\
 flowdash: 1
 title: Bay Area
-settings: {tile_titles: false}
+settings: {tile_titles: %(titled)s}
 nodes:
   stations: {component: T/Stations, position: [0, 0]}
   locations: {component: T/Locations, position: [0, 150]}
@@ -58,17 +63,18 @@ report:
   title: Bay Area
   blocks:
   - {node: stations, height: 330}
-  - {node: locations, height: 330}
+  - {node: locations, height: 330, caption: "%(caption)s"}
 """
 
 
-def _serve(page, surface, dark=False):
+def _serve(page, surface, dark=False, *, titled=False, chart=locations):
     editor = FlowDash(
-        {"T/Stations": stations, "T/Locations": locations},
+        {"T/Stations": stations, "T/Locations": chart},
         notifications=False,
         editable=surface == "layout",
     )
-    editor.import_dashboard(DOC)
+    caption = "Station locations" if titled else ""
+    editor.import_dashboard(DOC % {"titled": titled, "caption": caption})
     if surface == "report":
         editor.surface = "report"
     serve_component(page, pn.ui.Page(main=[editor], dark_theme=dark))
@@ -130,6 +136,41 @@ def test_maps_fill_the_card(page, surface):
             dashboard,
         )
         assert _fills(tiles, tiles.locator(".bk-CartesianFrame"))
+        credit = tiles.locator(".bk-Panel").filter(has=page.locator("a"))
+        expect(credit).to_have_css("translate", "-6px -4px")
+
+
+@pytest.mark.parametrize("surface", ["dashboard", "report"])
+def test_map_meets_card_edges_beside_title_or_caption(page, surface):
+    cards = _serve(page, surface, titled=True)
+    card = cards.filter(has=page.locator(".bk-Canvas"))
+    canvas = card.locator(".bk-Canvas canvas").first
+    expect(canvas).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    frame, box = stable_boxes([card, canvas], page)
+    assert box["x"] == pytest.approx(frame["x"] + 1, abs=1)
+    assert box["width"] == pytest.approx(frame["width"] - 2, abs=1)
+    bottom = box["y"] + box["height"]
+    if surface == "dashboard":
+        expect(card.locator(".flowdash-tile-titles")).to_have_text("Locations")
+        header = card.locator(".flowdash-tile-header").bounding_box()
+        assert box["y"] >= header["y"] + header["height"]
+        assert bottom == pytest.approx(frame["y"] + frame["height"] - 1, abs=1)
+    else:
+        caption = card.get_by_text("Station locations", exact=True).bounding_box()
+        assert box["y"] == pytest.approx(frame["y"] + 1, abs=1)
+        assert caption["y"] >= bottom + 8
+        assert caption["x"] == pytest.approx(frame["x"] + 9, abs=1)
+        row = card.locator(".child-wrapper > *").filter(has_text="Station locations").last
+        expect(row).to_have_css("padding-bottom", "8px")
+        expect(row).to_have_css("padding-right", "8px")
+
+
+def test_responsive_curve_has_height_after_opening_layout(page):
+    page.set_viewport_size({"width": 1500, "height": 1000})
+    cards = _serve(page, "layout", chart=curve)
+    canvas = cards.locator(".bk-Canvas canvas").first
+    expect(canvas).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    wait_until(lambda: canvas.bounding_box()["height"] > 200, page)
 
 
 def _drag_taller(page, selector):
