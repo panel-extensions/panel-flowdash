@@ -671,6 +671,10 @@ class UsageLedger:
     read-modify-write under an OS file lock (``usage.json.lock``), so
     several workers, or people sharing the project on a network drive, do
     not lose each other's spend.
+
+    A missing file means no usage yet. If the file is unreadable or corrupt,
+    writes leave it intact. Budget checks treat the spend as infinite so a
+    capped model falls back or refuses the request without resetting usage.
     """
 
     def __init__(self, path: str | os.PathLike | None = None):
@@ -760,7 +764,7 @@ class UsageLedger:
         return float(spent.get("usd", 0.0)), int(spent.get("requests", 0))
 
     def spent(self, model_id: str) -> float:
-        """Return the US dollars spent on *model_id* this month."""
+        """Return this month's spend in US dollars, or infinity if it cannot be read."""
         return self._spend(model_id, None)
 
     def people_spent(self, model_id: str, when: dt.datetime | None = None) -> dict[str, float]:
@@ -770,13 +774,13 @@ class UsageLedger:
         return {u: float(v) for u, v in people.items()} if isinstance(people, dict) else {}
 
     def person_spent(self, model_id: str, user: str | None) -> float:
-        """Return the US dollars *user* spent on *model_id* this month (0 without a user)."""
+        """Return *user*'s monthly spend in USD, infinity on read failure, or 0 without a user."""
         return self._spend(model_id, user) if user else 0.0
 
     def _spend(self, model_id, user):
         try:
-            with self._lock():
-                spent = self._read().get("spend", {}).get(month_key(), {}).get(model_id, {})
+            data = self._locked_read(strict=True)
+            spent = data.get("spend", {}).get(month_key(), {}).get(model_id, {})
             amount = float(
                 spent.get("people", {}).get(user, 0.0) if user else spent.get("usd", 0.0)
             )
@@ -840,15 +844,20 @@ class UsageLedger:
         except OSError as exc:
             logger.warning("Could not remember a choice of %s: %s", user, exc)
 
-    def _locked_read(self) -> dict[str, t.Any]:
-        # Reading a ledger nobody wrote yet must not create its folder and lock file, e.g.
-        # in the working directory a host passed as the project directory.
-        if self.path is not None and not self.path.exists():
-            return {}
+    def _locked_read(self, *, strict: bool = False) -> dict[str, t.Any]:
         try:
+            if self.path is not None:
+                # Avoid creating a lock before the first write. Path.exists() can
+                # also return False on permission errors, which must block spend.
+                try:
+                    _retry_sharing(self.path.stat)
+                except FileNotFoundError:
+                    return {}
             with self._lock():
                 return self._read()
         except OSError:
+            if strict:
+                raise
             try:
                 return self._read()
             except OSError as exc:
