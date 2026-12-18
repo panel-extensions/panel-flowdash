@@ -4,8 +4,10 @@ import asyncio
 import sys
 
 import panel as pn
+import param
 import pytest
 
+from panel_flowdash.agent.live import LiveDashboardOps
 from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, FlowDashApp
 from panel_flowdash.asset_store import AssetStore
 from panel_flowdash.config_check import CheckResult
@@ -241,6 +243,52 @@ class TestCreateWithUnsavedChanges:
 
         assert not app._unsaved_dialog.open
         assert app._current_dashboard.title == "Depot"
+
+
+class TestPendingSaves:
+    async def test_live_save_refuses_without_scheduling_a_write(self, app, monkeypatch):
+        _open(app)
+        editor = app._editor
+        node = editor.add_component("Widgets/Select")
+        monkeypatch.setattr(config_draft, "_schedule", lambda callback: None)
+        config_draft.ConfigDraft(editor, node, {}).propose({"label": "After"})
+        scheduled, notices = [], []
+        monkeypatch.setattr(param.parameterized, "async_executor", scheduled.append)
+        monkeypatch.setattr(editor, "_notify", lambda level, text, **kw: notices.append(text))
+
+        with pytest.raises(PermissionError, match="not saved"):
+            LiveDashboardOps(app).save()
+        assert not scheduled
+        assert "configuration checks" in notices[0]
+
+    @pytest.mark.parametrize("reset", [False, True])
+    async def test_palette_waits_for_checks_on_the_original_canvas(self, app, monkeypatch, reset):
+        model = _open(app)
+        editor = app._editor
+        node = editor.add_component("Widgets/Select")
+        draft = config_draft.ConfigDraft(editor, node, {})
+        checks, saves, notices = [], [], []
+        monkeypatch.setattr(config_draft, "_schedule", checks.append)
+        draft.propose({"label": "After"})
+        with monkeypatch.context() as patch:
+            patch.setattr(param.parameterized, "async_executor", saves.append)
+            app._command_palette.run("action:save")
+        assert app.store._load_any(model.asset_id).revision == model.revision
+        monkeypatch.setattr(editor, "_notify", lambda level, text, **kw: notices.append(level))
+
+        async def settle():
+            if reset:
+                editor._reset_canvas()
+            await checks[0]()
+            return True
+
+        monkeypatch.setattr(draft, "settle", settle)
+        await saves[0]()
+        stored = app.store._load_any(model.asset_id)
+        if reset:
+            assert not notices and stored.revision == model.revision
+        else:
+            assert stored.items[0].config["label"] == "After"
 
 
 class TestLeavingThePage:

@@ -50,6 +50,7 @@ from panel_flowdash.asset_store import (
     DASHBOARD_KIND,
     KINDS,
     REPORT_KIND,
+    AssetConflictError,
     AssetModel,
     AssetStoreError,
     BaseAssetStore,
@@ -3975,7 +3976,7 @@ class FlowDashApp(Viewer):
                 "warning", "No dashboard loaded. Create one from the sidebar.", duration=4000
             )
             return False
-        return bool(self._editor._save_from_button())
+        return self._editor._on_save_clicked()
 
     def _share_current_dashboard(self):
         if self._current_dashboard is None:
@@ -4463,7 +4464,7 @@ class FlowDashApp(Viewer):
         build_model: t.Callable[[AssetModel], AssetModel],
         *,
         pending_edit_mode: str | None = None,
-        after_save: t.Callable[[AssetModel], None] | None = None,
+        save_source: t.Callable[[AssetModel], AssetModel] | None = None,
         restored_report: dict | None = None,
         owner: str | None = None,
     ) -> AssetModel | None:
@@ -4475,14 +4476,18 @@ class FlowDashApp(Viewer):
             created = self.store.create_asset(owner or self._user_id, title, kind=kind)
             model = build_model(created)
             model.revision = created.revision
+            model._creation_id = created._creation_id
             try:
                 self.store.save_asset(model)
+            except AssetConflictError:
+                # The reservation may now belong to a different copy.
+                raise
             except Exception:
                 self.store.delete_asset(created.user_id, created.asset_id)
                 raise
-            if after_save is not None:
+            if save_source is not None:
                 try:
-                    after_save(model)
+                    source = save_source(model)
                 except Exception:
                     self.store.delete_asset(created.user_id, created.asset_id)
                     raise
@@ -4636,7 +4641,7 @@ class FlowDashApp(Viewer):
         owner = source.user_id or self._user_id
         chosen = unique_title(self.store, owner, base_title, REPORT_KIND)
 
-        def _clear_embedded(model: AssetModel) -> None:
+        def _clear_embedded(model: AssetModel) -> AssetModel:
             prev_report = copy.deepcopy(self._editor.report)
             prev_dirty = self._editor.dirty
             report_cleared = False
@@ -4647,7 +4652,7 @@ class FlowDashApp(Viewer):
                     coalesce=False,
                 )
                 report_cleared = True
-                source.revision = self._editor.save().revision
+                return self._editor.save()
             except Exception:
                 if report_cleared:
                     undone = False
@@ -4673,7 +4678,7 @@ class FlowDashApp(Viewer):
                 title=created.title,
                 permission=source.permission,
             ),
-            after_save=_clear_embedded,
+            save_source=_clear_embedded,
             restored_report=original_report,
             owner=owner,
         )

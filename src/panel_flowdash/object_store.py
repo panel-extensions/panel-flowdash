@@ -302,6 +302,7 @@ class ObjectAssetStore(BaseAssetStore):
         if not _SAFE_ID.match(aid):
             raise ValueError(f"Invalid asset id {aid!r}.")
         stored, token = self._model(aid)
+        dashboard._check_metadata(stored._metadata() if stored else None)
         if stored is not None and stored.user_id != dashboard.user_id:
             raise AssetStoreError(f"The dashboard id {aid!r} is already used by another user.")
         if token is not None and (stored is None or dashboard.revision is None):

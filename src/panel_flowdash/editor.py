@@ -12409,14 +12409,16 @@ class FlowDash(Viewer):
         async def save_when_checked():
             self._save_button.loading = True
             try:
-                if not await self._inspector.settle():
+                settled = await self._inspector.settle()
+                if generation != self._draft_generation:
+                    return
+                if not settled:
                     self._notify(
                         "warning",
                         "An edit could not be applied. Check the configuration before saving.",
                     )
                     return
-                if generation == self._draft_generation:
-                    action()
+                action()
             finally:
                 self._save_button.loading = False
 

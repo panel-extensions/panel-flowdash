@@ -611,6 +611,25 @@ class TestApp:
         assert app.store._load_any(report.asset_id) is None
         assert pn.state.location.pathname == f"{ASSET_ROUTE_PREFIX}{fleet.asset_id}"
 
+    async def test_copy_does_not_overwrite_or_delete_a_reused_json_slug(
+        self, app, tmp_path, monkeypatch
+    ):
+        app.store = JSONFolderAssetStore(tmp_path / "json")
+        fleet = _save_fleet(app)
+        app._load_dashboard_sync(fleet.asset_id)
+        create = app.store.create_asset
+
+        def replace(owner, title, *, kind):
+            original = create(owner, title, kind=kind)
+            app.store.delete_asset(owner, original.asset_id)
+            create(owner, title, kind=kind)
+            return original
+
+        monkeypatch.setattr(app.store, "create_asset", replace)
+        assert app._make_standalone_report(title="Review") is None
+        (replacement,) = app.store.list_assets(app._user_id, REPORT_KIND)
+        assert replacement.title == "Review" and replacement.source is None
+
     async def test_a_viewer_who_may_not_copy_cannot_make_one(self, app):
         fleet = _save_fleet(app)
         app._load_dashboard_sync(fleet.asset_id)
@@ -737,6 +756,22 @@ class TestApp:
         _undo_copy(app)
         assert app.store._load_any(promoted.asset_id) is None
         assert app.store._load_any(fleet.asset_id).report == fleet.report
+
+    async def test_undo_uses_the_source_title_at_the_time_of_promotion(self, app, monkeypatch):
+        fleet = _save_fleet(app)
+        app._load_dashboard_sync(fleet.asset_id)
+        save = app._editor.save
+
+        def rename_then_save():
+            app.store.rename_asset(fleet.user_id, fleet.asset_id, "Renamed")
+            return save()
+
+        monkeypatch.setattr(app._editor, "save", rename_then_save)
+        promoted = app._open_embedded_report()
+        _undo_copy(app)
+        restored = app.store._load_any(fleet.asset_id)
+        assert restored.title == "Renamed" and restored.report == fleet.report
+        assert app.store._load_any(promoted.asset_id) is None
 
     async def test_command_palette_offers_create_report_and_create_dashboard(self, app):
         fleet = _save_fleet(app)

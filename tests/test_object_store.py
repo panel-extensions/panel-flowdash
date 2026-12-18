@@ -83,6 +83,15 @@ def test_save_and_list(store):
     assert store.all_assets() == [second]
 
 
+def test_save_checks_metadata_even_when_the_revision_is_unchanged(store):
+    model = store.create_asset("ana", "Plan")
+    model._expected_metadata = model._metadata()
+    store.rename_asset("ana", model.asset_id, "New plan")
+    with pytest.raises(AssetConflictError):
+        store.save_asset(model)
+    assert store.get_asset(model.asset_id).title == "New plan"
+
+
 def test_history_comments_and_delete(store):
     model = store.create_asset("ana", "Plan")
     aid = model.asset_id

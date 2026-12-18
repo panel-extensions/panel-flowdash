@@ -634,6 +634,7 @@ def give_again(editor: FlowDash, done: Transfer) -> bool:
         except (AssetStoreError, RuntimeError, PermissionError, ValueError):
             return False
         model.revision = shell.revision
+        model._creation_id = shell._creation_id
         try:
             saved = save_target(editor, model, done.target_label)
         except (AssetStoreError, RuntimeError, PermissionError, ValueError):

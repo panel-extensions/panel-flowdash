@@ -26,6 +26,7 @@ from panel_flowdash.asset_store import (
     DASHBOARD_KIND,
     MALFORMED_ERRORS,
     REPORT_KIND,
+    AssetConflictError,
     AssetModel,
     AssetStoreError,
     BaseAssetStore,
@@ -245,8 +246,8 @@ class JSONFolderAssetStore(BaseAssetStore):
     def save_asset(self, dashboard: AssetModel) -> None:
         """Write *dashboard*, refusing to replace a file another user owns.
 
-        Raises :class:`AssetConflictError` if the file holds a different
-        revision than *dashboard* was loaded at.
+        Raises :class:`AssetConflictError` if the dashboard was replaced
+        or the file holds a different revision than *dashboard* was loaded at.
         """
         self._check_writable()
         if not _SAFE_ID.match(dashboard.asset_id):
@@ -268,14 +269,20 @@ class JSONFolderAssetStore(BaseAssetStore):
                     )
                 )
             creation_id = stored.get("creation_id") if stored else uuid.uuid4().hex
+            revision = _decode_revision(stored.get("revision"))
+            if stored and revision is None:
+                revision = 0
+            if (
+                stored
+                and dashboard._creation_id is not None
+                and dashboard._creation_id != creation_id
+            ):
+                raise AssetConflictError(dashboard.asset_id, dashboard.revision, revision)
             owner = stored.get("user_id")
             if isinstance(owner, str) and owner != dashboard.user_id:
                 raise AssetStoreError(
                     f"The dashboard id {dashboard.asset_id!r} is already used by another user."
                 )
-            revision = _decode_revision(stored.get("revision"))
-            if stored and revision is None:
-                revision = 0
             revision = check_revision(dashboard, revision)
             self._write(
                 dataclasses.replace(dashboard, revision=revision, _creation_id=creation_id)
