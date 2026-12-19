@@ -447,8 +447,6 @@ class AgentSession:
         if self._workspace == key:
             if self.chat_turns and editor.is_chat:
                 self.chat_turns.clear()
-                if editor.explore_feed.shown:
-                    self.chat_turns.restore(self)
             return
         if self.chat_turns:
             self.chat_turns.clear()

@@ -38,7 +38,8 @@ TURN_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 # Protected turns use their generated Explore run id as the turn id. The
 # empty reference is the inert form, including on an unrecognized record.
 _PROTECTED_ID = re.compile(r"explore-[0-9a-f]{16}")
-_PROTECTED_KEY = re.compile(r"[a-z][a-z0-9_.-]{0,62}:[0-9a-f]{32}")
+PROTECTED_NAMESPACE_PATTERN = re.compile(r"[a-z][a-z0-9_.-]{0,62}")
+_PROTECTED_KEY = re.compile(PROTECTED_NAMESPACE_PATTERN.pattern + r":[0-9a-f]{32}")
 
 # How many turns a dashboard keeps. Past it the oldest turns that created no
 # node still on the dashboard are dropped, so the file stays well within the size
@@ -218,9 +219,13 @@ def decode_turns(value: t.Any) -> list[AssetTurn]:
 
 
 def strip_questions(turns: t.Iterable[dict[str, t.Any]]) -> list[dict[str, t.Any]]:
-    """Return copies of exported turns without the questions asked in them."""
+    """Return exported turns without questions or live host references."""
     return [
-        {k: copy.deepcopy(v) for k, v in turn.items() if k != "question"}
+        {
+            k: "" if k == "protected" else copy.deepcopy(v)
+            for k, v in turn.items()
+            if k != "question"
+        }
         for turn in turns
         if turn.get("status") != "pending"
     ]
@@ -629,6 +634,7 @@ def change_labels(old: t.Any, new: t.Any) -> list[str]:
 __all__ = [
     "MAX_QUESTION_LENGTH",
     "MAX_TURNS",
+    "PROTECTED_NAMESPACE_PATTERN",
     "TURN_ACTORS",
     "TURN_ID_PATTERN",
     "TURN_STATUSES",

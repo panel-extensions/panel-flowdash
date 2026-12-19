@@ -4,6 +4,7 @@ import asyncio
 import inspect
 import json
 from dataclasses import replace
+from types import SimpleNamespace
 
 import panel as pn
 import pytest
@@ -26,11 +27,11 @@ from panel_flowdash.agent.chat_policy import (
 )
 from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND, AssetStore, Permission
 from panel_flowdash.auth import Identity
-from panel_flowdash.editor import export_model
+from panel_flowdash.editor import export_model, export_text
 from panel_flowdash.explore import ExploreFeed
 from panel_flowdash.home import DataChip, chat_scope
 from panel_flowdash.json_store import JSONFolderAssetStore
-from panel_flowdash.turns import AssetTurn
+from panel_flowdash.turns import AssetTurn, strip_questions
 from panel_flowdash.ui.launcher import chat_answers, chat_question, chat_thumbnail, copy_dashboard
 
 from .test_agent_tools import _app, _results
@@ -608,8 +609,15 @@ async def test_protected_chat_saves_only_a_reference_and_rechecks_context(
     assert saved.title == chat_question(saved) == "Notes" and not chat_scope(saved)
     assert not chat_answers(saved) and CANARY not in repr(chat_thumbnail(saved))
     assert CANARY not in repr(store.list_assets("alice", CHAT_KIND))
+    marker = {**turn.to_dict(), "protected": ""}
+    assert strip_questions([turn.to_dict()]) == [marker]
+    assert export_model(saved, questions=False)["turns"] == [marker]
     for questions in (True, False):
-        assert CANARY not in repr(export_model(saved, questions=questions))
+        data = export_model(saved, questions=questions)
+        assert CANARY not in repr(data)
+        yaml = export_text(data, "yaml")
+        assert CANARY not in yaml and ref.key not in yaml
+    assert turn.protected == ref.key
     assert all(
         CANARY.encode() not in path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()
     )
@@ -731,6 +739,153 @@ def test_a_malformed_marker_never_becomes_a_public_turn(extra):
     marker = AssetTurn.protected_turn("explore-" + "0" * 16, "mock.v1:" + "1" * 32)
     loaded = AssetTurn.from_dict({**marker.to_dict(), **extra})
     assert loaded.protected == "" and CANARY not in repr(loaded.to_dict())
+
+
+@pytest.mark.parametrize("namespace", ["", "Upper", "host:other", "a" * 64, None])
+def test_invalid_namespace_is_rejected_when_configuring_storage(namespace):
+    with pytest.raises(ValueError, match="namespace"):
+        replace(Vault().policy(Identity(user="alice")).protected, namespace=namespace)
+
+
+@pytest.mark.parametrize("case", ["declined", "error", "opt-out", "assistant", "different-chat"])
+async def test_private_answer_stays_ephemeral_without_a_successful_save(monkeypatch, case, caplog):
+    store, host = MemoryAssetStore(), Vault()
+    chat = store.create_asset("alice", "Notes", kind=CHAT_KIND)
+    if case == "opt-out":
+        host.final = lambda *_: PrivateAnswer(CANARY)
+    app = _open(monkeypatch, store, host, chat.asset_id)
+    if case == "different-chat":
+        monkeypatch.setattr(app, "_open_chat_id", lambda: "other")
+    calls = []
+
+    def save(ref, run, answer):
+        calls.append(ref)
+        if case == "error":
+            raise RuntimeError(CANARY)
+        return False
+
+    turns = app._chat_turns
+    turns.policy = replace(turns.policy, protected=replace(turns.policy.protected, save=save))
+    session = app._agent_session
+    runner = session.runner if case == "assistant" else session.explore_runner
+    await runner.run(CANARY)
+    assert len(calls) == (1 if case in ("declined", "error") else 0)
+    assert turns.slots[runner.deps.surface][1].object == "Private · Not saved"
+    assert not store._load_any(chat.asset_id).turns and CANARY not in caplog.text
+
+
+@pytest.mark.parametrize("hook", ["save", "delete"])
+async def test_synchronous_storage_hooks_close_unexpected_coroutines(monkeypatch, hook):
+    async def invalid():
+        return True
+
+    store, host = MemoryAssetStore(), Vault()
+    chat = store.create_asset("alice", "Notes", kind=CHAT_KIND)
+    app = _open(monkeypatch, store, host, chat.asset_id)
+    turns = app._chat_turns
+    result = invalid()
+    storage = replace(turns.policy.protected, **{hook: lambda *_: result})
+    turns.policy = replace(turns.policy, protected=storage)
+    try:
+        await app._agent_session.explore_runner.run(CANARY)
+        if hook == "delete":
+            turns.delete(next(iter(host.records)))
+        else:
+            assert not store._load_any(chat.asset_id).turns
+        assert inspect.getcoroutinestate(result) == inspect.CORO_CLOSED
+    finally:
+        result.close()
+
+
+def _schedule_restores(monkeypatch):
+    """Run the served-session display callbacks under the test's event loop."""
+    tasks = []
+
+    def execute(callback, *, schedule):
+        tasks.append(asyncio.create_task(callback()))
+
+    state = SimpleNamespace(curdoc=SimpleNamespace(session_context=object()), execute=execute)
+    monkeypatch.setattr(
+        "panel_flowdash.agent.chat_policy.pn", SimpleNamespace(state=state, ui=pn.ui)
+    )
+    return tasks
+
+
+async def test_reopening_explore_restores_new_turns_in_order_and_rechecks_history(monkeypatch):
+    store, host = MemoryAssetStore(), Vault()
+    host.reuse = False
+    chat = store.create_asset("alice", "Notes", kind=CHAT_KIND)
+    app = _open(monkeypatch, store, host, chat.asset_id)
+    feed = app._editor.explore_feed
+    feed.shown = True
+    for question in ("First", "Denied", "Invalid view", "Last"):
+        await feed.runner.run(question)
+    turns = app._chat_turns
+    storage = turns.policy.protected
+
+    def lookup(ref, followup):
+        result = storage.resolve(ref, followup)
+        if result.question == "Denied":
+            return None
+        if result.question == "Invalid view":
+            return replace(result, answer=PrivateAnswer(CANARY, view={}))
+        return result
+
+    turns.policy = replace(turns.policy, protected=replace(storage, resolve=lookup))
+    with monkeypatch.context() as patch:
+        tasks = _schedule_restores(patch)
+        feed.shown = False
+        feed.shown = True
+        await asyncio.gather(*tasks)
+    first, denied, invalid, last = feed._protected.objects
+    assert first[0].object == "First" and last[0].object == "Last"
+    assert denied.object == invalid.object == "Private answer unavailable"
+    assert not turns.slots["explore"].visible
+    host.reuse = True
+    host.requests.clear()
+    await feed.runner.run("Follow up")
+    messages = host.requests[0]
+    assert [m.parts[0].content for m in messages[::2]] == ["First", "Last", "Follow up"]
+    app._editor._reload_from_store()
+    assert [view.object for view in feed._protected] == ["Private answer unavailable"] * 4
+
+
+async def test_a_new_restore_supersedes_running_and_queued_lookups(monkeypatch):
+    store, host = MemoryAssetStore(), Vault()
+    chat_id = await _save_protected(store, monkeypatch, host)
+    app = _open(monkeypatch, store, host, chat_id)
+    feed = app._editor.explore_feed
+    feed.shown = True
+    turns = app._chat_turns
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+    calls = []
+
+    async def lookup(ref, followup):
+        calls.append(ref)
+        if len(calls) == 1:
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancelled.set()
+                return ResolvedTurn(ref, CANARY, PrivateAnswer(CANARY))
+        return None
+
+    turns.policy = replace(turns.policy, protected=replace(turns.policy.protected, resolve=lookup))
+    tasks = _schedule_restores(monkeypatch)
+    turns.restore(app._agent_session)
+    await asyncio.wait_for(started.wait(), 5)
+    turns.restore(app._agent_session)
+    turns.restore(app._agent_session)
+    await asyncio.gather(*tasks[1:])
+    try:
+        assert tasks[0].done() and cancelled.is_set()
+        assert len(calls) == 2
+        assert feed._protected[0].object == "Private answer unavailable"
+    finally:
+        tasks[0].cancel()
+        await tasks[0]
 
 
 async def test_asset_write_failure_releases_the_private_record(monkeypatch, caplog):

@@ -20,7 +20,7 @@ from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserProm
 from panel_flowdash.app import ASSET_ROUTE_PREFIX, FlowDashApp
 from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.home import DataChip, chat_scope, resolve
-from panel_flowdash.turns import AssetTurn
+from panel_flowdash.turns import PROTECTED_NAMESPACE_PATTERN, AssetTurn
 from panel_flowdash.ui.chat_page import READING_WIDTH
 
 if t.TYPE_CHECKING:
@@ -45,6 +45,13 @@ logger = logging.getLogger(__name__)
 
 #: Return from ``begin`` to use the normal tools, history and persistence.
 PUBLIC = object()
+
+
+def _sync_result(result):
+    if inspect.iscoroutine(result):
+        result.close()
+        raise TypeError("This chat policy hook must be synchronous.")
+    return result
 
 
 def _question(text: str):
@@ -132,6 +139,13 @@ class ProtectedTurns:
         [ProtectedRef, ChatRun | None], ResolvedTurn | None | t.Awaitable[ResolvedTurn | None]
     ]
     delete: t.Callable[[ProtectedRef], None] | None = None
+
+    def __post_init__(self):
+        """Reject invalid namespaces before a failed save can look like a host outage."""
+        if not isinstance(self.namespace, str) or not PROTECTED_NAMESPACE_PATTERN.fullmatch(
+            self.namespace
+        ):
+            raise ValueError("Invalid protected turn namespace.")
 
 
 @dataclass(frozen=True)
@@ -333,6 +347,7 @@ class ChatTurns:
         }
         self._active: dict[str, asyncio.Task] = {}
         self._feed = None
+        self._saved_in_slot = False
         self._generation = 0
         self._restoring: asyncio.Task | None = None
 
@@ -342,7 +357,9 @@ class ChatTurns:
         if host is None or app._access_ended or app._identity != self.identity:
             return ()
         try:
-            chat = app.store.load_for_access(self.identity, chat_id)
+            chat = app.store.load_for_access(
+                self.identity, chat_id, default_allow=app._default_allow()
+            )
             if (
                 chat is None
                 or chat.kind != CHAT_KIND
@@ -364,7 +381,7 @@ class ChatTurns:
         host = self.policy.protected
         if host and host.delete:
             try:
-                host.delete(ref)
+                _sync_result(host.delete(ref))
             except Exception:
                 # The host must also expire orphans. Its errors can contain private text.
                 logger.warning("The host could not remove a protected chat record.")
@@ -376,13 +393,16 @@ class ChatTurns:
             and host
             and callable(host.resolve)
             and run.surface == "explore"
-            and app._open_chat_id()
+            and run.chat_id is not None
+            and app._open_chat_id() == run.chat_id
         ):
             return False
         try:
             key = f"{host.namespace}:{uuid.uuid4().hex}"
             turn = AssetTurn.protected_turn(run.run_id, key)
-            chat = app.store.load_for_access(self.identity, run.chat_id)
+            chat = app.store.load_for_access(
+                self.identity, run.chat_id, default_allow=app._default_allow()
+            )
             if (
                 chat is None
                 or chat.kind != CHAT_KIND
@@ -393,7 +413,7 @@ class ChatTurns:
             ):
                 return False
             ref = ProtectedRef(run.chat_id, run.run_id, key)
-            if host.save(ref, run, answer) is not True:
+            if _sync_result(host.save(ref, run, answer)) is not True:
                 return False
         except Exception:
             # The host may be offline. Keep the answer ephemeral, without logging its text.
@@ -409,8 +429,16 @@ class ChatTurns:
         except Exception:
             self.delete(ref)
             return False
-        if app._current_dashboard.revision == revision:
-            app._current_dashboard.revision = chat.revision
+        current = app._current_dashboard
+        if (
+            current is not None
+            and current.asset_id == run.chat_id
+            and current.revision == revision
+        ):
+            current.revision = chat.revision
+        ops = app._editor.explore_feed.explorations
+        if ops is not None and (exploration := ops.explorations().get(run.chat_id)):
+            exploration.protected_count = len(chat.protected_turns())
         return True
 
     async def _resolve(self, ref, followup):
@@ -462,6 +490,7 @@ class ChatTurns:
         return results
 
     def restore(self, session):
+        self.hide_restored()
         feed = session.app._editor.explore_feed
         doc = pn.state.curdoc
         if (
@@ -528,6 +557,10 @@ class ChatTurns:
 
     def hide_restored(self):
         self._generation += 1
+        if self._saved_in_slot:
+            # Reopening Explore will authorize this turn again with the others.
+            self.slots["explore"].param.update(objects=[], visible=False)
+            self._saved_in_slot = False
         if self._restoring is not None:
             self._restoring.cancel()
             self._restoring = None
@@ -582,11 +615,13 @@ class ChatTurns:
             prompt,
         )
         slot = self.slots.get(surface)
+        if surface == "explore":
+            self._saved_in_slot = False
         if slot is not None:
             slot.param.update(objects=[], visible=False)
         decision = None
         try:
-            decision = self.policy.begin(run)
+            decision = _sync_result(self.policy.begin(run))
             if decision is PUBLIC:
                 runner.deps.public_scope = run.scope
                 kwargs["run_id"] = run.run_id
@@ -594,9 +629,6 @@ class ChatTurns:
                     return await runner._run_request(prompt, answering, kwargs)
                 finally:
                     runner.deps.public_scope = ()
-            if inspect.iscoroutine(decision):
-                decision.close()
-                raise TypeError("ChatPolicy.begin must be synchronous.")
             if not isinstance(decision, PrivateRun) or slot is None or answering is not None:
                 raise PermissionError
             if note:
@@ -613,7 +645,7 @@ class ChatTurns:
             app._notify("error", runner._last_refusal)
         finally:
             try:
-                self.policy.cleanup(run)
+                _sync_result(self.policy.cleanup(run))
             except Exception:
                 # Even cleanup errors can contain tool arguments.
                 self.clear()
@@ -705,6 +737,7 @@ class ChatTurns:
                     raise TypeError
                 objects.append(answer.view)
             if self._save(app, run, answer, still_allowed):
+                self._saved_in_slot = True
                 label.object = "Private"
             if still_allowed():
                 slot.objects = objects

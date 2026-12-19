@@ -133,7 +133,7 @@ def test_ending_the_session_discards_a_displayed_private_answer(page, monkeypatc
 
 
 @pytest.mark.parametrize("change", ["identity", "missing", "revoked", "late"])
-def test_private_reload_never_sends_unavailable_content(page, monkeypatch, tmp_path, change):
+def test_private_reload_never_sends_unavailable_content(page, monkeypatch, change):
     host = Vault()
     store = MemoryAssetStore()
     chat = store.create_asset("alice", "Energy review", kind=CHAT_KIND)
@@ -173,14 +173,38 @@ def test_private_reload_never_sends_unavailable_content(page, monkeypatch, tmp_p
     )
     assert len(host.records) == 1
     (ref,) = host.records
+    if change == "revoked":
+        policy = host.policy
+
+        def revoke(_):
+            host.allowed = False
+            apps[-1].clear_private_chat()
+
+        def with_view(identity):
+            original = policy(identity)
+
+            def lookup(ref, followup):
+                result = original.protected.resolve(ref, followup)
+                if result is None or followup:
+                    return result
+                button = pn.ui.Button(label="Revoke access")
+                button.on_click(revoke)
+                return replace(result, answer=replace(result.answer, view=button))
+
+            return replace(original, protected=replace(original.protected, resolve=lookup))
+
+        host.policy = with_view
     page.reload()
     restored = page.locator(".fd-protected-turns")
     expect(restored).to_contain_text("42 MWh", timeout=DASHBOARD_LOAD_TIMEOUT)
     expect(restored).to_contain_text(f"What was the verified yield for {CANARY}?")
-    expect(restored.get_by_role("button")).to_have_count(0)
     assert ref.key not in repr(frames)
+    if change == "revoked":
+        restored.get_by_role("button", name="Revoke access").click()
+        expect(restored).to_contain_text("Private answer unavailable")
+        expect(restored).not_to_contain_text(CANARY)
+    expect(restored.get_by_role("button")).to_have_count(0)
     if change == "identity":
-        page.screenshot(path=tmp_path / "DX24-authorized.png")
         user = "bob"
         assert store.set_owner(chat.asset_id, user)
     elif change == "missing":
@@ -211,15 +235,11 @@ def test_private_reload_never_sends_unavailable_content(page, monkeypatch, tmp_p
             )
 
         host.policy = delayed
-    else:
-        host.allowed = False
     frames.clear()
     host.requests.clear()
     page.reload()
     expect(restored).to_contain_text("Private answer unavailable", timeout=DASHBOARD_LOAD_TIMEOUT)
     expect(composer).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-    if change == "identity":
-        page.screenshot(path=tmp_path / "DX24-unavailable.png")
     if change == "late":
         wait_until(pending.is_set, page, timeout=AGENT_RUN_TIMEOUT)
     composer.fill("public question" if change == "missing" else "Follow up")
