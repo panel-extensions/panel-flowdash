@@ -183,6 +183,26 @@ class TestSecrets:
 
 
 class TestKeysNeverReachTheBrowserOrTheFile:
+    def test_web_settings_only_show_key_presence(self, sections, tmp_path, monkeypatch):
+        monkeypatch.setenv("BRAVE_SEARCH_API_KEY", SECRET)
+        app = _app(tmp_path)
+        view = _section(app, "ai")
+        assert view._web_provider.value == "off"
+        view._web_provider.value = "brave"
+        view._web_limit.value = 12
+        view._web_allow.value = "example.org, example.com"
+        view._web_deny.value = "private.example.org"
+        view._save_web(None)
+        assert view.ai()["web_tables"] == {
+            "provider": "brave",
+            "monthly_limit": 12,
+            "allow": ["example.org", "example.com"],
+            "deny": ["private.example.org"],
+        }
+        assert "brave: set" in view._web_usage.object
+        assert SECRET not in _document_text(app._admin_view(f"{ADMIN_ROUTE}/ai"))
+        assert SECRET not in (tmp_path / PROJECT_FILE).read_text()
+
     def test_a_stored_key_is_encrypted_in_the_file_and_never_sent(
         self, sections, tmp_path, caplog
     ):

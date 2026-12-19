@@ -1,0 +1,213 @@
+"""Turn static pages and their data downloads into ranked, portable snapshots."""
+
+import csv
+import datetime as dt
+import json
+import re
+from io import BytesIO, StringIO
+from urllib.parse import urljoin, urlsplit
+from zipfile import ZipFile
+
+import pandas as pd
+from lxml import etree, html
+
+from .fetch import FILES, MAX_BYTES
+
+MAX_CELLS = 250_000
+
+
+def _text(nodes):
+    return " ".join(nodes[0].text_content().split())[:200] if nodes else ""
+
+
+def _clean(frame):
+    names = []
+    for i, column in enumerate(frame):
+        parts = column if isinstance(column, tuple) else (column,)
+        name = " ".join(dict.fromkeys(str(p) for p in parts if not str(p).startswith("Unnamed:")))
+        name = re.sub(r"\[(?:\d+|[a-z])\]", "", name).strip() or f"Column {i + 1}"
+        values = frame.iloc[:, i]
+        if values.dtype == object and any(isinstance(v, (list, dict)) for v in values):
+            raise ValueError("Expected scalar cells")
+        if pd.api.types.is_string_dtype(values.dtype) or values.dtype == object:
+            text = (
+                values.astype("string")
+                .str.strip()
+                .str.replace(r"\[(?:\d+|[a-z])\]$", "", regex=True)
+            )
+            text = text.str.replace(r"(?<=\d)[,\u00a0\u202f](?=\d{3}\b)", "", regex=True)
+            units = text.dropna().str.extract(r"^(-?\d+(?:\.\d+)?)\s*(%|kg|km²?|m²?|°C|USD|EUR)$")
+            if not units.empty and units[1].notna().all() and units[1].nunique() == 1:
+                name += f" ({units[1].iloc[0]})"
+                text = units[0].reindex(frame.index)
+            numeric = pd.to_numeric(text, errors="coerce")
+            if numeric.notna().any() and numeric.count() == values.count():
+                frame.isetitem(i, numeric)
+            elif text.dropna().str.fullmatch(r"\d{4}-\d\d-\d\d").all() and values.count():
+                dates = pd.to_datetime(text, errors="coerce")
+                if dates.count() == values.count():
+                    frame.isetitem(i, dates)
+        base = name
+        n = 1
+        while name in names:
+            n += 1
+            name = f"{base} {n}"
+        names.append(name)
+    frame.columns = names
+    return frame
+
+
+def _download(kind, body):
+    if kind in ("csv", "tsv"):
+        data = StringIO(body.decode("utf-8-sig"))
+        delim = "," if kind == "csv" else "\t"
+        rows = csv.reader(data, delimiter=delim)
+        width = len(next(rows, []))
+        if width > 256 or any(
+            len(row) > width or i * width > MAX_CELLS for i, row in enumerate(rows, 1)
+        ):
+            raise ValueError("Invalid dimensions")
+        data.seek(0)
+        return pd.read_csv(data, sep=delim)
+    if kind == "json":
+        rows = json.loads(body)
+        if isinstance(rows, list) and all(isinstance(row, dict) for row in rows):
+            keys = set().union(*rows)
+            if len(keys) > 256 or len(keys) * len(rows) > MAX_CELLS:
+                raise ValueError("Too many cells")
+        elif not (
+            isinstance(rows, dict)
+            and len(rows) <= 256
+            and all(
+                isinstance(col, list) and len(col) * len(rows) <= MAX_CELLS
+                for col in rows.values()
+            )
+        ):
+            raise ValueError("Expected flat JSON records or columns")
+        return pd.DataFrame(rows)
+    if kind == "xlsx":
+        with ZipFile(BytesIO(body)) as archive:
+            if sum(item.file_size for item in archive.infolist()) > 4 * MAX_BYTES:
+                raise ValueError("Workbook too large")
+        from openpyxl import load_workbook
+
+        book = load_workbook(BytesIO(body), read_only=True, data_only=True, keep_links=False)
+        try:
+            if not book.worksheets:
+                raise ValueError("No worksheets")
+            sheet = book.worksheets[0]
+            sheet.reset_dimensions()
+            rows = []
+            width = 0
+            for row in sheet.values:
+                width = max(width, len(row))
+                if width > 256 or width * len(rows) > MAX_CELLS:
+                    raise ValueError("Workbook too large")
+                rows.append(row)
+            if not rows:
+                raise ValueError("Empty workbook")
+            return pd.DataFrame(rows[1:], columns=rows[0])
+        finally:
+            book.close()
+    import pyarrow.parquet as pq
+
+    file = pq.ParquetFile(BytesIO(body), arrow_extensions_enabled=False)
+    meta = file.metadata
+    if (
+        meta.num_rows * meta.num_columns > MAX_CELLS
+        or sum(meta.row_group(i).total_byte_size for i in range(meta.num_row_groups))
+        > 4 * MAX_BYTES
+    ):
+        raise ValueError("Parquet file too large")
+    return file.read().to_pandas(ignore_metadata=True)
+
+
+def _table(table):
+    rows = table.xpath(".//tr")
+    if (
+        len(rows) < 3
+        or not table.xpath(".//th")
+        or table.xpath(".//table")
+        or table.get("role") in ("presentation", "navigation")
+        or len(table.xpath(".//a")) > len(table.xpath(".//td")) * 0.65
+    ):
+        return None
+    # Bound expansion before read_html allocates the rectangular result.
+    widths = [0] * len(rows)
+    expanded = 0
+    for i, row in enumerate(rows):
+        for cell in row.xpath("./th|./td"):
+            height, width = int(cell.get("rowspan", 1)), int(cell.get("colspan", 1))
+            if not 1 <= height <= len(rows) - i or not 1 <= width <= 256:
+                return None
+            expanded += height * width * max(1, len(cell.text_content()))
+            if expanded > MAX_BYTES:
+                return None
+            for n in range(i, i + height):
+                widths[n] += width
+                if widths[n] > 256 or widths[n] * len(rows) > MAX_CELLS:
+                    return None
+    return pd.read_html(StringIO(html.tostring(table, encoding="unicode")), flavor="lxml")[0]
+
+
+def _candidate(frame, source, query, heading=""):
+    if frame is None or frame.empty or frame.size > MAX_CELLS or len(frame.columns) > 256:
+        return None
+    frame = _clean(frame)
+    if any(len(name) > 256 for name in frame):
+        return None
+    data = frame.to_json(orient="split", index=False, date_format="iso", double_precision=15)
+    if len(data) > MAX_BYTES:
+        return None
+    description = source["caption"] or heading or source["title"] or source["url"]
+    words = set(re.findall(r"\w+", query.casefold()))
+    context = " ".join([description, heading, *frame.columns]).casefold()
+    score = 3 * len(words.intersection(re.findall(r"\w+", context)))
+    score += (
+        len(frame.select_dtypes("number").columns) / len(frame.columns)
+        + min(frame.size, 1000) / 1000
+    )
+    return score, dict(
+        source,
+        description=description,
+        retrieved=dt.datetime.now(dt.UTC).isoformat(),
+        shape=list(frame.shape),
+        types=frame.dtypes.astype(str).to_dict(),
+        data=data,
+    )
+
+
+def extract(fetcher, target, query, *, links=None, parent=None):
+    """Yield scored snapshots and queue linked datasets for separate checked requests."""
+    url, kind, body = fetcher.fetch(target)
+    source = dict(url=url, page=url, title="", caption="", licence="", index=None)
+    if kind != "html":
+        if parent:
+            source.update(parent, url=url)
+        if candidate := _candidate(_download(kind, body), source, query):
+            yield candidate
+        return
+    if parent:
+        return
+    root = html.fromstring(body.decode("utf-8", "replace"))
+    for node in root.xpath('//script|//style|//sup[@class="reference"]|//span[@class="sortkey"]'):
+        node.drop_tree()
+    licence = root.xpath('//*[@rel="license"]/@href|//meta[@name="license"]/@content')
+    source.update(title=_text(root.xpath("//title")), licence=licence[0][:300] if licence else "")
+    for i, table in enumerate(root.xpath("//table")[:40]):
+        heading = _text(
+            table.xpath("preceding::*[self::h1 or self::h2 or self::h3 or self::h4][1]")
+        )
+        info = dict(source, index=i, caption=_text(table.xpath("caption")))
+        try:
+            candidate = _candidate(_table(table), info, query, heading)
+        except (ValueError, IndexError, etree.ParserError):
+            continue
+        if candidate:
+            yield candidate
+    if links is not None:
+        for href in dict.fromkeys(root.xpath("//a/@href")):
+            if len(links) >= 10:
+                break
+            if urlsplit(href).path.rsplit(".", 1)[-1].lower() in FILES:
+                links.append((urljoin(url, href), source))

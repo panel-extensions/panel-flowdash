@@ -43,6 +43,7 @@ For the [builder path](../paths/builder.md). Background:
   layouts per screen size
 - [Dashboard Settings and Refresh](dashboard-settings.md): dashboard-wide
   settings and the shared refresh signal
+- [Import Web Tables](web-tables.md): find a table, save its rows and review a refresh
 - [Model Nodes](model-nodes.md): summaries, decisions and gates
 - [Tool Nodes](tool-nodes.md): calling MCP and registered Python tools, with
   approval per run

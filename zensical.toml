@@ -49,6 +49,7 @@ nav = [
       {"Link Selections" = "how-to/link-selections.md"},
       {"Layout & Sizing" = "how-to/layout-and-sizing.md"},
       {"Dashboard Settings and Refresh" = "how-to/dashboard-settings.md"},
+      {"Import Web Tables" = "how-to/web-tables.md"},
       {"Model Nodes" = "how-to/model-nodes.md"},
       {"Tool Nodes" = "how-to/tool-nodes.md"}
     ]},

@@ -20,7 +20,7 @@ import panel as pn
 import param
 from panel.viewable import Children, Viewer
 
-from panel_flowdash import freshness, users as user_directory
+from panel_flowdash import freshness, users as user_directory, web_tables
 from panel_flowdash._deprecated import warn_deprecated
 from panel_flowdash.admin.access import (
     AdminTokenExchange,
@@ -788,6 +788,13 @@ class FlowDashApp(Viewer):
         database or ``<project_dir>/.flowdash/oauth.db``.""",
     )
 
+    web_table_search = param.Callable(
+        default=None,
+        doc="""
+        Custom web table provider. Given search terms and a result count, return
+        an iterable of URLs. Used only when ai.web_tables.provider is custom.""",
+    )
+
     agent_sensitive_components = param.List(
         default=[],
         item_type=str,
@@ -1265,6 +1272,14 @@ class FlowDashApp(Viewer):
         self._editor = self._build_editor()
         self._editor.open_asset = lambda did: self._request_navigation(
             f"{ASSET_ROUTE_PREFIX}{did}"
+        )
+
+        def web_config():
+            ai = current_section(self._settings_project(), "ai", strict=True) or {}
+            return ai.get("web_tables", {})
+
+        self._editor.context[web_tables.CONTEXT_KEY] = web_tables.WebTables(
+            web_config, self._usage_ledger(), self.web_table_search
         )
         self._editor.context[MODELS_CONTEXT_KEY] = models = app_service(self)
         self._editor.context[TOOLS_CONTEXT_KEY] = app_tool_service(self, models)

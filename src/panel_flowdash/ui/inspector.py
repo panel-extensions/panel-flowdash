@@ -2028,15 +2028,18 @@ class Inspector(Viewer):
         if spec.config_editor is not None:
             type_key = spec.component_id.replace("/", "__")
             node_type = editor._flow.node_types.get(type_key) or {}
-            custom = spec.config_editor(
-                {name: getattr(config_state, name) for name in names},
-                node_type.get("schema"),
-                id=instance_id,
-                type=type_key,
-                on_patch=partial(editor._apply_config_patch, instance_id)
-                if draft is None
-                else draft.propose,
-            )
+            from panel_flowdash.editor import using_dashboard
+
+            with using_dashboard(editor):
+                custom = spec.config_editor(
+                    {name: getattr(config_state, name) for name in names},
+                    node_type.get("schema"),
+                    id=instance_id,
+                    type=type_key,
+                    on_patch=partial(editor._apply_config_patch, instance_id)
+                    if draft is None
+                    else draft.propose,
+                )
             form = custom.__panel__() if hasattr(custom, "__panel__") else pn.panel(custom)
             labels = {(config_state.param[n].label or n): n for n in names}
             self._wire_code_fields(

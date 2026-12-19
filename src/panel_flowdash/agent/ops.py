@@ -23,7 +23,7 @@ import panel as pn
 import param
 import yaml
 
-from panel_flowdash import auto_layout
+from panel_flowdash import auto_layout, web_tables
 from panel_flowdash.asset_store import DASHBOARD_KIND, AssetModel, AssetStoreError
 from panel_flowdash.config_check import (
     CHECK_TIMEOUT,
@@ -339,6 +339,17 @@ def read_revision(text: str) -> str | None:
     first = text.split("\n", 1)[0]
     match = _REVISION.fullmatch(first)
     return match["token"] if match else None
+
+
+def _web_summary(text, source, *args, **kwargs):
+    """Keep web rows out of model context, but keep the revision of the full dashboard."""
+    if web_tables.COMPONENT not in text:
+        return text
+    doc = dashboard_to_dict(source, *args, **kwargs)
+    for node in doc.get("nodes", {}).values():
+        if node["component"] == web_tables.COMPONENT and node.get("config", {}).get("snapshot"):
+            node["config"]["snapshot"] = {"saved": True}
+    return _yaml(doc)
 
 
 def _yaml(value: t.Any) -> str:
@@ -999,11 +1010,17 @@ class DashboardOps:
         if self._is_open_dashboard(dashboard_id):
             self._require_source()
             text = dashboard_to_yaml(self.editor)
-            yaml_text = f"# revision: {_revision(text)}\n{text}"
+            summary = _web_summary(text, self.editor)
+            yaml_text = f"# revision: {_revision(text)}\n{summary}"
             return yaml_text, self._schemas_from_items(self._export()["items"])
         exported, hidden, restricted, asset_id = self._stored_exported(dashboard_id)
         return (
-            dashboard_to_yaml(exported, hidden, asset_id=asset_id),
+            _web_summary(
+                dashboard_to_yaml(exported, hidden, asset_id=asset_id),
+                exported,
+                hidden,
+                asset_id=asset_id,
+            ),
             self._schemas_from_items(exported["items"], restricted=restricted),
         )
 
@@ -1264,9 +1281,23 @@ class DashboardOps:
         if isinstance(text, dict):
             return text
         try:
-            return parse_yaml(text)
+            doc = parse_yaml(text)
         except DashboardYAMLError as exc:
             raise OperationError(str(exc)) from exc
+        if web_tables.COMPONENT in text and isinstance(doc.get("nodes"), dict):
+            current = dashboard_to_dict(self.editor).get("nodes", {})
+            for name, node in doc["nodes"].items():
+                if not isinstance(node, dict) or node.get("component") != web_tables.COMPONENT:
+                    continue
+                config = node.get("config")
+                if isinstance(config, dict) and config.get("snapshot") == {"saved": True}:
+                    original = current.get(name, {})
+                    if original.get("component") != web_tables.COMPONENT or not original.get(
+                        "config", {}
+                    ).get("snapshot"):
+                        raise OperationError("Keep the name of the saved web table.")
+                    config["snapshot"] = original["config"]["snapshot"]
+        return doc
 
     def _turns(self) -> list[dict]:
         """Return the editor's turns as the YAML writes them."""

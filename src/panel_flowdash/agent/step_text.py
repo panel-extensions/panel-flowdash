@@ -135,6 +135,8 @@ STEP_TEXT: dict[str, Describer] = {
         summary="looked at the dashboard",
         running=f"Looking at {_viewed(a)}",
     ),
+    "search_web_tables": StepText("Searched for web tables", running="Looking for web tables"),
+    "add_web_table": lambda _args, result: StepText("Added a web table", str(result or "")),
     "add_node": _add_node,
     "set_config": lambda a, _r: StepText(
         f"Changed {a.get('name') or 'a node'}",

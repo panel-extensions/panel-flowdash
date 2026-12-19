@@ -20,6 +20,8 @@ from panel_flowdash.tool_node import TOOL_COMPONENTS
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
 from panel_flowdash.ui.number_widgets import format_problem, thresholds_problems
 from panel_flowdash.views import VIEW_COMPONENTS
+from panel_flowdash.web_tables import COMPONENT as WEB_TABLE
+from panel_flowdash.web_tables.source import WebTable
 
 _COMMON_CONFIG = ["label", "description", "min_widget_width"]
 _SLIDER_FORMAT = pn.ui.FloatSlider.param.format.default
@@ -1367,6 +1369,7 @@ BUILTIN_COMPONENTS = {
     "Widgets/KPI": KPI,
     "Widgets/Image": Image,
     "Data/FilterBySelection": SelectionFilter,
+    WEB_TABLE: WebTable,
     **TEXT_COMPONENTS,
     **VIEW_COMPONENTS,
     **MODEL_COMPONENTS,
