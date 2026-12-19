@@ -1,0 +1,94 @@
+"""A private request sends no draft, tool trace or raw result to the browser."""
+
+import asyncio
+import re
+import threading
+
+import panel as pn
+import pytest
+
+pytest.importorskip("pydantic_ai")
+
+from pydantic_ai import Agent
+from pydantic_ai.models.function import FunctionModel
+
+from panel_flowdash import MemoryAssetStore
+from panel_flowdash.agent.chat_policy import ChatPolicyApp, PrivateAnswer
+from panel_flowdash.asset_store import CHAT_KIND
+from panel_flowdash.auth import resolve_identity
+
+from ..test_chat_policy import CANARY, Host
+from .test_ui_shell import _serve_app, _store_with
+from .util import AGENT_RUN_TIMEOUT, DASHBOARD_LOAD_TIMEOUT, open_assistant
+
+pytest.importorskip("playwright")
+expect = pytest.importorskip("playwright.sync_api").expect
+
+pytestmark = pytest.mark.ui
+
+
+@pytest.mark.parametrize(
+    "surface,width", [("explore", 1280), ("explore", 390), ("assistant", 1280)]
+)
+def test_only_the_verified_answer_reaches_the_browser(page, monkeypatch, surface, width):
+    release = threading.Event()
+    host = Host()
+
+    async def verify(run, text):
+        if CANARY not in text or not await asyncio.to_thread(release.wait, 20):
+            return None
+        if run.question == "Again":
+            return PrivateAnswer(
+                '<img src="https://example.invalid/track"> ![pixel](https://example.invalid/pixel)'
+            )
+        return PrivateAnswer(
+            "The **North** site produced **42 MWh** in May.",
+            pn.ui.Chip(label="Verified against the May report", icon="verified", color="success"),
+        )
+
+    host.final = verify
+    agent = Agent(FunctionModel(stream_function=host.stream))
+    frames = []
+    page.on("websocket", lambda socket: socket.on("framereceived", frames.append))
+    monkeypatch.setattr("tests.ui.test_ui_shell.FlowDashApp", ChatPolicyApp)
+    page.set_viewport_size({"width": width, "height": 800})
+    if surface == "explore":
+        store = MemoryAssetStore()
+        asset_id = store.create_asset(resolve_identity().user, "Notes", kind=CHAT_KIND).asset_id
+    else:
+        store, (asset_id,) = _store_with("Plant")
+    _serve_app(
+        page,
+        store,
+        f"/asset/{asset_id}",
+        agent=agent,
+        explore_agent=agent,
+        chats=True,
+        chat_policy=host.policy,
+    )
+    if surface == "explore":
+        composer = page.locator(".flowdash-explore textarea").first
+    else:
+        open_assistant(page)
+        composer = page.get_by_placeholder(re.compile("^Ask the agent")).filter(visible=True)
+    expect(composer).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    composer.fill("How much did the North site produce in May?")
+    composer.press("Enter")
+    slot = page.locator(".fd-private-answer").filter(visible=True)
+    try:
+        expect(slot).to_contain_text("Checking the sources", timeout=AGENT_RUN_TIMEOUT)
+        expect(slot.get_by_role("button", name="Cancel")).to_be_visible()
+        expect(page.locator(".pa-step-list-summary")).to_have_count(0)
+    finally:
+        release.set()
+    footer = slot.get_by_text("Verified against the May report")
+    expect(footer).to_be_visible(timeout=AGENT_RUN_TIMEOUT)
+    expect(slot).to_contain_text("42 MWh")
+    expect(composer).to_have_value("")
+    assert footer.bounding_box()["x"] + footer.bounding_box()["width"] <= width
+    composer.fill("Again")
+    composer.press("Enter")
+    expect(slot).to_contain_text("pixel", timeout=AGENT_RUN_TIMEOUT)
+    expect(slot.locator("img")).to_have_count(0)
+    expect(footer).to_have_count(0)
+    assert frames and CANARY not in repr(frames)
