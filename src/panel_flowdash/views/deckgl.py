@@ -23,6 +23,7 @@ import panel as pn
 import param
 from bokeh.events import DocumentReady
 
+from panel_flowdash.projection import Projection
 from panel_flowdash.queryable import ColumnMeta, Queryable, _unwrap_scalar
 from panel_flowdash.selection import EMPTY, SELECTION_TYPE, Selection
 from panel_flowdash.ui.compiled import (
@@ -486,11 +487,16 @@ def check_deckgl(spec: dict[str, t.Any], columns: list[str]) -> dict[str, t.Any]
                 "key",
                 "category",
                 "selectionFields",
+                "coordinates",
             }:
                 raise ValueError(f"Unsupported DatashaderLayer properties: {sorted(extra)}.")
             position = position_columns(spec)
             if not position or position[0] == position[1]:
                 raise ValueError('DatashaderLayer requires "getPosition": "@@=[lon, lat]".')
+            if layer.get("coordinates", "lnglat") not in ("lnglat", "cartesian"):
+                raise ValueError("DatashaderLayer coordinates must be lnglat or cartesian.")
+            if layer.get("coordinates") == "cartesian" and (style or views or state):
+                raise ValueError("Omit mapStyle, views and initialViewState for Cartesian points.")
             if layer.get("category") in position:
                 raise ValueError("DatashaderLayer needs a category distinct from its coordinates.")
             if layer.get("mode", "auto") not in ("auto", "resident", "server"):
@@ -574,8 +580,21 @@ def _coordinates(
 
 
 def deckgl_default(schema: Mapping[str, t.Any] | None) -> dict[str, t.Any] | None:
-    """Build a default scatter deck.gl spec from a Queryable or JSON *schema* with lon/lat columns."""
+    """Prefer projected points to geographic coordinates retained from the input."""
     schema = schema or {}
+    for meta in schema.values():
+        projection = meta.attrs.get("projection") if isinstance(meta, ColumnMeta) else None
+        if isinstance(projection, Projection):
+            x, y = projection.position
+            return {
+                "layers": [
+                    {
+                        "@@type": "DatashaderLayer",
+                        "getPosition": f"@@=[{x}, {y}]",
+                        "coordinates": "cartesian",
+                    }
+                ]
+            }
     lons = _coordinates(schema, LONGITUDE_NAMES, 180)
     lats = _coordinates(schema, LATITUDE_NAMES, 90)
     pairs = [prefix for prefix in lons if prefix in lats and lons[prefix] != lats[prefix]]
@@ -727,6 +746,7 @@ class DeckGL(ChartView):
         For over 50,000 points, use a single DatashaderLayer with getPosition,
         optional category and key fields, and selectionFields listing other
         brush columns. Mode auto switches from resident to server at 16 MiB.
+        For Embed and project, use coordinates: cartesian and getPosition: "@@=[x, y]".
         Example: {json.dumps(EXAMPLE)}"""
     )
 

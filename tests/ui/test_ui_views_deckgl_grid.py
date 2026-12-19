@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from io import BytesIO
+from pathlib import Path
 
 import numpy as np
 import panel as pn
@@ -332,6 +333,100 @@ def test_datashaded_map_brush_and_legend(page, mode):
     wait_until(lambda: deck.selection.fields == ["kind"], page)
     assert deck.selection.predicates[0].values == ("Tanker",)
     assert not errors
+
+
+@pytest.mark.skipif(
+    not os.environ.get("FLOWDASH_DATASHADER_BUNDLE"),
+    reason="requires the datashader-js deck.gl build",
+)
+@pytest.mark.parametrize("mode", ["resident", "server"])
+def test_lasso_projected_climate_records(page, mode):
+    """The Cartesian map draws station years and filters a KPI by their original IDs."""
+    from PIL import Image
+
+    data = Path(__file__).parents[2] / "examples/climate/_data/annual.parquet"
+    records = pl.read_parquet(data).with_row_index("record")
+
+    @register(component=True, page=False, provides=[{"key": "data", "type": "Queryable"}])
+    class Climate(Viewer):
+        data = param.Parameter(default=records)
+
+        def __panel__(self):
+            return pn.ui.Markdown("Climate")
+
+    editor = FlowDash({"Test/Climate": Climate}, notifications=False)
+    ops = DashboardOps(editor)
+    try:
+        ops.add_node("Test/Climate", {}, name="climate")
+        ops.add_node(
+            "Data/EmbedAndProject",
+            {
+                "row_key": "record",
+                "columns": ["hot_days", "frost_days", "warm_nights"],
+                "method": "pca",
+            },
+            name="projection",
+        )
+        ops.connect("climate.data", "projection.data")
+        layer = {
+            "@@type": "DatashaderLayer",
+            "coordinates": "cartesian",
+            "getPosition": "@@=[x, y]",
+            "category": "region",
+            "mode": mode,
+        }
+        ops.add_node(DECKGL_ID, {"spec": {"layers": [layer]}}, name="map")
+        ops.connect("projection.projected", "map.data")
+        ops.add_node(
+            "Widgets/KPI",
+            {"column": "year", "aggregation": "count", "label": "Station years"},
+            name="count",
+        )
+        ops.connect("climate.data", "count.data")
+        deck = editor._component_instances[ops._instance("map")]
+        count = editor._component_instances[ops._instance("count")]
+        assert not deck._error
+        errors = []
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        serve_component(
+            page,
+            pn.ui.Column(
+                count,
+                deck,
+                width=770,
+                height=530,
+            ),
+        )
+        expect(page.get_by_text("Exploratory", exact=False)).to_be_visible()
+        number = page.locator(".fd-kpi-value")
+        expect(number).to_have_text(f"{len(records):,}")
+        canvas = page.locator("canvas[data-selection-tool]").first
+        box = stable_box(canvas, page)
+        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+        def chroma():
+            rgb = np.asarray(Image.open(BytesIO(canvas.screenshot())).convert("RGB"))
+            return np.ptp(rgb, axis=2).sum()
+
+        wait_until(lambda: chroma() > 0, page)
+        before = chroma()
+        page.get_by_text("Lasso", exact=True).click()
+        expect(canvas).to_have_attribute("data-selection-tool", "lasso")
+        page.mouse.move(x, y - 135)
+        page.mouse.down()
+        for dx, dy in [(-210, -135), (-210, 135), (0, 135), (0, -135)]:
+            page.mouse.move(x + dx, y + dy, steps=6)
+        page.mouse.up()
+        wait_until(lambda: deck.selection.fields == ["record"], page)
+        selected = len(deck.selection.predicates[0].values)
+        assert 0 < selected < len(records)
+        expect(number).to_have_text(f"{selected:,}")
+        wait_until(lambda: 0 < chroma() < before * 0.95, page)
+        page.get_by_text("Clear", exact=True).click()
+        expect(number).to_have_text(f"{len(records):,}")
+        assert not errors
+    finally:
+        editor.dispose()
 
 
 def test_deckgl_and_grid_views_render_with_queryable_filters(page):

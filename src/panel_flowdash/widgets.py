@@ -13,6 +13,7 @@ from panel.viewable import Viewer
 from panel_flowdash.config_check import CheckWarning, stored_config
 from panel_flowdash.gate_nodes import GATE_COMPONENTS
 from panel_flowdash.model_node import MODEL_COMPONENTS
+from panel_flowdash.projection import EmbedAndProject
 from panel_flowdash.registry import register
 from panel_flowdash.selection import SelectionFilter
 from panel_flowdash.text_components import TEXT_COMPONENTS
@@ -1368,6 +1369,7 @@ BUILTIN_COMPONENTS = {
     "Widgets/TextInput": TextInput,
     "Widgets/KPI": KPI,
     "Widgets/Image": Image,
+    "Data/EmbedAndProject": EmbedAndProject,
     "Data/FilterBySelection": SelectionFilter,
     WEB_TABLE: WebTable,
     **TEXT_COMPONENTS,

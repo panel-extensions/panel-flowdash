@@ -85,6 +85,65 @@ coordinates and category codes. Above that limit, or with `mode: server`,
 only pixel aggregates travel to the browser. The map always dims the full
 view behind the intersection, even when **Filter instead of highlight** is on.
 
+## Map similar records
+
+Which station years had similar weather? Connect the climate example's
+annual records to **Embed and project** (`Data/EmbedAndProject`). Set
+**Columns** to `hot_days`, `frost_days` and `warm_nights` and choose **PCA**.
+Connect `projected` to a new **DeckGL Map**. With the [points extension and
+bundle](#brush-a-large-point-map) installed, the map opens on a Cartesian
+plane, even though the records also contain latitude and longitude.
+To color the points by region, use this map spec:
+
+```yaml
+layers:
+  - "@@type": DatashaderLayer
+    coordinates: cartesian
+    getPosition: "@@=[x, y]"
+    category: region
+    selectionFields: [year]
+```
+
+Connect a table, a KPI counting years and a chart of hot days by year to
+`projected`. Lasso a group of points to see which years they represent. The
+chart highlights those years, the table lists them and the KPI counts them.
+Brush a year range on the chart to narrow the selection on the map.
+**Treat the map as exploratory.** Distances and cluster sizes are not
+meaningful measures of similarity or frequency.
+
+Here the lasso selected 599 of the 3,885 station years. The KPI counts
+those records and the map dims the other points.
+
+![Climate station years after selecting the left side of the projection](../assets/images/climate-projection.png)
+
+To link views of the original data, set **Row key** to a unique, non-null
+column shared by those views. For annual records use a station-year ID,
+not the station alone. Without a key, the transform adds `row_key` from
+row positions before sampling. In that case, feed linked views from
+`projected` so they have the same key. The output keeps the input fields
+and adds `x` and `y`. If a new name is taken, the transform prefixes it
+with `_` until it is free.
+
+By default, the transform standardizes numeric columns and one-hot encodes
+other fields, excluding the row key. Missing numeric values use the column
+mean. When a field has more than 32 categories, the 31 most frequent get
+individual indicators and the rest share one. To compare free text, install
+`panel-flowdash[embeddings]` and select **Text columns**. This adds those
+fields to the projection using model2vec instead of category indicators.
+The first use downloads `minishlab/potion-base-8M`. Text stays local.
+
+**Auto** uses UMAP with `panel-flowdash[umap]` installed, otherwise PCA.
+Fewer than four rows always use PCA. For UMAP, `n_neighbors` controls how
+many neighbors influence a point and `min_dist` controls how tightly points
+can pack together. Set `seed` to repeat the sampling and UMAP layout.
+
+Above `sample_size` (10,000 by default), the map reports the sample size.
+For in-memory frames it samples across the input. For lazy or remote
+queries it samples from at most the first twice that many rows to bound
+the read. Filter or order those inputs upstream if the first rows are
+unrepresentative. The node reuses the projection while the data and settings
+stay the same. Brushing does not move the points.
+
 ## Show a small selection on its own scale
 
 If a few selected ships barely show up on the histogram, open its **Tile**

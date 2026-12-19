@@ -87,6 +87,9 @@ How to work:
   ScatterplotLayer when the points extension is installed. Set category to a
   low-cardinality field, key to an entity id, and selectionFields to the other
   columns brushed by linked charts. The map provides its own selection tools.
+- To explore similar records, connect Data/EmbedAndProject.projected to Views/DeckGL
+  with one {"@@type":"DatashaderLayer", "coordinates":"cartesian", "getPosition":"@@=[x, y]"}.
+  Set row_key to a unique ID shared by the other views or feed them from projected too.
 """
 
 _DASHBOARD_LAYOUT = """\
