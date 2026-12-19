@@ -116,7 +116,7 @@ class LayoutPanel(Viewer):
             margin=0,
             sx={"textTransform": "none"},
         )
-        self.scale = LayoutScale(margin=0, width=86, height=20, css_classes=["fd-layout-scale"])
+        self.scale = LayoutScale(margin=0, height=20, css_classes=["fd-layout-scale"])
         heading = _heading("Arrange for", margin=0)
         heading.css_classes = ["fd-arrange-label"]
         self.arrange_section = pn.FlexBox(

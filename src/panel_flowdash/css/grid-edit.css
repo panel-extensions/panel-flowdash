@@ -46,8 +46,6 @@
 }
 .fd-screen .muuri-grid.muuri-constrained {
   width: var(--fd-screen-width);
-  /* TileGrid records the client width (inside the border) on edit. */
-  border-inline-width: 0 !important;
   max-width: none !important;
   left: 50%;
   margin-left: calc(-0.5 * var(--fd-screen-width));

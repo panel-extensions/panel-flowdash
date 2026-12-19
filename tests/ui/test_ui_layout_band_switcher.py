@@ -1,5 +1,6 @@
 """UI tests for arranging the tiles for one screen size with the Layout tab's band switcher."""
 
+import panel as pn
 import pytest
 from panel.tests.util import wait_until
 
@@ -144,8 +145,10 @@ def test_split_keeps_the_layout_at_the_band_minimum(page, band, width):
     _band_button(page, band).click()
     grid = page.locator(".muuri-grid")
     first, second = (_tile(page, editor, i) for i in ids)
-    wait_until(lambda: grid.evaluate("el => el.offsetWidth") == width, page)
-    assert stable_box(grid, page)["width"] == pytest.approx(width)
+    wait_until(lambda: grid.evaluate("el => el.clientWidth") == width, page)
+    outer = grid.evaluate("el => el.offsetWidth")
+    assert outer == width + editor._tile_grid.gap
+    assert stable_box(grid, page)["width"] == pytest.approx(outer)
     original = stable_boxes([first, second], page)
     _band_button(page, "Show the dataflow beside").click()
     expect(page.locator(".gutter")).to_be_visible()
@@ -154,19 +157,71 @@ def test_split_keeps_the_layout_at_the_band_minimum(page, band, width):
     header = page.locator(".fd-layout-frame .fd-arrange-for")
     expect(header.get_by_role("button", name=band)).to_have_attribute("aria-pressed", "true")
     if band == "Phone":
-        assert stable_box(grid, page)["width"] == width
+        assert stable_box(grid, page)["width"] == outer
         page.set_viewport_size({"width": 1100, "height": 1000})
     box, *tiles = stable_boxes([grid, first, second], page)
-    scale = box["width"] / width
+    scale = box["width"] / outer
     assert 0 < scale < 1
     expect(header.get_by_text(f"{width}px · {round(scale * 100)}%")).to_be_visible()
-    assert grid.evaluate("el => el.offsetWidth") == width
+    assert grid.evaluate("el => el.clientWidth") == width
     for after, before in zip(tiles, original, strict=True):
         for dim in ("width", "height"):
             assert after[dim] == pytest.approx(before[dim] * scale, abs=1)
         for dim in ("x", "y"):
             delta = after[dim] - tiles[0][dim]
             assert delta == pytest.approx((before[dim] - original[0][dim]) * scale, abs=1)
+
+
+def test_clearing_the_width_restores_the_grid_while_the_picker_stays_mounted(page):
+    editor, _ids = _editor()
+    panel = editor._layout_panel
+    clear = pn.widgets.Button(label="Clear width")
+    clear.on_click(lambda _: panel.scale.param.update(screen_width=None))
+    panel.arrange_section.append(clear)
+    _open_layout(page, editor)
+    _band_button(page, "Show the dataflow beside").click()
+    label = page.locator(".fd-layout-scale")
+    expect(label).to_contain_text("1200px")
+    grid = page.locator(".muuri-grid")
+    assert stable_box(grid, page)["width"] < grid.evaluate("el => el.offsetWidth")
+
+    _band_button(page, "Clear width").click()
+    expect(label).to_have_text("")
+    expect(grid).to_have_css("transform", "none")
+    assert not grid.evaluate("el => Object.hasOwn(el, 'getBoundingClientRect')")
+    _band_button(page, "Tablet").click()
+    expect(label).to_contain_text("768px")
+    assert stable_box(grid, page)["width"] < grid.evaluate("el => el.offsetWidth")
+
+
+def test_resizing_a_new_tile_in_scaled_split(page):
+    """Three screen pixels clear the grid's four-pixel height threshold only after scaling."""
+    editor, ids = _editor()
+    _open_layout(page, editor)
+    _band_button(page, "Show the dataflow beside").click()
+    expect(page.get_by_text("Editing Desktop")).to_be_visible()
+    page.locator(".MuiListItemText-primary").get_by_text("Chart", exact=True).click()
+    expect(page.locator(".muuri-grid-item")).to_have_count(3)
+    grid = editor._tile_grid
+    (added,) = set(editor._grid_ids) - set(ids)
+    tile = _tile(page, editor, added)
+    handle = tile.locator(".muuri-handle.resize")
+    box, grip = stable_boxes([tile, handle], page)
+    height = tile.evaluate("el => el.offsetHeight")
+    scale = box["height"] / height
+    assert 3 / scale > 4
+    assert tile.evaluate("el => el.hasAttribute('data-content-height')")
+    x, y = center(grip)
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x, y + 3, steps=3)
+    page.mouse.up()
+    expected = pytest.approx(height + 3 / scale, abs=2)
+    wait_until(lambda: len(grid.layout) == 3 and grid.layout[2].get("height") == expected, page)
+    assert stable_box(tile, page)["height"] == pytest.approx(box["height"] + 3, abs=1)
+    assert not tile.evaluate("el => el.hasAttribute('data-content-height')")
+    assert grid.reference_width == 1200
+    assert not grid.responsive_layouts
 
 
 def test_closing_a_scaled_tile_only_hides_it_in_the_selected_band(page):

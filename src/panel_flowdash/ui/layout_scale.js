@@ -1,3 +1,13 @@
+// Capture before TileGrid registers its window listeners. Changing the scale
+// must not move coordinate mapping behind its resize threshold checks.
+const mappers = new Set()
+function mapPointer(event) {
+  for (const map of mappers) { map(event) }
+}
+for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) {
+  window.addEventListener(type, mapPointer, true)
+}
+
 // Muuri measures its cells with getBoundingClientRect, interact.js with
 // getClientRects. Both need the same unscaled pixels as the grid's CSS and
 // saved layout. Only adapt the grid and its direct cells, not tile contents.
@@ -69,10 +79,9 @@ function layoutCoordinates(grid, scale) {
     })
   }
   grid.addEventListener("pointermove", hover, true)
-  const events = ["pointerdown", "pointermove", "pointerup", "pointercancel"]
-  for (const type of events) { window.addEventListener(type, map, true) }
+  mappers.add(map)
   return () => {
-    for (const type of events) { window.removeEventListener(type, map, true) }
+    mappers.delete(map)
     grid.removeEventListener("pointermove", hover, true)
     items.disconnect()
     cells().forEach(restore)
@@ -82,27 +91,51 @@ function layoutCoordinates(grid, scale) {
 
 export function render({model, el, view}) {
   // The picker lives in the sticky header immediately preceding TileGrid.
-  const bar = view.parent.parent.el
-  const frame = view.parent.parent.parent.el
+  let header = view.parent
+  while (header && !header.el?.classList.contains("fd-controls-sticky")) {
+    header = header.parent
+  }
+  const bar = header?.el
+  const frame = header?.parent?.el
+  if (!bar || !frame) { return }
   let grid, restore
   let scale = 1
+  function clear() {
+    restore?.()
+    restore = null
+    frame.classList.remove("fd-layout-frame")
+    frame.style.removeProperty("--fd-screen-width")
+    frame.style.removeProperty("--fd-screen-scale")
+    frame.style.removeProperty("--fd-screen-edges")
+    grid?.parentElement?.style.removeProperty("--fd-screen-height")
+    grid?.parentElement?.classList.remove("fd-screen", "fd-screen-inset")
+    el.textContent = ""
+  }
   function fit() {
     const width = model.screen_width
-    if (!grid || !Number.isFinite(width) || width <= 0 || !grid.parentElement?.clientWidth) { return }
-    const viewport = grid.parentElement
+    if (!Number.isFinite(width) || width <= 0) {
+      clear()
+      return
+    }
+    const viewport = grid?.parentElement
+    if (!viewport?.clientWidth) { return }
+    frame.classList.add("fd-layout-frame")
+    viewport.classList.add("fd-screen")
+    // TileGrid saves clientWidth, but its transparent gutter borders must fit too.
+    const outer = width + (grid.offsetWidth - grid.clientWidth)
     const available = viewport.getBoundingClientRect().width
-    scale = Math.min(1, available / width)
+    scale = Math.min(1, available / outer)
     if (scale < 1 && !restore) {
       restore = layoutCoordinates(grid, () => scale)
     } else if (scale === 1 && restore) {
       restore()
       restore = null
     }
-    const inset = available > width
+    const inset = available > outer
     viewport.classList.toggle("fd-screen-inset", inset)
     frame.style.setProperty("--fd-screen-edges", inset
       ? "-1px 0 var(--mui-palette-divider), 1px 0 var(--mui-palette-divider)" : "none")
-    frame.style.setProperty("--fd-screen-width", `${width}px`)
+    frame.style.setProperty("--fd-screen-width", `${outer}px`)
     frame.style.setProperty("--fd-screen-scale", scale)
     viewport.style.setProperty("--fd-screen-height", `${Math.ceil(grid.offsetHeight * scale)}px`)
     const label = `${width}px · ${Math.round(scale * 100)}%`
@@ -115,12 +148,10 @@ export function render({model, el, view}) {
     const root = bar.nextElementSibling?.shadowRoot
     grid = root?.querySelector(".muuri-grid")
     if (!grid) {
-      mounting.observe(root ?? frame.shadowRoot, {childList: true, subtree: true})
+      mounting.observe(root ?? frame.shadowRoot ?? frame, {childList: true, subtree: true})
       return
     }
     mounting.disconnect()
-    frame.classList.add("fd-layout-frame")
-    grid.parentElement.classList.add("fd-screen")
     observer.observe(grid.parentElement)
     observer.observe(grid)
     fit()
@@ -130,12 +161,6 @@ export function render({model, el, view}) {
   model.on("remove", () => {
     mounting.disconnect()
     observer.disconnect()
-    restore?.()
-    frame.classList.remove("fd-layout-frame")
-    frame.style.removeProperty("--fd-screen-width")
-    frame.style.removeProperty("--fd-screen-scale")
-    frame.style.removeProperty("--fd-screen-edges")
-    grid?.parentElement?.style.removeProperty("--fd-screen-height")
-    grid?.parentElement?.classList.remove("fd-screen", "fd-screen-inset")
+    clear()
   })
 }
