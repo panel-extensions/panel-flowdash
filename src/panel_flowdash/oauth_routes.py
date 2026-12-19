@@ -31,7 +31,7 @@ from panel_flowdash.admin.access import (
     is_loopback,
     shared_password_sign_in,
 )
-from panel_flowdash.auth import AuthConfig, Identity, resolve_identity
+from panel_flowdash.auth import AuthConfig, Identity, _identity_from_login
 from panel_flowdash.mcp import (
     MCPServerConfig,
     mcp_server_authorized,
@@ -49,6 +49,7 @@ from panel_flowdash.oauth import (
     oauth_storage_blocked,
     safe_return_to,
 )
+from panel_flowdash.request_identity import _panel_login
 from panel_flowdash.users import ADMIN, installed_gate
 from panel_flowdash.value_text import error_text
 
@@ -87,7 +88,7 @@ def _request_origin(handler: RequestHandler, trusted_proxies: Iterable[str] = ()
 
 
 class _RequestDocument:
-    """Stands in for a Bokeh document, so Panel reads the signed-in user from a plain request."""
+    """The MCP gate's admin callback still reads Panel's session state."""
 
     def __init__(self, request: HTTPServerRequest):
         cookies = {name: morsel.value for name, morsel in request.cookies.items()}
@@ -108,27 +109,30 @@ def _resolve_request_identity(
     """
     is_local = is_loopback(client_address(handler.request, ctx.trusted_proxies))
     try:
+        login = _panel_login(handler.request)
+        login_required = pn.config.oauth_provider or (
+            pn.config.basic_auth and not shared_password_sign_in()
+        )
+        if login is None and (login_required or not is_local or "user" in handler.request.cookies):
+            return None, False, False, False
+        user, info = login or (None, {})
         auth_config = ctx.get_auth_config()
-        with set_curdoc(t.cast(t.Any, _RequestDocument(handler.request))):
-            identity = resolve_identity(
-                auth_config, trusted_proxies=ctx.trusted_proxies, request=handler.request
-            )
-            signed_in = has_sign_in(identity)
-            login_required = pn.config.oauth_provider or (
-                pn.config.basic_auth and not shared_password_sign_in()
-            )
-            if not signed_in and (login_required or not is_local):
-                return None, False, False, False
-            admin = check_is_admin(identity, auth_config.admin_groups, ctx.get_project_admins())
-            gate = installed_gate()
-            if gate is not None and pn.config.oauth_provider:
+        identity = _identity_from_login(
+            user, info, auth_config, trusted_proxies=ctx.trusted_proxies, request=handler.request
+        )
+        signed_in = has_sign_in(identity)
+        if not signed_in and (login_required or not is_local):
+            return None, False, False, False
+        admin = check_is_admin(identity, auth_config.admin_groups, ctx.get_project_admins())
+        gate = installed_gate()
+        if gate is not None and pn.config.oauth_provider:
+            with set_curdoc(t.cast(t.Any, _RequestDocument(handler.request))):
                 decision = gate.check(identity.user_info, identity.oauth_user)
-                if not decision.allowed:
-                    return None, False, False, False
-                admin = admin or decision.role == ADMIN
-    except Exception as exc:
-        # Panel raises on a sign-in cookie whose signature doesn't verify.
-        logger.warning("Could not read the signed-in user of an OAuth request: %s", exc)
+            if not decision.allowed:
+                return None, False, False, False
+            admin = admin or decision.role == ADMIN
+    except Exception:
+        logger.warning("Could not read the signed-in user of an OAuth request.")
         return None, False, False, False
     return identity, signed_in, is_local, admin
 

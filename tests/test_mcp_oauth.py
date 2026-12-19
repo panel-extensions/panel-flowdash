@@ -566,12 +566,21 @@ def signed(monkeypatch):
     monkeypatch.setenv("PANEL_COOKIE_SECRET", COOKIE_SECRET)
     monkeypatch.setattr(pn.state, "encryption", None)
 
-    def cookies(user: str, groups: tuple[str, ...] = (), **extra: str) -> dict[str, str]:
-        claims = base64.urlsafe_b64encode(json.dumps({"sub": user, "groups": groups}).encode())
-        id_token = f"e30.{claims.rstrip(b'=').decode()}.sig"
+    def cookies(
+        user: str, groups: tuple[str, ...] = (), *, age=0, basic=False, **extra: str
+    ) -> dict[str, str]:
+        if basic:
+            from panel.util import base64url_encode
+
+            id_token = base64url_encode(json.dumps({"user": user}))
+        else:
+            claims = base64.urlsafe_b64encode(json.dumps({"sub": user, "groups": groups}).encode())
+            id_token = f"e30.{claims.rstrip(b'=').decode()}.sig"
         values = {"user": user, "id_token": id_token}
+        issued = time.time() - age
         jar = [
-            f"{k}={create_signed_value(COOKIE_SECRET, k, v).decode()}" for k, v in values.items()
+            f"{k}={create_signed_value(COOKIE_SECRET, k, v, clock=lambda: issued).decode()}"
+            for k, v in values.items()
         ]
         jar += [f"{k}={v}" for k, v in extra.items()]
         return {"Cookie": "; ".join(jar)}
@@ -631,6 +640,37 @@ class TestRoutes:
         )
         identity, *_ = oauth_routes._resolve_request_identity(handler, route_context(None, {}))
         assert identity is None
+
+    async def test_named_basic_auth_requires_a_current_panel_login(
+        self, fake, tmp_path, signed, monkeypatch
+    ):
+        import panel as pn
+
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "users.json").write_text(json.dumps({"alice": "test-password"}))
+        monkeypatch.setenv("PANEL_BASIC_AUTH", "users.json")
+        monkeypatch.setenv("PANEL_OAUTH_EXPIRY", "1")
+        monkeypatch.setattr(pn.config, "oauth_provider", None)
+        ctx = route_context(oauth_manager_for(tmp_path), {"pages": pages(fake)})
+        async with serve_routes(ctx) as base:
+            start = f"{base}/oauth/start?server=pages"
+            assert (await fetch(start)).code == 403
+            assert (await fetch(start, headers=signed("alice", basic=True))).code == 302
+            expired = signed("alice", basic=True, age=2 * 86400)
+            assert (await fetch(start, headers=expired)).code == 403
+
+    async def test_start_rejects_cookies_older_than_panel_login(
+        self, fake, tmp_path, signed, monkeypatch
+    ):
+        """The document cookie reader's 31-day minimum must not extend a one-day login."""
+        import panel as pn
+
+        monkeypatch.setattr(pn.config, "oauth_provider", "github")
+        monkeypatch.setenv("PANEL_OAUTH_EXPIRY", "1")
+        ctx = route_context(oauth_manager_for(tmp_path), {"pages": pages(fake)})
+        async with serve_routes(ctx) as base:
+            start = f"{base}/oauth/start?server=pages"
+            assert (await fetch(start, headers=signed("alice", age=2 * 86400))).code == 403
 
     async def test_client_metadata_start_callback_and_disconnect(self, fake, tmp_path, signed):
         manager = oauth_manager_for(tmp_path)
