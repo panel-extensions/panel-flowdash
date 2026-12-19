@@ -5,6 +5,12 @@ hide:
 
 # Release Notes
 
+## Unreleased
+
+- Editors and the assistant can [import web tables](how-to/web-tables.md)
+  as snapshots and review changes before refreshing them. Web access is
+  off by default.
+
 ## 0.1.0
 
 This is the first release of FlowDash, a [Panel](https://panel.holoviz.org/)

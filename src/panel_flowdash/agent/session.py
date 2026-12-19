@@ -62,6 +62,7 @@ from .tools import (
     approval_policy,
 )
 from .workspace import WorkspaceState
+from .yaml_format import parse_yaml
 
 if t.TYPE_CHECKING:
     from panel_agents import Artifact, ArtifactVersion
@@ -1162,7 +1163,10 @@ class AgentSession:
             return False
         revision = self.ops.revision()
         try:
-            issues = await self.ops.replace_yaml_async(version.value, revision=revision)
+            # Published versions contain full snapshots, not the markers sent to the model.
+            issues = await self.ops.replace_yaml_async(
+                parse_yaml(version.value), revision=revision
+            )
         except OperationError as exc:
             if self.ops.revision() != revision or self.app._current_dashboard is not current:
                 raise ValueError(

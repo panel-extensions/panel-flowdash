@@ -73,6 +73,10 @@ panel-agents = ">=0.2.0rc1"
 panel-mde = ">=0.1.0"
 
 [feature.test.dependencies]
+httpx = ">=0.27,<1"
+lxml = ">=5"
+openpyxl = ">=3.1.5"
+defusedxml = "*"
 pytest = ">=6"
 # tests/test_build.py runs the build hook.
 hatchling = "*"
@@ -106,7 +110,7 @@ pyjwt = ">=2.10.1"
 sqlalchemy = ">=2.0"
 # Multi-backend Queryable conformance and integration tests (tests/test_queryable.py).
 polars = "*"
-pyarrow = "*"
+pyarrow = ">=21"
 python-duckdb = "*"
 # Gridded Queryable adapter tests (xarray stays optional at runtime).
 xarray = "*"
