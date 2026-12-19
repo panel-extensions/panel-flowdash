@@ -29,6 +29,12 @@ def test_unusable_sizes_are_ignored(raw):
     assert preferences.sizes == DEFAULT_SIZES
 
 
+def test_invalid_edit_views_are_ignored():
+    preferences = SplitPreferences()
+    assert not preferences.load({"edit_views": {"other": "invalid"}})
+    assert preferences.edit_views == {}
+
+
 def test_negative_sizes_are_unusable():
     assert valid_sizes([-60, 160]) is None
     assert valid_sizes([60, 40]) == (60.0, 40.0)
@@ -45,6 +51,67 @@ def _editor(**params):
 
 def _load(editor, value=STORED_SPLIT):
     editor._split_view.storage._handle_msg({"type": "load", "value": value})
+
+
+@pytest.mark.parametrize(
+    ("width", "mode", "split"),
+    [
+        (599, "wiring", False),
+        (600, "dashboard", False),
+        (1919, "dashboard", False),
+        (1920, "dashboard", True),
+    ],
+)
+def test_edit_view_is_chosen_once_per_entry(width, mode, split):
+    editor = _editor(editable=False)
+    editor.new_dashboard("Plant")
+    editor._split_view.storage.window_width = width
+    _load(editor, None)
+    editor._dashboard_bar.enter_edit()
+    assert (editor.mode, editor.split) == (mode, split)
+    editor._split_view.storage.window_width = 2200
+    assert (editor.mode, editor.split) == (mode, split)
+    editor.editable = False
+    editor._dashboard_bar.enter_edit()
+    assert editor._is_split
+
+
+def test_reset_without_a_dashboard_leaves_preferences_alone():
+    editor = _editor(editable=False)
+    editor._split_view.preferences.edit_views = {"plant": "layout"}
+    editor._reset_edit_view()
+    assert editor._split_view.preferences.edit_views == {"plant": "layout"}
+    assert not editor.editable
+
+
+def test_explicit_tab_beats_late_preferences():
+    editor = _editor()
+    model = editor.new_dashboard("Plant")
+    editor._split_view.storage.window_width = 2200
+    editor._dashboard_bar._choose_tab("dashboard")
+    _load(editor, json.dumps({"edit_views": {model.asset_id: "split", "other": "invalid"}}))
+    assert (editor.mode, editor.split) == ("dashboard", False)
+    assert editor._split_view.preferences.edit_views == {model.asset_id: "layout"}
+
+
+@pytest.mark.parametrize("view", ["layout", "dataflow", "split"])
+def test_only_explicit_choices_are_stored(view):
+    editor = _editor()
+    model = editor.new_dashboard("Plant")
+    editor._split_view.storage.window_width = 1920
+    _load(editor, None)
+    prefs = editor._split_view.preferences
+    assert prefs.edit_views == {}
+    if view == "dataflow":
+        editor._dashboard_bar._choose_tab("wiring")
+    else:
+        editor.toggle_split()
+        if view == "split":
+            editor.toggle_split()
+    assert prefs.edit_views == {model.asset_id: view}
+    restored = SplitPreferences()
+    assert restored.load(prefs.to_json())
+    assert restored.edit_views == prefs.edit_views
 
 
 class TestStoredSplit:

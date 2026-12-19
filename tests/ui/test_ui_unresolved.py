@@ -43,7 +43,7 @@ def _editor(**params):
 
 
 def test_placeholder_node_and_broken_edge_listing(page):
-    serve_component(page, _editor())
+    serve_component(page, _editor(mode="wiring"))
 
     node = page.locator(".react-flow__node").filter(has_text="Gone/widget")
     expect(node).to_be_visible()

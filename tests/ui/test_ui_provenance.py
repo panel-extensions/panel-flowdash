@@ -79,6 +79,7 @@ def _ask_for_a_note(page, apps=None):
 def test_the_sidecars_history_tab_shows_how_a_node_the_agent_added_was_made(page):
     _, added = _ask_for_a_note(page)
     ask_button(page).click()
+    page.get_by_role("button", name="Dataflow", exact=True).click()
     page.locator(f".react-flow__node[data-id='{added}']").click()
     expect(page.get_by_role("button", name="How was this made?")).to_have_count(0)
     page.locator(".fd-sidecar").get_by_role("tab", name="History").click()
@@ -198,6 +199,7 @@ def _left_edges_match(*locators):
 def test_the_caption_lines_up_with_the_request_in_the_history_tab(page, width):
     _, added = _ask_for_a_note(page)
     ask_button(page).click()
+    page.get_by_role("button", name="Dataflow", exact=True).click()
     page.locator(f".react-flow__node[data-id='{added}']").click()
     page.locator(".fd-sidecar").get_by_role("tab", name="History").click()
     page.set_viewport_size({"width": width, "height": 900})

@@ -33,7 +33,7 @@ class PhoneLabel(Viewer):
 COMPONENTS = {"Phone/label": PhoneLabel}
 
 
-def _serve(page, width=PHONE, agent=False):
+def _serve(page, width=PHONE, agent=False, view=None):
     store = MemoryAssetStore()
     model = store.create_asset(resolve_identity().user, "Plant")
     model.items = [AssetItem(instance_id="first", component_id="Phone/label", x=0, y=0)]
@@ -62,7 +62,7 @@ def _serve(page, width=PHONE, agent=False):
     serve_component(
         page,
         {"/": factory, "/asset/[^/]+": factory},
-        suffix=f"/asset/{model.asset_id}?edit=true",
+        suffix=f"/asset/{model.asset_id}?edit=true" + (f"&view={view}" if view else ""),
     )
     expect(page.locator(".react-flow__node").first).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     wait_until(lambda: apps and apps[-1]._editor is not None, timeout=8000)
@@ -182,7 +182,7 @@ def test_a_phone_switches_workspace_tabs_with_the_sheet_buttons_following(page):
 
 
 def test_wider_screens_keep_the_palette_and_inspector_beside_the_canvas(page):
-    _serve(page, 1280)
+    _serve(page, 1280, view="dataflow")
 
     expect(page.get_by_placeholder("Search components")).to_be_visible()
     expect(page.get_by_role("button", name="Add component")).to_have_count(0)

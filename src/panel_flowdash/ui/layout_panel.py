@@ -68,6 +68,8 @@ class LayoutPanel(Viewer):
         self._syncing = False
         self._listed: list[OffGrid] | None = None
         self.band_select = pn.ui.RadioButtonGroup(
+            label="Screen size being arranged",
+            stylesheets=[".MuiFormLabel-root { display: none; }"],
             options={},
             size="small",
             margin=0,
@@ -76,7 +78,7 @@ class LayoutPanel(Viewer):
                 "& .MuiToggleButton-root": {
                     "width": "auto",
                     "textTransform": "none",
-                    "px": 1.25,
+                    "px": 1,
                     "py": 0.5,
                 },
             },
@@ -90,8 +92,6 @@ class LayoutPanel(Viewer):
             css_classes=["fd-passive"],
             stylesheets=[stylesheet("bar-actions")],
         )
-        self._split_label = _heading("", margin=0)
-        self._split_label.align = "center"
         self.split_preview = pn.ui.Toggle(
             label="Preview",
             icon="visibility",
@@ -102,7 +102,9 @@ class LayoutPanel(Viewer):
             sx={"textTransform": "none", "gap": "4px", "py": "2px", "px": 1},
         )
         self.split_bar = pn.Row(
-            self._split_label,
+            _caption(
+                "Pane width", margin=0, align="center", visible=self.split_preview.param.value
+            ),
             pn.HSpacer(),
             self.split_preview,
             sizing_mode="stretch_width",
@@ -117,10 +119,7 @@ class LayoutPanel(Viewer):
             sx={"textTransform": "none"},
         )
         self.scale = LayoutScale(margin=0, height=20, css_classes=["fd-layout-scale"])
-        heading = _heading("Arrange for", margin=0)
-        heading.css_classes = ["fd-arrange-label"]
         self.arrange_section = pn.FlexBox(
-            heading,
             self.band_summary,
             self.scale,
             self.reset_band_button,
@@ -137,12 +136,6 @@ class LayoutPanel(Viewer):
         self._off_grid = pn.Column(margin=0, sizing_mode="stretch_width")
         self.off_grid_section = pn.Column(
             _heading("Not on the dashboard"),
-            _caption(
-                "Placed components without a tile: those shown beside the dashboard "
-                "and hidden tiles, such as the data sources the assistant left off. "
-                "Show a hidden one to put it back.",
-                margin=(0, 0, 8, 0),
-            ),
             self._off_grid,
             margin=0,
             sizing_mode="stretch_width",
@@ -192,9 +185,6 @@ class LayoutPanel(Viewer):
             )
         finally:
             self._syncing = False
-        self._split_label.object = (
-            "Pane width" if self.split_preview.value else f"Editing {names.get(band, 'layout')}"
-        )
         widths = band_widths(grid.breakpoints, band_labels(grid.breakpoints))
         self.scale.screen_width = widths.get(grid.preview_band)
         self.band_summary.title = band_summary(names, sources)
@@ -228,6 +218,7 @@ class LayoutPanel(Viewer):
     def refresh(self):
         """Re-read the components off the grid, listing the first :data:`MAX_OFF_GRID`."""
         listed = off_grid(self.editor)
+        self.off_grid_section.visible = self.visible and (bool(listed) or self.editor._phone)
         if listed == self._listed and self._off_grid.objects:
             return
         self._listed = listed

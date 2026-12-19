@@ -303,7 +303,7 @@ def _collapse_and_expand(page, editor, instance_id):
 @pytest.mark.parametrize("previews", [False, True])
 def test_edges_stay_on_the_handles_of_a_loaded_dashboard(page, previews):
     model = _wired_editor().to_model()
-    editor = FlowDash(COMPONENTS, notifications=False, node_previews=previews)
+    editor = FlowDash(COMPONENTS, notifications=False, node_previews=previews, mode="wiring")
     editor.load_model(model)
     serve_component(page, editor)
     expect(page.locator(".react-flow__edge")).to_have_count(3)

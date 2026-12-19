@@ -1035,8 +1035,7 @@ class Inspector(Viewer):
             objects.append(layout_panel.off_grid_section)
         objects.append(
             _caption(
-                "Select a component or a tile to see its settings, its data and how it "
-                "appears on the dashboard. Select a connection to edit its transform.",
+                "Select a component or a tile to see its settings and data.",
                 margin=(16, 0, 0, 0),
             )
         )

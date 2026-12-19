@@ -76,7 +76,7 @@ def test_undo_restores_the_canvas_and_its_status_in_one_message(page, how):
     recorder = PatchRecorder(page)
     store, (plant,) = _store_with("Plant")
     apps = []
-    _serve_app(page, store, f"/asset/{plant}?edit=true", apps)
+    _serve_app(page, store, f"/asset/{plant}?edit=true&view=dataflow", apps)
     page.get_by_role("button", name="Done").wait_for()
     editor = apps[0]._editor
     search = _open_with_keyboard(page)
@@ -126,7 +126,7 @@ def test_the_inspector_folds_and_the_drawer_opens_each_in_one_message(page):
     recorder = PatchRecorder(page)
     store, (dash,) = store_with("Plant")
     apps = []
-    serve_app(page, store, f"/asset/{dash}?edit=true", apps, agent=_agent())
+    serve_app(page, store, f"/asset/{dash}?edit=true&view=dataflow", apps, agent=_agent())
     page.get_by_role("button", name="Done").wait_for()
     inspector, drawer = apps[0]._editor._inspector, apps[0]._agent_session.drawer
     wait_until(lambda: inspector.visible and not inspector.collapsed, page, timeout=TIMEOUT)
@@ -161,7 +161,7 @@ def test_a_node_the_assistant_adds_reaches_the_canvas_in_one_message(page):
     recorder = PatchRecorder(page)
     store, (dash,) = store_with("Plant")
     apps = []
-    serve_app(page, store, f"/asset/{dash}?edit=true", apps, agent=_agent())
+    serve_app(page, store, f"/asset/{dash}?edit=true&view=dataflow", apps, agent=_agent())
     page.get_by_role("button", name="Done").wait_for()
     editor = apps[0]._editor
     open_assistant(page)

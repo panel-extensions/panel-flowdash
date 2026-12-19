@@ -64,7 +64,7 @@ def test_band_switcher_replaces_the_chip_toolbar(page):
     editor, _ids = _editor()
     _open_layout(page, editor)
 
-    expect(page.get_by_text("Arrange for")).to_be_visible()
+    expect(page.get_by_role("group", name="Screen size being arranged")).to_be_visible()
     for name in ("Desktop", "Tablet", "Phone"):
         expect(_band_button(page, name)).to_be_visible()
     expect(page.locator(".muuri-breakpoint-toolbar")).to_be_hidden()
@@ -199,7 +199,7 @@ def test_resizing_a_new_tile_in_scaled_split(page):
     editor, ids = _editor()
     _open_layout(page, editor)
     _band_button(page, "Show the dataflow beside").click()
-    expect(page.get_by_text("Editing Desktop")).to_be_visible()
+    expect(page.locator(".gutter")).to_be_visible()
     page.locator(".MuiListItemText-primary").get_by_text("Chart", exact=True).click()
     expect(page.locator(".muuri-grid-item")).to_have_count(3)
     grid = editor._tile_grid
@@ -228,10 +228,9 @@ def test_closing_a_scaled_tile_only_hides_it_in_the_selected_band(page):
     editor, ids = _editor()
     _open_layout(page, editor)
     _band_button(page, "Show the dataflow beside").click()
-    expect(page.get_by_text("Editing Desktop")).to_be_visible()
+    expect(page.locator(".gutter")).to_be_visible()
     _band_button(page, "Tablet").click()
     tile = _tile(page, editor, ids[1])
-    expect(page.get_by_text("Editing Tablet")).to_be_visible()
     expect(page.locator(".fd-layout-scale")).to_contain_text("768px")
     tile.hover()
     tile.locator(".muuri-handle.close").click()
@@ -256,12 +255,11 @@ def test_drag_and_resize_in_split_edit_the_band_picked_in_layout(page):
     split.click()
     expect(page.locator(".gutter")).to_be_visible()
     assert stable_box(page.locator(".muuri-grid"), page)["width"] < 768
-    expect(page.get_by_text("Editing Tablet")).to_be_visible()
+    expect(_band_button(page, "Tablet")).to_have_attribute("aria-pressed", "true")
     first, second = (_tile(page, editor, i) for i in ids)
     _swap(page, first, second)
     wait_until(lambda: _order(grid.responsive_layouts.get("sm", [])) == [1, 0], page)
     expect(page.get_by_role("tab", name="Tile", selected=True)).to_be_visible()
-    expect(page.get_by_text("Editing Tablet")).to_be_visible()
     expect(_band_button(page, "Tablet")).to_have_attribute("aria-pressed", "true")
     expect(
         page.get_by_text("Width and height set here apply to the Desktop layout.")
@@ -303,8 +301,7 @@ def test_leaving_split_preview_restores_dragging(page, reopen):
         split.click()
     else:
         preview.click()
-    expect(page.get_by_text("Editing Desktop")).to_be_visible()
-    expect(_band_button(page, "Desktop")).to_be_visible()
+    expect(_band_button(page, "Desktop")).to_have_attribute("aria-pressed", "true")
     _swap(page, *(_tile(page, editor, i) for i in ids))
     wait_until(lambda: _order(editor._tile_grid.layout) == [1, 0], page, timeout=8000)
     assert editor._tile_grid.reference_width >= 1200

@@ -222,6 +222,10 @@ _SCROLL_REGION = """
 def test_palette_hint_never_covers_an_entry(page, serve_example, height):
     page.set_viewport_size({"width": 1440, "height": height})
     serve_example("wind-data-quality", edit=True)
+    expect(page.get_by_role("button", name="Layout", exact=True)).to_have_attribute(
+        "aria-pressed", "true", timeout=EXAMPLE_LOAD_TIMEOUT
+    )
+    page.get_by_role("button", name="Dataflow", exact=True).click()
     search = page.get_by_placeholder("Search components")
     expect(search).to_be_visible(timeout=EXAMPLE_LOAD_TIMEOUT)
 

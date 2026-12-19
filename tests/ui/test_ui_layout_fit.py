@@ -69,7 +69,7 @@ def test_layout_tab_keeps_a_kpi_beside_the_heading_in_a_narrow_grid(page, width)
     serve_component(page, editor)
     page.get_by_role("button", name="Layout").click()
     wait_until(lambda: editor.mode == "dashboard", page, timeout=8000)
-    expect(page.get_by_text("Arrange for")).to_be_visible()
+    expect(page.get_by_role("group", name="Screen size being arranged")).to_be_visible()
     assert editor._tile_grid.preview_band == "md"
 
     grid, _heading, kpi = _assert_side_by_side(page, editor, heading_id, kpi_id)
@@ -90,7 +90,7 @@ def test_split_scales_desktop_and_reflows_only_in_preview(page):
     wait_until(lambda: editor.mode == "dashboard", page, timeout=8000)
     page.get_by_role("button", name="Show the dataflow beside").click()
     wait_until(lambda: editor._is_split, page, timeout=8000)
-    expect(page.get_by_text("Editing Desktop")).to_be_visible()
+    expect(page.locator(".gutter")).to_be_visible()
     _assert_side_by_side(page, editor, heading_id, kpi_id)
     page.get_by_role("button", name="Preview the dashboard").click()
     wait_until(lambda: editor._tile_grid.preview_band is None, page)

@@ -244,7 +244,7 @@ def test_a_tile_dropped_above_the_grid_goes_to_an_empty_top_bar(page):
     picker = page.locator(".fd-arrange-for")
 
     def top_bar_offered():
-        expect(picker.get_by_text("Arrange for")).to_be_visible()
+        expect(picker.get_by_role("group", name="Screen size being arranged")).to_be_visible()
         expect(page.locator(".fd-tile-drag-layer [data-area='top']")).to_have_text("Top bar")
 
     target = (grid["x"] + grid["width"] / 2, grid["y"] - 20)

@@ -71,6 +71,7 @@ def _saved_editor():
         notifications=False,
         include_builtin_components=False,
         store=MemoryAssetStore(),
+        mode="wiring",
     )
     editor.new_dashboard("Queries")
     return editor

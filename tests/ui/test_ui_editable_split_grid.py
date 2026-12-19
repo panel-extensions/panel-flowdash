@@ -114,8 +114,9 @@ def test_split_preview_shows_the_dashboard_at_the_pane_width(page):
 def test_split_preview_hides_handles_and_preserves_the_edit_band(page):
     editor, ids = _editor()
     _open_split(page, editor)
-    page.get_by_role("button", name="Tablet", exact=True).click()
-    expect(page.get_by_text("Editing Tablet")).to_be_visible()
+    tablet = page.get_by_role("button", name="Tablet", exact=True)
+    tablet.click()
+    expect(tablet).to_have_attribute("aria-pressed", "true")
     tile = _tile(page, editor, ids[0])
     preview = page.get_by_role("button", name="Preview the dashboard")
     preview.click()
@@ -124,7 +125,7 @@ def test_split_preview_hides_handles_and_preserves_the_edit_band(page):
     for handle in ("drag", "resize", "close"):
         expect(tile.locator(f".muuri-handle.{handle}")).to_be_hidden()
     preview.click()
-    expect(page.get_by_text("Editing Tablet")).to_be_visible()
+    expect(tablet).to_have_attribute("aria-pressed", "true")
     expect(tile.locator(".muuri-handle.drag")).to_be_visible()
     assert editor._tile_grid.preview_band == "sm"
     assert not editor.dirty

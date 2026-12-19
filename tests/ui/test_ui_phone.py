@@ -71,7 +71,7 @@ def _serve(page, width, edit, dark=False, **store):
 
     suffix = f"/asset/{dash}" + ("?edit=true" if edit else "")
     serve_component(page, {"/": factory, "/asset/[^/]+": factory}, suffix=suffix)
-    if edit:
+    if edit and width == PHONE:
         expect(page.locator(".react-flow__node").first).to_be_visible(
             timeout=DASHBOARD_LOAD_TIMEOUT
         )

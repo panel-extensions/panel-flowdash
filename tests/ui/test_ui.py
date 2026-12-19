@@ -275,7 +275,9 @@ def _drop_file(locator, name, content):
 
 def test_downloaded_dashboard_recreated_by_dropping_it(page, tmp_path):
     components = {"Test/source": source_component, "Test/sink": sink_component}
-    editor = FlowDash(components, notifications=False, include_builtin_components=False)
+    editor = FlowDash(
+        components, notifications=False, include_builtin_components=False, mode="wiring"
+    )
     editor.new_dashboard("Wired pair")
     src = editor.add_component("Test/source", position=(0, 0))
     dst = editor.add_component("Test/sink", position=(300, 0))

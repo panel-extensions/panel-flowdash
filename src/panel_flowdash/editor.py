@@ -249,6 +249,7 @@ from panel_flowdash.ui.split_view import (
     ASK_MIN_WIDTH,
     ASK_WIDTH,
     REPORT_MIN_WIDTH,
+    SPLIT_BREAKPOINT,
     SplitView,
 )
 from panel_flowdash.ui.states import (
@@ -1854,7 +1855,8 @@ class FlowDash(Viewer):
         dashboard = params.pop("dashboard", None)
         params["settings"] = params.get("settings_class", type(self).settings_class)()
         # A tab or split the host asked for wins over the one remembered by the browser.
-        self._restore_split = "mode" not in params and "split" not in params
+        self._auto_edit_view = "mode" not in params and "split" not in params
+        self._restore_edit_view = self._auto_edit_view
         # The canvas's node names with the ids they are for, see `node_names`.
         self._names_cache: tuple[frozenset[str], dict[str, str]] | None = None
         # What each tile's actions and provenance were last offered for, see `_sync_edited_tiles`.
@@ -4861,6 +4863,7 @@ class FlowDash(Viewer):
         self._inspector.param.watch(self._on_sidecar_resized, "width")
         self._inspector.param.watch(lambda _event: self._sidecar.sync(), "visible")
         self._split_view.storage.param.watch(self._on_window_resized, "window_width")
+        self._split_view.preferences.param.watch(lambda _event: bar._sync_overflow(), "edit_views")
         self._code_panel: CodePanel | None = None
         self._code_dock_height = _CODE_PANEL_HEIGHT
         self._code_panel_was_allowed = self._code_panel_allowed()
@@ -6160,6 +6163,9 @@ class FlowDash(Viewer):
                 "reference_width": grid.reference_width,
             }
         config = dict(self._pending_grid_config or _EMPTY_GRID_CONFIG)
+        # Use the same defaults as the mounted grid so entering Layout or Split
+        # doesn't change the history revision before the first edit.
+        config["breakpoints"] = list(config["breakpoints"] or self.breakpoints)
         config["responsive_layouts"] = {
             band: self._placed_layout(layout)
             for band, layout in config["responsive_layouts"].items()
@@ -6330,17 +6336,36 @@ class FlowDash(Viewer):
         if self._show_split_bar:
             self._apply_mode_state()
 
-    @param.depends("mode", watch=True)
-    def _remember_mode(self):
+    @param.depends("mode", "split", watch=True)
+    def _on_edit_view_changed(self):
         self._phone_tile_tapped = False
-        # A tab chosen before the browser's preferences arrived is not overridden by them.
-        self._restore_split = False
+        # Don't override a tab chosen before the browser's preferences arrived.
+        self._restore_edit_view = False
+        if self.dashboard is None:
+            self._split_view.preferences.split = self.split
 
-    @param.depends("split", watch=True)
-    def _remember_split(self):
-        self._phone_tile_tapped = False
-        self._restore_split = False
-        self._split_view.preferences.split = self.split
+    def _remember_edit_view(self):
+        """Record a user action, never a default, a link or a temporary switch by the app."""
+        self._restore_edit_view = False
+        if (
+            self.dashboard is None
+            or self._phone
+            or not self._auto_edit_view
+            or self.surface == "explore"
+        ):
+            return
+        view = "split" if self._is_split else "layout" if self._can_split else "dataflow"
+        prefs = self._split_view.preferences
+        prefs.edit_views = {**prefs.edit_views, self.dashboard.asset_id: view}
+
+    def _reset_edit_view(self):
+        if self.dashboard is None:
+            return
+        prefs = self._split_view.preferences
+        views = prefs.edit_views.copy()
+        views.pop(self.dashboard.asset_id, None)
+        prefs.edit_views = views
+        self._start_edit()
 
     def toggle_split(self):
         """Show the dataflow canvas beside the open view, or close the split."""
@@ -6348,16 +6373,16 @@ class FlowDash(Viewer):
             return
         if self._is_split:
             self.split = False
-            return
-        if not self._can_split:
+        elif not self._can_split:
             with param.parameterized.batch_call_watchers(self):
                 if self.is_report:
                     self.surface = "report"
                 else:
                     self.mode = "dashboard"
                 self.split = True
-            return
-        self.split = True
+        else:
+            self.split = True
+        self._remember_edit_view()
 
     @property
     def _grid_on_screen(self) -> bool:
@@ -6371,11 +6396,11 @@ class FlowDash(Viewer):
                 if pane == 1:
                     self.surface = "workspace"
                     self.mode = "wiring"
+            self._remember_edit_view()
         self._split_view.restore()
 
     def _on_split_preferences_loaded(self):
-        self._restore_split = self._restore_split and self._split_view.preferences.split
-        self._apply_stored_split()
+        self._apply_edit_view()
         self._inspector.width = self._split_view.preferences.sidecar_width
         self._palette_drawer.open = self._split_view.preferences.palette_open
         self._auto_folded_palette = False
@@ -6385,20 +6410,49 @@ class FlowDash(Viewer):
             self._sync_code_spec_view()
         self._sync_split_sizes(auto_fold_palette=True)
 
-    @param.depends("editable", watch=True)
-    def _apply_stored_split(self):
-        """Reopen the split remembered by the browser, once, when the editor is editable."""
-        if not (self.editable and self._restore_split and self._split_view.loaded):
-            return
-        self._restore_split = False
+    def _start_edit(self, view: str | None = None):
+        """Enter editing, with an explicit target taking precedence over the browser."""
+        self._restore_edit_view = self._auto_edit_view and view is None
         with param.parameterized.batch_call_watchers(self):
-            if not self._can_split:
-                if self.is_report:
-                    self.surface = "report"
-                else:
-                    self.mode = "dashboard"
-            if not self.split:
-                self.split = True
+            self.editable = True
+            if view is not None:
+                self._show_edit_view(view)
+            else:
+                self._apply_edit_view()
+
+    def _show_edit_view(self, view: str):
+        if self.is_chat:
+            return
+        dataflow = view == "dataflow"
+        self.param.update(
+            mode="wiring" if dataflow else "dashboard",
+            surface="report" if self.is_report and not dataflow else "workspace",
+            split=view == "split",
+        )
+
+    @param.depends("editable", watch=True)
+    def _apply_edit_view(self):
+        """Wait for the initial browser measurement and storage, not subsequent resizes."""
+        if not (self.editable and self._restore_edit_view and self._split_view.loaded):
+            return
+        prefs = self._split_view.preferences
+        width = self._split_view.storage.window_width
+        if self.dashboard is not None and width is None:
+            return
+        self._restore_edit_view = False
+        if self.dashboard is None:
+            if prefs.split:
+                self._show_edit_view("split")
+            return
+        if self.surface == "explore":
+            return
+        # An embedded report is an explicit choice of output on a dashboard.
+        if self.surface == "report" and not self.is_report:
+            return
+        if breakpoint_for_width(width) == "xs":
+            return
+        default = "split" if width >= SPLIT_BREAKPOINT else "layout"
+        self._show_edit_view(prefs.edit_views.get(self.dashboard.asset_id, default))
 
     # ------------------------------------------------------------------
     # The code panel docked under the canvas
@@ -6723,6 +6777,7 @@ class FlowDash(Viewer):
         width = self._split_view.storage.window_width
         if width is not None and not self._dashboard_bar._page_managed:
             self._dashboard_bar.breakpoint = breakpoint_for_width(width)
+        self._apply_edit_view()
         self._close_code_panel_if_hidden()
         panel = self._code_panel
         under = panel is not None and self.code_panel_open and self._code_dock.visible
