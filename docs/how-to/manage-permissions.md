@@ -62,7 +62,7 @@ from pathlib import Path
 import panel as pn
 from tornado.web import RequestHandler
 
-from panel_flowdash import RequestIdentityResolver
+from panel_flowdash import JSONFolderAssetStore, RequestIdentityResolver
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.permissions import effective_auth_config, project_permissions
 from panel_flowdash.project import PROJECT_FILE
@@ -70,7 +70,8 @@ from panel_flowdash.users import installed_gate
 
 project = Path("my_project").resolve()
 prefix = "/team"
-routes = FlowDashApp.build_routes(project, url_prefix=prefix)
+store = JSONFolderAssetStore(project / "dashboards")
+routes = FlowDashApp.build_routes(project, store=store, url_prefix=prefix)
 factory = routes["/"]
 
 
@@ -104,13 +105,22 @@ pn.serve({"/": app}, prefix=prefix, subpaths=True,
          extra_patterns=[(r"/finance/status", FinanceStatus)])
 ```
 
-Bokeh adds the prefix once. The browser requests `/team/finance/status`.
-The handler needs no current document. The resolver checks the signed login
-and claims against a live bound session, then reads membership and groups
-again. Admin privileges don't override a refusal. A missing, expired or
-unbound login returns `None`, even on loopback. Basic auth, guest access and
-custom providers are unsupported. Keep the app and handler on the same
-process, with signed Bokeh sessions. A new login needs a new app session.
+Bokeh adds the prefix once, so the browser requests `/team/finance/status`.
+Use the same prefix for `build_routes` and `pn.serve`. The handler needs no
+current document: the resolver matches the signed login and claims to a live
+session and rechecks membership and groups on each request.
+
+Named admins must meet the same access rules as other users. If `users.access`
+is `invited`, they need an active membership. In `domains` mode, they need
+a verified email in an allowed domain or an active membership. Only the app
+can accept an invitation.
+
+A missing, expired or unbound login returns `None`, even on loopback. The
+resolver also refuses basic auth, PAM, guests, custom providers and projects
+with a separate Panel `authorize_callback`, since it cannot apply page-only
+checks. Keep the app and handler in the same process, with signed Bokeh
+sessions. A new login needs a new app session, but refreshing an access
+token does not.
 
 Panel logout clears the cookies. If you implement logout yourself, call
 `logins.revoke(self)` before clearing them to drop all tabs of that login

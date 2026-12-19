@@ -6,6 +6,7 @@ import hashlib
 import logging
 import math
 import os
+import threading
 import time
 import weakref
 from collections.abc import Callable, Iterable
@@ -13,7 +14,7 @@ from typing import Any
 
 import panel as pn
 from bokeh.server.contexts import BokehSessionContext
-from panel.auth import AUTH_PROVIDERS, GenericLoginHandler, OAuthProvider
+from panel.auth import AUTH_PROVIDERS, GenericLoginHandler, OAuthLoginHandler, OAuthProvider
 from tornado.httputil import HTTPServerRequest
 from tornado.web import RequestHandler, decode_signed_value
 
@@ -27,7 +28,16 @@ from panel_flowdash.auth import (
     _identity_from_login,
     _raw_cookie_value,
 )
-from panel_flowdash.users import AccessGate, AccessSettings, UserDirectory, installed_gate
+from panel_flowdash.users import (
+    EMAIL_REQUIRED_PROVIDERS,
+    SIGNED_IN,
+    AccessGate,
+    _subject,
+    decide,
+    email_unverified,
+    installed_gate,
+    signed_in_email,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -65,10 +75,12 @@ def _panel_login(request: HTTPServerRequest) -> tuple[str, dict[str, Any]] | Non
 
 
 def _login_key(request: HTTPServerRequest) -> bytes:
-    # Match the exact browser login, not just another session of the same user.
-    values = [str(pn.config.oauth_provider)]
-    for name in ("user", "id_token", "oauth_expiry"):
-        values.append(_raw_cookie_value(request.cookies, name) or "")
+    # Panel rotates oauth_expiry on token refresh without changing the login.
+    values = [
+        str(pn.config.oauth_provider),
+        _raw_cookie_value(request.cookies, "user") or "",
+        _raw_cookie_value(request.cookies, "id_token") or "",
+    ]
     return hashlib.sha256("\0".join(values).encode()).digest()
 
 
@@ -76,7 +88,11 @@ def _matches_provider(user: str, info: dict[str, Any]) -> bool:
     # Panel signs the login and claims separately. Use the same claim its
     # OAuthLoginHandler.set_auth_cookies selected when it issued the login.
     provider = AUTH_PROVIDERS.get(pn.config.oauth_provider)
-    if provider is None or provider.__module__ != "panel.auth":
+    if (
+        provider is None
+        or provider.__module__ != "panel.auth"
+        or not issubclass(provider, OAuthLoginHandler)
+    ):
         return False
     key = pn.config.oauth_jwt_user or getattr(provider, "_USER_KEY", None)
     if isinstance(key, property) and issubclass(provider, GenericLoginHandler):
@@ -86,18 +102,31 @@ def _matches_provider(user: str, info: dict[str, Any]) -> bool:
     return isinstance(key, str) and info.get(key) == user
 
 
-class _MembershipGate(AccessGate):
-    """Use project membership without the page gate's ambient admin override."""
+def _membership_groups(gate: AccessGate, user: str, info: dict[str, Any]) -> frozenset[str] | None:
+    """Return current directory groups or None to refuse the request."""
+    # AccessGate.check uses the page's ambient admin status and logs query
+    # exceptions verbatim. Keep lookup errors inside resolve's redacted boundary.
+    provider = str(gate.oauth_provider()).strip().lower()
+    email = signed_in_email(info, user, provider)
+    if email_unverified(info) or (not email and provider in EMAIL_REQUIRED_PROVIDERS):
+        return None
+    directory = gate.directory()
+    settings = gate.settings(directory)
+    if directory is None and settings.mode != SIGNED_IN:
+        directory = gate.directory(create=True)
+        if directory is None:
+            return None
 
-    def __init__(self, gate: AccessGate):
-        # Load the host callbacks here: their exceptions may contain credentials,
-        # and AccessGate.check logs exceptions raised inside it with a traceback.
-        directory = gate.directory()
-        self._settings = gate.settings(directory)
-        super().__init__(directory=lambda create=False: directory, provider=gate.oauth_provider())
-
-    def settings(self, directory: UserDirectory | None = None) -> AccessSettings:
-        return self._settings
+    person = directory.person(email) if directory is not None and email else None
+    if directory is not None and (person is None or not person.active):
+        # Only the app can consume an invitation and establish membership.
+        if email and directory.invite_for(email) is not None:
+            return None
+        if directory.account_refused(provider, _subject(info), user):
+            return None
+    if not decide(email, settings, person=person, user=user).allowed:
+        return None
+    return frozenset(person.groups) if person is not None and person.active else frozenset()
 
 
 class RequestIdentityResolver:
@@ -120,12 +149,14 @@ class RequestIdentityResolver:
         self._get_auth_config = get_auth_config
         self._trusted_proxies = tuple(trusted_proxies)
         self._sessions: dict[bytes, weakref.WeakSet[BokehSessionContext]] = {}
+        self._lock = threading.Lock()
 
     def _login(self, request: HTTPServerRequest) -> tuple[str, dict[str, Any]] | None:
         gate = self._gate
-        # A custom gate can impose checks in addition to membership that we
-        # cannot reproduce without running the host's page authorization.
+        # Custom gates and host callbacks can impose extra page-only checks.
         if type(gate) is not AccessGate or gate is not installed_gate() or gate.conflict:
+            return None
+        if getattr(pn.config.authorize_callback, "_flowdash_inner", None) is not None:
             return None
         if gate.url_prefix and gate.route(request.path) == request.path:
             return None
@@ -136,9 +167,9 @@ class RequestIdentityResolver:
             return None
         return login
 
-    def bind_session(self, context: BokehSessionContext, identity: Identity | None) -> bool:
+    def bind_session(self, context: BokehSessionContext | None, identity: Identity | None) -> bool:
         """Bind the app's signed-in principal to its actual browser cookies until teardown."""
-        if not identity or not identity.oauth_user or context.destroyed:
+        if context is None or context.destroyed or not identity or not identity.oauth_user:
             return False
         request = real_request(context.request)
         if request is None:
@@ -157,19 +188,23 @@ class RequestIdentityResolver:
             return False
 
         def unbind(session_context):
-            sessions = self._sessions.get(key)
-            if sessions is not None:
-                sessions.discard(session_context)
-                if not sessions:
-                    del self._sessions[key]
+            with self._lock:
+                sessions = self._sessions.get(key)
+                if sessions is not None:
+                    sessions.discard(session_context)
+                    if not sessions:
+                        del self._sessions[key]
 
-        context.document.on_session_destroyed(unbind)
-        self._sessions.setdefault(key, weakref.WeakSet()).add(context)
+        with self._lock:
+            context.document.on_session_destroyed(unbind)
+            self._sessions.setdefault(key, weakref.WeakSet()).add(context)
         return True
 
     def revoke(self, handler: RequestHandler) -> None:
         """Forget all bound tabs of this browser login before clearing cookies on logout."""
-        self._sessions.pop(_login_key(handler.request), None)
+        key = _login_key(handler.request)
+        with self._lock:
+            self._sessions.pop(key, None)
 
     def resolve(self, handler: RequestHandler) -> Identity | None:
         """Return this request's current principal, or None to deny access (even locally)."""
@@ -182,19 +217,25 @@ class RequestIdentityResolver:
                 provider = provider._inner
             if type(provider) is not OAuthProvider:
                 return None
+            if getattr(handler.application, "prefix", "").rstrip("/") != gate.url_prefix:
+                return None
             if handler.settings.get("cookie_secret") != pn.config.cookie_secret:
                 return None
             request = handler.request
             login = self._login(request)
             if login is None:
                 return None
-            sessions = self._sessions.get(_login_key(request), ())
-            if not any(not session.destroyed for session in sessions):
+            key = _login_key(request)
+            with self._lock:
+                sessions = tuple(self._sessions.get(key, ()))
+                if not sessions:
+                    self._sessions.pop(key, None)
+                    return None
+            if all(session.destroyed for session in sessions):
                 return None
             user, info = login
-            membership = _MembershipGate(gate)
-            decision = membership.check(info, user)
-            if not decision.allowed or decision.invite is not None:
+            groups = _membership_groups(gate, user, info)
+            if groups is None:
                 return None
             return _identity_from_login(
                 user,
@@ -202,7 +243,7 @@ class RequestIdentityResolver:
                 self._get_auth_config(),
                 request=request,
                 trusted_proxies=self._trusted_proxies,
-                gate=membership,
+                directory_groups=groups,
                 strict=True,
             )
         except Exception:

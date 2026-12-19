@@ -1383,7 +1383,7 @@ def resolve_identity(
         request=request,
         trusted_proxies=trusted_proxies,
         gate=gate,
-        with_directory=with_directory,
+        directory_groups=None if with_directory else frozenset(),
     )
 
 
@@ -1395,7 +1395,7 @@ def _identity_from_login(
     request: Any,
     trusted_proxies: Iterable[str],
     gate: Any = None,
-    with_directory: bool = True,
+    directory_groups: frozenset[str] | None = None,
     strict: bool = False,
 ) -> Identity:
     """Apply the same group policy to a Panel session and a verified HTTP login."""
@@ -1462,23 +1462,19 @@ def _identity_from_login(
                 sources=dataclasses.replace(sources, callback=extra),
             )
 
-    if with_directory and oauth_user is not None and pn.config.oauth_provider:
-        # The groups admins give in Admin > Users count wherever an identity is resolved.
+    # Host handlers already read the member's groups when checking admission.
+    if directory_groups is None and oauth_user is not None and pn.config.oauth_provider:
         from panel_flowdash.users import installed_gate
 
         gate = gate if gate is not None else installed_gate()
-        directory: frozenset[str] = frozenset()
         if gate is not None:
-            if strict:
-                directory = gate.groups_for(user_info, oauth_user, strict=True)
-            else:
-                directory = gate.groups_for(user_info, oauth_user)
-        if directory:
-            identity = dataclasses.replace(
-                identity,
-                groups=identity.groups | directory,
-                sources=dataclasses.replace(identity.sources, directory=directory),
-            )
+            directory_groups = gate.groups_for(user_info, oauth_user)
+    if directory_groups:
+        identity = dataclasses.replace(
+            identity,
+            groups=identity.groups | directory_groups,
+            sources=dataclasses.replace(identity.sources, directory=directory_groups),
+        )
 
     return identity
 

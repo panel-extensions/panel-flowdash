@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
+import gc
 import json
 import logging
 import time
 import weakref
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import panel as pn
 import pytest
+from bokeh.application import Application
 from bokeh.document import Document
+from bokeh.server.contexts import ApplicationContext
 from bokeh.server.tornado import BokehTornado
 from panel.auth import OAuthProvider
 from panel.io.server import RequestProxy
@@ -19,8 +25,16 @@ from tornado.httputil import HTTPHeaders, HTTPServerRequest, RequestStartLine
 from tornado.testing import AsyncHTTPTestCase
 from tornado.web import RequestHandler, create_signed_value
 
-from panel_flowdash import AuthConfig, Identity, RequestIdentityResolver, resolve_identity
-from panel_flowdash.users import AccessGate, install_gate, open_directory
+from panel_flowdash import (
+    AuthConfig,
+    Identity,
+    MemoryAssetStore,
+    RequestIdentityResolver,
+    resolve_identity,
+)
+from panel_flowdash.app import FlowDashApp
+from panel_flowdash.auth import wrap_auth_provider
+from panel_flowdash.users import AccessGate, install_gate, installed_gate, open_directory
 
 SECRET = "test-project-cookie-secret"
 PREFIX = "/team"
@@ -32,12 +46,16 @@ def _log_request(handler):
     )
 
 
+def _request(cookie):
+    return HTTPServerRequest(
+        start_line=RequestStartLine("GET", "/team/", "HTTP/1.0"),
+        headers=HTTPHeaders({"Cookie": cookie}),
+    )
+
+
 class _Session:
     def __init__(self, cookie):
-        self.request = HTTPServerRequest(
-            start_line=RequestStartLine("GET", "/team/", "HTTP/1.0"),
-            headers=HTTPHeaders({"Cookie": cookie}),
-        )
+        self.request = _request(cookie)
         self.document = Document()
         self.destroyed = False
 
@@ -65,7 +83,7 @@ class _HostHandler(RequestHandler):
     head = get
 
 
-def _login(user="alice", *, age=0, secret=SECRET, expires=None, **claims):
+def _login(user="alice", /, *, age=0, secret=SECRET, expires=None, **claims):
     info = {"login": user, "email": f"{user}@example.org", "email_verified": True, **claims}
     token = base64url_encode(json.dumps(info))
     if pn.state.encryption is not None:
@@ -81,7 +99,9 @@ def _login(user="alice", *, age=0, secret=SECRET, expires=None, **claims):
     return "; ".join(jar), Identity(user=user, oauth_user=user, user_info=info)
 
 
-class TestRequestIdentity(AsyncHTTPTestCase):
+class _HostTestCase(AsyncHTTPTestCase):
+    trusted_proxies = ()
+
     def get_app(self):
         self.patch = pytest.MonkeyPatch()
         self.addCleanup(self.patch.undo)
@@ -92,16 +112,12 @@ class TestRequestIdentity(AsyncHTTPTestCase):
         self.patch.setattr(pn.state, "encryption", None)
         self.patch.setattr(pn.state, "_on_session_created_internal", [])
         self.patch.setattr(pn.state, "_on_session_destroyed", [])
-        self.directory = None
-        self.gate = AccessGate(
-            directory=lambda create=False: self.directory,
-            is_admin=lambda: True,
-            url_prefix=PREFIX,
-            key="team",
-        )
-        install_gate(self.gate)
+        self.install_project()
+        self.gate = installed_gate()
         self.auth = AuthConfig(group_header="X-Groups")
-        self.resolver = RequestIdentityResolver(self.gate, get_auth_config=lambda: self.auth)
+        self.resolver = RequestIdentityResolver(
+            self.gate, get_auth_config=lambda: self.auth, trusted_proxies=self.trusted_proxies
+        )
         self.cookie, self.identity = _login(groups=["staff"])
         self.session = _Session(self.cookie)
         assert self.resolver.bind_session(self.session, self.identity)
@@ -116,17 +132,39 @@ class TestRequestIdentity(AsyncHTTPTestCase):
             log_function=_log_request,
         )
 
+
+class TestRequestIdentity(_HostTestCase):
+    def install_project(self):
+        self.directory = None
+        install_gate(
+            AccessGate(
+                directory=lambda create=False: self.directory,
+                is_admin=lambda: True,
+                url_prefix=PREFIX,
+                key="team",
+            )
+        )
+
     def test_document_and_http_handler_resolve_the_same_login(self):
         cookie, _ = _login("bob", groups=["sales"])
-        context = _Session(cookie)
-        context.request = RequestProxy(context.request)
-        context.document._session_context = weakref.ref(context)
-        with set_curdoc(context.document):
-            identity = resolve_identity(self.auth)
-            assert self.resolver.bind_session(context, identity)
+        app = ApplicationContext(Application(), io_loop=self.io_loop)
+        request = _request(cookie)
+        session = self.io_loop.run_sync(
+            lambda: app.create_session_if_needed("bob-session", request)
+        )
+
+        def bind_in_worker():
+            with set_curdoc(session.document):
+                identity = resolve_identity(self.auth)
+                assert self.resolver.bind_session(session.document.session_context, identity)
+                return identity
+
+        identity = self.io_loop.run_sync(lambda: asyncio.to_thread(bind_in_worker))
         result = self.fetch("/team/file", headers={"Cookie": cookie})
         assert result.headers["X-Principal"] == identity.user == "bob"
         assert result.headers["X-Groups"] == "sales"
+        session.destroy()
+        assert self.fetch("/team/file", headers={"Cookie": cookie}).code == 403
 
     def test_prefixed_get_head_range_and_callback(self):
         headers = {"Cookie": self.cookie, "X-Groups": "admin", "X-Forwarded-User": "bob"}
@@ -179,6 +217,51 @@ class TestRequestIdentity(AsyncHTTPTestCase):
         self._app.auth_provider = object()
         assert self.fetch("/team/file", headers=headers).code == 403
 
+    def test_refresh_updates_expiry_without_replacing_the_login(self):
+        now = int(time.time())
+        cookie, identity = _login("bob", expires=now + 600)
+        session = _Session(cookie)
+        assert self.resolver.bind_session(session, identity)
+        login = cookie.rsplit(";", 1)[0]
+
+        def refreshed(expiry):
+            signed = create_signed_value(SECRET, "oauth_expiry", str(expiry))
+            return {"Cookie": f"{login}; oauth_expiry={signed.decode()}"}
+
+        assert self.fetch("/team/file", headers=refreshed(now + 1200)).code == 200
+        assert self.fetch("/team/file", headers=refreshed(now - 1)).code == 403
+        assert self.fetch("/team/logout", headers=refreshed(now + 1200)).code == 200
+        assert self.fetch("/team/file", headers={"Cookie": cookie}).code == 403
+
+    def test_pam_is_not_an_oauth_provider_even_with_a_matching_claim(self):
+        self.patch.setattr(pn.config, "oauth_provider", "pam")
+        self.patch.setenv("PANEL_OAUTH_JWT_USER", "user")
+        cookie, identity = _login("alice", user="alice")
+        assert not self.resolver.bind_session(_Session(cookie), identity)
+
+    def test_generic_provider_uses_panels_configured_user_claim(self):
+        self.patch.setattr(pn.config, "oauth_provider", "generic")
+        self.patch.setenv("PANEL_USER_KEY", "login")
+        self.patch.setenv("PANEL_OAUTH_EXTRA_PARAMS", "{}")
+        headers = {"Cookie": self.cookie}
+        assert self.resolver.bind_session(self.session, self.identity)
+        assert self.fetch("/team/file", headers=headers).code == 200
+        self.patch.setenv("PANEL_OAUTH_EXTRA_PARAMS", "{'USER_KEY': 'email'}")
+        assert self.fetch("/team/file", headers=headers).code == 403
+        self.patch.setenv("PANEL_OAUTH_JWT_USER", "login")
+        assert self.fetch("/team/file", headers=headers).code == 200
+
+    def test_wrapped_oauth_provider_preserves_the_login(self):
+        self._app.auth_provider = wrap_auth_provider(OAuthProvider(), self.auth)
+        result = self.fetch("/team/file", headers={"Cookie": self.cookie})
+        assert result.headers["X-Principal"] == "alice"
+
+    def test_host_authorization_cannot_be_skipped(self):
+        self.patch.setattr(pn.config, "authorize_callback", lambda info: False)
+        install_gate(self.gate)
+        assert self.fetch("/team/file", headers={"Cookie": self.cookie}).code == 403
+        assert not self.resolver.bind_session(self.session, self.identity)
+
     def test_expired_or_foreign_credentials(self):
         for options in [
             {"age": 2 * 86400},
@@ -207,6 +290,24 @@ class TestRequestIdentity(AsyncHTTPTestCase):
         assert self.fetch("/team/file").code == 403
         assert self.fetch("/team/file", headers=headers).code == 403
 
+    def test_binding_requires_a_session_context(self):
+        assert not self.resolver.bind_session(None, self.identity)
+
+    def test_collected_session_is_removed_without_a_destroy_callback(self):
+        del self.session
+        gc.collect()
+        assert self.fetch("/team/file", headers={"Cookie": self.cookie}).code == 403
+        assert not self.resolver._sessions
+
+    def test_application_prefix_must_match_even_when_the_path_matches(self):
+        headers = {"Cookie": self.cookie}
+        self._app._prefix = ""
+        assert self.fetch("/team/file", headers=headers).code == 403
+        self.gate.url_prefix = ""
+        assert self.fetch("/team/file", headers=headers).code == 200
+        self._app._prefix = PREFIX
+        assert self.fetch("/team/file", headers=headers).code == 403
+
     def test_project_and_prefix_are_pinned(self):
         headers = {"Cookie": self.cookie}
         session = _Session(self.cookie)
@@ -232,6 +333,18 @@ class TestRequestIdentity(AsyncHTTPTestCase):
         assert self.fetch("/team/file", headers=headers).code == 403
         assert self.fetch("/team/callback", headers=headers).code == 403
 
+    def test_revoked_account_stays_refused_without_an_email_claim(self):
+        self.directory = open_directory("sqlite:///:memory:", prefix="revoked_")
+        self.addCleanup(self.directory.db.dispose)
+        self.directory.add_member("alice@example.org")
+        self.directory.see("alice@example.org", provider="github", subject="123", login="alice")
+        cookie, identity = _login("alice", email=None, sub="123")
+        session = _Session(cookie)
+        assert self.resolver.bind_session(session, identity)
+        assert self.fetch("/team/file", headers={"Cookie": cookie}).code == 200
+        self.directory.revoke("alice@example.org")
+        assert self.fetch("/team/file", headers={"Cookie": cookie}).code == 403
+
     def test_directory_errors_deny_without_logging_callback_details(self):
         def unavailable(create=False):
             raise RuntimeError("private-directory-dsn")
@@ -242,6 +355,18 @@ class TestRequestIdentity(AsyncHTTPTestCase):
             response = self.fetch("/team/file", headers={"Cookie": self.cookie})
         assert response.code == 403
         assert "private-directory-dsn" not in str(logs.output)
+
+    def test_directory_query_errors_deny_without_logging_the_connection_string(self):
+        def unavailable(email):
+            raise RuntimeError("postgresql://admin:private-password@db.example.org/project")
+
+        self.directory = open_directory("sqlite:///:memory:", prefix="query_error_")
+        self.addCleanup(self.directory.db.dispose)
+        self.patch.setattr(self.directory, "person", unavailable)
+        with self.assertLogs(level="WARNING") as logs:
+            response = self.fetch("/team/file", headers={"Cookie": self.cookie})
+        assert response.code == 403
+        assert "private-password" not in str(logs.output)
 
     def test_encrypted_panel_claims(self):
         fernet = pytest.importorskip("cryptography.fernet").Fernet
@@ -268,3 +393,50 @@ class TestRequestIdentity(AsyncHTTPTestCase):
         assert "private-code" not in output
         assert self.cookie not in output
         assert SECRET not in output
+
+
+class TestProjectRequestIdentity(_HostTestCase):
+    trusted_proxies = ("127.0.0.1",)
+
+    def install_project(self):
+        project = TemporaryDirectory()
+        self.addCleanup(project.cleanup)
+        self.path = Path(project.name) / "flowdash.yaml"
+        self.path.write_text("users:\n  access: domains\n  domains: [example.org]\n")
+        FlowDashApp.build_routes(
+            self.path.parent,
+            registry={},
+            store=MemoryAssetStore(),
+            url_prefix=PREFIX,
+            trusted_proxies=self.trusted_proxies,
+        )
+
+    def test_domain_access_creates_directory_and_trusts_the_configured_peer(self):
+        assert self.gate.directory() is None
+        headers = {"Cookie": self.cookie, "X-Groups": "finance"}
+        response = self.fetch("/team/file", headers=headers)
+        directory = self.gate.directory()
+        assert directory is not None
+        self.addCleanup(directory.db.dispose)
+        assert response.headers["X-Groups"] == "finance,staff"
+        self.path.write_text("users:\n  access: domains\n  domains: [other.org]\n")
+        assert self.fetch("/team/file", headers=headers).code == 403
+
+    def test_invited_mode_requires_membership_even_for_named_admins(self):
+        self.patch.setenv("FLOWDASH_ADMINS", "alice")
+        self.path.write_text("users:\n  access: invited\n")
+        directory = self.gate.directory(create=True)
+        self.addCleanup(directory.db.dispose)
+        headers = {"Cookie": self.cookie}
+        self.session.request = RequestProxy(self.session.request)
+        self.session.document._session_context = weakref.ref(self.session)
+        with set_curdoc(self.session.document):
+            decision = self.gate.decide(self.identity.user_info, "alice")
+            assert decision.reason == "admin"
+        assert self.fetch("/team/file", headers=headers).code == 403
+        directory.invite(["alice@example.org"])
+        assert self.fetch("/team/file", headers=headers).code == 403
+        directory.consume("alice@example.org")
+        assert self.fetch("/team/file", headers=headers).code == 200
+        directory.revoke("alice@example.org")
+        assert self.fetch("/team/file", headers=headers).code == 403
