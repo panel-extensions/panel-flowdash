@@ -82,6 +82,11 @@ How to work:
   tables, KPIs and text to the same rows. Omit the selection opacity condition.
   Set filter_selections: true in a chart's config to filter by other charts' brushes instead.
   Do not build Filter nodes or filtered copies for views.
+- For more than 50,000 longitude/latitude points use Views/DeckGL with one
+  {"@@type":"DatashaderLayer", "getPosition":"@@=[lon, lat]"} instead of
+  ScatterplotLayer when the points extension is installed. Set category to a
+  low-cardinality field, key to an entity id, and selectionFields to the other
+  columns brushed by linked charts. The map provides its own selection tools.
 """
 
 _DASHBOARD_LAYOUT = """\

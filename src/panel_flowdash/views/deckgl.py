@@ -24,6 +24,7 @@ import param
 from bokeh.events import DocumentReady
 
 from panel_flowdash.queryable import ColumnMeta, Queryable, _unwrap_scalar
+from panel_flowdash.selection import EMPTY, SELECTION_TYPE, Selection
 from panel_flowdash.ui.compiled import (
     AssetSheet,
     AssetStylesheets,
@@ -54,6 +55,7 @@ LAYER_TYPES = frozenset(
         "ArcLayer",
         "ColumnLayer",
         "ContourLayer",
+        "DatashaderLayer",
         "GeoJsonLayer",
         "GeohashLayer",
         "GreatCircleLayer",
@@ -288,6 +290,9 @@ def layer_fields(layer: Mapping[str, t.Any]) -> set[str]:
     """Return the columns read by a deck.gl layer's expressions."""
     feature = layer_type(layer) == "GeoJsonLayer"
     fields: set[str] = set()
+    if layer_type(layer) == "DatashaderLayer":
+        fields.update(layer.get("selectionFields", []))
+        fields.update(layer[k] for k in ("category", "key") if k in layer)
     for expression in _expressions(layer):
         fields |= expression_names(expression, feature)[0]
     return fields
@@ -469,6 +474,35 @@ def check_deckgl(spec: dict[str, t.Any], columns: list[str]) -> dict[str, t.Any]
                 f"{name} has an unknown type {kind!r}.{_suggest(kind, known)} "
                 f"The layer types that draw the data's rows are: {', '.join(known)}."
             )
+        if kind == "DatashaderLayer":
+            if len(layers) != 1 or "tooltip" in spec:
+                raise ValueError("Use a single DatashaderLayer without a row tooltip.")
+            if extra := set(layer) - {
+                "@@type",
+                "getPosition",
+                "mode",
+                "key",
+                "category",
+                "selectionFields",
+            }:
+                raise ValueError(f"Unsupported DatashaderLayer properties: {sorted(extra)}.")
+            position = position_columns(spec)
+            if not position or position[0] == position[1]:
+                raise ValueError('DatashaderLayer requires "getPosition": "@@=[lon, lat]".')
+            if layer.get("category") in position:
+                raise ValueError("DatashaderLayer needs a category distinct from its coordinates.")
+            if layer.get("mode", "auto") not in ("auto", "resident", "server"):
+                raise ValueError("DatashaderLayer mode must be auto, resident or server.")
+            fields = layer.get("selectionFields", [])
+            if not isinstance(fields, list) or not all(
+                isinstance(f, str) and f
+                for f in fields + [layer[k] for k in ("category", "key") if k in layer]
+            ):
+                raise ValueError(
+                    "Use column names for category, key and the selectionFields list."
+                )
+            _check_columns(name, layer_fields(layer), columns)
+            continue
         if "data" in layer:
             raise ValueError(f"{name} draws the rows of the node's input; remove its `data`.")
         for prop in POSITION_PROPS:
@@ -669,9 +703,11 @@ class WebGLGuard(CompiledJSComponent):
     description=(
         "A deck.gl map over any Narwhals frame or Queryable with global filter, column "
         "projection, and row-limit push-down, automatic basemap theming, GeoDataFrame "
-        "GeoJSON serialization, and WebGL-unavailable guard."
+        "GeoJSON serialization, and WebGL-unavailable guard. DatashaderLayer aggregates large point "
+        "sets and links box, lasso, entity and legend selections."
     ),
-    summary="deck.gl map from layer specs such as scatterplot, arc, hexagon or GeoJSON.",
+    summary="deck.gl map with scatterplot, arc, hexagon, GeoJSON or linked datashaded points.",
+    provides=[{"key": "selection", "type": SELECTION_TYPE}],
     config=["row_limit", "filter_selections"],
     default_size={"height": 420},
     min_size={"height": 240},
@@ -686,6 +722,9 @@ class DeckGL(ChartView):
         ArcLayer, HeatmapLayer, GeoJsonLayer) and reads columns via `@@=`
         expressions. Omit `mapStyle` to follow the page's light/dark theme and
         `initialViewState` to fit the map to the data.
+        For over 50,000 points, use a single DatashaderLayer with getPosition,
+        optional category and key fields, and selectionFields listing other
+        brush columns. Mode auto switches from resident to server at 16 MiB.
         Example: {json.dumps(EXAMPLE)}"""
     )
 
@@ -696,18 +735,54 @@ class DeckGL(ChartView):
         doc="Maximum rows serialized to deck.gl in the browser.",
     )
 
+    selection = param.ClassSelector(
+        class_=Selection,
+        default=EMPTY,
+        doc="Current geometry, entity or category selected on a datashaded map.",
+    )
+
     themed = True
     _empty = "No map yet"
 
     def __init__(self, **params: t.Any) -> None:
         self._dark: bool | None = None
         self._drawn_dark: bool | None = None
-        self._pane: pn.pane.DeckGL | None = None
+        self._pane: t.Any = None
+        self._points = None
         super().__init__(**params)
 
     check_spec = staticmethod(check_deckgl)
     spec_fields = staticmethod(deckgl_fields)
     default_spec = staticmethod(deckgl_default)
+
+    def _resolve_view(self, checked_spec, filtered_q, schema):
+        self._points = None
+        if layer_type(checked_spec["layers"][0]) != "DatashaderLayer":
+            if not self.selection.empty:
+                self.selection = EMPTY
+            return super()._resolve_view(checked_spec, filtered_q, schema)
+        from panel_flowdash.views._points import PointMap
+
+        self._drawn_dark = None
+        self._points = PointMap(self, checked_spec, filtered_q, schema)
+        self._pane = self._points.pane
+        self._last_frame = self._points.data.frame
+        self._last_spec = checked_spec
+        if not self.selection.empty:
+            self._update_highlights()
+        return self._points.layout
+
+    def _sync_container(self):
+        # A disconnected input skips _resolve_view. Release the column cache too.
+        if self._rendered is None:
+            self._points = self._pane = None
+        super()._sync_container()
+
+    def _update_highlights(self):
+        if self._points is not None:
+            self._highlight_errors = self._points.highlight(self._linked_selections)
+        else:
+            super()._update_highlights()
 
     def _needed_columns(
         self, spec: dict[str, t.Any], schema: Mapping[str, ColumnMeta]
@@ -799,7 +874,7 @@ class DeckGL(ChartView):
     def _highlight(self, predicates, filters):
         if self._pane is None or self._last_frame is None:
             return {}
-        # DeckGL has no selection output, so all its brushes come from peers.
+        # Ordinary deck.gl layers only receive peer brushes.
         ready, remote, errors = prepare_highlights(self, filters or predicates)
 
         def update(masks):

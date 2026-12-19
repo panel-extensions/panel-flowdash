@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 import duckdb
 import narwhals as nw
 import numpy as np
@@ -270,6 +272,160 @@ class TestDeckGLView:
         map_inst.filter_selections = True
         assert pane.tags == [dict(predicate, filter=True)]
         editor.dispose()
+
+
+class TestDatashaderLayer:
+    layer: ClassVar = {
+        "@@type": "DatashaderLayer",
+        "getPosition": "@@=[lon, lat]",
+        "category": "state",
+        "key": "unused_col",
+        "selectionFields": ["capacity"],
+    }
+
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            {"mode": "unknown"},
+            {"key": "id"},
+            {"category": "missing"},
+            {"getPosition": "@@=[lon, lat + 1]"},
+            {"selectionFields": "state"},
+            {"aggregateSource": "https://example.org"},
+            {"layer_modules": {"x": "file"}},
+        ],
+    )
+    def test_validate_point_spec(self, extra):
+        with pytest.raises(ValueError):
+            check_deckgl({"layers": [{**self.layer, **extra}]}, list(_geo_points_df()))
+
+    @pytest.mark.parametrize("mode", ["resident", "server"])
+    def test_intersect_cached_masks_without_refetching(self, monkeypatch, mode):
+        import datashader_rs as ds
+
+        from panel_flowdash.views import _points
+
+        monkeypatch.setattr(_points, "_layer_module", lambda _: "data:text/javascript,")
+        spy = SpyQueryable(nw.from_native(_geo_points_df().assign(ignored=42)))
+        spec = {"layers": [dict(self.layer, mode=mode)]}
+        view = DeckGL(data=spy, spec=spec, row_limit=1)
+        assert not view._error
+        pane = view._pane
+        assert pane.object["mapStyle"] == BASEMAPS["dark"]
+        assert spy.log[0] == ("select", tuple(_geo_points_df().columns))
+        assert view.truncation_note is None
+        data = view._points.data
+        assert len(data.frame) == 4
+        assert ("data" in pane.object["layers"][0]) == (mode == "resident")
+        spy.log.clear()
+        messages = []
+        monkeypatch.setattr(pane, "send_layer_msg", lambda *args: messages.append(args))
+        view._points.ready = True
+        own = Selection((Predicate("state", "in", ("TX",)),), "map")
+        peer = Selection((Predicate("capacity", "range", (100, 200), "left"),), "speed")
+        view.__flowdash_apply_selections__([own])
+        cached = data.cache[own]
+        view.__flowdash_apply_selections__([own, peer])
+        assert data.cache[own] is cached
+        assert data.mask.to_indices().tolist() == [0]
+        if mode == "resident":
+            (wire,) = messages[-1][2]
+            assert ds.Selection.decode(wire, 4).to_indices().tolist() == [0]
+        else:
+            assert not messages[-1][2]
+            for size in (32, 64):
+                request = dict(
+                    id=size, width=size, height=size, x_range=(-2e7, 2e7), y_range=(-1e7, 1e7)
+                )
+                total, _ = ds.decode_aggregate(data.aggregate(request, False))
+                overlay, _ = ds.decode_aggregate(data.aggregate(request, True))
+                assert total.sum() == 4 and overlay.sum() == 1
+                assert data.cache[own] is cached
+        view.__flowdash_apply_selections__([peer])
+        assert data.mask.to_indices().tolist() == [0, 2]
+        assert own not in data.cache
+        view.__flowdash_apply_selections__([])
+        assert data.mask is None and not messages[-1][1]["active"]
+        assert not spy.log and pane is view._pane
+        view.data = None
+        assert view._points is view._pane is None
+
+    def test_linked_point_maps_keep_both_brushes(self, monkeypatch):
+        from panel_flowdash.views import _points
+
+        monkeypatch.setattr(_points, "_layer_module", lambda _: "data:text/javascript,")
+        editor = FlowDash({}, notifications=False)
+        ops = DashboardOps(editor)
+        try:
+            for name in ("first", "second"):
+                ops.add_node(DECKGL_ID, {"spec": {"layers": [self.layer]}}, name=name)
+                editor._component_instances[ops._instance(name)].data = _geo_points_df()
+            first, second = [
+                editor._component_instances[ops._instance(n)] for n in ("first", "second")
+            ]
+            first._points._legend("TX")
+            second.selection = Selection(
+                (Predicate("capacity", "range", (150, 300)),), second.node_id()
+            )
+            for chart in (first, second):
+                assert chart._points.data.mask.to_indices().tolist() == [1]
+                assert len(chart._last_frame) == 4
+            first._points._publish(Selection())
+            assert second._points.data.mask.to_indices().tolist() == [1, 2]
+        finally:
+            editor.dispose()
+
+    def test_geometry_and_nearest_key(self):
+        from panel_flowdash.views._points import PointData
+
+        data = PointData(nw.from_native(_geo_points_df()), ("lon", "lat"), self.layer)
+        click = data.click(-97.6, 30.2, 4, "map")
+        assert click == Selection((Predicate("unused_col", "in", ("u1",)),), "map")
+        box = data.geometry(
+            {"geometry": {"type": "box", "x_range": [-99, -95], "y_range": [30, 34]}}, "map"
+        )
+        assert box.fields == ["lon", "lat"]
+        assert not data.highlight([box])
+        assert data.mask.to_indices().tolist() == [0, 1]
+        lasso = data.geometry(
+            {
+                "geometry": {
+                    "type": "polygon",
+                    "polygon": [[-99, 30], [-95, 30], [-95, 34], [-99, 34]],
+                },
+                "bounds": [-120, 20, -60, 50],
+                "size": [600, 300],
+            },
+            "map",
+        )
+        assert lasso.predicates[0].op == "within"
+        assert not data.highlight([lasso])
+        assert data.mask.to_indices().tolist() == [0, 1]
+        data.key = None
+        assert all(p.closed == "left" for p in data.click(-97.6, 30.2, 4, "map").predicates)
+
+    def test_temporal_and_fractional_brush_intersection(self):
+        from panel_flowdash.views._points import PointData
+
+        times = pd.to_datetime([None, "2025-01-02", "2025-01-03", "2025-01-04"])
+        frame = nw.from_native(_geo_points_df().assign(time=times))
+        data = PointData(frame, ("lon", "lat"), {})
+        date = Selection((Predicate("time", "range", (None, times[2])),), "dates")
+        positions = Selection((Predicate("lon", "in", (-97.7, -96.8, -74.0)),), "positions")
+        assert not data.highlight([date, positions])
+        assert data.mask.to_indices().tolist() == [1]
+
+    def test_client_budget_and_missing_field(self, monkeypatch):
+        from panel_flowdash.views import _points
+
+        frame = nw.from_native(_geo_points_df())
+        monkeypatch.setattr(_points, "_CLIENT_BYTES", 16)
+        data = _points.PointData(frame, ("lon", "lat"), {})
+        assert data.server
+        missing = Selection((Predicate("speed", "range", (0, 10)),), "histogram")
+        assert "selectionFields" in data.highlight([missing])["speed"]
+        with pytest.raises(ValueError, match="memory cap"):
+            _points.PointData(frame, ("lon", "lat"), {"mode": "resident"})
 
 
 # ---------------------------------------------------------------------------
