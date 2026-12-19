@@ -191,6 +191,7 @@ def test_create_report_from_dashboard_and_create_dashboard_from_report(page, tmp
     link = page.get_by_role("menuitem", name="Report: Plant report")
     expect(link).to_have_count(0)
     page.keyboard.press("Escape")
+    expect(page.get_by_role("menu")).to_be_hidden()
     page.set_viewport_size({**desktop, "width": 800})
     expect(page.locator(".fd-sibling-chip")).to_be_hidden()
     page.get_by_role("button", name="More actions").click()

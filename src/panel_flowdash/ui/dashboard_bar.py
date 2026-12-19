@@ -511,7 +511,7 @@ class DashboardBar(Viewer):
         self.refresh_text = ""
         self._refreshed_at: str | None = None
 
-        # Keep the two refresh controls together, with space before the pair.
+        # Keep the two refresh controls together, with space on either side.
         self.refresh_button = pn.ui.Button(
             label="Refresh",
             icon="refresh",
@@ -528,7 +528,8 @@ class DashboardBar(Viewer):
             icon="schedule",
             variant="text",
             size="small",
-            margin=(0, 4, 0, 0),
+            description="Update automatically: Off",
+            margin=(0, 12, 0, 0),
             css_classes=["fd-passive", "fd-hide-phone", "fd-auto-refresh"],
             stylesheets=[actions, *menu_stylesheets()],
         )
@@ -552,7 +553,6 @@ class DashboardBar(Viewer):
         self.ask_button = pn.ui.Toggle(
             label="Ask",
             icon="forum",
-            variant="text",
             icon_size="18px",
             value=editor.ask,
             margin=(0, 4),

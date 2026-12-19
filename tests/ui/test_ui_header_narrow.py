@@ -186,6 +186,23 @@ def test_top_bar_buttons_keep_their_height_without_labels(page, _header_server, 
         heights = {name: box["height"] for name, box in zip(names, boxes, strict=True)}
         assert max(heights.values()) - min(heights.values()) <= 1, heights
         assert boxes[0]["height"] == pytest.approx(height, abs=1)
+        if not edit and width == 900:
+            for name, box in zip(names, boxes, strict=True):
+                if name != "Update automatically":
+                    assert box["width"] == pytest.approx(height, abs=1), name
+
+
+def test_refresh_controls_stay_grouped(page, _header_server):
+    """Leave the same space on both sides of the refresh pair as before the view utilities."""
+    _serve(page, _header_server, 1440, False)
+    names = ["Edit", "Refresh now", "Update automatically", "Comments", "Full screen"]
+    boxes = stable_boxes([_button(page, name) for name in names], page)
+    before, within, after, utilities = [
+        right["x"] - left["x"] - left["width"] for left, right in pairwise(boxes)
+    ]
+    assert within < min(before, after)
+    assert after == pytest.approx(before, abs=2)
+    assert after == pytest.approx(utilities, abs=2)
 
 
 @pytest.mark.parametrize("width", [390, 640, 900, 1440])
@@ -204,16 +221,17 @@ def test_view_actions_appear_once_across_toolbar_and_menu(page, _header_server, 
         "About this dashboard",
         *TOP_BAR,
     ]
+    more = bar.get_by_role("button", name="More actions")
+    expect(more).to_be_visible()
     counts = {
         name: bar.get_by_role("button", name=re.compile(f"^{name}")).count() for name in actions
     }
-    more = bar.get_by_role("button", name="More actions")
-    expect(more).to_have_count(1)
     more.click()
     menu = page.get_by_role("menu")
     expect(menu).to_be_visible()
-    for name in actions:
-        assert counts[name] + menu.get_by_role("menuitem", name=name).count() == 1, name
+    for name, count in counts.items():
+        assert count in (0, 1), name
+        expect(menu.get_by_role("menuitem", name=name)).to_have_count(1 - count)
 
 
 @pytest.mark.parametrize(

@@ -14,11 +14,11 @@
     min-width: 40px;
     border: 0;
     border-radius: var(--fd-radius-md);
-    padding: 6px 10px;
+    padding: 8px 12px;
     white-space: nowrap;
     font-weight: 500;
   }
-  .MuiButton-startIcon { margin: 0 6px 0 0; }
+  .MuiButton-startIcon { margin: 0 8px 0 0; }
   .MuiButton-endIcon { margin-left: 2px; }
 }
 
@@ -44,7 +44,8 @@
   }
 }
 .header:has(.fd-view-tools) button[aria-label="Toggle theme"] {
-  padding: 10px;
+  width: 40px;
+  height: 40px;
   color: var(--mui-palette-text-secondary);
   svg { font-size: 1.25rem; }
 }
@@ -87,6 +88,10 @@
 }
 
 @container fd-bar (max-width: 1199.95px) {
+  :host(.fd-view-action:not(.fd-window, .fd-share)) button.MuiButtonBase-root {
+    width: 40px;
+    padding: 8px;
+  }
   :host(.fd-view-action:not(.fd-window)) {
     .MuiButton-root, .MuiToggleButton-root {
       font-size: 0 !important;
@@ -143,6 +148,10 @@
 }
 
 @media (max-width: 1199.95px) {
+  :host(.fd-view-action.fd-window:not(.fd-share)) button.MuiButtonBase-root {
+    width: 40px;
+    padding: 8px;
+  }
   :host(.fd-view-action.fd-window) {
     .MuiButton-root, .MuiToggleButton-root {
       font-size: 0 !important;
