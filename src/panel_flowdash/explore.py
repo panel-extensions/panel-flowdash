@@ -245,6 +245,13 @@ _UNSET = object()
 class _FeedChat(AnswerChat):
     """The feed's chat: an answer's card has its own header and actions, so its cell's are hidden."""
 
+    async def submit(self, text: str):
+        if self.state.running and self.notice_feed.chat_turns is not None:
+            # AnswerChat would queue this and submit it under the next scope.
+            self.notice_feed.snackbar.show("Wait for the current answer before asking again.")
+            return
+        await super().submit(text)
+
     def _make_cell(self, artifact):
         cell = super()._make_cell(artifact)
         layout = cell.__panel__()
@@ -327,6 +334,7 @@ class ExploreFeed(Viewer):
         self._mode_bar = None
         self._dock_title = None
         self.runner = None
+        self.chat_turns = None
         self.actions = ActionRegistry()
         self.actions.add(self._add_to_dashboard, name="add_to_dashboard")
         self.actions.add(self._show_on_dashboard, name="show_on_dashboard")
@@ -1139,6 +1147,8 @@ class ExploreFeed(Viewer):
             if (timeline or self._chat_key[0])
             else [self._empty]
         )
+        if self.chat_turns is not None:
+            content.insert(0, self.chat_turns.slots["explore"])
         if self._in_chat():
             column = [*content, self.chat.queue_note]
             if list(self._chat_column.objects) != column:
@@ -2316,14 +2326,18 @@ class ExploreFeed(Viewer):
     # The chat's scope, notices and the trace
     # ------------------------------------------------------------------
 
-    def _sync_scope(self):
+    def _scope(self):
         from panel_flowdash.home import chat_scope
 
+        if self.chat_turns is not None:
+            return list(self.chat_turns.scope(self.editor.dashboard))
+        return chat_scope(self.editor.dashboard)
+
+    def _sync_scope(self):
         if self._offered_chips is None:
             chips = self.page_actions.get("data_chips")
             self._offered_chips = list(chips()) if chips is not None else []
-        scope = chat_scope(self.editor.dashboard)
-        self.scope_chip.param.update(scope=scope, offered=self._offered_chips)
+        self.scope_chip.param.update(scope=self._scope(), offered=self._offered_chips)
 
     def _on_scope_notice(self, event):
         self.scope_chip.highlighted = event.new
@@ -2342,12 +2356,12 @@ class ExploreFeed(Viewer):
     def _notice_action(self, action, run_id: str | None, picked=None):
         """Carry out a notice's action: change the scope, ask in a new chat, or the host's own."""
         from panel_flowdash.agent.step_text import NOTICE_ACTIONS
-        from panel_flowdash.home import DataChip, chat_scope
+        from panel_flowdash.home import DataChip
 
         arguments = dict(action.arguments)
         if action.action == "add_to_scope" and arguments.get("chip"):
             chip = DataChip.coerce(arguments["chip"])
-            scope = chat_scope(self.editor.dashboard)
+            scope = self._scope()
             if all(c.id != chip.id for c in scope):
                 self._set_scope([*scope, chip])
             self.scope_chip.highlighted = True

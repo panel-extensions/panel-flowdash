@@ -134,6 +134,16 @@ def _overlay_resize_handle(drawer: AgentDrawer):
     )
 
 
+class _PolicyDeps(FlowDashDeps):
+    # Pin only scope the host released for this public request. A later selection
+    # might be private, even if it is made while the public agent is still running.
+    public_scope: tuple = ()
+
+    @property
+    def scope(self):
+        return list(self.public_scope)
+
+
 class AgentSession:
     """Connects an agent to one user's FlowDashApp session.
 
@@ -210,7 +220,9 @@ class AgentSession:
         self.camera = self.ops.camera = DashboardCamera()
         # With the Explore view's agent too, one request at a time edits the dashboard.
         self.edit_lock = AgentEditLock()
-        deps = FlowDashDeps(
+        self.chat_turns = getattr(app, "_chat_turns", None)
+        deps_type = _PolicyDeps if self.chat_turns else FlowDashDeps
+        deps = deps_type(
             self.ops,
             edit_lock=self.edit_lock,
             on_edit_wait=self._on_drawer_wait,
@@ -235,7 +247,7 @@ class AgentSession:
             self,
             agent,
             RunState(),
-            deps=FlowDashDeps(
+            deps=deps_type(
                 LiveDashboardOps(app), edit_lock=self.edit_lock, surface="report_insert"
             ),
             approval_policy=self.approval_policy(),
@@ -260,7 +272,7 @@ class AgentSession:
                 self,
                 explore_agent,
                 RunState(),
-                deps=FlowDashDeps(self.explorations, surface="explore"),
+                deps=deps_type(self.explorations, surface="explore"),
                 approval_policy=self.approval_policy(self.explorations),
                 run_kwargs=dict(settings),
             )
@@ -302,6 +314,7 @@ class AgentSession:
         composer = self.drawer.chat.feed.active_widget
         composer.stylesheets = [*composer.stylesheets, stylesheet("composer")]
         _overlay_resize_handle(self.drawer)
+        editor.explore_feed.chat_turns = self.chat_turns
         if self.explore_runner is not None:
             if explore_models is not None:
                 # Explore is offered other models than the assistant, so it keeps its own pick.
@@ -385,6 +398,10 @@ class AgentSession:
         )
         self._place_notice(ask_mode_bar(editor, editing=True))
         self._place_notice(self.wait_notice)
+        if self.chat_turns:
+            self._place_notice(self.chat_turns.slots["assistant"])
+            for runner in self.runners:
+                runner.param.watch(self.chat_turns.clear, "model")
         approvals = ApprovalQueue(self.insert_runner.state)
         self._insert_dialog = pn.ui.Dialog(
             approvals, title="Insert into this report", width_option="sm"
@@ -429,6 +446,8 @@ class AgentSession:
         key = asset.asset_id if asset is not None else None
         if self._workspace == key:
             return
+        if self.chat_turns:
+            self.chat_turns.clear()
         chat = self.drawer.chat
         composer = chat.feed.active_widget
         if self._workspace is not None:
@@ -458,6 +477,9 @@ class AgentSession:
             }
 
     def _destroy(self, session_context):
+        if self.chat_turns:
+            self.chat_turns.clear()
+            self.chat_turns.scopes.clear()
         cleanups = [runner.close for runner in [*self.runners, self.insert_runner]]
         cleanups.extend(task.cancel for task in self._checks)
         for cleanup in [*cleanups, *self._audit_stops]:
@@ -798,6 +820,13 @@ class AgentSession:
                 )
             self._built[key] = factory(choice.target, choice)
         return self._built[key]
+
+    def budget(self, model_id: str | None) -> _Budget | None:
+        """Count private requests per response, without recording a model trace."""
+        entry = self.entries.get(model_id)
+        if self.ledger is not None and entry is not None:
+            return _Budget(entry, self.ledger, self.app._user_id)
+        return None
 
     def record_spend(self, model_id: str | None, runner: AgentRunner, run_id: str):
         """Count the cost of run *run_id* against *model_id*'s monthly spend and the person's."""
@@ -1339,17 +1368,31 @@ class _SessionRunner(AgentRunner):
     def _run_id(self, given: str | None) -> str:
         return given or f"run-{uuid.uuid4().hex[:16]}"
 
+    def cancel(self):
+        if self._session.chat_turns:
+            self._session.chat_turns.cancel(self.deps.surface)
+        super().cancel()
+
     async def run(self, prompt=None, **kwargs):
         # The drawer can accept a question while another workspace still owns
         # the runner. Wait for its transcript to be saved before pinning this turn.
         workspace = self._session._workspace
         answering, self.answering = self.answering, None
+        turns = self._session.chat_turns
+        if turns and self._run_lock.locked():
+            # Never reclassify a queued question under a different scope.
+            self._session.app._notify("info", "Wait for the current answer before asking again.")
+            return None
         async with self._run_lock:
             if workspace != self._session._workspace:
                 self._session.app._notify(
                     "info", "Ask cancelled the queued question because you switched workspaces."
                 )
                 return None
+            if turns:
+                self._last_refusal = None
+                self._last_cancelled = False
+                return await turns.dispatch(self, prompt, answering, kwargs)
             return await self._run_request(prompt, answering, kwargs)
 
     async def _run_request(self, prompt, answering, kwargs):
@@ -1379,14 +1422,11 @@ class _SessionRunner(AgentRunner):
         # The limit's fallback wins over a model the caller passed.
         kwargs = {**kwargs, **model_kwargs}
         extra_caps = self._session._extra_capabilities()
-        entry = self._session.entries.get(model_id)
-        ledger = self._session.ledger
-        if (
-            ledger is not None
-            and entry is not None
-            and (entry.monthly_limit is not None or entry.person_limit is not None)
+        budget = self._session.budget(model_id)
+        if budget and (
+            budget.entry.monthly_limit is not None or budget.entry.person_limit is not None
         ):
-            extra_caps.append(_Budget(entry, ledger, app._user_id))
+            extra_caps.append(budget)
             model_to_record = None
         else:
             model_to_record = model_id
@@ -1518,14 +1558,14 @@ class _ExploreRunner(_SessionRunner):
         #: What was asked in each run, for the turn adding one of its answers to the dashboard.
         self.questions: dict[str, str] = {}
 
-    async def run(self, prompt=None, **kwargs):
+    async def _run_request(self, prompt, answering, kwargs):
         run_id = kwargs["run_id"] = self._run_id(kwargs.get("run_id"))
         if isinstance(prompt, str):
             self.questions[run_id] = prompt
         exploration = self.deps.ops.exploration()
         exploration.sync()
         try:
-            return await super().run(prompt, **kwargs)
+            return await super()._run_request(prompt, answering, kwargs)
         finally:
             self.deps.ops.record_answers(exploration, run_id, self.questions.get(run_id))
             exploration.note_run(run_id, keep=self.deps.ops.MAX_RUNS)
