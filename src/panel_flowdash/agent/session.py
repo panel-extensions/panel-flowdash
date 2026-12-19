@@ -445,6 +445,8 @@ class AgentSession:
         asset = editor.dashboard
         key = asset.asset_id if asset is not None else None
         if self._workspace == key:
+            if self.chat_turns and editor.is_chat:
+                self.chat_turns.clear()
             return
         if self.chat_turns:
             self.chat_turns.clear()
@@ -466,6 +468,8 @@ class AgentSession:
         if model and model in {choice.id for choice in chat.models}:
             chat.model_id = model
         chat.tool_labels = TOOL_LABELS
+        if self.chat_turns and editor.is_chat and editor.explore_feed.shown:
+            self.chat_turns.restore(self)
         if editor.is_report:
             chat.tool_labels = {
                 **TOOL_LABELS,

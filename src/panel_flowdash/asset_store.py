@@ -509,6 +509,12 @@ class AssetModel:
         """The owner principal: the creating user, unless an admin gave it to someone else."""
         return self.user_id
 
+    def protected_turns(self) -> list[AssetTurn]:
+        """Return chat markers in stored order, including ones no host recognizes."""
+        if self.kind != CHAT_KIND:
+            return []
+        return [turn for turn in self.turns if turn.protected is not None]
+
     def nodes(self) -> list[AssetItem]:
         """Return a shallow list of this model's nodes, in stored order."""
         return list(self.items)

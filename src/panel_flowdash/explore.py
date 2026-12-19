@@ -338,6 +338,15 @@ class ExploreFeed(Viewer):
         self._dock_title = None
         self.runner = None
         self.chat_turns = None
+        self._protected_loaded = False
+        self._protected = pn.ui.Column(
+            sizing_mode="stretch_width",
+            min_width=0,
+            max_width=READING_WIDTH,
+            styles={"margin-inline": "auto"},
+            sx={"maxHeight": "40vh", "overflowY": "auto", "overflowWrap": "anywhere"},
+            css_classes=["fd-protected-turns"],
+        )
         self.actions = ActionRegistry()
         self.actions.add(self._add_to_dashboard, name="add_to_dashboard")
         self.actions.add(self._show_on_dashboard, name="show_on_dashboard")
@@ -472,6 +481,8 @@ class ExploreFeed(Viewer):
             card.refresh()
 
     def _on_dashboard(self, event):
+        self._protected.clear()
+        self._protected_loaded = False
         if (
             self.inspector is not None
             and event.old is not None
@@ -482,6 +493,35 @@ class ExploreFeed(Viewer):
         self._made_models = None
         self._offered_chips = None
         self._schedule()
+
+    def _load_protected(self, exploration):
+        self._protected_loaded = True
+        if exploration is not None:
+            count = exploration.protected_count
+        else:
+            # Without an agent the editor loads no chat graph, even for an offline view.
+            store = self.editor.store
+            if store is None:
+                return
+            try:
+                stored = store._load_any(self._dashboard_id())
+            except Exception:
+                # Store plugins may raise backend-specific errors. Don't log the record.
+                logger.warning("Could not load private chat markers.")
+                return
+            if stored is None or not self.editor._dashboard_authorized(stored, "view"):
+                return
+            count = len(stored.protected_turns())
+        if count:
+            self._protected.objects = [self.unavailable_turn() for _ in range(count)]
+            if self.chat_turns and self.runner is not None:
+                self.chat_turns.restore(self.runner._session)
+
+    @staticmethod
+    def unavailable_turn():
+        return pn.ui.Typography(
+            "Private answer unavailable", variant="body2", sx={"color": "text.secondary"}
+        )
 
     def show_earlier(self):
         """Add the next page of older entries above those shown.
@@ -898,6 +938,9 @@ class ExploreFeed(Viewer):
         if self.shown:
             self.chat  # noqa: B018
             self.sync()
+        elif self.chat_turns and self._in_chat():
+            self.chat_turns.hide_restored()
+            self._protected_loaded = False
 
     def _dashboard_id(self) -> str | None:
         dashboard = self.editor.dashboard
@@ -1251,6 +1294,10 @@ class ExploreFeed(Viewer):
         if self.chat_turns is not None:
             content.insert(0, self.chat_turns.slots["explore"])
         if self._in_chat():
+            if not self._protected_loaded:
+                self._load_protected(exploration)
+            if self._protected.objects:
+                content.insert(0, self._protected)
             column = [*content, self.chat.queue_note]
             if list(self._chat_column.objects) != column:
                 self._chat_column.objects = column

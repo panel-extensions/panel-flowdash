@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 import typing as t
+import uuid
 from dataclasses import dataclass, field
 
 import panel as pn
@@ -13,21 +15,51 @@ from panel.viewable import Viewable
 from panel_agents.security import untrusted_markdown
 from pydantic_ai import Agent, AgentRunResultEvent
 from pydantic_ai.capabilities import AbstractCapability
+from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
 
 from panel_flowdash.app import ASSET_ROUTE_PREFIX, FlowDashApp
 from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.home import DataChip, chat_scope, resolve
+from panel_flowdash.turns import PROTECTED_NAMESPACE_PATTERN, AssetTurn
 from panel_flowdash.ui.chat_page import READING_WIDTH
 
 if t.TYPE_CHECKING:
     from panel_flowdash.auth import Identity
 
 
-__all__ = ["PUBLIC", "ChatPolicy", "ChatPolicyApp", "ChatRun", "PrivateAnswer", "PrivateRun"]
+__all__ = [
+    "PUBLIC",
+    "ChatPolicy",
+    "ChatPolicyApp",
+    "ChatRun",
+    "PrivateAnswer",
+    "PrivateRun",
+    "ProtectedRef",
+    "ProtectedTurns",
+    "ResolvedTurn",
+]
+
+
+logger = logging.getLogger(__name__)
 
 
 #: Return from ``begin`` to use the normal tools, history and persistence.
 PUBLIC = object()
+
+
+def _sync_result(result):
+    if inspect.iscoroutine(result):
+        result.close()
+        raise TypeError("This chat policy hook must be synchronous.")
+    return result
+
+
+def _question(text: str):
+    return untrusted_markdown(
+        text,
+        sizing_mode="stretch_width",
+        styles={"text-align": "right", "overflow-wrap": "anywhere"},
+    )
 
 
 @dataclass(frozen=True)
@@ -49,6 +81,7 @@ class PrivateRun:
 
     agent: Agent
     progress: str = "Checking your answer…"
+    reuse: bool = False
 
 
 @dataclass(frozen=True)
@@ -57,11 +90,67 @@ class PrivateAnswer:
 
     text: str = field(repr=False)
     view: Viewable | None = field(default=None, repr=False)
+    save: bool = False
+
+
+@dataclass(frozen=True)
+class ProtectedRef:
+    """Lookup request for one host record. A key alone never authorizes access."""
+
+    chat_id: str
+    run_id: str
+    key: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class ResolvedTurn:
+    """Return the exact request object with freshly authorized content."""
+
+    reference: ProtectedRef
+    question: str = field(repr=False)
+    answer: PrivateAnswer = field(repr=False)
+
+
+@dataclass(frozen=True)
+class ProtectedTurns:
+    """Optional per-session storage for verified Explore answers in chats.
+
+    ``save(ref, run, answer)`` stores a private record and returns True on success.
+    ``resolve(ref, followup)`` checks live access for display (followup is None)
+    or for reuse by a particular private model request. Return None to deny.
+    ``delete(ref)`` releases the record on chat deletion or a failed asset write.
+    Only resolve may be asynchronous. Check all three reference fields against
+    the host record and authorize the session identity on every operation.
+    For example, inside a policy factory for identity::
+
+        def resolve(ref, followup):
+            row = records.get((ref.chat_id, ref.run_id, ref.key))
+            if row is None or not allowed(identity, row, followup):
+                return None
+            return ResolvedTurn(ref, row.question, PrivateAnswer(row.answer))
+
+    Never cache the returned object: a new lookup gets a new reference object,
+    even when its fields match an earlier request.
+    """
+
+    namespace: str
+    save: t.Callable[[ProtectedRef, ChatRun, PrivateAnswer], bool]
+    resolve: t.Callable[
+        [ProtectedRef, ChatRun | None], ResolvedTurn | None | t.Awaitable[ResolvedTurn | None]
+    ]
+    delete: t.Callable[[ProtectedRef], None] | None = None
+
+    def __post_init__(self):
+        """Reject invalid namespaces before a failed save can look like a host outage."""
+        if not isinstance(self.namespace, str) or not PROTECTED_NAMESPACE_PATTERN.fullmatch(
+            self.namespace
+        ):
+            raise ValueError("Invalid protected turn namespace.")
 
 
 @dataclass(frozen=True)
 class ChatPolicy:
-    """Hooks for one session. Only ``final`` may be asynchronous.
+    """Hooks for one session. The finalizer and protected resolver may be asynchronous.
 
     ``begin(run)`` returns PUBLIC, a PrivateRun, or None to refuse. For a private
     run, ``final(run, output)`` must return a PrivateAnswer to display anything.
@@ -71,6 +160,7 @@ class ChatPolicy:
     begin: t.Callable[[ChatRun], object]
     final: t.Callable[[ChatRun, str], PrivateAnswer | None | t.Awaitable[PrivateAnswer | None]]
     cleanup: t.Callable[[ChatRun], None]
+    protected: ProtectedTurns | None = None
 
 
 @dataclass
@@ -107,16 +197,30 @@ class ChatPolicyApp(FlowDashApp):
     Only return PUBLIC for a question and scope safe to save. With a policy,
     Home creates a generically titled chat and scope changes are session-only,
     even for public questions. Private requests use the selected model and the
-    host's agent with ChatRun as deps, without prior messages, dashboard tools,
+    host's agent with ChatRun as deps, without public history, dashboard tools,
     extensions or MCP. Calls needing approval and private report insertions are
     refused. The host must authorize its tools, avoid logging evidence and
     construct the view itself. Never convert model output to actions or HTML.
 
-    Only the last private answer on each surface is shown. Retiring the
+    By default only the last private answer on each surface is shown. Retiring the
     session clears private answers and cancels active runs. Call
     ``clear_private_chat()`` when the host revokes access to data, and start
     a new session for a different identity. Scope, model and workspace changes
-    discard the view and cancel verification. Reloading cannot restore it.
+    discard the view and cancel verification.
+
+    To make a chat answer available after reload, set ChatPolicy.protected
+    and return PrivateAnswer(text, save=True). FlowDash generates an opaque
+    key under the host's namespace (lowercase letters, digits, dot, dash or
+    underscore, starting with a letter, up to 63 characters). Only that key
+    and turn metadata go into the chat. The host stores the verified text,
+    question and any dependencies separately, never a draft or tool trace.
+    A failed save leaves the answer session-only. Without live access the
+    saved turn shows as unavailable. Call clear_private_chat() on revocation.
+
+    Return PrivateRun(agent, reuse=True) to request fresh authorization for
+    context. Only that private request gets the authorized question and text.
+    Public runs never see them. The host must also expire unused records,
+    e.g. after deletion outside this app.
     """
 
     chat_policy = param.Callable(
@@ -198,6 +302,20 @@ class ChatPolicyApp(FlowDashApp):
 
         pn.state.execute(submit, schedule=True)
 
+    def _delete_dashboard(self, asset_id, kind=None):
+        turns = self._chat_turns
+        refs = ()
+        if turns and turns.policy.protected and turns.policy.protected.delete:
+            refs = turns.references(self, asset_id)
+        if not super()._delete_dashboard(asset_id, kind):
+            return False
+        if turns:
+            turns.scopes.pop(asset_id, None)
+            for ref in refs:
+                if ref is not None:
+                    turns.delete(ref)
+        return True
+
     def _set_open_chat_scope(self, chips):
         if self._chat_turns is None:
             return super()._set_open_chat_scope(chips)
@@ -228,6 +346,205 @@ class ChatTurns:
             for surface in ("assistant", "explore")
         }
         self._active: dict[str, asyncio.Task] = {}
+        self._feed = None
+        self._saved_in_slot = False
+        self._generation = 0
+        self._restoring: asyncio.Task | None = None
+
+    def references(self, app, chat_id: str) -> tuple[ProtectedRef | None, ...]:
+        """Keep a placeholder even for another host's records. Never route by stored namespace."""
+        host = self.policy.protected
+        if host is None or app._access_ended or app._identity != self.identity:
+            return ()
+        try:
+            chat = app.store.load_for_access(
+                self.identity, chat_id, default_allow=app._default_allow()
+            )
+            if (
+                chat is None
+                or chat.kind != CHAT_KIND
+                or chat.asset_id != chat_id
+                or not app._editor._dashboard_authorized(chat, "view")
+            ):
+                return ()
+        except Exception:
+            # A store error must not grant access or reveal record details.
+            return ()
+        return tuple(
+            ProtectedRef(chat_id, turn.id, turn.protected)
+            if turn.valid_reference(host.namespace)
+            else None
+            for turn in chat.protected_turns()
+        )
+
+    def delete(self, ref: ProtectedRef):
+        host = self.policy.protected
+        if host and host.delete:
+            try:
+                _sync_result(host.delete(ref))
+            except Exception:
+                # The host must also expire orphans. Its errors can contain private text.
+                logger.warning("The host could not remove a protected chat record.")
+
+    def _save(self, app, run, answer, still_allowed) -> bool:
+        host = self.policy.protected
+        if not (
+            answer.save is True
+            and host
+            and callable(host.resolve)
+            and run.surface == "explore"
+            and run.chat_id is not None
+            and app._open_chat_id() == run.chat_id
+        ):
+            return False
+        try:
+            key = f"{host.namespace}:{uuid.uuid4().hex}"
+            turn = AssetTurn.protected_turn(run.run_id, key)
+            chat = app.store.load_for_access(
+                self.identity, run.chat_id, default_allow=app._default_allow()
+            )
+            if (
+                chat is None
+                or chat.kind != CHAT_KIND
+                or chat.asset_id != run.chat_id
+                or app._editor.read_only
+                or not app._editor._dashboard_authorized(chat, "edit")
+                or any(old.id == turn.id or old.run == turn.id for old in chat.turns)
+            ):
+                return False
+            ref = ProtectedRef(run.chat_id, run.run_id, key)
+            if _sync_result(host.save(ref, run, answer)) is not True:
+                return False
+        except Exception:
+            # The host may be offline. Keep the answer ephemeral, without logging its text.
+            return False
+        try:
+            if not still_allowed():
+                self.delete(ref)
+                return False
+            chat._expected_metadata = chat._metadata()
+            revision = chat.revision
+            chat.turns.append(turn)
+            app.store.save_asset(chat)
+        except Exception:
+            self.delete(ref)
+            return False
+        current = app._current_dashboard
+        if (
+            current is not None
+            and current.asset_id == run.chat_id
+            and current.revision == revision
+        ):
+            current.revision = chat.revision
+        ops = app._editor.explore_feed.explorations
+        if ops is not None and (exploration := ops.explorations().get(run.chat_id)):
+            exploration.protected_count = len(chat.protected_turns())
+        return True
+
+    async def _resolve(self, ref, followup):
+        host = self.policy.protected
+        if ref is None or host is None:
+            return None
+        try:
+            result = await resolve(host.resolve(ref, followup))
+        except Exception:
+            # Denials, missing records and host errors look the same to the reader.
+            return None
+        if (
+            isinstance(result, ResolvedTurn)
+            and result.reference is ref
+            and isinstance(result.question, str)
+            and isinstance(result.answer, PrivateAnswer)
+            and isinstance(result.answer.text, str)
+            and (result.answer.view is None or isinstance(result.answer.view, Viewable))
+        ):
+            return result
+        return None
+
+    async def _authorized(self, session, followup, current):
+        app = session.app
+        chat_id = app._open_chat_id()
+        if (
+            not chat_id
+            or session._workspace != chat_id
+            or not current()
+            or not app._assistant_still_allowed()
+        ):
+            return []
+        refs = self.references(app, chat_id)
+        if not refs:
+            return []
+        results = []
+        for ref in refs:
+            if not current():
+                return []
+            results.append(await self._resolve(ref, followup))
+        # Never publish partial results while another lookup is pending.
+        if (
+            not current()
+            or app._open_chat_id() != chat_id
+            or not app._assistant_still_allowed()
+            or refs != self.references(app, chat_id)
+        ):
+            return []
+        return results
+
+    def restore(self, session):
+        self.hide_restored()
+        feed = session.app._editor.explore_feed
+        doc = pn.state.curdoc
+        if (
+            not self.policy.protected
+            or not feed._protected.objects
+            or not session.explore_runner
+            or doc is None
+            or doc.session_context is None
+        ):
+            return
+        self._feed = feed
+        generation = self._generation
+        chat_id = session._workspace
+
+        def current():
+            return (
+                self._generation == generation
+                and session._workspace == chat_id
+                and not session.app._access_ended
+                and session.app._identity == self.identity
+                and session.app._chat_turns is self
+                and doc.session_context is not None
+            )
+
+        async def display():
+            if not current():
+                return
+            self._restoring = asyncio.current_task()
+            try:
+                results = await self._authorized(session, None, current)
+                if not results:
+                    return
+                views = []
+                for result in results:
+                    if result is None:
+                        views.append(feed.unavailable_turn())
+                        continue
+                    objects = [
+                        _question(result.question),
+                        pn.ui.Typography(
+                            "Private", variant="caption", sx={"color": "text.secondary"}
+                        ),
+                        untrusted_markdown(result.answer.text, sizing_mode="stretch_width"),
+                    ]
+                    if result.answer.view is not None:
+                        objects.append(result.answer.view)
+                    views.append(pn.ui.Column(*objects, sizing_mode="stretch_width", min_width=0))
+                if current():
+                    feed._protected.objects = views
+            finally:
+                if self._restoring is asyncio.current_task():
+                    self._restoring = None
+
+        pn.state.execute(display, schedule=True)
 
     def scope(self, asset) -> tuple[DataChip, ...]:
         if asset is not None and asset.asset_id in self.scopes:
@@ -238,8 +555,22 @@ class ChatTurns:
         self.clear()
         self.scopes[chat_id] = tuple(DataChip.coerce(chip) for chip in chips)
 
+    def hide_restored(self):
+        self._generation += 1
+        if self._saved_in_slot:
+            # Reopening Explore will authorize this turn again with the others.
+            self.slots["explore"].param.update(objects=[], visible=False)
+            self._saved_in_slot = False
+        if self._restoring is not None:
+            self._restoring.cancel()
+            self._restoring = None
+        if self._feed is not None:
+            feed, self._feed = self._feed, None
+            feed._protected.objects = [feed.unavailable_turn() for _ in feed._protected.objects]
+
     def clear(self, *_):
         """Invalidate first: an agent or finalizer might finish despite cancellation."""
+        self.hide_restored()
         for surface in self.slots:
             self.cancel(surface)
             self.slots[surface].param.update(objects=[], visible=False)
@@ -284,11 +615,13 @@ class ChatTurns:
             prompt,
         )
         slot = self.slots.get(surface)
+        if surface == "explore":
+            self._saved_in_slot = False
         if slot is not None:
             slot.param.update(objects=[], visible=False)
         decision = None
         try:
-            decision = self.policy.begin(run)
+            decision = _sync_result(self.policy.begin(run))
             if decision is PUBLIC:
                 runner.deps.public_scope = run.scope
                 kwargs["run_id"] = run.run_id
@@ -296,9 +629,6 @@ class ChatTurns:
                     return await runner._run_request(prompt, answering, kwargs)
                 finally:
                     runner.deps.public_scope = ()
-            if inspect.iscoroutine(decision):
-                decision.close()
-                raise TypeError("ChatPolicy.begin must be synchronous.")
             if not isinstance(decision, PrivateRun) or slot is None or answering is not None:
                 raise PermissionError
             if note:
@@ -315,7 +645,7 @@ class ChatTurns:
             app._notify("error", runner._last_refusal)
         finally:
             try:
-                self.policy.cleanup(run)
+                _sync_result(self.policy.cleanup(run))
             except Exception:
                 # Even cleanup errors can contain tool arguments.
                 self.clear()
@@ -332,16 +662,13 @@ class ChatTurns:
                 self._active.get(run.surface) is task
                 and not app._access_ended
                 and run.identity == app._identity
+                and app._chat_turns is self
                 and run.chat_id == session._workspace
                 and run.scope == self.scope(app._current_dashboard)
                 and app._assistant_still_allowed()
             )
 
-        question = untrusted_markdown(
-            run.question,
-            sizing_mode="stretch_width",
-            styles={"text-align": "right", "overflow-wrap": "anywhere"},
-        )
+        question = _question(run.question)
         label = pn.ui.Typography(
             "Private · Not saved", variant="caption", sx={"color": "text.secondary"}
         )
@@ -365,11 +692,24 @@ class ChatTurns:
             if budget := session.budget(run.model_id):
                 caps.append(budget)
             # AgentRunner publishes the prompt before streaming, keeps tool traces and
-            # logs provider exceptions. Consume the stream here instead, with no history.
+            # logs provider exceptions. Keep approved history local to this request.
+            history = []
+            if decision.reuse is True and run.surface == "explore" and self.policy.protected:
+                for prior in await self._authorized(session, run, still_allowed):
+                    if prior is not None:
+                        history.extend(
+                            [
+                                ModelRequest(parts=[UserPromptPart(prior.question)]),
+                                ModelResponse(parts=[TextPart(prior.answer.text)]),
+                            ]
+                        )
+                if not still_allowed():
+                    return
             output = None
             async with decision.agent.run_stream_events(
                 run.question,
                 deps=run,
+                message_history=history or None,
                 run_id=run.run_id,
                 model=model,
                 model_settings=options.get("model_settings", app.agent_model_settings),
@@ -396,8 +736,12 @@ class ChatTurns:
                 if not isinstance(answer.view, Viewable):
                     raise TypeError
                 objects.append(answer.view)
-            slot.objects = objects
-            published = True
+            if self._save(app, run, answer, still_allowed):
+                self._saved_in_slot = True
+                label.object = "Private"
+            if still_allowed():
+                slot.objects = objects
+                published = True
         finally:
             if self._active.pop(run.surface, None) is task and not published:
                 slot.param.update(objects=[], visible=False)
