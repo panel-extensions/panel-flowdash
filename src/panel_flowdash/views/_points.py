@@ -15,6 +15,7 @@ import pandas as pd
 import panel as pn
 
 from panel_flowdash.geometry import Box, Circle, simplify_lasso
+from panel_flowdash.projection import Projection
 from panel_flowdash.queryable import NarwhalsQueryable, Predicate, _unwrap_scalar, queryable_frame
 from panel_flowdash.selection import Selection, from_geometry
 
@@ -76,11 +77,32 @@ def _mercator(lon, lat):
     )
 
 
+def _cartesian_state(x, y):
+    valid = np.isfinite(x) & np.isfinite(y)
+    if not valid.any():
+        return {"target": [0, 0, 0], "zoom": 0}
+    x, y = x[valid], y[valid]
+    span = max(np.ptp(x) / 400, np.ptp(y) / 240)
+    return {
+        "target": [float(x.min() + x.max()) / 2, float(y.min() + y.max()) / 2, 0],
+        "zoom": -math.log2(span) if span else 0,
+    }
+
+
+def _finite_number(value):
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # JSON integers can exceed the float64 range.
+        return False
+
+
 def _finite_pair(values):
     if (
         not isinstance(values, (list, tuple))
         or len(values) != 2
-        or not all(math.isfinite(v) for v in values)
+        or not all(map(_finite_number, values))
     ):
         raise ValueError("Expected two finite coordinates.")
     return tuple(values)
@@ -112,6 +134,7 @@ class PointData:
         self.queryable = NarwhalsQueryable(frame)
         schema = self.queryable.schema()
         self.position = position
+        self.cartesian = layer.get("coordinates") == "cartesian"
         self.key = layer.get("key")
         self.category = layer.get("category")
         self.frame = frame
@@ -151,9 +174,10 @@ class PointData:
         if mode == "resident" and size > _CLIENT_BYTES:
             raise ValueError("Points exceed the browser memory cap. Use auto or server mode.")
         self.server = mode == "server" or size > _CLIENT_BYTES
-        self.service = (
-            ds.AggregationService(*_mercator(lon, lat), categories) if self.server else None
-        )
+        self.service = None
+        if self.server:
+            coords = (lon, lat) if self.cartesian else _mercator(lon, lat)
+            self.service = ds.AggregationService(*coords, categories)
 
     def _select(self, predicates):
         tests = []
@@ -165,7 +189,7 @@ class PointData:
                 tests.append({"where": p.field, "op": "gt", "args": [pd.NaT.value]})
             if p.op == "within":
                 if p.fields != self.position:
-                    raise ValueError("The lasso must use the map's longitude and latitude fields.")
+                    raise ValueError("The lasso must use the map's coordinate fields.")
                 shape = p.values[0]
                 if isinstance(shape, Box):
                     tests.append({"box": [shape.x0, shape.x1, shape.y0, shape.y1]})
@@ -289,6 +313,9 @@ class PointData:
         return self.service.encode(counts, req)
 
     def click(self, lon, lat, zoom, source):
+        """Return None for malformed clicks, distinct from a click that clears the selection."""
+        if not all(map(_finite_number, (lon, lat, zoom))) or not -50 <= zoom <= 50:
+            return None
         x, y = self.position
         if self.key:
             rows = self.index.nearest(lon, lat, 1)
@@ -298,8 +325,11 @@ class PointData:
             if value is None or (isinstance(value, float) and not math.isfinite(value)):
                 return Selection(source=source)
             return Selection((Predicate(self.key, "in", (value,)),), source)
-        dx = 180 / (512 * 2**zoom)
-        dy = dx * math.cos(math.radians(lat))
+        if self.cartesian:
+            dx = dy = 0.5 / 2**zoom
+        else:
+            dx = 180 / (512 * 2**zoom)
+            dy = dx * math.cos(math.radians(lat))
         return from_geometry(
             {
                 "type": "tap",
@@ -338,6 +368,20 @@ class PointData:
         return Selection((Predicate(x, "within", (shape,), y=y),), source)
 
 
+class _CartesianPane(DeckGL):
+    """Use the deck.gl runtime FlowDash already loaded for ordinary maps."""
+
+    def _get_properties(self, doc):
+        props = super()._get_properties(doc)
+        source = Path(__file__).with_name("_cartesian.js").read_text(encoding="utf-8")
+        props.update(esm=source, bundle=None, css_bundle=None, importmap={})
+        return props
+
+
+# Keep panel-deckgl's typed binary sources instead of Panel's auto-generated model.
+_CartesianPane._data_model = DeckGL._data_model
+
+
 class PointMap:
     """One channel and one column cache for the lifetime of a map pane."""
 
@@ -355,14 +399,25 @@ class PointMap:
         module = _layer_module(os.environ.get("FLOWDASH_DATASHADER_BUNDLE", ""))
         layer = spec["layers"][0]
         fields = deckgl_fields(spec)
-        if view.editor is not None and "selectionFields" not in layer:
+        position = position_columns(spec)
+        meta = schema.get(position[0])
+        projection = meta.attrs.get("projection") if meta else None
+        self.projected = isinstance(projection, Projection) and projection.position == position
+        if self.projected:
+            if "key" in layer and layer["key"] != projection.key:
+                raise ValueError(f"Use the projection's row key {projection.key!r} or omit key.")
+            layer = dict(layer, coordinates="cartesian", key=projection.key)
+            fields.add(projection.key)
+            if "selectionFields" not in layer:
+                # Charts may be added after this map. The projection is already bounded.
+                fields.update(c for c, m in schema.items() if m.kind != "other")
+        elif view.editor is not None and "selectionFields" not in layer:
             for peer in view.editor._component_instances.values():
                 if peer is not view and isinstance(peer, ChartView) and "selection" in peer.param:
                     fields.update(peer.spec_fields(peer.spec))
         for selection in view._linked_selections:
             fields.update(selection.fields)
         columns = [c for c in schema if c in fields]
-        position = position_columns(spec)
         if not columns:
             raise ValueError("DatashaderLayer needs longitude and latitude columns.")
         # Coordinates become float64; category codes and narrow measures need less room.
@@ -398,7 +453,20 @@ class PointMap:
             chip.on_click(lambda _, label=label: self._legend(label))
             controls.append(chip)
         state = spec.get("initialViewState")
-        if not state:
+        if self.data.cartesian:
+            spec = dict(
+                spec,
+                mapStyle=None,
+                views=[
+                    {
+                        "@@type": "OrthographicView",
+                        "flipY": False,
+                        "controller": spec.get("controller", True),
+                    }
+                ],
+            )
+            state = _cartesian_state(*(self.data.columns[c] for c in position))
+        elif not state:
             # The ordinary fit helper converts every coordinate to a Python scalar.
             sample = frame[:: max(1, len(frame) // 5000)]
             state = fit_view_state(spec, sample) or dict(WORLD_VIEW)
@@ -406,12 +474,16 @@ class PointMap:
             "@@type": "DatashaderLayer",
             "id": "points",
             "server": self.data.server,
+            "coordinates": layer.get("coordinates", "lnglat"),
             "labels": [str(i) for i in range(len(self.data.categories))],
             "colors": list(_COLORS[: len(self.data.categories)]),
         }
         if not self.data.server:
             rendered["data"] = {"length": len(frame), "attributes": self.data.attributes}
-        self.pane = DeckGL(
+        pane = _CartesianPane if self.data.cartesian else DeckGL
+        if self.data.cartesian and view.editor is None:
+            pn.extension("deckgl")
+        self.pane = pane(
             {
                 **spec,
                 "layers": [rendered],
@@ -425,9 +497,13 @@ class PointMap:
         )
         self.pane.on_layer_msg("points", self._message)
         self.pane.on_click(self._click)
+        header = [pn.ui.FlexBox(*controls, align_items="center", margin=0)]
+        if self.projected:
+            header.append(pn.ui.Typography(projection.note, variant="caption", margin=(2, 6)))
+        if not self.data.cartesian:
+            header.append(WebGLGuard(margin=0))
         self.layout = pn.ui.Column(
-            pn.ui.FlexBox(*controls, align_items="center", margin=0),
-            WebGLGuard(margin=0),
+            *header,
             self.pane,
             margin=0,
             sizing_mode="stretch_both",
@@ -447,11 +523,15 @@ class PointMap:
         )
 
     def _click(self, event):
-        if self.tool.value == "Pan" and event.coordinate:
-            zoom = self.pane.view_state.get(
-                "zoom", self.pane.object["initialViewState"].get("zoom", 0)
-            )
-            self._publish(self.data.click(*event.coordinate[:2], zoom, self.view.node_id()))
+        coords = event.coordinate
+        if self.tool.value != "Pan" or not isinstance(coords, (list, tuple)) or len(coords) < 2:
+            return
+        zoom = self.pane.view_state.get(
+            "zoom", self.pane.object["initialViewState"].get("zoom", 0)
+        )
+        selection = self.data.click(*coords[:2], zoom, self.view.node_id())
+        if selection is not None:
+            self._publish(selection)
 
     def _tool(self, *_):
         tool = self.tool.value.lower() if self.tool.value != "Pan" else None
@@ -467,7 +547,14 @@ class PointMap:
             self._tool()
             self._send_overlay()
         elif kind == "geometry":
-            self._publish(self.data.geometry(msg, self.view.node_id()))
+            selection = self.data.geometry(msg, self.view.node_id())
+            if self.projected and not selection.empty:
+                # Peers have the row key but usually not the projected coordinates.
+                rows = self.data._select(selection.predicates).to_indices()
+                values = self.data.frame[self.data.key].to_numpy()[rows]
+                predicate = Predicate(self.data.key, "in", tuple(map(_unwrap_scalar, values)))
+                selection = Selection((predicate,), selection.source)
+            self._publish(selection)
         elif kind == "aggregate" and self.data.server:
             if not isinstance(msg.get("token"), int):
                 return

@@ -32,6 +32,7 @@ from panel_flowdash import (
 from panel_flowdash.agent.ops import DashboardOps
 from panel_flowdash.export.build import FAILED_TEXT, ExportContext
 from panel_flowdash.export.document import Placeholder
+from panel_flowdash.projection import EmbedAndProject
 from panel_flowdash.registry import register
 from panel_flowdash.views.deckgl import (
     BASEMAPS,
@@ -289,6 +290,7 @@ class TestDatashaderLayer:
         "extra",
         [
             {"mode": "unknown"},
+            {"coordinates": "unknown"},
             {"key": "id"},
             {"category": "missing"},
             {"category": "lon"},
@@ -302,6 +304,31 @@ class TestDatashaderLayer:
     def test_validate_point_spec(self, extra):
         with pytest.raises(ValueError):
             check_deckgl({"layers": [{**self.layer, **extra}]}, list(_geo_points_df()))
+
+    @pytest.mark.parametrize(
+        "options",
+        [
+            {"mapStyle": BASEMAPS["dark"]},
+            {"views": [{"@@type": "MapView"}]},
+            {"initialViewState": {"zoom": 2}},
+        ],
+    )
+    def test_cartesian_points_reject_geographic_settings(self, options):
+        layer = dict(self.layer, coordinates="cartesian")
+        with pytest.raises(ValueError, match="Cartesian points"):
+            check_deckgl({"layers": [layer], **options}, list(_geo_points_df()))
+
+    def test_projection_takes_precedence_over_lon_lat(self, point_spec):
+        rows = EmbedAndProject(
+            data=_geo_points_df(), method="pca", row_key="unused_col"
+        ).projected()
+        spec = deckgl_default(rows.schema())
+        layer = spec["layers"][0]
+        assert layer["coordinates"] == "cartesian"
+        assert layer["getPosition"] == "@@=[x, y]"
+        layer["key"] = "state"
+        view = DeckGL(data=rows, spec=spec)
+        assert "row key 'unused_col'" in view._error
 
     def test_no_other_layers_or_row_tooltips(self):
         for spec in (
@@ -402,6 +429,27 @@ class TestDatashaderLayer:
         view.data = None
         assert view._points is view._pane is None
 
+    @pytest.mark.parametrize("key", [None, "id"])
+    def test_cartesian_server_uses_source_units_for_counts_and_clicks(self, key):
+        import datashader_rs as ds
+
+        from panel_flowdash.views._points import PointData
+
+        rows = pl.DataFrame({"x": [1, 2], "y": [3, 4], "id": [10, 20]})
+        layer = dict(coordinates="cartesian", mode="server", key=key)
+        data = PointData(nw.from_native(rows), ("x", "y"), layer)
+        request = dict(id=1, width=8, height=8, x_range=(0, 3), y_range=(2, 5))
+        counts, _ = ds.decode_aggregate(data.aggregate(request, False))
+        assert counts.sum() == 2
+        click = data.click(1, 3, 2, "map")
+        if key:
+            assert click == Selection((Predicate("id", "in", (10,)),), "map")
+        else:
+            assert click.predicates == (
+                Predicate("x", "range", (0.875, 1.125), "left"),
+                Predicate("y", "range", (2.875, 3.125), "left"),
+            )
+
     def test_overlay_arriving_after_clear(self, point_spec):
         view = DeckGL(data=_geo_points_df(), spec=point_spec)
         points = view._points
@@ -414,6 +462,30 @@ class TestDatashaderLayer:
         reply.assert_called_once_with(
             {"kind": "aggregate", "token": 1, "error": "No active selection for overlay."}
         )
+
+    def test_malformed_click_does_not_replace_selection(self, point_spec):
+        view = DeckGL(data=_geo_points_df(), spec=point_spec)
+        points = view._points
+        points._click(SimpleNamespace(coordinate=[-97.7, 30.3, 0]))
+        selected = view.selection
+        assert selected.predicates == (Predicate("unused_col", "in", ("u1",)),)
+        for coordinate in (
+            None,
+            {},
+            [1],
+            [True, 1],
+            [np.nan, 0],
+            [1, np.inf],
+            [1, "2"],
+            [10**400, 0],
+        ):
+            points._click(SimpleNamespace(coordinate=coordinate))
+            assert view.selection is selected
+        points.data.key = None
+        for zoom in (None, "2", False, np.inf, np.nan, 10000, -10000):
+            points.pane.view_state = {"zoom": zoom}
+            points._click(SimpleNamespace(coordinate=[-74, 40.7]))
+            assert view.selection is selected
 
     def test_invalid_messages_do_not_publish_predicates(self, point_spec):
         view = DeckGL(data=_geo_points_df(), spec=point_spec)

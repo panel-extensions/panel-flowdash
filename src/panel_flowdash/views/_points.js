@@ -97,7 +97,7 @@ export default (imports) => {
       const {channel, base, overlay, tool} = this.state
       const {data, labels, colors} = this.props
       const options = {
-        x: 'x', y: 'y', coordinates: 'lnglat', dynspread: true,
+        x: 'x', y: 'y', coordinates: this.props.coordinates, dynspread: true,
         agg: labels.length ? 'count_cat' : 'count', shading: labels.length ? 'predominance' : 'mix',
         category: labels.length ? 'cat' : null, categories: labels, color_key: colors,
         server_color_sum_categories: null,
