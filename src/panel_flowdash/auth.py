@@ -42,6 +42,8 @@ from urllib.parse import quote, urlencode, urlsplit
 
 import panel as pn
 from bokeh.server.auth_provider import AuthProvider
+from panel.auth import decode_token
+from tornado.web import decode_signed_value
 
 from panel_flowdash._request import parse_ip, real_request, request_header, socket_peer
 from panel_flowdash.secret_store import SecretError, is_secret, resolve_secret
@@ -1141,11 +1143,15 @@ def _raw_cookie_value(cookies: Any, name: str) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def _decode_id_token(signed: bytes) -> dict[str, Any]:
+    if pn.state.encryption is not None:
+        signed = pn.state.encryption.decrypt(signed)
+    decoded = decode_token(signed.decode("utf-8"))
+    return decoded if isinstance(decoded, dict) else {}
+
+
 def _handler_user_info(handler: Any) -> dict[str, Any]:
     """Decode Panel's signed (and optionally encrypted) ``id_token`` cookie on *handler*."""
-    from panel.auth import decode_token
-    from tornado.web import decode_signed_value
-
     request = getattr(handler, "request", None)
     cookies = getattr(request, "cookies", None)
     if not cookies:
@@ -1170,16 +1176,9 @@ def _handler_user_info(handler: Any) -> dict[str, Any]:
         return {}
     try:
         signed = decode_signed_value(cookie_secret, "id_token", raw_id_token, max_age_days=max_age)
-        if not signed:
-            return {}
-        if pn.state.encryption is not None:
-            token_str = pn.state.encryption.decrypt(signed).decode("utf-8")
-        else:
-            token_str = signed.decode("utf-8")
-        decoded = decode_token(token_str)
+        return _decode_id_token(signed) if signed else {}
     except Exception:
         return {}
-    return decoded if isinstance(decoded, dict) else {}
 
 
 @functools.cache
@@ -1377,10 +1376,32 @@ def resolve_identity(
     if str(oauth_user or "").strip().lower() in ("", ANONYMOUS_USER, "guest"):
         oauth_user = None
 
+    return _identity_from_login(
+        oauth_user,
+        dict(pn.state.user_info or {}),
+        auth_config,
+        request=request,
+        trusted_proxies=trusted_proxies,
+        gate=gate,
+        with_directory=with_directory,
+    )
+
+
+def _identity_from_login(
+    oauth_user: str | None,
+    user_info: dict[str, Any],
+    auth_config: AuthConfig,
+    *,
+    request: Any,
+    trusted_proxies: Iterable[str],
+    gate: Any = None,
+    with_directory: bool = True,
+    strict: bool = False,
+) -> Identity:
+    """Apply the same group policy to a Panel session and a verified HTTP login."""
     system_user = None if oauth_user or pn.config.oauth_provider else _system_user()
     user = oauth_user or system_user or ANONYMOUS_USER
 
-    user_info = dict(pn.state.user_info or {})
     raw_idp_groups = _groups_from_claims(user_info, auth_config.group_claims)
     graph: set[str] = set()
     if "groups" in auth_config.group_claims and _has_entra_group_overage(user_info):
@@ -1429,6 +1450,8 @@ def resolve_identity(
             # Taken once: the callback may give an iterator.
             extra = frozenset(auth_config.resolve_groups(identity) or ())
         except Exception:
+            if strict:
+                raise
             logger.exception("resolve_groups callback failed")
             extra = frozenset()
         if extra:
@@ -1444,7 +1467,12 @@ def resolve_identity(
         from panel_flowdash.users import installed_gate
 
         gate = gate if gate is not None else installed_gate()
-        directory = gate.groups_for(user_info, oauth_user) if gate is not None else frozenset()
+        directory: frozenset[str] = frozenset()
+        if gate is not None:
+            if strict:
+                directory = gate.groups_for(user_info, oauth_user, strict=True)
+            else:
+                directory = gate.groups_for(user_info, oauth_user)
         if directory:
             identity = dataclasses.replace(
                 identity,

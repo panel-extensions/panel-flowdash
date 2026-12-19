@@ -44,6 +44,90 @@ anything other machines can reach is covered in
 
 ---
 
+## Identify a user in a Tornado handler
+
+A route you add to Panel's `extra_patterns` runs outside the app's document.
+Use `RequestIdentityResolver` to check the browser's Panel OAuth login on each
+request. Create one resolver per project after `build_routes` installs its
+sign-in gate. Bind only sessions that reached the authenticated app factory.
+
+This example assumes Panel OAuth is already configured, with a cookie secret
+unique to this deployment. The project keeps its group rules in the project
+file. If you also set rules in code or trust a proxy for groups, pass the same
+live configuration and `trusted_proxies` as the app.
+
+```python
+from pathlib import Path
+
+import panel as pn
+from tornado.web import RequestHandler
+
+from panel_flowdash import RequestIdentityResolver
+from panel_flowdash.app import FlowDashApp
+from panel_flowdash.permissions import effective_auth_config, project_permissions
+from panel_flowdash.project import PROJECT_FILE
+from panel_flowdash.users import installed_gate
+
+project = Path("my_project").resolve()
+prefix = "/team"
+routes = FlowDashApp.build_routes(project, url_prefix=prefix)
+factory = routes["/"]
+
+
+def current_auth():
+    rules = project_permissions(project / PROJECT_FILE, strict=True)
+    return effective_auth_config(None, rules, ())
+
+
+logins = RequestIdentityResolver(installed_gate(), get_auth_config=current_auth)
+
+
+def app():
+    view = factory()
+    if isinstance(view, FlowDashApp):
+        logins.bind_session(pn.state.curdoc.session_context, view.identity)
+    return view
+
+
+class FinanceStatus(RequestHandler):
+    def get(self):
+        identity = logins.resolve(self)
+        self.set_header("Cache-Control", "private, no-store")
+        if identity is None or "finance" not in identity.groups:
+            self.set_status(403)
+            self.finish()
+            return
+        self.finish({"available": True})
+
+
+pn.serve({"/": app}, prefix=prefix, subpaths=True,
+         extra_patterns=[(r"/finance/status", FinanceStatus)])
+```
+
+Bokeh adds the prefix once. The browser requests `/team/finance/status`.
+The handler needs no current document. The resolver checks the signed login
+and claims against a live bound session, then reads membership and groups
+again. Admin privileges don't override a refusal. A missing, expired or
+unbound login returns `None`, even on loopback. Basic auth, guest access and
+custom providers are unsupported. Keep the app and handler on the same
+process, with signed Bokeh sessions. A new login needs a new app session.
+
+Panel logout clears the cookies. If you implement logout yourself, call
+`logins.revoke(self)` before clearing them to drop all tabs of that login
+immediately. A binding otherwise lasts until its last session ends or the
+credentials expire. Panel's built-in logout doesn't notify the resolver.
+
+Check resource access separately for each GET, HEAD and range request. For
+callbacks, also verify the origin, one-use state and a browser nonce against
+the project and initiating user. Tornado's default access log includes the
+query string. Set the application's `log_function` to log only the method,
+path and status, and configure the reverse proxy to omit query strings too.
+
+The built-in MCP routes also check cookie and token expiry. Their local
+mode without sign-in is unchanged and doesn't apply to host handlers.
+
+---
+
 ## Rules: allow and deny
 
 Both pages and dashboards share the same four rule fields (dashboards add two
