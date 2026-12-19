@@ -20,6 +20,8 @@
     "TileDrag": "ui/tile_drag.js"
   },
   "Explore": {
+    "ChatInspector": "ui/chat_inspector.js",
+    "ComposerAction": "ui/composer_action.js",
     "DropSlot": "drop_slot.js",
     "SlotBridge": "ui/slot_bridge.js"
   },

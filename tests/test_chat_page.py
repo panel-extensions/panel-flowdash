@@ -755,6 +755,19 @@ def test_the_outline_lists_answers_and_reports_the_one_picked():
     assert picked == [{"label": "Capacity", "key": "a"}] and outline.active == 0
 
 
+def test_the_scope_chip_uses_the_icon_of_a_single_selection():
+    file = DataChip("file", "Report", kind="file", icon="description")
+    quote = DataChip("part", "Opening", kind="excerpt", icon="format_quote")
+    chip = ScopeChip(scope=[file])
+    assert chip.button.icon == "description"
+    chip.scope = [quote]
+    assert chip.button.icon == "format_quote"
+    chip.scope = [file, quote]
+    assert chip.button.icon == "dataset"
+    chip.scope = [DataChip("table", "Sales")]
+    assert chip.button.icon == "dataset"
+
+
 def test_the_scope_chip_adds_and_takes_out_data():
     changes = []
     turbines, windfarm = DataChip("t", "turbines"), DataChip("w", "windfarm")

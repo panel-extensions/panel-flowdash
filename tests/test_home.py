@@ -219,6 +219,19 @@ class TestScope:
         assert SCOPE_SETTING not in stored.settings
         assert chat_scope(stored) == []
 
+    def test_mixed_chip_kinds_and_legacy_scope_round_trip(self, store):
+        chat = store.create_asset("alice", "Q", kind=CHAT_KIND)
+        chips = [
+            DataChip("table", "Sales"),
+            DataChip("file", "Report", kind="file", icon="description"),
+            DataChip("quote", "Summary", kind="excerpt", icon="format_quote"),
+        ]
+        set_chat_scope(chat, chips)
+        assert chat.settings[SCOPE_SETTING][0] == {"id": "table", "label": "Sales"}
+        store.save_asset(chat)
+        assert chat_scope(store._load_any(chat.asset_id)) == chips
+        assert DataChip.coerce({"id": "a", "kind": 3, "icon": " "}) == DataChip("a", "a")
+
     def test_a_dashboard_or_nothing_has_no_scope(self, store):
         assert chat_scope(None) == []
         assert chat_scope(store.create_asset("alice", "Fleet")) == []

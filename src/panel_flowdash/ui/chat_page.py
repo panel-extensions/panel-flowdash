@@ -16,11 +16,13 @@ from datetime import UTC, datetime
 
 import panel as pn
 import param
+from panel.custom import Child
 from panel.viewable import Viewer
+from panel_splitjs import HSplit
 
 from panel_flowdash.home import DataChip
 from panel_flowdash.ui.chips import chip_sx
-from panel_flowdash.ui.compiled import stylesheet
+from panel_flowdash.ui.compiled import AssetSheet, CompiledJSComponent, stylesheet
 from panel_flowdash.ui.menus import menu_stylesheets
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.tokens import BREAKPOINTS, WIDTH, px
@@ -233,6 +235,8 @@ class ChatBar(Viewer):
 class ChatOutline(Viewer):
     """The chat's answers, listed to the right of the reading column, with the one in view marked."""
 
+    folded = param.Boolean(default=False, doc="Give the inspector the outline's space.")
+
     items = param.List(default=[], doc="Dicts with a ``label``, an ``icon`` and a ``key``.")
 
     active = param.Integer(default=None, allow_None=True, doc="The index of the answer in view.")
@@ -259,7 +263,7 @@ class ChatOutline(Viewer):
         self._syncing = False
         self._sync()
 
-    @param.depends("items", "active", watch=True)
+    @param.depends("items", "active", "folded", watch=True)
     def _sync(self):
         self._syncing = True
         try:
@@ -275,7 +279,7 @@ class ChatOutline(Viewer):
                 self.list.active = active
         finally:
             self._syncing = False
-        self._layout.visible = len(self.items) > 1
+        self._layout.visible = not self.folded and len(self.items) > 1
 
     def _picked(self, event):
         if self._syncing or event.new is None:
@@ -290,6 +294,61 @@ class ChatOutline(Viewer):
     def __panel__(self):
         """Render it."""
         return self._layout
+
+
+class ComposerAction(CompiledJSComponent):
+    """Keep Enter on a host control from also submitting the composer's draft."""
+
+    control = Child(doc="The host's control next to the scope chip.")
+
+
+class ChatInspector(CompiledJSComponent):
+    """One host view, in the split on desktop and a modal sheet on a narrow screen."""
+
+    body = Child(doc="The slot for the current view.")
+
+    opened = param.Boolean(default=False, doc="Whether the inspector is showing.")
+
+    title = param.String(default="", doc="The visible and accessible name of the inspector.")
+
+    _asset_stylesheets = (AssetSheet("chat-inspector"),)
+
+    def __init__(self, row, close, **params):
+        super().__init__(
+            body=pn.ui.Column(sizing_mode="stretch_width", min_width=0, margin=0),
+            sizing_mode="stretch_both",
+            margin=0,
+            **params,
+        )
+        self._close = close
+        # Keep both children mounted even while closed. Moving the feed from a
+        # row into a split would re-create the composer and reset the chat log.
+        self.split = HSplit(
+            row,
+            self,
+            sizes=(62, 38),
+            min_size=(420, 300),
+            sizing_mode="stretch_both",
+            margin=0,
+            css_classes=["fd-chat-split"],
+            stylesheets=[stylesheet("split-gutter"), stylesheet("chat-split")],
+        )
+
+    def _cleanup(self, root=None):
+        super()._cleanup(root)
+        # Navigating away or retiring a session removes the page without
+        # necessarily loading a different asset into the editor.
+        if not self._models and self.opened:
+            self._close()
+
+    def _handle_msg(self, msg):
+        if not self.opened:
+            return
+        if msg == "close":
+            self._close()
+        elif isinstance(msg, int):
+            left = max(10, min(90, msg))
+            self.split.sizes = (left, 100 - left)
 
 
 class ScopeChip(Viewer):
@@ -339,6 +398,7 @@ class ScopeChip(Viewer):
         self.button.visible = bool(scope or self.offered)
         self.button.param.update(
             label=label,
+            icon=scope[0].icon if len(scope) == 1 and scope[0].icon else "dataset",
             items=items,
             description=f"This chat reads: {label}. Change what it reads",
             disabled=not items,

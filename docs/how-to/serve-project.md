@@ -255,6 +255,46 @@ for reaching the session's UI or state. The steps of an earlier
 session's answers are not stored, so a reopened chat shows its questions and
 answers without them.
 
+#### Show a view beside an answer
+
+To let someone inspect a source or attach a file without leaving the chat,
+configure the session's `ExploreFeed` before displaying it. For example, in
+an app factory, after creating `app`:
+
+```python
+import panel as pn
+
+feed = app.editor.explore_feed
+attach = pn.ui.IconButton(icon="attach_file", aria_label="Attach file", margin=0)
+
+
+def choose_file(event):
+    picker = pn.ui.FileInput(sizing_mode="stretch_width")
+    feed.open_inspector(picker, title="Attach file")
+
+
+attach.on_click(choose_file)
+feed.configure_chat(inspector=True, composer_action=attach)
+```
+
+The host handles the file and decides what goes into the next question.
+`composer_action` accepts a Panel control and appears only in writable chats.
+Either option works on its own. For example, a notice action can call
+`feed.open_inspector(view, title="Source")` without adding a composer button.
+
+The inspector takes the outline's place. Drag the divider or focus it and
+use the arrow keys to resize. In a narrow window the same view opens in a
+modal sheet. Close it with **Close inspector**, Escape inside the view, or
+`feed.close_inspector()`. Pass `on_open(view)` and `on_close()` callbacks to
+`configure_chat` to track replacements and release resources. Leaving the
+chat or ending the session clears the view. Create controls per session and
+check access before showing content, including after any asynchronous work.
+
+`DataChip` also accepts an optional host-defined `kind` and Material `icon`,
+for example `DataChip("may", "May", kind="file", icon="description")`.
+Both follow the chip in the chat's scope. A single selected chip shows its
+icon in the composer. Older chips keep the default data icon.
+
 ### From a chat to dashboards and reports
 
 A chat's answers are not on any dashboard or report until someone adds them.

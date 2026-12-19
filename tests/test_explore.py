@@ -2,17 +2,19 @@ import asyncio
 
 import panel as pn
 import pytest
+from panel.io.state import set_curdoc
 from panel_agents import RunState, events as ev
 from panel_agents.components.approval import ApprovalCard
 
 from panel_flowdash import register
-from panel_flowdash.asset_store import AssetItem, MemoryAssetStore
+from panel_flowdash.asset_store import CHAT_KIND, AssetItem, MemoryAssetStore
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.explore import EARLIER_AGENT, EARLIER_KIND, ExploreFeed
 from panel_flowdash.turns import agent_edits
 from panel_flowdash.ui.tokens import SURFACE_CARD
 
 from .test_agent_ops import COMPONENTS, _editor
+from .test_editor import _session_doc
 
 
 @register(page=False, component=True, title="Note", tags=["view"])
@@ -50,6 +52,67 @@ def _feed(editor, runner=None) -> ExploreFeed:
         feed.attach(runner)
     feed.shown = True
     return feed
+
+
+def test_inspector_stays_with_its_chat_and_releases_content_on_change(editor):
+    first = editor.store.create_asset("alice", "First", kind=CHAT_KIND)
+    second = editor.store.create_asset("alice", "Second", kind=CHAT_KIND)
+    editor.load(first.asset_id)
+    feed = _feed(editor, _Runner())
+    opened, closed = [], []
+    feed.configure_chat(
+        inspector=True, on_open=opened.append, on_close=lambda: closed.append(True)
+    )
+    view = pn.ui.TextInput(value="Private")
+    feed.open_inspector(view, title="Selection")
+    assert opened == [view]
+    assert feed.outline.folded
+    editor.load(first.asset_id)
+    assert not closed
+    editor.load(second.asset_id)
+    assert closed == [True]
+    assert not feed.outline.folded
+    assert not feed.inspector.body.objects
+    assert not feed.inspector.title
+    feed.close_inspector()
+    assert closed == [True]
+
+
+def test_end_of_session_discards_the_host_controls_and_open_view(editor):
+    chat = editor.store.create_asset("alice", "Notes", kind=CHAT_KIND)
+    editor.load(chat.asset_id)
+    feed = _feed(editor, _Runner())
+    doc, context = _session_doc()
+    closed = []
+    with set_curdoc(doc):
+        feed.configure_chat(
+            inspector=True,
+            composer_action=pn.ui.Button(label="Attach"),
+            on_close=lambda: closed.append(True),
+        )
+    feed.open_inspector(pn.ui.Markdown("First"))
+    feed.open_inspector(pn.ui.Markdown("Second"))
+    slot = feed.inspector.body
+    assert len(slot) == 1 and slot[0].object == "Second"
+    for callback in doc.session_destroyed_callbacks:
+        callback(context)
+    assert not slot.objects
+    assert closed == [True]
+    assert feed.inspector is None
+    assert feed.chat.footer_lead == [feed.scope_chip]
+
+
+def test_action_alone_keeps_the_chat_row_and_only_appears_in_chat(editor):
+    feed = _feed(editor, _Runner())
+    action = pn.ui.Button(label="Attach")
+    feed.configure_chat(composer_action=action)
+    assert not feed.chat.footer_lead
+    chat = editor.store.create_asset("alice", "Notes", kind=CHAT_KIND)
+    editor.load(chat.asset_id)
+    assert feed.inspector is None
+    assert feed._chat_row in feed.__panel__().objects
+    scope, attachment = feed.chat.footer_lead
+    assert scope is feed.scope_chip and attachment.control is action
 
 
 def _messages(feed, run_id):
