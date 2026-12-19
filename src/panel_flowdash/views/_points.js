@@ -13,7 +13,8 @@ export default (imports) => {
     // shadow roots that is the host, not the canvas that received the drag.
     _updateGestures() {
       super._updateGestures()
-      const canvas = this.context.deck.getCanvas()
+      const canvas = this._canvas()
+      if (!canvas) return
       const tool = this.props.selectionTool
       canvas.dataset.selectionTool = tool ?? 'pan'
       if (tool) canvas.style.setProperty('cursor', 'crosshair', 'important')
@@ -74,7 +75,9 @@ export default (imports) => {
           const rows = Selection.decode(new Uint8Array(buffers[0]), length).toIndices()
           const data = {}
           for (const [name, {value}] of Object.entries(attributes)) {
-            data[name] = value.constructor.from(rows, (i) => value[i])
+            const selected = new value.constructor(rows.length)
+            for (let i = 0; i < rows.length; i++) selected[i] = value[rows[i]]
+            data[name] = selected
           }
           overlay = {data}
         }
@@ -95,7 +98,7 @@ export default (imports) => {
       const {data, labels, colors} = this.props
       const options = {
         x: 'x', y: 'y', coordinates: 'lnglat', dynspread: true,
-        agg: labels.length ? 'count_cat' : 'count', shading: 'mix',
+        agg: labels.length ? 'count_cat' : 'count', shading: labels.length ? 'predominance' : 'mix',
         category: labels.length ? 'cat' : null, categories: labels, color_key: colors,
         server_color_sum_categories: null,
       }

@@ -18,6 +18,17 @@ from panel_flowdash.geometry import Box, Circle, simplify_lasso
 from panel_flowdash.queryable import NarwhalsQueryable, Predicate, _unwrap_scalar, queryable_frame
 from panel_flowdash.selection import Selection, from_geometry
 
+try:
+    import datashader_rs as ds
+    from datashader_rs.server import AggregateRequest
+
+    # panel.ui.DeckGL does not expose layer modules or binary channels.
+    from panel_deckgl import DeckGL
+except ModuleNotFoundError as exc:
+    if exc.name not in ("datashader_rs", "panel_deckgl"):
+        raise
+    raise ImportError("Install panel-flowdash[points] to use DatashaderLayer.") from None
+
 # Leave room for the rest of the document in Panel's initial WebSocket message.
 _CLIENT_BYTES = 16 << 20
 _COLUMN_BYTES = 4 << 30
@@ -48,7 +59,11 @@ def _layer_module(bundle: str) -> str:
         raise ValueError(
             "Set FLOWDASH_DATASHADER_BUNDLE to datashader-js's datashader-deckgl-wasm.min.mjs."
         )
-    url = _module_url(Path(bundle).read_bytes())
+    try:
+        source = Path(bundle).read_bytes()
+    except OSError:
+        raise ValueError("FLOWDASH_DATASHADER_BUNDLE could not be read.") from None
+    url = _module_url(source)
     adapter = Path(__file__).with_suffix(".js").read_text(encoding="utf-8")
     return _module_url(adapter.replace("datashader-js/deckgl", url).encode())
 
@@ -59,6 +74,16 @@ def _mercator(lon, lat):
         np.radians(lon) * radius,
         np.log(np.tan(np.radians(90 + np.clip(lat, -85.051129, 85.051129)) / 2)) * radius,
     )
+
+
+def _finite_pair(values):
+    if (
+        not isinstance(values, (list, tuple))
+        or len(values) != 2
+        or not all(math.isfinite(v) for v in values)
+    ):
+        raise ValueError("Expected two finite coordinates.")
+    return tuple(values)
 
 
 def _range_tests(p):
@@ -80,9 +105,12 @@ def _range_tests(p):
 class PointData:
     """Keep the spatial index in source units so a lasso means the same thing in SQL."""
 
-    def __init__(self, frame, position, layer):
-        import datashader_rs as ds
-
+    def __init__(self, frame, position, layer, *, schema_columns=None):
+        if missing := set(position) - set(frame.columns):
+            raise ValueError(f"Missing point coordinates: {', '.join(sorted(missing))}.")
+        self.schema_columns = set(frame.columns) if schema_columns is None else schema_columns
+        self.queryable = NarwhalsQueryable(frame)
+        schema = self.queryable.schema()
         self.position = position
         self.key = layer.get("key")
         self.category = layer.get("category")
@@ -97,8 +125,10 @@ class PointData:
             col = frame[name].to_numpy()
             if name in position:
                 col = np.ascontiguousarray(col, dtype=np.float64)
-            elif col.dtype.kind == "M" and name != self.category:
+            elif name != self.category and schema[name].kind in ("date", "datetime"):
                 self.temporal.add(name)
+                if col.dtype.kind != "M":
+                    col = pd.to_datetime(col).to_numpy()
                 col = col.astype("datetime64[ns]", copy=False).view(np.int64)
             elif name == self.category or col.dtype.kind not in "iuf":
                 values = pd.Categorical(col)
@@ -126,8 +156,6 @@ class PointData:
         )
 
     def _select(self, predicates):
-        import datashader_rs as ds
-
         tests = []
         bounds = {}
         for p in predicates:
@@ -201,13 +229,14 @@ class PointData:
                 continue
             missing = set(selection.fields) - self.columns.keys()
             if missing:
-                errors.update(
-                    {f: f"Include {f!r} in selectionFields to highlight it." for f in missing}
-                )
+                for field in missing:
+                    errors[field] = (
+                        f"Include {field!r} in selectionFields to highlight it."
+                        if field in self.schema_columns
+                        else f"its data has no column {field!r}"
+                    )
                 continue
-            prepared, skipped = NarwhalsQueryable(self.frame)._prepare_predicates(
-                selection.predicates
-            )
+            prepared, skipped = self.queryable._prepare_predicates(selection.predicates)
             if skipped:
                 errors.update({e.column: e.reason for e in skipped})
                 continue
@@ -222,9 +251,8 @@ class PointData:
 
     def aggregate(self, request, overlay):
         """Answer the layer's viewport request, never a client-supplied data query."""
-        import datashader_rs as ds
-        from datashader_rs.server import AggregateRequest
-
+        if overlay and self.mask is None:
+            raise ValueError("No active selection for overlay.")
         w, h = int(request["width"]), int(request["height"])
         if not (
             0 < w <= 16384
@@ -233,13 +261,14 @@ class PointData:
         ):
             raise ValueError("Point aggregate exceeds the pixel budget.")
         req = AggregateRequest(
-            x_range=tuple(map(float, request["x_range"])),
-            y_range=tuple(map(float, request["y_range"])),
+            x_range=_finite_pair(request["x_range"]),
+            y_range=_finite_pair(request["y_range"]),
             width=w,
             height=h,
             id=int(request["id"]),
             reduction="count_cat" if self.categories else "count",
             column="cat" if self.categories else None,
+            summary="predominance" if self.categories else None,
         )
         if not overlay or hasattr(self.service, "handle_overlay"):
             return self.service.handle(req, mask=self.mask if overlay else None)
@@ -266,6 +295,8 @@ class PointData:
             if not len(rows):
                 return Selection(source=source)
             value = _unwrap_scalar(self.frame[self.key][int(rows[0])])
+            if value is None or (isinstance(value, float) and not math.isfinite(value)):
+                return Selection(source=source)
             return Selection((Predicate(self.key, "in", (value,)),), source)
         dx = 180 / (512 * 2**zoom)
         dy = dx * math.cos(math.radians(lat))
@@ -281,15 +312,27 @@ class PointData:
 
     def geometry(self, msg, source):
         x, y = self.position
-        g = msg["geometry"]
-        if not g:
+        g = msg.get("geometry")
+        if not isinstance(g, dict) or g.get("type") not in ("box", "polygon"):
             return Selection(source=source)
-        if g["type"] == "box":
-            return Selection(
-                (Predicate(x, "range", g["x_range"]), Predicate(y, "range", g["y_range"])), source
+        try:
+            if g["type"] == "box":
+                return Selection(
+                    (
+                        Predicate(x, "range", sorted(_finite_pair(g["x_range"]))),
+                        Predicate(y, "range", sorted(_finite_pair(g["y_range"]))),
+                    ),
+                    source,
+                )
+            west, south, east, north = msg["bounds"]
+            shape = simplify_lasso(
+                g["polygon"],
+                _finite_pair((west, east)),
+                _finite_pair((south, north)),
+                *_finite_pair(msg["size"]),
             )
-        west, south, east, north = msg["bounds"]
-        shape = simplify_lasso(g["polygon"], (west, east), (south, north), *msg["size"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return Selection(source=source)
         if shape is None:
             return Selection(source=source)
         return Selection((Predicate(x, "within", (shape,), y=y),), source)
@@ -299,9 +342,6 @@ class PointMap:
     """One channel and one column cache for the lifetime of a map pane."""
 
     def __init__(self, view, spec, queryable, schema):
-        # panel.ui.DeckGL does not expose layer modules or binary channels.
-        from panel_deckgl import DeckGL
-
         from panel_flowdash.views.base import ChartView
         from panel_flowdash.views.deckgl import (
             BASEMAPS,
@@ -322,14 +362,23 @@ class PointMap:
         for selection in view._linked_selections:
             fields.update(selection.fields)
         columns = [c for c in schema if c in fields]
-        limit = _COLUMN_BYTES // (8 * len(columns))
+        position = position_columns(spec)
+        if not columns:
+            raise ValueError("DatashaderLayer needs longitude and latitude columns.")
+        # Coordinates become float64; category codes and narrow measures need less room.
+        row_bytes = 8 * len(position)
+        for name in set(columns) - set(position):
+            meta = schema[name]
+            narrow = meta.kind == "categorical" or meta.dtype in ("Float32", "Int32", "UInt32")
+            row_bytes += 4 if narrow else 8
+        limit = _COLUMN_BYTES // row_bytes
         frame = queryable_frame(queryable, columns=columns, limit=limit + 1)
         if len(frame) > limit or frame.estimated_size() > _COLUMN_BYTES:
             raise ValueError(
                 "Point columns exceed the memory cap. Filter the source or project fewer columns."
             )
         self.view = view
-        self.data = PointData(frame, position_columns(spec), layer)
+        self.data = PointData(frame, position, layer, schema_columns=set(schema))
         self.ready = False
         self.tool = pn.ui.RadioButtonGroup(
             options=["Pan", "Box", "Lasso"], value="Pan", size="small", margin=0
@@ -410,15 +459,24 @@ class PointMap:
 
     def _message(self, event):
         msg = event.msg
-        if msg["kind"] == "ready":
+        if not isinstance(msg, dict):
+            return
+        kind = msg.get("kind")
+        if kind == "ready":
             self.ready = True
             self._tool()
             self._send_overlay()
-        elif msg["kind"] == "geometry":
+        elif kind == "geometry":
             self._publish(self.data.geometry(msg, self.view.node_id()))
-        elif msg["kind"] == "aggregate" and self.data.server:
+        elif kind == "aggregate" and self.data.server:
+            if not isinstance(msg.get("token"), int):
+                return
             reply = {"kind": "aggregate", "token": msg["token"]}
             try:
+                if not isinstance(msg.get("overlay"), bool) or not isinstance(
+                    msg.get("request"), dict
+                ):
+                    raise ValueError("Invalid aggregate request.")
                 frame = self.data.aggregate(msg["request"], msg["overlay"])
             except (KeyError, TypeError, ValueError, OverflowError) as exc:
                 event.reply({**reply, "error": str(exc)})
@@ -436,7 +494,7 @@ class PointMap:
         own = self.view.selection
         if not own.empty and own not in selections:
             selections = (*selections, own)
-        previous = self.data.cache.keys()
+        previous = frozenset(self.data.cache)
         errors = self.data.highlight(selections)
         if self.ready and previous != self.data.cache.keys():
             self._send_overlay()

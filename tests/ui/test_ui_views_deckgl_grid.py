@@ -278,18 +278,28 @@ def test_datashaded_map_brush_and_legend(page, mode):
     )
     assert not deck._error
     errors = []
-    page.on("pageerror", errors.append)
+    page.on("pageerror", lambda err: errors.append(str(err)))
     serve_component(page, pn.ui.Column(deck, width=800, height=440))
     wait_until(lambda: deck._points.ready, page, timeout=10000)
     canvas = page.locator("canvas[data-selection-tool]").first
     box = stable_box(canvas, page)
     x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
 
-    def highlighted(side):
+    def cloud_strengths():
         rgb = np.asarray(Image.open(BytesIO(canvas.screenshot())).convert("RGB"))
-        # The two clouds are on opposite sides. Both must still be visible.
-        strength = [np.ptp(half, axis=2).sum() for half in np.array_split(rgb, 2, axis=1)]
-        return strength[side] > 2 * strength[1 - side] > 0
+        return [np.ptp(half, axis=2).sum() for half in np.array_split(rgb[50:-50], 2, axis=1)]
+
+    wait_until(lambda: all(cloud_strengths()), page)
+    unbrushed = cloud_strengths()
+
+    def highlighted(side):
+        # Compare each cloud with itself since the two hues differ in chroma.
+        strength = cloud_strengths()
+        other = 1 - side
+        return (
+            strength[side] >= 0.8 * unbrushed[side]
+            and 0 < strength[other] < 0.7 * unbrushed[other]
+        )
 
     page.get_by_text("Cargo", exact=True).click()
     wait_until(lambda: highlighted(0), page)
@@ -311,7 +321,8 @@ def test_datashaded_map_brush_and_legend(page, mode):
     for dx, dy in [(-20, -80), (-20, 80), (-200, 80), (-200, -80)]:
         page.mouse.move(x + dx, y + dy, steps=6)
     page.mouse.up()
-    wait_until(lambda: deck.selection.predicates[0].op == "within", page)
+    wait_until(lambda: highlighted(0), page)
+    assert deck.selection.predicates[0].op == "within"
     assert deck._points.data.mask.count() == n
     page.get_by_text("Clear", exact=True).click()
     wait_until(lambda: deck.selection.empty, page)

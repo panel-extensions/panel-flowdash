@@ -291,8 +291,10 @@ def layer_fields(layer: Mapping[str, t.Any]) -> set[str]:
     feature = layer_type(layer) == "GeoJsonLayer"
     fields: set[str] = set()
     if layer_type(layer) == "DatashaderLayer":
-        fields.update(layer.get("selectionFields", []))
-        fields.update(layer[k] for k in ("category", "key") if k in layer)
+        selection = layer.get("selectionFields")
+        if isinstance(selection, list):
+            fields.update(f for f in selection if isinstance(f, str))
+        fields.update(layer[k] for k in ("category", "key") if isinstance(layer.get(k), str))
     for expression in _expressions(layer):
         fields |= expression_names(expression, feature)[0]
     return fields
