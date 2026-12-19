@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+from io import BytesIO
+
 import numpy as np
 import panel as pn
 import param
@@ -236,6 +239,99 @@ def test_brush_updates_resident_map_and_grid_without_resending_data(page, filter
     assert len(bundles) == 1
     (update,) = mask.js_property_callbacks["change:tags"]
     assert bundles[0].endswith(update.args["url"])
+
+
+@pytest.mark.skipif(
+    not os.environ.get("FLOWDASH_DATASHADER_BUNDLE"),
+    reason="requires the datashader-js deck.gl build",
+)
+@pytest.mark.parametrize("mode", ["resident", "server"])
+def test_datashaded_map_brush_and_legend(page, mode):
+    from PIL import Image
+
+    from panel_flowdash.views import DeckGL
+
+    rng = np.random.default_rng(42)
+    n = 4000
+    points = pl.DataFrame(
+        {
+            "lon": np.repeat([-10, 10], n) + rng.normal(size=2 * n),
+            "lat": rng.normal(size=2 * n),
+            "kind": ["Cargo"] * n + ["Tanker"] * n,
+        }
+    )
+    deck = DeckGL(
+        data=points,
+        spec={
+            "mapStyle": None,
+            "initialViewState": {"longitude": 0, "latitude": 0, "zoom": 3},
+            "layers": [
+                {
+                    "@@type": "DatashaderLayer",
+                    "getPosition": "@@=[lon, lat]",
+                    "key": "kind",
+                    "category": "kind",
+                    "mode": mode,
+                }
+            ],
+        },
+    )
+    assert not deck._error
+    errors = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    serve_component(page, pn.ui.Column(deck, width=800, height=440))
+    wait_until(lambda: deck._points.ready, page, timeout=10000)
+    canvas = page.locator("canvas[data-selection-tool]").first
+    box = stable_box(canvas, page)
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+    def cloud_strengths():
+        rgb = np.asarray(Image.open(BytesIO(canvas.screenshot())).convert("RGB"))
+        return [np.ptp(half, axis=2).sum() for half in np.array_split(rgb[50:-50], 2, axis=1)]
+
+    wait_until(lambda: all(cloud_strengths()), page)
+    unbrushed = cloud_strengths()
+
+    def highlighted(side):
+        # Compare each cloud with itself since the two hues differ in chroma.
+        strength = cloud_strengths()
+        other = 1 - side
+        return (
+            strength[side] >= 0.8 * unbrushed[side]
+            and 0 < strength[other] < 0.7 * unbrushed[other]
+        )
+
+    page.get_by_text("Cargo", exact=True).click()
+    wait_until(lambda: highlighted(0), page)
+    assert deck.selection.fields == ["kind"]
+    assert deck._points.data.mask.count() == n
+    page.get_by_text("Box", exact=True).click()
+    expect(canvas).to_have_attribute("data-selection-tool", "box")
+    page.mouse.move(x, y - 90)
+    page.mouse.down()
+    page.mouse.move(x + 210, y + 90, steps=8)
+    page.mouse.up()
+    wait_until(lambda: highlighted(1), page)
+    assert deck.selection.fields == ["lon", "lat"]
+    assert deck._points.data.mask.count() == n
+    page.get_by_text("Lasso", exact=True).click()
+    expect(canvas).to_have_attribute("data-selection-tool", "lasso")
+    page.mouse.move(x - 200, y - 80)
+    page.mouse.down()
+    for dx, dy in [(-20, -80), (-20, 80), (-200, 80), (-200, -80)]:
+        page.mouse.move(x + dx, y + dy, steps=6)
+    page.mouse.up()
+    wait_until(lambda: highlighted(0), page)
+    assert deck.selection.predicates[0].op == "within"
+    assert deck._points.data.mask.count() == n
+    page.get_by_text("Clear", exact=True).click()
+    wait_until(lambda: deck.selection.empty, page)
+    page.get_by_text("Pan", exact=True).click()
+    expect(canvas).to_have_attribute("data-selection-tool", "pan")
+    page.mouse.click(x + 112, y)
+    wait_until(lambda: deck.selection.fields == ["kind"], page)
+    assert deck.selection.predicates[0].values == ("Tanker",)
+    assert not errors
 
 
 def test_deckgl_and_grid_views_render_with_queryable_filters(page):

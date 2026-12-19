@@ -48,6 +48,43 @@ both sending and receiving selections. In YAML, use the
 views or define independent groups. The dashboard saves the groups, not
 the current brushes.
 
+## Brush a large point map
+
+For more than 50,000 longitude and latitude pairs, use a single
+`DatashaderLayer` instead of a `ScatterplotLayer`. This layer aggregates the
+whole input after global filters, without applying the map's row limit.
+
+Install `panel-flowdash[points]` on the server. Until datashader-js publishes
+its deck.gl entry point, build the WASM bundle from
+[datashader-rs #108](https://github.com/philippjfr/datashader-rs/pull/108)
+with `pixi run -e js build-npm` in that checkout. Before starting FlowDash, set
+`FLOWDASH_DATASHADER_BUNDLE` to the absolute path of
+`js/datashader-js/dist/datashader-deckgl-wasm.min.mjs`. Only use a trusted build:
+the browser runs this module.
+
+For example, set the `Views/DeckGL` node's `config.spec` to:
+
+```yaml
+layers:
+  - "@@type": DatashaderLayer
+    getPosition: "@@=[lon, lat]"
+    category: vessel_type
+    key: mmsi
+    selectionFields: [speed]
+```
+
+Use **Box** or **Lasso** to select a region. In **Pan** mode, click a ship to
+select its whole track by `key`, or omit `key` to select a pixel. Click a legend
+entry to select one category (up to 12 categories). **Clear** removes the
+map's selection but leaves a speed brush on another chart in effect.
+
+List other brush columns in `selectionFields` so they load with the map even
+if the other charts haven't loaded yet. The server keeps those columns and
+the spatial index. By default the browser aggregates up to 16 MiB of point
+coordinates and category codes. Above that limit, or with `mode: server`,
+only pixel aggregates travel to the browser. The map always dims the full
+view behind the intersection, even when **Filter instead of highlight** is on.
+
 ## Show a small selection on its own scale
 
 If a few selected ships barely show up on the histogram, open its **Tile**
