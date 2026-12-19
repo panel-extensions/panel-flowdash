@@ -16,7 +16,7 @@ from panel.viewable import Viewer
 from panel_flowdash.agent.ops import DashboardOps
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.registry import register
-from panel_flowdash.views.deckgl import BASEMAPS, DECKGL_ID
+from panel_flowdash.views.deckgl import BASEMAPS, DECKGL_ID, DeckGL
 from panel_flowdash.views.grid import GRID_ID
 
 from .util import serve_component, stable_box, wait_until
@@ -424,9 +424,35 @@ def test_lasso_projected_climate_records(page, mode):
         wait_until(lambda: 0 < chroma() < before * 0.95, page)
         page.get_by_text("Clear", exact=True).click()
         expect(number).to_have_text(f"{len(records):,}")
+        page.get_by_text("Pan", exact=True).click()
+        expect(canvas).to_have_attribute("data-selection-tool", "pan")
+        zoom = deck._pane.object["initialViewState"]["zoom"]
+        page.mouse.move(x, y)
+        page.mouse.wheel(0, -200)
+        wait_until(lambda: deck._pane.view_state.get("zoom", zoom) > zoom, page)
         assert not errors
     finally:
         editor.dispose()
+
+
+def test_cartesian_map_without_webgl2(page, monkeypatch):
+    """A WebGL 1 browser gets a message instead of a failed deck.gl device."""
+    monkeypatch.setattr(
+        "panel_flowdash.views._points._layer_module", lambda _: "data:text/javascript,"
+    )
+    page.add_init_script("""
+        const getContext = HTMLCanvasElement.prototype.getContext
+        HTMLCanvasElement.prototype.getContext = function(kind, ...args) {
+            return kind === 'webgl2' ? null : getContext.call(this, kind, ...args)
+        }
+    """)
+    errors = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    layer = {"@@type": "DatashaderLayer", "coordinates": "cartesian", "getPosition": "@@=[x, y]"}
+    view = DeckGL(data=pl.DataFrame({"x": [1], "y": [2]}), spec={"layers": [layer]})
+    serve_component(page, pn.ui.Column(view, width=500, height=400))
+    expect(page.get_by_text("Cartesian maps require WebGL 2.")).to_be_visible()
+    assert not errors
 
 
 def test_deckgl_and_grid_views_render_with_queryable_filters(page):

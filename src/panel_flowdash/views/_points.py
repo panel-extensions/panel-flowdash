@@ -89,11 +89,20 @@ def _cartesian_state(x, y):
     }
 
 
+def _finite_number(value):
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # JSON integers can exceed the float64 range.
+        return False
+
+
 def _finite_pair(values):
     if (
         not isinstance(values, (list, tuple))
         or len(values) != 2
-        or not all(math.isfinite(v) for v in values)
+        or not all(map(_finite_number, values))
     ):
         raise ValueError("Expected two finite coordinates.")
     return tuple(values)
@@ -304,6 +313,9 @@ class PointData:
         return self.service.encode(counts, req)
 
     def click(self, lon, lat, zoom, source):
+        """Return None for malformed clicks, distinct from a click that clears the selection."""
+        if not all(map(_finite_number, (lon, lat, zoom))) or not -50 <= zoom <= 50:
+            return None
         x, y = self.position
         if self.key:
             rows = self.index.nearest(lon, lat, 1)
@@ -392,6 +404,8 @@ class PointMap:
         projection = meta.attrs.get("projection") if meta else None
         self.projected = isinstance(projection, Projection) and projection.position == position
         if self.projected:
+            if "key" in layer and layer["key"] != projection.key:
+                raise ValueError(f"Use the projection's row key {projection.key!r} or omit key.")
             layer = dict(layer, coordinates="cartesian", key=projection.key)
             fields.add(projection.key)
             if "selectionFields" not in layer:
@@ -486,9 +500,10 @@ class PointMap:
         header = [pn.ui.FlexBox(*controls, align_items="center", margin=0)]
         if self.projected:
             header.append(pn.ui.Typography(projection.note, variant="caption", margin=(2, 6)))
+        if not self.data.cartesian:
+            header.append(WebGLGuard(margin=0))
         self.layout = pn.ui.Column(
             *header,
-            WebGLGuard(margin=0),
             self.pane,
             margin=0,
             sizing_mode="stretch_both",
@@ -508,11 +523,15 @@ class PointMap:
         )
 
     def _click(self, event):
-        if self.tool.value == "Pan" and event.coordinate:
-            zoom = self.pane.view_state.get(
-                "zoom", self.pane.object["initialViewState"].get("zoom", 0)
-            )
-            self._publish(self.data.click(*event.coordinate[:2], zoom, self.view.node_id()))
+        coords = event.coordinate
+        if self.tool.value != "Pan" or not isinstance(coords, (list, tuple)) or len(coords) < 2:
+            return
+        zoom = self.pane.view_state.get(
+            "zoom", self.pane.object["initialViewState"].get("zoom", 0)
+        )
+        selection = self.data.click(*coords[:2], zoom, self.view.node_id())
+        if selection is not None:
+            self._publish(selection)
 
     def _tool(self, *_):
         tool = self.tool.value.lower() if self.tool.value != "Pan" else None

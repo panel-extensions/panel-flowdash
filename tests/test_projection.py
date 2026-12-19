@@ -10,7 +10,8 @@ import pandas as pd
 import polars as pl
 import pytest
 
-from panel_flowdash.projection import EmbedAndProject
+from panel_flowdash.projection import EmbedAndProject, _vectors
+from panel_flowdash.queryable import Predicate
 
 from .test_views_vegalite import SpyQueryable
 
@@ -31,6 +32,16 @@ def test_scaled_numeric_and_categorical_distances(monkeypatch):
     )
 
 
+def test_rare_categories_share_the_last_indicator():
+    labels = [str(i) for i in range(34)] + ["33"]
+    indicators = _vectors(pd.DataFrame({"label": labels}), ["label"], [])
+    assert indicators.shape == (35, 32)
+    np.testing.assert_array_equal(indicators.sum(axis=1), 1)
+    assert indicators[30:33, -1].all()
+    assert indicators[33, -1] == 0
+    assert len(np.unique(indicators, axis=0)) == 32
+
+
 @pytest.mark.parametrize("size", [0, 1, 3])
 def test_small_inputs_keep_columns_and_get_finite_coordinates(size):
     rows = pl.DataFrame({"x": [None, 42.0, np.inf], "row_key": [2, 1, 3]}).head(size)
@@ -48,12 +59,58 @@ def test_ambiguous_key_refused(keys):
         EmbedAndProject(data=pd.DataFrame({"id": keys, "value": [2, 5]}), row_key="id").projected()
 
 
+@pytest.mark.parametrize("backend", [pl.DataFrame, pd.DataFrame], ids=["polars", "pandas"])
+@pytest.mark.parametrize("invalid", [np.nan, np.inf, -np.inf])
+def test_nonfinite_key_refused(backend, invalid):
+    rows = backend({"id": [1.0, invalid, 2.0], "value": [2, 5, 8]})
+    with pytest.raises(ValueError, match="Row key 'id'"):
+        EmbedAndProject(data=rows, row_key="id").projected()
+
+
+@pytest.mark.parametrize(
+    "options,message",
+    [
+        ({"columns": ["missing"]}, "Unknown projection columns: missing."),
+        ({"row_key": "price"}, "Select at least one column to project."),
+    ],
+)
+def test_invalid_columns_explained_in_summary(options, message):
+    node = EmbedAndProject(data=FRAME[["price"]], **options)
+    with pytest.raises(ValueError, match=message):
+        node.projected()
+    assert node._summary() == message
+
+
+def test_summary_reports_offline_model(monkeypatch):
+    monkeypatch.setattr(
+        "panel_flowdash.projection._text_model", Mock(side_effect=OSError("Offline"))
+    )
+    node = EmbedAndProject(data=FRAME, text_columns=["category"])
+    assert node._summary() == "Offline"
+
+
+def test_projection_follows_rows_while_position_and_key_survive():
+    rows = EmbedAndProject(data=FRAME, method="pca", row_key="price").projected()
+    filtered, skipped = rows.apply_filters([Predicate("category", "eq", ("A",))])
+    assert not skipped
+    selected = filtered.select(["price", "x", "y"])
+    ordered = selected.sorted([("price", True)])
+    assert ordered.to_native().price.tolist() == [35, 5]
+    for result in (filtered, selected, ordered):
+        assert result.schema()["x"].attrs["projection"] == rows.projection
+    for columns in (["x", "y"], ["x", "price"], ["y", "price"]):
+        assert all("projection" not in col.attrs for col in rows.select(columns).schema().values())
+
+
 def test_seeded_sample_and_bounded_query():
     rows = pd.DataFrame({"value": np.arange(100)})
     q = SpyQueryable(nw.from_native(rows))
     node = EmbedAndProject(data=q, method="pca", sample_size=10)
     sample = node.projected()
+    assert node._summary() == sample.projection.note
     assert q.log == [("to_frame", 21)]
+    assert node.projected() is sample
+    assert q.log == [("to_frame", 21)] * 2
     assert "Sampled 10 of the first 20 rows" in sample.projection.note
     assert sample.to_native().row_key.tolist() == sample.to_native().value.tolist()
     node.data = rows

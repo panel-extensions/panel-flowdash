@@ -114,6 +114,22 @@ class ProjectedRows(NarwhalsQueryable):
         schema[x] = replace(schema[x], attrs={"projection": self.projection})
         return schema
 
+    def _rewrap(self, result):
+        required = {*self.projection.position, self.projection.key}
+        if result is self or not required.issubset(result.frame.columns):
+            return result
+        return ProjectedRows(result.frame, self.projection)
+
+    def apply_filters(self, predicates):
+        result, unapplied = super().apply_filters(predicates)
+        return self._rewrap(result), unapplied
+
+    def select(self, columns):
+        return self._rewrap(super().select(columns))
+
+    def sorted(self, order):
+        return self._rewrap(super().sorted(order))
+
 
 @dataclass
 class _CachedProjection:
@@ -196,8 +212,16 @@ class EmbedAndProject(Viewer):
             raise ValueError(f"Unknown projection columns: {', '.join(sorted(missing))}.")
         if not columns:
             raise ValueError("Select at least one column to project.")
-        if self.row_key and (rows[key].null_count() or rows[key].n_unique() != len(rows)):
-            raise ValueError(f"Row key {key!r} must be unique and have no missing values.")
+        if self.row_key:
+            ids = rows[key]
+            if (
+                ids.null_count()
+                or (ids.dtype.is_float() and not ids.is_finite().all())
+                or ids.n_unique() != len(rows)
+            ):
+                raise ValueError(
+                    f"Row key {key!r} must be unique with no missing or infinite values."
+                )
         sample = ""
         if total > self.sample_size:
             indices = np.random.default_rng(self.seed).choice(
@@ -218,6 +242,9 @@ class EmbedAndProject(Viewer):
     @param.depends("data", *_SETTINGS)
     def projected(self):
         """Return the sampled rows with x, y and a row key, without changing source fields."""
+        return self._projected(summary=False)
+
+    def _projected(self, *, summary):
         if self.data is None:
             self._cache = None
             return None
@@ -235,8 +262,16 @@ class EmbedAndProject(Viewer):
             self.sample_size,
         )
         cached = self._cache
-        if cached and cached.source is q and version is not None and cached.settings == settings:
+        # The caption describes the last projection. Only a new output request
+        # needs to fetch an unversioned source again to check for changes.
+        if (
+            cached
+            and cached.source is self.data
+            and cached.settings == settings
+            and (summary or version is not None)
+        ):
             return cached.result
+        self._cache = None
         frame, columns, key, sample = self._sample(q)
         # Queryable does not require a version token. Compare the bounded snapshot
         # including row order and fields retained for peer brushes instead.
@@ -246,6 +281,8 @@ class EmbedAndProject(Viewer):
             and cached.sample == sample
             and frame.equals(cached.snapshot)
         ):
+            cached.source = self.data
+            self._cache = cached
             return cached.result
         x, y = (_unused(c, frame.columns) for c in ("x", "y"))
         if len(frame):
@@ -257,16 +294,14 @@ class EmbedAndProject(Viewer):
         result = ProjectedRows(
             frame.assign(**{x: xy[:, 0], y: xy[:, 1]}), Projection((x, y), key, note)
         )
-        self._cache = _CachedProjection(
-            q if version is not None else None, settings, sample, frame, result
-        )
+        self._cache = _CachedProjection(self.data, settings, sample, frame, result)
         return result
 
     @param.depends("data", *_SETTINGS)
     def _summary(self):
         try:
-            result = self.projected()
-        except (ValueError, TypeError, ImportError) as exc:
+            result = self._projected(summary=True)
+        except (ValueError, TypeError, ImportError, OSError) as exc:
             return error_text(exc)
         return result.projection.note if result is not None else "Waiting for data"
 
