@@ -711,7 +711,7 @@ class TestApp:
         view._sync_origin()
         assert len(origin_calls) == 2
 
-    async def test_dashboard_shows_sibling_chip_and_related_link_to_its_report(self, app):
+    async def test_dashboard_moves_the_report_link_to_the_menu_when_the_chip_is_hidden(self, app):
         fleet = _save_fleet(app)
         app._load_dashboard_sync(fleet.asset_id)
         report = app._make_standalone_report(title="Q3 fleet review")
@@ -719,11 +719,11 @@ class TestApp:
         bar = app._editor._dashboard_bar
         assert bar.sibling_chip.visible
         assert bar.sibling_chip.label == "Report: Q3 fleet review"
-        (link,) = [
-            i
-            for i in bar._overflow_items()
-            if i and i["action"] == f"open_sibling:{report.asset_id}"
-        ]
+        action = f"open_sibling:{report.asset_id}"
+        bar.breakpoint = "md"
+        assert action not in {i["action"] for i in bar.overflow.items if i}
+        bar.breakpoint = "sm"
+        (link,) = [i for i in bar.overflow.items if i and i["action"] == action]
         assert link["label"] == "Report: Q3 fleet review"
 
     async def test_embedded_report_is_promoted_for_editors_and_read_only_for_viewers(self, app):

@@ -138,6 +138,8 @@ def test_period_menu_sets_the_refresh_period(page):
 
     period = page.get_by_role("button", name="Update automatically")
     expect(period).to_contain_text("Off")
+    period.hover()
+    expect(page.get_by_role("tooltip")).to_have_text("Update automatically: Off")
     period.click()
     page.get_by_role("menuitem", name="Every 5 min").click()
     expect(period).to_contain_text("5 min")

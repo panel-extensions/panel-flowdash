@@ -184,10 +184,18 @@ def test_create_report_from_dashboard_and_create_dashboard_from_report(page, tmp
         "Report: Plant report", timeout=DASHBOARD_LOAD_TIMEOUT
     )
 
-    # Follow the Related link in the ⋮ menu back to the report, verify clicking the
-    # origin link navigates back to the dashboard, then return and create an empty dashboard.
+    # The report moves to More only when the chip is hidden.
+    desktop = page.viewport_size
     page.get_by_role("button", name="More actions").click()
-    page.get_by_role("menuitem", name="Report: Plant report").click()
+    expect(page.get_by_role("menu")).to_be_visible()
+    link = page.get_by_role("menuitem", name="Report: Plant report")
+    expect(link).to_have_count(0)
+    page.keyboard.press("Escape")
+    page.set_viewport_size({**desktop, "width": 800})
+    expect(page.locator(".fd-sibling-chip")).to_be_hidden()
+    page.get_by_role("button", name="More actions").click()
+    link.click()
+    page.set_viewport_size(desktop)
     wait_until(lambda: f"/asset/{report.asset_id}" in page.url, page)
     expect(page.locator(".flowdash-report")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     page.locator(".fd-report-origin-link").click()

@@ -8,6 +8,47 @@
   :host(.fd-in-menu) { display: none !important; }
 }
 
+/* Share collapses with the view buttons but belongs to the edit bar. */
+:host(.fd-view-action:not(.fd-share)), :host(.fd-auto-refresh) {
+  button.MuiButtonBase-root {
+    min-width: 40px;
+    border: 0;
+    border-radius: var(--fd-radius-md);
+    padding: 6px 10px;
+    white-space: nowrap;
+    font-weight: 500;
+  }
+  .MuiButton-startIcon { margin: 0 6px 0 0; }
+  .MuiButton-endIcon { margin-left: 2px; }
+}
+
+/* Match Search, the command palette's compact trigger. */
+.pmui-command-palette-trigger.MuiIconButton-root:hover {
+  background-color: var(--mui-palette-action-hover);
+}
+:host(.fd-view-utility), :host(.fd-more-actions) {
+  button.MuiButtonBase-root { width: 40px; border-radius: 50%; }
+}
+:host(.fd-view-action:not(.fd-share)), :host(.fd-auto-refresh),
+:host(.fd-view-utility), :host(.fd-more-actions) {
+  button.MuiButtonBase-root { height: 40px; }
+  button.MuiButtonBase-root:not(.Mui-disabled, .Mui-selected):hover {
+    background-color: var(--mui-palette-action-hover);
+  }
+  button .material-icons { font-size: 1.25rem !important; }
+}
+:host(.fd-view-action:not(.fd-share, .fd-edit-button)), :host(.fd-auto-refresh),
+:host(.fd-view-utility), :host(.fd-more-actions) {
+  button.MuiButtonBase-root:not(.Mui-disabled, .Mui-selected) {
+    color: var(--mui-palette-text-secondary);
+  }
+}
+.header:has(.fd-view-tools) button[aria-label="Toggle theme"] {
+  padding: 10px;
+  color: var(--mui-palette-text-secondary);
+  svg { font-size: 1.25rem; }
+}
+
 /* The edit actions are always icons. Their hosts show a disabled button's name. */
 :host(.fd-save), :host(.fd-discard) {
   .MuiButton-root, .MuiToggleButton-root {

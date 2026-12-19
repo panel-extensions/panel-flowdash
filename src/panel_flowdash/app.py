@@ -1255,7 +1255,7 @@ class FlowDashApp(Viewer):
             description="Share",
             visible=False,
             # On a phone the overflow menu offers it, so the title keeps its room.
-            css_classes=["fd-passive", "fd-view-action", "fd-hide-phone"],
+            css_classes=["fd-share", "fd-passive", "fd-view-action", "fd-hide-phone"],
             stylesheets=[stylesheet("bar-actions")],
         )
         self._share_button.on_click(lambda _event: self._share_current_dashboard())
@@ -1438,6 +1438,7 @@ class FlowDashApp(Viewer):
         page_kwargs["raw_css"] = [raw_css] if isinstance(raw_css, str) else raw_css
         page_kwargs["stylesheets"] = [
             AssetSheet("navigation-progress"),
+            AssetSheet("bar-actions"),
             *page_kwargs.get("stylesheets", []),
         ]
         icons = page_icons(

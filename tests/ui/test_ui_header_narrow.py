@@ -1,5 +1,6 @@
 """UI tests that the top bar's actions, search, assistant and theme toggle never overlap."""
 
+import re
 from itertools import pairwise
 
 import pytest
@@ -72,16 +73,6 @@ _TOOLTIP = "(el) => getComputedStyle(el, '::after').content"
 
 # The Ask toggle's name, which its tooltip shows below the width its label needs.
 ASK = "Ask about this dashboard"
-
-# The outlined controls, which share one height, and the text buttons, which share another.
-_OUTLINED = {
-    False: ["Ask", "Edit", "Refresh now", "Update automatically"],
-    True: ["Dataflow", "Layout", "Show the dataflow beside", "Ask"],
-}
-_TEXT = {
-    False: ["Full screen", "More actions"],
-    True: ["Settings", "Share", "More actions", "Discard", "Save", "Done"],
-}
 
 
 def _agent():
@@ -183,17 +174,46 @@ def test_a_narrow_window_finds_comments_and_full_screen_in_the_overflow_menu(
 def test_top_bar_buttons_keep_their_height_without_labels(page, _header_server, width, edit):
     _serve(page, _header_server, width, edit)
 
-    shown = [_OUTLINED[edit], _TEXT[edit]]
-    if width < SETTINGS_MENU_BREAKPOINT:
-        shown = [[n for n in group if n != "Settings"] for group in shown]
-    group_boxes = [stable_boxes([_button(page, name) for name in group], page) for group in shown]
-    for group, boxes in zip(shown, group_boxes, strict=True):
-        heights = {name: box["height"] for name, box in zip(group, boxes, strict=True)}
+    if edit:
+        groups = [
+            (["Dataflow", "Layout", "Show the dataflow beside", "Ask"], 36.75),
+            (["Settings", "Share", "More actions", "Discard", "Save", "Done"], 34.75),
+        ]
+    else:
+        groups = [([*VIEW_ACTIONS, "Comments", "Full screen", *TOP_BAR], 40)]
+    for names, height in groups:
+        boxes = stable_boxes([_button(page, name) for name in names], page)
+        heights = {name: box["height"] for name, box in zip(names, boxes, strict=True)}
         assert max(heights.values()) - min(heights.values()) <= 1, heights
-    outlined = group_boxes[0][0]["height"]
-    text = group_boxes[1][0]["height"]
-    assert outlined == pytest.approx(36.75, abs=1)
-    assert text == pytest.approx(34.75, abs=1)
+        assert boxes[0]["height"] == pytest.approx(height, abs=1)
+
+
+@pytest.mark.parametrize("width", [390, 640, 900, 1440])
+def test_view_actions_appear_once_across_toolbar_and_menu(page, _header_server, width):
+    base_url, dash = _header_server
+    page.set_viewport_size({"width": width, "height": 844})
+    goto_served(page, base_url, suffix=f"/asset/{dash}")
+    page.get_by_text("output chart tile").first.wait_for()
+    bar = page.locator("header.MuiAppBar-root")
+    actions = [
+        "Ask",
+        "Edit",
+        "Refresh now",
+        "Comments",
+        "Full screen",
+        "About this dashboard",
+        *TOP_BAR,
+    ]
+    counts = {
+        name: bar.get_by_role("button", name=re.compile(f"^{name}")).count() for name in actions
+    }
+    more = bar.get_by_role("button", name="More actions")
+    expect(more).to_have_count(1)
+    more.click()
+    menu = page.get_by_role("menu")
+    expect(menu).to_be_visible()
+    for name in actions:
+        assert counts[name] + menu.get_by_role("menuitem", name=name).count() == 1, name
 
 
 @pytest.mark.parametrize(
