@@ -16,7 +16,7 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import REPORT_KIND
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
-from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
+from panel_flowdash.ui.dialogs import cancel_button, dialog_body, make_dialog, primary_button
 from panel_flowdash.ui.menus import menu_button, with_danger_last
 
 from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, stable_box
@@ -137,6 +137,18 @@ def test_a_dialog_keeps_its_actions_at_the_bottom_right_and_its_content_under_th
     field = _box(shown.locator(".MuiOutlinedInput-root").first)["x"]
     assert abs(text - title) <= 1
     assert abs(field - title) <= 1
+
+
+def test_dialog_body_spaces_the_fields_inside_the_material_column(page):
+    body = dialog_body(
+        pn.ui.Typography("First", margin=0, css_classes=["first-field"]),
+        pn.ui.Typography("Second", margin=0, css_classes=["second-field"]),
+        gap=16,
+    )
+    serve_component(page, body)
+    first = stable_box(page.locator(".first-field"), page)
+    second = stable_box(page.locator(".second-field"), page)
+    assert second["y"] - first["y"] - first["height"] == pytest.approx(16, abs=1)
 
 
 def test_menu_labels_share_one_column_and_the_destructive_entry_is_red(page):

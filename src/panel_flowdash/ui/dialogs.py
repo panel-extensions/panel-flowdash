@@ -79,7 +79,7 @@ def dialog_actions(
     extra = list(extra)
     right = [action for action in (cancel, primary) if action is not None]
     if extra and right:
-        return [*extra, pn.layout.HSpacer(), *right]
+        return [*extra, pn.ui.HSpacer(), *right]
     return [*extra, *right]
 
 
@@ -90,7 +90,7 @@ def _press(button: pn.ui.Button) -> None:
 
 def _single_line_fields(objects: Iterable[t.Any]) -> Iterable[t.Any]:
     for obj in objects:
-        if isinstance(obj, (pn.widgets.TextAreaInput, pn.ui.TextAreaInput)):
+        if isinstance(obj, pn.ui.TextAreaInput):
             continue
         if isinstance(obj, pn.viewable.Viewable) and "enter_pressed" in obj.param:
             yield obj
@@ -155,18 +155,16 @@ def flush(obj: t.Any) -> t.Any:
     return obj
 
 
-def dialog_body(*objects: t.Any, gap: int | None = None, **params) -> pn.Column:
+def dialog_body(*objects: t.Any, gap: int | None = None, **params) -> pn.ui.Column:
     """Lay out *objects* as a dialog's content, flush with the title's left edge."""
-    styles = dict(params.pop("styles", {}) or {})
     if gap is not None:
-        styles["gap"] = f"{gap}px"
+        params["sx"] = {**params.get("sx", {}), "gap": f"{gap}px"}
     # The column adds the objects' share of the inset once, so objects without a
     # margin line up with the title too.
-    return pn.Column(
+    return pn.ui.Column(
         *(flush(obj) for obj in objects),
         margin=(0, _PMUI_OBJECT_INSET),
         sizing_mode="stretch_width",
-        styles=styles,
         **params,
     )
 
@@ -269,7 +267,7 @@ def make_dialog(
     return dialog
 
 
-def dialog_content(dialog: pn.ui.Dialog) -> pn.Column:
+def dialog_content(dialog: pn.ui.Dialog) -> pn.ui.Column:
     """Return the content column of a dialog built by :func:`make_dialog`.
 
     Meant for tests and for code that extends a dialog after building it.

@@ -24,7 +24,7 @@ _chat_header = pn.ui.Typography(
     styles={"opacity": "0.7"},
 )
 
-_assistant_panel = pn.Column(
+_assistant_panel = pn.ui.Column(
     pn.ui.Typography("Data Assistant", variant="h6", margin=(8, 16, 0, 16)),
     _chat_header,
     _chat,

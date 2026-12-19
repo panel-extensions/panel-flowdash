@@ -194,7 +194,7 @@ class AssetsAdmin(Viewer):
         chips = toolbar(
             *self._chips.values(),
             self._kind_select,
-            pn.layout.HSpacer(),
+            pn.ui.HSpacer(),
             self._store_note,
             margin=(0, 0, 16, 0),
             styles={"gap": "8px"},
@@ -217,7 +217,7 @@ class AssetsAdmin(Viewer):
         self._table.param.watch(self._on_table_page, "page")
         self._log = cell("", stylesheets=[AssetSheet("admin-log")])
         self._build_dialog()
-        self._layout = pn.Column(
+        self._layout = pn.ui.Column(
             self._alert,
             chips,
             self._table,
@@ -550,7 +550,7 @@ class AssetsAdmin(Viewer):
             button("Download YAML", "download", "download"),
             button("Prune history", "history", "prune"),
             button("Delete", "delete", "delete", color="error"),
-            pn.layout.HSpacer(),
+            pn.ui.HSpacer(),
             clear,
             visible=False,
             styles={
@@ -622,7 +622,7 @@ class AssetsAdmin(Viewer):
         self._confirm = primary_button("Confirm")
         self._confirm.on_click(lambda _event: self.confirm())
         self._dialog = make_dialog(
-            pn.Column(
+            pn.ui.Column(
                 self._dialog_alert,
                 self._dialog_text,
                 self._dialog_breaks,
@@ -632,7 +632,7 @@ class AssetsAdmin(Viewer):
                 self._keep_input,
                 margin=0,
                 sizing_mode="stretch_width",
-                styles={"gap": "12px"},
+                sx={"gap": "12px"},
             ),
             title="",
             primary=self._confirm,

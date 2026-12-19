@@ -183,7 +183,7 @@ _HEADING = "What do you want to know?"
 _SUBHEADING = "Ask in plain words. Each answer shows the query behind it and is kept as a chat."
 
 
-def _heading(title: str, line: str | None = None) -> pn.Column:
+def _heading(title: str, line: str | None = None) -> pn.ui.Column:
     """Return the page's heading and its one short line, centred."""
     objects = [
         pn.ui.Typography(
@@ -209,7 +209,7 @@ def _heading(title: str, line: str | None = None) -> pn.Column:
                 sizing_mode="stretch_width",
             )
         )
-    return pn.Column(*objects, sizing_mode="stretch_width", margin=0)
+    return pn.ui.Column(*objects, sizing_mode="stretch_width", margin=0)
 
 
 def _reading_column(layout):
@@ -219,7 +219,7 @@ def _reading_column(layout):
     return layout
 
 
-def _section_title(title: str, app: FlowDashApp, all_chats: bool = False) -> pn.Row:
+def _section_title(title: str, app: FlowDashApp, all_chats: bool = False) -> pn.ui.Row:
     """Return a section's title, with a link to all the person's chats on the right if *all_chats*."""
     objects: list = [pn.ui.Typography(title, variant="subtitle2", margin=0, align="center")]
     if all_chats:
@@ -235,8 +235,8 @@ def _section_title(title: str, app: FlowDashApp, all_chats: bool = False) -> pn.
             css_classes=["flowdash-home-all-chats"],
         )
         button.on_click(lambda _event: app._navigate_to(f"/{CHATS_ROUTE}"))
-        objects += [pn.HSpacer(), button]
-    return pn.Row(*objects, sizing_mode="stretch_width", margin=(0, 0, 4, 0))
+        objects += [pn.ui.HSpacer(), button]
+    return pn.ui.Row(*objects, sizing_mode="stretch_width", margin=(0, 0, 4, 0))
 
 
 def chat_list_items(chats: t.Sequence[AssetModel]) -> list[dict[str, t.Any]]:
@@ -312,7 +312,7 @@ class AskLanding(Viewer):
         feed = app._editor.explore_feed
         self._runner = feed.runner
         models, model_id, remember = feed.model_options()
-        self._chip_row = pn.FlexBox(
+        self._chip_row = pn.ui.FlexBox(
             gap=px(3),
             align_items="center",
             margin=0,
@@ -383,7 +383,7 @@ class AskLanding(Viewer):
             css_classes=["flowdash-home-chats"],
             on_click=self._on_open_chat,
         )
-        self._recent_block = pn.Column(
+        self._recent_block = pn.ui.Column(
             _section_title("Recent chats", self._app, all_chats=True),
             self._recent,
             margin=0,
@@ -400,7 +400,7 @@ class AskLanding(Viewer):
             styles={"flex": "2 1 260px"},
             css_classes=["flowdash-home-data"],
         )
-        self._lower = pn.FlexBox(
+        self._lower = pn.ui.FlexBox(
             self._recent_block,
             self._data,
             gap="24px",
@@ -408,7 +408,7 @@ class AskLanding(Viewer):
             margin=m(t=6),
             sizing_mode="stretch_width",
         )
-        self._layout = pn.Column(
+        self._layout = pn.ui.Column(
             _heading(_HEADING, _SUBHEADING),
             self.composer,
             self._suggestions_title,
@@ -583,7 +583,7 @@ class AskLanding(Viewer):
         else:
             self._data.objects = [
                 pn.ui.Typography("Your data", variant="subtitle2", margin=(0, 0, 8, 0)),
-                pn.panel(overview, sizing_mode="stretch_width"),
+                pn.ui.panel(overview, sizing_mode="stretch_width"),
             ]
             self._data.visible = True
         self._sync_lower()
@@ -882,8 +882,8 @@ class HomePage(Viewer):
             css_classes=["flowdash-home-switch"],
         )
         self.switch.param.watch(self._on_switch, "value")
-        self._body = pn.Column(sizing_mode="stretch_width", margin=0)
-        self._layout = pn.Column(
+        self._body = pn.ui.Column(sizing_mode="stretch_width", margin=0)
+        self._layout = pn.ui.Column(
             self.switch, self._body, sizing_mode="stretch_width", css_classes=["flowdash-home"]
         )
         self._show()

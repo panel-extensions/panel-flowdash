@@ -180,20 +180,21 @@ class ChatBar(Viewer):
         if on_menu is not None:
             self.menu.on_click(on_menu)
         make.stylesheets = [*make.stylesheets, stylesheet("off-phone")]
-        self._layout = pn.Row(
+        self._layout = pn.ui.Row(
             self.back,
             self.heading,
             self.field,
             self.save_title,
             self.rename,
             self.note,
-            pn.layout.HSpacer(),
+            pn.ui.HSpacer(),
             self.make,
             self.menu,
             margin=0,
             align="center",
             min_width=0,
-            styles={"padding": f"{px(4)} {px(5)} {px(4)} {px(6)}", "align-items": "center"},
+            sx={"alignItems": "center"},
+            styles={"padding": f"{px(4)} {px(5)} {px(4)} {px(6)}"},
             sizing_mode="stretch_width",
             css_classes=["fd-chat-bar"],
             stylesheets=[stylesheet("chat-bar")],
@@ -246,7 +247,7 @@ class ChatOutline(Viewer):
         self._on_pick = on_pick
         self.list = pn.ui.MenuList(items=[], dense=True, margin=0, sizing_mode="stretch_width")
         self.list.param.watch(self._picked, "active")
-        self._layout = pn.Column(
+        self._layout = pn.ui.Column(
             pn.ui.Typography(
                 "In this chat",
                 variant="overline",

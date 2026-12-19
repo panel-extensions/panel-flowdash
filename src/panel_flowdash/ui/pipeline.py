@@ -139,7 +139,7 @@ class PipelineStrip(Viewer):
             margin=0,
             sx={"color": "text.secondary", "display": "flex", "alignItems": "center", "mr": "4px"},
         )
-        self._strip = pn.FlexBox(
+        self._strip = pn.ui.FlexBox(
             align_items="center",
             flex_wrap="wrap",
             margin=0,

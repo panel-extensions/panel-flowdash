@@ -126,7 +126,7 @@ class app(pn.viewable.Viewer):
         return ctx.chart(spec, title=self._heading(self.metric, self.title))
 
     def __panel__(self):
-        return pn.Column(
+        return pn.ui.Column(
             heading(
                 pn.bind(self._heading, self.param.metric, self.param.title),
                 pn.bind(

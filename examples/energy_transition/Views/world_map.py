@@ -168,7 +168,7 @@ class app(pn.viewable.Viewer):
         )
 
     def __panel__(self):
-        return pn.Column(
+        return pn.ui.Column(
             heading("Map", pn.bind(self._caption, self.param.snapshot, self.param.metric)),
             self._pane,
             message(

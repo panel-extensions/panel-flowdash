@@ -121,7 +121,7 @@ class FeedbackAdmin(Viewer):
         filters = toolbar(
             self._rating,
             self._state,
-            pn.layout.HSpacer(),
+            pn.ui.HSpacer(),
             self._refresh,
             self._export,
             margin=(0, 0, 16, 0),
@@ -135,11 +135,11 @@ class FeedbackAdmin(Viewer):
         )
         self._table.on_edit(self._on_edit)
         self._table.on_action(self._on_action)
-        self._layout = pn.Column(
+        self._layout = pn.ui.Column(
             self._alert,
             filters,
             self._table,
-            pn.Row(self._count, margin=(8, 0, 0, 0)),
+            pn.ui.Row(self._count, margin=(8, 0, 0, 0)),
             caption(
                 "Ratings are stored on each chat. A chat opens for its owner only; "
                 "the row holds the question and answer to review. The export is a "

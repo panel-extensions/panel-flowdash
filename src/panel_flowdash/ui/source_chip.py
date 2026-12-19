@@ -125,7 +125,7 @@ class SourceChip(Viewer):
             css_classes=["flowdash-home-source-popover"],
         )
         self.popup.param.watch(self._on_open, "open")
-        self._view = pn.Row(
+        self._view = pn.ui.Row(
             self.chip,
             self.popup,
             margin=0,

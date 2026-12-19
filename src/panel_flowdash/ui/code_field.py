@@ -20,9 +20,8 @@ import typing as t
 
 import panel as pn
 import param
-from panel.layout import Column
-from panel.widgets import CodeEditor
-from panel.widgets.base import CompositeWidget
+from panel.ui import CodeEditor, Column
+from panel.ui.widgets import CompositeWidget
 
 from panel_flowdash.component_spec import widget_hint
 from panel_flowdash.ui.compiled import (

@@ -48,8 +48,8 @@ def app():
     )
     return pn.ui.Container(
         pn.ui.Typography("About the data", variant="h4", margin=(16, 0, 8, 0)),
-        pn.pane.Markdown(TEXT.format(turbines=len(turbines)), sizing_mode="stretch_width"),
+        pn.ui.Markdown(TEXT.format(turbines=len(turbines)), sizing_mode="stretch_width"),
         pn.ui.Typography("Columns", variant="h6", margin=(16, 0, 4, 0)),
-        pn.pane.Markdown(glossary, sizing_mode="stretch_width"),
+        pn.ui.Markdown(glossary, sizing_mode="stretch_width"),
         width_option="md",
     )

@@ -40,7 +40,7 @@ def ask_mode_bar(editor, *, editing: bool):
     pn.bind(switch, modes.param.value, watch=True)
     return pn.ui.Row(
         scope,
-        pn.layout.HSpacer(),
+        pn.ui.HSpacer(),
         modes,
         pn.ui.Chip(
             label="Explore · Read-only", size="small", visible=editor.param.read_only, margin=0

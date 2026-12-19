@@ -101,7 +101,7 @@ class IssueBanner(Viewer):
 
     def __panel__(self):
         """Render the banner and its focus helper, which must stay mounted while the banner hides."""
-        return pn.Column(self._banner, self._focus, margin=0, sizing_mode="stretch_width")
+        return pn.ui.Column(self._banner, self._focus, margin=0, sizing_mode="stretch_width")
 
 
 def mark_issue_targets(views: t.Iterable[pn.viewable.Viewable], targets: t.Iterable):

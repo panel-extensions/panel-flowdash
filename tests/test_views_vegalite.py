@@ -1254,7 +1254,9 @@ class TestTruncationAndProjection:
         assert view.__flowdash_preview__()["caption"] == "First 100 rows"
         titled = VegaLite(data=pdf, spec={**spec, "title": "Sales"}, row_limit=100)
         assert titled.__flowdash_preview__()["caption"] == "Sales · first 100 rows"
-        assert any(isinstance(o, pn.pane.Alert) for o in view._container.objects)
+        assert any(
+            isinstance(o, pn.ui.Alert) and o.severity == "warning" for o in view._container.objects
+        )
 
     def test_a_chart_within_the_limit_reports_nothing(self):
         pdf = pd.DataFrame({"g": ["a", "b"] * 5, "v": 1})

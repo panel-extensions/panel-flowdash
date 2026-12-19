@@ -337,7 +337,7 @@ class MultilineInput(pn.ui.TextAreaInput):
         super().__init__(**params)
 
 
-pn.Param.mapping[MultilineText] = MultilineInput
+pn.ui.Param.mapping[MultilineText] = MultilineInput
 
 
 @register(
@@ -419,7 +419,7 @@ class _TextTile(Viewer):
         )
         self._editor.param.watch(self._edited, "value")
         self._editor.param.watch(self._sync_scroll, "active")
-        self._pane = pn.Column(
+        self._pane = pn.ui.Column(
             self._editor,
             sizing_mode="stretch_both",
             margin=0,
@@ -609,7 +609,7 @@ class Heading(_FilledText):
         super().__init__(**params)
         self._title = text_typography("", margin=0)
         self._subtitle = text_typography("", variant="body2", color="text.secondary", margin=0)
-        self._layout = pn.Column(
+        self._layout = pn.ui.Column(
             self._title, self._subtitle, sizing_mode="stretch_width", margin=(4, 12)
         )
         self._update()

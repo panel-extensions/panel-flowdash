@@ -23,7 +23,7 @@ class CreateCopyDialogParts:
     start_with: pn.ui.RadioBoxGroup
     cancel_button: pn.ui.Button
     create_button: pn.ui.Button
-    content: pn.Column
+    content: pn.ui.Column
     dialog_title: str
 
 
@@ -112,7 +112,7 @@ def build_create_copy_dialog(
     )
     info_icon = notice_icon("info", "info")
     notice = pn.ui.Paper(
-        pn.FlexBox(
+        pn.ui.FlexBox(
             info_icon,
             pn.ui.Typography(
                 info_text,
@@ -178,28 +178,28 @@ def build_create_copy_dialog(
     create_button.on_click(_submit)
     _validate()
 
-    content = pn.Column(
+    content = pn.ui.Column(
         lead,
         title_input,
-        pn.Column(
+        pn.ui.Column(
             start_label,
             start_with,
             margin=0,
             sizing_mode="stretch_width",
-            styles={"gap": px(1)},
+            sx={"gap": px(1)},
         ),
         notice,
-        pn.Row(
-            pn.layout.HSpacer(),
+        pn.ui.Row(
+            pn.ui.HSpacer(),
             cancel_button,
             create_button,
             margin=m(t=1),
             sizing_mode="stretch_width",
-            styles={"gap": px(2)},
+            sx={"gap": px(2)},
         ),
         margin=0,
         sizing_mode="stretch_width",
-        styles={"gap": px(4)},
+        sx={"gap": px(4)},
         css_classes=["fd-create-copy-dialog"],
     )
     return CreateCopyDialogParts(

@@ -222,11 +222,11 @@ class AppShell:
         self.breadcrumb = Breadcrumb()
         self.breadcrumb.on_navigate(self._navigate)
         # Filled by the command palette with its search field.
-        self.search_slot = pn.Row(margin=0, align="center")
+        self.search_slot = pn.ui.Row(margin=0, align="center")
         # Filled with the dashboard bar's lead (info, health or save state) and
         # actions while a dashboard is shown; the breadcrumb is its title.
-        self.dashboard_lead = pn.Row(margin=(0, 0, 0, 4), align="center", min_width=0)
-        self.dashboard_actions = pn.Row(margin=0, align="center")
+        self.dashboard_lead = pn.ui.Row(margin=(0, 0, 0, 4), align="center", min_width=0)
+        self.dashboard_actions = pn.ui.Row(margin=0, align="center")
 
         self.rail = pn.ui.NavigationRail(
             items=[],
@@ -248,7 +248,7 @@ class AppShell:
             on_click=self._on_nav_list_click,
         )
         self._nav_list.param.watch(self._on_nav_list_expanded, "expanded")
-        self.nav_list = pn.Column(
+        self.nav_list = pn.ui.Column(
             pn.ui.Typography(app.title, variant="h6", margin=(8, 16, 8, 16)),
             self._nav_list,
             sizing_mode="stretch_width",
@@ -260,7 +260,7 @@ class AppShell:
         app._editor.param.watch(
             lambda *_events: self._render_breadcrumb(), ["editable", "fullscreen"]
         )
-        self._header_spacer = pn.layout.HSpacer()
+        self._header_spacer = pn.ui.HSpacer()
         self._header = [
             self.breadcrumb.widget,
             self.dashboard_lead,

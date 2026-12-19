@@ -242,7 +242,7 @@ def tabulator_options(
     spec: Mapping[str, t.Any],
     whole_columns: Collection[str] = (),
 ) -> dict[str, t.Any]:
-    """Convert a checked table *spec* into ``pn.widgets.Tabulator`` constructor kwargs."""
+    """Convert a checked table *spec* into ``pn.ui.Tabulator`` constructor kwargs."""
     options: dict[str, t.Any] = {**DEFAULTS, **copy.deepcopy(dict(spec))}
     if options.get("formatters"):
         options["formatters"] = {
@@ -411,7 +411,7 @@ def _page(q, page, size, order, filters):
     return NarwhalsQueryable(relation).to_frame(), count, page
 
 
-class _PagedTable(pn.widgets.Tabulator):
+class _PagedTable(pn.ui.Tabulator):
     """Tabulator with a server-side count and an already paged value."""
 
     def __init__(self, value, count, **params):
@@ -478,7 +478,7 @@ class Table(SpecView):
         table = self._rendered
         if isinstance(table, _PagedTable):
             self._load_page()
-        elif isinstance(table, pn.widgets.Tabulator):
+        elif isinstance(table, pn.ui.Tabulator):
             q, self._unapplied_filters = self._apply_effective_filters(self._input_queryable())
             self._last_queryable = q
             previous = self._truncated
@@ -559,7 +559,7 @@ class Table(SpecView):
         *,
         count=None,
         size=None,
-    ) -> pn.widgets.Tabulator:
+    ) -> pn.ui.Tabulator:
         whole = _whole_columns_from_frame(frame)
         opts = tabulator_options(spec, whole)
         titles = self._titles(spec, frame)
@@ -578,7 +578,7 @@ class Table(SpecView):
             opts.pop("pagination", None)
             opts["page_size"] = size
             return _PagedTable(pdf, count, disabled=True, sizing_mode="stretch_both", **opts)
-        return pn.widgets.Tabulator(pdf, disabled=True, sizing_mode="stretch_both", **opts)
+        return pn.ui.Tabulator(pdf, disabled=True, sizing_mode="stretch_both", **opts)
 
     def _display_frame(
         self, spec: dict[str, t.Any], frame: nw.DataFrame[t.Any]

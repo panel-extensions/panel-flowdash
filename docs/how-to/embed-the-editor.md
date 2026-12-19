@@ -19,7 +19,7 @@ def ticker_select(config):
 
 @register(component=True, page=False, title="Chart", requires=[{"key": "ticker", "type": "str"}])
 def price_chart(config):
-    return pn.pane.Markdown(pn.bind(lambda ticker: f"## {ticker} prices", config.param.ticker))
+    return pn.ui.Markdown(pn.bind(lambda ticker: f"## {ticker} prices", config.param.ticker))
 
 
 components = [ticker_select, price_chart]
@@ -265,7 +265,7 @@ class Total(pn.viewable.Viewer):
         ...
 ```
 
-The hook is called once per output port while the sheet is built, on the live component instance. Return anything `pn.panel` accepts, or `None` for an output you have nothing to add to. The result is shown below the value, which always stays visible. If the hook raises, the error is logged and a short error line replaces the explanation for that output, without affecting the others. Function components have no instance and so no hook.
+The hook is called once per output port while the sheet is built, on the live component instance. Return anything `pn.ui.panel` accepts, or `None` for an output you have nothing to add to. The result is shown below the value, which always stays visible. If the hook raises, the error is logged and a short error line replaces the explanation for that output, without affecting the others. Function components have no instance and so no hook.
 
 ---
 
@@ -315,7 +315,7 @@ instead, turn the controls bar off:
 
 ```python
 editor = FlowDash(components, controls_bar=False)
-sidebar = pn.Column()
+sidebar = pn.ui.Column()
 editor.param.watch(lambda e: sidebar.param.update(objects=list(e.new)), "sidebar")
 
 pn.ui.Page(main=[editor], sidebar=[sidebar]).servable()

@@ -102,7 +102,7 @@ def restricted_failures(failed: dict[str, InputFailure]) -> bool:
     return any(is_restricted(getattr(failure, "error", None)) for failure in failed.values())
 
 
-def restricted_placeholder(text: str = RESTRICTED_TEXT, **params) -> pn.Column:
+def restricted_placeholder(text: str = RESTRICTED_TEXT, **params) -> pn.ui.Column:
     """Return the neutral message a tile shows in place of data the viewer may not access.
 
     For a component that receives failures itself (``handles_failures``) and
@@ -110,8 +110,8 @@ def restricted_placeholder(text: str = RESTRICTED_TEXT, **params) -> pn.Column:
     FlowDash also shows it, with its own *text*, for a component the viewer
     may not use.
     """
-    return pn.Column(
-        pn.layout.VSpacer(),
+    return pn.ui.Column(
+        pn.ui.VSpacer(),
         icon_badge("lock", "text.secondary"),
         pn.ui.Typography(
             RESTRICTED_TITLE,
@@ -127,7 +127,7 @@ def restricted_placeholder(text: str = RESTRICTED_TEXT, **params) -> pn.Column:
             margin=(0, 16),
             sx={"color": "text.secondary", "textAlign": "center"},
         ),
-        pn.layout.VSpacer(),
+        pn.ui.VSpacer(),
         **{
             "css_classes": ["flowdash-restricted"],
             "margin": 0,
@@ -137,7 +137,7 @@ def restricted_placeholder(text: str = RESTRICTED_TEXT, **params) -> pn.Column:
     )
 
 
-class FailureOverlay(pn.Column):
+class FailureOverlay(pn.ui.Column):
     """A view with a message that covers it while any of its inputs is failed.
 
     ``objects`` stays ``[view, overlay]``; the overlay is a sibling that is
@@ -193,9 +193,9 @@ class FailureOverlay(pn.Column):
         )
         self.details_toggle.on_click(self._toggle_details)
         restricted.rx.watch(self._hide_details)
-        self.actions = pn.Row(margin=0, align="center", visible=restricted.rx.not_())
-        overlay = pn.Column(
-            pn.layout.VSpacer(),
+        self.actions = pn.ui.Row(margin=0, align="center", visible=restricted.rx.not_())
+        overlay = pn.ui.Column(
+            pn.ui.VSpacer(),
             pn.ui.Typography(
                 restricted.rx.pipe(
                     lambda r: (
@@ -219,9 +219,9 @@ class FailureOverlay(pn.Column):
                 sx={"fontWeight": 500, "textAlign": "center"},
             ),
             self.summary,
-            pn.Row(self.actions, self.details_toggle, align="center", margin=(8, 0, 0, 0)),
+            pn.ui.Row(self.actions, self.details_toggle, align="center", margin=(8, 0, 0, 0)),
             self.details,
-            pn.layout.VSpacer(),
+            pn.ui.VSpacer(),
             css_classes=restricted.rx.pipe(
                 lambda r: (
                     ["flowdash-failure", "flowdash-restricted"] if r else ["flowdash-failure"]

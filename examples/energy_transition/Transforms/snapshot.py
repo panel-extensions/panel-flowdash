@@ -46,9 +46,9 @@ class app(pn.viewable.Viewer):
         return self._rows(self.year - 1)
 
     def __panel__(self):
-        return pn.Column(
+        return pn.ui.Column(
             heading("Year snapshot"),
-            pn.pane.Markdown(
+            pn.ui.Markdown(
                 pn.bind(
                     lambda df, year: (
                         "Waiting for countries"

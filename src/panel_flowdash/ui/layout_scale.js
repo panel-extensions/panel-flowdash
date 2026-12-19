@@ -145,7 +145,8 @@ export function render({model, el, view}) {
   // The header can render before the grid's module has loaded.
   const mounting = new MutationObserver(mount)
   function mount() {
-    const root = bar.nextElementSibling?.shadowRoot
+    // A Material Column wraps each child, so the grid is not a sibling of the bar.
+    const root = bar.getRootNode().querySelector('[class*="fd-grid-"]')?.shadowRoot
     grid = root?.querySelector(".muuri-grid")
     if (!grid) {
       mounting.observe(root ?? frame.shadowRoot ?? frame, {childList: true, subtree: true})

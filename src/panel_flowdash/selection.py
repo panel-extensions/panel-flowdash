@@ -414,7 +414,7 @@ def from_vega(
     Parameters
     ----------
     value
-        The value of the parameter on ``pn.pane.Vega.selection``. An interval
+        The value of the parameter on ``pn.ui.Vega.selection``. An interval
         gives ``{field: [start, end]}`` per encoded field on a continuous
         scale and ``{field: [v1, v2, ...]}`` on a discrete one; a point gives a
         list of ``{field: value}`` items, or ``_vgsid_`` row ids when it names
@@ -767,7 +767,7 @@ class SelectionLink(param.Parameterized):
             unwatch()
         self._unwatch = []
 
-    def link_vega(self, pane: pn.pane.Vega, spec: t.Any = None) -> SelectionLink:
+    def link_vega(self, pane: pn.ui.Vega, spec: t.Any = None) -> SelectionLink:
         """Follow the selections of *pane*, replacing what was linked before.
 
         The pane's ``debounce`` is set to this link's unless it was set
@@ -872,7 +872,7 @@ def link_selection(
 ) -> SelectionLink:
     """Give *component* a ``selection`` output that follows the selections of *target*.
 
-    *target* is a ``pn.pane.Vega`` or a HoloViews stream (with the *element*
+    *target* is a ``pn.ui.Vega`` or a HoloViews stream (with the *element*
     it selects on). The selection is written to the parameter *output* of
     *component*, which the component declares, e.g.
     ``selection = param.ClassSelector(class_=Selection, default=EMPTY)``,
@@ -915,7 +915,7 @@ def link_selection(
         _LINKS.add(component)
     else:
         link.debounce = debounce
-    if isinstance(target, pn.pane.Vega):
+    if isinstance(target, pn.ui.Vega):
         link.link_vega(target, spec)
     else:
         link.link_stream(target, element, key=key)

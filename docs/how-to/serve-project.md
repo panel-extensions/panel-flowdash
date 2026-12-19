@@ -810,8 +810,8 @@ def list_briefings(ctx):
 
 def briefing_view(ctx, path):
     if not path:
-        return pn.pane.Markdown("## All briefings")
-    return pn.pane.Markdown(f"## {BRIEFINGS.get(path, path)}")
+        return pn.ui.Markdown("## All briefings")
+    return pn.ui.Markdown(f"## {BRIEFINGS.get(path, path)}")
 
 
 def create_briefing(ctx):

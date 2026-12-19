@@ -179,7 +179,7 @@ class TileOptions:
             )
             button.on_click(partial(self._on_move, area))
             self._move_buttons[area] = button
-        self._moves = pn.FlexBox(*self._move_buttons.values(), margin=0, gap="0px 16px")
+        self._moves = pn.ui.FlexBox(*self._move_buttons.values(), margin=0, gap="0px 16px")
         self._elsewhere = _caption("", margin=(12, 0, 0, 0))
         # A switch for each global filter, off where the view opts out of it.
         self._filter_switches: dict[tuple[str, str | None], pn.ui.Switch] = {}
@@ -196,8 +196,10 @@ class TileOptions:
             )
             watcher = config.param.watch(self._on_changed, "filter_selections")
             self._releases.append(partial(config.param.unwatch, watcher))
-        self.filters = pn.Column(margin=(12, 0, 0, 0), sizing_mode="stretch_width", visible=False)
-        self.layout = pn.Column(
+        self.filters = pn.ui.Column(
+            margin=(12, 0, 0, 0), sizing_mode="stretch_width", visible=False
+        )
+        self.layout = pn.ui.Column(
             margin=0, sizing_mode="stretch_width", css_classes=["fd-tile-options"]
         )
         self.show_switch.param.watch(self._on_show, "value")
@@ -234,7 +236,7 @@ class TileOptions:
             if not self.layout.objects:
                 self._grid_options = [
                     self.show_switch,
-                    pn.Row(
+                    pn.ui.Row(
                         self.width_select,
                         self.height_select,
                         margin=0,

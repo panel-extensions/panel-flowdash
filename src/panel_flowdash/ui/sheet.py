@@ -34,7 +34,7 @@ class SheetLabel(CompiledJSComponent):
     label = param.String(doc="The sheet's accessible name, its visible title.")
 
 
-def bottom_sheet(title: str, css_class: str, height: str) -> tuple[pn.ui.Drawer, pn.Column]:
+def bottom_sheet(title: str, css_class: str, height: str) -> tuple[pn.ui.Drawer, pn.ui.Column]:
     """Return a modal bottom sheet with *title* and a close button, and the column it holds."""
     close = pn.ui.IconButton(
         icon="close", description="Close", margin=0, align="center", sx=TOUCH_TARGET_SX
@@ -47,7 +47,7 @@ def bottom_sheet(title: str, css_class: str, height: str) -> tuple[pn.ui.Drawer,
         margin=0,
         sx={"alignItems": "center", "justifyContent": "space-between", "pl": 2, "pr": 1},
     )
-    body = pn.Column(sizing_mode="stretch_width", margin=0)
+    body = pn.ui.Column(sizing_mode="stretch_width", margin=0)
     sheet = pn.ui.Drawer(
         header,
         body,

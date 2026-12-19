@@ -246,9 +246,9 @@ class StockFilter(pn.viewable.Viewer):
         ...
 
     def __panel__(self):
-        return pn.Column(
-            pn.widgets.TextInput.from_param(self.param.ticker),
-            pn.widgets.DatePicker.from_param(self.param.start_date),
+        return pn.ui.Column(
+            pn.ui.TextInput.from_param(self.param.ticker),
+            pn.ui.DatePicker.from_param(self.param.start_date),
         )
 ```
 
@@ -323,9 +323,9 @@ class Summary(pn.viewable.Viewer):
         return None if df is None else {"data": {"values": df}, "mark": "bar"}
 
     def __panel__(self):
-        return pn.Column(
-            pn.pane.Markdown(pn.bind(self._count, self.param.turbines)),
-            pn.pane.Vega(pn.bind(self._spec, self.param.turbines)),
+        return pn.ui.Column(
+            pn.ui.Markdown(pn.bind(self._count, self.param.turbines)),
+            pn.ui.Vega(pn.bind(self._spec, self.param.turbines)),
         )
 ```
 
@@ -370,7 +370,7 @@ class Note(pn.viewable.Viewer):
         return self.text
 
     def __panel__(self):
-        return pn.pane.Markdown(self.param.text)
+        return pn.ui.Markdown(self.param.text)
 ```
 
 The hook is called on the live component instance, with an `output` keyword
@@ -437,7 +437,7 @@ class Revenue(pn.viewable.Viewer):
         return KPI(label="Revenue", value=f"${self.total:,.0f}")
 
     def __panel__(self):
-        return pn.indicators.Number(value=self.param.total, name="Revenue")
+        return pn.ui.Number(value=self.param.total, name="Revenue")
 ```
 
 The hook is called on the live instance once its inputs have settled, and returns one
@@ -569,12 +569,12 @@ def editor(config):
         ...
 
     def ask_to_save(_event):
-        confirm("Save changes?", pn.pane.Markdown("This overwrites the stored copy."), on_confirm=save)
+        confirm("Save changes?", pn.ui.Markdown("This overwrites the stored copy."), on_confirm=save)
 
     def show_details(_event):
-        open_dialog("Details", pn.Column(...))
+        open_dialog("Details", pn.ui.Column(...))
 
-    return pn.Row(
+    return pn.ui.Row(
         pn.ui.Button(label="Save", on_click=ask_to_save),
         pn.ui.Button(label="Details", on_click=show_details),
     )
@@ -628,7 +628,7 @@ class Query(pn.viewable.Viewer):
             )
 
     def __panel__(self):
-        return pn.pane.Markdown(self.param.sql)
+        return pn.ui.Markdown(self.param.sql)
 ```
 
 The rule is a default only for a `"new"` node whose config is still empty.
@@ -688,7 +688,7 @@ class LivePrice(pn.viewable.Viewer):
         self._poll.stop()
 
     def __panel__(self):
-        return pn.indicators.Number.from_param(self.param.price, name=self.ticker)
+        return pn.ui.Number.from_param(self.param.price, name=self.ticker)
 ```
 
 `dispose()` is called once per instance, whichever way the node leaves:

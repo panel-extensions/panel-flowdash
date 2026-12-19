@@ -29,7 +29,7 @@ class app(pn.viewable.Viewer):
     def _transform(self, df):
         columns = ["t_state", "t_county", "p_name", "p_year", "t_cap", "t_hh", "t_rd"]
         available = [c for c in columns if df is not None and c in df.columns]
-        return pn.widgets.Tabulator(
+        return pn.ui.Tabulator(
             df[available] if available else df,
             initial_page_size=self.page_size,
             pagination="remote",
@@ -38,8 +38,8 @@ class app(pn.viewable.Viewer):
     def __panel__(self):
         title = self.param.title.rx()
         table = self.param.filtered.rx.pipe(self._transform)
-        heading = pn.pane.Markdown(
+        heading = pn.ui.Markdown(
             "### " + title,
             visible=title.rx.bool(),
         )
-        return pn.Column(heading, table)
+        return pn.ui.Column(heading, table)

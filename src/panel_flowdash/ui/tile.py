@@ -8,6 +8,7 @@ import typing as t
 import panel as pn
 import param
 from panel.custom import Child
+from panel.layout import Column as ClassicColumn  # User views can return either column type.
 
 from panel_flowdash.ui.flush_maps import FLUSH_MAP_CLASS
 from panel_flowdash.ui.flush_tables import FLUSH_TABLES_CLASS
@@ -112,7 +113,7 @@ def _opens_with_heading(view: t.Any) -> bool:
     while True:
         if VIEW_HEADING_CLASS in (getattr(view, "css_classes", None) or ()):
             return True
-        if not isinstance(view, (pn.Column, pn.ui.Column)):
+        if not isinstance(view, (ClassicColumn, pn.ui.Column)):
             return False
         objects = [o for o in view.objects if not isinstance(o, WaitingPlaceholder)]
         if not objects:
@@ -120,7 +121,7 @@ def _opens_with_heading(view: t.Any) -> bool:
         view = objects[0]
 
 
-class UnshownView(pn.layout.Spacer):
+class UnshownView(pn.ui.Spacer):
     """The stand-in for the view of a hidden tile until it is shown, see ``FlowDash._unshown_view``."""
 
 
@@ -614,7 +615,7 @@ def tile_code_loader() -> Viewable:
     return TileGrid(
         # Not a "flowdash-tile", which is how the page finds the dashboard's tiles.
         objects=[
-            Tile(pn.Spacer(width=0, height=0), title="", label="", css_classes=["fd-tile-code"])
+            Tile(pn.ui.Spacer(width=0, height=0), title="", label="", css_classes=["fd-tile-code"])
         ],
         width=0,
         height=0,

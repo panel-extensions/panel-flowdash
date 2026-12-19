@@ -74,7 +74,7 @@ _ROW_GAP = "6px 0px"
 # has none) and takes back what it brings beyond it (a slider's 20 px) with a
 # negative margin. The row is then inset by the rest of the grid's gutter, so an
 # input's outline or a KPI's label starts and ends where the tiles below do.
-_ITEM_MARGIN = pn.widgets.Widget.param.margin.default[1]
+_ITEM_MARGIN = pn.ui.widgets.Widget.param.margin.default[1]
 _ROW_INSET = TILE_GUTTER - _ITEM_MARGIN
 
 POSITIONS = ("top", "left")
@@ -99,7 +99,7 @@ def _loading_control(kind: str | None = None, in_row: bool = True) -> pn.ui.Skel
     side = _ITEM_MARGIN if in_row else space(4)
     width = _CONTROL_WIDTH - 2 * side if in_row else None
     return pn.ui.Skeleton(
-        pn.Spacer(height=height),
+        pn.ui.Spacer(height=height),
         variant="rounded",
         animation="wave",
         height=height,
@@ -119,7 +119,7 @@ def _row_width(view) -> int:
     it shrink, but a widget's minimum also sizes its input, which would spill
     out of a narrower wrapper onto the next control.
     """
-    minimum = view.min_width if isinstance(view, pn.widgets.WidgetBase) else None
+    minimum = view.min_width if isinstance(view, pn.ui.widgets.WidgetBase) else None
     if not minimum:
         return _CONTROL_WIDTH
     return max(_CONTROL_WIDTH, minimum + sum(_sides(view)))
@@ -144,7 +144,7 @@ def _side_margins(view) -> tuple[int, int]:
     """
     while True:
         sides = _sides(view)
-        if any(sides) or not isinstance(view, pn.layout.ListPanel) or len(view) != 1:
+        if any(sides) or not isinstance(view, pn.ui.layout.ListLike) or len(view) != 1:
             return sides
         view = view[0]
 
@@ -275,15 +275,15 @@ class ControlsBar(Viewer):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self._wrappers: dict[str, pn.Column] = {}
+        self._wrappers: dict[str, pn.ui.Column] = {}
         # The note row of each wrapper (its provenance and filter chips), by instance id, with what it says.
-        self._provenance: dict[str, tuple[t.Any, pn.Row]] = {}
-        self._handles: dict[str, pn.pane.HTML] = {}
+        self._provenance: dict[str, tuple[t.Any, pn.ui.Row]] = {}
+        self._handles: dict[str, pn.ui.HTML] = {}
         # The key each component's handle and wrapper carry on the page, by instance id.
         self.keys: dict[str, str] = {}
         self._uid = f"fd{id(self):x}"
         self._key_count = 0
-        self._controls = pn.FlexBox(margin=0, stylesheets=[stylesheet("controls-inline")])
+        self._controls = pn.ui.FlexBox(margin=0, stylesheets=[stylesheet("controls-inline")])
         from panel_flowdash.ui.global_filters import FilterBar
 
         # The dashboard's global filters, first in the row.
@@ -294,7 +294,7 @@ class ControlsBar(Viewer):
             lambda event: setattr(self._filter_bar, "editable", event.new), "editable"
         )
         self._filter_bar.param.watch(lambda _event: self.sync(), "has_content")
-        self._row = pn.FlexBox(
+        self._row = pn.ui.FlexBox(
             self._filter_bar,
             self._controls,
             align_items=_ROW_ALIGN,
@@ -308,7 +308,7 @@ class ControlsBar(Viewer):
             stylesheets=[stylesheet("controls")],
         )
         # Both rows stay in view when scrolling, but only the controls accept drops.
-        self._top = pn.Column(
+        self._top = pn.ui.Column(
             self._row, margin=0, sizing_mode="stretch_width", stylesheets=[stylesheet("controls")]
         )
         self._hide = pn.ui.IconButton(
@@ -355,7 +355,7 @@ class ControlsBar(Viewer):
         }
         self._panel = pn.ui.Paper(
             # No heading: what the sidebar holds can be any control, KPI or text.
-            pn.Row(pn.HSpacer(), self._hide, margin=0, align="center"),
+            pn.ui.Row(pn.ui.HSpacer(), self._hide, margin=0, align="center"),
             margin=0,
             elevation=0,
             width=_PANEL_WIDTH,
@@ -377,10 +377,10 @@ class ControlsBar(Viewer):
         )
         # Built once: a new Row on every layout would re-render the grid and all its tiles.
         # The grid scrolls beside the sidebar, which so stays in view.
-        self._grid_slot = pn.Column(
+        self._grid_slot = pn.ui.Column(
             margin=0, sizing_mode="stretch_both", scroll="y-auto", css_classes=["fd-controls-grid"]
         )
-        self._left_row = pn.Row(
+        self._left_row = pn.ui.Row(
             self._panel,
             self._strip,
             self._grid_slot,
@@ -395,7 +395,7 @@ class ControlsBar(Viewer):
         # layout() changes, and how many hold() blocks keep it there.
         self._placed_side = False
         self._holds = 0
-        self._shown: list[pn.Column] = []
+        self._shown: list[pn.ui.Column] = []
         self.editor.param.watch(lambda *_events: self.sync(), ["controls_bar", "fullscreen"])
         self.editor._tile_grid.param.watch(lambda _event: self._sync_top(), "preview_band")
 
@@ -455,10 +455,10 @@ class ControlsBar(Viewer):
         """Whether the sidebar (open or collapsed) is shown, which :meth:`layout` places left of the grid."""
         return self._side
 
-    def _handle(self, key: str) -> pn.pane.HTML:
+    def _handle(self, key: str) -> pn.ui.HTML:
         handle = self._handles.get(key)
         if handle is None:
-            handle = self._handles[key] = pn.pane.HTML(
+            handle = self._handles[key] = pn.ui.HTML(
                 f'<div class="fd-control-handle" data-fd-key="{key}" '
                 'title="Drag to move">drag_indicator</div>',
                 margin=0,
@@ -467,7 +467,7 @@ class ControlsBar(Viewer):
             )
         return handle
 
-    def _wrap(self, instance_id: str, view) -> pn.Column:
+    def _wrap(self, instance_id: str, view) -> pn.ui.Column:
         # Reusing the wrapper keeps a control from re-rendering when the bar is rebuilt.
         wrapper = self._wrappers.get(instance_id)
         if wrapper is None or wrapper[-1] is not view:
@@ -475,14 +475,14 @@ class ControlsBar(Viewer):
             compact_inputs(view)
             self._key_count += 1
             key = self.keys[instance_id] = f"{self._uid}-{self._key_count}"
-            note = pn.Row(
+            note = pn.ui.Row(
                 margin=_NOTE_MARGIN, visible=False, css_classes=["fd-control-provenance"]
             )
             self._provenance[instance_id] = ((None, None), note)
             sheets = [stylesheet("control-row")]
             if not getattr(view, "height", None):
                 sheets.insert(0, stylesheet("control-fit"))
-            wrapper = pn.Column(
+            wrapper = pn.ui.Column(
                 self._handle(key),
                 note,
                 view,

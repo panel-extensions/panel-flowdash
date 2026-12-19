@@ -202,7 +202,7 @@ class Report(pn.viewable.Viewer):
     notes = param.String(default="")  # optional, never blocks
 
     def __panel__(self):
-        return pn.pane.Markdown(pn.bind("Report for {}".format, self.param.company))
+        return pn.ui.Markdown(pn.bind("Report for {}".format, self.param.company))
 ```
 
 `blocking` defaults to the value of `required`, so `{"required": True}` is

@@ -50,7 +50,7 @@ class app(pn.viewable.Viewer):
 
     def __panel__(self):
         alert = self.param._alert
-        return pn.Column(
+        return pn.ui.Column(
             heading(
                 "Gate status",
                 pn.bind(lambda a: "" if a["title"] else "Waiting for the gate", alert),

@@ -1047,7 +1047,7 @@ def detached_holoviews(value: t.Any) -> t.Any:
     return value
 
 
-def holoviews_pane(value: t.Any, **params) -> pn.pane.HoloViews | None:
+def holoviews_pane(value: t.Any, **params) -> pn.ui.HoloViews | None:
     """Return a new pane drawing a HoloViews object, or None for any other value.
 
     A HoloViews element can be drawn again wherever it is shown, unlike a
@@ -1056,7 +1056,7 @@ def holoviews_pane(value: t.Any, **params) -> pn.pane.HoloViews | None:
     """
     if type(value).__module__.split(".")[0] != "holoviews":
         return None
-    return pn.pane.HoloViews(
+    return pn.ui.HoloViews(
         detached_holoviews(value), **{"sizing_mode": "stretch_width", "margin": 0, **params}
     )
 

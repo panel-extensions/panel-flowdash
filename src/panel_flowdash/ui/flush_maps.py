@@ -8,7 +8,8 @@ from weakref import WeakKeyDictionary, WeakSet
 from bokeh.models import MercatorTicker, Plot, TileRenderer
 from panel.io.resources import imported_stylesheet
 from panel.io.state import state
-from panel.pane import DeckGL, HoloViews
+from panel.pane import HoloViews as HoloViewsBase  # panel.ui only exports the subclass.
+from panel.ui import DeckGL
 from panel.viewable import Viewable
 
 from panel_flowdash.ui.compiled import AssetSheet
@@ -58,7 +59,7 @@ def _has_basemap(model: Plot) -> bool:
     return any(isinstance(renderer, TileRenderer) for renderer in model.renderers)
 
 
-def _flush_map(pane: DeckGL | HoloViews, ref: str) -> bool:
+def _flush_map(pane: DeckGL | HoloViewsBase, ref: str) -> bool:
     model, _ = pane._models.get(ref, (None, None))
     if model is None:
         return False
@@ -123,7 +124,7 @@ def _style_map(plot: t.Any, element: t.Any) -> None:
 
 
 def _map_pane(view: Viewable) -> bool:
-    return isinstance(view, (DeckGL, HoloViews))
+    return isinstance(view, (DeckGL, HoloViewsBase))
 
 
 def flush_framed_maps(view: Viewable, root: Model, changed: Viewable, old_models: t.Any) -> None:

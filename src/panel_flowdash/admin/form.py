@@ -269,8 +269,6 @@ _HEADING_SX = {
 _ROW_STYLES = {
     "border-bottom": "1px solid var(--mui-palette-divider)",
     "padding": "12px 0",
-    "gap": "16px",
-    "align-items": "center",
     "width": "100%",
 }
 
@@ -365,7 +363,7 @@ class SettingsForm(Viewer):
             if leaf.kind == "names" and leaf.options is not None
         }
         self._widgets: dict[str, t.Any] = {}
-        self._texts: dict[str, pn.pane.HTML] = {}
+        self._texts: dict[str, pn.ui.HTML] = {}
         self._row_errors: dict[str, str] = {}
         self._locks = self._find_locks()
         self._alert = pn.ui.Alert(
@@ -569,7 +567,7 @@ class SettingsForm(Viewer):
                     self._below_views[setting.key] = view
                     column.append(view)
         panes = [
-            pn.Column(
+            pn.ui.Column(
                 *items,
                 margin=0,
                 sizing_mode="stretch_width",
@@ -589,7 +587,7 @@ class SettingsForm(Viewer):
         problems = getattr(self, "_pending_problems", None)
         if problems:
             self.show_problems(problems)
-        return pn.Column(self._alert, body, sizing_mode="stretch_width", margin=0)
+        return pn.ui.Column(self._alert, body, sizing_mode="stretch_width", margin=0)
 
     def _heading(self, group: Group):
         heading = pn.ui.Typography(
@@ -604,7 +602,7 @@ class SettingsForm(Viewer):
             margin=(0, 0, 4, 0),
             css_classes=["flowdash-settings-group-note"],
         )
-        return pn.Column(heading, note, margin=0, sizing_mode="stretch_width")
+        return pn.ui.Column(heading, note, margin=0, sizing_mode="stretch_width")
 
     def _row(self, setting: Setting):
         text = AssetHTML(
@@ -618,30 +616,31 @@ class SettingsForm(Viewer):
         if setting.kind in _STACKED:
             parts = setting.parts if setting.kind == "numbers" else (setting,)
             inputs = [self._control(part) for part in parts]
-            row = pn.Column(
+            row = pn.ui.Column(
                 text,
-                pn.Row(
+                pn.ui.Row(
                     *inputs,
                     margin=(8, 0, 0, 0),
                     sizing_mode="stretch_width",
                     min_width=0,
-                    styles={"gap": "12px", "flex-wrap": "wrap"},
+                    sx={"gap": "12px", "flexWrap": "wrap"},
                 ),
                 margin=0,
                 sizing_mode="stretch_width",
                 min_width=0,
-                styles={**_ROW_STYLES, "align-items": "stretch", "gap": "0"},
+                styles=_ROW_STYLES,
                 css_classes=["flowdash-setting", f"flowdash-setting-{setting.key}"],
             )
         else:
             control = self._control(setting)
-            row = pn.Row(
+            row = pn.ui.Row(
                 text,
                 control,
                 margin=0,
                 sizing_mode="stretch_width",
                 min_width=0,
                 styles=_ROW_STYLES,
+                sx={"alignItems": "center", "gap": "16px"},
                 stylesheets=[stylesheet("admin-center"), stylesheet("admin-wrap")],
                 css_classes=["flowdash-setting", f"flowdash-setting-{setting.key}"],
             )

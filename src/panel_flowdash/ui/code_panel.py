@@ -42,8 +42,8 @@ from functools import partial
 import panel as pn
 import param
 from panel.custom import Child
+from panel.ui import CodeEditor
 from panel.viewable import Viewer
-from panel.widgets import CodeEditor
 from panel_splitjs import HSplit, VSplit
 
 from panel_flowdash.config_check import CheckResult
@@ -407,7 +407,7 @@ class CodePanel(Viewer):
             css_classes=["fd-code-spec-view"],
         )
         self.view_toggle.param.watch(self._view_picked, "value")
-        self._spec_form = pn.Column(
+        self._spec_form = pn.ui.Column(
             self.spec_editor.form,
             margin=0,
             styles={"padding": "8px 16px", "box-sizing": "border-box", "min-height": "0"},
@@ -415,7 +415,7 @@ class CodePanel(Viewer):
             scroll="y-auto",
             css_classes=["fd-code-spec-form"],
         )
-        self._spec_text = pn.Column(
+        self._spec_text = pn.ui.Column(
             self.spec_editor.spec,
             margin=0,
             sizing_mode="stretch_both",
@@ -441,7 +441,7 @@ class CodePanel(Viewer):
             css_classes=["fd-code-definition"],
             stylesheets=[stylesheet("ace-theme")],
         )
-        self._problems = pn.Column(margin=0, sizing_mode="stretch_width")
+        self._problems = pn.ui.Column(margin=0, sizing_mode="stretch_width")
         # Why the form is disabled while the text does not parse, shown in the Form view.
         self.fix_json_button = pn.ui.Button(
             label="Fix in YAML",
@@ -452,7 +452,7 @@ class CodePanel(Viewer):
             css_classes=["fd-code-fix-json"],
         )
         self.fix_json_button.on_click(lambda _event: setattr(self, "spec_view", self.spec_text))
-        self._json_error = pn.Column(
+        self._json_error = pn.ui.Column(
             margin=0,
             sizing_mode="stretch_width",
             visible=False,
@@ -478,7 +478,7 @@ class CodePanel(Viewer):
             css_classes=["fd-code-discard-stale"],
         )
         self.discard_stale_button.on_click(lambda _event: self.discard_stale_draft())
-        self._stale_notice = pn.Column(
+        self._stale_notice = pn.ui.Column(
             margin=0, sizing_mode="stretch_width", visible=False, css_classes=["fd-code-stale"]
         )
         # Picks the spec field shown, for a node with several.
@@ -514,7 +514,7 @@ class CodePanel(Viewer):
         self._language = AssetHTML(
             "", margin=(0, 0, 0, 12), align="center", stylesheets=[AssetSheet("code-message")]
         )
-        code_footer = pn.Row(
+        code_footer = pn.ui.Row(
             self._code_status,
             self.tools,
             self.spec_tools,
@@ -563,7 +563,7 @@ class CodePanel(Viewer):
             },
             css_classes=["fd-cp-subheader"],
         )
-        self._code_column = pn.Column(
+        self._code_column = pn.ui.Column(
             self._header,
             self._problems,
             self._stale_notice,
@@ -608,7 +608,7 @@ class CodePanel(Viewer):
             sizing_mode="stretch_width",
             stylesheets=[AssetSheet("code-message")],
         )
-        result_header = pn.Row(
+        result_header = pn.ui.Row(
             self.outputs,
             self._summary,
             height=36,
@@ -617,7 +617,7 @@ class CodePanel(Viewer):
             stylesheets=[stylesheet("code-strip")],
             css_classes=["fd-cp-subheader"],
         )
-        self._result_body = pn.Column(
+        self._result_body = pn.ui.Column(
             margin=0,
             sizing_mode="stretch_both",
             scroll="y-auto",
@@ -645,7 +645,7 @@ class CodePanel(Viewer):
             css_classes=["fd-code-stale-run"],
         )
         self.stale_run_button.on_click(lambda _event: self.run())
-        self._stale_badge = pn.Row(
+        self._stale_badge = pn.ui.Row(
             self._stale_text,
             self.stale_run_button,
             height=32,
@@ -662,7 +662,7 @@ class CodePanel(Viewer):
             sizing_mode="stretch_width",
             stylesheets=[AssetSheet("code-message")],
         )
-        result_footer = pn.Row(
+        result_footer = pn.ui.Row(
             self._result_footer,
             height=32,
             margin=0,
@@ -678,7 +678,7 @@ class CodePanel(Viewer):
             stylesheets=[AssetSheet("code-consumers")],
             css_classes=["fd-code-consumers-pane"],
         )
-        self._result_column = pn.Column(
+        self._result_column = pn.ui.Column(
             result_header,
             self._stale_badge,
             self._consumers,
@@ -1050,7 +1050,9 @@ class CodePanel(Viewer):
                     margin=(8, 12, 4, 12),
                     sizing_mode="stretch_width",
                 ),
-                pn.Row(self.keep_draft_button, self.discard_stale_button, margin=0, align="start"),
+                pn.ui.Row(
+                    self.keep_draft_button, self.discard_stale_button, margin=0, align="start"
+                ),
             ],
             visible=True,
         )
@@ -1793,7 +1795,7 @@ class CodePanel(Viewer):
             return _frame_view(value)
         if (chain := self._table_chain()) and not is_failure(value):
             return self._converted_view(editor, value, chain)
-        holder = pn.Column(
+        holder = pn.ui.Column(
             margin=(8, 12), sizing_mode="stretch_width", css_classes=["fd-code-preview"]
         )
         instance = editor._component_instances.get(self.instance_id)
@@ -1836,7 +1838,9 @@ class CodePanel(Viewer):
         Converting may query, so in a session it runs on a worker thread.
         """
         instance = editor._component_instances.get(self.instance_id)
-        holder = pn.Column(margin=0, sizing_mode="stretch_both", css_classes=["fd-code-converted"])
+        holder = pn.ui.Column(
+            margin=0, sizing_mode="stretch_both", css_classes=["fd-code-converted"]
+        )
 
         def work():
             try:
@@ -1973,7 +1977,7 @@ def _is_pandas(value: t.Any) -> bool:
 
 def _frame_view(frame: t.Any) -> pn.viewable.Viewable:
     """Show a table's first rows, under its number when it is one row of one number."""
-    table = pn.pane.DataFrame(
+    table = pn.ui.DataFrame(
         safe_frame(frame.head(MAX_ROWS)),
         index=_shows_index(frame),
         sizing_mode="stretch_both",
@@ -1991,7 +1995,7 @@ def _frame_view(frame: t.Any) -> pn.viewable.Viewable:
         stylesheets=[AssetSheet("code-number")],
         css_classes=["fd-code-number-pane"],
     )
-    return pn.Column(
+    return pn.ui.Column(
         shown, table, margin=0, sizing_mode="stretch_both", css_classes=["fd-code-scalar"]
     )
 

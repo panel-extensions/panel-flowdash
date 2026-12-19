@@ -82,14 +82,14 @@ class app(pn.viewable.Viewer):
                 margin=(0, 10),
             )
 
-        return pn.Column(
+        return pn.ui.Column(
             pn.ui.Typography("Quality checks", variant="subtitle2", margin=(4, 10, 0, 10)),
-            pn.pane.Markdown(
+            pn.ui.Markdown(
                 "Waiting for turbines",
                 margin=(0, 10),
                 visible=pn.bind(lambda r: r is None, results),
             ),
-            pn.Column(
+            pn.ui.Column(
                 *(line(index) for index in range(1 + len(CHECKED_FIELDS))),
                 margin=0,
                 visible=pn.bind(lambda r: r is not None, results),
