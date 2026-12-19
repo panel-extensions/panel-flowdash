@@ -1,0 +1,8 @@
+/* Split.js sets pixel minima and percentage widths inline. Let the reading
+   column fill the row while the right pane is closed or in the top layer. */
+.split { min-width: 0 !important; }
+.split:not(.fd-divided) > .gutter { display: none; }
+.split:not(.fd-divided) > .split-panel { min-width: 0 !important; }
+.split:not(.fd-divided) > .split-panel:first-child { width: 100% !important; }
+.split:not(.fd-divided) > .split-panel:last-child { width: 0 !important; }
+.gutter:focus-visible { outline: 2px solid var(--mui-palette-primary-main); outline-offset: -2px; }
