@@ -534,7 +534,10 @@ class TestCodePanel:
         assert not list(pn.Column(*editor._inspector._body).select(SpecEditor))
         assert editor.edit_spec(node)
         panel = editor.code_panel
-        assert panel.dock == "sidecar" and (panel.instance_id, panel.field) == (node, "spec")
+        assert editor._inspector.dock == "sidecar" and (panel.instance_id, panel.field) == (
+            node,
+            "spec",
+        )
         assert editor._inspector._spec_column.objects == [panel._layout]
 
     async def test_form_and_json_are_views_of_one_spec(self, editor):
@@ -593,18 +596,15 @@ class TestCodePanel:
         assert editor._component_instances[node].spec == {"a": 1}
         assert panel.dirty
 
-    @pytest.mark.parametrize("move", ["toggle", "narrow"])
-    async def test_a_json_draft_survives_a_move(self, editor, move):
+    async def test_a_json_draft_survives_a_move(self, editor):
         editor._split_view.storage.window_width = 1900
         node = editor.add_component("D/json")
         field = _field(editor, node)
         panel = editor.code_panel
         field.editor.value_input = '{"title": "Draft"}'
-        if move == "toggle":
-            panel.toggle_dock()
-        else:
-            editor._split_view.storage.window_width = 900
-        assert panel.dock == "sidecar"
+        editor._inspector.toggle_dock()
+        editor._split_view.storage.window_width = 900
+        assert editor._inspector.bottom
         assert field.editor.value == field.editor.value_input
         assert field.value == {"title": "Draft"}
         assert panel.dirty
@@ -617,7 +617,7 @@ class TestCodePanel:
         field = _field(editor, node)
         panel = editor.code_panel
         field.editor.value_input = '{"title": '
-        panel.toggle_dock()
+        editor._inspector.toggle_dock()
         assert field.editor.value == '{"title": '
         assert field.error is not None
         assert panel.dirty
@@ -628,7 +628,7 @@ class TestCodePanel:
         field = _field(editor, node)
         panel = editor.code_panel
         field._controls["title"][1].value = "Moved"
-        panel.toggle_dock()
+        editor._inspector.toggle_dock()
         assert field.value["title"] == "Moved"
         assert field._controls["title"][1].value == "Moved"
         assert '"title": "Moved"' in field.editor.value

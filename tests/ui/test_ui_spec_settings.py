@@ -104,9 +104,9 @@ def _open(page):
             break
         except TimeoutError:
             continue
-    # The spec is edited in the code panel under the canvas, not in the inspector.
+    # The header action switches from Settings to Spec.
     expect(page.locator(".fd-edit-spec")).to_be_visible(timeout=10000)
-    expect(page.locator(".flowdash-inspector .fd-spec-form")).to_have_count(0)
+    expect(page.locator(".fd-sidecar .fd-spec-form")).to_have_count(0)
     page.locator(".fd-edit-spec").click()
     expect(page.locator(".fd-code-panel .fd-spec-form")).to_be_visible(timeout=10000)
     return editor, chart

@@ -395,12 +395,12 @@ on FlowDash's preview worker thread, where a short query may block. If it raises
 the error is logged and the default preview is shown. Function components
 have no instance and so no hook.
 
-### Showing what defines a component in the code panel
+### Showing what defines a component in the Spec tab
 
-The code panel, under the canvas or in the sidecar's Spec tab, edits a node's
-code or spec field. A component
-without one, such as a data source configured by a name, can show what defines
-it instead, read only, by defining `__flowdash_definition__`:
+The inspector's Spec tab edits a node's code or spec field. You can dock the
+inspector on the right or below the canvas. A component without a code or spec
+field, such as a data source configured by name, can show a read-only definition
+instead by implementing `__flowdash_definition__`:
 
 ```python
 class FileSource(pn.viewable.Viewer):
@@ -648,9 +648,9 @@ the default is recorded with it, and when an input arrives on its own the
 default is recorded as a config edit once the session's current event is
 handled.
 
-`FlowDash.code_panel_node` holds the id of the node the code panel shows, under
-the canvas or in the sidecar's Spec tab, or `None`; bind to `editor.param.code_panel_node` to, say, hide
-an "Edit spec" button of yours while the panel already shows the node.
+`FlowDash.code_panel_node` holds the id of the node shown in the Spec tab, or
+`None`. Bind to `editor.param.code_panel_node` to hide an "Edit spec" button
+while the tab already shows that node.
 
 The reason belongs to the creation of that one node: a node the component adds
 while it is created is `"new"` again, and placements in other sessions and

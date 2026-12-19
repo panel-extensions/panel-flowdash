@@ -1,4 +1,4 @@
-"""UI tests for the code panel docked under the canvas."""
+"""UI tests for the Spec tab of the docked node editor."""
 
 import os
 
@@ -21,7 +21,9 @@ def _open(page, editor, query):
     page.set_viewport_size(VIEWPORT)
     serve_component(page, editor)
     page.locator(f".react-flow__node[data-id='{query}']").click()
-    page.locator(".fd-edit-spec").first.click(timeout=8000)
+    header = page.locator(".fd-inspector-header")
+    header.get_by_role("button", name="Dock at bottom").click(timeout=8000)
+    header.locator(".fd-edit-spec").click(timeout=8000)
     panel = page.locator(".fd-code-panel")
     expect(panel).to_be_visible(timeout=8000)
     code = page.locator(".fd-code-panel-editor")
@@ -58,7 +60,7 @@ _SIDEWAYS = """() => {
 _REACHABLE = """(selector) => {
   function find(root) {
     const el = root.querySelector(selector)
-    if (el) return el
+    if (el?.getBoundingClientRect().width) return el
     for (const child of root.querySelectorAll('*')) {
       if (child.shadowRoot) { const hit = find(child.shadowRoot); if (hit) return hit }
     }
@@ -85,7 +87,7 @@ _REACHABLE = """(selector) => {
 
 def _shot(page, name):
     if SHOTS:
-        page.screenshot(path=os.path.join(SHOTS, f"{name}.png"))
+        page.screenshot(path=os.path.join(SHOTS, f"{name}.png"), animations="disabled")
 
 
 def test_opened_from_the_inspector_under_the_canvas(page):
@@ -93,21 +95,90 @@ def test_opened_from_the_inspector_under_the_canvas(page):
     panel, _code = _open(page, editor, query)
     assert editor.code_panel_open
     canvas = page.locator(".react-flow").first.bounding_box()
-    box = panel.bounding_box()
+    dock = page.locator(".fd-sidecar")
+    box = dock.bounding_box()
     assert box["y"] >= canvas["y"] + canvas["height"] - 1
-    assert box["x"] < canvas["x"] and box["x"] + box["width"] > canvas["x"] + canvas["width"]
-    assert box["x"] + box["width"] <= page.viewport_size["width"] + 1
+    assert abs(box["x"] - canvas["x"]) <= 1
+    assert abs(box["width"] - canvas["width"]) <= 1
     assert box["y"] + box["height"] <= page.viewport_size["height"]
+    expect(dock.get_by_role("tab", selected=True)).to_have_text("Spec")
+    expect(panel).to_be_in_viewport()
     wait_until(lambda: editor._flow.selection["nodes"] == [query], timeout=8000)
     expect(page.locator(".flowdash-inspector, .fd-edit-spec").first).to_be_visible()
     expect(page.locator(".fd-code-dialog .fd-code-field-large")).to_have_count(0)
     # The first result renders after the inspector and the panel, which takes a while under load.
     expect(page.locator(".fd-code-table")).to_contain_text("2016", timeout=15000)
-    _shot(page, "open")
+    node = page.locator(f".react-flow__node[data-id='{query}']")
+    expect(node).to_be_in_viewport(ratio=0.99, timeout=8000)
+    _shot(page, "bottom")
+    page.get_by_role("button", name="Dock on right").click()
+    expect(page.get_by_role("separator", name="Resize the side panel")).to_be_visible()
+    expect(page.locator(".fd-code-table")).to_contain_text("2016", timeout=15000)
+    expect(node).to_be_in_viewport(ratio=0.99, timeout=8000)
+    expect(page.locator(".fd-code-run button")).to_be_in_viewport(ratio=1)
+    expect(panel).to_be_in_viewport(ratio=0.99)
+    canvas = page.locator(".react-flow").first.bounding_box()
+    assert abs(dock.bounding_box()["height"] - canvas["height"]) <= 1
+    _shot(page, "sidecar")
 
 
 def _middle(box):
     return box["y"] + box["height"] / 2
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_bottom_dock_leaves_one_row_above_the_spec(page, scheme):
+    """The tabs share the node header and Run shares the content toolbar at laptop width."""
+    import panel as pn
+
+    editor, query = make_editor()
+    page.set_viewport_size({"width": 1280, "height": 800})
+    serve_component(page, pn.ui.Page(main=[editor], dark_theme=scheme == "dark"))
+    page.locator(f".react-flow__node[data-id='{query}']").click()
+    dock = page.locator(".fd-sidecar")
+    dock.get_by_role("tab", name="Spec", exact=True).click()
+    table = dock.locator(".fd-code-table")
+    expect(table).to_contain_text("2016", timeout=15000)
+    page.mouse.move(0, 0)
+    _shot(page, f"sidecar-{scheme}")
+    dock.get_by_role("button", name="Dock at bottom").click()
+    expect(page.get_by_role("separator", name="Resize the bottom panel")).to_be_visible()
+    expect(table).to_contain_text("2016", timeout=15000)
+    toolbar = dock.locator(".fd-code-panel-code .fd-cp-subheader")
+    expect(toolbar).to_be_visible()
+    expect(page.locator(f".react-flow__node[data-id='{query}']")).to_be_in_viewport(ratio=0.99)
+    page.mouse.move(0, 0)
+    _shot(page, f"bottom-{scheme}")
+    assert toolbar.bounding_box()["y"] - dock.bounding_box()["y"] <= 44
+    header = dock.locator(".fd-inspector-header")
+    expect(header.get_by_role("tab")).to_have_text(["Settings", "Spec", "Data", "Tile"])
+    expect(header.get_by_role("tab", selected=True)).to_have_text("Spec")
+    expect(toolbar.locator(".fd-code-run button")).to_be_in_viewport(ratio=1)
+    expect(toolbar.locator(".fd-code-run-on-change")).to_be_in_viewport(ratio=1)
+    for selector in (".fd-code-run-on-change", ".fd-code-run", ".fd-inspector-close"):
+        assert page.evaluate(_REACHABLE, selector) == "ok"
+    assert page.evaluate(_SIDEWAYS) == []
+
+
+def test_bottom_dock_description_is_edited_inline(page):
+    editor, query = make_editor()
+    _open(page, editor, query)
+    header = page.locator(".fd-inspector-header")
+    header.get_by_role("button", name="More actions").click()
+    page.get_by_role("menuitem", name="Add a description").click()
+    field = header.locator(".fd-inspector-description input")
+    expect(field).to_be_focused()
+    description = "Turbines built since 2015, filtered by installation year and rated capacity."
+    field.fill(description)
+    field.press("Enter")
+    wait_until(lambda: editor.node_description(query) == description, page)
+    header.get_by_role("tab", name="Settings").click()
+    expect(page.locator(".fd-code-panel")).to_be_hidden()
+    field.hover()
+    expect(page.get_by_role("tooltip")).to_have_text(description)
+    assert header.bounding_box()["height"] <= 44
+    header.get_by_role("button", name="Dock on right").click()
+    expect(field).to_have_value(description)
 
 
 def test_the_result_header_fits_the_toggle_beside_the_summary(page):
@@ -137,7 +208,7 @@ def test_the_table_fits_its_columns_without_the_index(page):
     expect(table).to_contain_text("2016", timeout=15000)
     headers = table.locator("thead th")
     expect(headers).to_have_count(3)
-    assert [h.strip() for h in headers.all_inner_texts()] == ["p_year", "p_name", "p_cap"]
+    expect(headers).to_have_text(["p_year", "p_name", "p_cap"])
     expect(table.locator("tbody th")).to_have_count(0)
     result = page.locator(".fd-code-panel-result").bounding_box()
     assert table.bounding_box()["width"] < result["width"] / 2
@@ -197,15 +268,14 @@ def test_the_dragged_split_survives_switching_nodes_and_collapsing(page):
     _open(page, editor, query)
     code = page.locator(".fd-code-panel-code")
     dragged = _drag_split(page, editor)
-    editor.open_code_panel(other, "expr")
-    wait_until(lambda: editor.code_panel.instance_id == other, timeout=15000)
-    expect(page.locator(".fd-code-panel-header")).to_contain_text(
+    page.locator(".react-flow__controls-fitview").click()
+    page.locator(f".react-flow__node[data-id='{other}']").click()
+    expect(page.locator(".fd-inspector-title")).to_contain_text(
         editor.node_name(other), timeout=15000
     )
     wait_until(lambda: abs(code.bounding_box()["width"] - dragged) <= 2, timeout=15000)
-    page.locator(".fd-code-collapse").click()
-    expect(page.locator(".fd-code-expand-panel")).to_be_visible(timeout=15000)
-    page.locator(".fd-code-expand-panel").click()
+    page.get_by_role("button", name="Hide inspector").click()
+    page.get_by_role("button", name="Show inspector").click(timeout=15000)
     expect(code).to_be_visible(timeout=15000)
     wait_until(lambda: abs(code.bounding_box()["width"] - dragged) <= 2, timeout=15000)
 
@@ -339,31 +409,19 @@ def test_columns_are_completed(page):
     )
 
 
-def test_resize_collapse_and_close(page):
+def test_resize_and_fold_the_whole_inspector(page):
     editor, query = make_editor()
     panel, _code = _open(page, editor, query)
-    before = panel.bounding_box()["height"]
-    handle = page.get_by_role("separator", name="Resize the code panel")
-    box = handle.bounding_box()
-    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
-    page.mouse.down()
-    page.mouse.move(box["x"] + box["width"] / 2, box["y"] - 150, steps=8)
-    page.mouse.up()
-    wait_until(lambda: panel.bounding_box()["height"] > before + 100, timeout=8000)
-    resized = panel.bounding_box()["height"]
-    wait_until(lambda: editor._code_dock_height > 500, timeout=8000)
-    handle.focus()
-    page.keyboard.press("ArrowDown")
-    wait_until(lambda: panel.bounding_box()["height"] < resized - 10, timeout=8000)
-    page.locator(".fd-code-collapse").click()
-    wait_until(lambda: panel.bounding_box()["height"] < 60, timeout=8000)
-    canvas = page.locator(".react-flow").first.bounding_box()
-    assert canvas["y"] + canvas["height"] <= panel.bounding_box()["y"] + 1
-    page.locator(".fd-code-expand-panel").click()
-    wait_until(lambda: panel.bounding_box()["height"] > before + 50, timeout=8000)
-    page.locator(".fd-code-close").click()
-    expect(page.locator(".fd-code-panel")).to_be_hidden(timeout=8000)
-    assert not editor.code_panel_open
+    dock = page.locator(".fd-sidecar")
+    handle = page.get_by_role("separator", name="Resize the bottom panel")
+    handle.press("ArrowUp")
+    expect(handle).to_have_attribute("aria-valuenow", "424")
+    page.get_by_role("button", name="Hide inspector").click()
+    expect(panel).to_be_hidden(timeout=8000)
+    assert dock.bounding_box()["height"] < 60
+    page.get_by_role("button", name="Show inspector").click()
+    expect(panel).to_be_visible(timeout=8000)
+    expect(handle).to_have_attribute("aria-valuenow", "424")
 
 
 def test_viewers_get_no_panel(page):
@@ -417,8 +475,8 @@ def test_every_control_is_reachable_with_the_inspector_open(page, width):
     for selector in (
         ".fd-code-run-on-change",
         ".fd-code-run",
-        ".fd-code-collapse",
-        ".fd-code-close",
+        ".fd-inspector-dock",
+        ".fd-inspector-close",
     ):
         wait_until(
             lambda selector=selector: page.evaluate(_REACHABLE, selector) == "ok", timeout=8000
@@ -443,7 +501,7 @@ def test_split_tab_keeps_the_header_in_the_window(page):
     page.locator(f".react-flow__node[data-id='{query}']").click()
     page.locator(".fd-edit-spec").first.click(timeout=8000)
     expect(page.locator(".fd-code-panel")).to_be_visible(timeout=8000)
-    for selector in (".fd-code-run", ".fd-code-close"):
+    for selector in (".fd-code-run", ".fd-inspector-close"):
         wait_until(
             lambda selector=selector: page.evaluate(_REACHABLE, selector) == "ok", timeout=8000
         )
@@ -451,13 +509,13 @@ def test_split_tab_keeps_the_header_in_the_window(page):
     _shot(page, "split-1440")
 
 
-def test_a_held_draft_comes_back_after_closing(page):
+def test_a_held_draft_comes_back_after_leaving_spec(page):
     editor, query = make_editor()
     editor.dirty = False
     _panel, code = _open(page, editor, query)
     _type_at_end(page, code, " and p_cap > 2")
     expect(page.locator(".fd-code-discard")).to_be_visible(timeout=8000)
-    page.locator(".fd-code-close").click()
+    page.get_by_role("tab", name="Settings", exact=True).click()
     expect(page.locator(".fd-code-panel")).to_be_hidden(timeout=8000)
     expect(page.get_by_text("Edits not run")).to_be_visible(timeout=8000)
     page.locator(".fd-edit-spec").first.click()
@@ -465,16 +523,6 @@ def test_a_held_draft_comes_back_after_closing(page):
     page.locator(".fd-code-discard").click()
     expect(code.locator(".ace_content")).not_to_contain_text("p_cap", timeout=8000)
     assert not editor._has_unsent_edits()
-
-
-def test_the_collapse_button_flips(page):
-    editor, query = make_editor()
-    _open(page, editor, query)
-    page.locator(".fd-code-collapse").click()
-    expect(page.locator(".fd-code-expand-panel")).to_be_visible(timeout=8000)
-    expect(page.locator(".fd-code-collapse")).to_be_hidden()
-    page.locator(".fd-code-expand-panel").click()
-    expect(page.locator(".fd-code-collapse")).to_be_visible(timeout=8000)
 
 
 @pytest.mark.parametrize("answer", ["Keep editing", "Leave without saving"])
@@ -551,7 +599,7 @@ def test_the_panel_follows_the_selection_and_keeps_drafts(page):
     # panel; fit the canvas to its nodes, as a user would, rather than click through the panel.
     page.locator(".react-flow__controls-fitview").click()
     note_card = page.locator(f".react-flow__node[data-id='{note}']")
-    dock_top = page.locator(".fd-code-dock").bounding_box()["y"]
+    dock_top = page.locator(".fd-sidecar").bounding_box()["y"]
     wait_until(
         lambda: note_card.bounding_box()["y"] + note_card.bounding_box()["height"] < dock_top, page
     )
@@ -559,9 +607,10 @@ def test_the_panel_follows_the_selection_and_keeps_drafts(page):
     expect(code.locator(".ace_content")).to_contain_text("# Hi", timeout=8000)
     expect(page.locator(".fd-code-panel-editor")).to_be_visible()
     page.locator(f".react-flow__node[data-id='{source}']").click()
-    expect(page.locator(".fd-code-empty")).to_contain_text("has no code or spec", timeout=8000)
+    expect(page.get_by_role("tab", name="Spec", exact=True)).to_have_count(0)
+    page.get_by_role("tab", name="Data", exact=True).click()
     expect(page.locator(".fd-code-panel-editor")).to_be_hidden()
-    expect(page.locator(".fd-code-table")).to_contain_text("2016", timeout=8000)
+    expect(page.locator(".fd-data-table")).to_be_visible(timeout=8000)
     page.locator(f".react-flow__node[data-id='{query}']").click()
     expect(code.locator(".ace_content")).to_contain_text("p_cap > 2", timeout=8000)
     assert editor._component_instances[query].expr == "p_year > 2014"

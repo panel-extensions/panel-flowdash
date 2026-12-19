@@ -127,7 +127,9 @@ def test_the_chart_follows_its_container_without_window_resizes(page):
         }"""
     )
     page.locator(f".react-flow__node[data-id='{chart}']").click()
-    page.locator(".fd-edit-spec").first.click(timeout=8000)
+    header = page.locator(".fd-inspector-header")
+    header.get_by_role("button", name="Dock at bottom").click(timeout=8000)
+    header.locator(".fd-edit-spec").click(timeout=8000)
     expect(page.locator(".fd-code-panel .fd-code-view")).to_be_visible(timeout=10000)
     wait_until(lambda: len(page.evaluate(DRAWN)) == 1, page, timeout=10000)
 

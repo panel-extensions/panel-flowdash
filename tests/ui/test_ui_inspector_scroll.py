@@ -189,3 +189,7 @@ def test_a_history_tab_added_later_scrolls_inside_itself(page):
     assert tab_bar.bounding_box() == bar_box
     # Like the tabs built with the view, it scrolls in its own page, so its scroll position is kept per tab.
     expect(sidecar.locator(".fd-tab-page")).to_have_count(1)
+    sidecar.get_by_role("button", name="Dock at bottom").click()
+    expect(sidecar.get_by_role("button", name="Dock on right")).to_be_visible()
+    expect(history).to_have_attribute("aria-selected", "true")
+    expect(question).to_have_text("How much does the plant make?")

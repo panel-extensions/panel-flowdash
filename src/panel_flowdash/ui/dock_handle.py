@@ -32,6 +32,14 @@ class DockHandle(CompiledJSComponent):
 
     max_size = param.Integer(default=None, allow_None=True, doc="The largest size, if any.")
 
+    reserve = param.Integer(
+        default=None,
+        allow_None=True,
+        doc="""
+        Leave this many pixels of the containing layout free instead of
+        limiting the dock to a share of the window.""",
+    )
+
     label = param.String(default="Resize the code panel", doc="The bar's accessible name.")
 
     max_ratio = param.Number(

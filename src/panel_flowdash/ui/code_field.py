@@ -7,7 +7,7 @@ A text param declares the field with its FlowDash metadata::
 and a JSON-schema property with ``"x-flowdash": {"widget": "code", "language": "sql"}``.
 The inspector shows a read-only snippet of the first few lines with its line
 count, check status and an Edit button opening the full text in the editor's
-code panel under the canvas when it has room for one, see
+Spec tab, see
 :class:`~panel_flowdash.ui.code_panel.CodePanel`, or in a dialog.
 """
 

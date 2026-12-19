@@ -2,7 +2,7 @@
 
 The two panes sit in a panel-splitjs ``HSplit``. Dragging the gutter resizes
 them, and the sizes are remembered for the browser in local storage, together
-with the view chosen for each dashboard and where the code panel
+with the view chosen for each dashboard and where the inspector
 was docked. Collapsing a pane, with the
 gutter's buttons or by dragging it to the edge, falls back to the tab of the
 pane that is left: collapsing the grid leaves the Dataflow tab, collapsing the
@@ -25,8 +25,8 @@ from panel_splitjs import HSplit
 
 from panel_flowdash.ui.compiled import AssetSheet, CompiledJSComponent, stylesheet
 from panel_flowdash.ui.sidecar import (
+    BOTTOM_HEIGHT,
     CONTENT_MIN_WIDTH,
-    SIDECAR_MAX_WIDTH,
     SIDECAR_MIN_WIDTH,
     SIDECAR_WIDTH,
 )
@@ -92,10 +92,17 @@ class SplitPreferences(param.Parameterized):
         doc="Widths of the canvas and the grid pane in percent of the split.",
     )
 
+    bottom_height = param.Integer(
+        default=BOTTOM_HEIGHT,
+        bounds=(SIDECAR_MIN_WIDTH, None),
+        doc="The height of the inspector below the workspace.",
+    )
+
+    # Keep the existing browser key for the dock preference.
     code_dock = param.Selector(
-        default="bottom",
+        default="sidecar",
         objects=["bottom", "sidecar"],
-        doc="Where the code panel is docked: under the canvas or in the sidecar's Spec tab.",
+        doc="Where the inspector is docked: below the workspace or on its right.",
     )
 
     spec_view = param.Selector(
@@ -112,7 +119,7 @@ class SplitPreferences(param.Parameterized):
 
     sidecar_width = param.Integer(
         default=SIDECAR_WIDTH,
-        bounds=(SIDECAR_MIN_WIDTH, SIDECAR_MAX_WIDTH),
+        bounds=(SIDECAR_MIN_WIDTH, None),
         doc="The width of the editor's sidecar, set by dragging its left edge.",
     )
 
@@ -140,6 +147,7 @@ class SplitPreferences(param.Parameterized):
                 "edit_views": self.edit_views,
                 "sizes": list(self.sizes),
                 "code_dock": self.code_dock,
+                "bottom_height": self.bottom_height,
                 "spec_view": self.spec_view,
                 "spec_text": self.spec_text,
                 "sidecar_width": self.sidecar_width,
@@ -186,9 +194,10 @@ class SplitPreferences(param.Parameterized):
             update["spec_view"] = stored["spec_view"]
         if stored.get("spec_text") in self.param.spec_text.objects:
             update["spec_text"] = stored["spec_text"]
-        width = stored.get("sidecar_width")
-        if isinstance(width, int) and not isinstance(width, bool):
-            update["sidecar_width"] = max(SIDECAR_MIN_WIDTH, min(SIDECAR_MAX_WIDTH, width))
+        for key in ("sidecar_width", "bottom_height"):
+            size = stored.get(key)
+            if isinstance(size, int) and not isinstance(size, bool):
+                update[key] = max(SIDECAR_MIN_WIDTH, size)
         if isinstance(stored.get("palette_open"), bool):
             update["palette_open"] = stored["palette_open"]
         width = stored.get("ask_width")
@@ -392,6 +401,7 @@ class SplitView(Viewer):
                 "edit_views",
                 "sizes",
                 "code_dock",
+                "bottom_height",
                 "spec_view",
                 "spec_text",
                 "sidecar_width",

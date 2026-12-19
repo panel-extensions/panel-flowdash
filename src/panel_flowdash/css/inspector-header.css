@@ -45,6 +45,12 @@
   max-height: 96px;
   overflow-y: auto;
 }
+:host(.fd-inline) .fd-status-text {
+  padding: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .fd-status-text-error { color: var(--mui-palette-error-main, #d32f2f); }
 .fd-status-text-warning { color: var(--mui-palette-warning-dark, #b35c00); }
 .fd-status-text-info { color: var(--mui-palette-info-dark, #01579b); }
