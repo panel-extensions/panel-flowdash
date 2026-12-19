@@ -135,6 +135,7 @@ def test_the_card_opens_spec_in_the_bottom_dock_even_in_a_narrow_window(page):
     page.set_viewport_size(NARROW)
     serve_component(page, editor)
     page.get_by_role("button", name="Dock at bottom").click(timeout=TIMEOUT)
+    expect(page.get_by_role("separator", name="Resize the bottom panel")).to_be_visible()
     page.get_by_role("button", name="Hide inspector").click()
     card = page.locator(f".react-flow__node[data-id='{query}']")
     card.get_by_role("button", name="Edit spec").press("Enter")

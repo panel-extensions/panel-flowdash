@@ -18,7 +18,12 @@ export function render({ el, model }) {
     return vertical ? rect.width : rect.height
   }
   function container(target) {
-    return target.parentElement || target.getRootNode().host
+    // A Material layout wraps each child in a display: contents element with no box.
+    let parent = target.parentElement || target.getRootNode().host
+    while (parent && getComputedStyle(parent).display === "contents") {
+      parent = parent.parentElement || parent.getRootNode().host
+    }
+    return parent
   }
   function highest(target) {
     const parent = container(target)

@@ -338,13 +338,14 @@ def test_a_dict_provenance_takes_its_level():
     assert call_provenance_hook(hook) is None
 
 
-def test_the_sidecar_shows_the_provenance_under_its_header_and_follows_edits(editor):
-    inspector = editor._inspector
-    objects = inspector._node_view("card")
-    inspector._node_tabs = objects[3]
-    assert "fd-inspector-description" in objects[1].css_classes
-    row = objects[2]
-    assert "fd-inspector-provenance" in row.css_classes
+def _provenance_row(view):
+    (row,) = view.select(lambda obj: "fd-inspector-provenance" in getattr(obj, "css_classes", []))
+    return row
+
+
+def test_the_sidecar_shows_the_provenance_and_follows_edits(editor):
+    header, _ = editor._inspector._node_view("card")
+    row = _provenance_row(header)
     assert row.visible and row[0].label == "Metric: capacity"
     editor._component_instances["source"].label = "Metric: other"
     editor.param.trigger("edited")
@@ -708,8 +709,8 @@ def test_refresh_provenance_follows_state_outside_the_dashboard(editor):
     inspector.refresh()
 
     def sidecar_chip():
-        rows = [o for o in inspector._body if "fd-inspector-provenance" in o.css_classes]
-        return [c.label for row in rows if row.visible for c in row]
+        row = _provenance_row(inspector._body)
+        return [c.label for c in row if row.visible]
 
     assert sidecar_chip() == ["Metric: capacity"]
     editor._component_instances["source"].label = "Missing metric: capacity"
@@ -731,7 +732,7 @@ def test_views_keep_their_provenance_while_the_code_panel_reruns_the_node(editor
     source = editor._component_instances["source"]
     assert editor.edit_spec("source")
     assert inspector._shown == ("node", "source")
-    row = next(o for o in inspector._body if "fd-inspector-provenance" in o.css_classes)
+    row = _provenance_row(inspector._body)
     chip = row[0]
     # A rerun of the node edited upstream labels nothing until its result lands.
     source.label = ""
@@ -763,7 +764,7 @@ def test_a_warning_cleared_while_the_code_panel_is_open_disappears_at_once(edito
     editor.refresh_provenance(["source"])
     assert editor.edit_spec("source")
     assert inspector._shown == ("node", "source")
-    row = next(o for o in inspector._body if "fd-inspector-provenance" in o.css_classes)
+    row = _provenance_row(inspector._body)
     card = editor._inspect_tiles["card"]
     assert card.provenance[1] is not None
     assert row.visible

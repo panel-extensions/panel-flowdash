@@ -1121,6 +1121,24 @@ class TestSpecTab:
             assert spec_tab(editor).objects == [panel._layout]
             assert type(panel._body).__name__ == split
 
+    def test_bottom_tabs_follow_programmatic_and_manual_selection(self, setup, monkeypatch):
+        editor, query = setup
+        inspector = editor._inspector
+        inspector.toggle_dock()
+        editor.open_code_panel(query, "expr")
+        (strip,) = inspector._body.select(pn.ui.TabMenu)
+        assert strip.items[strip.active] == "Spec"
+        strip.active = strip.items.index("Data")
+        assert active_tab(editor) == "Data"
+        inspector.open_tab(query, "Settings")
+        assert strip.items[strip.active] == "Settings"
+        monkeypatch.setattr(editor, "made_by_agent", lambda _: True)
+        inspector.refresh_history()
+        assert strip.items == ["Settings", "Spec", "Data", "Tile", "History"]
+        inspector.toggle_dock()
+        assert not strip.visible
+        assert active_tab(editor) == "Settings"
+
     def test_docked_right_before_opens_in_the_spec_tab(self, setup):
         editor, query = setup
         editor._split_view._on_stored(json.dumps({"code_dock": "right"}))

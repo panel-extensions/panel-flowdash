@@ -87,7 +87,7 @@ _REACHABLE = """(selector) => {
 
 def _shot(page, name):
     if SHOTS:
-        page.screenshot(path=os.path.join(SHOTS, f"{name}.png"))
+        page.screenshot(path=os.path.join(SHOTS, f"{name}.png"), animations="disabled")
 
 
 def test_opened_from_the_inspector_under_the_canvas(page):
@@ -124,6 +124,61 @@ def test_opened_from_the_inspector_under_the_canvas(page):
 
 def _middle(box):
     return box["y"] + box["height"] / 2
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_bottom_dock_leaves_one_row_above_the_spec(page, scheme):
+    """The tabs share the node header and Run shares the content toolbar at laptop width."""
+    import panel as pn
+
+    editor, query = make_editor()
+    page.set_viewport_size({"width": 1280, "height": 800})
+    serve_component(page, pn.ui.Page(main=[editor], dark_theme=scheme == "dark"))
+    page.locator(f".react-flow__node[data-id='{query}']").click()
+    dock = page.locator(".fd-sidecar")
+    dock.get_by_role("tab", name="Spec", exact=True).click()
+    table = dock.locator(".fd-code-table")
+    expect(table).to_contain_text("2016", timeout=15000)
+    page.mouse.move(0, 0)
+    _shot(page, f"sidecar-{scheme}")
+    dock.get_by_role("button", name="Dock at bottom").click()
+    expect(page.get_by_role("separator", name="Resize the bottom panel")).to_be_visible()
+    expect(table).to_contain_text("2016", timeout=15000)
+    toolbar = dock.locator(".fd-code-panel-code .fd-cp-subheader")
+    expect(toolbar).to_be_visible()
+    expect(page.locator(f".react-flow__node[data-id='{query}']")).to_be_in_viewport(ratio=0.99)
+    page.mouse.move(0, 0)
+    _shot(page, f"bottom-{scheme}")
+    assert toolbar.bounding_box()["y"] - dock.bounding_box()["y"] <= 44
+    header = dock.locator(".fd-inspector-header")
+    expect(header.get_by_role("tab")).to_have_text(["Settings", "Spec", "Data", "Tile"])
+    expect(header.get_by_role("tab", selected=True)).to_have_text("Spec")
+    expect(toolbar.locator(".fd-code-run button")).to_be_in_viewport(ratio=1)
+    expect(toolbar.locator(".fd-code-run-on-change")).to_be_in_viewport(ratio=1)
+    for selector in (".fd-code-run-on-change", ".fd-code-run", ".fd-inspector-close"):
+        assert page.evaluate(_REACHABLE, selector) == "ok"
+    assert page.evaluate(_SIDEWAYS) == []
+
+
+def test_bottom_dock_description_is_edited_inline(page):
+    editor, query = make_editor()
+    _open(page, editor, query)
+    header = page.locator(".fd-inspector-header")
+    header.get_by_role("button", name="More actions").click()
+    page.get_by_role("menuitem", name="Add a description").click()
+    field = header.locator(".fd-inspector-description input")
+    expect(field).to_be_focused()
+    description = "Turbines built since 2015, filtered by installation year and rated capacity."
+    field.fill(description)
+    field.press("Enter")
+    wait_until(lambda: editor.node_description(query) == description, page)
+    header.get_by_role("tab", name="Settings").click()
+    expect(page.locator(".fd-code-panel")).to_be_hidden()
+    field.hover()
+    expect(page.get_by_role("tooltip")).to_have_text(description)
+    assert header.bounding_box()["height"] <= 44
+    header.get_by_role("button", name="Dock on right").click()
+    expect(field).to_have_value(description)
 
 
 def test_the_result_header_fits_the_toggle_beside_the_summary(page):

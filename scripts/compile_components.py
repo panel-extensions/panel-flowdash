@@ -130,6 +130,7 @@ STYLESHEETS = (
     "inspector-avatar.css",
     "inspector-badge.css",
     "inspector-chart.css",
+    "inspector-bar.css",
     "inspector-header.css",
     "inspector-markdown.css",
     "inspector-spec.css",

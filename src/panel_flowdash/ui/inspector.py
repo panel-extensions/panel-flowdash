@@ -800,8 +800,8 @@ class Inspector(Viewer):
             sizing_mode="stretch_both", scroll="y-auto", margin=(0, 16, 16, 16)
         )
         self._node_dock_buttons = self._dock_buttons()
-        self._actions = pn.Row(
-            pn.layout.HSpacer(),
+        self._actions = pn.ui.Row(
+            pn.ui.HSpacer(),
             *self._dock_buttons(),
             *self._collapse_buttons.values(),
             sizing_mode="stretch_width",
@@ -1156,6 +1156,9 @@ class Inspector(Viewer):
         menu_items: list[dict] | None = None,
         on_menu: t.Callable[[t.Any], None] | None = None,
         edit: tuple[str, str, t.Callable[[], t.Any]] | None = None,
+        tabs: pn.ui.Tabs | None = None,
+        field: pn.ui.TextInput | None = None,
+        provenance: Viewable | None = None,
         show_close: bool = True,
     ) -> Viewable:
         name_text = text_typography(
@@ -1172,6 +1175,7 @@ class Inspector(Viewer):
                 "whiteSpace": "nowrap",
                 "& > p": {"marginBlock": "0 !important"},
             },
+            styles={"min-width": "0", "flex-shrink": "1"},
             css_classes=["fd-inspector-title"],
         )
         stack_items: list[Viewable] = [name_text]
@@ -1213,23 +1217,24 @@ class Inspector(Viewer):
             )
         if sub_parts:
             stack_items.append(
-                pn.FlexBox(
+                pn.ui.FlexBox(
                     *sub_parts,
                     align_items="center",
                     flex_wrap="nowrap",
                     gap="4px",
                     margin=0,
-                    sizing_mode="stretch_width",
+                    sizing_mode="fixed",
                     styles={"min-width": "0"},
                 )
             )
-        title_stack = pn.Column(
+        title_stack = pn.ui.FlexBox(
             *stack_items,
+            flex_direction="column",
+            flex_wrap="nowrap",
             margin=0,
             align="center",
             sizing_mode="stretch_width",
-            # Not clipped, so the description's tooltip can reach past it.
-            styles={"min-width": "0", "flex": "1 1 0%"},
+            css_classes=["fd-inspector-heading"],
         )
         self._status_dot_pane = AssetHTML(
             _status_dot_html(STATUS_TEXT["ok"], "success"),
@@ -1246,7 +1251,50 @@ class Inspector(Viewer):
             align="center",
             css_classes=["fd-inspector-status"],
         )
-        row_items: list[Viewable] = [_header_icon(icon), title_stack, self._status_dot]
+        row_items: list[Viewable] = [_header_icon(icon), title_stack]
+        if tabs is not None:
+            # Keep Tabs mounted so moving the tab strip preserves the form and code draft.
+            tab_menu = pn.ui.TabMenu(
+                items=list(self._tab_labels),
+                active=tabs.active,
+                variant="scrollable",
+                sizing_mode="stretch_width",
+                align="center",
+                margin=0,
+                min_width=148,
+                sx={
+                    "minHeight": "36px",
+                    "& .MuiTab-root": _TABS_SX["& .MuiTab-root"],
+                    "& .MuiTabs-scrollButtons": {"width": "24px"},
+                },
+            )
+            tabs.link(tab_menu, active="active", bidirectional=True)
+
+            # The History tab can appear or disappear after selection.
+            def sync_labels(_event):
+                tab_menu.items = list(self._tab_labels)
+
+            watcher = tabs.param.watch(sync_labels, "objects")
+            self._releases.append(partial(tabs.param.unwatch, watcher))
+            summary = pn.ui.Tooltip(
+                object=field,
+                title=field.param.value,
+                visible=field.param.visible,
+                sizing_mode="stretch_width",
+                margin=0,
+                align="center",
+                css_classes=["fd-inspector-summary"],
+            )
+            row_items.extend([summary, provenance, tab_menu])
+        self._status_line = AssetHTML(
+            "",
+            visible=False,
+            margin=0,
+            sizing_mode="stretch_width",
+            stylesheets=[AssetSheet("inspector-header")],
+            css_classes=["fd-inspector-status-text"],
+        )
+        row_items.extend([self._status_line, self._status_dot])
         if edit is not None:
             edit_icon, edit_label, on_edit = edit
             edit_btn = pn.ui.IconButton(
@@ -1278,8 +1326,14 @@ class Inspector(Viewer):
                 stylesheets=menu_stylesheets(danger_last=True),
                 css_classes=["fd-inspector-menu"],
             )
-            if on_menu is not None:
-                menu.on_click(on_menu)
+
+            def choose(item):
+                if item["action"] == "description":
+                    field.focus()
+                elif on_menu is not None:
+                    on_menu(item)
+
+            menu.on_click(choose)
             row_items.append(menu)
         if show_close:
             row_items.extend(self._node_dock_buttons)
@@ -1300,25 +1354,46 @@ class Inspector(Viewer):
             *row_items,
             sizing_mode="stretch_width",
             margin=0,
-            sx={
+            stylesheets=[stylesheet("inspector-bar")],
+        )
+
+        def layout(*_events):
+            bottom = self.bottom and tabs is not None
+            row.sx = {
                 "alignItems": "center",
-                "flexWrap": "nowrap",
-                "minHeight": "54px",
-                "pl": 2,
-                "pr": "8px",
-                "gap": "4px",
-            },
-            css_classes=["fd-inspector-header"],
-        )
-        self._status_line = AssetHTML(
-            "",
-            visible=False,
-            margin=0,
-            sizing_mode="stretch_width",
-            stylesheets=[AssetSheet("inspector-header")],
-            css_classes=["fd-inspector-status-text"],
-        )
-        return pn.Column(row, self._status_line, margin=0, sizing_mode="stretch_width")
+                "flexWrap": "nowrap" if bottom else "wrap",
+                "minHeight": "40px" if bottom else "54px",
+                "pl": 1 if bottom else 2,
+                "pr": 1,
+                "columnGap": "4px",
+                "borderBottom": int(bottom),
+                "borderColor": "divider",
+            }
+            mode = "fd-inline" if bottom else "fd-stacked"
+            row.css_classes = ["fd-inspector-header", mode]
+            self._status_line.css_classes = ["fd-inspector-status-text", mode]
+            if tabs is None:
+                return
+            title_stack.param.update(
+                flex_direction="row" if bottom else "column",
+                align_items="center" if bottom else "stretch",
+                gap="6px" if bottom else "0px",
+            )
+            summary.css_classes = ["fd-inspector-summary"] + ([] if field.value else ["fd-empty"])
+            tab_menu.visible = bottom
+            tabs.sx = {"& > .MuiTabs-root": {"display": "none"}} if bottom else _TABS_SX
+            items = list(menu_items)
+            if bottom and not self.editor.read_only:
+                label = "Edit description" if field.value else "Add a description"
+                items.insert(0, {"label": label, "icon": "notes", "action": "description"})
+            menu.items = with_danger_last(items)
+
+        layout()
+        for owner, name in [(self, "dock"), (field, "value")]:
+            if owner is not None:
+                watcher = owner.param.watch(layout, name)
+                self._releases.append(partial(owner.param.unwatch, watcher))
+        return row
 
     def _set_status(self, status: str, detail: str):
         self._node_status = (status, detail)
@@ -1629,15 +1704,6 @@ class Inspector(Viewer):
                 ("edit", "Edit spec") if offered == "spec" else ("code", "Show definition")
             )
             edit = (icon, label, partial(editor.edit_spec, instance_id))
-        header = self._header(
-            component_icon(spec),
-            editor.node_name(instance_id),
-            spec.description,
-            subtitle=spec.title,
-            menu_items=menu_items,
-            on_menu=partial(self._on_node_menu, instance_id),
-            edit=edit,
-        )
         self._data_column = pn.Column(margin=m(4, 5, 5), sizing_mode="stretch_width")
         self._inputs = None
         if spec.inputs:
@@ -1752,8 +1818,8 @@ class Inspector(Viewer):
 
         watcher = tabs.param.watch(on_tab, "active")
         self._releases.append(partial(tabs.param.unwatch, watcher))
-        provenance = pn.Row(
-            margin=m(0, 5, 3), visible=False, css_classes=["fd-inspector-provenance"]
+        provenance = pn.ui.Row(
+            margin=0, align="center", visible=False, css_classes=["fd-inspector-provenance"]
         )
 
         shown: list[t.Any] = [None]
@@ -1785,11 +1851,22 @@ class Inspector(Viewer):
         self._releases.append(partial(editor.param.unwatch, watcher))
         editor._provenance_listeners.append(refreshed)
         self._releases.append(partial(editor._provenance_listeners.remove, refreshed))
-        description_field = self._description_field(instance_id)
+        header = self._header(
+            component_icon(spec),
+            editor.node_name(instance_id),
+            spec.description,
+            subtitle=spec.title,
+            menu_items=menu_items,
+            on_menu=partial(self._on_node_menu, instance_id),
+            edit=edit,
+            tabs=tabs,
+            field=self._description_field(instance_id),
+            provenance=provenance,
+        )
         update()
         if tab == HISTORY:
             self._fill_history()
-        return [header, description_field, provenance, tabs]
+        return [header, tabs]
 
     def _tab_page(self, page: Viewable) -> Viewable:
         """Hold a tab's content, scrolling on its own beside the canvas.
@@ -1806,8 +1883,7 @@ class Inspector(Viewer):
             css_classes=["fd-tab-page"],
         )
 
-    def _description_field(self, instance_id: str) -> Viewable:
-        """Small one-line text input under the header for editing the node's description."""
+    def _description_field(self, instance_id: str) -> pn.ui.TextInput:
         editor = self.editor
         current = editor.node_description(instance_id)
         field = pn.ui.TextInput(
@@ -1818,9 +1894,10 @@ class Inspector(Viewer):
             disabled=editor.read_only,
             visible=not editor.read_only or bool(current),
             sizing_mode="stretch_width",
-            margin=m(0, 5, 2),
+            margin=0,
             sx={
                 "& .MuiInputBase-input": {
+                    "textOverflow": "ellipsis",
                     "fontSize": "var(--fd-text-sm, 0.75rem)",
                     "lineHeight": "18px",
                     "py": "2px",

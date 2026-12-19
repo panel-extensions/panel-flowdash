@@ -2,11 +2,6 @@
   border-bottom: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
   background: var(--mui-palette-background-paper, #fff); }
 :host { flex: none !important; }
-:host(.fd-code-panel-header) { height: 48px !important; min-height: 48px; padding-right: 8px;
-  border-top: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12)); }
-/* Keep the Run controls together on the right. */
-:host(.fd-code-panel-header) > * { flex: none; }
-:host(.fd-code-panel-header) > .bk-Spacer { flex: 1 1 0; min-width: 0; width: auto !important; }
 :host(.fd-cp-footer) { border-bottom: none; padding: 0 12px;
   border-top: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12)); }
 :host(.fd-cp-subheader) { padding: 0 12px; }

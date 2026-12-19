@@ -1,1 +1,2 @@
-.MuiFormControlLabel-label { font-size: 0.8125rem; white-space: nowrap; }
+.MuiFormControlLabel-root { margin: 0 4px 0 0; }
+:host .MuiFormControlLabel-root .MuiTypography-root { font-size: 0.75rem !important; white-space: nowrap; }

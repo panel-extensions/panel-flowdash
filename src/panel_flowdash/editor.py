@@ -4865,7 +4865,7 @@ class FlowDash(Viewer):
         self._code_panel_was_allowed = self._code_panel_allowed()
 
         # Change direction in place so docking never remounts the workspace or its tabs.
-        self._workspace_row = pn.Row(
+        self._workspace_row = pn.ui.Row(
             self._workspace_area,
             self._inspector,
             sizing_mode="stretch_both",
@@ -6583,7 +6583,7 @@ class FlowDash(Viewer):
         inspector = self._inspector
         self._split_view.preferences.code_dock = inspector.dock
         bottom = inspector.bottom and inspector.visible
-        self._workspace_row.styles = {"flex-direction": "column" if bottom else "row"}
+        self._workspace_row.sx = {"flexDirection": "column" if bottom else "row"}
         if self._code_panel is not None:
             self._code_panel.sync_split()
         self._sidecar.sync()

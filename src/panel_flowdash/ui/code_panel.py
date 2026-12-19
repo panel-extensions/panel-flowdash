@@ -305,7 +305,7 @@ class CodePanel(Viewer):
         self.run_switch = pn.ui.Switch(
             label="Run on change",
             value=self.param.run_on_change,
-            margin=(0, 8),
+            margin=0,
             size="small",
             align="center",
             # The sx styles the switch itself, so its label is styled here.
@@ -322,7 +322,7 @@ class CodePanel(Viewer):
             align="center",
             description="Run the draft (Ctrl+Enter)",
             css_classes=["fd-code-run"],
-            sx={"textTransform": "none"},
+            sx={"textTransform": "none", "minWidth": 0, "height": "26px", "fontSize": "0.75rem"},
         )
         self.run_button.on_click(lambda _event: self.run())
         self.discard_button = pn.ui.IconButton(
@@ -335,15 +335,13 @@ class CodePanel(Viewer):
             css_classes=["fd-code-discard"],
         )
         self.discard_button.on_click(lambda _event: self.discard())
-        self._header = pn.Row(
-            pn.layout.HSpacer(),
+        run_controls = pn.ui.Row(
             self.discard_button,
             self.run_switch,
             self.run_button,
-            height=48,
+            align="center",
             margin=0,
-            sizing_mode="stretch_width",
-            stylesheets=[stylesheet("code-strip")],
+            styles={"margin-left": "auto"},
             css_classes=["fd-code-panel-header"],
         )
 
@@ -547,19 +545,26 @@ class CodePanel(Viewer):
             css_classes=["fd-code-format"],
         )
         self.format_button.on_click(lambda _event: self.format())
-        code_header = pn.Row(
+        self._header = pn.ui.Row(
             self._code_header,
             self.field_toggle,
             self.view_toggle,
             self.format_button,
-            height=36,
+            run_controls,
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[stylesheet("code-strip")],
+            sx={
+                "minHeight": "36px",
+                "px": 1,
+                "flexWrap": "wrap",
+                "alignItems": "center",
+                "borderBottom": 1,
+                "borderColor": "divider",
+            },
             css_classes=["fd-cp-subheader"],
         )
         self._code_column = pn.Column(
-            code_header,
+            self._header,
             self._problems,
             self._stale_notice,
             self._json_error,
@@ -686,7 +691,6 @@ class CodePanel(Viewer):
         )
         self._body = self._make_body()
         self._layout = pn.ui.Column(
-            self._header,
             self._body,
             margin=0,
             sizing_mode="stretch_both",
@@ -727,7 +731,7 @@ class CodePanel(Viewer):
         self._keep_text()
         self._body.objects = []
         self._body = self._make_body()
-        self._layout[:] = [self._header, self._body]
+        self._layout[:] = [self._body]
 
     def _keep_text(self):
         """Make the text typed in the editors what they show when rendered again, e.g. once moved.
