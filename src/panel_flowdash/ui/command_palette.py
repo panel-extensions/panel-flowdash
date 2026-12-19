@@ -10,7 +10,7 @@ import panel as pn
 import param
 
 from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND
-from panel_flowdash.ui.compiled import CompiledJSComponent
+from panel_flowdash.ui.compiled import CompiledJSComponent, stylesheet
 from panel_flowdash.ui.dashboards import DASHBOARDS_ROUTE
 from panel_flowdash.ui.palette import editor_presets
 from panel_flowdash.value_text import error_text
@@ -129,6 +129,7 @@ class CommandPaletteController:
             margin=(0, 8),
             align="center",
             sx=_TRIGGER_SX,
+            stylesheets=[stylesheet("bar-actions")],
         )
         self.shortcuts_bridge = EditorShortcuts(on_shortcut=self.run)
         self.palette.param.watch(

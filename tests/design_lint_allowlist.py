@@ -42,8 +42,6 @@ SPACING = {
     "ui/dashboard_bar.py": {
         # The toggle groups and the Ask toggle match the outlined buttons' height.
         "py: 6px": 2,
-        # Overlaps the 1 px borders of the refresh button and its period menu.
-        "ml: -1px": 1,
     },
     "ui/global_filters.py": {
         # The filters keep panel-material-ui's 10 px horizontal widget margin,

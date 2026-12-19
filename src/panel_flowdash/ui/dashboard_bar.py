@@ -511,34 +511,26 @@ class DashboardBar(Viewer):
         self.refresh_text = ""
         self._refreshed_at: str | None = None
 
-        # Refresh and the period menu sit flush, as one split button.
+        # Keep the two refresh controls together, with space on either side.
         self.refresh_button = pn.ui.Button(
             label="Refresh",
             icon="refresh",
-            variant="outlined",
+            variant="text",
             size="small",
-            margin=(0, 0, 0, 4),
+            margin=(0, 0, 0, 12),
             description="Refresh now",
-            sx={"borderTopRightRadius": 0, "borderBottomRightRadius": 0},
             css_classes=["fd-passive", "fd-view-action", "fd-hide-phone"],
             stylesheets=[actions],
         )
         self.refresh_button.on_click(lambda _event: editor.trigger_refresh())
         self.refresh_period = pn.ui.MenuButton(
             label="Off",
-            variant="outlined",
+            icon="schedule",
+            variant="text",
             size="small",
-            description="Update automatically",
-            margin=(0, 4, 0, 0),
-            sx={
-                "borderTopLeftRadius": 0,
-                "borderBottomLeftRadius": 0,
-                "ml": "-1px",
-                "minWidth": 0,
-                "whiteSpace": "nowrap",
-                "color": "text.secondary",
-            },
-            css_classes=["fd-passive", "fd-hide-phone"],
+            description="Update automatically: Off",
+            margin=(0, 12, 0, 0),
+            css_classes=["fd-passive", "fd-hide-phone", "fd-auto-refresh"],
             stylesheets=[actions, *menu_stylesheets()],
         )
         self.refresh_period.on_click(self._on_period_chosen)
@@ -547,10 +539,14 @@ class DashboardBar(Viewer):
             icon="fullscreen",
             description="Full screen",
             size="small",
-            margin=(0, 4),
+            margin=(0, 4, 0, 12),
             align="center",
-            sx=_ICON_BUTTON_SX,
-            css_classes=[pn.ui.Fullscreen.TOGGLE_CLASS, "fd-passive", "fd-in-menu"],
+            css_classes=[
+                pn.ui.Fullscreen.TOGGLE_CLASS,
+                "fd-passive",
+                "fd-in-menu",
+                "fd-view-utility",
+            ],
             stylesheets=[actions],
         )
         self._syncing = False
@@ -569,7 +565,7 @@ class DashboardBar(Viewer):
         self.edit_button = pn.ui.Button(
             label="Edit",
             icon="edit",
-            variant="outlined",
+            variant="text",
             size="small",
             margin=(0, 4),
             description="Edit",
@@ -963,6 +959,9 @@ class DashboardBar(Viewer):
                 "action": f"open_sibling:{rel.asset_id}",
             }
             for rel in self._related
+            if self.editor.editable
+            or self._is_view_narrow
+            or rel.asset_id != self._primary_sibling_id
         ]
 
     def _menu_items(self) -> list[dict]:
@@ -1159,11 +1158,10 @@ class DashboardBar(Viewer):
 
     def _sync_overflow(self):
         items = self._overflow_items()
-        self.overflow.param.update(
-            items=items,
-            # A 44 px button here truncates a phone's title.
-            stylesheets=menu_stylesheets(danger_last=bool(items) and items[-1] is _CLEAR),
-        )
+        sheets = menu_stylesheets(danger_last=bool(items) and items[-1] is _CLEAR)
+        if not self.editor.editable:
+            sheets.append(stylesheet("bar-actions"))
+        self.overflow.param.update(items=items, stylesheets=sheets)
 
     def _active_tab(self) -> str | None:
         """Return the active edit tab: Layout for a report surface, else editor.mode."""
