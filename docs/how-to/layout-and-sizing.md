@@ -36,7 +36,7 @@ selecting a component on the canvas selects its tile in turn. The selection
 carries over between *Dataflow*, *Layout* and split view, and is not a
 change to save.
 
-Use **Arrange for** above the grid to pick the screen size you want to edit:
+Use **Arrange for** at the top of the layout frame to pick the screen size you want to edit:
 *Desktop*, *Tablet* or *Phone* (see [Responsive layouts](#responsive-layouts)).
 It starts on the main layout, usually *Desktop*. Hover over the buttons to see
 which sizes follow the main layout automatically. **Reset to automatic**
@@ -246,16 +246,19 @@ the frame shows in view mode.
 
 ## Responsive layouts
 
-Arrange the tiles once, at the width you are working at, and the grid adapts the arrangement to narrower screens. The grid records the width you arranged the tiles at as `reference_width`. On a narrower screen each tile may shrink to half its authored width; once it would shrink further, it wraps onto a new line instead. Tiles in a row that no longer fits are split into evenly balanced lines, and a tile alone on a line takes the full width. In the `complex_dataflow` example the chart and map share a row on a desktop and stack above the table on a laptop with both side panels open.
+Arrange the tiles once and the grid adapts the arrangement to narrower screens. The grid records the width you arranged the tiles at as `reference_width`. On a narrower screen each tile may shrink to half its authored width; once it would shrink further, it wraps onto a new line instead. Tiles in a row that no longer fits are split into evenly balanced lines, and a tile alone on a line takes the full width. In the `complex_dataflow` example the chart and map share a row on a desktop and stack above the table on a laptop with both side panels open.
 
-The grid's `breakpoints` divide the viewport into bands; the default `[768, 1200]` yields `xs` below 768px (*Phone*), `sm` between (*Tablet*), and `md` above 1200px (*Desktop*). With one breakpoint the bands are *Phone* and *Desktop*, with three a *Laptop* band comes between *Tablet* and *Desktop*, and with more the bands between *Phone* and *Desktop* are named by their widths. **Arrange for** above the grid picks the band the grid shows and edits:
+The grid's `breakpoints` divide the viewport into bands; the default `[768, 1200]` yields `xs` below 768px (*Phone*), `sm` between (*Tablet*), and `md` above 1200px (*Desktop*). With one breakpoint the bands are *Phone* and *Desktop*, with three a *Laptop* band comes between *Tablet* and *Desktop*, and with more the bands between *Phone* and *Desktop* are named by their widths. **Arrange for** picks the band the grid shows and edits:
 
 - The band containing `reference_width` is the main layout. Editing it changes the authored layout, `tile_layout`, however narrow the grid is on your screen: the grid keeps the tiles' widths relative to the row and never mistakes a narrow editor for a tablet.
-- Any other band is shown at a width inside it, framed, with the layout generated from the main one. Editing it saves a separate layout for that band in `responsive_layouts`, and **Reset to automatic** discards it again. Width and height set in the sidecar's **Tile** tab always apply to the main layout.
+- Other bands start with a layout generated from the main one. Editing it saves a separate layout for that band in `responsive_layouts`, and **Reset to automatic** discards it again. Width and height set in the sidecar's **Tile** tab always apply to the main layout.
 
-Split view edits the same screen size as *Layout*. Click **Preview** to see how
-the dashboard fits the pane's width. The picker returns when you turn off
-**Preview**.
+*Layout* and split view show the selected screen at its minimum width: by
+default 1200px for *Desktop*, 768px for *Tablet* and 360px for *Phone*.
+If the pane is narrower, the whole grid scales down to fit. The frame shows
+the width and scale next to the picker. You can still drag and resize tiles
+at that scale. In split view, click **Preview** to see the dashboard adapt
+to the pane's width instead. Turn it off to resume editing the selected size.
 
 Custom layouts are stored in `responsive_layouts`, a mapping from band label to a list of tile entries. Each entry names its tile's node (`instance_id`) and records its position in the band (`index`), its width as a percentage of the row, its height in pixels and its visibility:
 

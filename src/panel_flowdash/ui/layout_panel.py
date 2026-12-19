@@ -2,19 +2,19 @@
 
 from __future__ import annotations
 
-import math
 import typing as t
 
 import panel as pn
 import param
 from panel.viewable import Viewer
 
-from panel_flowdash.auto_layout import TILE_GUTTER
-from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
+from panel_flowdash.auto_layout import band_widths
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, CompiledJSComponent, stylesheet
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tile_bands import (
     BASE,
     CUSTOM,
+    band_labels,
     band_names,
     band_sources,
     band_summary,
@@ -34,48 +34,20 @@ _SECTION_SX = {"color": "text.secondary", "fontWeight": 500}
 MAX_OFF_GRID = 20
 
 
-# Starts the stylesheet band_edges_css returns, so the editor can find and replace it.
-BAND_EDGES_MARKER = "/* fd-band-edges */"
-
-
-def band_edges_css(width: float | None) -> str:
-    """Return the stylesheet marking the edges of a screen *width* pixels wide on the tile grid.
-
-    TileGrid narrows the grid to a previewed band's widest screen and frames it
-    with a ring in the primary colour, which reads as a selection and, when the
-    band is at least as wide as the pane, outlines the whole dashboard. Instead
-    a faint line marks each side of the screen down the full height of the
-    pane, and only while the pane is wider than the screen, so there is an
-    edge to see. panel-tiles#32 makes this TileGrid's own default; this can go
-    once FlowDash requires a panel-tiles release with it.
-    """
-    # Breakpoints from an imported dashboard file are not type checked, and
-    # the width goes into a stylesheet, so anything but a positive number is dropped.
-    if (
-        isinstance(width, bool)
-        or not isinstance(width, (int, float))
-        or not math.isfinite(width)
-        or width <= 0
-    ):
-        return ""
-    edge = "var(--mui-palette-divider, rgba(127, 127, 127, 0.3))"
-    return f"""{BAND_EDGES_MARKER}
-.tile-grid {{ container-type: inline-size; }}
-@container (width > {width:g}px) {{
-  .muuri-grid.muuri-constrained {{
-    min-height: 100%;
-    box-shadow: -1px 0 0 0 {edge}, 1px 0 0 0 {edge};
-  }}
-}}
-"""
-
-
 def _caption(text: str, **kwargs) -> pn.ui.Typography:
     return pn.ui.Typography(text, variant="caption", sx={"color": "text.secondary"}, **kwargs)
 
 
 def _heading(text: str, margin=(16, 0, 8, 0)) -> pn.ui.Typography:
     return pn.ui.Typography(text, variant="subtitle2", margin=margin, sx=_SECTION_SX)
+
+
+class LayoutScale(CompiledJSComponent):
+    """Fit the editable grid to its pane without changing the selected screen width."""
+
+    screen_width = param.Number(
+        default=None, allow_None=True, doc="The band's layout width in pixels."
+    )
 
 
 class LayoutPanel(Viewer):
@@ -144,13 +116,18 @@ class LayoutPanel(Viewer):
             margin=0,
             sx={"textTransform": "none"},
         )
+        self.scale = LayoutScale(margin=0, height=20, css_classes=["fd-layout-scale"])
+        heading = _heading("Arrange for", margin=0)
+        heading.css_classes = ["fd-arrange-label"]
         self.arrange_section = pn.FlexBox(
-            _heading("Arrange for", margin=0),
+            heading,
             self.band_summary,
+            self.scale,
             self.reset_band_button,
             align_items="center",
             gap="8px",
-            margin=(0, TILE_GUTTER),
+            justify_content="center",
+            margin=0,
             sizing_mode="stretch_width",
             css_classes=["fd-arrange-for"],
             stylesheets=[stylesheet("controls")],
@@ -218,6 +195,8 @@ class LayoutPanel(Viewer):
         self._split_label.object = (
             "Pane width" if self.split_preview.value else f"Editing {names.get(band, 'layout')}"
         )
+        widths = band_widths(grid.breakpoints, band_labels(grid.breakpoints))
+        self.scale.screen_width = widths.get(grid.preview_band)
         self.band_summary.title = band_summary(names, sources)
         self.reset_band_button.visible = sources.get(band) == CUSTOM
 

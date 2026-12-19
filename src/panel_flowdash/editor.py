@@ -197,11 +197,7 @@ from panel_flowdash.ui.inspect_sheet import (
     value_status,
 )
 from panel_flowdash.ui.inspector import DATA, HISTORY, SPEC, TILE, Inspector
-from panel_flowdash.ui.layout_panel import (
-    BAND_EDGES_MARKER,
-    LayoutPanel,
-    band_edges_css,
-)
+from panel_flowdash.ui.layout_panel import LayoutPanel
 from panel_flowdash.ui.move_dialog import MoveDialog
 from panel_flowdash.ui.node_card import (
     CARD_HEADER_HEIGHT,
@@ -272,7 +268,6 @@ from panel_flowdash.ui.text import (
 from panel_flowdash.ui.tile import TILE_KEY_PREFIX, Tile, UnshownView, resolve_framed
 from panel_flowdash.ui.tile_bands import (
     band_labels,
-    band_max_width,
     base_band,
     reference_width,
 )
@@ -5836,11 +5831,7 @@ class FlowDash(Viewer):
             self._notify("info", tile_layout.refusal(self, item, area), duration=4000)
 
     def _preview_band(self) -> str | None:
-        """Return the band the grid is laid out and edited for, or None to follow its width.
-
-        TileGrid scales the chosen band's columns to the available space,
-        but records edits at a width inside that band, even beside the canvas.
-        """
+        """Return the band to edit, or None to follow the pane width."""
         grid = self._tile_grid
         if not grid.editable or not self._grid_on_screen:
             return None
@@ -5853,16 +5844,7 @@ class FlowDash(Viewer):
         layout_panel = getattr(self, "_layout_panel", None)
         if layout_panel is None:
             return
-        grid = self._tile_grid
-        band = self._preview_band()
-        stylesheets = [
-            s
-            for s in grid.stylesheets
-            if not (isinstance(s, str) and s.startswith(BAND_EDGES_MARKER))
-        ]
-        if edges := band_edges_css(band_max_width(grid.breakpoints, band)):
-            stylesheets.append(edges)
-        grid.param.update(preview_band=band, stylesheets=stylesheets)
+        self._tile_grid.preview_band = self._preview_band()
         layout_panel.sync_bands()
 
     # ------------------------------------------------------------------

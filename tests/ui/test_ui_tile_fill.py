@@ -92,10 +92,10 @@ def test_container_chart_fills_its_tile_and_follows_resizes(page, editable):
     assert wider["width"] > before["width"] * 1.5
     assert wider["height"] > before["height"] + 100
 
+    # The chart still fills the tile before the resize observer scales the grid.
     page.set_viewport_size({"width": 1000, "height": 900})
+    wait_until(lambda: _boxes(page, editor, chart_id)[1]["width"] < wider["width"] - 200, page)
     wait_until(lambda: _fills(page, editor, chart_id), page, timeout=10000)
-    _, narrower = _boxes(page, editor, chart_id)
-    assert narrower["width"] < wider["width"] - 200
 
 
 def test_chart_with_a_fixed_size_keeps_it_in_its_tile(page):

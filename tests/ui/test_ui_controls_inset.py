@@ -71,7 +71,9 @@ def _assert_inset(page):
     outline = stable_box(page.locator(".fd-controls-bar .MuiInputBase-root").first, page)
     tiles = page.locator(".flowdash-tile").filter(visible=True)
     first, last = stable_box(tiles.first, page), stable_box(tiles.last, page)
-    grid = stable_box(page.locator(".muuri-grid").filter(visible=True).first, page)
+    container = page.locator(".muuri-grid").filter(visible=True).first
+    grid = stable_box(container, page)
+    scale = grid["width"] / container.evaluate("el => el.offsetWidth")
 
     # The KPI has no margin of its own, yet starts where the tiles do, as an input's outline does.
     assert abs(kpi["x"] - first["x"]) <= 1
@@ -80,7 +82,8 @@ def _assert_inset(page):
         assert abs(outline["x"] - first["x"]) <= 1
     # The row's content, less a widget's side margin, ends where the tiles do,
     # so an item filling a line of it would too.
-    assert abs(row["x"] + row["width"] - ITEM_MARGIN - (last["x"] + last["width"])) <= 1
+    row_end = row["x"] + row["width"] - ITEM_MARGIN * scale
+    assert abs(row_end - (last["x"] + last["width"])) <= 1
     # The items start a gutter below the top of the row, as the tiles below the grid's top.
     assert abs((kpi["y"] - row["y"]) - (first["y"] - grid["y"])) <= 1
 

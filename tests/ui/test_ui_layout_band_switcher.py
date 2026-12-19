@@ -1,5 +1,6 @@
 """UI tests for arranging the tiles for one screen size with the Layout tab's band switcher."""
 
+import panel as pn
 import pytest
 from panel.tests.util import wait_until
 
@@ -7,7 +8,7 @@ from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.tile_layout import update_tile
 from tests.test_ui_layout_tab import CHART, MAP, ChartView, MapView
 
-from .util import center, serve_component, stable_box
+from .util import center, serve_component, stable_box, stable_boxes
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -137,6 +138,112 @@ def test_edits_under_tablet_go_to_its_own_layout(page):
     ).to_be_visible()
 
 
+@pytest.mark.parametrize(("band", "width"), [("Desktop", 1200), ("Tablet", 768), ("Phone", 360)])
+def test_split_keeps_the_layout_at_the_band_minimum(page, band, width):
+    editor, ids = _editor()
+    _open_layout(page, editor)
+    _band_button(page, band).click()
+    grid = page.locator(".muuri-grid")
+    first, second = (_tile(page, editor, i) for i in ids)
+    wait_until(lambda: grid.evaluate("el => el.clientWidth") == width, page)
+    outer = grid.evaluate("el => el.offsetWidth")
+    assert outer == width + editor._tile_grid.gap
+    assert stable_box(grid, page)["width"] == pytest.approx(outer)
+    original = stable_boxes([first, second], page)
+    _band_button(page, "Show the dataflow beside").click()
+    expect(page.locator(".gutter")).to_be_visible()
+    first.click()
+    expect(page.get_by_role("tab", name="Tile", selected=True)).to_be_visible()
+    header = page.locator(".fd-layout-frame .fd-arrange-for")
+    expect(header.get_by_role("button", name=band)).to_have_attribute("aria-pressed", "true")
+    if band == "Phone":
+        assert stable_box(grid, page)["width"] == outer
+        page.set_viewport_size({"width": 1100, "height": 1000})
+    box, *tiles = stable_boxes([grid, first, second], page)
+    scale = box["width"] / outer
+    assert 0 < scale < 1
+    expect(header.get_by_text(f"{width}px · {round(scale * 100)}%")).to_be_visible()
+    assert grid.evaluate("el => el.clientWidth") == width
+    for after, before in zip(tiles, original, strict=True):
+        for dim in ("width", "height"):
+            assert after[dim] == pytest.approx(before[dim] * scale, abs=1)
+        for dim in ("x", "y"):
+            delta = after[dim] - tiles[0][dim]
+            assert delta == pytest.approx((before[dim] - original[0][dim]) * scale, abs=1)
+
+
+def test_clearing_the_width_restores_the_grid_while_the_picker_stays_mounted(page):
+    editor, _ids = _editor()
+    panel = editor._layout_panel
+    clear = pn.widgets.Button(label="Clear width")
+    clear.on_click(lambda _: panel.scale.param.update(screen_width=None))
+    panel.arrange_section.append(clear)
+    _open_layout(page, editor)
+    _band_button(page, "Show the dataflow beside").click()
+    label = page.locator(".fd-layout-scale")
+    expect(label).to_contain_text("1200px")
+    grid = page.locator(".muuri-grid")
+    assert stable_box(grid, page)["width"] < grid.evaluate("el => el.offsetWidth")
+
+    _band_button(page, "Clear width").click()
+    expect(label).to_have_text("")
+    expect(grid).to_have_css("transform", "none")
+    assert not grid.evaluate("el => Object.hasOwn(el, 'getBoundingClientRect')")
+    _band_button(page, "Tablet").click()
+    expect(label).to_contain_text("768px")
+    assert stable_box(grid, page)["width"] < grid.evaluate("el => el.offsetWidth")
+
+
+def test_resizing_a_new_tile_in_scaled_split(page):
+    """Three screen pixels clear the grid's four-pixel height threshold only after scaling."""
+    editor, ids = _editor()
+    _open_layout(page, editor)
+    _band_button(page, "Show the dataflow beside").click()
+    expect(page.get_by_text("Editing Desktop")).to_be_visible()
+    page.locator(".MuiListItemText-primary").get_by_text("Chart", exact=True).click()
+    expect(page.locator(".muuri-grid-item")).to_have_count(3)
+    grid = editor._tile_grid
+    (added,) = set(editor._grid_ids) - set(ids)
+    tile = _tile(page, editor, added)
+    handle = tile.locator(".muuri-handle.resize")
+    box, grip = stable_boxes([tile, handle], page)
+    height = tile.evaluate("el => el.offsetHeight")
+    scale = box["height"] / height
+    assert 3 / scale > 4
+    assert tile.evaluate("el => el.hasAttribute('data-content-height')")
+    x, y = center(grip)
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x, y + 3, steps=3)
+    page.mouse.up()
+    expected = pytest.approx(height + 3 / scale, abs=2)
+    wait_until(lambda: len(grid.layout) == 3 and grid.layout[2].get("height") == expected, page)
+    assert stable_box(tile, page)["height"] == pytest.approx(box["height"] + 3, abs=1)
+    assert not tile.evaluate("el => el.hasAttribute('data-content-height')")
+    assert grid.reference_width == 1200
+    assert not grid.responsive_layouts
+
+
+def test_closing_a_scaled_tile_only_hides_it_in_the_selected_band(page):
+    editor, ids = _editor()
+    _open_layout(page, editor)
+    _band_button(page, "Show the dataflow beside").click()
+    expect(page.get_by_text("Editing Desktop")).to_be_visible()
+    _band_button(page, "Tablet").click()
+    tile = _tile(page, editor, ids[1])
+    expect(page.get_by_text("Editing Tablet")).to_be_visible()
+    expect(page.locator(".fd-layout-scale")).to_contain_text("768px")
+    tile.hover()
+    tile.locator(".muuri-handle.close").click()
+    expect(tile).to_be_hidden()
+    _band_button(page, "Desktop").click()
+    expect(tile).to_be_visible()
+    _band_button(page, "Tablet").click()
+    expect(tile).to_be_hidden()
+    page.get_by_role("button", name="Reset to automatic").click()
+    expect(tile).to_be_visible()
+
+
 def test_drag_and_resize_in_split_edit_the_band_picked_in_layout(page):
     """Even in a phone-width pane, both gestures edit Tablet, not Phone or Desktop."""
     editor, ids = _editor()
@@ -163,9 +270,13 @@ def test_drag_and_resize_in_split_edit_the_band_picked_in_layout(page):
     x, y = center(stable_box(second.locator(".muuri-handle.resize"), page))
     page.mouse.move(x, y)
     page.mouse.down()
-    page.mouse.move(x + 50, y + 80, steps=15)
+    scale = second.bounding_box()["height"] / 300
+    page.mouse.move(x + 64 * scale, y + 100 * scale, steps=15)
     page.mouse.up()
-    wait_until(lambda: grid.responsive_layouts["sm"][1]["height"] > 350, page)
+    wait_until(
+        lambda: grid.responsive_layouts["sm"][1]["height"] == pytest.approx(400, abs=2), page
+    )
+    assert grid.responsive_layouts["sm"][1]["width"] == pytest.approx(7 / 12 * 100, abs=1)
     assert grid.layout == base
     assert grid.reference_width is None
     assert set(grid.responsive_layouts) == {"sm"}
@@ -231,7 +342,9 @@ def test_only_a_screen_narrower_than_the_pane_shows_its_edges(page):
     _open_layout(page, editor)
     grid = page.locator(".muuri-grid")
 
-    # Desktop fills the pane: nothing outlines the dashboard.
+    # Desktop fills the narrow pane: nothing outlines the dashboard.
+    page.set_viewport_size({"width": 1100, "height": 1000})
+    wait_until(lambda: grid.evaluate(_GRID_FRAME)["shadow"] == "none", page)
     frame = grid.evaluate(_GRID_FRAME)
     assert frame["outline"] == "none"
     assert frame["shadow"] == "none"
@@ -246,12 +359,14 @@ def test_only_a_screen_narrower_than_the_pane_shows_its_edges(page):
     assert frame["primary"] not in frame["shadow"]
 
     # In a pane narrower than a phone the screen fills it, so there are no edges to mark.
-    page.set_viewport_size({"width": 1000, "height": 1000})
+    _band_button(page, "Show the dataflow beside").click()
+    expect(page.locator(".gutter")).to_be_visible()
     wait_until(lambda: grid.evaluate(_GRID_FRAME)["shadow"] == "none", page, timeout=8000)
     assert editor._tile_grid.preview_band == "xs"
 
-    # Back on Desktop in a wide pane, the edges go again.
-    page.set_viewport_size({"width": 1600, "height": 1000})
+    # Widen the pane again. Only the phone has room for the screen edges.
+    _band_button(page, "Show the dataflow beside").click()
+    expect(page.locator(".gutter")).to_be_hidden()
     wait_until(lambda: grid.evaluate(_GRID_FRAME)["shadow"] != "none", page, timeout=8000)
     _band_button(page, "Desktop").click()
     wait_until(lambda: grid.evaluate(_GRID_FRAME)["shadow"] == "none", page, timeout=8000)

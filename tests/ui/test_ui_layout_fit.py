@@ -73,9 +73,10 @@ def test_layout_tab_keeps_a_kpi_beside_the_heading_in_a_narrow_grid(page, width)
     assert editor._tile_grid.preview_band == "md"
 
     grid, _heading, kpi = _assert_side_by_side(page, editor, heading_id, kpi_id)
-    # The grid is narrower than Desktop, so a quarter of it is less than the KPI's 300px.
-    assert grid["width"] < 1200
-    assert kpi["width"] >= 300 - 21
+    # The KPI keeps its minimum width in the emulated layout, then scales with the grid.
+    scale = grid["width"] / page.locator(".muuri-grid").evaluate("el => el.offsetWidth")
+    assert 0 < scale < 1
+    assert kpi["width"] / scale >= 300 - editor._tile_grid.gap - 1
     assert tile_entry(editor, heading_id)["width"] == 75.0
     assert tile_entry(editor, kpi_id)["width"] == 25.0
     assert not editor.dirty

@@ -169,6 +169,20 @@ def test_map_meets_card_edges_beside_title_or_caption(page, surface):
         expect(row).to_have_css("padding-right", "8px")
 
 
+def test_split_maps_keep_their_desktop_resolution(page):
+    page.set_viewport_size({"width": 1460, "height": 860})
+    cards = _serve(page, "layout")
+    page.get_by_role("button", name="Show the dataflow beside").click()
+    expect(page.locator(".gutter")).to_be_visible()
+    for selector in (".deckgl > canvas", ".maplibregl-canvas", ".bk-Canvas canvas"):
+        card = cards.filter(has=page.locator(selector))
+        canvas = card.locator(selector).first
+        expect(canvas).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+        wait_until(lambda card=card, canvas=canvas: _fills(card, canvas, border=0), page)
+        assert canvas.evaluate("el => el.clientWidth") > 550
+        assert canvas.bounding_box()["width"] < 300
+
+
 def test_responsive_curve_has_height_after_opening_layout(page):
     page.set_viewport_size({"width": 1500, "height": 1000})
     cards = _serve(page, "layout", chart=curve)
