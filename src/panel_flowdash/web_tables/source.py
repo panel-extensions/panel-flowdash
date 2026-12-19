@@ -77,7 +77,7 @@ def _editor(data, schema, *, id, type, on_patch):
         message.object = "Looking for tables…"
         try:
             results[:] = await asyncio.to_thread(
-                web.search, old["url"] if old else query.value_input, refresh=old
+                web.search, old["url"] if old else query.value_input or query.value, refresh=old
             )
         except PermissionError:
             message.object = "Web search is off or its monthly budget is exhausted."

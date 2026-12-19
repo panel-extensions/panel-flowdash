@@ -29,7 +29,7 @@ def test_select_a_download_and_confirm_its_refresh(monkeypatch, page):
     page.get_by_label("URL or search terms").fill(PAGE)
     page.get_by_role("button", name="Find tables").click()
     page.get_by_role("combobox", name="Table", exact=True).click()
-    page.get_by_role("option", name="River survey").click()
+    page.get_by_role("option", name="Station names").click()
     expect(page.get_by_text("Riverbank", exact=True)).to_be_visible()
     page.get_by_role("button", name="Use table").click()
     source = editor._component_instances[node]
@@ -38,6 +38,7 @@ def test_select_a_download_and_confirm_its_refresh(monkeypatch, page):
     monkeypatch.setattr(Fetcher, "fetch", lambda self, url: (url, "csv", body))
     page.get_by_role("button", name="Refresh from the web").click()
     expect(page.get_by_text("Rows added: 1. Removed: 0.", exact=False)).to_be_visible()
+    expect(page.get_by_text("Station names (7 rows", exact=False)).to_be_visible()
     assert len(source.table) == 6
     page.get_by_role("button", name="Replace snapshot").click()
     wait_until(lambda: len(source.table) == 7, page)

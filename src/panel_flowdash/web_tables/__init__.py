@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import zlib
 from itertools import islice
 from zipfile import BadZipFile
 
@@ -138,6 +139,9 @@ class WebTables:
                     ValueError,
                     OSError,
                     BadZipFile,
+                    ImportError,
+                    KeyError,
+                    zlib.error,
                     csv.Error,
                     ParserError,
                     XMLSyntaxError,
@@ -150,7 +154,9 @@ class WebTables:
             for _, item in candidates():
                 if item["index"] == refresh["index"] and item["caption"] == refresh["caption"]:
                     if refresh["page"] != refresh["url"]:
-                        item.update({k: refresh[k] for k in ("page", "title", "licence")})
+                        item.update(
+                            {k: refresh[k] for k in ("page", "title", "licence", "description")}
+                        )
                     return [item]
             raise ValueError("Table no longer found.")
         return [s for _, s in heapq.nlargest(count, candidates(), key=lambda pair: pair[0])]

@@ -1284,20 +1284,35 @@ class DashboardOps:
             doc = parse_yaml(text)
         except DashboardYAMLError as exc:
             raise OperationError(str(exc)) from exc
-        if web_tables.COMPONENT in text and isinstance(doc.get("nodes"), dict):
-            current = dashboard_to_dict(self.editor).get("nodes", {})
-            for name, node in doc["nodes"].items():
-                if not isinstance(node, dict) or node.get("component") != web_tables.COMPONENT:
-                    continue
-                config = node.get("config")
-                if isinstance(config, dict) and config.get("snapshot") == {"saved": True}:
-                    original = current.get(name, {})
-                    if original.get("component") != web_tables.COMPONENT or not original.get(
-                        "config", {}
-                    ).get("snapshot"):
-                        raise OperationError("Keep the name of the saved web table.")
-                    config["snapshot"] = original["config"]["snapshot"]
+        self._resolve_web_snapshots(doc)
         return doc
+
+    def _resolve_web_snapshots(self, doc: dict) -> None:
+        """Only the canvas can supply the rows and provenance behind a saved marker."""
+        nodes = doc.get("nodes")
+        if not isinstance(nodes, dict):
+            return
+        current = None
+        for name, node in nodes.items():
+            config = node.get("config") if isinstance(node, dict) else None
+            if not isinstance(config, dict) or config.get("snapshot") is None:
+                continue
+            if (
+                self.editor._resolve_component_id(str(node.get("component")))
+                != web_tables.COMPONENT
+            ):
+                continue
+            if config["snapshot"] != {"saved": True}:
+                raise OperationError(
+                    "Config 'snapshot' of 'Web table' is set by the app, not through YAML edits."
+                )
+            if current is None:
+                current = dashboard_to_dict(self.editor).get("nodes", {})
+            original = current.get(name, {})
+            snapshot = original.get("config", {}).get("snapshot")
+            if original.get("component") != web_tables.COMPONENT or not snapshot:
+                raise OperationError("Keep the name of the saved web table.")
+            config["snapshot"] = snapshot
 
     def _turns(self) -> list[dict]:
         """Return the editor's turns as the YAML writes them."""
@@ -1708,7 +1723,7 @@ class DashboardOps:
             )
 
     def _check_replace(
-        self, text: str, revision: str | None
+        self, text: str | dict, revision: str | None
     ) -> tuple[dict, str, str | None, list[Issue]]:
         """Check a replace may go ahead.
 
@@ -1716,7 +1731,10 @@ class DashboardOps:
         dashboard id and the warning that changed turns or origins are ignored.
         """
         self._require_edit()
-        revision = revision or read_revision(text)
+        if isinstance(text, str):
+            revision = revision or read_revision(text)
+        elif running_tool() is not None:
+            raise OperationError("Tools must supply dashboard YAML, not a parsed document.")
         if revision is None:
             raise OperationError(
                 "Replacing needs the revision the YAML was read at: start from "
@@ -1792,9 +1810,11 @@ class DashboardOps:
         return title + ignored + checked + self._warnings() + self._failures()
 
     async def replace_yaml_async(
-        self, text: str, *, revision: str | None = None, timeout: float = DEFAULT_TIMEOUT
+        self, text: str | dict, *, revision: str | None = None, timeout: float = DEFAULT_TIMEOUT
     ) -> list[Issue]:
         """Like :meth:`replace_yaml`, importing the components' modules off the event loop.
+
+        Only pass a parsed document with an explicit revision for a trusted version restore.
 
         *timeout* bounds the imports. The revision and the open dashboard are
         checked again once they are done, so edits made meanwhile are never lost.

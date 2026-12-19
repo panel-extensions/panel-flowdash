@@ -4,6 +4,7 @@ import ipaddress
 import json
 import socket
 import time
+from posixpath import splitext
 from urllib.robotparser import RobotFileParser
 
 import httpx
@@ -25,6 +26,12 @@ TYPES = {
 FILES = set(TYPES.values()) - {"html"}
 
 
+def file_kind(path):
+    """Infer a supported data format from the URL path, never from a query or bare name."""
+    suffix = splitext(path)[1].removeprefix(".").lower()
+    return suffix if suffix in FILES else None
+
+
 def _address(url, allow, deny):
     host = url.raw_host.decode().rstrip(".")
 
@@ -41,6 +48,8 @@ def _address(url, allow, deny):
     addresses = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
     for *_, sockaddr in addresses:
         ip = ipaddress.ip_address(sockaddr[0])
+        if ip.version == 6 and ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
         if (
             not ip.is_global
             or ip.is_multicast
@@ -80,8 +89,13 @@ def provider_urls(provider, key, query, count, deadline):
     ) as response:
         response.raise_for_status()
         data = json.loads(_body(response, MAX_BYTES, deadline))
-    results = data["web"]["results"] if provider == "brave" else data["results"]
-    return [item["url"] for item in results]
+    if provider == "brave":
+        data = data.get("web") or {}
+    return [
+        item["url"]
+        for item in data.get("results") or []
+        if isinstance(item, dict) and isinstance(item.get("url"), str)
+    ]
 
 
 class Fetcher:
@@ -127,7 +141,7 @@ class Fetcher:
                 ) as response,
             ):
                 if response.has_redirect_location:
-                    url = url.join(response.headers["location"])
+                    url = url.join(response.headers["location"]).copy_with(fragment=None)
                     continue
                 if robots and response.status_code in (404, 410):
                     return b""
@@ -136,9 +150,8 @@ class Fetcher:
                 if robots:
                     return _body(response, 512_000, self.deadline)
                 kind = TYPES.get(mime)
-                suffix = url.path.rsplit(".", 1)[-1].lower()
-                if mime in ("text/plain", "application/octet-stream") and suffix in FILES:
-                    kind = suffix
+                if mime in ("text/plain", "application/octet-stream"):
+                    kind = file_kind(url.path)
                 if not kind:
                     raise ValueError("Unsupported content type")
                 return str(url), kind, _body(response, MAX_BYTES, self.deadline)

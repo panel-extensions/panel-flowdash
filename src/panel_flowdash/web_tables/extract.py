@@ -5,13 +5,14 @@ import datetime as dt
 import json
 import re
 from io import BytesIO, StringIO
+from posixpath import basename
 from urllib.parse import urljoin, urlsplit
 from zipfile import ZipFile
 
 import pandas as pd
 from lxml import etree, html
 
-from .fetch import FILES, MAX_BYTES
+from .fetch import MAX_BYTES, file_kind
 
 MAX_CELLS = 250_000
 
@@ -24,7 +25,11 @@ def _clean(frame):
     names = []
     for i, column in enumerate(frame):
         parts = column if isinstance(column, tuple) else (column,)
-        name = " ".join(dict.fromkeys(str(p) for p in parts if not str(p).startswith("Unnamed:")))
+        name = " ".join(
+            dict.fromkeys(
+                str(p) for p in parts if not pd.isna(p) and not str(p).startswith("Unnamed:")
+            )
+        )
         name = re.sub(r"\[(?:\d+|[a-z])\]", "", name).strip() or f"Column {i + 1}"
         values = frame.iloc[:, i]
         if values.dtype == object and any(isinstance(v, (list, dict)) for v in values):
@@ -33,7 +38,7 @@ def _clean(frame):
             text = (
                 values.astype("string")
                 .str.strip()
-                .str.replace(r"\[(?:\d+|[a-z])\]$", "", regex=True)
+                .str.replace(r"(?:\s*\[(?:\d+|[a-z])\])+$", "", regex=True)
             )
             text = text.str.replace(r"(?<=\d)[,\u00a0\u202f](?=\d{3}\b)", "", regex=True)
             units = text.dropna().str.extract(r"^(-?\d+(?:\.\d+)?)\s*(%|kg|km²?|m²?|°C|USD|EUR)$")
@@ -42,11 +47,12 @@ def _clean(frame):
                 text = units[0].reindex(frame.index)
             numeric = pd.to_numeric(text, errors="coerce")
             if numeric.notna().any() and numeric.count() == values.count():
-                frame.isetitem(i, numeric)
+                text = numeric
             elif text.dropna().str.fullmatch(r"\d{4}-\d\d-\d\d").all() and values.count():
                 dates = pd.to_datetime(text, errors="coerce")
                 if dates.count() == values.count():
-                    frame.isetitem(i, dates)
+                    text = dates
+            frame.isetitem(i, text)
         base = name
         n = 1
         while name in names:
@@ -90,8 +96,12 @@ def _download(kind, body):
             if sum(item.file_size for item in archive.infolist()) > 4 * MAX_BYTES:
                 raise ValueError("Workbook too large")
         from openpyxl import load_workbook
+        from openpyxl.utils.exceptions import InvalidFileException
 
-        book = load_workbook(BytesIO(body), read_only=True, data_only=True, keep_links=False)
+        try:
+            book = load_workbook(BytesIO(body), read_only=True, data_only=True, keep_links=False)
+        except InvalidFileException as exc:
+            raise ValueError("Invalid workbook") from exc
         try:
             if not book.worksheets:
                 raise ValueError("No worksheets")
@@ -106,6 +116,7 @@ def _download(kind, body):
                 rows.append(row)
             if not rows:
                 raise ValueError("Empty workbook")
+            rows = [row + (None,) * (width - len(row)) for row in rows]
             return pd.DataFrame(rows[1:], columns=rows[0])
         finally:
             book.close()
@@ -129,7 +140,7 @@ def _table(table):
         or not table.xpath(".//th")
         or table.xpath(".//table")
         or table.get("role") in ("presentation", "navigation")
-        or len(table.xpath(".//a")) > len(table.xpath(".//td")) * 0.65
+        or len(table.xpath(".//td[.//a]")) > len(table.xpath(".//td")) * 0.8
     ):
         return None
     # Bound expansion before read_html allocates the rectangular result.
@@ -159,7 +170,13 @@ def _candidate(frame, source, query, heading=""):
     data = frame.to_json(orient="split", index=False, date_format="iso", double_precision=15)
     if len(data) > MAX_BYTES:
         return None
-    description = source["caption"] or heading or source["title"] or source["url"]
+    description = (
+        source["caption"]
+        or heading
+        or source.get("description")
+        or source["title"]
+        or source["url"]
+    )
     words = set(re.findall(r"\w+", query.casefold()))
     context = " ".join([description, heading, *frame.columns]).casefold()
     score = 3 * len(words.intersection(re.findall(r"\w+", context)))
@@ -206,8 +223,13 @@ def extract(fetcher, target, query, *, links=None, parent=None):
         if candidate:
             yield candidate
     if links is not None:
-        for href in dict.fromkeys(root.xpath("//a/@href")):
+        seen = set()
+        for anchor in root.xpath("//a[@href]"):
             if len(links) >= 10:
                 break
-            if urlsplit(href).path.rsplit(".", 1)[-1].lower() in FILES:
-                links.append((urljoin(url, href), source))
+            href = anchor.get("href")
+            path = urlsplit(href).path
+            if href not in seen and file_kind(path):
+                seen.add(href)
+                description = _text([anchor]) or basename(path)[:200]
+                links.append((urljoin(url, href), dict(source, description=description)))

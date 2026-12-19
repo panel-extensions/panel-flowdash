@@ -50,7 +50,7 @@ from .ops import (
     read_revision,
 )
 from .steps import NOT_APPLIED, NOT_AVAILABLE, REFUSED
-from .yaml_format import DashboardYAMLError, dashboard_to_dict, dashboard_to_yaml, parse_yaml
+from .yaml_format import dashboard_to_dict, dashboard_to_yaml
 
 if t.TYPE_CHECKING:
     from panel_flowdash.asset_store import AssetModel
@@ -442,8 +442,8 @@ def _changes_sensitive(text: t.Any, ops: DashboardOps, sensitive: t.Callable[[st
         return False
     # The same reader the operations use, so the policy sees what they would load.
     try:
-        doc = parse_yaml(text)
-    except DashboardYAMLError:
+        doc = ops._parse(text)
+    except OperationError:
         return False
     new = _sensitive_nodes(doc, ops, sensitive)
     try:
@@ -1979,9 +1979,10 @@ async def search_web_tables(
         preview = [[str(v)[:120] if isinstance(v, str) else v for v in row] for row in rows]
         info = {k: v for k, v in item.items() if k != "data"}
         found.append(dict(info, candidate_id=key, preview=preview))
-    return (
+    payload = (
         json.dumps({"untrusted_table_data": found}).replace("<", "\\u003c").replace(">", "\\u003e")
     )
+    return _fenced("Web table data", payload)
 
 
 async def add_web_table(ctx: RunContext[FlowDashDeps], candidate_id: str) -> t.Any:
