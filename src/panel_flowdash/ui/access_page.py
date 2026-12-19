@@ -146,12 +146,12 @@ def _brand(branding: Branding) -> str:
     return f'<div class="brand">{logo}<span>{html.escape(branding.title)}</span></div>'
 
 
-def _buttons(*buttons: t.Any) -> pn.Row:
-    return pn.Row(*buttons, margin=(24, 0, 0, 0), styles={"gap": "16px"})
+def _buttons(*buttons: t.Any) -> pn.ui.Row:
+    return pn.ui.Row(*buttons, margin=(24, 0, 0, 0), sx={"gap": "16px"})
 
 
 def _page(body: str, buttons: list, branding: Branding, css_class: str) -> pn.viewable.Viewable:
-    card = pn.Column(
+    card = pn.ui.Column(
         AssetHTML(
             body, margin=0, sizing_mode="stretch_width", stylesheets=[AssetSheet("access-text")]
         ),

@@ -33,10 +33,13 @@ from types import MappingProxyType
 import panel as pn
 import panel_reactflow as pr
 import param
-from panel.layout.base import ListLike
-from panel.layout.spacer import Spacer
+
+# panel.ui does not export the common bases for classic and Material panes.
+from panel.pane import HoloViews as HoloViewsBase
 from panel.pane.base import ReplacementPane
 from panel.pane.markup import HTMLBasePane
+from panel.ui import Spacer
+from panel.ui.layout import ListLike
 from panel.viewable import Children, Layoutable, Viewer
 from panel_agents import RunState
 from panel_tiles import TileGrid
@@ -520,14 +523,14 @@ def _fills_tile(view: t.Any, lazy: list | None = None, *, with_min_height: bool 
         return with_min_height and view.sizing_mode in _HEIGHT_SIZING
     if view.sizing_mode in _HEIGHT_SIZING:
         return True
-    if isinstance(view, pn.pane.HoloViews):
+    if isinstance(view, HoloViewsBase):
         # The pane takes the sizing mode of a responsive plot only once it renders it.
         # It reads None, not False, for any plot that leaves responsive unset.
         responsive = getattr(view, "_height_responsive", False)
         if responsive is None and lazy is not None:
             lazy.append(view)
         return bool(responsive)
-    if isinstance(view, pn.pane.Vega):
+    if isinstance(view, pn.ui.Vega):
         spec = view.object
         height = spec.get("height") if isinstance(spec, dict) else getattr(spec, "height", None)
         return height == "container"
@@ -1059,7 +1062,8 @@ class _EditorCall:
         return f"_EditorCall({self._method!r})"
 
 
-class _AskRow(pn.Row):
+# Bokeh does not register data models whose names start with an underscore.
+class AskRow(pn.ui.Row):
     """The row holding the open surface, with the Ask dock on its left.
 
     Panel adds every child's width to a row's minimum width, hidden or not, so
@@ -1102,9 +1106,9 @@ def _popout_chart(payload: t.Mapping) -> Viewable:
         config = spec.setdefault("config", {})
         if isinstance(config, dict):
             config.setdefault("mark", {}).setdefault("color", CHART_COLOR)
-        return pn.pane.Vega(spec, sizing_mode="stretch_width", height=340, margin=0)
+        return pn.ui.Vega(spec, sizing_mode="stretch_width", height=340, margin=0)
     if payload.get("svg"):
-        return pn.pane.HTML(
+        return pn.ui.HTML(
             sanitize_svg(str(payload["svg"])), sizing_mode="stretch_width", height=320, margin=0
         )
     return markdown_pane("*No chart data*", margin=0)
@@ -3194,7 +3198,7 @@ class FlowDash(Viewer):
         if self.value_repr is not None:
             try:
                 rendered = self.value_repr(value)
-                return pn.panel(rendered)
+                return pn.ui.panel(rendered)
             except Exception:
                 logger.exception("Value popup representation failed")
         if value is None:
@@ -3210,12 +3214,12 @@ class FlowDash(Viewer):
             import pandas as pd
 
             if isinstance(value, pd.DataFrame):
-                return pn.Column(
+                return pn.ui.Column(
                     markdown_pane(
                         f"DataFrame · {value.shape[0]} rows x {value.shape[1]} cols",
                         margin=m(b=3),
                     ),
-                    pn.pane.DataFrame(safe_frame(value.head(10)), sizing_mode="stretch_width"),
+                    pn.ui.DataFrame(safe_frame(value.head(10)), sizing_mode="stretch_width"),
                     sizing_mode="stretch_width",
                 )
         except ImportError:
@@ -3235,12 +3239,12 @@ class FlowDash(Viewer):
                     variant="outlined",
                     margin=0,
                 )
-            return pn.Column(
+            return pn.ui.Column(
                 markdown_pane(
                     f"{type(value).__name__} · {cols} cols (first {len(head_pd)} rows)",
                     margin=m(b=3),
                 ),
-                pn.pane.DataFrame(safe_frame(head_pd), sizing_mode="stretch_width"),
+                pn.ui.DataFrame(safe_frame(head_pd), sizing_mode="stretch_width"),
                 sizing_mode="stretch_width",
             )
         if isinstance(value, (pn.viewable.Viewable, Viewer)):
@@ -3250,7 +3254,7 @@ class FlowDash(Viewer):
         try:
             # The pane only serializes the value once rendered, where a failure would blank it.
             json.dumps(value)
-            return pn.pane.JSON(value, depth=2, sizing_mode="stretch_width")
+            return pn.ui.JSON(value, depth=2, sizing_mode="stretch_width")
         except Exception:
             pass
         if is_plain(value):
@@ -3267,7 +3271,7 @@ class FlowDash(Viewer):
             return markdown_pane(label, margin=0)
         if len(text) > 2000:
             text = text[:2000] + "…"
-        return pn.pane.HTML(
+        return pn.ui.HTML(
             f'<pre class="fd-value-repr">{html.escape(text)}</pre>',
             margin=0,
             sizing_mode="stretch_width",
@@ -3278,7 +3282,7 @@ class FlowDash(Viewer):
         header = f"**{escape_markdown(title)}**"
         if subtitle:
             header += f"  \n*{escape_markdown(subtitle)}*"
-        return pn.Column(
+        return pn.ui.Column(
             markdown_pane(header, margin=m(b=3)),
             self._value_preview(value),
             sizing_mode="stretch_width",
@@ -3291,7 +3295,7 @@ class FlowDash(Viewer):
             return None
         try:
             content = hook(port_name)
-            return None if content is None else pn.panel(content)
+            return None if content is None else pn.ui.panel(content)
         except Exception as exc:
             logger.exception("Inspecting output '%s' of %s failed", port_name, instance_id)
             return text_alert(
@@ -3348,7 +3352,7 @@ class FlowDash(Viewer):
             elif self.value_repr is None and is_dataframe(value):
                 preview = dataframe_preview(value, port.name)
             else:
-                preview = pn.Column(
+                preview = pn.ui.Column(
                     heading("Value"),
                     self._value_preview(value),
                     margin=0,
@@ -4526,7 +4530,7 @@ class FlowDash(Viewer):
         app_fn = entry.load()
 
         if not callable(app_fn):
-            return pn.panel(app_fn)
+            return pn.ui.panel(app_fn)
 
         if is_view_class(app_fn):
             return self._instantiate_viewer_for_node(app_fn, entry, node_state, config_state)
@@ -4821,7 +4825,7 @@ class FlowDash(Viewer):
         self._empty_hint = self._start_card.__panel__()
         # No minimum inferred from its children, so wide content does not push the
         # inspector off screen or keep the dashboard wider than a phone.
-        self._workspace_area = pn.Column(
+        self._workspace_area = pn.ui.Column(
             sizing_mode="stretch_both",
             scroll="y-auto",
             min_width=0,
@@ -4878,7 +4882,7 @@ class FlowDash(Viewer):
         self._sync_toolbar_extra()
         self._sync_toolbar_state()
         self._stamp_refresh()
-        self._editor_row = pn.Row(
+        self._editor_row = pn.ui.Row(
             self._side_panel,
             self._workspace_row,
             sizing_mode="stretch_both",
@@ -4896,8 +4900,8 @@ class FlowDash(Viewer):
             sizing_mode="stretch_height",
         )
         self._ask_handle.param.watch(self._on_ask_resized, "size")
-        self._ask_body = pn.Column(sizing_mode="stretch_both", margin=0, min_width=0)
-        self._ask_dock = pn.Row(
+        self._ask_body = pn.ui.Column(sizing_mode="stretch_both", margin=0, min_width=0)
+        self._ask_dock = pn.ui.Row(
             self._ask_body,
             self._ask_handle,
             width=ASK_WIDTH,
@@ -4914,7 +4918,7 @@ class FlowDash(Viewer):
         )
         self._ask_dock.visible = False
         # Holds the open surface, with the dock on its left; it stays in the view.
-        self._ask_row = _AskRow(
+        self._ask_row = AskRow(
             self._ask_dock,
             self._editor_row,
             sizing_mode="stretch_both",
@@ -4927,8 +4931,8 @@ class FlowDash(Viewer):
             margin=0,
             height=0,
         )
-        self._dialogs = pn.Column(margin=0, width=0, height=0, sizing_mode="fixed")
-        return pn.Column(
+        self._dialogs = pn.ui.Column(margin=0, width=0, height=0, sizing_mode="fixed")
+        return pn.ui.Column(
             bar,
             self._ask_row,
             self._status_bar,
@@ -4939,7 +4943,7 @@ class FlowDash(Viewer):
             self._split_view.storage,
             self._card_bridge,
             # In every view, so an export the assistant makes downloads wherever the user is.
-            pn.Column(
+            pn.ui.Column(
                 self._report_export.dialog,
                 self._report_export.downloader,
                 margin=0,
@@ -4966,7 +4970,7 @@ class FlowDash(Viewer):
         self._layout_button.on_click(lambda _event: self._open_layout_sheet())
         # Like the dialogs, the sheets take no room in the layout. The inspector's
         # sheet, which is always rendered, joins them only on a phone.
-        self._sheet_host = pn.Column(
+        self._sheet_host = pn.ui.Column(
             self._add_button,
             self._layout_button,
             self._palette_sheet,
@@ -5001,7 +5005,7 @@ class FlowDash(Viewer):
         # Sized for where they go before they move, so the columns they leave
         # and join keep their own sizing.
         self._palette_panel.touch = self._inspector.sheet = phone
-        frame = pn.panel(self._inspector)
+        frame = pn.ui.panel(self._inspector)
         if phone:
             self._palette_drawer.detach()
             if frame in self._workspace_row:
@@ -8956,7 +8960,7 @@ class FlowDash(Viewer):
             caption = f"{rows:,} rows \u00d7 {cols:,}" + (
                 f", first {len(head):,} shown" if rows > len(head) else ""
             )
-            body = pn.widgets.Tabulator(
+            body = pn.ui.Tabulator(
                 head,
                 layout="fit_data_table",
                 stylesheets=[stylesheet("popout-table")],
@@ -8989,7 +8993,7 @@ class FlowDash(Viewer):
         )
         open_dialog(
             title,
-            pn.Column(
+            pn.ui.Column(
                 *([header] if caption else []),
                 body,
                 sizing_mode="stretch_width",
@@ -12421,7 +12425,7 @@ class FlowDash(Viewer):
         copy.on_click(answer_with(partial(self._after_config_checks, self._save_copy_from_ui)))
         open_dialog(
             "Dashboard changed since you opened it",
-            pn.Column(
+            pn.ui.Column(
                 markdown_pane(
                     "Someone else saved this dashboard after you opened it, so saving "
                     "would overwrite their changes. **Reload** discards your changes "

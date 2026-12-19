@@ -67,7 +67,7 @@ def _chart(measure):
             ],
         },
     }
-    return pn.pane.Vega(spec, sizing_mode="stretch_width", height=420)
+    return pn.ui.Vega(spec, sizing_mode="stretch_width", height=420)
 
 
 @register(

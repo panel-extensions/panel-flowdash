@@ -1,8 +1,41 @@
 import json
+import re
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
+
+
+def test_components_use_panel_ui():
+    """Keep Python, examples and documentation snippets on the same Panel API."""
+    root = Path(__file__).resolve().parents[1]
+    # Base classes and helpers not exported by panel.ui, including type checks
+    # for classic Panel objects supplied by dashboard authors.
+    exceptions = {
+        "from panel.layout import Column as ClassicColumn",
+        "from panel.layout import Divider as ClassicDivider",
+        "from panel.pane import HoloViews as HoloViewsBase",
+        "from panel.pane.base import ReplacementPane",
+        "from panel.pane.image import ImageBase",
+        "from panel.pane.markup import HTMLBasePane",
+        "from panel.pane.vega import ds_as_cds",
+        "from panel.widgets import DataFrame as DataFrameWidget",
+    }
+    classic = re.compile(
+        r"\b(?:pn|panel)\.(?:(?:pane|widgets|layout|indicators)\.|[A-Z]\w*\b)"
+        r"|\b(?:from|import) panel\.(?:pane|widgets|layout|indicators)\b"
+        r"|\bfrom panel import (?:pane|widgets|layout|indicators|[A-Z]\w*)\b"
+    )
+    offenders = []
+    for directory in ("src/panel_flowdash", "examples", "docs"):
+        for path in (root / directory).rglob("*"):
+            if path.suffix not in {".py", ".md"}:
+                continue
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if classic.search(line) and line.partition("#")[0].strip() not in exceptions:
+                    offenders.append(f"{path.relative_to(root)}:{number}: {line.strip()}")
+    assert not offenders, "Use pn.ui instead:\n" + "\n".join(offenders)
 
 
 @pytest.mark.parametrize("in_session", [False, True])

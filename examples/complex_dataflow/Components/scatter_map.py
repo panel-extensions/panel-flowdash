@@ -31,11 +31,11 @@ class app(pn.viewable.Viewer):
     def _transform(self):
         df = self.filtered
         if df is None or df.empty or "xlong" not in df.columns:
-            return pn.pane.Markdown("*No location data available.*")
+            return pn.ui.Markdown("*No location data available.*")
 
         df = df.dropna(subset=["xlong", "ylat", "t_cap"])
         if df.empty:
-            return pn.pane.Markdown("*No location data available.*")
+            return pn.ui.Markdown("*No location data available.*")
 
         cap = df["t_cap"]
         cap_min, cap_max = cap.min(), cap.max()
@@ -84,7 +84,7 @@ class app(pn.viewable.Viewer):
             "mapStyle": "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json",
         }
 
-        return pn.pane.DeckGL(spec, sizing_mode="stretch_both", height=400, min_width=300)
+        return pn.ui.DeckGL(spec, sizing_mode="stretch_both", height=400, min_width=300)
 
     def __panel__(self):
-        return pn.panel(self._transform)
+        return pn.ui.panel(self._transform)

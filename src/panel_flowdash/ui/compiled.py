@@ -30,8 +30,8 @@ from panel.io.resources import (
 from panel.io.save import save
 from panel.io.state import state
 from panel.models.esm import ReactComponent
-from panel.pane import HTML
 from panel.reactive import Reactive
+from panel.ui import HTML
 from panel.ui.base import MaterialUIComponent
 from panel.viewable import Viewable
 from pyviz_comms import Comm

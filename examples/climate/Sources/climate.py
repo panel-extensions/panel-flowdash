@@ -53,4 +53,4 @@ def app(config):
         "warm_nights": stations.warm_nights.mean(),
         "fewer_frost_days": -stations.frost_days.mean(),
     }
-    return pn.pane.Markdown(f"**NOAA GHCN-Daily**  \n{len(stations)} stations, 1961 to 2025")
+    return pn.ui.Markdown(f"**NOAA GHCN-Daily**  \n{len(stations)} stations, 1961 to 2025")

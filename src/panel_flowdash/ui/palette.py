@@ -502,14 +502,14 @@ class ComponentPalette(Viewer):
         )
         # The list scrolls in its own region between the search field and the
         # hint, so neither scrolls away and the hint never covers an entry.
-        self._list = pn.Column(
+        self._list = pn.ui.Column(
             self._empty,
             self.menu,
             sizing_mode="stretch_both",
             scroll="y-auto",
             margin=0,
         )
-        self._layout = pn.Column(
+        self._layout = pn.ui.Column(
             *([] if header_end is None else [header_end]),
             self._shortcut,
             self._list,

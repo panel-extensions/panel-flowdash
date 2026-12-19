@@ -18,8 +18,7 @@ export function orderedBlocks(listClass, blockClass) {
   const list = find(document, `.${listClass}`)
   const root = list?.shadowRoot
   return root
-    ? [...root.children]
-        .filter((el) => el.classList.contains(blockClass))
+    ? [...root.querySelectorAll(`.${blockClass}`)]
         .sort((a, b) => orderOf(a) - orderOf(b))
     : []
 }

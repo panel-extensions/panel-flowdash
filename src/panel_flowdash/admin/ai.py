@@ -297,7 +297,7 @@ class AISettings(Viewer):
         self._add_button.on_click(lambda _event: self.open_model(None))
         models_toolbar = toolbar(
             caption("Click a model to change who it is offered to, its settings and its limit."),
-            pn.layout.HSpacer(),
+            pn.ui.HSpacer(),
             self._add_button,
             styles={
                 "padding": "8px 12px",
@@ -320,7 +320,7 @@ class AISettings(Viewer):
         self._table.on_action(self._on_model_action)
         self._build_drawer()
         self._build_key_dialog()
-        self._layout = pn.Column(
+        self._layout = pn.ui.Column(
             self._alert,
             heading(
                 "Providers",
@@ -430,7 +430,7 @@ class AISettings(Viewer):
         fields = [self._web_provider, self._web_limit, self._web_allow, self._web_deny, save]
         for field in fields:
             field.disabled = not self.editable
-        return pn.Column(self._web_usage, pn.ui.FlexBox(*fields, flex_wrap="wrap"))
+        return pn.ui.Column(self._web_usage, pn.ui.FlexBox(*fields, flex_wrap="wrap"))
 
     def _save_web(self, _event):
         if not self.editable:
@@ -509,7 +509,7 @@ class AISettings(Viewer):
         test.on_click(lambda _event, name=name: pn.state.execute(partial(self.test, name)))
         return pn.ui.Paper(
             head,
-            pn.Row(replace, test, margin=(12, 0, 0, -EDGE_INSET), styles={"gap": "8px"}),
+            pn.ui.Row(replace, test, margin=(12, 0, 0, -EDGE_INSET), sx={"gap": "8px"}),
             variant="outlined",
             margin=0,
             width=None,
@@ -758,8 +758,8 @@ class AISettings(Viewer):
             },
             margin=(12, 0, 0, 0),
         )
-        head = pn.Row(
-            pn.Column(
+        head = pn.ui.Row(
+            pn.ui.Column(
                 self._drawer_title,
                 self._drawer_subtitle,
                 margin=0,
@@ -768,50 +768,50 @@ class AISettings(Viewer):
             close,
             margin=0,
             sizing_mode="stretch_width",
+            sx={"alignItems": "flex-start"},
             styles={
-                "align-items": "flex-start",
                 "padding": "24px 24px 12px 24px",
                 "box-sizing": "border-box",
                 "flex": "0 0 auto",
             },
         )
-        fields = pn.Column(
+        fields = pn.ui.Column(
             self._drawer_alert,
             self._model_id,
-            pn.Row(
+            pn.ui.Row(
                 self._label,
                 self._description,
                 margin=0,
                 sizing_mode="stretch_width",
-                styles={"gap": "12px"},
+                sx={"gap": "12px"},
             ),
             section("Offered to"),
             self._offered,
             self._offered_note,
             self._groups,
             section("Model settings"),
-            pn.Row(
+            pn.ui.Row(
                 self._settings_inputs["temperature"],
                 self._settings_inputs["max_tokens"],
                 margin=0,
                 sizing_mode="stretch_width",
-                styles={"gap": "12px"},
+                sx={"gap": "12px"},
             ),
-            pn.Row(
+            pn.ui.Row(
                 self._settings_inputs["timeout"],
-                pn.Spacer(sizing_mode="stretch_width"),
+                pn.ui.Spacer(sizing_mode="stretch_width"),
                 margin=0,
                 sizing_mode="stretch_width",
-                styles={"gap": "12px"},
+                sx={"gap": "12px"},
             ),
             info,
             section("Spending"),
-            pn.Row(
+            pn.ui.Row(
                 self._limit,
                 self._person_limit,
                 margin=0,
                 sizing_mode="stretch_width",
-                styles={"gap": "12px"},
+                sx={"gap": "12px"},
             ),
             self._spend,
             toolbar(
@@ -822,8 +822,8 @@ class AISettings(Viewer):
             ),
             margin=0,
             sizing_mode="stretch_width",
+            sx={"gap": "12px"},
             styles={
-                "gap": "12px",
                 "padding": "4px 24px 24px 24px",
                 "overflow-y": "auto",
                 "flex": "1 1 auto",
@@ -831,22 +831,22 @@ class AISettings(Viewer):
                 "box-sizing": "border-box",
             },
         )
-        foot = pn.Row(
+        foot = pn.ui.Row(
             self._remove,
-            pn.layout.HSpacer(),
+            pn.ui.HSpacer(),
             cancel,
             self._save_model,
             margin=0,
             sizing_mode="stretch_width",
+            sx={"gap": "8px"},
             styles={
-                "gap": "8px",
                 "border-top": "1px solid var(--mui-palette-divider)",
                 "padding": "16px 24px",
                 "box-sizing": "border-box",
                 "flex": "0 0 auto",
             },
         )
-        body = pn.Column(
+        body = pn.ui.Column(
             head,
             fields,
             foot,
@@ -1126,7 +1126,7 @@ class AISettings(Viewer):
         for widget in (self._key, self._env_name):
             widget.param.watch(self._on_key_typed, ["value", "value_input"])
         self._key_dialog = make_dialog(
-            pn.Column(
+            pn.ui.Column(
                 self._key_head,
                 self._use_env,
                 self._env_name,
@@ -1135,7 +1135,7 @@ class AISettings(Viewer):
                 self._key_info,
                 margin=0,
                 sizing_mode="stretch_width",
-                styles={"gap": "16px"},
+                sx={"gap": "16px"},
                 css_classes=["flowdash-admin-key-dialog"],
             ),
             title="Replace the key",

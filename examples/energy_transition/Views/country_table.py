@@ -52,7 +52,7 @@ class app(pn.viewable.Viewer):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self._table = pn.widgets.Tabulator(
+        self._table = pn.ui.Tabulator(
             pn.bind(self._frame, self.param.rows, self.param.columns),
             disabled=True,
             show_index=False,
@@ -79,7 +79,7 @@ class app(pn.viewable.Viewer):
         return None if frame is None else ctx.table(frame, caption=self.title)
 
     def __panel__(self):
-        return pn.Column(
+        return pn.ui.Column(
             heading(self.param.title, pn.bind(self._caption, self.param.rows)),
             self._table,
             message("No rows yet.", visible=pn.bind(is_empty, self.param.rows)),

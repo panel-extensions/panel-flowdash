@@ -222,7 +222,7 @@ class SourcesAdmin(Viewer):
         self._table.on_action(self._on_action)
         self._build_dialog()
         self._build_remove_dialog()
-        self._layout = pn.Column(
+        self._layout = pn.ui.Column(
             self._alert,
             heading("Sources", self._connect_button, margin=(8, 0, 12, 0)),
             self._table,
@@ -569,7 +569,7 @@ class SourcesAdmin(Viewer):
             css_classes=["flowdash-sources-name"],
         )
         self._name.param.watch(lambda *_events: self._sync_dialog(), ["value", "value_input"])
-        self._form = pn.Column(margin=0, sizing_mode="stretch_width", styles={"gap": "16px"})
+        self._form = pn.ui.Column(margin=0, sizing_mode="stretch_width", sx={"gap": "16px"})
         self._result = pn.ui.Alert(
             object="",
             severity="info",
@@ -593,7 +593,7 @@ class SourcesAdmin(Viewer):
         )
         self._save_button.on_click(lambda _event: self._execute(self.save))
         self._dialog = make_dialog(
-            pn.Column(
+            pn.ui.Column(
                 self._kind,
                 self._kind_description,
                 self._unavailable,
@@ -602,7 +602,7 @@ class SourcesAdmin(Viewer):
                 self._result,
                 margin=0,
                 sizing_mode="stretch_width",
-                styles={"gap": "16px"},
+                sx={"gap": "16px"},
                 css_classes=["flowdash-sources-dialog"],
             ),
             title="Connect a source",

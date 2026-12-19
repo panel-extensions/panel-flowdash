@@ -7,7 +7,7 @@ from panel_flowdash import register
 
 @register(page=True, title="Home")
 def app():
-    return pn.pane.Markdown(
+    return pn.ui.Markdown(
         "# Welcome to FlowDash\n\n"
         "This is a basic example showing page-based navigation.\n\n"
         "Use the sidebar to switch between pages."

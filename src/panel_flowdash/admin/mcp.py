@@ -336,7 +336,7 @@ class MCPSettings(Viewer):
         if self._drawer is not None:
             items.append(self._drawer)
 
-        self._layout = pn.Column(
+        self._layout = pn.ui.Column(
             *items,
             margin=0,
             sizing_mode="stretch_width",
@@ -745,7 +745,7 @@ class MCPSettings(Viewer):
             card_items.append(
                 toolbar(
                     enabled_switch,
-                    pn.layout.HSpacer(),
+                    pn.ui.HSpacer(),
                     edit_btn,
                     test_btn,
                     margin=(12, 0, 0, 0),
@@ -946,7 +946,7 @@ class MCPSettings(Viewer):
         self._storage_note = caption("", visible=False)
 
         # Custom HTTP headers (secret_store backed)
-        self._headers_list = pn.Column(margin=0, sizing_mode="stretch_width")
+        self._headers_list = pn.ui.Column(margin=0, sizing_mode="stretch_width")
         self._header_name = pn.ui.TextInput(
             label="Header name",
             placeholder="e.g. X-API-Key",
@@ -972,7 +972,7 @@ class MCPSettings(Viewer):
         )
         self._add_header_btn.on_click(lambda _e: self._add_secret_entry("headers"))
 
-        self._http_box = pn.Column(
+        self._http_box = pn.ui.Column(
             self._url,
             self._url_origin_warn,
             self._token_status,
@@ -996,7 +996,7 @@ class MCPSettings(Viewer):
             ),
             margin=0,
             sizing_mode="stretch_width",
-            styles={"gap": "12px"},
+            sx={"gap": "12px"},
         )
 
         # Stdio fields
@@ -1027,7 +1027,7 @@ class MCPSettings(Viewer):
             margin=0,
             size="small",
         )
-        self._env_list = pn.Column(margin=0, sizing_mode="stretch_width")
+        self._env_list = pn.ui.Column(margin=0, sizing_mode="stretch_width")
         self._env_name = pn.ui.TextInput(
             label="Env var name",
             placeholder="e.g. DOCS_API_KEY",
@@ -1053,7 +1053,7 @@ class MCPSettings(Viewer):
         )
         self._add_env_btn.on_click(lambda _e: self._add_secret_entry("env"))
 
-        self._stdio_box = pn.Column(
+        self._stdio_box = pn.ui.Column(
             self._stdio_policy_alert,
             self._command,
             self._args,
@@ -1073,7 +1073,7 @@ class MCPSettings(Viewer):
             ),
             margin=0,
             sizing_mode="stretch_width",
-            styles={"gap": "12px"},
+            sx={"gap": "12px"},
         )
 
         # Timeouts
@@ -1126,7 +1126,7 @@ class MCPSettings(Viewer):
         self._allow_users = self._permission_editor.allow_users_input
         self._deny_groups = self._permission_editor.deny_groups_input
         self._deny_users = self._permission_editor.deny_users_input
-        self._access_box = pn.Column(
+        self._access_box = pn.ui.Column(
             pn.ui.Typography(
                 "Access rules",
                 variant="overline",
@@ -1136,7 +1136,7 @@ class MCPSettings(Viewer):
             self._permission_editor,
             margin=0,
             sizing_mode="stretch_width",
-            styles={"gap": "8px"},
+            sx={"gap": "8px"},
             visible=self._show_access,
         )
 
@@ -1169,8 +1169,8 @@ class MCPSettings(Viewer):
                 margin=(8, 0, 0, 0),
             )
 
-        head = pn.Row(
-            pn.Column(
+        head = pn.ui.Row(
+            pn.ui.Column(
                 self._drawer_title,
                 self._drawer_subtitle,
                 margin=0,
@@ -1179,21 +1179,21 @@ class MCPSettings(Viewer):
             close,
             margin=0,
             sizing_mode="stretch_width",
+            sx={"alignItems": "flex-start"},
             styles={
-                "align-items": "flex-start",
                 "padding": "24px 24px 12px 24px",
                 "box-sizing": "border-box",
                 "flex": "0 0 auto",
             },
         )
-        fields = pn.Column(
+        fields = pn.ui.Column(
             self._drawer_alert,
             self._name_input,
             self._transport,
             self._description,
             toolbar(
                 self._enabled,
-                pn.layout.HSpacer(),
+                pn.ui.HSpacer(),
                 self._offered,
                 styles={"gap": "8px"},
             ),
@@ -1202,12 +1202,12 @@ class MCPSettings(Viewer):
             self._http_box,
             self._stdio_box,
             section_label("Timeouts"),
-            pn.Row(
+            pn.ui.Row(
                 self._init_timeout,
                 self._timeout,
                 margin=0,
                 sizing_mode="stretch_width",
-                styles={"gap": "12px"},
+                sx={"gap": "12px"},
             ),
             section_label("Approvals"),
             pn.ui.Alert(
@@ -1228,8 +1228,8 @@ class MCPSettings(Viewer):
             self._access_box,
             margin=0,
             sizing_mode="stretch_width",
+            sx={"gap": "12px"},
             styles={
-                "gap": "12px",
                 "padding": "4px 24px 24px 24px",
                 "overflow-y": "auto",
                 "flex": "1 1 auto",
@@ -1237,22 +1237,22 @@ class MCPSettings(Viewer):
                 "box-sizing": "border-box",
             },
         )
-        foot = pn.Row(
+        foot = pn.ui.Row(
             self._remove_btn,
-            pn.layout.HSpacer(),
+            pn.ui.HSpacer(),
             cancel,
             self._save_btn,
             margin=0,
             sizing_mode="stretch_width",
+            sx={"gap": "8px"},
             styles={
-                "gap": "8px",
                 "border-top": "1px solid var(--mui-palette-divider)",
                 "padding": "16px 24px",
                 "box-sizing": "border-box",
                 "flex": "0 0 auto",
             },
         )
-        body = pn.Column(
+        body = pn.ui.Column(
             head,
             fields,
             foot,

@@ -103,9 +103,9 @@ class bars(pn.viewable.Viewer):
     frame = param.DataFrame(default=None, allow_None=True)
 
     def __panel__(self):
-        return pn.Column(
+        return pn.ui.Column(
             pn.ui.Typography("Sales by region", variant="subtitle2"),
-            pn.pane.Vega(pn.bind(_spec, self.param.frame)),
+            pn.ui.Vega(pn.bind(_spec, self.param.frame)),
             sizing_mode="stretch_width",
         )
 

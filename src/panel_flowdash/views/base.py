@@ -275,7 +275,7 @@ class SpecView(Viewer):
         self._last_spec: dict[str, t.Any] | None = None
         self._last_queryable: Queryable | None = None
         self._truncated: int | None = None
-        self._container = pn.Column(sizing_mode="stretch_both", margin=0)
+        self._container = pn.ui.Column(sizing_mode="stretch_both", margin=0)
         super().__init__(**params)
         editor = self.editor
         settings = getattr(editor, "settings", None)
@@ -653,10 +653,10 @@ class SpecView(Viewer):
         message = markdown_pane(self._empty, margin=m(0, 1))
         editor = self.editor
         if editor is None or not callable(getattr(editor, "edit_spec", None)):
-            return pn.Column(
+            return pn.ui.Column(
                 message,
                 sizing_mode="stretch_both",
-                styles={"align-items": "center", "justify-content": "center"},
+                sx={"alignItems": "center", "justifyContent": "center"},
             )
         node_id = self.node_id()
         shown = editor.param.code_panel_node
@@ -677,11 +677,11 @@ class SpecView(Viewer):
             ),
         )
         button.on_click(lambda _event: self.edit_spec())
-        return pn.Column(
+        return pn.ui.Column(
             message,
             button,
             sizing_mode="stretch_both",
-            styles={"align-items": "center", "justify-content": "center"},
+            sx={"alignItems": "center", "justifyContent": "center"},
         )
 
     def edit_spec(self) -> bool:
@@ -695,7 +695,7 @@ class SpecView(Viewer):
         from panel_flowdash.ui.text import alert_pane, escape_markdown
 
         return alert_pane(
-            escape_markdown(self._error), alert_type="danger", sizing_mode="stretch_width"
+            escape_markdown(self._error), severity="error", sizing_mode="stretch_width"
         )
 
     def _sync_container(self) -> None:
@@ -707,10 +707,10 @@ class SpecView(Viewer):
             from panel_flowdash.ui.text import markdown_pane
             from panel_flowdash.ui.tokens import m
 
-            body = pn.Column(
+            body = pn.ui.Column(
                 markdown_pane(self._waiting, margin=m(0, 1)),
                 sizing_mode="stretch_both",
-                styles={"align-items": "center", "justify-content": "center"},
+                sx={"alignItems": "center", "justifyContent": "center"},
             )
         else:
             body = self._empty_state()
@@ -720,7 +720,7 @@ class SpecView(Viewer):
             from panel_flowdash.ui.text import alert_pane
 
             objects.append(
-                alert_pane(note, alert_type="warning", sizing_mode="stretch_width", margin=0)
+                alert_pane(note, severity="warning", sizing_mode="stretch_width", margin=0)
             )
         self._container.objects = objects
 
@@ -743,7 +743,7 @@ class SpecView(Viewer):
             return self._empty if self._connected else self._waiting
         return self._summary(self._last_spec or self.spec, self._last_frame)
 
-    def __panel__(self) -> pn.Column:
+    def __panel__(self) -> pn.ui.Column:
         """Return the stable container holding this view's rendered output."""
         return self._container
 

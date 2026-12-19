@@ -129,7 +129,7 @@ def what_breaks_markup(
     )
 
 
-def what_breaks_pane(**params) -> pn.pane.HTML:
+def what_breaks_pane(**params) -> pn.ui.HTML:
     """Return the pane a confirm dialog shows :func:`what_breaks_markup` in, hidden while empty."""
     params.setdefault("margin", 0)
     params.setdefault("sizing_mode", "stretch_width")
@@ -138,7 +138,7 @@ def what_breaks_pane(**params) -> pn.pane.HTML:
     return AssetHTML("", stylesheets=[AssetSheet("lineage")], css_classes=css_classes, **params)
 
 
-def show(pane: pn.pane.HTML, markup: str) -> None:
+def show(pane: pn.ui.HTML, markup: str) -> None:
     """Show *markup* in a :func:`what_breaks_pane`, hiding it when empty."""
     pane.param.update(object=markup, visible=bool(markup))
 
@@ -232,7 +232,7 @@ def asset_lineage_markup(
     return f'<div class="fd-what-breaks fd-asset-lineage">{body}</div>'
 
 
-def lineage_pane(**params) -> pn.pane.HTML:
+def lineage_pane(**params) -> pn.ui.HTML:
     """Return the pane an asset's info panel shows :func:`asset_lineage_markup` in."""
     params.setdefault("css_classes", ["fd-asset-lineage-pane"])
     return what_breaks_pane(**params)

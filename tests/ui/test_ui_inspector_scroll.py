@@ -27,7 +27,7 @@ ROWS = pd.DataFrame({"name": [f"Row {i}" for i in range(40)], "value": range(40)
     page=False,
     component=True,
     title="Tall",
-    provides=[{"key": "table", "type": "dataframe"}],
+    provides=[{"key": "table", "type": "dataframe"}, {"key": "count", "type": "integer"}],
 )
 class Tall(Viewer):
     """A component whose settings and data are taller than the inspector."""
@@ -48,6 +48,10 @@ class Tall(Viewer):
     @param.output(param.DataFrame)
     def table(self):
         return ROWS
+
+    @param.output(param.Integer)
+    def count(self):
+        return len(ROWS)
 
     def __panel__(self):
         return "tall"

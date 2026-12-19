@@ -109,7 +109,7 @@ def _build_perspective_view() -> type[Viewer]:
     from panel_flowdash.views.base import SpecView, register_view, spec_param
 
     pp = importlib.import_module("panel_perspective")
-    perspective_cls = getattr(pp, "Perspective", None) or pn.pane.Perspective
+    perspective_cls = getattr(pp, "Perspective", None) or pn.ui.Perspective
 
     @register_view(
         title="Perspective",

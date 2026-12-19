@@ -1,2 +1,2 @@
 /* Panel sets align-self on each child, overriding the row's align-items. */
-:host > * { align-self: center; }
+.MuiBox-root > .child-wrapper > * { align-self: center; }

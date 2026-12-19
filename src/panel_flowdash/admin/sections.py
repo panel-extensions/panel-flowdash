@@ -763,7 +763,7 @@ class ThemePreview(Viewer):
         self._layout = pn.ui.Paper(
             toolbar(
                 pn.ui.Typography("Preview", variant="subtitle1", sx={"fontWeight": 500}, margin=0),
-                pn.layout.HSpacer(),
+                pn.ui.HSpacer(),
                 self._schemes,
                 margin=(0, 0, 12, 0),
                 styles={"flex-wrap": "nowrap"},
@@ -812,7 +812,7 @@ class FaviconTools(Viewer):
         super().__init__()
         self._form = form
         self._directory = _project_directory(form.project)
-        self._preview = pn.pane.HTML(
+        self._preview = pn.ui.HTML(
             "", margin=0, sizing_mode="stretch_width", css_classes=["flowdash-favicon-preview"]
         )
         self._upload = pn.ui.FileInput(
@@ -838,7 +838,7 @@ class FaviconTools(Viewer):
         for key in ("favicon", "logo"):
             form.widget(key).param.watch(lambda _event: self.refresh(), "value")
         form.param.watch(lambda _event: self.refresh(), "editable")
-        self._layout = pn.Column(
+        self._layout = pn.ui.Column(
             toolbar(
                 self._preview,
                 self._upload,

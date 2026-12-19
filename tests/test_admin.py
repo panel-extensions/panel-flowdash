@@ -307,7 +307,8 @@ class TestSections:
         project_module.register_section("broken", dict, title="Broken", settings_view=broken)
         page = _admin(_app(tmp_path))
         view = page.view("broken")
-        assert isinstance(view, pn.pane.Alert)
+        assert isinstance(view, pn.ui.Alert)
+        assert view.severity == "error"
         assert "no database" in view.object
 
 
@@ -707,7 +708,7 @@ def test_a_toolbar_centres_its_items_and_keeps_its_own_styles(served_stylesheets
         pn.pane.HTML("a"), pn.ui.Button(label="b"), styles={"gap": "8px"}, margin=(0, 0, 16, 0)
     )
     assert "/assets/admin-center.css" in row.stylesheets
-    assert row.styles == {"align-items": "center", "flex-wrap": "wrap", "gap": "8px"}
+    assert row.sx == {"alignItems": "center", "flexWrap": "wrap", "gap": "8px"}
     assert row.margin == (0, 0, 16, 0)
     assert row.sizing_mode == "stretch_width"
     assert row.min_width == 0

@@ -72,7 +72,7 @@ class app(pn.viewable.Viewer):
 
     def __panel__(self):
         turbines = self.param.turbines
-        return pn.Column(
+        return pn.ui.Column(
             heading("Data completeness", pn.bind(self._caption, turbines)),
             vega(pn.bind(self._spec, turbines), visible=pn.bind(has_rows, turbines)),
             message("No turbines to check.", visible=pn.bind(is_empty, turbines)),

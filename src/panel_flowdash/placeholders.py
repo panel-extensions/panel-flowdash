@@ -98,7 +98,7 @@ def broken_edges_panel(lines: list[str], hidden: int, on_discard) -> Viewable:
         label="Discard", variant="text", size="small", margin=0, description="Discard them"
     )
     button.on_click(lambda _event: on_discard())
-    return pn.Column(
+    return pn.ui.Column(
         pn.ui.Alert(
             markdown_pane(text, margin=0),
             title=(

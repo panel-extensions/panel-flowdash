@@ -1523,7 +1523,7 @@ class Model(_AutoRefresh, Viewer):
         return result
 
     def _build_view(self):
-        self._stale_text = pn.pane.HTML("", margin=0, sizing_mode="stretch_width")
+        self._stale_text = pn.ui.HTML("", margin=0, sizing_mode="stretch_width")
         self._regenerate_button = pn.ui.Button(
             label="Regenerate",
             icon="refresh",
@@ -1533,7 +1533,7 @@ class Model(_AutoRefresh, Viewer):
             margin=0,
             on_click=self._on_regenerate,
         )
-        self._stale_bar = pn.Row(
+        self._stale_bar = pn.ui.Row(
             self._stale_text,
             self._regenerate_button,
             margin=0,
@@ -1568,12 +1568,12 @@ class Model(_AutoRefresh, Viewer):
         self._progress = pn.ui.LinearProgress(
             variant="indeterminate", visible=False, sizing_mode="stretch_width", margin=0
         )
-        self._view = pn.Column(
+        self._view = pn.ui.Column(
             self._stale_bar,
             self._progress,
             self._text_pane,
             self._decision_pane,
-            pn.Row(self._caption, self._run_link, margin=0, sizing_mode="stretch_width"),
+            pn.ui.Row(self._caption, self._run_link, margin=0, sizing_mode="stretch_width"),
             self._note,
             self._shown,
             margin=0,

@@ -60,7 +60,7 @@ def lock(text: str, where: str | None = None) -> str:
     return f'<span class="lock" title="{esc(where or "Set in code")}">{LOCK_SVG}{esc(text)}</span>'
 
 
-def cell(markup: str, **params) -> pn.pane.HTML:
+def cell(markup: str, **params) -> pn.ui.HTML:
     """Return an HTML cell in the kit's style; *markup* must already be escaped."""
     params.setdefault("margin", 0)
     params.setdefault("sizing_mode", "stretch_width")
@@ -77,22 +77,25 @@ EDGE_INSET = MUI_SPACING_UNIT
 EDGE_BUTTON_SX = {"minWidth": 0, "px": f"{EDGE_INSET}px"}
 
 
-def toolbar(*objects, **params) -> pn.Row:
+def toolbar(*objects, **params) -> pn.ui.Row:
     """Return a row of *objects* centred on one line, wrapping when it runs out of room."""
-    styles = {"align-items": "center", "flex-wrap": "wrap", **params.pop("styles", {})}
+    styles = dict(params.pop("styles", {}))
+    sx = {"alignItems": "center", "flexWrap": styles.pop("flex-wrap", "wrap")}
+    if "gap" in styles:
+        sx["gap"] = styles.pop("gap")
     params.setdefault("margin", 0)
     params.setdefault("sizing_mode", "stretch_width")
     # Panel otherwise infers min_width as the sum of the children's widths, which stops flex-wrap from wrapping.
     params.setdefault("min_width", 0)
     stylesheets = [stylesheet("admin-center"), *params.pop("stylesheets", [])]
-    return pn.Row(*objects, styles=styles, stylesheets=stylesheets, **params)
+    return pn.ui.Row(*objects, sx=sx, styles=styles, stylesheets=stylesheets, **params)
 
 
-def heading(text: str, *aside, margin=(24, 0, 8, 0)) -> pn.Row:
+def heading(text: str, *aside, margin=(24, 0, 8, 0)) -> pn.ui.Row:
     """Return a section heading in overline style, with *aside* on the right."""
     return toolbar(
         pn.ui.Typography(text, variant="overline", sx=HEADING_SX, margin=0),
-        pn.layout.HSpacer(),
+        pn.ui.HSpacer(),
         *aside,
         margin=margin,
         styles={"gap": "12px"},
@@ -126,7 +129,7 @@ def _sized(obj, width: str):
         styles = {"flex": flex, "min-width": "0"}
     else:
         styles = {"flex": f"0 0 {width}", "min-width": "0"}
-    return pn.Column(obj, margin=0, styles={**styles, "align-self": "center"})
+    return pn.ui.Column(obj, margin=0, styles={**styles, "align-self": "center"})
 
 
 class Table(pn.viewable.Viewer):
@@ -152,7 +155,7 @@ class Table(pn.viewable.Viewer):
         super().__init__()
         self._columns = list(columns)
         self._empty = empty
-        header = pn.Row(
+        header = pn.ui.Row(
             *(
                 _sized(
                     pn.ui.Typography(title, sx=_HEADER_SX, margin=0)
@@ -164,10 +167,11 @@ class Table(pn.viewable.Viewer):
             ),
             margin=0,
             sizing_mode="stretch_width",
+            sx={"alignItems": "center", "gap": f"{_ROW_GAP}px"},
             styles=self._row_styles(header=True),
         )
-        self._rows = pn.Column(margin=0, sizing_mode="stretch_width")
-        body = pn.Column(
+        self._rows = pn.ui.Column(margin=0, sizing_mode="stretch_width")
+        body = pn.ui.Column(
             header,
             self._rows,
             margin=0,
@@ -200,9 +204,7 @@ class Table(pn.viewable.Viewer):
 
     def _row_styles(self, header: bool = False) -> dict[str, str]:
         return {
-            "gap": f"{_ROW_GAP}px",
             "padding": f"{14 if header else 10}px {_ROW_PAD_X}px",
-            "align-items": "center",
             "border-bottom": "1px solid var(--mui-palette-divider)",
             "width": "100%",
             "min-width": f"{self._min_width()}px",
@@ -215,13 +217,14 @@ class Table(pn.viewable.Viewer):
             self._rows[:] = [cell(f'<span class="muted">{esc(self._empty)}</span>', margin=m(4))]
             return
         self._rows[:] = [
-            pn.Row(
+            pn.ui.Row(
                 *(
                     _sized(obj, width)
                     for obj, (_, width) in zip(cells, self._columns, strict=False)
                 ),
                 margin=0,
                 sizing_mode="stretch_width",
+                sx={"alignItems": "center", "gap": f"{_ROW_GAP}px"},
                 styles=self._row_styles(),
                 css_classes=["flowdash-admin-row", f"flowdash-admin-row-{_css(key)}"],
             )

@@ -416,8 +416,8 @@ def thumbnail_html(
     return f'<div class="thumb" aria-hidden="true"><div class="inner">{blocks}</div></div>'
 
 
-def _grid(cards: list) -> pn.Column:
-    return pn.Column(
+def _grid(cards: list) -> pn.ui.Column:
+    return pn.ui.Column(
         *cards, margin=0, sizing_mode="stretch_width", stylesheets=[stylesheet("launcher-grid")]
     )
 
@@ -632,7 +632,7 @@ class Launcher(Viewer):
             close_on_click=True,
             css_classes=["flowdash-import-dialog"],
         )
-        self._layout = pn.Column(
+        self._layout = pn.ui.Column(
             sizing_mode="stretch_width",
             margin=0,
             styles=page_column("wide"),
@@ -841,7 +841,7 @@ class Launcher(Viewer):
             )
             for entry in entries
         ]
-        return pn.Column(
+        return pn.ui.Column(
             self._section_heading(
                 "Pages",
                 pn.ui.Typography(
@@ -857,12 +857,12 @@ class Launcher(Viewer):
             css_classes=["flowdash-launcher-pages"],
         )
 
-    def _section_heading(self, title: str, aside) -> pn.Row:
-        return pn.Row(
+    def _section_heading(self, title: str, aside) -> pn.ui.Row:
+        return pn.ui.Row(
             pn.ui.Typography(
                 title, variant="h6", margin=0, sx={"fontSize": "1.25rem", "fontWeight": 500}
             ),
-            pn.HSpacer(),
+            pn.ui.HSpacer(),
             aside,
             align="center",
             margin=m(t=7, b=4),

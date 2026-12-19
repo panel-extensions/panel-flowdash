@@ -801,7 +801,7 @@ class TestValuePopup:
     async def test_click_is_default_and_popup_has_no_inner_paper(self, editor):
         assert editor.popup_trigger == editor._flow.popup_trigger == "click"
         popup = editor._build_value_popup("Value", None, "sample")
-        assert isinstance(popup, pn.Column)
+        assert isinstance(popup, pn.ui.Column)
         assert popup[0].object == "**Value**"
 
     async def test_hover_unhover_only_closes_matching_inspection(self, editor):
@@ -1707,7 +1707,7 @@ class TestDisplayModes:
 
     async def test_the_hidden_ask_dock_adds_nothing_to_the_canvas_minimum_width(self, editor):
         row = editor._ask_row.get_root()
-        canvas = row.children[1]
+        canvas = row.data.objects[1]
         assert canvas.min_width and row.min_width == canvas.min_width
 
     async def test_dialogs_stay_mounted_across_modes_and_surfaces(self, editor):
@@ -2598,7 +2598,7 @@ class TestRequiredInputPlaceholder:
     async def test_components_without_blocking_inputs_are_not_gated(self, editor, component):
         editor.add_component(component)
         view = editor._tile_objects[0]
-        assert not isinstance(view, pn.Column)
+        assert not isinstance(view, pn.ui.Column)
 
     async def test_required_but_non_blocking_inputs_do_not_gate(self, editor):
         editor.add_component("Demo/function")
@@ -2625,7 +2625,7 @@ class TestRequiredInputPlaceholder:
         editor = FlowDash({"Demo/source": Source}, notifications=False)
         editor.add_component("Demo/source")
 
-        assert not isinstance(editor._tile_objects[0], pn.Column)
+        assert not isinstance(editor._tile_objects[0], pn.ui.Column)
 
     async def test_builtin_widgets_are_not_gated(self):
         editor = FlowDash({}, notifications=False)
@@ -2634,7 +2634,9 @@ class TestRequiredInputPlaceholder:
                 editor.add_component(component_id)
 
         assert not any(
-            isinstance(view, pn.Column) and len(view) and isinstance(view[0], WaitingPlaceholder)
+            isinstance(view, pn.ui.Column)
+            and len(view)
+            and isinstance(view[0], WaitingPlaceholder)
             for view in editor._tile_objects
         )
 
@@ -3186,7 +3188,9 @@ FAILING_COMPONENTS = {
 
 def _overlay_text(view):
     """The details of a tile's failure overlay and whether it is showing."""
-    overlay = next(obj for obj in view.select(pn.Column) if "flowdash-failure" in obj.css_classes)
+    overlay = next(
+        obj for obj in view.select(pn.ui.Column) if "flowdash-failure" in obj.css_classes
+    )
     return view.details.object, overlay.visible
 
 

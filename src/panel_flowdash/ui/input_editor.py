@@ -22,7 +22,7 @@ if t.TYPE_CHECKING:
 VALUE_LABEL = "Value"
 
 # Every kind of field, typed or chosen, sits at the inset of the error under it. The
-# fields pn.Param generates would otherwise keep Panel's default margin, so they get it
+# fields pn.ui.Param generates would otherwise keep Panel's default margin, so they get it
 # explicitly.
 _FIELD_MARGIN = m(2, 3)
 
@@ -122,7 +122,7 @@ class LiteralEditor(Viewer):
             if style is not None:
                 style(self._text)
         self.choices_key = ()
-        self._form = pn.Column(margin=0, sizing_mode="stretch_width")
+        self._form = pn.ui.Column(margin=0, sizing_mode="stretch_width")
         self.set_choices(choices)
         self._error = pn.ui.Typography(
             "",
@@ -133,7 +133,7 @@ class LiteralEditor(Viewer):
             css_classes=["fd-literal-error"],
         )
         self._holder.param.watch(self._edited, "value")
-        self._layout = pn.Column(
+        self._layout = pn.ui.Column(
             self._form,
             self._error,
             margin=m(t=3),
@@ -162,7 +162,7 @@ class LiteralEditor(Viewer):
             self.choices_key = key
             return
         self.choices_key = key
-        form = pn.Param(
+        form = pn.ui.Param(
             self._holder,
             parameters=["value"],
             widgets=widgets or None,

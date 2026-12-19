@@ -364,9 +364,9 @@ class SplitView(Viewer):
         self.on_load = on_load
         self.on_resize = on_resize
         sizes = self.preferences.sizes
-        self.left = pn.Column(margin=0, sizing_mode="stretch_both")
+        self.left = pn.ui.Column(margin=0, sizing_mode="stretch_both")
         # Tiles keep their minimum widths, so a narrow grid pane scrolls sideways too.
-        self.right = pn.Column(margin=0, sizing_mode="stretch_both", scroll="both-auto")
+        self.right = pn.ui.Column(margin=0, sizing_mode="stretch_both", scroll="both-auto")
         self.split = HSplit(
             self.left,
             self.right,

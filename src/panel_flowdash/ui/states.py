@@ -104,12 +104,12 @@ class EmptyState(Viewer):
             styles={"text-align": "center", "max-width": "480px"},
             visible=bool(self.text),
         )
-        self._layout = pn.Column(
+        self._layout = pn.ui.Column(
             self._icon,
             self._title,
             self._text,
             *self.body,
-            pn.FlexBox(
+            pn.ui.FlexBox(
                 *self.actions,
                 gap="8px",
                 justify_content="center",
@@ -119,7 +119,7 @@ class EmptyState(Viewer):
             ),
             margin=m(8, 5, 7, 5),
             sizing_mode="stretch_width",
-            styles={"align-items": "center"},
+            sx={"alignItems": "center"},
             css_classes=["flowdash-empty-state"],
         )
 
@@ -200,10 +200,10 @@ def dashboard_not_found(
             sx={"bgcolor": SURFACE_CARD},
         )
         body.append(
-            pn.Row(
-                pn.HSpacer(),
+            pn.ui.Row(
+                pn.ui.HSpacer(),
                 paper,
-                pn.HSpacer(),
+                pn.ui.HSpacer(),
                 margin=m(t=6),
                 sizing_mode="stretch_width",
             )
@@ -290,7 +290,7 @@ class LoadingSkeleton(Viewer):
 
         def block(height, width=None, **kwargs):
             return pn.ui.Skeleton(
-                pn.Spacer(height=height),
+                pn.ui.Spacer(height=height),
                 variant="rounded",
                 animation="wave",
                 height=height,
@@ -299,14 +299,14 @@ class LoadingSkeleton(Viewer):
                 **kwargs,
             )
 
-        header = pn.Column(
+        header = pn.ui.Column(
             block(28, 320, margin=(0, 0, 8, 0)),
             block(14, 200, margin=0),
             margin=(16, 16, 8, 16),
             sizing_mode="stretch_width",
         )
         tiles = [
-            pn.Column(
+            pn.ui.Column(
                 block(14, 160, margin=m(4, 4, 3, 4)),
                 block(240, margin=(0, 12, 12, 12)),
                 sizing_mode="stretch_width",
@@ -320,9 +320,9 @@ class LoadingSkeleton(Viewer):
             )
             for _ in range(self.tiles)
         ]
-        self._layout = pn.Column(
+        self._layout = pn.ui.Column(
             header,
-            pn.FlexBox(*tiles, gap="16px", margin=(8, 16), sizing_mode="stretch_width"),
+            pn.ui.FlexBox(*tiles, gap="16px", margin=(8, 16), sizing_mode="stretch_width"),
             sizing_mode="stretch_width",
             css_classes=["flowdash-loading"],
         )
@@ -334,7 +334,7 @@ class LoadingSkeleton(Viewer):
 
 def _bar(height: int, width: int | None = None, **params) -> Viewable:
     return pn.ui.Skeleton(
-        pn.Spacer(height=height),
+        pn.ui.Spacer(height=height),
         variant="rounded",
         animation="wave",
         height=height,
@@ -355,10 +355,10 @@ _BLOCK_HEIGHT = 320
 
 
 def _tile_skeleton(width: float, height: int) -> Viewable:
-    return pn.Column(
+    return pn.ui.Column(
         _bar(14, 160, margin=m(4, 4, 3)),
         pn.ui.Skeleton(
-            pn.Spacer(sizing_mode="stretch_both"),
+            pn.ui.Spacer(sizing_mode="stretch_both"),
             variant="rounded",
             animation="wave",
             sizing_mode="stretch_both",
@@ -387,15 +387,15 @@ def _dashboard_skeleton(model: AssetModel) -> list[Viewable]:
     objects = []
     if top:
         objects.append(
-            pn.Row(
+            pn.ui.Row(
                 *(_bar(36, 200, margin=0) for _ in top),
-                styles={"gap": px(5), "flex-wrap": "wrap"},
+                sx={"gap": px(5), "flexWrap": "wrap"},
                 sizing_mode="stretch_width",
                 margin=m(b=5),
             )
         )
     objects.append(
-        pn.FlexBox(
+        pn.ui.FlexBox(
             *(
                 _tile_skeleton(
                     entry.get("width") or _TILE_SIZE[0], int(entry.get("height") or _TILE_SIZE[1])
@@ -419,11 +419,11 @@ def _report_skeleton(model: AssetModel, title: Viewable) -> list[Viewable]:
             objects.append(_bar(22, 240, margin=m(t=5)))
         elif "text" in block:
             objects.append(
-                pn.Column(
+                pn.ui.Column(
                     _bar(14, margin=0),
                     _bar(14, margin=0),
                     _bar(14, 280, margin=0),
-                    styles={"gap": px(3)},
+                    sx={"gap": px(3)},
                     sizing_mode="stretch_width",
                     margin=0,
                 )
@@ -431,11 +431,11 @@ def _report_skeleton(model: AssetModel, title: Viewable) -> list[Viewable]:
         else:
             objects.append(_bar(int(block.get("height") or _BLOCK_HEIGHT), margin=0))
     return [
-        pn.Column(
+        pn.ui.Column(
             title,
             *objects,
+            sx={"gap": px(5)},
             styles={
-                "gap": px(5),
                 "width": "100%",
                 "max-width": f"{WIDTH['reading']}px",
                 "margin-inline": "auto",
@@ -458,7 +458,7 @@ def asset_skeleton(model: AssetModel) -> Viewable:
         body = _report_skeleton(model, title)
     else:
         body = [title, *_dashboard_skeleton(model)]
-    return pn.Column(
+    return pn.ui.Column(
         *body,
         margin=m(5),
         sizing_mode="stretch_width",
@@ -483,9 +483,9 @@ def view_loading() -> Viewable:
     layout as the views replace their placeholders. A tile shows its view
     inside it, see :meth:`~panel_flowdash.ui.tile.Tile.show_in_place`.
     """
-    return pn.Column(
+    return pn.ui.Column(
         pn.ui.Skeleton(
-            pn.Spacer(sizing_mode="stretch_both"),
+            pn.ui.Spacer(sizing_mode="stretch_both"),
             variant="rounded",
             animation="wave",
             sizing_mode="stretch_both",
@@ -616,7 +616,7 @@ class StartCard(Viewer):
     def __init__(self, **params):
         super().__init__(**params)
         self._title = pn.ui.Typography("Start with a data source", variant="subtitle1", margin=0)
-        self._steps = pn.pane.HTML(margin=(4, 0, 4, 0), sizing_mode="stretch_width")
+        self._steps = pn.ui.HTML(margin=(4, 0, 4, 0), sizing_mode="stretch_width")
         self.add_button = pn.ui.Button(
             icon="add", variant="contained", size="small", margin=0, visible=False
         )
@@ -625,7 +625,7 @@ class StartCard(Viewer):
             label="Import a .json file", icon="upload_file", variant="text", size="small", margin=0
         )
         self.import_button.on_click(lambda _event: self.editor._dashboard_bar.open_import())
-        self._actions = pn.FlexBox(
+        self._actions = pn.ui.FlexBox(
             self.add_button, self.import_button, gap="8px", margin=(8, 0, 0, 0)
         )
         self._source: str | None = None

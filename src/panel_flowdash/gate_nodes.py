@@ -220,7 +220,7 @@ class Gate(_DecisionGate):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self._view = pn.Column(
+        self._view = pn.ui.Column(
             margin=0, sizing_mode="stretch_width", stylesheets=[stylesheet("gate")]
         )
         self._evaluate()
@@ -363,7 +363,7 @@ class Gate(_DecisionGate):
         return self._view
 
 
-def _text(text: str, margin: tuple[int, ...]) -> pn.pane.HTML:
+def _text(text: str, margin: tuple[int, ...]) -> pn.ui.HTML:
     """Return *text* escaped, since it holds cell values and option names (Typography renders markup)."""
     return AssetHTML(
         f'<div class="fd-gate-text">{html.escape(text)}</div>',
@@ -375,7 +375,7 @@ def _text(text: str, margin: tuple[int, ...]) -> pn.pane.HTML:
 
 def _review_card(
     reason: str, can_review: bool, actions: list[tuple[str, str, t.Callable[[], None]]]
-) -> pn.Column:
+) -> pn.ui.Column:
     """Return the approval-card style band asking a person to decide a held decision.
 
     *actions* are the buttons, as ``(label, color, callback)``, shown only to
@@ -396,10 +396,10 @@ def _review_card(
         if can_review
         else "Waiting for an editor to approve or reject it."
     )
-    return pn.Column(
+    return pn.ui.Column(
         _text(reason, margin=(0, 0, 4, 0)),
         pn.ui.Typography(note, variant="caption", sx={"color": "text.secondary"}, margin=0),
-        pn.Row(*buttons, margin=m(t=3)),
+        pn.ui.Row(*buttons, margin=m(t=3)),
         css_classes=["fd-review"],
         stylesheets=[stylesheet("gate")],
         margin=(4, 0),
@@ -473,7 +473,7 @@ class Route(_DecisionGate):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self._view = pn.Column(
+        self._view = pn.ui.Column(
             margin=0, sizing_mode="stretch_width", stylesheets=[stylesheet("gate")]
         )
         self._evaluate()
@@ -662,7 +662,7 @@ class RowGate(_GateBase):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self._view = pn.Column(
+        self._view = pn.ui.Column(
             margin=0, sizing_mode="stretch_width", stylesheets=[stylesheet("gate")]
         )
         self._evaluate()
@@ -774,9 +774,9 @@ class RowGate(_GateBase):
                     else []
                 )
                 rows.append(
-                    pn.Row(
+                    pn.ui.Row(
                         _text(label, margin=(4, 8, 4, 0)),
-                        pn.layout.HSpacer(),
+                        pn.ui.HSpacer(),
                         *actions,
                         margin=0,
                         sizing_mode="stretch_width",
@@ -788,7 +788,7 @@ class RowGate(_GateBase):
                 else "Waiting for an editor to approve or reject these rows."
             )
             objects.append(
-                pn.Column(
+                pn.ui.Column(
                     pn.ui.Typography(
                         f"Needs review: {len(held)} row{'s' if len(held) != 1 else ''}",
                         variant="subtitle2",

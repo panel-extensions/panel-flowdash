@@ -73,7 +73,7 @@ class ChatApprovalCard(ApprovalCard):
         params.setdefault("user", params.get("you"))
         super().__init__(request=request, state=state, can_approve=self._may_decide, **params)
         server, tool = tool_parts(self.request.tool_name)
-        self._tool_chip = pn.pane.HTML(
+        self._tool_chip = pn.ui.HTML(
             f"<code>{html.escape(f'{server} · {tool}' if server else tool)}</code>",
             margin=(0, 4),
             styles={"color": "var(--mui-palette-text-secondary)", "font-size": "0.8125rem"},
@@ -105,7 +105,7 @@ class ChatApprovalCard(ApprovalCard):
         self._actions_row.objects = [
             pn.ui.FlexBox(
                 self._note,
-                pn.Row(self._deny, self._approve, margin=0, styles={"margin-left": "auto"}),
+                pn.ui.Row(self._deny, self._approve, margin=0, styles={"margin-left": "auto"}),
                 flex_wrap="wrap",
                 justify_content="space-between",
                 align_items="center",
@@ -134,13 +134,13 @@ class ChatApprovalCard(ApprovalCard):
         super()._sync_embedded()
         if not hasattr(self, "_why"):
             return
-        status = pn.Row(
+        status = pn.ui.Row(
             self._tool_chip,
-            pn.Spacer(sizing_mode="stretch_width"),
+            pn.ui.Spacer(sizing_mode="stretch_width"),
             self._waiting_chip,
             margin=0,
             sizing_mode="stretch_width",
-            styles={"align-items": "center"},
+            sx={"alignItems": "center"},
         )
         # Embedded in a tool call card, whose header already says the call needs approval.
         self._waiting_chip.visible = not self.embedded

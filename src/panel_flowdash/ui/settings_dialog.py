@@ -243,7 +243,7 @@ class SettingsDialog(param.Parameterized):
             margin=(4, 0),
         )
         self._delete_button.on_click(self._on_delete)
-        nav = pn.Column(
+        nav = pn.ui.Column(
             self._nav,
             self._delete_button,
             width=190,
@@ -259,7 +259,7 @@ class SettingsDialog(param.Parameterized):
             "refresh": self._refresh,
             "sharing": self._sharing,
         }
-        content = pn.Column(
+        content = pn.ui.Column(
             *self._sections.values(),
             sizing_mode="stretch_width",
             min_height=360,
@@ -355,8 +355,8 @@ class SettingsDialog(param.Parameterized):
                 "description": "Above the tiles in a slim row, or left of them "
                 "in a collapsible panel that suits many controls.",
             }
-        # `pn.Param` would pick a slider over the whole bounds for a bounded number.
-        self._extra_form = pn.Param(
+        # `pn.ui.Param` would pick a slider over the whole bounds for a bounded number.
+        self._extra_form = pn.ui.Param(
             self._draft,
             parameters=extra,
             widgets=widgets,
@@ -366,7 +366,7 @@ class SettingsDialog(param.Parameterized):
             margin=0,
             visible=bool(extra),
         )
-        return pn.Column(
+        return pn.ui.Column(
             self._heading("General"),
             self._title_input,
             self._description_input,
@@ -400,7 +400,7 @@ class SettingsDialog(param.Parameterized):
         self._refresh_info = pn.ui.Typography(
             variant="caption", sx={"color": "text.secondary"}, margin=(4, 10)
         )
-        return pn.Column(
+        return pn.ui.Column(
             self._heading("Refresh"),
             pn.ui.Typography(
                 "Reload every component's data on a schedule. Viewers can still refresh by hand.",
@@ -433,14 +433,14 @@ class SettingsDialog(param.Parameterized):
             sizing_mode="stretch_width",
         )
         self._add_input.param.watch(self._on_add, "value")
-        self._people = pn.Column(sizing_mode="stretch_width", margin=(4, 0))
+        self._people = pn.ui.Column(sizing_mode="stretch_width", margin=(4, 0))
         self._everyone_switch = pn.ui.Switch(label="", margin=(0, 10), align="center")
         self._everyone_switch.param.watch(self._on_everyone, "value")
         self._everyone_help = pn.ui.Typography(
             variant="caption", sx={"color": "text.secondary"}, margin=(0, 10)
         )
-        self._everyone_row = pn.Row(
-            pn.Column(
+        self._everyone_row = pn.ui.Row(
+            pn.ui.Column(
                 pn.ui.Typography(
                     "Everyone in the project can view", variant="subtitle2", margin=(0, 10)
                 ),
@@ -452,9 +452,9 @@ class SettingsDialog(param.Parameterized):
             sizing_mode="stretch_width",
             margin=(8, 0),
         )
-        return pn.Column(
+        return pn.ui.Column(
             self._heading("Sharing"),
-            pn.Row(self._link_input, self._copy_button, sizing_mode="stretch_width", margin=0),
+            pn.ui.Row(self._link_input, self._copy_button, sizing_mode="stretch_width", margin=0),
             self._add_input,
             self._people,
             self._everyone_row,
@@ -771,9 +771,9 @@ class SettingsDialog(param.Parameterized):
                 "borderRadius": "50%",
             },
         )
-        return pn.Row(
-            pn.Column(avatar, width=36, margin=(4, 12, 4, 10), align="center"),
-            pn.Column(
+        return pn.ui.Row(
+            pn.ui.Column(avatar, width=36, margin=(4, 12, 4, 10), align="center"),
+            pn.ui.Column(
                 text_typography(title, variant="subtitle2", margin=0),
                 text_typography(
                     caption, variant="caption", sx={"color": "text.secondary"}, margin=0

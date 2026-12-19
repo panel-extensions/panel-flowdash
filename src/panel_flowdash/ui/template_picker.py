@@ -111,11 +111,11 @@ class TemplatePicker(Viewer):
             margin=0,
             css_classes=["flowdash-template-preview"],
         )
-        self._choose = pn.FlexBox(
-            pn.Column(
+        self._choose = pn.ui.FlexBox(
+            pn.ui.Column(
                 self._list, sizing_mode="stretch_width", margin=0, styles={"flex": "1 1 220px"}
             ),
-            pn.Column(
+            pn.ui.Column(
                 self._preview, sizing_mode="stretch_width", margin=0, styles={"flex": "1 1 220px"}
             ),
             gap="16px",
@@ -125,13 +125,13 @@ class TemplatePicker(Viewer):
         self._intro = pn.ui.Typography(
             "", variant="body2", sx={"color": "text.secondary"}, margin=(0, 0, 8, 0)
         )
-        self._form = pn.Column(
+        self._form = pn.ui.Column(
             sizing_mode="stretch_width", margin=0, css_classes=["flowdash-template-slots"]
         )
-        self._bind = pn.Column(
+        self._bind = pn.ui.Column(
             self._intro, self._form, sizing_mode="stretch_width", margin=0, visible=False
         )
-        self._layout = pn.Column(
+        self._layout = pn.ui.Column(
             self._choose,
             self._bind,
             sizing_mode="stretch_width",

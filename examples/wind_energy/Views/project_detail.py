@@ -9,7 +9,7 @@ from ._common import has_rows, heading, is_empty, message
 
 
 def _fact(label, value):
-    return pn.Column(
+    return pn.ui.Column(
         pn.ui.Typography(label, variant="caption", sx={"color": "text.secondary"}, margin=0),
         pn.ui.Typography(value, variant="h6", margin=0),
         margin=(4, 16, 4, 10),
@@ -79,7 +79,7 @@ class app(pn.viewable.Viewer):
 
     def __panel__(self):
         rows = self.param._rows
-        facts = pn.FlexBox(
+        facts = pn.ui.FlexBox(
             _fact("Turbines", self._bind(lambda rows: f"{len(rows):,}")),
             _fact("Capacity", self._bind(lambda rows: f"{rows['t_cap'].sum() / 1000:,.1f} MW")),
             _fact("Commissioned", self._bind(_commissioned)),
@@ -88,11 +88,11 @@ class app(pn.viewable.Viewer):
             margin=0,
         )
         place = self._bind(lambda rows: f"{rows.iloc[0]['t_county']}, {rows.iloc[0]['t_state']}")
-        return pn.Column(
-            pn.Column(
+        return pn.ui.Column(
+            pn.ui.Column(
                 heading(self.param.project, place),
                 facts,
-                pn.widgets.Tabulator(
+                pn.ui.Tabulator(
                     self._bind(_models),
                     disabled=True,
                     show_index=False,

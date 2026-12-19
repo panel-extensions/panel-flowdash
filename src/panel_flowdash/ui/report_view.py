@@ -153,14 +153,14 @@ def block_height(editor, item: t.Mapping, block: t.Mapping) -> int | None:
     return None if height is None else int(height)
 
 
-def notice_icon(name: str, severity: str) -> pn.pane.HTML:
+def notice_icon(name: str, severity: str) -> pn.ui.HTML:
     """Return a decorative Material icon in a notice's severity colour, hidden from screen readers."""
     return _icon(
         name, f"var(--mui-palette-Alert-{severity}IconColor, var(--mui-palette-{severity}-main))"
     )
 
 
-def _icon(name: str, color: str) -> pn.pane.HTML:
+def _icon(name: str, color: str) -> pn.ui.HTML:
     return AssetHTML(
         f'<span class="fd-report-icon" aria-hidden="true" style="color: {color}">{name}</span>',
         margin=(2, 0, 0, 0),
@@ -187,20 +187,20 @@ class _EditItem:
 
     kind: str
     key: str | None
-    layout: pn.Column
+    layout: pn.ui.Column
     menu: pn.ui.MenuButton
     index: int = 0
     ident: t.Any = None
     page_break: Viewable | None = None
     handle: pn.ui.IconButton | None = None
-    body: pn.Column | None = None
+    body: pn.ui.Column | None = None
     label: pn.ui.Typography | None = None
     heading: pn.ui.TextInput | None = None
     text: TextBlockEditor | None = None
     caption: pn.ui.TextInput | None = None
     caption_open: bool = False
     resize: pn.ui.IconButton | None = None
-    resize_row: pn.FlexBox | None = None
+    resize_row: pn.ui.FlexBox | None = None
     updating: bool = False
     extras: dict = field(default_factory=dict)
 
@@ -286,21 +286,22 @@ class ReportView(Viewer):
         )
         # Group and turn sections kept across syncs so moving blocks does not release
         # and recreate the views inside them.
-        self._group_sections: dict[str, tuple[pn.Column, pn.ui.Typography]] = {}
+        self._group_sections: dict[str, tuple[pn.ui.Column, pn.ui.Typography]] = {}
         self._turn_sections: dict[str, dict[str, t.Any]] = {}
         # The warning each node's caption showed at the last rebuild, see `_on_provenance`.
         self._warnings: dict[str, Provenance | None] = {}
-        self._control_wrappers: dict[str, pn.Column] = {}
+        self._control_wrappers: dict[str, pn.ui.Column] = {}
         # Text blocks and the filters line, refilled when an output they read changes.
-        self._texts: list[tuple[pn.pane.HTML, str]] = []
+        self._texts: list[tuple[pn.ui.HTML, str]] = []
         self._watchers: list[tuple[t.Any, t.Any]] = []
         self._filters: list[str] = []
 
-        self._controls = pn.FlexBox(margin=0, stylesheets=[stylesheet("controls-inline")])
+        self._controls = pn.ui.FlexBox(margin=0, stylesheets=[stylesheet("controls-inline")])
         # After the last widget, on the line of its input, and right-aligned where there is room.
         self._controls_hint = pn.ui.Typography(
             "The dashboard's controls. Changing one updates the report.",
             variant="caption",
+            align="end",
             margin=(5, 8),
             styles={"margin-left": "auto"},
             # Typography pads the text by 3px, so a 34px line makes it as tall as an input.
@@ -313,7 +314,7 @@ class ReportView(Viewer):
         self._filter_bar = FilterBar(filters=editor._global_filters)
         self._filter_bar.param.watch(lambda _event: self._sync_controls(), "has_content")
         editor._global_filters.param.watch(self._schedule_values, ["filters", "values"])
-        self._controls_row = pn.FlexBox(
+        self._controls_row = pn.ui.FlexBox(
             self._filter_bar,
             self._controls,
             self._controls_hint,
@@ -342,12 +343,13 @@ class ReportView(Viewer):
         self._filters_chip.on_click(self._toggle_filters)
         self._contents = ReportContents(variant="list", margin=0, sizing_mode="stretch_width")
         self._contents_chip = ReportContents(variant="chip", margin=0)
-        self._phone_row = pn.Row(
+        self._phone_row = pn.ui.Row(
             self._filters_chip,
             self._contents_chip,
             margin=0,
             sizing_mode="stretch_width",
-            styles={"padding": "12px 16px", "gap": "8px"},
+            sx={"gap": "8px"},
+            styles={"padding": "12px 16px"},
             css_classes=["fd-report-phone-row"],
             stylesheets=[stylesheet("report-phone-row")],
         )
@@ -412,7 +414,7 @@ class ReportView(Viewer):
             margin=0,
             sx={"color": "text.secondary"},
         )
-        self._origin_row = pn.FlexBox(
+        self._origin_row = pn.ui.FlexBox(
             self._origin_prefix,
             self._origin_link,
             self._origin_suffix,
@@ -432,7 +434,7 @@ class ReportView(Viewer):
             styles={"flex": "1 1 auto", "min-width": "0"},
         )
         self._notice = pn.ui.Paper(
-            pn.FlexBox(
+            pn.ui.FlexBox(
                 notice_icon("info", "info"),
                 self._notice_text,
                 flex_wrap="nowrap",
@@ -452,10 +454,10 @@ class ReportView(Viewer):
             },
             css_classes=["fd-report-derived"],
         )
-        self._blocks = pn.Column(
+        self._blocks = pn.ui.Column(
             margin=0,
             sizing_mode="stretch_width",
-            styles={"gap": "24px"},
+            sx={"gap": "24px"},
             stylesheets=[stylesheet("control-fit"), stylesheet("report-no-scroll-button")],
         )
         # Edit mode: the blocks with handles and menus, and the bar inserting a block between them.
@@ -464,13 +466,13 @@ class ReportView(Viewer):
         self._insert_bar = InsertBar(
             on_insert=self._insert, on_ask=self._ask, on_close=self._close_insert
         )
-        self._edit_blocks = pn.Column(
+        self._edit_blocks = pn.ui.Column(
             margin=0,
             sizing_mode="stretch_width",
             css_classes=["fd-report-blocks"],
             stylesheets=[stylesheet("control-fit")],
         )
-        self._slots: list[tuple[pn.FlexBox, pn.ui.IconButton]] = []
+        self._slots: list[tuple[pn.ui.FlexBox, pn.ui.IconButton]] = []
         self._insert_index: int | None = None
         self._ask_state: _InlineAsk | None = None
         self._ask_dashboard_id: str | None = None
@@ -493,7 +495,7 @@ class ReportView(Viewer):
         )
         self._ask_cancel_btn.on_click(lambda _event: self._cancel_ask())
         self._ask_progress_card = pn.ui.Paper(
-            pn.FlexBox(
+            pn.ui.FlexBox(
                 pn.ui.CircularProgress(size=18, margin=0),
                 self._ask_progress_text,
                 self._ask_cancel_btn,
@@ -545,7 +547,7 @@ class ReportView(Viewer):
         )
         self._ask_dismiss_btn.on_click(lambda _event: self._dismiss_ask())
         self._ask_error_card = pn.ui.Paper(
-            pn.FlexBox(
+            pn.ui.FlexBox(
                 notice_icon("error_outline", "error"),
                 self._ask_error_text,
                 flex_wrap="nowrap",
@@ -555,8 +557,8 @@ class ReportView(Viewer):
                 sizing_mode="stretch_width",
             ),
             self._ask_retry_input,
-            pn.FlexBox(
-                pn.Spacer(height=0, margin=0, styles={"flex": "1 1 auto"}),
+            pn.ui.FlexBox(
+                pn.ui.Spacer(height=0, margin=0, styles={"flex": "1 1 auto"}),
                 self._ask_dismiss_btn,
                 self._ask_retry_btn,
                 flex_wrap="nowrap",
@@ -592,8 +594,8 @@ class ReportView(Viewer):
             visible=False,
         )
         self._edit_button.on_click(lambda _event: self._enter_edit())
-        self._header = pn.Column(
-            pn.FlexBox(
+        self._header = pn.ui.Column(
+            pn.ui.FlexBox(
                 self._meta,
                 self._edit_button,
                 self._export.button,
@@ -610,7 +612,7 @@ class ReportView(Viewer):
             self._notice,
             margin=0,
             sizing_mode="stretch_width",
-            styles={"gap": "12px"},
+            sx={"gap": "12px"},
         )
         self._article = pn.ui.Paper(
             self._header,
@@ -631,15 +633,15 @@ class ReportView(Viewer):
             css_classes=["fd-report-article"],
             stylesheets=[stylesheet("report-article")],
         )
-        self._body = pn.FlexBox(
-            pn.Column(
+        self._body = pn.ui.FlexBox(
+            pn.ui.Column(
                 self._contents,
                 margin=0,
                 css_classes=["fd-report-side"],
                 stylesheets=[stylesheet("report-side"), stylesheet("report-sticky")],
             ),
             self._article,
-            pn.Spacer(margin=0, stylesheets=[stylesheet("report-side")]),
+            pn.ui.Spacer(margin=0, stylesheets=[stylesheet("report-side")]),
             flex_wrap="nowrap",
             justify_content="center",
             align_items="flex-start",
@@ -648,9 +650,9 @@ class ReportView(Viewer):
             sizing_mode="stretch_width",
             stylesheets=[stylesheet("report-body")],
         )
-        self._layout = pn.Column(
+        self._layout = pn.ui.Column(
             self._controls_row,
-            pn.Column(
+            pn.ui.Column(
                 self._phone_row,
                 self._body,
                 self._drag,
@@ -879,7 +881,7 @@ class ReportView(Viewer):
         sized = kind in (None, "chart", "table", "data")
         height = block.get("height") or (BLOCK_HEIGHT if sized else VIEW_LOADING_MIN_HEIGHT)
         objects: list[Viewable] = [
-            pn.Column(
+            pn.ui.Column(
                 view_loading(),
                 height=int(height),
                 margin=0,
@@ -1122,7 +1124,7 @@ class ReportView(Viewer):
                 continue
             wrapper = self._control_wrappers.get(iid)
             if wrapper is None or wrapper[0] is not view:
-                wrapper = self._control_wrappers[iid] = pn.Column(
+                wrapper = self._control_wrappers[iid] = pn.ui.Column(
                     view,
                     margin=0,
                     width=_row_width(view),
@@ -1198,14 +1200,15 @@ class ReportView(Viewer):
     def _caption(self, text: str) -> Viewable:
         return text_typography(text, variant="body2", margin=0, sx={"color": "text.secondary"})
 
-    def _section(self, *objects: Viewable, step: int = 4, styles=None, **params) -> pn.Column:
+    def _section(self, *objects: Viewable, step: int = 4, styles=None, **params) -> pn.ui.Column:
         # Sections take the height of their content, not of a view that stretches.
         extra_sheets = list(params.pop("stylesheets", []))
-        return pn.Column(
+        return pn.ui.Column(
             *objects,
             margin=0,
             sizing_mode="stretch_width",
-            styles={"gap": px(step), **(styles or {})},
+            sx={"gap": px(step)},
+            styles=styles or {},
             stylesheets=[stylesheet("control-fit"), *extra_sheets],
             **params,
         )
@@ -1342,13 +1345,12 @@ class ReportView(Viewer):
                 *objects, step=3, css_classes=classes, stylesheets=[stylesheet("report-selected")]
             )
         if instance_id in self._compact_groups:
-            # Paper and Column inherit horizontal stretching from their children.
-            # Give TileGrid a cell it can measure independently of that sizing.
+            # Keep the child's stretch sizing off the cell TileGrid measures.
             minimum = editor._tile_box(item).min_size.get("width")
-            wrapper = pn.FlexBox(
+            wrapper = pn.ui.FlexBox(
                 wrapper,
                 margin=0,
-                sizing_mode=None,
+                sizing_mode="fixed",
                 min_width=minimum + TILE_GUTTER if minimum else None,
                 css_classes=["fd-report-cell"],
                 stylesheets=[stylesheet("report-selected")],
@@ -1446,7 +1448,7 @@ class ReportView(Viewer):
                     provenance.detail, variant="body2", margin=0, sx={"color": "text.secondary"}
                 )
             )
-        return pn.Column(
+        return pn.ui.Column(
             *objects,
             margin=0,
             sizing_mode="stretch_width",
@@ -1465,7 +1467,7 @@ class ReportView(Viewer):
                 sized = {"stylesheets": [stylesheet("control-fit")]}
             return (
                 self._shown_later(
-                    pn.Column(
+                    pn.ui.Column(
                         body,
                         margin=0,
                         sizing_mode="stretch_width",
@@ -1481,12 +1483,12 @@ class ReportView(Viewer):
         if "placeholder" in item:
             return view, "placeholder"
         if kind == "control":
-            return pn.Column(view, margin=0, sizing_mode="stretch_width"), kind
+            return pn.ui.Column(view, margin=0, sizing_mode="stretch_width"), kind
         height = block_height(editor, item, block)
         if kind in ("chart", "table", "data"):
             # Taller content scrolls inside the block rather than over the caption below.
             height = int(height or BLOCK_HEIGHT)
-            column = pn.Column(
+            column = pn.ui.Column(
                 view,
                 height=height,
                 margin=0,
@@ -1497,7 +1499,7 @@ class ReportView(Viewer):
             return self._shown_later(column), kind
         if block.get("height"):
             return (
-                pn.Column(
+                pn.ui.Column(
                     view,
                     height=int(height),
                     margin=0,
@@ -1508,7 +1510,7 @@ class ReportView(Viewer):
             )
         # KPIs and text take the height of their content.
         return (
-            pn.Column(
+            pn.ui.Column(
                 view,
                 margin=0,
                 sizing_mode="stretch_width",
@@ -1517,7 +1519,7 @@ class ReportView(Viewer):
             kind,
         )
 
-    def _shown_later(self, column: pn.Column) -> pn.Column:
+    def _shown_later(self, column: pn.ui.Column) -> pn.ui.Column:
         """Show a placeholder in *column* until its view is rendered, while the report loads.
 
         The view takes the placeholder's place in a tick of its own once the
@@ -1556,7 +1558,9 @@ class ReportView(Viewer):
 
         if state is None or port not in state.param:
             return self._caption("No value yet.")
-        return pn.panel(param.bind(show, state.param[port]), sizing_mode="stretch_width", margin=0)
+        return pn.ui.panel(
+            param.bind(show, state.param[port]), sizing_mode="stretch_width", margin=0
+        )
 
     def _rows(
         self, objects: list[Viewable], existing: list[Viewable] | None = None
@@ -1571,7 +1575,7 @@ class ReportView(Viewer):
         existing_rows = {
             tuple(id(child) for child in obj.objects): obj
             for obj in (existing or ())
-            if isinstance(obj, (pn.FlexBox, TileGrid)) and "fd-report-kpis" in obj.css_classes
+            if isinstance(obj, (pn.ui.FlexBox, TileGrid)) and "fd-report-kpis" in obj.css_classes
         }
 
         def row_kind(obj):
@@ -1620,7 +1624,7 @@ class ReportView(Viewer):
                 if obj.styles.get("flex") != "1 1 140px" or obj.styles.get("min-width") != "0":
                     obj.styles = {**obj.styles, "flex": "1 1 140px", "min-width": "0"}
             if row is None:
-                row = pn.FlexBox(
+                row = pn.ui.FlexBox(
                     *run,
                     flex_wrap="wrap",
                     align_items="stretch",
@@ -1700,7 +1704,7 @@ class ReportView(Viewer):
             meta: list[Viewable] = [who_text]
             if made_by_agent is not None:
                 meta.append(self._how_made_button(made_by_agent))
-            meta_row = pn.FlexBox(*meta, align_items="center", gap="8px", margin=0)
+            meta_row = pn.ui.FlexBox(*meta, align_items="center", gap="8px", margin=0)
             header = self._section(heading, meta_row, step=2)
             empty = self._caption("The nodes this request made are no longer here.")
             body = nodes if self._authoring else self._rows(nodes)
@@ -1788,7 +1792,7 @@ class ReportView(Viewer):
             css_classes=["fd-report-how-made"],
         )
         button.on_click(lambda _event, block=dict(block): self._show_block_how_made(block))
-        return pn.FlexBox(
+        return pn.ui.FlexBox(
             button,
             align_items="center",
             margin=0,
@@ -1838,7 +1842,7 @@ class ReportView(Viewer):
             styles={"flex": "1 1 220px", "min-width": "0"},
         )
         return pn.ui.Paper(
-            pn.FlexBox(
+            pn.ui.FlexBox(
                 notice_icon("help", "warning"),
                 text,
                 run,
@@ -2037,7 +2041,7 @@ class ReportView(Viewer):
             self._edit_blocks.objects = stable
         self._sync_ask_lock()
 
-    def _slot(self, index: int, after: str | None, count: int) -> pn.FlexBox:
+    def _slot(self, index: int, after: str | None, count: int) -> pn.ui.FlexBox:
         """Return the place to insert a block at *index*, after the block labelled *after*."""
         while len(self._slots) <= index:
             position = len(self._slots)
@@ -2049,7 +2053,7 @@ class ReportView(Viewer):
                 css_classes=["fd-report-insert-button"],
             )
             button.on_click(lambda _event, position=position: self._open_insert(position))
-            slot = pn.FlexBox(
+            slot = pn.ui.FlexBox(
                 button,
                 justify_content="center",
                 align_items="center",
@@ -2118,10 +2122,10 @@ class ReportView(Viewer):
             css_classes=["fd-report-handle"],
             stylesheets=[stylesheet("report-handle")],
         )
-        layout = pn.Column(
+        layout = pn.ui.Column(
             margin=0, sizing_mode="stretch_width", stylesheets=[stylesheet("control-fit")]
         )
-        row = pn.FlexBox(
+        row = pn.ui.FlexBox(
             handle,
             layout,
             flex_wrap="nowrap",
@@ -2150,7 +2154,7 @@ class ReportView(Viewer):
             item.heading.param.watch(
                 lambda event, item=item: self._on_heading(item, event), "value"
             )
-            row = pn.FlexBox(
+            row = pn.ui.FlexBox(
                 item.heading,
                 menu,
                 flex_wrap="nowrap",
@@ -2170,8 +2174,8 @@ class ReportView(Viewer):
                 stylesheets=[stylesheet("report-prose")],
                 choices=lambda: value_choices(self.editor),
             )
-            row = pn.FlexBox(
-                pn.Column(
+            row = pn.ui.FlexBox(
+                pn.ui.Column(
                     item.text,
                     margin=0,
                     sizing_mode="stretch_width",
@@ -2201,7 +2205,7 @@ class ReportView(Viewer):
             styles={"flex": "none"},
         )
         item.extras["name"] = name
-        header = pn.FlexBox(
+        header = pn.ui.FlexBox(
             name,
             item.label,
             menu,
@@ -2212,7 +2216,7 @@ class ReportView(Viewer):
             sizing_mode="stretch_width",
             css_classes=["fd-report-block-header"],
         )
-        item.body = pn.Column(
+        item.body = pn.ui.Column(
             margin=0, sizing_mode="stretch_width", stylesheets=[stylesheet("control-fit")]
         )
         objects: list[Viewable] = [page_break, header, item.body]
@@ -2233,7 +2237,7 @@ class ReportView(Viewer):
                 css_classes=["fd-report-resize"],
                 stylesheets=[stylesheet("report-handle")],
             )
-            item.resize_row = pn.FlexBox(
+            item.resize_row = pn.ui.FlexBox(
                 item.resize,
                 justify_content="center",
                 align_items="center",

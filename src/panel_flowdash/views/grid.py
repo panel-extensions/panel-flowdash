@@ -348,7 +348,7 @@ class Grid(ChartView):
         self._last_frame = None
         return self._build_grid_pane(checked_spec, ds)
 
-    def _build_grid_pane(self, spec: dict[str, t.Any], ds: t.Any) -> pn.pane.HoloViews:
+    def _build_grid_pane(self, spec: dict[str, t.Any], ds: t.Any) -> pn.ui.HoloViews:
         try:
             import holoviews as hv
         except ImportError as exc:
@@ -472,7 +472,7 @@ class Grid(ChartView):
             self._stream.add_subscriber(self._draw_region)
         self._draw_region()
         self._hv_obj = element
-        return pn.pane.HoloViews(element, sizing_mode="stretch_both", margin=0)
+        return pn.ui.HoloViews(element, sizing_mode="stretch_both", margin=0)
 
     def _draw_region(self, **_):
         bounds = getattr(self._stream, "bounds", None)

@@ -71,7 +71,7 @@ def _private_dashboard(app, owner="maya", title="Fleet Budget"):
 class _Shown(t.NamedTuple):
     title: str
     text: str
-    layout: pn.Column
+    layout: pn.ui.Column
 
     @property
     def actions(self) -> list:
@@ -88,7 +88,7 @@ def _main_state(app) -> _Shown:
     """The empty state shown as the page's content, inside the navigation wrapper."""
     (layout,) = [
         obj
-        for obj in app._page.main[0].select(pn.Column)
+        for obj in app._page.main[0].select(pn.ui.Column)
         if "flowdash-empty-state" in obj.css_classes
     ]
     return _Shown(layout[1].object, layout[2].object, layout)

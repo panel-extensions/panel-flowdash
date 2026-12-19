@@ -564,15 +564,21 @@ class _ViewReader:
     def read(self, obj: t.Any, depth: int = 0):
         import panel as pn
 
+        # panel.ui lacks these bases and classic types supplied by custom views.
+        from panel.layout import Divider as ClassicDivider
+        from panel.pane import HoloViews as HoloViewsBase
+        from panel.pane.image import ImageBase
+        from panel.widgets import DataFrame as DataFrameWidget
+
         if depth > 30 or obj is None or getattr(obj, "visible", True) is False:
             return
         name = type(obj).__name__
-        if isinstance(obj, pn.widgets.Tabulator) or isinstance(obj, pn.widgets.DataFrame):
+        if isinstance(obj, (pn.ui.Tabulator, DataFrameWidget)):
             self.add(self.ctx.table(obj.value))
             return
-        if isinstance(obj, pn.widgets.Widget):
+        if isinstance(obj, pn.ui.widgets.Widget):
             return
-        if isinstance(obj, pn.pane.Vega):
+        if isinstance(obj, pn.ui.Vega):
             spec = obj.object
             if isinstance(spec, dict):
                 self.add(self.ctx.chart(spec))
@@ -582,16 +588,16 @@ class _ViewReader:
                 except Exception:
                     self.add(Placeholder("This chart could not be drawn, so it is not included."))
             return
-        if isinstance(obj, pn.pane.DataFrame):
+        if isinstance(obj, pn.ui.DataFrame):
             self.add(self.ctx.table(obj.object))
             return
-        if isinstance(obj, pn.pane.Matplotlib):
+        if isinstance(obj, pn.ui.Matplotlib):
             self.add(self._matplotlib(obj.object))
             return
-        if isinstance(obj, pn.pane.HoloViews):
+        if isinstance(obj, HoloViewsBase):
             self.add(self._holoviews(obj.object))
             return
-        if isinstance(obj, pn.pane.image.ImageBase):
+        if isinstance(obj, ImageBase):
             self.add(self._image(obj))
             return
         if name == "Typography":
@@ -600,14 +606,14 @@ class _ViewReader:
                 variant = str(getattr(obj, "variant", "") or "")
                 self.text(clean_markdown(value), strong=variant in _HEADING_VARIANTS)
             return
-        if isinstance(obj, pn.pane.Markdown):
+        if isinstance(obj, (pn.ui.Markdown, pn.ui.Alert)):
             if isinstance(obj.object, str):
                 self.text(clean_markdown(obj.object))
             return
-        if isinstance(obj, pn.pane.HTML):
+        if isinstance(obj, pn.ui.HTML):
             self._markup(obj)
             return
-        if isinstance(obj, pn.pane.Str):
+        if isinstance(obj, pn.ui.Str):
             self.text(markdown_text(safe_str(obj.object)))
             return
         if isinstance(obj, pn.viewable.Viewer):
@@ -618,11 +624,13 @@ class _ViewReader:
             self.read(inner, depth + 1)
             return
         objects = getattr(obj, "objects", None)
-        if isinstance(obj, pn.layout.Panel) and isinstance(objects, list):
+        if isinstance(obj, (pn.ui.layout.Panel, pn.ui.layout.ListLike)) and isinstance(
+            objects, list
+        ):
             for child in objects:
                 self.read(child, depth + 1)
             return
-        if isinstance(obj, (pn.layout.Spacer, pn.layout.Divider)):
+        if isinstance(obj, (pn.ui.Spacer, pn.ui.Divider, ClassicDivider)):
             return
         kind = next(
             (label for cls in type(obj).__mro__ if (label := _INTERACTIVE.get(cls.__name__))),

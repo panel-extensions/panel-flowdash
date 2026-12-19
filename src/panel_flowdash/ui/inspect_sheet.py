@@ -65,7 +65,7 @@ def make_inspect_sheet() -> pn.ui.Drawer:
     )
 
 
-def reserve_space(layout: pn.layout.ListLike, sheet_open: bool):
+def reserve_space(layout: pn.ui.layout.ListLike, sheet_open: bool):
     """Pad *layout* by the sheet's width on wide screens, so no tile sits under the sheet."""
     reserve = stylesheet("inspect-reserve")
     if reserve not in layout.stylesheets:
@@ -77,14 +77,14 @@ def reserve_space(layout: pn.layout.ListLike, sheet_open: bool):
 
 def sheet_header(
     title: str, on_close: Callable[[], None], caption: str = "Inspect data"
-) -> pn.Row:
+) -> pn.ui.Row:
     """Title the sheet with what is inspected, and offer to close it."""
     close = pn.ui.IconButton(
         icon="close", description="Close inspector", size="small", margin=0, align="start"
     )
     close.on_click(lambda _event: on_close())
-    return pn.Row(
-        pn.Column(
+    return pn.ui.Row(
+        pn.ui.Column(
             pn.ui.Typography(caption, variant="caption", margin=0, sx={"color": "text.secondary"}),
             text_typography(title, variant="h6", margin=0),
             margin=0,
@@ -149,11 +149,11 @@ def short_dtype(series) -> str:
     return str(dtype)
 
 
-def facts(rows: list[tuple[str, str | None]]) -> pn.Column:
+def facts(rows: list[tuple[str, str | None]]) -> pn.ui.Column:
     """Lay out labelled facts in two columns, leaving out rows without a value."""
-    return pn.Column(
+    return pn.ui.Column(
         *(
-            pn.Row(
+            pn.ui.Row(
                 pn.ui.Typography(
                     label, variant="body2", width=110, margin=0, sx={"color": "text.secondary"}
                 ),
@@ -246,7 +246,7 @@ def python_literal(frame) -> str:
     return f"import pandas as pd\n\n{note}df = pd.DataFrame({source})\n"
 
 
-def dataframe_preview(frame, filename: str) -> pn.Column:
+def dataframe_preview(frame, filename: str) -> pn.ui.Column:
     """Columns with their dtypes, the first rows and export actions; never the whole frame."""
     chips = [
         pn.ui.Typography(
@@ -292,9 +292,9 @@ def dataframe_preview(frame, filename: str) -> pn.Column:
     copy.js_on_click(
         args={"code": python_literal(frame)}, code="navigator.clipboard.writeText(code)"
     )
-    return pn.Column(
+    return pn.ui.Column(
         heading("Columns"),
-        pn.FlexBox(*chips, margin=0, sizing_mode="stretch_width"),
+        pn.ui.FlexBox(*chips, margin=0, sizing_mode="stretch_width"),
         heading("First rows"),
         AssetHTML(
             _rows_html(head),
@@ -306,7 +306,7 @@ def dataframe_preview(frame, filename: str) -> pn.Column:
         pn.ui.Typography(
             shown, variant="caption", margin=(4, 0, 12, 0), sx={"color": "text.secondary"}
         ),
-        pn.Row(download, copy, margin=0),
+        pn.ui.Row(download, copy, margin=0),
         margin=0,
         sizing_mode="stretch_width",
     )
@@ -318,17 +318,17 @@ def output_section(
     rows: list[tuple[str, str | None]],
     preview: Viewable | None,
     extra: Viewable | None = None,
-) -> pn.Column:
+) -> pn.ui.Column:
     """Describe one output: its status, facts about it and a preview of the value."""
     chip = pn.ui.Typography(
         status, variant="caption", margin=(0, 0, 12, 0), sx=status_chip_sx(_STATUS_COLORS[status])
     )
-    objects: list[Viewable] = [pn.Row(chip, margin=0), facts(rows)]
+    objects: list[Viewable] = [pn.ui.Row(chip, margin=0), facts(rows)]
     if preview is not None:
         objects.append(preview)
     if extra is not None:
         objects.append(extra)
-    return pn.Column(*objects, margin=(12, 0, 0, 0), sizing_mode="stretch_width")
+    return pn.ui.Column(*objects, margin=(12, 0, 0, 0), sizing_mode="stretch_width")
 
 
 def is_dataframe(value: t.Any) -> bool:

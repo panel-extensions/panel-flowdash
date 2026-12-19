@@ -174,11 +174,11 @@ class AdminPage(Viewer):
         )
         self._wizard_button.on_click(lambda _event: self.select(SETUP_SECTION))
         # Actions a section view offers in the header, e.g. Users' "Invite people".
-        self._section_actions = pn.Row(margin=0, styles={"gap": "8px"})
+        self._section_actions = pn.ui.Row(margin=0, sx={"gap": "8px"})
         self._discard_button.on_click(lambda _event: self.discard())
         self._save_button.on_click(lambda _event: self.save())
-        header = pn.Row(
-            pn.Column(
+        header = pn.ui.Row(
+            pn.ui.Column(
                 self._title,
                 self._description,
                 margin=0,
@@ -186,7 +186,7 @@ class AdminPage(Viewer):
                 min_width=0,
                 styles={"min-width": "0", "flex": "1 1 240px"},
             ),
-            pn.Row(
+            pn.ui.Row(
                 self._section_actions,
                 self._wizard_button,
                 self._status,
@@ -194,22 +194,24 @@ class AdminPage(Viewer):
                 self._save_button,
                 margin=0,
                 min_width=0,
-                styles={
-                    "align-items": "flex-start",
+                sx={
+                    "alignItems": "flex-start",
                     "gap": "8px",
+                    "flexWrap": "wrap",
+                    "justifyContent": "flex-end",
+                },
+                styles={
                     "margin-left": "auto",
-                    "flex-wrap": "wrap",
-                    "justify-content": "flex-end",
                     "max-width": "100%",
                 },
             ),
             sizing_mode="stretch_width",
             min_width=0,
             margin=(0, 0, 8, 0),
-            styles={"align-items": "flex-start", "gap": "8px", "flex-wrap": "wrap"},
+            sx={"alignItems": "flex-start", "gap": "8px", "flexWrap": "wrap"},
         )
-        self._body = pn.Column(sizing_mode="stretch_width", min_width=0, margin=0)
-        self._content = pn.Column(
+        self._body = pn.ui.Column(sizing_mode="stretch_width", min_width=0, margin=0)
+        self._content = pn.ui.Column(
             header,
             self._body,
             sizing_mode="stretch_width",
@@ -221,13 +223,14 @@ class AdminPage(Viewer):
         )
         self._menus: dict[str, pn.ui.MenuList] = {}
         self._nav = self._build_nav()
-        self._layout = pn.Row(
+        self._layout = pn.ui.Row(
             self._nav,
             self._content,
             sizing_mode="stretch_both",
             min_width=0,
             margin=0,
-            styles={"min-height": "100%", "min-width": "0", "align-items": "stretch"},
+            sx={"alignItems": "stretch"},
+            styles={"min-height": "100%", "min-width": "0"},
             css_classes=["flowdash-admin"],
         )
         first = next(iter(self._sections), None)
@@ -236,7 +239,7 @@ class AdminPage(Viewer):
         else:
             self._title.object = "Admin"
             self._body[:] = [
-                alert_pane("No project file section has admin settings.", alert_type="info")
+                alert_pane("No project file section has admin settings.", severity="info")
             ]
 
     # ------------------------------------------------------------------
@@ -297,7 +300,7 @@ class AdminPage(Viewer):
             menu.param.watch(self._on_menu, "active")
             self._menus[group] = menu
             items.append(menu)
-        items.append(pn.layout.VSpacer())
+        items.append(pn.ui.VSpacer())
         path = str(Path(self.project.path).resolve()) if self.project.path else None
         where = f"Saved in {path}. " if path else "Not saved to a file. "
         items.append(
@@ -320,7 +323,7 @@ class AdminPage(Viewer):
                 css_classes=["flowdash-admin-saved-in"],
             )
         )
-        return pn.Column(
+        return pn.ui.Column(
             *items,
             width=240,
             margin=0,
@@ -383,7 +386,7 @@ class AdminPage(Viewer):
                 view = alert_pane(
                     f"The settings of **{escape_markdown(section.label)}** could not be shown: "
                     f"{escape_markdown(error_text(exc))}",
-                    alert_type="danger",
+                    severity="error",
                 )
             if isinstance(view, SettingsForm):
                 view.param.watch(lambda _event, name=name: self._on_dirty(name), "dirty")

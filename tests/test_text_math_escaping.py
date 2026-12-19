@@ -71,9 +71,14 @@ def test_escape_html_leaves_no_tex_delimiter():
     assert escaped == "&lt;b&gt; &#92;(x&#92;)&#10;&#10;&#36;&#36;y&#36;&#36;"
 
 
-@pytest.mark.parametrize("factory", [markdown_pane, alert_pane])
-def test_panes_turn_math_off_in_the_browser(factory):
-    pane = factory(r"\(x\)")
+def test_alert_does_not_create_a_math_rendering_child():
+    alert = alert_pane(r"\(x\)")
+    assert alert.object == r"\(x\)"
+    assert not alert.objects
+
+
+def test_markdown_turns_math_off_in_the_browser():
+    pane = markdown_pane(r"\(x\)")
     model = pane.get_root(Document())
     assert model.disable_math is True
 
@@ -101,7 +106,7 @@ def test_no_pane_bypasses_the_helpers():
             continue
         source = path.read_text(encoding="utf-8")
         for match in re.finditer(
-            r"pn\.pane\.(Markdown|Alert)\(|pn\.ui\.Alert\(\s*(f?[\"']|escape_markdown)", source
+            r"pn\.ui\.Markdown\(|pn\.ui\.Alert\(\s*(f?[\"']|escape_markdown)", source
         ):
             line = source.count("\n", 0, match.start()) + 1
             offenders.append(f"{path.relative_to(root)}:{line}")
