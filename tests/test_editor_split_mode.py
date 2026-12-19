@@ -362,6 +362,7 @@ class TestToggleAndCollapse:
         assert split_view.split.expanded_sizes == (70.0, 30.0)
         assert json.loads(split_view.storage.value) == {
             "split": True,
+            "edit_views": {},
             "sizes": [70.0, 30.0],
             "code_dock": "bottom",
             "spec_view": "form",

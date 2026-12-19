@@ -996,6 +996,15 @@ class DashboardBar(Viewer):
                 rest = [_DOWNLOAD, _DOWNLOAD_YAML, _SETTINGS]
         else:
             rest = [_DOWNLOAD, _DOWNLOAD_YAML, _IMPORT]
+            if (
+                dashboard is not None
+                and editor._auto_edit_view
+                and not self.is_phone
+                and dashboard.asset_id in editor._split_view.preferences.edit_views
+            ):
+                rest.append(
+                    {"label": "Reset edit view", "icon": "restart_alt", "action": "reset_view"}
+                )
             if editor._tile_items:
                 rest += [None, _CLEAR]
 
@@ -1033,6 +1042,8 @@ class DashboardBar(Viewer):
             self.editor.fullscreen = True
         elif action == "comments":
             self.editor.open_comments()
+        elif action == "reset_view":
+            self.editor._reset_edit_view()
         elif action == "discard":
             self._confirm_discard()
         elif action == "done":
@@ -1341,6 +1352,7 @@ class DashboardBar(Viewer):
     def _on_split_toggled(self, event):
         if not self._syncing and self.editor.split != event.new:
             self.editor.split = event.new
+            self.editor._remember_edit_view()
 
     def _show_assistant(self, show: bool):
         """Open or close the host's assistant, first leaving the Explore view, which keeps it closed."""
@@ -1385,17 +1397,16 @@ class DashboardBar(Viewer):
             return
         if tab == "dashboard" and editor.is_report:
             editor.surface = "report"
-            return
-        with param.parameterized.batch_call_watchers(editor):
-            editor.mode = tab
-            editor.surface = "workspace"
+        else:
+            editor.param.update(mode=tab, surface="workspace")
+        editor._remember_edit_view()
 
     def request_mode(self, mode: str):
         """Switch to *mode* ("edit" or "view") through `on_mode`, or directly."""
         if self.on_mode is not None:
             self.on_mode(mode)
         elif mode == "edit":
-            self.editor.editable = True
+            self.editor._start_edit()
         elif self.editor.dirty or self.editor._pending_edits:
             self._confirm_leave()
         else:

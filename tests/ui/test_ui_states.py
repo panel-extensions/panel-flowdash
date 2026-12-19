@@ -103,7 +103,7 @@ def test_unknown_url_renders_the_in_app_404(page):
 def test_empty_canvas_adds_the_first_data_source(page):
     store, _, empty, _ = _store()
     apps = []
-    _serve_app(page, store, f"/asset/{empty}?edit=true", apps)
+    _serve_app(page, store, f"/asset/{empty}?edit=true&view=dataflow", apps)
 
     expect(page.get_by_text("Start with a data source")).to_be_visible()
     page.get_by_role("button", name="Add Feed Source").click()

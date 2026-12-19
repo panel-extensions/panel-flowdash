@@ -29,6 +29,7 @@ def test_dragging_onto_a_multiple_input_of_another_type_is_refused(page):
         store=store,
         user="alice",
         dashboard=model.asset_id,
+        mode="wiring",
     )
     serve_component(page, editor)
 

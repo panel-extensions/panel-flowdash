@@ -46,7 +46,7 @@ def _serve(page, width=1440):
 
     page.set_viewport_size({"width": width, "height": 900})
     routes = {"/": factory, "/asset/[^/]+": factory}
-    serve_component(page, routes, suffix=f"/asset/{model.asset_id}?edit=true")
+    serve_component(page, routes, suffix=f"/asset/{model.asset_id}?edit=true&view=dataflow")
     expect(page.get_by_role("button", name="Done")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     return apps[0], store, model.asset_id
 

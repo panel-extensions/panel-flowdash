@@ -16,7 +16,7 @@ pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference alrea
 
 
 def test_inspector_edits_node_description(page):
-    editor = FlowDash(COMPONENTS, notifications=False)
+    editor = FlowDash(COMPONENTS, notifications=False, mode="wiring")
     editor.new_dashboard("Descriptions")
     ops = DashboardOps(editor)
     ops.add_node("Test/picker", name="picker", description="Initial summary")

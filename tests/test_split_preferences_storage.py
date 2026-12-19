@@ -47,6 +47,59 @@ def _load(editor, value=STORED_SPLIT):
     editor._split_view.storage._handle_msg({"type": "load", "value": value})
 
 
+@pytest.mark.parametrize(
+    ("width", "mode", "split"),
+    [
+        (599, "wiring", False),
+        (600, "dashboard", False),
+        (1919, "dashboard", False),
+        (1920, "dashboard", True),
+    ],
+)
+def test_edit_view_is_chosen_once_per_entry(width, mode, split):
+    editor = _editor(editable=False)
+    editor.new_dashboard("Plant")
+    editor._split_view.storage.window_width = width
+    _load(editor, None)
+    editor._dashboard_bar.enter_edit()
+    assert (editor.mode, editor.split) == (mode, split)
+    editor._split_view.storage.window_width = 2200
+    assert (editor.mode, editor.split) == (mode, split)
+    editor.editable = False
+    editor._dashboard_bar.enter_edit()
+    assert editor._is_split
+
+
+def test_explicit_tab_beats_late_preferences():
+    editor = _editor()
+    model = editor.new_dashboard("Plant")
+    editor._split_view.storage.window_width = 2200
+    editor._dashboard_bar._choose_tab("dashboard")
+    _load(editor, json.dumps({"edit_views": {model.asset_id: "split", "other": "invalid"}}))
+    assert (editor.mode, editor.split) == ("dashboard", False)
+    assert editor._split_view.preferences.edit_views == {model.asset_id: "layout"}
+
+
+@pytest.mark.parametrize("view", ["layout", "dataflow", "split"])
+def test_only_explicit_choices_are_stored(view):
+    editor = _editor()
+    model = editor.new_dashboard("Plant")
+    editor._split_view.storage.window_width = 1920
+    _load(editor, None)
+    prefs = editor._split_view.preferences
+    assert prefs.edit_views == {}
+    if view == "dataflow":
+        editor._dashboard_bar._choose_tab("wiring")
+    else:
+        editor.toggle_split()
+        if view == "split":
+            editor.toggle_split()
+    assert prefs.edit_views == {model.asset_id: view}
+    restored = SplitPreferences()
+    assert restored.load(prefs.to_json())
+    assert restored.edit_views == prefs.edit_views
+
+
 class TestStoredSplit:
     def test_reopens_the_split(self):
         editor = _editor()

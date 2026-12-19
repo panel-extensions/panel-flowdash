@@ -86,7 +86,9 @@ def _plant(store, doc=DOC) -> AssetModel:
 
 def _open(page, tmp_path, store, model, edit=False):
     routes = FlowDashApp.build_routes(tmp_path, store=store, notifications=False)
-    serve_component(page, routes, suffix=f"/asset/{model.asset_id}{'?edit=true' if edit else ''}")
+    serve_component(
+        page, routes, suffix=f"/asset/{model.asset_id}{'?edit=true&view=dataflow' if edit else ''}"
+    )
     shown = page.locator(".react-flow__node") if edit else page.get_by_text("40 MW")
     expect(shown.first).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
 

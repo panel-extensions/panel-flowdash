@@ -73,7 +73,7 @@ def _node_heights(page):
 
 @pytest.mark.parametrize("run", range(20))
 def test_every_node_card_has_its_content_after_quick_edits(page, run):
-    editor = FlowDash(COMPONENTS, notifications=False)
+    editor = FlowDash(COMPONENTS, notifications=False, mode="wiring")
     editor.new_dashboard("Burst")
     ops = DashboardOps(editor)
     serve_component(page, editor)

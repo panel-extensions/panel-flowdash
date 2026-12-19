@@ -1,7 +1,6 @@
 :host(.fd-arrange-for) {
   box-sizing: border-box;
-  padding: 6px 8px;
-  container-type: inline-size;
+  padding: 4px 8px;
   border-bottom: 1px solid var(--mui-palette-divider);
   background: var(--mui-palette-background-paper, #fff);
 }
@@ -10,9 +9,6 @@
   font-variant-numeric: tabular-nums;
   color: var(--mui-palette-text-secondary);
   white-space: nowrap;
-}
-@container (width < 380px) {
-  .fd-arrange-label { display: none; }
 }
 
 :host(.fd-controls-bar) {

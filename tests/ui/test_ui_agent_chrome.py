@@ -149,7 +149,7 @@ def test_narrowing_the_window_leaves_one_of_the_drawer_and_the_sidecar(page):
     page.set_viewport_size({"width": 1920, "height": 900})
     store, (dash,) = _store_with("Plant")
     apps = []
-    _serve_app(page, store, f"/asset/{dash}?edit=true", apps, agent=_agent())
+    _serve_app(page, store, f"/asset/{dash}?edit=true&view=dataflow", apps, agent=_agent())
     page.get_by_role("button", name="Done").wait_for()
     editor = apps[0]._editor
     inspector, drawer = editor._inspector, apps[0]._agent_session.drawer
@@ -167,11 +167,10 @@ def test_in_a_wide_window_the_drawer_opens_beside_the_sidecar(page):
     page.set_viewport_size({"width": 1920, "height": 900})
     store, (dash,) = _store_with("Plant")
     apps = []
-    _serve_app(page, store, f"/asset/{dash}?edit=true", apps, agent=_agent())
+    _serve_app(page, store, f"/asset/{dash}?edit=true&view=dataflow", apps, agent=_agent())
     page.get_by_role("button", name="Done").wait_for()
     editor = apps[0]._editor
     inspector, drawer = editor._inspector, apps[0]._agent_session.drawer
-    page.get_by_role("button", name="Dataflow", exact=True).click()
     wait_until(lambda: editor.mode == "wiring" and not inspector.collapsed, page, timeout=10000)
     open_assistant(page)
     wait_until(lambda: drawer.open, page, timeout=10000)

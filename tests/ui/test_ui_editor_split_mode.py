@@ -7,6 +7,7 @@ import pytest
 from panel.tests.util import wait_until
 
 from panel_flowdash.asset_store import REPORT_KIND, AssetModel
+from panel_flowdash.auth import resolve_identity
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.split_view import STORAGE_KEY
 from tests.test_ui_layout_tab import CHART, MAP, ChartView, MapView
@@ -52,6 +53,63 @@ def _tile(page, editor, instance_id):
 def _item(page, editor, instance_id):
     """The grid item holding a tile, which TileGrid marks as selected."""
     return page.locator(".muuri-grid-item").filter(has=_tile(page, editor, instance_id))
+
+
+@pytest.mark.parametrize(("width", "direct"), [(760, False), (1440, True), (1920, False)])
+def test_edit_opens_at_browser_width(page, width, direct):
+    page.set_viewport_size({"width": width, "height": 900})
+    store, (plant,) = _store_with("Plant")
+    apps = []
+    _serve_app(page, store, f"/asset/{plant}" + ("?edit=true" if direct else ""), apps)
+    if not direct:
+        page.get_by_role("button", name="Edit", exact=True).click()
+    picker = page.get_by_role("group", name="Screen size being arranged")
+    expect(picker).to_be_visible()
+    expect(picker.get_by_role("button", name="Desktop")).to_have_attribute("aria-pressed", "true")
+    expect(page.get_by_text("Arrange for")).to_have_count(0)
+    expect(page.get_by_text("Editing Desktop")).to_have_count(0)
+    expect(page.get_by_text("Not on the dashboard")).to_be_hidden()
+    expect(page.locator(".react-flow__pane")).to_have_count(int(width >= 1920))
+    # Showing the grid must not count as a layout change when undoing the first edit.
+    history = apps[0]._editor._history
+    assert history.snapshot()[1] == history._saved
+
+
+def test_edit_view_is_remembered_per_dashboard_until_reset(page):
+    page.set_viewport_size({"width": 1440, "height": 900})
+    store, (plant, sales) = _store_with("Plant", "Sales")
+    _serve_app(page, store, f"/asset/{plant}?edit=true", [])
+    url = page.url
+    split = page.get_by_role("button", name=SPLIT_BUTTON)
+    expect(split).to_be_enabled()
+    split.click()
+    gutter = page.locator(".gutter")
+    expect(gutter).to_be_visible()
+    page.goto(url.replace(plant, sales))
+    expect(split).to_be_enabled()
+    expect(gutter).to_have_count(0)
+    page.goto(url + "&view=dataflow")
+    expect(split).to_be_disabled()
+    expect(page.locator(".react-flow__pane")).to_be_visible()
+    expect(page).to_have_url(url + "&view=dataflow")
+    page.goto(url)
+    expect(gutter).to_be_visible()
+    page.get_by_role("button", name="More actions", exact=True).click()
+    page.get_by_role("menuitem", name="Reset edit view").click()
+    expect(gutter).to_have_count(0)
+    page.reload()
+    expect(split).to_be_enabled()
+    expect(gutter).to_have_count(0)
+
+
+def test_wide_report_opens_beside_its_dataflow(page):
+    page.set_viewport_size({"width": 2000, "height": 900})
+    store, _ = _store_with()
+    report = store.create_asset(resolve_identity().user, "Summary", kind=REPORT_KIND)
+    _serve_app(page, store, f"/asset/{report.asset_id}?edit=true", [])
+    expect(page.locator(".flowdash-report")).to_be_visible()
+    expect(page.locator(".gutter")).to_be_visible()
+    expect(page.locator(".react-flow__pane")).to_be_visible()
 
 
 def test_split_shows_canvas_beside_grid(page):
@@ -276,7 +334,7 @@ def test_split_on_report_shows_canvas_resizes_and_collapses(page):
         label="Author report",
     )
     serve_component(page, editor)
-    # Disabled while viewing Dataflow itself.
+    page.get_by_role("button", name="Dataflow", exact=True).click()
     expect(page.get_by_role("button", name=SPLIT_BUTTON)).to_be_disabled()
 
     # Open Report (the Layout tab of a report asset) and toggle Dataflow beside.
