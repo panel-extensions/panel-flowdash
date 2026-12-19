@@ -39,6 +39,7 @@ import json
 import logging
 import re
 import typing as t
+import weakref
 from datetime import datetime
 from functools import partial
 
@@ -75,7 +76,9 @@ from panel_flowdash.ui.chat_dashboards import AddTargetDialog, MakeDashboardDial
 from panel_flowdash.ui.chat_page import (
     READING_WIDTH,
     ChatBar,
+    ChatInspector,
     ChatOutline,
+    ComposerAction,
     ScopeChip,
     answers_meta,
 )
@@ -432,6 +435,9 @@ class ExploreFeed(Viewer):
         self._chat_bar = ChatBar(
             self._make, on_rename=self._rename_chat, on_menu=self._on_chat_menu, on_back=self._back
         )
+        self.inspector: ChatInspector | None = None
+        self._composer_action: Viewable | None = None
+        self._on_inspector_open = self._on_inspector_close = None
         self.outline = ChatOutline(on_pick=self._show_answer)
         self.scope_chip = ScopeChip(on_change=self._set_scope)
         self._chat_column = pn.Column(
@@ -465,7 +471,13 @@ class ExploreFeed(Viewer):
         for card in list(self._cards.values()):
             card.refresh()
 
-    def _on_dashboard(self, *_events):
+    def _on_dashboard(self, event):
+        if (
+            self.inspector is not None
+            and event.old is not None
+            and event.old.asset_id != self._dashboard_id()
+        ):
+            self.close_inspector()
         self._first = None
         self._made_models = None
         self._offered_chips = None
@@ -542,6 +554,93 @@ class ExploreFeed(Viewer):
         )
         feed.param.update(**frame)
 
+    @property
+    def chat_configured(self) -> bool:
+        """Whether this session has an inspector or a composer action."""
+        return self.inspector is not None or self._composer_action is not None
+
+    def configure_chat(
+        self,
+        *,
+        inspector: bool = False,
+        composer_action: Viewable | None = None,
+        on_open: t.Callable[[Viewable], None] | None = None,
+        on_close: t.Callable[[], None] | None = None,
+    ) -> None:
+        """Set up optional chat controls once, when building the session.
+
+        Pass a Panel control as *composer_action* to place it beside the scope
+        chip in writable chats. With *inspector* enabled, a control or an
+        answer can call :meth:`open_inspector`. *on_open* receives the view
+        each time it is shown or replaced. *on_close* runs after the view is
+        removed, including when leaving the chat or ending the session.
+        """
+        if not inspector:
+            if on_open is not None or on_close is not None:
+                raise ValueError("on_open and on_close require inspector=True.")
+            if composer_action is None:
+                return
+        if self.chat_configured:
+            raise RuntimeError("Chat controls are already configured for this session.")
+        if inspector:
+            self.inspector = ChatInspector(self._chat_row, self.close_inspector)
+            self._on_inspector_open = on_open
+            self._on_inspector_close = on_close
+        if composer_action is not None:
+            self._composer_action = ComposerAction(control=composer_action, margin=0)
+        doc = pn.state.curdoc
+        if doc is not None and doc.session_context is not None:
+            ref = weakref.ref(self)
+
+            def destroyed(session_context):
+                if (feed := ref()) is not None:
+                    feed._end_chat_session()
+
+            doc.on_session_destroyed(destroyed)
+        if self._in_chat() and self._chat is not None and not self.chat.readonly:
+            self.chat.footer_lead = self._chat_footer()
+        if self.shown:
+            self.sync()
+
+    def _chat_footer(self):
+        lead = [self.scope_chip]
+        if self._composer_action is not None:
+            lead.append(self._composer_action)
+        return lead
+
+    @pn.io.hold()
+    def open_inspector(self, content: Viewable, *, title: str = "Details") -> None:
+        """Show a Panel view beside the current chat, or in a sheet on a narrow screen."""
+        if self.inspector is None or not self._in_chat() or not self.shown:
+            return
+        if self.inspector.opened:
+            self.inspector._revision += 1
+        self.inspector.body.objects = [content]
+        self.outline.folded = True
+        self.inspector.param.update(title=title, opened=True)
+        if self._on_inspector_open is not None:
+            self._on_inspector_open(content)
+
+    @pn.io.hold()
+    def close_inspector(self) -> None:
+        """Forget the current view and restore the chat outline."""
+        if self.inspector is None or not self.inspector.opened:
+            return
+        self.inspector.param.update(opened=False, title="")
+        self.inspector.body.clear()
+        self.outline.folded = False
+        if self._on_inspector_close is not None:
+            self._on_inspector_close()
+
+    def _end_chat_session(self):
+        try:
+            self.close_inspector()
+        finally:
+            self.inspector = self._composer_action = None
+            self._on_inspector_open = self._on_inspector_close = None
+            if self._chat is not None and self._chat.footer_lead:
+                self._chat.footer_lead = [self.scope_chip]
+
     def _build_chat(self, composer: bool) -> AgentChat:
         params: dict[str, t.Any] = {}
         in_chat = self._in_chat()
@@ -559,7 +658,7 @@ class ExploreFeed(Viewer):
                 **self._chat_params,
             )
             if in_chat:
-                params["footer_lead"] = [self.scope_chip]
+                params["footer_lead"] = self._chat_footer()
         # As in the assistant's chat: questions as bubbles on the right, no avatars or names.
         # A chat reads as one column; a dashboard's Explore keeps its cards' full width.
         message_params: dict[str, t.Any] = {"show_avatar": False, "show_user": False}
@@ -788,6 +887,8 @@ class ExploreFeed(Viewer):
 
     @param.depends("shown", watch=True)
     def _on_shown(self):
+        if not self.shown and self.inspector is not None:
+            self.close_inspector()
         # Hidden cards stop following their nodes' values and catch up when shown again.
         for instance_id in list(self._value_watchers):
             if self.shown:
@@ -1155,7 +1256,7 @@ class ExploreFeed(Viewer):
                 self._chat_column.objects = column
             content = [
                 self._chat_bar,
-                self._chat_row,
+                self.inspector.split if self.inspector is not None else self._chat_row,
                 self.add_target,
                 self.maker,
             ]

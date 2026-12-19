@@ -380,6 +380,24 @@ async def test_permission_lost_during_streaming_skips_verification(monkeypatch):
     assert not app._chat_turns.slots["assistant"].objects
 
 
+def test_clearing_private_chat_releases_the_visible_inspector(monkeypatch):
+    store = MemoryAssetStore()
+    chat = store.create_asset("alice", "Notes", kind=CHAT_KIND)
+    app = _open(monkeypatch, store, Host(), chat.asset_id)
+    feed = app.editor.explore_feed
+    closed = []
+    feed.configure_chat(inspector=True, on_close=lambda: closed.append(True))
+    feed.open_inspector(pn.ui.Markdown(CANARY), title=CANARY)
+    assert feed.inspector.opened
+
+    app.clear_private_chat()
+
+    assert not feed.inspector.opened
+    assert not feed.inspector.body.objects
+    assert not feed.inspector.title
+    assert closed == [True]
+
+
 def test_clearing_private_chat_refreshes_home_after_scope_revocation(monkeypatch):
     offered = [CHIP, DataChip("table", "table")]
     app = _open(monkeypatch, MemoryAssetStore(), Host(), data_chips=lambda _: offered)
