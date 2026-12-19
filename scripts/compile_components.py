@@ -81,6 +81,8 @@ STYLESHEETS = (
     "changed-tiles.css",
     "chart-preview.css",
     "chat-bar.css",
+    "chat-inspector.css",
+    "chat-split.css",
     "code-consumers.css",
     "code-footer.css",
     "code-frame.css",

@@ -165,6 +165,10 @@ components beside the project's: the controls and views below under the
 `Widgets/` id prefix, the text views under `Text/`, the
 [Filter by selection](link-selections.md) node, the [Model and gate
 nodes](model-nodes.md) under `Models/` and the [Tool node](tool-nodes.md).
+[Sources/WebTable](web-tables.md) publishes a saved snapshot on its
+`table` DataFrame output. Editors can search and refresh from the inspector
+when the project enables web access.
+
 The inputs of the widgets are optional: a control uses its configured options
 or bounds until something is wired to them.
 

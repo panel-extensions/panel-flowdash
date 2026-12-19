@@ -1234,6 +1234,7 @@ class AppShell:
                 palette.compact = showing
         editing = self._app._editor.editable
         mode = ("edit" if editing else "view") if showing else ("chat" if chat else None)
+        self.dashboard_actions.css_classes = ["fd-view-tools"] if mode == "view" else []
         self._app._set_dashboard_header(mode)
         stretch = bool(self.breadcrumb.segments) and self.breadcrumb.visible and not showing
         if self.breadcrumb.stretch != stretch:

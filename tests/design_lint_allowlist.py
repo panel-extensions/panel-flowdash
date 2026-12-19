@@ -42,18 +42,12 @@ SPACING = {
     "ui/dashboard_bar.py": {
         # The toggle groups and the Ask toggle match the outlined buttons' height.
         "py: 6px": 2,
-        # Overlaps the 1 px borders of the refresh button and its period menu.
-        "ml: -1px": 1,
     },
     "ui/global_filters.py": {
         # The filters keep panel-material-ui's 10 px horizontal widget margin,
         # so they space like the other controls in the row.
         "margin=(10, 10)": 3,
         "margin=(5, 10)": 1,
-    },
-    "css/grid-edit.css": {
-        # The drag grip's box fits 3 x 2 cells of its 6 px dot pattern.
-        "padding: 2px 9px": 1,
     },
     "ui/number_widgets.py": {
         # Lines the colour picker up under the colour select: past the 120 px

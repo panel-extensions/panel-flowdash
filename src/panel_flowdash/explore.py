@@ -39,6 +39,7 @@ import json
 import logging
 import re
 import typing as t
+import weakref
 from datetime import datetime
 from functools import partial
 
@@ -75,7 +76,9 @@ from panel_flowdash.ui.chat_dashboards import AddTargetDialog, MakeDashboardDial
 from panel_flowdash.ui.chat_page import (
     READING_WIDTH,
     ChatBar,
+    ChatInspector,
     ChatOutline,
+    ComposerAction,
     ScopeChip,
     answers_meta,
 )
@@ -245,6 +248,13 @@ _UNSET = object()
 class _FeedChat(AnswerChat):
     """The feed's chat: an answer's card has its own header and actions, so its cell's are hidden."""
 
+    async def submit(self, text: str):
+        if self.state.running and self.notice_feed.chat_turns is not None:
+            # AnswerChat would queue this and submit it under the next scope.
+            self.notice_feed.snackbar.show("Wait for the current answer before asking again.")
+            return
+        await super().submit(text)
+
     def _make_cell(self, artifact):
         cell = super()._make_cell(artifact)
         layout = cell.__panel__()
@@ -327,6 +337,16 @@ class ExploreFeed(Viewer):
         self._mode_bar = None
         self._dock_title = None
         self.runner = None
+        self.chat_turns = None
+        self._protected_loaded = False
+        self._protected = pn.ui.Column(
+            sizing_mode="stretch_width",
+            min_width=0,
+            max_width=READING_WIDTH,
+            styles={"margin-inline": "auto"},
+            sx={"maxHeight": "40vh", "overflowY": "auto", "overflowWrap": "anywhere"},
+            css_classes=["fd-protected-turns"],
+        )
         self.actions = ActionRegistry()
         self.actions.add(self._add_to_dashboard, name="add_to_dashboard")
         self.actions.add(self._show_on_dashboard, name="show_on_dashboard")
@@ -424,6 +444,9 @@ class ExploreFeed(Viewer):
         self._chat_bar = ChatBar(
             self._make, on_rename=self._rename_chat, on_menu=self._on_chat_menu, on_back=self._back
         )
+        self.inspector: ChatInspector | None = None
+        self._composer_action: Viewable | None = None
+        self._on_inspector_open = self._on_inspector_close = None
         self.outline = ChatOutline(on_pick=self._show_answer)
         self.scope_chip = ScopeChip(on_change=self._set_scope)
         self._chat_column = pn.Column(
@@ -457,11 +480,48 @@ class ExploreFeed(Viewer):
         for card in list(self._cards.values()):
             card.refresh()
 
-    def _on_dashboard(self, *_events):
+    def _on_dashboard(self, event):
+        self._protected.clear()
+        self._protected_loaded = False
+        if (
+            self.inspector is not None
+            and event.old is not None
+            and event.old.asset_id != self._dashboard_id()
+        ):
+            self.close_inspector()
         self._first = None
         self._made_models = None
         self._offered_chips = None
         self._schedule()
+
+    def _load_protected(self, exploration):
+        self._protected_loaded = True
+        if exploration is not None:
+            count = exploration.protected_count
+        else:
+            # Without an agent the editor loads no chat graph, even for an offline view.
+            store = self.editor.store
+            if store is None:
+                return
+            try:
+                stored = store._load_any(self._dashboard_id())
+            except Exception:
+                # Store plugins may raise backend-specific errors. Don't log the record.
+                logger.warning("Could not load private chat markers.")
+                return
+            if stored is None or not self.editor._dashboard_authorized(stored, "view"):
+                return
+            count = len(stored.protected_turns())
+        if count:
+            self._protected.objects = [self.unavailable_turn() for _ in range(count)]
+            if self.chat_turns and self.runner is not None:
+                self.chat_turns.restore(self.runner._session)
+
+    @staticmethod
+    def unavailable_turn():
+        return pn.ui.Typography(
+            "Private answer unavailable", variant="body2", sx={"color": "text.secondary"}
+        )
 
     def show_earlier(self):
         """Add the next page of older entries above those shown.
@@ -534,6 +594,93 @@ class ExploreFeed(Viewer):
         )
         feed.param.update(**frame)
 
+    @property
+    def chat_configured(self) -> bool:
+        """Whether this session has an inspector or a composer action."""
+        return self.inspector is not None or self._composer_action is not None
+
+    def configure_chat(
+        self,
+        *,
+        inspector: bool = False,
+        composer_action: Viewable | None = None,
+        on_open: t.Callable[[Viewable], None] | None = None,
+        on_close: t.Callable[[], None] | None = None,
+    ) -> None:
+        """Set up optional chat controls once, when building the session.
+
+        Pass a Panel control as *composer_action* to place it beside the scope
+        chip in writable chats. With *inspector* enabled, a control or an
+        answer can call :meth:`open_inspector`. *on_open* receives the view
+        each time it is shown or replaced. *on_close* runs after the view is
+        removed, including when leaving the chat or ending the session.
+        """
+        if not inspector:
+            if on_open is not None or on_close is not None:
+                raise ValueError("on_open and on_close require inspector=True.")
+            if composer_action is None:
+                return
+        if self.chat_configured:
+            raise RuntimeError("Chat controls are already configured for this session.")
+        if inspector:
+            self.inspector = ChatInspector(self._chat_row, self.close_inspector)
+            self._on_inspector_open = on_open
+            self._on_inspector_close = on_close
+        if composer_action is not None:
+            self._composer_action = ComposerAction(control=composer_action, margin=0)
+        doc = pn.state.curdoc
+        if doc is not None and doc.session_context is not None:
+            ref = weakref.ref(self)
+
+            def destroyed(session_context):
+                if (feed := ref()) is not None:
+                    feed._end_chat_session()
+
+            doc.on_session_destroyed(destroyed)
+        if self._in_chat() and self._chat is not None and not self.chat.readonly:
+            self.chat.footer_lead = self._chat_footer()
+        if self.shown:
+            self.sync()
+
+    def _chat_footer(self):
+        lead = [self.scope_chip]
+        if self._composer_action is not None:
+            lead.append(self._composer_action)
+        return lead
+
+    @pn.io.hold()
+    def open_inspector(self, content: Viewable, *, title: str = "Details") -> None:
+        """Show a Panel view beside the current chat, or in a sheet on a narrow screen."""
+        if self.inspector is None or not self._in_chat() or not self.shown:
+            return
+        if self.inspector.opened:
+            self.inspector._revision += 1
+        self.inspector.body.objects = [content]
+        self.outline.folded = True
+        self.inspector.param.update(title=title, opened=True)
+        if self._on_inspector_open is not None:
+            self._on_inspector_open(content)
+
+    @pn.io.hold()
+    def close_inspector(self) -> None:
+        """Forget the current view and restore the chat outline."""
+        if self.inspector is None or not self.inspector.opened:
+            return
+        self.inspector.param.update(opened=False, title="")
+        self.inspector.body.clear()
+        self.outline.folded = False
+        if self._on_inspector_close is not None:
+            self._on_inspector_close()
+
+    def _end_chat_session(self):
+        try:
+            self.close_inspector()
+        finally:
+            self.inspector = self._composer_action = None
+            self._on_inspector_open = self._on_inspector_close = None
+            if self._chat is not None and self._chat.footer_lead:
+                self._chat.footer_lead = [self.scope_chip]
+
     def _build_chat(self, composer: bool) -> AgentChat:
         params: dict[str, t.Any] = {}
         in_chat = self._in_chat()
@@ -551,7 +698,7 @@ class ExploreFeed(Viewer):
                 **self._chat_params,
             )
             if in_chat:
-                params["footer_lead"] = [self.scope_chip]
+                params["footer_lead"] = self._chat_footer()
         # As in the assistant's chat: questions as bubbles on the right, no avatars or names.
         # A chat reads as one column; a dashboard's Explore keeps its cards' full width.
         message_params: dict[str, t.Any] = {"show_avatar": False, "show_user": False}
@@ -780,6 +927,8 @@ class ExploreFeed(Viewer):
 
     @param.depends("shown", watch=True)
     def _on_shown(self):
+        if not self.shown and self.inspector is not None:
+            self.close_inspector()
         # Hidden cards stop following their nodes' values and catch up when shown again.
         for instance_id in list(self._value_watchers):
             if self.shown:
@@ -789,6 +938,9 @@ class ExploreFeed(Viewer):
         if self.shown:
             self.chat  # noqa: B018
             self.sync()
+        elif self.chat_turns and self._in_chat():
+            self.chat_turns.hide_restored()
+            self._protected_loaded = False
 
     def _dashboard_id(self) -> str | None:
         dashboard = self.editor.dashboard
@@ -1139,13 +1291,19 @@ class ExploreFeed(Viewer):
             if (timeline or self._chat_key[0])
             else [self._empty]
         )
+        if self.chat_turns is not None:
+            content.insert(0, self.chat_turns.slots["explore"])
         if self._in_chat():
+            if not self._protected_loaded:
+                self._load_protected(exploration)
+            if self._protected.objects:
+                content.insert(0, self._protected)
             column = [*content, self.chat.queue_note]
             if list(self._chat_column.objects) != column:
                 self._chat_column.objects = column
             content = [
                 self._chat_bar,
-                self._chat_row,
+                self.inspector.split if self.inspector is not None else self._chat_row,
                 self.add_target,
                 self.maker,
             ]
@@ -2316,14 +2474,18 @@ class ExploreFeed(Viewer):
     # The chat's scope, notices and the trace
     # ------------------------------------------------------------------
 
-    def _sync_scope(self):
+    def _scope(self):
         from panel_flowdash.home import chat_scope
 
+        if self.chat_turns is not None:
+            return list(self.chat_turns.scope(self.editor.dashboard))
+        return chat_scope(self.editor.dashboard)
+
+    def _sync_scope(self):
         if self._offered_chips is None:
             chips = self.page_actions.get("data_chips")
             self._offered_chips = list(chips()) if chips is not None else []
-        scope = chat_scope(self.editor.dashboard)
-        self.scope_chip.param.update(scope=scope, offered=self._offered_chips)
+        self.scope_chip.param.update(scope=self._scope(), offered=self._offered_chips)
 
     def _on_scope_notice(self, event):
         self.scope_chip.highlighted = event.new
@@ -2342,12 +2504,12 @@ class ExploreFeed(Viewer):
     def _notice_action(self, action, run_id: str | None, picked=None):
         """Carry out a notice's action: change the scope, ask in a new chat, or the host's own."""
         from panel_flowdash.agent.step_text import NOTICE_ACTIONS
-        from panel_flowdash.home import DataChip, chat_scope
+        from panel_flowdash.home import DataChip
 
         arguments = dict(action.arguments)
         if action.action == "add_to_scope" and arguments.get("chip"):
             chip = DataChip.coerce(arguments["chip"])
-            scope = chat_scope(self.editor.dashboard)
+            scope = self._scope()
             if all(c.id != chip.id for c in scope):
                 self._set_scope([*scope, chip])
             self.scope_chip.highlighted = True

@@ -58,6 +58,7 @@ def _editor(page, items):
         store=store,
         user="alice",
         dashboard=model.asset_id,
+        mode="wiring",
     )
     serve_component(page, editor)
     return editor

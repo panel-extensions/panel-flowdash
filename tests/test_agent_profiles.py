@@ -33,6 +33,7 @@ from .test_agent_report_session import _open, _seeing
 from .test_agent_tools import scripted
 
 ALL = {func.__name__ for func in TOOLS}
+UNAVAILABLE = {"view_dashboard", "search_web_tables", "add_web_table"}
 
 REPORT_TOOLS_SET = set(REPORT_TOOLS)
 
@@ -209,10 +210,10 @@ async def test_a_session_offers_each_profile_its_tools(monkeypatch):
     )
     # view_dashboard needs a browser showing the asset, which these runs have not.
     await session.runner.run("Hi")
-    assert seen["tools"] == (ALL - OTHER_ASSETS - REPORT_TOOLS_SET - {"view_dashboard"}) | PALETTE
+    assert seen["tools"] == (ALL - OTHER_ASSETS - REPORT_TOOLS_SET - UNAVAILABLE) | PALETTE
     app._editor.surface = "report"
     await session.runner.run("Hi")
-    assert seen["tools"] == (ALL - OTHER_ASSETS - {"view_dashboard"}) | PALETTE
+    assert seen["tools"] == (ALL - OTHER_ASSETS - UNAVAILABLE) | PALETTE
     await session.explore_runner.run("How many?")
     assert seen["tools"] == ASKING
 
@@ -221,7 +222,7 @@ async def test_a_report_session_offers_the_report_tools_and_no_others(monkeypatc
     seen = {}
     _, _, session = _open(monkeypatch, REPORT_KIND, agent=create_agent(_seeing(seen)))
     await session.runner.run("Hi")
-    assert seen["tools"] == (MATRIX["report_edit"] - {"view_dashboard"}) | PALETTE
+    assert seen["tools"] == (MATRIX["report_edit"] - UNAVAILABLE) | PALETTE
 
 
 @pytest.mark.parametrize("insert", [False, True])

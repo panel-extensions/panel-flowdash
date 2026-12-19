@@ -1,25 +1,20 @@
-"""The dashboard sections of the sidecar, shown while nothing is selected.
-
-They are the screen size the tiles are arranged for and the placed components
-that have no tile on the dashboard; "Arrange for" is shown in the Layout tab
-only. The options of one tile are in the sidecar's Tile tab, see
-:mod:`panel_flowdash.ui.tile_options`.
-"""
+"""The screen size picker above the grid and the list of components off it."""
 
 from __future__ import annotations
 
-import math
 import typing as t
 
 import panel as pn
 import param
 from panel.viewable import Viewer
 
-from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
+from panel_flowdash.auto_layout import band_widths
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, CompiledJSComponent, stylesheet
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tile_bands import (
     BASE,
     CUSTOM,
+    band_labels,
     band_names,
     band_sources,
     band_summary,
@@ -39,48 +34,20 @@ _SECTION_SX = {"color": "text.secondary", "fontWeight": 500}
 MAX_OFF_GRID = 20
 
 
-# Starts the stylesheet band_edges_css returns, so the editor can find and replace it.
-BAND_EDGES_MARKER = "/* fd-band-edges */"
-
-
-def band_edges_css(width: float | None) -> str:
-    """Return the stylesheet marking the edges of a screen *width* pixels wide on the tile grid.
-
-    TileGrid narrows the grid to a previewed band's widest screen and frames it
-    with a ring in the primary colour, which reads as a selection and, when the
-    band is at least as wide as the pane, outlines the whole dashboard. Instead
-    a faint line marks each side of the screen down the full height of the
-    pane, and only while the pane is wider than the screen, so there is an
-    edge to see. panel-tiles#32 makes this TileGrid's own default; this can go
-    once FlowDash requires a panel-tiles release with it.
-    """
-    # Breakpoints from an imported dashboard file are not type checked, and
-    # the width goes into a stylesheet, so anything but a positive number is dropped.
-    if (
-        isinstance(width, bool)
-        or not isinstance(width, (int, float))
-        or not math.isfinite(width)
-        or width <= 0
-    ):
-        return ""
-    edge = "var(--mui-palette-divider, rgba(127, 127, 127, 0.3))"
-    return f"""{BAND_EDGES_MARKER}
-.tile-grid {{ container-type: inline-size; }}
-@container (width > {width:g}px) {{
-  .muuri-grid.muuri-constrained {{
-    min-height: 100%;
-    box-shadow: -1px 0 0 0 {edge}, 1px 0 0 0 {edge};
-  }}
-}}
-"""
-
-
 def _caption(text: str, **kwargs) -> pn.ui.Typography:
     return pn.ui.Typography(text, variant="caption", sx={"color": "text.secondary"}, **kwargs)
 
 
 def _heading(text: str, margin=(16, 0, 8, 0)) -> pn.ui.Typography:
     return pn.ui.Typography(text, variant="subtitle2", margin=margin, sx=_SECTION_SX)
+
+
+class LayoutScale(CompiledJSComponent):
+    """Fit the editable grid to its pane without changing the selected screen width."""
+
+    screen_width = param.Number(
+        default=None, allow_None=True, doc="The band's layout width in pixels."
+    )
 
 
 class LayoutPanel(Viewer):
@@ -94,46 +61,81 @@ class LayoutPanel(Viewer):
 
     editor = param.Parameter(doc="The FlowDash editor whose tile grid is arranged.")
 
-    visible = param.Boolean(
-        default=True, doc="Whether the Layout tab, which arranges the tiles, is shown."
-    )
+    visible = param.Boolean(default=True, doc="Whether tiles can be arranged in Layout or Split.")
 
     def __init__(self, **params):
         super().__init__(**params)
         self._syncing = False
         self._listed: list[OffGrid] | None = None
         self.band_select = pn.ui.RadioButtonGroup(
-            options={}, size="small", sizing_mode="stretch_width", margin=(0, 0, 8, 0)
+            label="Screen size being arranged",
+            stylesheets=[".MuiFormLabel-root { display: none; }"],
+            options={},
+            size="small",
+            margin=0,
+            sx={
+                "flexWrap": "wrap",
+                "& .MuiToggleButton-root": {
+                    "width": "auto",
+                    "textTransform": "none",
+                    "px": 1,
+                    "py": 0.5,
+                },
+            },
         )
-        self.band_summary = _caption("", margin=0)
+        self.band_summary = pn.ui.Tooltip(
+            self.band_select,
+            title="",
+            describe_child=True,
+            enter_delay=500,
+            margin=0,
+            css_classes=["fd-passive"],
+            stylesheets=[stylesheet("bar-actions")],
+        )
+        self.split_preview = pn.ui.Toggle(
+            label="Preview",
+            icon="visibility",
+            icon_size="18px",
+            size="small",
+            margin=0,
+            description="Preview the dashboard at the pane's width",
+            sx={"textTransform": "none", "gap": "4px", "py": "2px", "px": 1},
+        )
+        self.split_bar = pn.Row(
+            _caption(
+                "Pane width", margin=0, align="center", visible=self.split_preview.param.value
+            ),
+            pn.HSpacer(),
+            self.split_preview,
+            sizing_mode="stretch_width",
+            margin=(4, 8),
+        )
         self.reset_band_button = pn.ui.Button(
             label="Reset to automatic",
             icon="restart_alt",
             variant="text",
             size="small",
-            margin=(4, 0, 0, 0),
+            margin=0,
             sx={"textTransform": "none"},
         )
-        self._bands = pn.Column(
-            _heading("Arrange for", margin=(0, 0, 8, 0)),
-            self.band_select,
+        self.scale = LayoutScale(margin=0, height=20, css_classes=["fd-layout-scale"])
+        self.arrange_section = pn.FlexBox(
             self.band_summary,
+            self.scale,
             self.reset_band_button,
+            align_items="center",
+            gap="8px",
+            justify_content="center",
             margin=0,
             sizing_mode="stretch_width",
             css_classes=["fd-arrange-for"],
+            stylesheets=[stylesheet("controls")],
         )
         self.band_select.param.watch(self._on_band_selected, "value")
         self.reset_band_button.on_click(self._on_reset_band)
         self._off_grid = pn.Column(margin=0, sizing_mode="stretch_width")
         self.off_grid_section = pn.Column(
             _heading("Not on the dashboard"),
-            _caption(
-                "Placed components without a tile: those shown beside the dashboard "
-                "and hidden tiles, such as the data sources the assistant left off. "
-                "Show a hidden one to put it back.",
-                margin=(0, 0, 8, 0),
-            ),
             self._off_grid,
             margin=0,
             sizing_mode="stretch_width",
@@ -144,11 +146,6 @@ class LayoutPanel(Viewer):
         self.editor._tile_grid.param.watch(lambda _event: self.sync_bands(), "responsive_layouts")
         self.editor._view_controls.param.watch(self._on_layout, "placed")
         self.sync_bands()
-
-    @property
-    def arrange_section(self) -> Viewable:
-        """The band picker, shown only when the grid has more than one band."""
-        return self._bands
 
     def _on_layout(self, _event):
         if self.editor.editable and not self._syncing and self._shown():
@@ -188,8 +185,9 @@ class LayoutPanel(Viewer):
             )
         finally:
             self._syncing = False
-        self._bands.visible = len(names) > 1
-        self.band_summary.object = band_summary(names, sources)
+        widths = band_widths(grid.breakpoints, band_labels(grid.breakpoints))
+        self.scale.screen_width = widths.get(grid.preview_band)
+        self.band_summary.title = band_summary(names, sources)
         self.reset_band_button.visible = sources.get(band) == CUSTOM
 
     def band_hint(self) -> str:
@@ -220,6 +218,7 @@ class LayoutPanel(Viewer):
     def refresh(self):
         """Re-read the components off the grid, listing the first :data:`MAX_OFF_GRID`."""
         listed = off_grid(self.editor)
+        self.off_grid_section.visible = self.visible and (bool(listed) or self.editor._phone)
         if listed == self._listed and self._off_grid.objects:
             return
         self._listed = listed
@@ -285,7 +284,7 @@ class LayoutPanel(Viewer):
         self.refresh()
 
     def __panel__(self):
-        """Render the sections, as the sidecar does while nothing is selected."""
+        """Show the components off the grid in the phone's Layout sheet."""
         return pn.Column(
-            self._bands, self.off_grid_section, margin=(0, 16, 16, 16), sizing_mode="stretch_width"
+            self.off_grid_section, margin=(0, 16, 16, 16), sizing_mode="stretch_width"
         )

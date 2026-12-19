@@ -160,7 +160,7 @@ def _long_run():
 
 
 def test_a_history_tab_added_later_scrolls_inside_itself(page):
-    editor = FlowDash({}, notifications=False)
+    editor = FlowDash({}, notifications=False, mode="wiring")
     editor.import_dashboard(REPORT_DOC + REPORT_BLOCK)
     editor.agent_state = _long_run()
     page.set_viewport_size({"width": 1280, "height": 700})

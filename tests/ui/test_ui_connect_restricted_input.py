@@ -32,6 +32,7 @@ def test_dragging_onto_an_input_a_restricted_component_feeds_is_refused(page):
         user="alice",
         authorize_component=lambda entry: entry.app_id != "T/secret",
         dashboard=model.asset_id,
+        mode="wiring",
     )
     serve_component(page, editor)
 

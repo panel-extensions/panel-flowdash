@@ -2,26 +2,42 @@
   --tile-padding: 0px;
 }
 .muuri-grid:not(.muuri-no-handles) .muuri-grid-item {
+  --fd-tile-accent: var(--mui-palette-primary-text, var(--tile-snap-color));
   outline: 1px dashed var(--mui-palette-divider, rgba(127, 127, 127, 0.5));
   outline-offset: 2px;
-}
-.muuri-grid:not(.muuri-no-handles) .muuri-grid-item:hover {
-  outline: 2px solid var(--mui-palette-primary-main, #0072b5);
+
+  &:hover {
+    outline-style: solid;
+    outline-color: color-mix(in srgb, var(--fd-tile-accent) 50%, transparent);
+  }
+  &:is(.muuri-selected, .muuri-item-dragging, [data-resize-state]) {
+    outline-style: solid;
+    outline-color: var(--fd-tile-accent);
+  }
+  &.muuri-will-move {
+    outline-style: dashed;
+    outline-color: var(--tile-overflow-color);
+  }
+  &:focus-visible {
+    outline-style: solid;
+    outline-color: var(--mui-palette-text-primary, currentColor);
+  }
 }
 .muuri-handle { opacity: 0.7 !important; }
 .muuri-grid-item:hover .muuri-handle, .muuri-handle:focus { opacity: 1 !important; }
 .muuri-handle.drag {
-  top: 4px;
-  left: calc(50% - 18px);
-  width: 36px;
-  height: 16px;
-  padding: 2px 9px;
+  /* Fit the grip in the tile's top padding without shrinking its hit area. */
+  top: 1px;
+  left: calc(50% - 24px);
+  width: 48px;
+  height: 12px;
+  padding: 0 12px;
   box-sizing: border-box;
   border-radius: 8px;
   -webkit-mask-image: none;
   mask-image: none;
   color: var(--mui-palette-text-secondary, rgba(0, 0, 0, 0.6));
-  background: radial-gradient(circle, currentColor 1.2px, transparent 1.6px) center / 6px 6px
+  background: radial-gradient(circle, currentColor 1.2px, transparent 1.6px) 0 0 / 6px 6px
       repeat content-box,
     var(--mui-palette-action-selected, rgba(127, 127, 127, 0.16));
 }
@@ -32,10 +48,24 @@
   right: 2px;
   background-color: var(--mui-palette-primary-main, #0072b5);
 }
-.muuri-grid:not(.muuri-no-handles) .muuri-grid-item.muuri-selected {
-  outline: 2px solid var(--mui-palette-primary-main, #0072b5);
-  outline-offset: 5px;
-}
 .muuri-grid.muuri-constrained { outline: none; border-radius: 0; }
-:host(.fd-split-preview) .muuri-handle { display: none !important; }
-:host(.fd-split-preview) .muuri-grid .muuri-grid-item:not(:hover):not(.muuri-selected) { outline: none; }
+
+/* A transform doesn't change scroll dimensions. Reserve just the painted
+   height and keep the unscaled box from widening the workspace. */
+.fd-screen {
+  overflow: clip;
+  min-height: var(--fd-screen-height);
+}
+.fd-screen .muuri-grid.muuri-constrained {
+  width: var(--fd-screen-width);
+  max-width: none !important;
+  left: 50%;
+  margin-left: calc(-0.5 * var(--fd-screen-width));
+  transform-origin: top center;
+  transform: scale(var(--fd-screen-scale));
+  transition: none;
+  box-shadow: var(--fd-screen-edges, none);
+}
+.fd-screen.fd-screen-inset .muuri-grid.muuri-constrained {
+  min-height: 100%;
+}

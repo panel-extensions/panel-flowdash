@@ -85,7 +85,7 @@ class TestSplitTab:
         assert editor._tile_grid in list(right)
         assert editor._side_panel.visible
         assert editor._inspector.visible
-        assert not editor._layout_panel.visible
+        assert editor._layout_panel.visible
         assert editor._split_view.events.active
 
     async def test_offered_by_a_separate_split_button(self, editor):
@@ -374,6 +374,7 @@ class TestToggleAndCollapse:
         assert split_view.split.expanded_sizes == (70.0, 30.0)
         assert json.loads(split_view.storage.value) == {
             "split": True,
+            "edit_views": {},
             "sizes": [70.0, 30.0],
             "code_dock": "sidecar",
             "bottom_height": 400,

@@ -1,9 +1,4 @@
-"""UI tests for the tile grid in the Split tab, which shows the dashboard at the pane's width.
-
-The pane is narrower than the 1200 px the layout is assumed to be arranged at,
-so the grid shows the layout generated for that width. Tiles are arranged in
-the Layout tab; in the Split tab only the inspector's tile options edit them.
-"""
+"""Editing the selected band and previewing the dashboard at the split pane's width."""
 
 import pytest
 from panel.tests.util import wait_until
@@ -12,7 +7,7 @@ from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.tile_layout import tile_entry, update_tile
 from tests.test_ui_layout_tab import CHART, MAP, ChartView, MapView
 
-from .util import serve_component, stable_box
+from .util import serve_component
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -33,12 +28,9 @@ def _editor():
     return editor, ids
 
 
-def _open_split(page, editor, sizes=None):
+def _open_split(page, editor):
     page.set_viewport_size(VIEWPORT)
     serve_component(page, editor)
-    if sizes is not None:
-        editor._split_view.preferences.sizes = sizes
-        editor._split_view.restore()
     page.get_by_role("button", name="Layout").click()
     wait_until(lambda: editor.mode == "dashboard", page, timeout=8000)
     page.get_by_role("button", name="Show the dataflow beside").click()
@@ -58,18 +50,15 @@ def _open_layout(page, editor):
 
 
 def _tiles(page):
-    """The left edge and width of each tile, as fractions of the width inside the grid's border."""
+    """Tile widths as fractions of the logical grid width, before scaling."""
     return page.locator(".muuri-grid").evaluate(
         """grid => {
-          const g = grid.getBoundingClientRect()
-          const left = g.left + grid.clientLeft
           const width = grid.clientWidth
           return [...grid.querySelectorAll(':scope > .muuri-grid-item')].map(el => {
             const tile = el.querySelector('[class*="flowdash-tile-key-"]')
-            const r = (tile || el).getBoundingClientRect()
+            const drawn = (tile || el).offsetWidth
             const key = [...(tile?.classList || [])].find(c => c.startsWith('flowdash-tile-key-'))
-            return {key, left: (r.left - left) / width,
-                    width: r.width / width, visible: r.width > 0 && el.style.display !== 'none'}
+            return {key, width: drawn / width, visible: drawn > 0 && el.style.display !== 'none'}
           })
         }"""
     )
@@ -106,50 +95,47 @@ def _assert_main_layout(editor):
     assert grid.reference_width is None
 
 
-def test_split_grid_shows_the_dashboard_at_the_pane_width(page):
+def test_split_preview_shows_the_dashboard_at_the_pane_width(page):
     editor, ids = _editor()
-    _open_split(page, editor, sizes=(45.0, 55.0))
+    _open_split(page, editor)
+    page.get_by_role("button", name="Preview the dashboard").click()
 
     grid = page.locator(".muuri-grid")
     # Two half-width tiles are narrower than half their Desktop width here, so they wrap.
     wait_until(lambda: _all_fill_the_pane(page, editor, ids), page, timeout=8000)
-    width, scroll_width = grid.evaluate("el => [el.clientWidth, el.scrollWidth]")
-    assert width < 1000
-    assert scroll_width <= width
+    # The second tile slides into place after it takes its new width.
+    wait_until(lambda: grid.evaluate("el => el.scrollWidth <= el.clientWidth"), page)
+    assert grid.evaluate("el => el.clientWidth") < 1000
     assert editor._tile_grid.preview_band is None
     expect(page.locator(".muuri-breakpoint-toolbar")).to_be_hidden()
     assert [tile_entry(editor, i)["width"] for i in ids] == [50.0, 50.0]
 
 
-def test_split_grid_has_no_handles_and_leaves_the_layout_alone(page):
+def test_split_preview_hides_handles_and_preserves_the_edit_band(page):
     editor, ids = _editor()
-    _open_split(page, editor, sizes=(45.0, 55.0))
-    wait_until(lambda: _assert_fills_the_pane(page, editor, ids[0]), page, timeout=8000)
+    _open_split(page, editor)
+    tablet = page.get_by_role("button", name="Tablet", exact=True)
+    tablet.click()
+    expect(tablet).to_have_attribute("aria-pressed", "true")
     tile = _tile(page, editor, ids[0])
-
+    preview = page.get_by_role("button", name="Preview the dashboard")
+    preview.click()
+    wait_until(lambda: _assert_fills_the_pane(page, editor, ids[0]), page, timeout=8000)
     tile.hover()
     for handle in ("drag", "resize", "close"):
         expect(tile.locator(f".muuri-handle.{handle}")).to_be_hidden()
-    box = stable_box(tile, page)
-    page.mouse.move(box["x"] + box["width"] - 4, box["y"] + box["height"] - 4)
-    page.mouse.down()
-    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] + 80, steps=10)
-    page.mouse.up()
-    page.wait_for_timeout(300)
-
+    preview.click()
+    expect(tablet).to_have_attribute("aria-pressed", "true")
+    expect(tile.locator(".muuri-handle.drag")).to_be_visible()
+    assert editor._tile_grid.preview_band == "sm"
     assert not editor.dirty
     assert [tile_entry(editor, i)["width"] for i in ids] == [50.0, 50.0]
     _assert_main_layout(editor)
 
-    # The Layout tab arranges Desktop with its handles.
-    _open_layout(page, editor)
-    expect(_tile(page, editor, ids[0]).locator(".muuri-handle.drag")).to_be_visible()
-    assert editor._tile_grid.preview_band == "md"
-
 
 def test_tile_options_in_the_split_inspector_edit_the_main_layout(page):
     editor, (_map_id, chart_id) = _editor()
-    _open_split(page, editor, sizes=(45.0, 55.0))
+    _open_split(page, editor)
 
     page.locator(f".react-flow__node[data-id='{chart_id}']").click()
     page.get_by_role("tab", name="Tile").click()
@@ -162,7 +148,7 @@ def test_tile_options_in_the_split_inspector_edit_the_main_layout(page):
     expect(_tile(page, editor, chart_id)).to_be_hidden()
     _assert_main_layout(editor)
 
+    page.locator(".react-flow__pane").click(position={"x": 20, "y": 20})
     _open_layout(page, editor)
-    editor._clear_selection()
     expect(page.get_by_text("hidden", exact=True)).to_be_visible()
     expect(_tile(page, editor, chart_id)).to_be_hidden()

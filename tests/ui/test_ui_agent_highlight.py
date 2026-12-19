@@ -76,6 +76,7 @@ def test_the_added_node_is_outlined_until_the_next_run(page):
     chat.press("Enter")
 
     wait_until(lambda: len(apps[0]._agent_session.highlighter.marked) == 1, page, timeout=20000)
+    page.get_by_role("button", name="Dataflow", exact=True).click()
     (instance_id,) = apps[0]._agent_session.highlighter.marked
     node = page.locator(f'.react-flow__node[data-id="{instance_id}"]')
     expect(node).to_be_visible(timeout=20000)
@@ -101,7 +102,10 @@ def test_leaving_edit_mode_leaves_no_outline_on_the_tiles(page):
     chat.press("Enter")
 
     wait_until(lambda: len(apps[0]._agent_session.highlighter.marked) == 1, page, timeout=20000)
-    page.get_by_role("button", name="Layout").first.click()
+    # Widening keeps Layout open. Sample the 2px outline at full scale, not
+    # where fitting Desktop into a narrower pane makes it less than 2px.
+    page.set_viewport_size({"width": 2200, "height": 900})
+    expect(page.locator(".gutter")).to_have_count(0)
     marked = page.locator(f".{TILE_CLASSES['add']}")
     expect(marked).to_have_count(1, timeout=20000)
     page.mouse.move(0, 0)

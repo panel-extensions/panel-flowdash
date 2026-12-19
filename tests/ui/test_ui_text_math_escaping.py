@@ -77,7 +77,7 @@ def _canvas():
     for i, (name, payload) in enumerate(PAYLOADS.items()):
         items.append(AssetItem(f"m{i}", f"Views/{name} {payload}", 400, 150 * i, {}))
         edges.append(AssetEdge("p", f"{name} {payload}", f"gone{i}", "x"))
-    editor = _editor()
+    editor = _editor(mode="wiring")
     editor.load_model(AssetModel("d", "u", ALL, items=items, edges=edges))
     return editor
 

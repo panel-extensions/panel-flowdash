@@ -307,7 +307,12 @@ def test_standalone_editor_view_mode_offers_edit(page):
 def test_save_follows_unsaved_changes(page):
     store, (dash,) = _store_with("Plant")
     editor = FlowDash(
-        COMPONENTS, notifications=False, store=store, dashboard=dash, user=resolve_identity().user
+        COMPONENTS,
+        notifications=False,
+        store=store,
+        dashboard=dash,
+        user=resolve_identity().user,
+        mode="wiring",
     )
     serve_component(page, editor)
 

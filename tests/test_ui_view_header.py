@@ -17,7 +17,7 @@ from panel_flowdash.asset_store import AssetStore
 from panel_flowdash.dataflow_engine import InputFailure
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.controls_bar import compact_inputs
-from panel_flowdash.ui.dashboard_bar import format_period
+from panel_flowdash.ui.dashboard_bar import DashboardBar, format_period
 from panel_flowdash.ui.issue_banner import ISSUE_CLASS
 from panel_flowdash.ui.pipeline import Stage, pipeline_stages
 from tests.test_editor import CHART, COMPONENTS, SELECTOR, SHOUTER, Shouter, _session_doc
@@ -119,6 +119,10 @@ class TestRefreshMeta:
         bar.stamp_refresh()
         assert re.fullmatch(r"Refreshed \d\d:\d\d", bar.refresh_text)
 
+    async def test_period_menu_has_a_name_before_sync(self, editor):
+        bar = DashboardBar(editor=editor)
+        assert bar.refresh_period.description == "Update automatically: Off"
+
     async def test_period_menu_follows_the_setting(self, editor):
         bar = _view(editor)
         assert bar.refresh_period.label == "Off"
@@ -137,7 +141,7 @@ class TestRefreshMeta:
         assert not editor.dirty
         assert bar.refresh_text.endswith("auto-refresh every 1 hour")
 
-    async def test_split_button_sits_next_to_refresh(self, editor):
+    async def test_period_menu_sits_next_to_refresh(self, editor):
         bar = _view(editor)
         actions = bar._actions.objects
         assert actions.index(bar.refresh_period) == actions.index(bar.refresh_button) + 1
@@ -368,7 +372,7 @@ class TestControlsBar:
         controls = editor._view_controls
         assert controls.controls == editor.sidebar
         assert controls._row.visible
-        assert editor._workspace_area.objects[0] is controls._row
+        assert editor._workspace_area.objects[0] is controls.__panel__()
 
     async def test_hidden_when_empty(self, editor):
         editor.add_component(SELECTOR)
@@ -511,7 +515,7 @@ class TestControlsPosition:
         assert editor._view_controls._panel.visible
         assert not editor._view_controls._row.visible
         editor.settings.controls_position = "top"
-        assert editor._workspace_area.objects[0] is editor._view_controls._row
+        assert editor._workspace_area.objects[0] is editor._view_controls.__panel__()
 
     async def test_saved_with_the_dashboard(self, editor):
         editor.new_dashboard("Plant")

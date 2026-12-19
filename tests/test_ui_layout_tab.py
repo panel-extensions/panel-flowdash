@@ -200,16 +200,32 @@ class TestSidecarInLayout:
         assert texts[0] == "Chart" and "State Filter" not in texts
         assert any(text.startswith("and 1 more") for text in texts)
 
-    async def test_empty_grid_explains_itself(self, editor):
-        editor.mode = "dashboard"
-        assert "Every placed component has a tile." in _texts(editor._layout_panel._off_grid)
+    async def test_summary_lists_off_grid_components_only_when_arranging_tiles(self, editor):
+        _place(editor, MAP)
+        section = editor._layout_panel.off_grid_section
+        assert not section.visible
+        _place(editor, FILTER)
+        assert section.visible
+        editor.mode = "wiring"
+        assert not section.visible
+        editor.param.update(mode="dashboard", split=True)
+        assert section.visible
 
-    async def test_arrange_for_only_in_the_layout_tab(self, editor):
+    @pytest.mark.parametrize("controls_bar", [True, False])
+    async def test_arrange_for_stays_with_the_grid_while_editing(self, editor, controls_bar):
+        editor.controls_bar = controls_bar
         _place(editor, MAP)
         section = editor._layout_panel.arrange_section
-        assert section in editor._inspector._body.objects
-        editor.mode = "wiring"
+        controls = editor._view_controls
+        top = controls.__panel__()
+        assert top.objects == [section, controls._row]
         assert section not in editor._inspector._body.objects
+        editor.preview = True
+        assert section not in top
+        editor.preview = False
+        assert top.objects == [section, controls._row]
+        editor.mode = "wiring"
+        assert section not in top
 
 
 class TestLayoutGrid:

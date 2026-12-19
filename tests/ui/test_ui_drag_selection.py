@@ -48,11 +48,10 @@ _BODY_USER_SELECT = (
 
 
 def _editor(mode="dashboard"):
-    editor = FlowDash(COMPONENTS, notifications=False, user="alice", history_coalesce=0)
+    editor = FlowDash(COMPONENTS, notifications=False, user="alice", history_coalesce=0, mode=mode)
     editor.new_dashboard("Drag")
     for instance_id in ("first", "second", "third"):
         editor.add_component("T/notes", instance_id=instance_id)
-    editor.mode = mode
     return editor
 
 

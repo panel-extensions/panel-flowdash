@@ -107,9 +107,9 @@ def test_the_shell_loads_its_stylesheets_in_their_own_roots(page):
 
     assert sheets("html") == ["tokens.css"]
     expect(page.locator("html")).to_have_css("--fd-gutter", "30px")
-    assert sheets(".fd-nav-progress") == ["navigation-progress.css"]
+    assert sheets(".fd-nav-progress") == ["navigation-progress.css", "bar-actions.css"]
     assert sheets(".fd-edit-button button") == ["bar-actions.css"]
-    assert sheets(".fd-more-actions button") == ["menus.css"]
+    assert sheets(".fd-more-actions button") == ["menus.css", "bar-actions.css"]
     assert sheets(".fd-controls-bar .MuiOutlinedInput-root") == ["control-input.css"]
     assert sheets(".fd-control-handle") == ["controls.css"]
 

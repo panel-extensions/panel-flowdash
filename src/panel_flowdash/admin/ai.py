@@ -13,6 +13,7 @@ import asyncio
 import copy
 import datetime as dt
 import logging
+import os
 import types
 import typing as t
 from functools import partial
@@ -21,6 +22,7 @@ import panel as pn
 import param
 from panel.viewable import Viewer
 
+from panel_flowdash import web_tables
 from panel_flowdash.admin.access import has_sign_in
 from panel_flowdash.admin.form import current_app, current_section
 from panel_flowdash.admin.kit import (
@@ -332,6 +334,8 @@ class AISettings(Viewer):
             self._cards,
             heading("Models", self._models_note),
             self._table,
+            heading("Web tables"),
+            self._web_form(),
             self._drawer,
             self._key_dialog,
             margin=0,
@@ -411,6 +415,35 @@ class AISettings(Viewer):
         names = [e.provider for e in entries] + list(ai.get("providers") or {})
         return [n for n in dict.fromkeys(names) if n in PROVIDERS]
 
+    def _web_form(self):
+        self._web_provider = pn.ui.Select(
+            label="Search provider", options=list(web_tables.PROVIDERS)
+        )
+        self._web_limit = pn.ui.IntInput(label="Monthly searches", start=0)
+        self._web_allow = pn.ui.TextInput(
+            label="Allowed domains", placeholder="All public domains"
+        )
+        self._web_deny = pn.ui.TextInput(label="Denied domains", placeholder="Comma-separated")
+        self._web_usage = pn.ui.Typography(variant="body2")
+        save = pn.ui.Button(label="Save web settings", variant="outlined")
+        save.on_click(self._save_web)
+        fields = [self._web_provider, self._web_limit, self._web_allow, self._web_deny, save]
+        for field in fields:
+            field.disabled = not self.editable
+        return pn.Column(self._web_usage, pn.ui.FlexBox(*fields, flex_wrap="wrap"))
+
+    def _save_web(self, _event):
+        if not self.editable:
+            return
+        ai = self.ai()
+        ai["web_tables"] = {
+            "provider": self._web_provider.value,
+            "monthly_limit": self._web_limit.value,
+            "allow": _text(self._web_allow).replace(",", " ").split(),
+            "deny": _text(self._web_deny).replace(",", " ").split(),
+        }
+        self.write(ai)
+
     def refresh(self):
         """Draw the cards and the table from the project file."""
         ai = self.ai()
@@ -434,6 +467,18 @@ class AISettings(Viewer):
             else:
                 self._models_note.object = ""
             ledger = self._ledger()
+            config = web_tables.settings(ai.get("web_tables", {}))
+            self._web_provider.value = config["provider"]
+            self._web_limit.value = config["monthly_limit"]
+            self._web_allow.value = ", ".join(config["allow"])
+            self._web_deny.value = ", ".join(config["deny"])
+            keys = ", ".join(
+                f"{name}: {'set' if os.getenv(key) else 'missing'}"
+                for name, key in web_tables.KEYS.items()
+            )
+            self._web_usage.object = (
+                f"{ledger.month(web_tables.USAGE)[1]} searches this month. API keys: {keys}."
+            )
             self._table.object = [self.row_data(ai, e, default, ledger) for e in entries]
 
     def _card(self, ai, name: str):

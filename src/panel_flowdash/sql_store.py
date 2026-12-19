@@ -918,6 +918,28 @@ class SQLUsageLedger(UsageLedger):
             level=logging.ERROR,
         )
 
+    def reserve_request(self, model_id: str, limit: int) -> bool:
+        spend = self._t["spend"]
+        c = spend.c
+        month = month_key()
+
+        def reserve(conn):
+            key = (c.month == month, c.model_id == model_id, c.person == "")
+            row = conn.execute(self.db.lock(spend, *key)).first()
+            if (row.requests if row else 0) >= limit:
+                return False
+            if row:
+                conn.execute(sa.update(spend).where(*key).values(requests=c.requests + 1))
+            else:
+                conn.execute(
+                    sa.insert(spend).values(
+                        month=month, model_id=model_id, person="", usd=0, requests=1
+                    )
+                )
+            return True
+
+        return self._safely("count a search", reserve, False)
+
     def _rows(self, model_id: str, when: dt.datetime | None) -> list[t.Any] | None:
         """Return the month's spend rows of *model_id*, or None if the database can't be read."""
         c = self._t["spend"].c

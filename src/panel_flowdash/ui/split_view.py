@@ -2,14 +2,14 @@
 
 The two panes sit in a panel-splitjs ``HSplit``. Dragging the gutter resizes
 them, and the sizes are remembered for the browser in local storage, together
-with whether the editor was last in the Split tab and where the inspector
+with the view chosen for each dashboard and where the inspector
 was docked. Collapsing a pane, with the
 gutter's buttons or by dragging it to the edge, falls back to the tab of the
 pane that is left: collapsing the grid leaves the Dataflow tab, collapsing the
 canvas the Layout tab, and the split keeps its last sizes for next time.
 
-:class:`SplitEvents` reports when the canvas pane changed size, so the canvas
-can fit its view to the new width.
+:class:`SplitEvents` lets the canvas refit in Split and when it returns to
+the full Dataflow pane.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ from panel_flowdash.ui.sidecar import (
     SIDECAR_MIN_WIDTH,
     SIDECAR_WIDTH,
 )
+from panel_flowdash.ui.tokens import BREAKPOINTS
 
 STORAGE_KEY = "panel-flowdash.editor.split"
 
@@ -52,6 +53,11 @@ def storage_key() -> str:
 
 
 DEFAULT_SIZES = (55.0, 45.0)
+
+# Budget a Desktop width for the two panes (658 px canvas, 535 px scaled grid)
+# and a sidecar width on each side for the palette and rail, and the inspector.
+SPLIT_BREAKPOINT = BREAKPOINTS["lg"] + 2 * SIDECAR_WIDTH
+EDIT_VIEWS = ("dataflow", "layout", "split")
 
 #: The narrowest width the report pane takes when docked beside the canvas, letting the canvas shrink first.
 REPORT_MIN_WIDTH = 540
@@ -76,7 +82,9 @@ _COLLAPSED = 5.0
 class SplitPreferences(param.Parameterized):
     """What the editor remembers about the Split tab for a browser."""
 
-    split = param.Boolean(default=False, doc="Whether the editor was last in the Split tab.")
+    split = param.Boolean(default=False, doc="Whether a standalone canvas was last in Split.")
+
+    edit_views = param.Dict(default={}, doc="Explicit edit view choices by asset id.")
 
     sizes = param.NumericTuple(
         default=DEFAULT_SIZES,
@@ -136,6 +144,7 @@ class SplitPreferences(param.Parameterized):
         return json.dumps(
             {
                 "split": self.split,
+                "edit_views": self.edit_views,
                 "sizes": list(self.sizes),
                 "code_dock": self.code_dock,
                 "bottom_height": self.bottom_height,
@@ -164,6 +173,16 @@ class SplitPreferences(param.Parameterized):
         update: dict[str, t.Any] = {}
         if isinstance(stored.get("split"), bool):
             update["split"] = stored["split"]
+        views = stored.get("edit_views")
+        if isinstance(views, dict):
+            valid_views = {
+                key: view
+                for key, view in views.items()
+                if isinstance(key, str) and view in EDIT_VIEWS
+            }
+            if valid_views:
+                # Keep any tab chosen while the first storage read was in flight.
+                update["edit_views"] = valid_views | self.edit_views
         sizes = valid_sizes(stored.get("sizes"))
         if sizes is not None:
             update["sizes"] = sizes
@@ -294,13 +313,11 @@ class LocalPreference(CompiledJSComponent):
 
 
 class SplitEvents(CompiledJSComponent):
-    """Reports when the canvas pane is shown or the window resized.
+    """Request a refit in Split or when Dataflow remounts with a saved viewport.
 
-    Placed in the canvas pane, the component calls *on_resize* once the pane
-    has its size and whenever the window changes width, but not when a panel
-    beside the split opens or closes, so the canvas does not move under the
-    pointer. :attr:`pane_size` follows every size change of the pane. It
-    takes no space on the page.
+    The component calls *on_resize* once the canvas pane has its size and
+    whenever the window changes width. Opening or closing a side panel only
+    updates :attr:`pane_size`, so the canvas does not move under the pointer.
     """
 
     active = param.Boolean(default=False, doc="Whether resizes are reported.")
@@ -381,6 +398,7 @@ class SplitView(Viewer):
             self._store,
             [
                 "split",
+                "edit_views",
                 "sizes",
                 "code_dock",
                 "bottom_height",

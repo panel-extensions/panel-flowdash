@@ -20,7 +20,7 @@ import panel as pn
 import param
 from panel.viewable import Children, Viewer
 
-from panel_flowdash import freshness, users as user_directory
+from panel_flowdash import freshness, users as user_directory, web_tables
 from panel_flowdash._deprecated import warn_deprecated
 from panel_flowdash.admin.access import (
     AdminTokenExchange,
@@ -189,6 +189,7 @@ from panel_flowdash.ui.shell import (
     AppShell,
     Crumb,
 )
+from panel_flowdash.ui.split_view import EDIT_VIEWS
 from panel_flowdash.ui.states import (
     LoadingSkeleton,
     UnsavedChangesDialog,
@@ -327,6 +328,12 @@ async def _written():
 
 def _is_kiosk(search: str | None) -> bool:
     return parse_qs((search or "").lstrip("?")).get("kiosk") == ["1"]
+
+
+def _edit_view(search: str | None) -> str | None:
+    """Return the workspace named by an edit link, if any."""
+    view = parse_qs((search or "").lstrip("?")).get("view", [None])[0]
+    return view if view in EDIT_VIEWS else None
 
 
 def _without_query(search: str | None, *names: str) -> str:
@@ -786,6 +793,13 @@ class FlowDashApp(Viewer):
         Optional :class:`panel_flowdash.oauth.OAuthTokenManager` used for OAuth 2.1
         HTTP MCP servers. When None, FlowDash builds one backed by the configured
         database or ``<project_dir>/.flowdash/oauth.db``.""",
+    )
+
+    web_table_search = param.Callable(
+        default=None,
+        doc="""
+        Custom web table provider. Given search terms and a result count, return
+        an iterable of URLs. Used only when ai.web_tables.provider is custom.""",
     )
 
     agent_sensitive_components = param.List(
@@ -1255,7 +1269,7 @@ class FlowDashApp(Viewer):
             description="Share",
             visible=False,
             # On a phone the overflow menu offers it, so the title keeps its room.
-            css_classes=["fd-passive", "fd-view-action", "fd-hide-phone"],
+            css_classes=["fd-share", "fd-passive", "fd-view-action", "fd-hide-phone"],
             stylesheets=[stylesheet("bar-actions")],
         )
         self._share_button.on_click(lambda _event: self._share_current_dashboard())
@@ -1265,6 +1279,14 @@ class FlowDashApp(Viewer):
         self._editor = self._build_editor()
         self._editor.open_asset = lambda did: self._request_navigation(
             f"{ASSET_ROUTE_PREFIX}{did}"
+        )
+
+        def web_config():
+            ai = current_section(self._settings_project(), "ai", strict=True) or {}
+            return ai.get("web_tables", {})
+
+        self._editor.context[web_tables.CONTEXT_KEY] = web_tables.WebTables(
+            web_config, self._usage_ledger(), self.web_table_search
         )
         self._editor.context[MODELS_CONTEXT_KEY] = models = app_service(self)
         self._editor.context[TOOLS_CONTEXT_KEY] = app_tool_service(self, models)
@@ -1438,6 +1460,7 @@ class FlowDashApp(Viewer):
         page_kwargs["raw_css"] = [raw_css] if isinstance(raw_css, str) else raw_css
         page_kwargs["stylesheets"] = [
             AssetSheet("navigation-progress"),
+            AssetSheet("bar-actions"),
             *page_kwargs.get("stylesheets", []),
         ]
         icons = page_icons(
@@ -1544,7 +1567,7 @@ class FlowDashApp(Viewer):
         ):
             # Only the mode changed, e.g. Back from edit mode.
             if "edit=true" in search:
-                self._show_edit_mode()
+                self._show_edit_mode(_edit_view(search))
             else:
                 self._show_view_mode()
             return
@@ -4220,15 +4243,6 @@ class FlowDashApp(Viewer):
         # could not restore.
         self._editor.read_only = not self._can_edit_dashboard(asset_id)
         self._editor.load_model(dashboard)
-        opening_layout = (
-            edit
-            and self._pending_edit_mode is not None
-            and self._pending_edit_mode[0] == asset_id
-            and self._pending_edit_mode[1] == "dashboard"
-        )
-        if edit and not opening_layout:
-            # Edit mode opens on the canvas, so the grid is not what the page opens in.
-            self._editor.take_views_later("grid")
         return asset_id, dashboard, edit
 
     def _editor_on_page(self) -> bool:
@@ -4242,11 +4256,7 @@ class FlowDashApp(Viewer):
         search = location.search if location is not None else ""
         kiosk = not edit and _is_kiosk(search)
         pending_mode, self._pending_edit_mode = self._pending_edit_mode, None
-        if edit:
-            self._show_edit_mode()
-            if pending_mode is not None and pending_mode[0] == asset_id:
-                self._editor.mode = pending_mode[1]
-        else:
+        if not edit:
             self._show_view_mode()
         if dashboard.kind == CHAT_KIND:
             self._editor.explore = True
@@ -4260,6 +4270,11 @@ class FlowDashApp(Viewer):
             if self._editor.surface != "workspace":
                 self._editor.surface = "workspace"
         self._chat_opened = dashboard.kind == CHAT_KIND
+        if edit:
+            view = _edit_view(search)
+            if pending_mode is not None and pending_mode[0] == asset_id:
+                view = "layout" if pending_mode[1] == "dashboard" else "dataflow"
+            self._show_edit_mode(view)
         if kiosk:
             # View mode clears the query; the link's other parameters are kept.
             location.search = _without_query(search, "edit")
@@ -5373,17 +5388,21 @@ class FlowDashApp(Viewer):
         bar.on_share = self._share_current_dashboard if event.new else None
 
     @pn.io.hold()
-    def _show_edit_mode(self):
+    def _show_edit_mode(self, view: str | None = None):
         current = self._current_dashboard
         can_admin, can_edit = (
             self._dashboard_rights(current.asset_id) if current else (False, False)
         )
         # Sharing changes who may open the dashboard, so it is an edit action.
         self._share_button.visible = can_admin and current.kind != CHAT_KIND
-        self._editor.param.update(editable=True, read_only=not can_edit)
+        self._editor.read_only = not can_edit
+        self._editor._start_edit(view)
         self._import_preset_components()
         if pn.state.location is not None:
-            pn.state.location.param.update(search="?edit=true")
+            search = "?edit=true"
+            if view and _edit_view(pn.state.location.search) == view:
+                search += f"&view={view}"
+            pn.state.location.param.update(search=search)
 
     @pn.io.hold()
     def _show_view_mode(self):
@@ -5422,9 +5441,8 @@ class FlowDashApp(Viewer):
         """Open the current dashboard on its wiring canvas, from a tile's "Show in editor"."""
         if self._current_dashboard is None:
             return
-        if not self._editor.split or self._editor._phone:
-            self._editor.mode = "wiring"
-        self._show_edit_mode()
+        split = self._editor.split and not self._editor._phone
+        self._show_edit_mode("split" if split else "dataflow")
 
     def _dashboard_rights(self, dashboard: str | AssetModel) -> tuple[bool, bool]:
         """Whether the current identity may administer and may edit a dashboard."""

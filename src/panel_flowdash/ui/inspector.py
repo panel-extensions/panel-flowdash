@@ -1103,26 +1103,13 @@ class Inspector(Viewer):
             ),
         ]
         layout_panel = getattr(editor, "_layout_panel", None)
-        # On a phone the dashboard's sections have a sheet of their own.
-        if (
-            layout_panel is not None
-            and not self.sheet
-            and editor.surface == "workspace"
-            and editor.mode == "dashboard"
-            and not editor._is_split
-        ):
-            layout_panel.sync_bands()
-            section = layout_panel.arrange_section
-            if section.visible:
-                objects += [pn.ui.Divider(margin=(12, 0, 12, 0)), section]
         objects.append(self._issue_list(canvas_issues(editor)))
         if layout_panel is not None and not self.sheet and editor.editable:
             layout_panel.refresh()
             objects.append(layout_panel.off_grid_section)
         objects.append(
             _caption(
-                "Select a component or a tile to see its settings, its data and how it "
-                "appears on the dashboard. Select a connection to edit its transform.",
+                "Select a component or a tile to see its settings and data.",
                 margin=(16, 0, 0, 0),
             )
         )
@@ -2062,15 +2049,18 @@ class Inspector(Viewer):
         if spec.config_editor is not None:
             type_key = spec.component_id.replace("/", "__")
             node_type = editor._flow.node_types.get(type_key) or {}
-            custom = spec.config_editor(
-                {name: getattr(config_state, name) for name in names},
-                node_type.get("schema"),
-                id=instance_id,
-                type=type_key,
-                on_patch=partial(editor._apply_config_patch, instance_id)
-                if draft is None
-                else draft.propose,
-            )
+            from panel_flowdash.editor import using_dashboard
+
+            with using_dashboard(editor):
+                custom = spec.config_editor(
+                    {name: getattr(config_state, name) for name in names},
+                    node_type.get("schema"),
+                    id=instance_id,
+                    type=type_key,
+                    on_patch=partial(editor._apply_config_patch, instance_id)
+                    if draft is None
+                    else draft.propose,
+                )
             form = custom.__panel__() if hasattr(custom, "__panel__") else pn.panel(custom)
             labels = {(config_state.param[n].label or n): n for n in names}
             self._wire_code_fields(

@@ -105,7 +105,7 @@ export function render({model}) {
       for (const item of collect(found.grid.shadowRoot ?? found.grid, hasClass("muuri-grid-item"))) {
         const tile = item.querySelector(`[class*="${TILE_KEY_PREFIX}"]`)
         const id = tile ? model.tiles[keyOf(tile, TILE_KEY_PREFIX)]?.id : null
-        if (id) { found.tiles.push({el: item, id}) }
+        if (id) { found.tiles.push({el: tile, id}) }
       }
     }
     return found
@@ -264,7 +264,7 @@ export function render({model}) {
     }
     drag.started = true
     drag.found = findTargets()
-    paint(e.clientX, e.clientY)
+    paint(e.x, e.y)
   }
 
   function onDown(e) {
@@ -275,7 +275,7 @@ export function render({model}) {
       const info = model.controls[handle.dataset.fdKey]
       if (!info) { return }
       e.preventDefault()
-      drag = {kind: "control", ...info, x0: e.clientX, y0: e.clientY, started: false}
+      drag = {kind: "control", ...info, x0: e.x, y0: e.y, started: false}
       return
     }
     const tileHandle = path.find(n => n.classList?.contains("muuri-handle") && n.classList.contains("drag"))
@@ -283,24 +283,24 @@ export function render({model}) {
     const tile = item?.querySelector(`[class*="${TILE_KEY_PREFIX}"]`)
     const info = tile ? model.tiles[keyOf(tile, TILE_KEY_PREFIX)] : null
     if (!info || !model.areas.length) { return }
-    drag = {kind: "tile", ...info, item, x0: e.clientX, y0: e.clientY, started: false}
+    drag = {kind: "tile", ...info, item, x0: e.x, y0: e.y, started: false}
   }
 
   function onMove(e) {
     if (!drag) { return }
     if (!drag.started) {
-      if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < THRESHOLD) { return }
+      if (Math.hypot(e.x - drag.x0, e.y - drag.y0) < THRESHOLD) { return }
       start(e)
       return
     }
     if (drag.kind === "control") { e.preventDefault() }
-    paint(e.clientX, e.clientY)
+    paint(e.x, e.y)
   }
 
   function onUp(e) {
     if (!drag) { return }
     const current = drag
-    if (current.started) { paint(e.clientX, e.clientY) }
+    if (current.started) { paint(e.x, e.y) }
     const target = current.started ? current.target : null
     finish()
     if (!target || (current.kind === "tile" && target.area === "grid")) { return }

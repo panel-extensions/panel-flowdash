@@ -57,6 +57,10 @@ class DataChip:
         A short note shown after the label, e.g. ``"72,357 rows"``.
     description
         A longer note shown on hover, e.g. what the table holds.
+    kind
+        Optional host-defined category, e.g. ``file`` or ``excerpt``.
+    icon
+        Optional Material icon name for the chip.
     """
 
     id: str
@@ -64,6 +68,8 @@ class DataChip:
     group: str | None = None
     detail: str | None = None
     description: str | None = None
+    kind: str | None = None
+    icon: str | None = None
 
     def __post_init__(self):  # noqa: D105
         if not isinstance(self.id, str) or not self.id.strip():
@@ -72,17 +78,18 @@ class DataChip:
             raise ValueError("DataChip.label must be a non-empty string.")
 
     def to_dict(self) -> dict[str, str]:
-        """Return the chip as stored on a chat, without an empty group."""
+        """Return the chip as stored on a chat, omitting unset optional fields."""
         return {k: v for k, v in asdict(self).items() if v is not None}
 
     @classmethod
     def coerce(cls, value: DataChip | t.Mapping[str, t.Any]) -> DataChip:
-        """Return *value*, a chip or a mapping with ``id``, ``label`` and ``group``, as a chip."""
+        """Accept a chip or a mapping with an ``id`` and optional chip fields."""
         if isinstance(value, DataChip):
             return value
         if isinstance(value, t.Mapping):
             group, detail = value.get("group"), value.get("detail")
             description = value.get("description")
+            kind, icon = value.get("kind"), value.get("icon")
             return cls(
                 id=value.get("id"),
                 label=value.get("label") or value.get("id"),
@@ -91,6 +98,8 @@ class DataChip:
                 description=(
                     description if isinstance(description, str) and description.strip() else None
                 ),
+                kind=kind if isinstance(kind, str) and kind.strip() else None,
+                icon=icon if isinstance(icon, str) and icon.strip() else None,
             )
         raise TypeError(
             f"A data chip must be a DataChip or a mapping, got {type(value).__name__}."

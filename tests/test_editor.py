@@ -1693,7 +1693,7 @@ class TestDisplayModes:
     async def test_dashboard_mode_shows_the_grid_under_the_bar(self, editor):
         editor.mode = "dashboard"
         assert editor._workspace_area.objects[:2] == [
-            editor._view_controls._row,
+            editor._view_controls.__panel__(),
             editor._tile_grid,
         ]
         assert editor._flow.top_panel == []
@@ -4551,7 +4551,7 @@ class TestRefreshButton:
         bar = editor._dashboard_bar
         assert editor._refresh_button in bar._actions.objects
         assert editor._workspace_area.objects[:2] == [
-            editor._view_controls._row,
+            editor._view_controls.__panel__(),
             editor._tile_grid,
         ]
 

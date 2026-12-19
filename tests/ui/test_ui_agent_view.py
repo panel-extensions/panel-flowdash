@@ -81,6 +81,8 @@ def test_the_agent_gets_a_picture_of_the_dashboard_and_the_user_keeps_their_view
         page, store, f"/asset/{dash}", apps, agent=_looking_agent({"view": "dashboard"}, returned)
     )
     page.get_by_text("note tile").first.wait_for()
+    page.get_by_role("button", name="Edit", exact=True).click()
+    page.get_by_role("button", name="Dataflow", exact=True).click()
     _ask(page, "How does the dashboard look?")
 
     wait_until(lambda: bool(returned), page, timeout=AGENT_RUN_TIMEOUT)

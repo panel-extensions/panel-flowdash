@@ -10,6 +10,7 @@
     "CardBridge": "ui/node_card_card_bridge.js",
     "DockHandle": "ui/dock_handle.js",
     "DragGuard": "ui/drag_guard.js",
+    "LayoutScale": "ui/layout_scale.js",
     "LocalPreference": "ui/split_view_local_preference.js",
     "NarrowQuery": "ui/controls_bar_narrow_query.js",
     "PaletteFoldBridge": "ui/palette_drawer_palette_fold_bridge.js",
@@ -19,6 +20,8 @@
     "TileDrag": "ui/tile_drag.js"
   },
   "Explore": {
+    "ChatInspector": "ui/chat_inspector.js",
+    "ComposerAction": "ui/composer_action.js",
     "DropSlot": "drop_slot.js",
     "SlotBridge": "ui/slot_bridge.js"
   },

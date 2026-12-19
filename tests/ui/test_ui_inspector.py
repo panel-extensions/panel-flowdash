@@ -164,7 +164,7 @@ def test_the_header_actions_stay_on_screen_in_a_narrow_window(page, width):
     serve_component(
         page,
         {"/": factory, "/asset/[^/]+": factory},
-        suffix=f"/asset/{model.asset_id}?edit=true",
+        suffix=f"/asset/{model.asset_id}?edit=true&view=dataflow",
     )
     done = page.get_by_role("button", name="Done")
     done.wait_for()

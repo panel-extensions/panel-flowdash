@@ -55,6 +55,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from panel_flowdash import web_tables
 from panel_flowdash.project import ProjectError, SectionError, _retry_sharing, file_lock
 from panel_flowdash.secret_store import (
     SecretError,
@@ -89,7 +90,7 @@ _SETTING_DESCRIPTIONS = {
     "timeout": "How long to wait for a response, in seconds.",
 }
 
-_TOP_KEYS = ("default", "providers", "models")
+_TOP_KEYS = ("default", "providers", "models", "web_tables")
 _PROVIDER_KEYS = ("api_key", "base_url")
 
 
@@ -223,6 +224,11 @@ def load_ai(section: Section) -> dict[str, t.Any]:
     if not isinstance(value, Mapping):
         raise SectionError("`ai` is a mapping with `providers`, `models` and `default`.")
     problems = []
+    if "web_tables" in value:
+        try:
+            web_tables.settings(value["web_tables"])
+        except ValueError as exc:
+            problems.append(section.problem(("web_tables",), str(exc)))
     for key in value:
         if key not in _TOP_KEYS:
             problems.append(
@@ -294,6 +300,33 @@ SCHEMA: dict[str, t.Any] = {
     "type": "object",
     "additionalProperties": False,
     "properties": {
+        "web_tables": {
+            "type": "object",
+            "description": "Search and import public tables as snapshots. Off by default.",
+            "additionalProperties": False,
+            "properties": {
+                "provider": {
+                    "type": "string",
+                    "enum": list(web_tables.PROVIDERS),
+                    "description": "Use url for direct links only, or choose a search provider.",
+                },
+                "monthly_limit": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Provider requests allowed per UTC month across the project (default 100).",
+                },
+                "allow": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Domains to allow, including subdomains. Empty allows all public hosts.",
+                },
+                "deny": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Domains to block, including subdomains, even if allowed above.",
+                },
+            },
+        },
         "default": {
             "type": "string",
             "description": "The id of the model sessions start with, e.g. `openai:gpt-5`.",
@@ -744,6 +777,16 @@ class UsageLedger:
                 self._add(model_id, cost, when, user)
         except OSError as exc:
             logger.warning("Could not record the spend of %s: %s", model_id, exc)
+
+    def reserve_request(self, model_id: str, limit: int) -> bool:
+        """Count a request before dispatch, atomically refusing it at the monthly limit."""
+        when = dt.datetime.now(dt.UTC)
+        with self._lock():
+            month = self._read().get("spend", {}).get(month_key(when), {})
+            if month.get(model_id, {}).get("requests", 0) >= limit:
+                return False
+            self._add(model_id, None, when, None)
+            return True
 
     def _add(
         self, model_id: str, cost: float | None, when: dt.datetime | None, user: str | None

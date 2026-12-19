@@ -44,11 +44,14 @@ def _serve_editor(page, width=1400):
 
     def factory():
         editor = FlowDash(
-            COMPONENTS, notifications=False, include_builtin_components=False, user="alice"
+            COMPONENTS,
+            notifications=False,
+            include_builtin_components=False,
+            user="alice",
+            mode="wiring",
         )
         editor.new_dashboard("Fold")
         editor.add_component("Test/note", instance_id="first")
-        editor.mode = "wiring"
         editors.append(editor)
         return editor
 
@@ -184,7 +187,7 @@ def _serve_app(page, width):
         return app
 
     path = f"/asset/{model.asset_id}"
-    serve_component(page, {"/asset/[^/]+": factory}, suffix=f"{path}?edit=true")
+    serve_component(page, {"/asset/[^/]+": factory}, suffix=f"{path}?edit=true&view=dataflow")
     page.get_by_role("button", name="Done").wait_for(timeout=DASHBOARD_LOAD_TIMEOUT)
     return apps
 

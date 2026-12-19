@@ -4,14 +4,12 @@ import pytest
 from panel_tiles import TileGrid
 
 from panel_flowdash.editor import FlowDash
-from panel_flowdash.ui.layout_panel import BAND_EDGES_MARKER, band_edges_css
 from panel_flowdash.ui.tile_bands import (
     AUTOMATIC,
     BASE,
     CUSTOM,
     band_for_width,
     band_labels,
-    band_max_width,
     band_names,
     band_sources,
     band_summary,
@@ -38,13 +36,6 @@ def _custom_layout(n):
 
 
 class TestBandMapping:
-    def test_band_max_width(self):
-        assert band_max_width([1200, 768], "xs") == 768
-        assert band_max_width([1200, 768], "sm") == 1200
-        assert band_max_width([1200, 768], "md") is None
-        assert band_max_width([1200, 768], None) is None
-        assert band_max_width([], "xs") is None
-
     @pytest.mark.parametrize(
         "breakpoints", [[], [768], [768, 1200], [600, 900, 1400], [1, 2, 3, 4, 5, 6]]
     )
@@ -117,15 +108,15 @@ class TestSwitcher:
         assert editor._tile_grid.preview_band == "xs"
         assert not editor.dirty
 
-    async def test_split_follows_the_width_and_layout_tab_keeps_its_band(self, editor):
+    async def test_layout_and_split_share_the_band_but_preview_follows_the_width(self, editor):
         _layout_tab(editor)
         editor._layout_panel.band_select.value = "sm"
         editor.param.update(mode="dashboard", split=True)
+        assert editor._tile_grid.preview_band == "sm"
+        editor._layout_panel.split_preview.value = True
         assert editor._tile_grid.preview_band is None
-        assert "fd-split-preview" in editor._tile_grid.css_classes
         editor.split = False
         assert editor._tile_grid.preview_band == "sm"
-        assert "fd-split-preview" not in editor._tile_grid.css_classes
         assert editor._layout_panel.band_select.value == "sm"
 
     async def test_base_band_follows_the_reference_width(self, editor):
@@ -147,7 +138,7 @@ class TestSwitcher:
         editor = FlowDash({MAP: MapView}, notifications=False, breakpoints=[])
         editor.add_component(MAP)
         editor.mode = "dashboard"
-        assert not editor._layout_panel._bands.visible
+        assert editor._layout_panel.arrange_section not in editor._view_controls.__panel__()
         assert editor._tile_grid.preview_band is None
 
     async def test_loading_a_dashboard_returns_to_the_base_band(self, editor):
@@ -165,41 +156,20 @@ class TestSwitcher:
         editor.editable = True
         assert editor._tile_grid.preview_band == "xs"
 
-    async def test_only_narrower_bands_mark_their_edges(self, editor):
-        def edges():
-            return [
-                s
-                for s in editor._tile_grid.stylesheets
-                if isinstance(s, str) and s.startswith(BAND_EDGES_MARKER)
-            ]
-
+    async def test_screen_width_follows_the_selected_band_and_dashboard(self, editor):
         _layout_tab(editor)
-        assert edges() == []
-        editor._layout_panel.band_select.value = "sm"
-        assert len(edges()) == 1
-        assert "(width > 1200px)" in edges()[0]
-        editor._layout_panel.band_select.value = "xs"
-        assert len(edges()) == 1
-        assert "(width > 768px)" in edges()[0]
-        # The Split tab previews no band, so it has no edges to mark.
-        editor.param.update(mode="dashboard", split=True)
-        assert editor._tile_grid.preview_band is None
-        assert edges() == []
-
-    def test_band_edges_take_only_a_positive_number(self):
-        assert "(width > 768px)" in band_edges_css(768)
-        assert "(width > 767.5px)" in band_edges_css(767.5)
-        for width in (
-            None,
-            "768px) {} :host { background: red; } @container (width > 1",
-            "768",
-            True,
-            0,
-            -10,
-            float("nan"),
-            float("inf"),
-        ):
-            assert band_edges_css(width) == ""
+        panel = editor._layout_panel
+        assert panel.scale.screen_width == 1200
+        editor._tile_grid.breakpoints = [1360, 820]
+        assert panel.scale.screen_width == 1360
+        panel.band_select.value = "sm"
+        assert panel.scale.screen_width == 820
+        editor.split = True
+        assert panel.scale.screen_width == 820
+        panel.band_select.value = "xs"
+        assert panel.scale.screen_width == 360
+        editor.preview = True
+        assert panel.scale.screen_width is None
 
 
 class TestCustomArrangements:
@@ -208,12 +178,12 @@ class TestCustomArrangements:
         panel = editor._layout_panel
         panel.band_select.value = "sm"
         assert not panel.reset_band_button.visible
-        assert "Tablet and Phone follow the Desktop layout" in panel.band_summary.object
+        assert "Tablet and Phone follow the Desktop layout" in panel.band_summary.title
         assert panel.band_hint() == "Width and height set here apply to the Desktop layout."
 
         editor._tile_grid.responsive_layouts = {"sm": _custom_layout(2)}
         assert panel.reset_band_button.visible
-        assert panel.band_summary.object.startswith("Tablet is arranged separately.")
+        assert panel.band_summary.title.startswith("Tablet is arranged separately.")
 
         editor.dirty = False
         panel._on_reset_band(None)
