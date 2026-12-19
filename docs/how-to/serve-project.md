@@ -281,14 +281,19 @@ The host handles the file and decides what goes into the next question.
 `composer_action` accepts a Panel control and appears only in writable chats.
 Either option works on its own. For example, a notice action can call
 `feed.open_inspector(view, title="Source")` without adding a composer button.
+If you set up the controls in `configure_layout`, check `if not feed.chat_configured:`
+first. The hook runs on every navigation, but the controls belong to the session.
 
 The inspector takes the outline's place. Drag the divider or focus it and
 use the arrow keys to resize. In a narrow window the same view opens in a
-modal sheet. Close it with **Close inspector**, Escape inside the view, or
-`feed.close_inspector()`. Pass `on_open(view)` and `on_close()` callbacks to
-`configure_chat` to track replacements and release resources. Leaving the
-chat or ending the session clears the view. Create controls per session and
-check access before showing content, including after any asynchronous work.
+modal sheet. Tap outside the sheet to dismiss it. In either layout, use
+**Close inspector**, press Escape inside the view, or call `feed.close_inspector()`.
+
+With `inspector=True`, pass `on_open(view)` and `on_close()` to `configure_chat`
+to track replacements and release resources. Leaving the chat, ending the
+session or calling `ChatPolicyApp.clear_private_chat()` with a chat policy
+clears the view. Check access before showing content, including after any
+asynchronous work.
 
 `DataChip` also accepts an optional host-defined `kind` and Material `icon`,
 for example `DataChip("may", "May", kind="file", icon="description")`.

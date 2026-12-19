@@ -254,7 +254,7 @@ def test_a_follow_up_stacks_as_a_turn_and_the_outline_lists_the_answers(page):
 
 def _attachments(app, content, route):
     feed = app.editor.explore_feed
-    if feed.inspector is not None:
+    if feed.chat_configured:
         return
     attach = pn.ui.IconButton(icon="attach_file", aria_label="Attach file", margin=0)
 
@@ -299,6 +299,8 @@ def test_chat_inspector_folds_the_outline_and_keeps_the_same_view_on_a_phone(pag
     expect(close).to_be_focused()
     expect(outline).to_be_hidden()
     separator = explore.get_by_role("separator", name="Resize chat")
+    expect(separator).to_have_attribute("aria-valuemin", "10")
+    expect(separator).to_have_attribute("aria-valuemax", "90")
     before = dialog.bounding_box()["width"]
     page.keyboard.press("Shift+Tab")
     expect(separator).to_be_focused()
@@ -341,11 +343,79 @@ def test_chat_inspector_folds_the_outline_and_keeps_the_same_view_on_a_phone(pag
     expect(composer).to_have_value("How much did the North site produce?")
 
 
+def test_replacing_the_inspector_view_keeps_escape_and_returns_to_the_latest_trigger(page):
+    def configure(app, content, route):
+        feed = app.editor.explore_feed
+        if feed.chat_configured:
+            return
+        preview = pn.ui.Button(label="Preview")
+        replace = pn.ui.Button(label="Next page")
+        details = pn.ui.Button(label="Details")
+        preview.on_click(lambda _: feed.open_inspector(replace))
+        replace.on_click(lambda _: feed.open_inspector(pn.ui.Markdown("Page two")))
+        details.on_click(
+            lambda _: feed.open_inspector(pn.ui.Markdown("Paragraph\n\n" * 80 + "File details"))
+        )
+        feed.configure_chat(inspector=True, composer_action=pn.ui.Row(preview, details))
+
+    explore, _ = _serve_chat(page, _note_agent(), configure_layout=configure)
+    preview = explore.get_by_role("button", name="Preview", exact=True)
+    details = explore.get_by_role("button", name="Details", exact=True)
+    close = page.get_by_role("button", name="Close inspector")
+    preview.press("Enter")
+    page.get_by_role("button", name="Next page").press("Enter")
+    expect(page.get_by_text("Page two")).to_be_visible()
+    expect(close).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(preview).to_be_focused()
+
+    preview.press("Enter")
+    expect(close).to_be_focused()
+    details.press("Enter")
+    last = page.get_by_text("File details", exact=True)
+    last.scroll_into_view_if_needed()
+    expect(last).to_be_in_viewport()
+    expect(close).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(details).to_be_focused()
+
+
+def test_inspector_fills_available_height_and_sheet_dismisses_on_backdrop_click(page):
+    def configure(app, content, route):
+        feed = app.editor.explore_feed
+        if feed.chat_configured:
+            return
+        preview = pn.ui.Button(label="Preview")
+        view = pn.ui.Column(sizing_mode="stretch_both", css_classes=["source-view"])
+        preview.on_click(lambda _: feed.open_inspector(view, title="Source"))
+        feed.configure_chat(inspector=True, composer_action=preview)
+
+    explore, _ = _serve_chat(page, _note_agent(), configure_layout=configure)
+    preview = explore.get_by_role("button", name="Preview", exact=True)
+    preview.click()
+    dialog = page.get_by_role("dialog", name="Source")
+    view = dialog.locator(".source-view")
+    expect(dialog).to_be_visible()
+    for width in (1280, 390):
+        page.set_viewport_size({"width": width, "height": 800})
+        expect(dialog).to_have_css("position", "fixed" if width == 390 else "relative")
+        expect(view).to_be_visible()
+        wait_until(
+            lambda: view.bounding_box()["height"] > dialog.bounding_box()["height"] * 0.8,
+            page,
+        )
+    page.mouse.click(100, 40)
+    expect(dialog).to_be_hidden()
+    expect(preview).to_be_focused()
+
+
 def test_retiring_the_session_clears_the_open_inspector(page):
     closed = []
 
     def configure(app, content, route):
         feed = app.editor.explore_feed
+        if feed.chat_configured:
+            return
         end = pn.ui.Button(label="End session")
         end.on_click(lambda _: app._retire_session(notice="Access ended"))
         open_view = pn.ui.Button(label="Inspect")

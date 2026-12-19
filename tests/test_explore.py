@@ -54,6 +54,55 @@ def _feed(editor, runner=None) -> ExploreFeed:
     return feed
 
 
+@pytest.mark.parametrize("callback", ["on_open", "on_close"])
+def test_inspector_callbacks_require_an_inspector(editor, callback):
+    with pytest.raises(ValueError, match="inspector=True"):
+        editor.explore_feed.configure_chat(**{callback: lambda *args: None})
+
+
+def test_empty_chat_configuration_does_not_register_session_callbacks(editor):
+    feed = editor.explore_feed
+    doc, _ = _session_doc()
+    with set_curdoc(doc):
+        feed.configure_chat()
+        feed.configure_chat()
+    assert not doc.session_destroyed_callbacks
+    assert not feed.chat_configured
+
+
+def test_composer_action_is_hidden_in_a_read_only_chat(editor):
+    chat = editor.store.create_asset("alice", "Notes", kind=CHAT_KIND)
+    editor.load(chat.asset_id)
+    feed = _feed(editor, _Runner())
+    assert not feed.chat.readonly
+    editor.read_only = True
+    feed.configure_chat(composer_action=pn.ui.Button(label="Attach"))
+    assert feed.chat.readonly
+    assert not feed.chat.footer_lead
+
+
+@pytest.mark.parametrize("leave", ["hide", "dashboard"])
+def test_inspector_only_opens_and_stays_open_in_a_visible_chat(editor, leave):
+    chat = editor.store.create_asset("alice", "Notes", kind=CHAT_KIND)
+    editor.load(chat.asset_id)
+    feed = _feed(editor, _Runner())
+    opened, closed = [], []
+    feed.configure_chat(
+        inspector=True, on_open=opened.append, on_close=lambda: closed.append(True)
+    )
+    view = pn.ui.Markdown("Excerpt")
+    feed.open_inspector(view)
+    if leave == "hide":
+        feed.shown = False
+    else:
+        editor.new_dashboard("Other")
+    feed.open_inspector(view)
+    assert opened == [view]
+    assert closed == [True]
+    assert not feed.inspector.opened
+    assert not feed.inspector.body.objects
+
+
 def test_inspector_stays_with_its_chat_and_releases_content_on_change(editor):
     first = editor.store.create_asset("alice", "First", kind=CHAT_KIND)
     second = editor.store.create_asset("alice", "Second", kind=CHAT_KIND)
@@ -99,6 +148,7 @@ def test_end_of_session_discards_the_host_controls_and_open_view(editor):
     assert not slot.objects
     assert closed == [True]
     assert feed.inspector is None
+    assert not feed.chat_configured
     assert feed.chat.footer_lead == [feed.scope_chip]
 
 
@@ -106,9 +156,13 @@ def test_action_alone_keeps_the_chat_row_and_only_appears_in_chat(editor):
     feed = _feed(editor, _Runner())
     action = pn.ui.Button(label="Attach")
     feed.configure_chat(composer_action=action)
+    assert feed.chat_configured
+    with pytest.raises(RuntimeError, match="already configured"):
+        feed.configure_chat(inspector=True)
     assert not feed.chat.footer_lead
     chat = editor.store.create_asset("alice", "Notes", kind=CHAT_KIND)
     editor.load(chat.asset_id)
+    feed.open_inspector(pn.ui.Markdown("Ignored"))
     assert feed.inspector is None
     assert feed._chat_row in feed.__panel__().objects
     scope, attachment = feed.chat.footer_lead

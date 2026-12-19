@@ -141,7 +141,7 @@ class ChatPolicyApp(FlowDashApp):
             super()._retire_session(pathname, notice=notice)
 
     def clear_private_chat(self):
-        """Forget pending Home submissions, scope selections and private answers."""
+        """Clear pending Home submissions, scopes, private answers and the chat inspector."""
         if self._chat_turns is None:
             return
         self._home_question = None
@@ -149,6 +149,7 @@ class ChatPolicyApp(FlowDashApp):
         self._chat_turns.scopes.clear()
         feed = self._editor.explore_feed
         feed._offered_chips = None
+        feed.close_inspector()
         if self._open_chat_id():
             feed._sync_scope()
         if self._home_page is not None and self._home_page.ask is not None:

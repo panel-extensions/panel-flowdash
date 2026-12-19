@@ -40,11 +40,19 @@ button {
   flex: 0 0 44px;
   height: 44px;
   border-radius: 50%;
-  font-size: 24px;
+  font-size: var(--fd-title-md);
   border: none;
   background: none;
   color: inherit;
   cursor: pointer;
 }
 button:hover { background: var(--mui-palette-action-hover); }
-.body { overflow: auto; overscroll-behavior: contain; padding: 16px; }
+.body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px;
+}

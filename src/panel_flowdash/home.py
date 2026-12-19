@@ -78,12 +78,12 @@ class DataChip:
             raise ValueError("DataChip.label must be a non-empty string.")
 
     def to_dict(self) -> dict[str, str]:
-        """Return the chip as stored on a chat, without an empty group."""
+        """Return the chip as stored on a chat, omitting unset optional fields."""
         return {k: v for k, v in asdict(self).items() if v is not None}
 
     @classmethod
     def coerce(cls, value: DataChip | t.Mapping[str, t.Any]) -> DataChip:
-        """Return *value*, a chip or a mapping with ``id``, ``label`` and ``group``, as a chip."""
+        """Accept a chip or a mapping with an ``id`` and optional chip fields."""
         if isinstance(value, DataChip):
             return value
         if isinstance(value, t.Mapping):

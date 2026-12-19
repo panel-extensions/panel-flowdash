@@ -311,11 +311,13 @@ class ChatInspector(CompiledJSComponent):
 
     title = param.String(default="", doc="The visible and accessible name of the inspector.")
 
+    _revision = param.Integer(default=0)
+
     _asset_stylesheets = (AssetSheet("chat-inspector"),)
 
     def __init__(self, row, close, **params):
         super().__init__(
-            body=pn.ui.Column(sizing_mode="stretch_width", min_width=0, margin=0),
+            body=pn.ui.Column(sizing_mode="stretch_both", min_width=0, margin=0),
             sizing_mode="stretch_both",
             margin=0,
             **params,
@@ -346,7 +348,7 @@ class ChatInspector(CompiledJSComponent):
             return
         if msg == "close":
             self._close()
-        elif isinstance(msg, int):
+        elif isinstance(msg, int) and not isinstance(msg, bool):
             left = max(10, min(90, msg))
             self.split.sizes = (left, 100 - left)
 

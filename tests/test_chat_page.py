@@ -23,7 +23,13 @@ from panel_flowdash.agent.step_text import (
     summary_parts,
 )
 from panel_flowdash.home import DataChip
-from panel_flowdash.ui.chat_page import ChatBar, ChatOutline, ScopeChip, answers_meta
+from panel_flowdash.ui.chat_page import (
+    ChatBar,
+    ChatInspector,
+    ChatOutline,
+    ScopeChip,
+    answers_meta,
+)
 from panel_flowdash.ui.chat_steps import AnswerChat, Notice, WhatIDid, step_data
 
 STEP_LIST_SOURCE = pathlib.Path(pa_step_list.__file__).with_suffix(".jsx")
@@ -753,6 +759,24 @@ def test_the_outline_lists_answers_and_reports_the_one_picked():
     assert outline.__panel__().visible and outline.list.active == (1,)
     outline.list.active = (0,)
     assert picked == [{"label": "Capacity", "key": "a"}] and outline.active == 0
+
+
+def test_inspector_ignores_messages_after_close_and_bounds_resize_requests():
+    closed = []
+    inspector = ChatInspector(pn.ui.Row(), lambda: closed.append(True))
+    initial = inspector.split.sizes
+    inspector._handle_msg("close")
+    inspector._handle_msg(50)
+    assert not closed
+    assert inspector.split.sizes == initial
+
+    inspector.opened = True
+    inspector._handle_msg(True)
+    assert inspector.split.sizes == initial
+    inspector._handle_msg(-1)
+    assert inspector.split.sizes == (10, 90)
+    inspector._handle_msg(101)
+    assert inspector.split.sizes == (90, 10)
 
 
 def test_the_scope_chip_uses_the_icon_of_a_single_selection():

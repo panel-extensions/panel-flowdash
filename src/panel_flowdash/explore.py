@@ -554,6 +554,11 @@ class ExploreFeed(Viewer):
         )
         feed.param.update(**frame)
 
+    @property
+    def chat_configured(self) -> bool:
+        """Whether this session has an inspector or a composer action."""
+        return self.inspector is not None or self._composer_action is not None
+
     def configure_chat(
         self,
         *,
@@ -570,7 +575,12 @@ class ExploreFeed(Viewer):
         each time it is shown or replaced. *on_close* runs after the view is
         removed, including when leaving the chat or ending the session.
         """
-        if self.inspector is not None or self._composer_action is not None:
+        if not inspector:
+            if on_open is not None or on_close is not None:
+                raise ValueError("on_open and on_close require inspector=True.")
+            if composer_action is None:
+                return
+        if self.chat_configured:
             raise RuntimeError("Chat controls are already configured for this session.")
         if inspector:
             self.inspector = ChatInspector(self._chat_row, self.close_inspector)
@@ -587,7 +597,7 @@ class ExploreFeed(Viewer):
                     feed._end_chat_session()
 
             doc.on_session_destroyed(destroyed)
-        if self._in_chat() and self._chat is not None and not self._chat.readonly:
+        if self._in_chat() and self._chat is not None and not self.chat.readonly:
             self.chat.footer_lead = self._chat_footer()
         if self.shown:
             self.sync()
@@ -603,6 +613,8 @@ class ExploreFeed(Viewer):
         """Show a Panel view beside the current chat, or in a sheet on a narrow screen."""
         if self.inspector is None or not self._in_chat() or not self.shown:
             return
+        if self.inspector.opened:
+            self.inspector._revision += 1
         self.inspector.body.objects = [content]
         self.outline.folded = True
         self.inspector.param.update(title=title, opened=True)
