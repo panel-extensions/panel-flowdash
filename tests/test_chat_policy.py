@@ -3,6 +3,7 @@
 import asyncio
 import inspect
 import json
+from dataclasses import replace
 
 import panel as pn
 import pytest
@@ -20,12 +21,17 @@ from panel_flowdash.agent.chat_policy import (
     ChatRun,
     PrivateAnswer,
     PrivateRun,
+    ProtectedTurns,
+    ResolvedTurn,
 )
-from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND, Permission
+from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND, AssetStore, Permission
 from panel_flowdash.auth import Identity
+from panel_flowdash.editor import export_model
 from panel_flowdash.explore import ExploreFeed
 from panel_flowdash.home import DataChip, chat_scope
 from panel_flowdash.json_store import JSONFolderAssetStore
+from panel_flowdash.turns import AssetTurn
+from panel_flowdash.ui.launcher import chat_answers, chat_question, chat_thumbnail, copy_dashboard
 
 from .test_agent_tools import _app, _results
 from .test_chat_to_dashboard import _agent
@@ -497,3 +503,228 @@ async def test_two_identities_sharing_one_asset_do_not_share_private_answers(mon
     assert alice.started[0].identity.user == "alice" and bob.started[0].identity.user == "bob"
     assert bob.public and CANARY not in repr(bob.public)
     assert first._chat_turns.slots["assistant"].visible
+
+
+class Vault(Host):
+    """The host keeps the verified answer, not the agent's steps or scope labels."""
+
+    def __init__(self):
+        super().__init__()
+        self.records = {}
+        self.requests = []
+        self.lookups = []
+        self.deleted = []
+        self.allowed = True
+        self.reuse = True
+
+    def policy(self, identity):
+        def save(ref, run, answer):
+            self.records[ref] = (identity.user, run.question, answer.text)
+            return True
+
+        def lookup(ref, followup):
+            self.lookups.append((ref, identity.user, followup))
+            user, question, text = self.records[ref]
+            if self.allowed and user == identity.user:
+                return ResolvedTurn(ref, question, PrivateAnswer(text))
+            return None
+
+        def delete(ref):
+            if self.records[ref][0] == identity.user:
+                self.deleted.append(ref)
+                del self.records[ref]
+
+        return ChatPolicy(
+            self.begin, self.final, self.cleanup, ProtectedTurns("mock.v1", save, lookup, delete)
+        )
+
+    def begin(self, run):
+        decision = super().begin(run)
+        if decision is PUBLIC:
+            return PUBLIC
+        return replace(decision, reuse=self.reuse)
+
+    def final(self, run, text):
+        if run.question == "Follow up":
+            return PrivateAnswer("Follow-up result")
+        return PrivateAnswer(f"Verified yield: **42 MWh** ({CANARY})", save=True)
+
+    async def stream(self, messages, info):
+        self.requests.append(messages.copy())
+        if "Follow up" in str(messages[-1]):
+            yield "Follow-up result"
+            return
+        async for part in super().stream(messages, info):
+            yield part
+
+
+async def _save_protected(store, monkeypatch, host):
+    chat = store.create_asset("alice", "Notes", kind=CHAT_KIND)
+    app = _open(monkeypatch, store, host, chat.asset_id)
+    feed = app._editor.explore_feed
+    feed._set_scope([CHIP])
+    await feed.runner.run(f"Question and title {CANARY}")
+    assert app._chat_turns.slots["explore"][1].object == "Private"
+    _assert_clean(app, feed.runner)
+    return chat.asset_id
+
+
+@pytest.mark.parametrize("backend", ["json", "sqlite"])
+async def test_protected_chat_saves_only_a_reference_and_rechecks_context(
+    backend, tmp_path, monkeypatch
+):
+    def open_store():
+        if backend == "json":
+            return JSONFolderAssetStore(tmp_path)
+        return AssetStore(tmp_path / "test.db")
+
+    host = Vault()
+    chat_id = await _save_protected(open_store(), monkeypatch, host)
+    store = open_store()
+    saved = store._load_any(chat_id)
+    (ref,) = host.records
+    (turn,) = saved.turns
+    assert ref.chat_id == chat_id and ref.run_id == host.started[0].run_id == turn.id
+    assert ref.key.startswith("mock.v1:") and turn.protected == ref.key
+    assert set(turn.to_dict()) == {"id", "protected", "actor", "at"}
+    assert saved.title == chat_question(saved) == "Notes" and not chat_scope(saved)
+    assert not chat_answers(saved) and CANARY not in repr(chat_thumbnail(saved))
+    assert CANARY not in repr(store.list_assets("alice", CHAT_KIND))
+    for questions in (True, False):
+        assert CANARY not in repr(export_model(saved, questions=questions))
+    assert all(
+        CANARY.encode() not in path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()
+    )
+    # Outside a live browser session even an installed host cannot render an export.
+    app = _open(monkeypatch, store, host, chat_id)
+    feed = app._editor.explore_feed
+    feed.shown = True
+    assert feed._protected[0].object == "Private answer unavailable"
+    assert not host.lookups
+    await feed.runner.run("public question")
+    assert not host.lookups and CANARY not in repr(host.public)
+    assert store._load_any(chat_id).turns == [turn]
+    assert not feed.explorations.editor.turns
+    host.requests.clear()
+    await feed.runner.run("Follow up")
+    assert host.lookups == [(ref, "alice", host.started[-1])]
+    history = repr(host.requests[0])
+    assert f"Question and title {CANARY}" in history and "Verified yield" in history
+    assert "Draft" not in history and "Evidence" not in history and ref.key not in history
+    _assert_clean(app, feed.runner)
+    host.allowed = False
+    host.requests.clear()
+    await feed.runner.run("Follow up")
+    assert len(host.lookups) == 2 and CANARY not in repr(host.requests[0])
+    _assert_clean(app, feed.runner)
+
+
+@pytest.mark.parametrize(
+    "case", ["owner", "chat", "run", "namespace", "deleted", "stale", "opt-out"]
+)
+async def test_an_unexpected_record_cannot_supply_history(monkeypatch, case):
+    store, host = MemoryAssetStore(), Vault()
+    chat_id = await _save_protected(store, monkeypatch, host)
+    (ref,) = host.records
+    chat = store._load_any(chat_id)
+    user = "alice"
+    if case == "owner":
+        user = "bob"
+        assert store.set_owner(chat_id, user)
+    elif case == "chat":
+        copy = copy_dashboard(store, chat, user, "Copy")
+        assert CANARY not in repr(copy.to_dict())
+        chat_id = copy.asset_id
+    elif case in ("namespace", "run"):
+        if case == "namespace":
+            chat.turns[0].protected = ref.key.replace("mock", "other")
+        else:
+            chat.turns[0].id = "explore-" + "0" * 16
+        store.save_asset(chat)
+    elif case == "deleted":
+        host.records.clear()
+    elif case == "opt-out":
+        host.reuse = False
+    app = _open(monkeypatch, store, host, chat_id, user=user)
+    if case == "stale":
+        policy = app._chat_turns.policy
+        stale = ResolvedTurn(ref, CANARY, PrivateAnswer(CANARY))
+        app._chat_turns.policy = replace(
+            policy, protected=replace(policy.protected, resolve=lambda *_: stale)
+        )
+    host.requests.clear()
+    await app._agent_session.explore_runner.run("Follow up")
+    assert CANARY not in repr(host.requests[0])
+    if case in ("namespace", "opt-out"):
+        assert not host.lookups
+
+
+async def test_without_an_agent_the_feed_shows_only_an_inert_marker(monkeypatch):
+    store, host = MemoryAssetStore(), Vault()
+    chat_id = await _save_protected(store, monkeypatch, host)
+    app = _app(store, monkeypatch, agent=False, chats=True)
+    app._load_dashboard_sync(chat_id)
+    feed = app._editor.explore_feed
+    feed.shown = True
+    assert feed.runner is None and feed._protected[0].object == "Private answer unavailable"
+    assert CANARY not in repr(feed.state.events) and not host.lookups
+
+
+async def test_late_context_resolution_after_revocation_never_starts_a_model(monkeypatch):
+    store, host = MemoryAssetStore(), Vault()
+    chat_id = await _save_protected(store, monkeypatch, host)
+    app = _open(monkeypatch, store, host, chat_id)
+    started = asyncio.Event()
+
+    async def late(ref, followup):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            return ResolvedTurn(ref, CANARY, PrivateAnswer(CANARY))
+
+    policy = app._chat_turns.policy
+    app._chat_turns.policy = replace(policy, protected=replace(policy.protected, resolve=late))
+    host.requests.clear()
+    task = asyncio.create_task(app._agent_session.explore_runner.run("Follow up"))
+    await asyncio.wait_for(started.wait(), 5)
+    app.clear_private_chat()
+    await task
+    assert not host.requests and not app._chat_turns.slots["explore"].visible
+
+
+async def test_delete_notifies_host_only_after_removing_the_chat(monkeypatch):
+    store, host = MemoryAssetStore(), Vault()
+    chat_id = await _save_protected(store, monkeypatch, host)
+    (ref,) = host.records
+    app = _open(monkeypatch, store, host, chat_id)
+    monkeypatch.setattr(app, "_navigate_to", lambda path: None)
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "delete_asset", lambda *_: False)
+        assert not app._delete_dashboard(chat_id) and not host.deleted
+    assert app._delete_dashboard(chat_id)
+    assert host.deleted == [ref] and not host.records
+
+
+@pytest.mark.parametrize(
+    "extra", [{"question": CANARY}, {"summary": CANARY}, {"protected": {"title": CANARY}}]
+)
+def test_a_malformed_marker_never_becomes_a_public_turn(extra):
+    marker = AssetTurn.protected_turn("explore-" + "0" * 16, "mock.v1:" + "1" * 32)
+    loaded = AssetTurn.from_dict({**marker.to_dict(), **extra})
+    assert loaded.protected == "" and CANARY not in repr(loaded.to_dict())
+
+
+async def test_asset_write_failure_releases_the_private_record(monkeypatch, caplog):
+    store, host = MemoryAssetStore(), Vault()
+    chat = store.create_asset("alice", "Notes", kind=CHAT_KIND)
+    app = _open(monkeypatch, store, host, chat.asset_id)
+
+    def fail(_):
+        raise RuntimeError(CANARY)
+
+    monkeypatch.setattr(store, "save_asset", fail)
+    await app._agent_session.explore_runner.run(CANARY)
+    assert len(host.deleted) == 1 and not host.records and CANARY not in caplog.text
+    assert app._chat_turns.slots["explore"][1].object == "Private · Not saved"
+    assert not store._load_any(chat.asset_id).turns

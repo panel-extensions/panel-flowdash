@@ -178,10 +178,15 @@ class Exploration:
         self.own_runs: set[str] = set()
         #: False when the chat's stored answers could not be loaded, so they are never overwritten.
         self.restored = True
+        self.protected_count = 0
         try:
             stored = self._stored_chat() if self.chat else None
             if stored is not None:
                 model = stored
+                # The agent's scratch editor and its tools see only public turns.
+                self.protected_count = len(stored.protected_turns())
+                if self.protected_count:
+                    model.turns = [turn for turn in stored.turns if turn.protected is None]
                 self.stored_runs = {turn.run for turn in stored.turns if turn.run}
             else:
                 model = source.to_model()
@@ -1948,7 +1953,11 @@ def _merge_chat_graph(answers: AssetModel, stored: AssetModel, known: set[str]):
     made it, or such a node reads it and *answers* has no node by its name.
     A kept node whose name *answers* already uses is renamed.
     """
-    foreign = [turn for turn in stored.turns if turn.run and turn.run not in known]
+    foreign = [
+        turn
+        for turn in stored.turns
+        if turn.protected is not None or (turn.run and turn.run not in known)
+    ]
     if not foreign:
         return
     origins = {turn.id for turn in foreign}
