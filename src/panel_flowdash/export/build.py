@@ -606,7 +606,7 @@ class _ViewReader:
                 variant = str(getattr(obj, "variant", "") or "")
                 self.text(clean_markdown(value), strong=variant in _HEADING_VARIANTS)
             return
-        if isinstance(obj, (pn.ui.Markdown, pn.ui.Alert)):
+        if isinstance(obj, pn.ui.Markdown):
             if isinstance(obj.object, str):
                 self.text(clean_markdown(obj.object))
             return
@@ -623,6 +623,9 @@ class _ViewReader:
         if inner is not None:
             self.read(inner, depth + 1)
             return
+        if isinstance(obj, pn.ui.Alert):
+            self.text(markdown_text(obj.title), strong=True)
+            self.text(clean_markdown(obj.object))
         objects = getattr(obj, "objects", None)
         if isinstance(obj, (pn.ui.layout.Panel, pn.ui.layout.ListLike)) and isinstance(
             objects, list

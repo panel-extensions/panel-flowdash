@@ -2986,7 +2986,6 @@ class FlowDashApp(Viewer):
             f"**{err_name}**: {escape_markdown(error_text(exc))}\n<hr>\n"
             f"<pre> {escape_html(redact_secrets(traceback.format_exc()))}</pre>\n",
             severity="error",
-            styles={"color": "black"},
         )
 
     async def _render_section_view(self, section: SidebarSection, subpath: str):

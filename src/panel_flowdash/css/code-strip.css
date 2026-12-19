@@ -1,4 +1,6 @@
-:host { align-items: center; flex-wrap: nowrap; padding: 0 0 0 16px; box-sizing: border-box;
+.MuiBox-root { align-items: center; flex-wrap: nowrap; }
+.MuiBox-root > .child-wrapper > * { align-self: auto; }
+:host { padding: 0 0 0 16px; box-sizing: border-box;
   border-bottom: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
   background: var(--mui-palette-background-paper, #fff); }
 :host { flex: none !important; }

@@ -33,7 +33,7 @@ from panel_flowdash.export import (
     table_block,
     write,
 )
-from panel_flowdash.export.build import PENDING_TEXT, RESTRICTED_TEXT
+from panel_flowdash.export.build import PENDING_TEXT, RESTRICTED_TEXT, _ViewReader
 from panel_flowdash.node_actions import Provenance
 from panel_flowdash.ui.report_view import BLOCK_HEIGHT
 from panel_flowdash.ui.tile_layout import update_tile
@@ -305,6 +305,19 @@ class TestDocument:
         assert table.rows[2] == ["R2", "2,001", "Credentials"]
         assert vault.node == "vault" and not isinstance(vault, Placeholder)
         assert Heading("Own heading", 2) in rest and Text("Rows up to 50", node="own") in rest
+
+    def test_alerts_include_the_title_message_and_visible_children(self):
+        reader = _ViewReader(ExportContext())
+        reader.read(pn.ui.Alert(object="Saved"))
+        reader.read(
+            pn.ui.Alert(
+                pn.ui.Markdown("Missing input"),
+                pn.ui.Markdown("Hidden", visible=False),
+                title="Warning",
+            )
+        )
+        reader.flush()
+        assert reader.blocks == [Text("Saved\n\n**Warning**\n\nMissing input")]
 
     def test_charts_are_drawn_only_as_the_format_needs(self, editor):
         chart = next(b for b in build_document(editor, "html").walk() if isinstance(b, Chart))

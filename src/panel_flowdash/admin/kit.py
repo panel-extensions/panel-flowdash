@@ -80,9 +80,15 @@ EDGE_BUTTON_SX = {"minWidth": 0, "px": f"{EDGE_INSET}px"}
 def toolbar(*objects, **params) -> pn.ui.Row:
     """Return a row of *objects* centred on one line, wrapping when it runs out of room."""
     styles = dict(params.pop("styles", {}))
-    sx = {"alignItems": "center", "flexWrap": styles.pop("flex-wrap", "wrap")}
+    sx = {
+        "alignItems": styles.pop("align-items", "center"),
+        "flexWrap": styles.pop("flex-wrap", "wrap"),
+    }
     if "gap" in styles:
         sx["gap"] = styles.pop("gap")
+    if "justify-content" in styles:
+        sx["justifyContent"] = styles.pop("justify-content")
+    sx.update(params.pop("sx", {}))
     params.setdefault("margin", 0)
     params.setdefault("sizing_mode", "stretch_width")
     # Panel otherwise infers min_width as the sum of the children's widths, which stops flex-wrap from wrapping.

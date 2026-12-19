@@ -852,12 +852,7 @@ class AISettings(Viewer):
             foot,
             margin=0,
             sizing_mode="stretch_width",
-            styles={
-                "height": "100vh",
-                "display": "flex",
-                "flex-direction": "column",
-                "box-sizing": "border-box",
-            },
+            styles={"height": "100vh", "box-sizing": "border-box"},
             css_classes=["flowdash-admin-model-drawer"],
         )
         self._drawer = pn.ui.Drawer(
