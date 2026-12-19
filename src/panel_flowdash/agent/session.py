@@ -314,6 +314,7 @@ class AgentSession:
         composer = self.drawer.chat.feed.active_widget
         composer.stylesheets = [*composer.stylesheets, stylesheet("composer")]
         _overlay_resize_handle(self.drawer)
+        editor.explore_feed.chat_turns = self.chat_turns
         if self.explore_runner is not None:
             if explore_models is not None:
                 # Explore is offered other models than the assistant, so it keeps its own pick.
@@ -399,7 +400,6 @@ class AgentSession:
         self._place_notice(self.wait_notice)
         if self.chat_turns:
             self._place_notice(self.chat_turns.slots["assistant"])
-            editor.explore_feed.chat_turns = self.chat_turns
             for runner in self.runners:
                 runner.param.watch(self.chat_turns.clear, "model")
         approvals = ApprovalQueue(self.insert_runner.state)

@@ -92,3 +92,39 @@ def test_only_the_verified_answer_reaches_the_browser(page, monkeypatch, surface
     expect(slot.locator("img")).to_have_count(0)
     expect(footer).to_have_count(0)
     assert frames and CANARY not in repr(frames)
+
+
+def test_ending_the_session_discards_a_displayed_private_answer(page, monkeypatch):
+    apps = []
+    host = Host()
+
+    def verify(run, text):
+        end = pn.ui.Button(label="End session")
+        end.on_click(lambda _: apps[0]._retire_session(notice="Access ended"))
+        return PrivateAnswer("Verified result", end)
+
+    host.final = verify
+    agent = Agent(FunctionModel(stream_function=host.stream))
+    monkeypatch.setattr("tests.ui.test_ui_shell.FlowDashApp", ChatPolicyApp)
+    store = MemoryAssetStore()
+    chat = store.create_asset(resolve_identity().user, "Notes", kind=CHAT_KIND)
+    _serve_app(
+        page,
+        store,
+        f"/asset/{chat.asset_id}",
+        apps,
+        agent=agent,
+        explore_agent=agent,
+        chats=True,
+        chat_policy=host.policy,
+    )
+    composer = page.locator(".flowdash-explore textarea").first
+    expect(composer).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    composer.fill("How much?")
+    composer.press("Enter")
+    answer = page.get_by_text("Verified result")
+    expect(answer).to_be_visible(timeout=AGENT_RUN_TIMEOUT)
+    page.get_by_role("button", name="End session").click()
+    expect(page.get_by_text("Access ended")).to_be_visible()
+    expect(answer).to_have_count(0)
+    assert not apps[0]._chat_turns.slots["explore"].objects

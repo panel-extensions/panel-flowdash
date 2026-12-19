@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import typing as t
 from dataclasses import dataclass, field
 
@@ -20,6 +21,9 @@ from panel_flowdash.ui.chat_page import READING_WIDTH
 
 if t.TYPE_CHECKING:
     from panel_flowdash.auth import Identity
+
+
+__all__ = ["PUBLIC", "ChatPolicy", "ChatPolicyApp", "ChatRun", "PrivateAnswer", "PrivateRun"]
 
 
 #: Return from ``begin`` to use the normal tools, history and persistence.
@@ -108,9 +112,10 @@ class ChatPolicyApp(FlowDashApp):
     refused. The host must authorize its tools, avoid logging evidence and
     construct the view itself. Never convert model output to actions or HTML.
 
-    Only the last private answer on each surface is shown. Call
-    ``clear_private_chat()`` on revocation or identity change; start a new
-    session for a different identity. Scope, model and workspace changes
+    Only the last private answer on each surface is shown. Retiring the
+    session clears private answers and cancels active runs. Call
+    ``clear_private_chat()`` when the host revokes access to data, and start
+    a new session for a different identity. Scope, model and workspace changes
     discard the view and cancel verification. Reloading cannot restore it.
     """
 
@@ -127,6 +132,14 @@ class ChatPolicyApp(FlowDashApp):
             self._chat_turns = ChatTurns(self.chat_policy(self._identity), self._identity)
         return super()._build_agent_session()
 
+    def _retire_session(self, pathname: str | None = None, *, notice: str | None = None):
+        if self._access_ended:
+            return
+        try:
+            self.clear_private_chat()
+        finally:
+            super()._retire_session(pathname, notice=notice)
+
     def clear_private_chat(self):
         """Forget pending Home submissions, scope selections and private answers."""
         if self._chat_turns is None:
@@ -138,11 +151,19 @@ class ChatPolicyApp(FlowDashApp):
         feed._offered_chips = None
         if self._open_chat_id():
             feed._sync_scope()
+        if self._home_page is not None and self._home_page.ask is not None:
+            self._home_page.ask.load_chips()
+            self._home_page.ask.reset()
 
     def _ask_from_home(self, question, chips=(), model_id=None):
         if self._chat_turns is None:
             return super()._ask_from_home(question, chips, model_id)
-        if not question.strip() or not self._kind_on(CHAT_KIND) or not self._can_ask():
+        if (
+            self._access_ended
+            or not question.strip()
+            or not self._kind_on(CHAT_KIND)
+            or not self._can_ask()
+        ):
             return False
         # Home creates the asset before there is a run to classify.
         try:
@@ -166,7 +187,7 @@ class ChatPolicyApp(FlowDashApp):
         if feed.runner is None or self._editor.read_only:
             self._home_question = None
             return
-        if pending[2]:
+        if pending[2] and "model_id" in feed.chat.param:
             feed.chat.model_id = pending[2]
 
         async def submit():
@@ -231,16 +252,23 @@ class ChatTurns:
     async def dispatch(self, runner, prompt, answering, kwargs):
         session = runner._session
         app = session.app
+        if app._access_ended:
+            runner._last_refusal = "Ask is not available."
+            return None
+        if app._identity != self.identity:
+            app.clear_private_chat()
+            runner._last_refusal = "Reopen Ask after changing identity."
+            app._notify("error", runner._last_refusal)
+            return None
+        if not isinstance(prompt, str):
+            runner._last_refusal = "Ask requires a text question."
+            app._notify("error", runner._last_refusal)
+            return None
         surface = runner.deps.surface
         target = kwargs.get("model", runner.model)
         if target is None:
             target = session.running_model(runner._surface, runner.agent)
         model_id, options, note = session.plan_request(target, runner._surface)
-        if app._identity != self.identity:
-            self.clear()
-            self.scopes.clear()
-            app._notify("error", "Reopen Ask after changing identity.")
-            return None
         if (note and not model_id) or not app._assistant_still_allowed():
             runner._last_refusal = "Ask is not available."
             app._notify("error", runner._last_refusal)
@@ -263,7 +291,13 @@ class ChatTurns:
             if decision is PUBLIC:
                 runner.deps.public_scope = run.scope
                 kwargs["run_id"] = run.run_id
-                return await runner._run_request(prompt, answering, kwargs)
+                try:
+                    return await runner._run_request(prompt, answering, kwargs)
+                finally:
+                    runner.deps.public_scope = ()
+            if inspect.iscoroutine(decision):
+                decision.close()
+                raise TypeError("ChatPolicy.begin must be synchronous.")
             if not isinstance(decision, PrivateRun) or slot is None or answering is not None:
                 raise PermissionError
             if note:
@@ -291,6 +325,17 @@ class ChatTurns:
         session = runner._session
         app = session.app
         task = asyncio.current_task()
+
+        def still_allowed():
+            return (
+                self._active.get(run.surface) is task
+                and not app._access_ended
+                and run.identity == app._identity
+                and run.chat_id == session._workspace
+                and run.scope == self.scope(app._current_dashboard)
+                and app._assistant_still_allowed()
+            )
+
         question = untrusted_markdown(
             run.question,
             sizing_mode="stretch_width",
@@ -334,16 +379,10 @@ class ChatTurns:
                         output = event.result.output
             if not isinstance(output, str):
                 raise ValueError
-            if self._active.get(run.surface) is not task or run.identity != app._identity:
+            if not still_allowed():
                 return
             answer = await resolve(self.policy.final(run, output))
-            if (
-                self._active.get(run.surface) is not task
-                or run.identity != app._identity
-                or run.chat_id != session._workspace
-                or run.scope != self.scope(app._current_dashboard)
-                or not app._assistant_still_allowed()
-            ):
+            if not still_allowed():
                 return
             if not isinstance(answer, PrivateAnswer) or not isinstance(answer.text, str):
                 raise ValueError

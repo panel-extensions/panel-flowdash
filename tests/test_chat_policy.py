@@ -1,6 +1,7 @@
 """Private turns never become ordinary messages, even temporarily."""
 
 import asyncio
+import inspect
 import json
 
 import panel as pn
@@ -20,12 +21,14 @@ from panel_flowdash.agent.chat_policy import (
     PrivateAnswer,
     PrivateRun,
 )
-from panel_flowdash.asset_store import CHAT_KIND
+from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND, Permission
 from panel_flowdash.auth import Identity
-from panel_flowdash.home import DataChip
+from panel_flowdash.explore import ExploreFeed
+from panel_flowdash.home import DataChip, chat_scope
 from panel_flowdash.json_store import JSONFolderAssetStore
 
 from .test_agent_tools import _app, _results
+from .test_chat_to_dashboard import _agent
 
 CANARY = "private-canary-0ef41"
 CHIP = DataChip("selected", f"Scope {CANARY}")
@@ -193,25 +196,50 @@ async def test_cancelling_a_stream_discards_the_draft_before_verification(monkey
     _assert_clean(app, runner)
 
 
-async def test_a_public_run_keeps_its_scope_when_the_next_selection_is_private(monkeypatch):
+@pytest.mark.parametrize("question", ["public question", CANARY])
+async def test_a_busy_chat_never_queues_a_question_under_a_new_scope(monkeypatch, question):
+    streaming = asyncio.Event()
+    release = asyncio.Event()
+
+    async def stream(messages, info):
+        yield "Draft"
+        streaming.set()
+        await release.wait()
+        yield " answer"
+
     host = Host()
+    host.stream = stream
     store = MemoryAssetStore()
     chat = store.create_asset("alice", "Notes", kind=CHAT_KIND)
     app = _open(monkeypatch, store, host, chat.asset_id)
     feed = app._editor.explore_feed
     normal = DataChip("table", "table")
     feed._set_scope([normal])
-    await feed.runner.run("public question")
-    feed._set_scope([CHIP])
-    assert feed.runner.deps.scope == [normal]
-    await feed.runner.run(CANARY)
-    assert host.started[-1].scope == (CHIP,)
-    assert host.calls and host.finished
-    assert host.cleaned == host.started
+    task = asyncio.create_task(feed.runner.run(question))
+    try:
+        await asyncio.wait_for(streaming.wait(), 10)
+        await feed.runner.run("second")
+        await feed.chat.submit("third")
+        assert feed.chat.queued is None
+        if question == "public question":
+            assert feed.chat.state.running
+            feed._set_scope([CHIP])
+            assert feed.runner.deps.scope == [normal]
+    finally:
+        release.set()
+        await task
+    assert [run.question for run in host.started] == [question]
+    assert feed.runner.deps.scope == []
+    if question == "public question":
+        await feed.runner.run(CANARY)
+        assert host.started[-1].scope == (CHIP,)
+    assert host.finished and host.cleaned == host.started
     _assert_clean(app, feed.runner)
 
 
-@pytest.mark.parametrize("stop", ["cancel", "scope", "identity", "workspace", "model"])
+@pytest.mark.parametrize(
+    "stop", ["cancel", "scope", "identity", "workspace", "permission", "retire", "model"]
+)
 async def test_late_verification_cannot_restore_an_invalidated_turn(monkeypatch, stop):
     started = asyncio.Event()
     release = asyncio.Event()
@@ -243,6 +271,10 @@ async def test_late_verification_cannot_restore_an_invalidated_turn(monkeypatch,
         app._identity = Identity(user="bob")
     elif stop == "workspace":
         app._load_dashboard_sync(store.create_asset("alice", "Next").asset_id)
+    elif stop == "permission":
+        monkeypatch.setattr(app, "_assistant_still_allowed", lambda: False)
+    elif stop == "retire":
+        app._retire_session()
     else:
         runner.model = "test"
     release.set()
@@ -252,7 +284,9 @@ async def test_late_verification_cannot_restore_an_invalidated_turn(monkeypatch,
     _assert_clean(app, runner)
 
 
-@pytest.mark.parametrize("fail", ["begin", "model", "final", "view", "approval", "deny"])
+@pytest.mark.parametrize(
+    "fail", ["begin", "model", "final", "view", "approval", "deny", "decline", "cleanup"]
+)
 async def test_private_failures_are_inert_and_do_not_log_the_evidence(monkeypatch, caplog, fail):
     def error(*args):
         raise RuntimeError(CANARY)
@@ -274,6 +308,15 @@ async def test_private_failures_are_inert_and_do_not_log_the_evidence(monkeypatc
         host.final = lambda *_: PrivateAnswer("wrong", {"action": "save_dashboard"})
     elif fail == "deny":
         host.begin = lambda run: None
+    elif fail == "decline":
+        host.final = lambda *_: None
+    elif fail == "cleanup":
+
+        def cleanup(run):
+            host.cleaned.append(run)
+            raise RuntimeError(CANARY)
+
+        host.cleanup = cleanup
     rules = ["lookup"] if fail == "approval" else []
     app = _open(monkeypatch, store, host, asset.asset_id, agent_approval_rules=rules)
     runner = app._agent_session.explore_runner
@@ -283,5 +326,174 @@ async def test_private_failures_are_inert_and_do_not_log_the_evidence(monkeypatc
     assert not runner.state.runs and not host.public
     if fail in ("deny", "approval", "begin"):
         assert not host.calls
+    if fail == "cleanup":
+        assert host.finished
     assert CANARY not in caplog.text
     _assert_clean(app, runner)
+
+
+async def test_retirement_cancels_the_stream_and_clears_all_private_state(monkeypatch):
+    streaming = asyncio.Event()
+
+    async def stream(messages, info):
+        yield "draft"
+        if "waiting" in str(messages[-1]):
+            streaming.set()
+            await asyncio.Event().wait()
+
+    store = MemoryAssetStore()
+    chat = store.create_asset("alice", "Notes", kind=CHAT_KIND)
+    host = Host()
+    host.stream = stream
+    app = _open(monkeypatch, store, host, chat.asset_id)
+    session = app._agent_session
+    app._editor.explore_feed._set_scope([CHIP])
+    await session.runner.run(CANARY)
+    assert session.chat_turns.slots["assistant"].visible
+    runner = session.explore_runner
+    task = asyncio.create_task(runner.run("waiting"))
+    await asyncio.wait_for(streaming.wait(), 10)
+    app._home_question = (chat.asset_id, CANARY, None)
+    app._retire_session("/no-access")
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 2)
+    assert app._access_ended and app._home_question is None
+    assert not session.chat_turns.scopes
+    assert all(not slot.visible and not slot.objects for slot in session.chat_turns.slots.values())
+    assert not app._ask_from_home("another question")
+    await runner.run("another question")
+    assert runner._last_refusal and len(host.started) == 2
+    assert len(host.finished) == 1 and host.cleaned == host.started
+
+
+async def test_permission_lost_during_streaming_skips_verification(monkeypatch):
+    async def stream(messages, info):
+        yield "draft"
+        monkeypatch.setattr(app, "_assistant_still_allowed", lambda: False)
+        yield CANARY
+
+    host = Host()
+    host.stream = stream
+    app = _open(monkeypatch, MemoryAssetStore(), host)
+    await app._agent_session.runner.run(CANARY)
+    assert host.started and host.cleaned == host.started and not host.finished
+    assert not app._chat_turns.slots["assistant"].objects
+
+
+def test_clearing_private_chat_refreshes_home_after_scope_revocation(monkeypatch):
+    offered = [CHIP, DataChip("table", "table")]
+    app = _open(monkeypatch, MemoryAssetStore(), Host(), data_chips=lambda _: offered)
+    ask = app._home_content("/").ask
+    ask.pick([CHIP.id])
+    monkeypatch.setattr(app, "_navigate_to", lambda path: None)
+    assert ask.ask(CANARY) and ask.composer.disabled
+    offered.remove(CHIP)
+    app.clear_private_chat()
+    assert CHIP not in ask.chips and CHIP.id not in ask.selected
+    assert not ask.composer.disabled and app._home_question is None
+
+
+@pytest.mark.parametrize("case", ["insert", "pending", "identity"])
+async def test_private_report_requests_are_refused_not_completed(monkeypatch, case):
+    store = MemoryAssetStore()
+    report = store.create_asset("alice", "Notes", kind=REPORT_KIND)
+    host = Host()
+    app = _open(monkeypatch, store, host, report.asset_id)
+    session = app._agent_session
+    if case == "pending":
+        turn = app._editor.ask_in_report("Question")
+        session.run_pending(turn)
+        await asyncio.wait_for(host.done.wait(), 10)
+        assert session.runner._last_refusal
+        assert not app._editor.running_pending
+        assert app._editor.turns[0].status == "pending"
+    else:
+        if case == "identity":
+            app._identity = Identity(user="bob")
+        result = asyncio.get_running_loop().create_future()
+        session.ask_report(
+            CANARY, 0, on_error=result.set_result, on_done=lambda: result.set_result(None)
+        )
+        assert await asyncio.wait_for(result, 10)
+    assert len(host.started) == (0 if case == "identity" else 1)
+    assert host.cleaned == host.started and not host.calls and not host.finished
+    assert not session.chat_turns.slots["assistant"].objects
+
+
+@pytest.mark.parametrize("prompt", [None, [CANARY]])
+async def test_policy_requires_text_before_begin(monkeypatch, prompt):
+    host = Host()
+    app = _open(monkeypatch, MemoryAssetStore(), host)
+    runner = app._agent_session.runner
+    await runner.run(prompt)
+    assert runner._last_refusal and not host.started
+
+
+async def test_coroutine_returned_by_begin_is_closed_and_refused(monkeypatch):
+    async def begin(run):
+        return PUBLIC
+
+    host = Host()
+    decision = begin(None)
+    host.begin = lambda run: decision
+    app = _open(monkeypatch, MemoryAssetStore(), host)
+    runner = app._agent_session.runner
+    try:
+        await runner.run(CANARY)
+        assert runner._last_refusal and len(host.cleaned) == 1
+        assert inspect.getcoroutinestate(decision) == inspect.CORO_CLOSED
+    finally:
+        decision.close()
+
+
+async def test_no_policy_keeps_the_home_title_scope_and_saved_history(monkeypatch):
+    store = MemoryAssetStore()
+    monkeypatch.setattr("tests.test_agent_tools.FlowDashApp", ChatPolicyApp)
+    agent = _agent(("add_node", {"component": "T/number", "name": "n"}))
+    app = _app(
+        store, monkeypatch, agent=agent, explore_agent=agent, home="explore", chat_policy=None
+    )
+    monkeypatch.setattr(app, "_navigate_to", lambda path: None)
+    assert app._ask_from_home("How many?", [CHIP])
+    (chat,) = store.list_assets("alice", CHAT_KIND)
+    other = _app(
+        store, monkeypatch, agent=agent, explore_agent=agent, home="explore", chat_policy=None
+    )
+    other._load_dashboard_sync(chat.asset_id)
+    runner = other._agent_session.explore_runner
+    await runner.run("Show the number")
+    saved = store._load_any(chat.asset_id)
+    assert saved.title == "How many?" and chat_scope(saved) == [CHIP]
+    assert [turn.question for turn in saved.turns] == ["Show the number"]
+    assert "Show the number" in repr(runner.messages)
+
+
+def test_already_visible_feed_mounts_the_private_slot_on_attach(monkeypatch):
+    attach = ExploreFeed.attach
+    mounted = []
+
+    def attach_while_shown(feed, runner, **kwargs):
+        feed.shown = True
+        attach(feed, runner, **kwargs)
+        mounted.extend(feed._layout.objects)
+
+    monkeypatch.setattr(ExploreFeed, "attach", attach_while_shown)
+    app = _open(monkeypatch, MemoryAssetStore(), Host())
+    assert app._chat_turns.slots["explore"] in mounted
+
+
+async def test_two_identities_sharing_one_asset_do_not_share_private_answers(monkeypatch):
+    store = MemoryAssetStore()
+    shared = store.create_asset("alice", "Notes")
+    shared.permission = Permission(allow_edit_users=frozenset({"bob"}))
+    store.save_asset(shared)
+    alice, bob = Host(), Host()
+    first = _open(monkeypatch, store, alice, shared.asset_id)
+    await first._agent_session.runner.run(CANARY)
+    second = _open(monkeypatch, store, bob, shared.asset_id, user="bob")
+    assert second._current_dashboard.asset_id == shared.asset_id
+    assert not second._chat_turns.slots["assistant"].objects
+    await second._agent_session.runner.run("public question")
+    assert alice.started[0].identity.user == "alice" and bob.started[0].identity.user == "bob"
+    assert bob.public and CANARY not in repr(bob.public)
+    assert first._chat_turns.slots["assistant"].visible
