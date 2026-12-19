@@ -6359,6 +6359,8 @@ class FlowDash(Viewer):
         prefs.edit_views = {**prefs.edit_views, self.dashboard.asset_id: view}
 
     def _reset_edit_view(self):
+        if self.dashboard is None:
+            return
         prefs = self._split_view.preferences
         views = prefs.edit_views.copy()
         views.pop(self.dashboard.asset_id, None)
@@ -6419,6 +6421,8 @@ class FlowDash(Viewer):
                 self._apply_edit_view()
 
     def _show_edit_view(self, view: str):
+        if self.is_chat:
+            return
         dataflow = view == "dataflow"
         self.param.update(
             mode="wiring" if dataflow else "dashboard",
@@ -6440,7 +6444,7 @@ class FlowDash(Viewer):
             if prefs.split:
                 self._show_edit_view("split")
             return
-        if self.surface == "explore" or self.dashboard.kind == CHAT_KIND:
+        if self.surface == "explore":
             return
         # An embedded report is an explicit choice of output on a dashboard.
         if self.surface == "report" and not self.is_report:

@@ -167,12 +167,14 @@ class SplitPreferences(param.Parameterized):
             update["split"] = stored["split"]
         views = stored.get("edit_views")
         if isinstance(views, dict):
-            # Keep any tab chosen while the first storage read was in flight.
-            update["edit_views"] = {
+            valid_views = {
                 key: view
                 for key, view in views.items()
                 if isinstance(key, str) and view in EDIT_VIEWS
-            } | self.edit_views
+            }
+            if valid_views:
+                # Keep any tab chosen while the first storage read was in flight.
+                update["edit_views"] = valid_views | self.edit_views
         sizes = valid_sizes(stored.get("sizes"))
         if sizes is not None:
             update["sizes"] = sizes

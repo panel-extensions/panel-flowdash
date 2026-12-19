@@ -45,14 +45,15 @@ def test_a_question_typed_in_the_palette_goes_to_the_assistant(page):
     expect(page.get_by_text("why is this tile empty", exact=True)).to_be_visible(timeout=20000)
 
 
-def test_palette_asks_a_follow_up_in_the_open_chat(page):
+@pytest.mark.parametrize("query", ["", "?edit=true&view=layout"])
+def test_palette_asks_a_follow_up_in_the_open_chat(page, query):
     store, _ = _store_with("Plant")
     user = resolve_identity().user
     chat = store.create_asset(user, "Plant questions", kind=CHAT_KIND)
     _serve_app(
         page,
         store,
-        f"/asset/{chat.asset_id}",
+        f"/asset/{chat.asset_id}{query}",
         agent=_agent(),
         explore_agent=create_explore_agent(_model()),
     )
@@ -122,7 +123,7 @@ def test_below_1600_px_the_drawer_and_the_sidecar_share_one_slot(page):
     page.set_viewport_size({"width": 1280, "height": 900})
     store, (dash,) = _store_with("Plant")
     apps = []
-    _serve_app(page, store, f"/asset/{dash}?edit=true", apps, agent=_agent())
+    _serve_app(page, store, f"/asset/{dash}?edit=true&view=dataflow", apps, agent=_agent())
     page.get_by_role("button", name="Done").wait_for()
     editor = apps[0]._editor
     inspector, drawer = editor._inspector, apps[0]._agent_session.drawer
@@ -137,6 +138,7 @@ def test_below_1600_px_the_drawer_and_the_sidecar_share_one_slot(page):
     show.click()
     wait_until(lambda: not drawer.open and not inspector.collapsed, page, timeout=10000)
     # The person's choice holds across tabs.
+    assert editor.mode == "wiring"
     page.get_by_role("button", name="Hide inspector").first.click()
     wait_until(lambda: inspector.collapsed, page, timeout=10000)
     page.get_by_role("button", name="Layout", exact=True).click()

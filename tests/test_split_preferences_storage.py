@@ -29,6 +29,12 @@ def test_unusable_sizes_are_ignored(raw):
     assert preferences.sizes == DEFAULT_SIZES
 
 
+def test_invalid_edit_views_are_ignored():
+    preferences = SplitPreferences()
+    assert not preferences.load({"edit_views": {"other": "invalid"}})
+    assert preferences.edit_views == {}
+
+
 def test_negative_sizes_are_unusable():
     assert valid_sizes([-60, 160]) is None
     assert valid_sizes([60, 40]) == (60.0, 40.0)
@@ -68,6 +74,14 @@ def test_edit_view_is_chosen_once_per_entry(width, mode, split):
     editor.editable = False
     editor._dashboard_bar.enter_edit()
     assert editor._is_split
+
+
+def test_reset_without_a_dashboard_leaves_preferences_alone():
+    editor = _editor(editable=False)
+    editor._split_view.preferences.edit_views = {"plant": "layout"}
+    editor._reset_edit_view()
+    assert editor._split_view.preferences.edit_views == {"plant": "layout"}
+    assert not editor.editable
 
 
 def test_explicit_tab_beats_late_preferences():
