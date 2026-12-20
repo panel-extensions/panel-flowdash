@@ -353,6 +353,7 @@ class TestSecrets:
         assert ("add", "        encrypted: (stored encrypted)") in wizard.diff()
         assert not key_file.exists()
         assert wizard.finish()
+        assert ai._key.value == "" and ai._key.value_input == "" and ai._pending_key is None
         assert key_file.exists()
         text = _file(tmp_path)
         assert SECRET not in text and "pending" not in text
@@ -370,6 +371,7 @@ class TestSecrets:
         ai._key.value = SECRET
         _go(wizard, "Review")
         wizard.cancel()
+        assert ai._key.value == "" and ai._key.value_input == "" and ai._pending_key is None
         assert not (tmp_path / "keys" / "secret.key").exists()
         assert _file(tmp_path) is None
 

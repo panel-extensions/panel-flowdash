@@ -2,6 +2,7 @@
 
 import datetime as dt
 import pathlib
+from types import SimpleNamespace
 
 import panel as pn
 import pytest
@@ -199,12 +200,54 @@ def test_the_email_settings_dialog_writes_the_smtp_section(tmp_path, monkeypatch
     text = (tmp_path / "flowdash.yaml").read_text()
     assert "${SMTP_PASSWORD}" in text
 
-    # Leaving the password empty keeps the stored one.
+    # Leaving the password empty keeps the stored one for the same server.
     dialog.open()
     assert dialog._password.placeholder.startswith("Stored")
-    dialog._host.value = "smtp2.example.com"
+    dialog._sender.value = "Sales <sales@example.com>"
     assert dialog.save()
     assert delivery_settings(app._settings_project()).smtp.password == "${SMTP_PASSWORD}"
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [("_host", "smtp.elsewhere.example"), ("_port", 25), ("_security", "ssl")],
+)
+def test_the_stored_smtp_password_is_never_sent_to_another_server(tmp_path, field, value):
+    app = _app(tmp_path, [])
+    project = app._settings_project()
+    (tmp_path / "flowdash.yaml").write_text(
+        "delivery:\n  smtp:\n    host: smtp.example.com\n    username: reports\n"
+        "    password: ${SMTP_PASSWORD}\n"
+    )
+    dialog = _section(app).email_dialog
+    dialog.open()
+    getattr(dialog, field).value = value
+    assert not dialog.save()
+    assert "enter its password again" in dialog._message.object
+    assert delivery_settings(project).smtp.host == "smtp.example.com"
+
+    dialog._password.value = "${SMTP_PASSWORD}"
+    assert dialog.save()
+    assert getattr(delivery_settings(project).smtp, field[1:]) == value
+
+
+def test_the_smtp_password_is_cleared_and_never_logged(tmp_path, caplog):
+    app = _app(tmp_path, [])
+    dialog = _section(app).email_dialog
+    dialog.open()
+    # Panel's logger does not propagate, so listen to it directly.
+    panel_logger = dialog._password._logger
+    caplog.set_level("DEBUG", logger=panel_logger.name)
+    panel_logger.addHandler(caplog.handler)
+    try:
+        dialog._password._process_events({"value_input": "hunter2", "value": "hunter2"})
+    finally:
+        panel_logger.removeHandler(caplog.handler)
+    assert "received events" in caplog.text
+    assert "hunter2" not in caplog.text
+    # Escape or a click beside the dialog closes it without `close`.
+    dialog._dialog.open = False
+    assert dialog._password.value == "" and dialog._password.value_input == ""
 
 
 def test_a_typed_password_is_stored_encrypted(tmp_path, monkeypatch):
@@ -275,3 +318,99 @@ def test_starting_schedules_is_off_without_schedule_reports(tmp_path):
         )
         is None
     )
+
+
+def test_another_admin_who_changes_what_a_schedule_sends_becomes_its_owner(tmp_path):
+    app = _app(tmp_path, [])
+    section = _section(app)
+    schedule = section.save(
+        Schedule(asset_id=app.asset_id, owner="alice", channel="capture", subscribers=["x"]),
+        new=True,
+    )
+    assert schedule.owner == "alice"
+
+    # A change to when it runs leaves it Alice's.
+    section.dialog.open(section._store().get(schedule.id))
+    section.dialog._time.value = "09:00"
+    assert section.dialog.save().owner == "alice"
+
+    # A change to whom it goes, or what it sends, makes it the admin's.
+    section.dialog.open(section._store().get(schedule.id))
+    section.dialog._subscribers.value = "x, someone@example.com"
+    saved = section.dialog.save()
+    assert saved.owner == app._identity.user != "alice"
+
+    # Nor can a caller name another owner for an existing schedule.
+    changed = Schedule.from_dict({**saved.to_dict(), "owner": "alice"})
+    assert section.save(changed).owner == app._identity.user
+
+
+@pytest.mark.parametrize("field", ["asset_id", "channel", "alert", "attach"])
+def test_another_admin_who_changes_what_is_sent_or_where_becomes_its_owner(tmp_path, field):
+    app = _app(tmp_path, [])
+    app.deliveries = {**app.deliveries, "other": lambda message: None}
+    section = _section(app)
+    schedule = section.save(
+        Schedule(asset_id=app.asset_id, owner="alice", channel="capture", subscribers=["x"]),
+        new=True,
+    )
+    if field == "asset_id":
+        editor = app._editor
+        other = editor.new_dashboard("Monthly sales")
+        editor.import_dashboard(DOC)
+        editor.save()
+        value = other.asset_id
+    else:
+        value = {
+            "channel": "other",
+            "alert": {"node": "note", "output": "value", "op": ">", "threshold": 1},
+            "attach": "md",
+        }[field]
+    changed = Schedule.from_dict({**schedule.to_dict(), field: value})
+    assert section.save(changed).owner == app._identity.user != "alice"
+
+
+def test_an_admin_schedules_only_reports_they_may_open(tmp_path):
+    app = _app(tmp_path, [])
+    app.store.set_permission(app.asset_id, Permission.from_spec(deny_users=[app._identity.user]))
+    section = _section(app)
+    assert section.report_options() == {}
+    with pytest.raises(PermissionError, match="You may not open"):
+        section.save(Schedule(asset_id=app.asset_id, owner="alice", channel="capture"), new=True)
+
+
+async def test_send_now_needs_an_admin_who_may_open_the_report(tmp_path):
+    posts = []
+    app = _app(tmp_path, posts)
+    section = _section(app)
+    schedule = section.save(
+        Schedule(asset_id=app.asset_id, owner=app._identity.user, channel="capture"), new=True
+    )
+    app.store.set_permission(app.asset_id, Permission.from_spec(deny_users=[app._identity.user]))
+    assert await section.send_now(schedule.id) is None
+    assert posts == [] and "may not open" in section._alert.object
+
+
+def test_the_schedule_context_reads_a_logins_address_from_the_user_directory(
+    tmp_path, monkeypatch
+):
+    app = _app(tmp_path, [])
+    people = [
+        SimpleNamespace(login="alice", email="alice@company.example"),
+        SimpleNamespace(login=None, email="carol@company.example"),
+    ]
+
+    class Directory:
+        def person(self, email):
+            return next((p for p in people if p.email == email), None)
+
+        def everyone(self):
+            return people
+
+    monkeypatch.setattr(app, "_user_directory", lambda create=False: Directory())
+    email_of = app._schedule_context().email_of
+    assert email_of("alice") == "alice@company.example"
+    assert email_of("carol@company.example") == "carol@company.example"
+    assert email_of("mallory") is None
+    monkeypatch.setattr(app, "_user_directory", lambda create=False: None)
+    assert email_of("alice") is None

@@ -19,6 +19,7 @@ from pathlib import Path
 import panel as pn
 
 from panel_flowdash import users
+from panel_flowdash.favicon import IMAGE_SUFFIXES, is_image
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 
 if t.TYPE_CHECKING:
@@ -127,14 +128,28 @@ def refusal_text(
     )
 
 
+#: The largest local logo embedded in a sign-in page.
+MAX_LOGO_BYTES = 5 * 1024 * 1024
+
+
 def _logo_src(logo: str) -> str | None:
-    """Return an ``<img>`` source for *logo*: its URL, or a local file embedded as a data URL."""
+    """Return an ``<img>`` source for *logo*: its http(s) URL, or a local image embedded as a data URL.
+
+    These pages are public, so a local file is embedded only when it is an
+    image of a modest size; the app passes only files inside the project.
+    """
     if "://" in logo:
-        return logo
+        return logo if logo.lower().startswith(("http://", "https://")) else None
     path = Path(logo)
+    if path.suffix.lower() not in IMAGE_SUFFIXES:
+        return None
     try:
+        if not path.is_file() or path.stat().st_size > MAX_LOGO_BYTES:
+            return None
         data = path.read_bytes()
     except OSError:
+        return None
+    if not is_image(data, path.suffix):
         return None
     mime = mimetypes.guess_type(path.name)[0] or "image/png"
     return f"data:{mime};base64,{base64.b64encode(data).decode()}"

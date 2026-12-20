@@ -426,3 +426,37 @@ def test_a_rejected_value_names_no_credential():
     message = _check_value(param.Selector(objects=["a"]), "password=hunter2")
     assert "password=***" in message
     assert "hunter2" not in message
+
+
+def test_the_csv_download_quotes_text_a_spreadsheet_would_run():
+    from panel_flowdash.ui.inspect_sheet import csv_text
+
+    frame = pd.DataFrame(
+        {
+            "=cmd()": ['=HYPERLINK("https://x.example")', "+1", "@SUM(A1)", "-2", "plain"],
+            "n": [-1, 2, 3, 4, 5],
+        }
+    )
+    rows = csv_text(frame).splitlines()
+    assert rows[0] == "'=cmd(),n"
+    assert rows[1].startswith("\"'=HYPERLINK(") and rows[1].endswith(",-1")
+    assert [r.split(",")[0] for r in rows[2:]] == ["'+1", "'@SUM(A1)", "'-2", "plain"]
+
+
+def test_the_csv_download_quotes_formulas_in_categories_arrow_strings_and_column_levels():
+    pa = pytest.importorskip("pyarrow")
+    from panel_flowdash.ui.inspect_sheet import csv_text
+
+    frame = pd.DataFrame(
+        {
+            "c": pd.Categorical(["=HYPERLINK(1)", "+1+1", "ok"]),
+            "s": pd.Series(["=CMD()", "-2+3", "ok"], dtype=pd.ArrowDtype(pa.string())),
+            "l": pd.Series(["@A1", None, "ok"], dtype=pd.ArrowDtype(pa.large_string())),
+            "t": pd.Series(["=1", "x", "ok"], dtype="string"),
+        }
+    )
+    rows = csv_text(frame).splitlines()
+    assert rows[1:] == ["'=HYPERLINK(1),'=CMD(),'@A1,'=1", "'+1+1,'-2+3,,x", "ok,ok,ok,ok"]
+
+    nested = pd.DataFrame([[1]], columns=pd.MultiIndex.from_tuples([("=cmd()", "+sub")]))
+    assert csv_text(nested).splitlines()[:2] == ["'=cmd()", "'+sub"]

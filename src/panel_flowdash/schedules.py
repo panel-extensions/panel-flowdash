@@ -518,7 +518,9 @@ def recipients_of(
     """Return who *subscribers* name: people, and the people seen in each ``group:``, once each.
 
     A person's address is their user name when it is one, or the address
-    after it in ``Name <address>``.
+    after it in ``Name <address>``. A user name that is an address is
+    always sent to that address: ``alice@example.com <bob@example.com>``
+    is Alice, and her report goes to her, never to Bob.
     """
     found: dict[str, Recipient] = {}
 
@@ -531,7 +533,8 @@ def recipients_of(
             named.add(user)
         if user not in found:
             groups = frozenset() if group is None else frozenset([group])
-            found[user] = Recipient(user, email or (user if "@" in user else None), groups)
+            own = user if "@" in user and parseaddr(user)[1] == user else None
+            found[user] = Recipient(user, email or own, groups)
         elif user in named:
             found[user] = replace(found[user], groups=frozenset())
         else:
@@ -548,7 +551,8 @@ def recipients_of(
             continue
         name, address = parseaddr(entry)
         if address and "<" in entry:
-            add(name.strip() or address, address)
+            name = name.strip()
+            add(name or address, None if "@" in name else address)
         else:
             add(entry)
     return list(found.values())
@@ -643,7 +647,7 @@ class ScheduleContext:
     base_url: Callable[[], str | None] = lambda: None
     render_timeout: float = RENDER_TIMEOUT
     #: The host's lookup of a user's current groups (None for someone unknown), sync or async.
-    groups_of: Callable[[str], Iterable[str] | None | Awaitable[Iterable[str] | None]] | None = (
+    groups_of: Callable[[str], Iterable[str] | Awaitable[Iterable[str] | None] | None] | None = (
         None
     )
     #: Without *groups_of*, how long ago someone may have been seen to get a report.
@@ -651,6 +655,8 @@ class ScheduleContext:
     #: Called before each run, e.g. to read the project file's settings again.
     refresh: Callable[[], None] | None = None
     workspace_groups: Callable[[str], set[str] | None] | None = None
+    #: The host's verified address of a user, which wins over one written in ``Name <address>``.
+    email_of: Callable[[str], str | None] | None = None
 
     def allow_by_default(self) -> bool:
         """Whether a report without sharing rules is open to everyone, as configured now."""
@@ -867,6 +873,8 @@ async def _deliver(
     errors = []
     allow = context.allow_by_default()
     for recipient in recipients:
+        if context.email_of is not None and (verified := context.email_of(recipient.user)):
+            recipient = replace(recipient, email=verified)
         if not recipient.email:
             record["skipped"].append({"user": recipient.user, "why": "no email address"})
             continue

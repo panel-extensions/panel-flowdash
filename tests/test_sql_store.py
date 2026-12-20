@@ -18,6 +18,7 @@ import multiprocessing
 import traceback
 from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -590,8 +591,21 @@ def test_the_project_files_url_reads_the_password_from_the_environment():
         database_config(None, project, {})
 
 
+def test_a_database_prefix_that_skipped_the_file_check_is_still_refused():
+    project = SimpleNamespace(get=lambda name: {"url": "sqlite:///x.db", "prefix": "fd; DROP"})
+    with pytest.raises(ValueError):
+        database_config(None, project, {})
+
+
 @pytest.mark.parametrize(
-    "text", ["database: [1]\n", "database:\n  host: db\n", "database:\n  url: 3\n"]
+    "text",
+    [
+        "database: [1]\n",
+        "database:\n  host: db\n",
+        "database:\n  url: 3\n",
+        'database:\n  url: sqlite:///x.db\n  prefix: "fd; DROP TABLE users; --"\n',
+        "database:\n  url: sqlite:///x.db\n  prefix: 1fd_\n",
+    ],
 )
 def test_a_malformed_database_section_is_reported(text):
     with pytest.raises(ProjectError):

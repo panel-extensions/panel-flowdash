@@ -61,7 +61,7 @@ from panel_flowdash.project import (
     file_seen,
     note_file,
 )
-from panel_flowdash.secret_store import check_secret
+from panel_flowdash.secret_store import check_scope, check_secret
 
 logger = logging.getLogger(__name__)
 
@@ -255,6 +255,22 @@ def _names(value: t.Any) -> bool:
     return isinstance(value, list) and all(isinstance(v, str) and v.strip() for v in value)
 
 
+#: The variables a project file's ``entra_graph.client_secret`` may name besides ``FLOWDASH_ENTRA_*``.
+ENTRA_SECRET_ENV = ("ENTRA_CLIENT_SECRET", "ENTRA_GRAPH_CLIENT_SECRET")
+
+
+def entra_secret_problem(secret: t.Any) -> str | None:
+    """Return why the project file's ``entra_graph.client_secret`` may not be used, or None.
+
+    A reference may name only ``FLOWDASH_ENTRA_*``, `ENTRA_SECRET_ENV` or the
+    variables the operator lists in ``FLOWDASH_ENTRA_ENV_VARS``, so whoever
+    edits the file cannot send the server's other secrets to Microsoft.
+    """
+    return check_secret(secret, "entra_graph.client_secret") or check_scope(
+        secret, "ENTRA", ENTRA_SECRET_ENV
+    )
+
+
 def _entra_graph_problems(item: t.Any) -> list[tuple[tuple, str, bool]]:
     """Return validation problems for a ``permissions.entra_graph`` mapping."""
     if not isinstance(item, Mapping):
@@ -290,7 +306,7 @@ def _entra_graph_problems(item: t.Any) -> list[tuple[tuple, str, bool]]:
             )
         )
     else:
-        secret_error = check_secret(secret, "entra_graph.client_secret")
+        secret_error = entra_secret_problem(secret)
         if secret_error is not None:
             problems.append((("client_secret",), secret_error, False))
     if "timeout" in item and not is_valid_graph_timeout(item["timeout"]):
@@ -535,7 +551,12 @@ def effective_auth_config(
     if "unmapped_groups" in permissions and "unmapped_groups" not in in_code:
         changes["unmapped_groups"] = permissions["unmapped_groups"]
     if "entra_graph" in permissions and "entra_graph" not in in_code:
-        changes["entra_graph"] = EntraGraphConfig.from_mapping(permissions["entra_graph"])
+        graph = permissions["entra_graph"]
+        problem = entra_secret_problem(graph.get("client_secret")) if graph else None
+        if problem:
+            logger.warning("Microsoft Graph group lookups are off: %s", problem)
+        else:
+            changes["entra_graph"] = EntraGraphConfig.from_mapping(graph)
     if "group_header" in permissions and "group_header" not in in_code:
         changes["group_header"] = permissions["group_header"]
     people = permissions.get("people") or {}

@@ -53,7 +53,9 @@ from panel_flowdash.secret_store import KEY_ENV, encrypt_secret, fernet_key
 
 
 @pytest.fixture(autouse=True)
-def _clean_graph_cache():
+def _clean_graph_cache(monkeypatch):
+    # The project file may only name these because the operator allows them.
+    monkeypatch.setenv("FLOWDASH_ENTRA_ENV_VARS", "ENTRA_SECRET ENTRA_YAML_SECRET ENTRA_PROD")
     clear_entra_graph_cache()
     auth_module._clear_auth_warnings()
     yield
@@ -1924,6 +1926,29 @@ class TestPermissionsYamlAndSecrets:
         monkeypatch.setattr(project_module, "_SECTIONS", dict(project_module._SECTIONS))
         monkeypatch.setattr(project_module, "_entry_points_loaded", True)
         return project_module._SECTIONS
+
+    def test_the_project_file_may_name_only_entra_variables(self, sections, monkeypatch):
+        monkeypatch.delenv("FLOWDASH_ENTRA_ENV_VARS")
+        graph = "  entra_graph:\n    tenant_id: contoso.onmicrosoft.com\n    client_id: app\n"
+        with pytest.raises(ProjectError, match="FLOWDASH_ENTRA_ENV_VARS"):
+            parse_project(f"permissions:\n{graph}    client_secret: ${{FLOWDASH_SECRET_KEY}}\n")
+        for allowed in (
+            "FLOWDASH_ENTRA_SECRET",
+            "ENTRA_GRAPH_CLIENT_SECRET",
+            "ENTRA_CLIENT_SECRET",
+        ):
+            parse_project(f"permissions:\n{graph}    client_secret: ${{{allowed}}}\n")
+        # Settings that skipped the check (an older file) leave group lookups off.
+        permissions = {
+            "entra_graph": {
+                "tenant_id": "contoso.onmicrosoft.com",
+                "client_id": "app",
+                "client_secret": "${PANEL_COOKIE_SECRET}",
+            }
+        }
+        assert effective_auth_config(None, permissions, ()).entra_graph is None
+        monkeypatch.setenv("FLOWDASH_ENTRA_ENV_VARS", "PANEL_COOKIE_SECRET")
+        assert effective_auth_config(None, permissions, ()).entra_graph is not None
 
     def test_permissions_yaml_loads_and_layers_under_code(self, sections):
         text = """
