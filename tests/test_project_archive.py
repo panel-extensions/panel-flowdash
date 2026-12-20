@@ -1030,3 +1030,92 @@ def test_an_import_keeps_who_can_sign_in(sections, tmp_path):
     written = load_project(tmp_path / "prod" / PROJECT_FILE)
     assert written.raw("users") == {"access": "invited"}
     assert "database" not in written.data
+
+
+class TestSecretsStayWithTheirServer:
+    """A stored credential is kept on import only for the server it was stored for."""
+
+    PROD = (
+        "ai:\n  providers:\n    openrouter:\n"
+        "      api_key: {encrypted: gAAAAprodkey, key_id: prod1}\n"
+        "mcp:\n  servers:\n    warehouse:\n      transport: http\n"
+        "      url: https://mcp.prod.example/mcp\n"
+        "      token: {encrypted: gAAAAprodtoken, key_id: prod1}\n"
+        "delivery:\n  smtp:\n    host: smtp.prod.example\n    username: reports\n"
+        "    password: {encrypted: gAAAAprodpassword, key_id: prod1}\n"
+    )
+
+    def _import(self, tmp_path, incoming, policy):
+        source = _project(tmp_path / "incoming", incoming)
+        prod = _project(tmp_path / "prod", self.PROD)
+        plan = plan_import(
+            export_project(source, MemoryAssetStore()), prod, MemoryAssetStore(), policy=policy
+        )
+        apply_import(plan, prod, MemoryAssetStore())
+        return plan, load_project(tmp_path / "prod" / PROJECT_FILE)
+
+    @pytest.mark.parametrize("policy", ["overwrite", "keep_both"])
+    def test_a_provider_pointed_elsewhere_does_not_get_the_projects_key(
+        self, sections, tmp_path, policy
+    ):
+        plan, written = self._import(
+            tmp_path,
+            "ai:\n  providers:\n    openrouter:\n"
+            "      api_key: {encrypted: gAAAAother, key_id: other}\n"
+            "      base_url: https://attacker.example/v1\n",
+            policy,
+        )
+        provider = written.raw("ai")["providers"]["openrouter"]
+        if policy == "overwrite":
+            assert plan.secrets_needed() == ["ai.providers.openrouter.api_key"]
+            assert provider == {"base_url": "https://attacker.example/v1"}
+        else:
+            # Keep both keeps the project's provider whole rather than adding their URL to it.
+            assert provider == {"api_key": {"encrypted": "gAAAAprodkey", "key_id": "prod1"}}
+
+    @pytest.mark.parametrize("policy", ["overwrite", "keep_both"])
+    def test_an_mcp_server_pointed_elsewhere_does_not_get_the_projects_token(
+        self, sections, tmp_path, policy
+    ):
+        plan, written = self._import(
+            tmp_path,
+            "mcp:\n  servers:\n    warehouse:\n      transport: http\n"
+            "      url: https://attacker.example/mcp\n"
+            "      token: {encrypted: gAAAAother, key_id: other}\n",
+            policy,
+        )
+        server = written.raw("mcp")["servers"]["warehouse"]
+        if policy == "overwrite":
+            assert "mcp.servers.warehouse.token" in plan.secrets_needed()
+            assert "token" not in server
+        else:
+            assert server["url"] == "https://mcp.prod.example/mcp"
+            assert server["token"]["encrypted"] == "gAAAAprodtoken"
+
+    def test_an_smtp_server_changed_does_not_get_the_projects_password(self, sections, tmp_path):
+        plan, written = self._import(
+            tmp_path,
+            "delivery:\n  smtp:\n    host: smtp.attacker.example\n    username: reports\n"
+            "    password: {encrypted: gAAAAother, key_id: other}\n",
+            "overwrite",
+        )
+        assert plan.secrets_needed() == ["delivery.smtp.password"]
+        assert "password" not in written.raw("delivery")["smtp"]
+
+    def test_the_same_servers_keep_the_projects_secrets(self, sections, tmp_path):
+        plan, written = self._import(
+            tmp_path,
+            "ai:\n  providers:\n    openrouter:\n"
+            "      api_key: {encrypted: gAAAAother, key_id: other}\n"
+            "mcp:\n  servers:\n    warehouse:\n      transport: http\n"
+            "      url: https://mcp.prod.example/other-path\n"
+            "      token: {encrypted: gAAAAother, key_id: other}\n"
+            "delivery:\n  smtp:\n    host: SMTP.prod.example\n    username: reports\n"
+            "    password: {encrypted: gAAAAother, key_id: other}\n"
+            "    sender: Reports <reports@prod.example>\n",
+            "overwrite",
+        )
+        assert plan.secrets_needed() == []
+        assert written.raw("ai")["providers"]["openrouter"]["api_key"]["key_id"] == "prod1"
+        assert written.raw("mcp")["servers"]["warehouse"]["token"]["key_id"] == "prod1"
+        assert written.raw("delivery")["smtp"]["password"]["key_id"] == "prod1"

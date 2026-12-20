@@ -367,6 +367,39 @@ def _shown_secrets(schema: Mapping[str, t.Any], values: Mapping[str, t.Any]) -> 
     return {f.name for f in fields if f.secret and f.shown(values, fields)}
 
 
+def _kept_secrets(
+    schema: Mapping[str, t.Any], values: Mapping[str, t.Any], previous: Mapping[str, t.Any] | None
+) -> dict[str, t.Any]:
+    """Return the stored secrets of *previous* that *values* leaves empty but still asks for.
+
+    A stored secret is only ever sent to where it was stored for: when
+    *values* changes the source's host, port, URL or account, each of them
+    must be entered again, or `SourceError` says which.
+    """
+    kept = {
+        name: previous[name]
+        for name in _shown_secrets(schema, values)
+        if previous and name in previous and _empty(values.get(name))
+    }
+    if not kept:
+        return kept
+    from panel_flowdash.secret_store import changed_destinations
+
+    fields = form_fields(schema)
+    defaults = {f.name: f.default for f in fields if not f.secret}
+
+    def settings(given: Mapping[str, t.Any]) -> dict[str, t.Any]:
+        return {**defaults, **{k: v for k, v in given.items() if k in defaults}}
+
+    changed = changed_destinations(settings(previous), settings(values))
+    if changed:
+        titles = {f.name: f.title for f in fields}
+        fields = ", ".join(titles.get(k, k) for k in changed)
+        secret = ", ".join(titles.get(k, k) for k in sorted(kept))
+        raise SourceError(f"{fields} changed: enter {secret} again.")
+    return kept
+
+
 def store_values(
     schema: Mapping[str, t.Any],
     values: Mapping[str, t.Any],
@@ -388,10 +421,7 @@ def store_values(
     from panel_flowdash.secret_store import SecretError, encrypt_secret
 
     secrets = set(secret_fields(schema))
-    stored: dict[str, t.Any] = {}
-    for name in _shown_secrets(schema, values):
-        if previous and name in previous and _empty(values.get(name)):
-            stored[name] = previous[name]
+    stored: dict[str, t.Any] = _kept_secrets(schema, values, previous)
     for name, value in values.items():
         if name not in secrets:
             stored[name] = value
@@ -481,10 +511,6 @@ def request_values(
             resolved[name] = resolve_secret(value.strip(), environ)
         except SecretError as exc:
             raise SourceError(f"The credentials cannot be read: {exc}") from None
-    kept = {
-        name: previous[name]
-        for name in _shown_secrets(schema, values)
-        if previous and name in previous and _empty(values.get(name))
-    }
+    kept = _kept_secrets(schema, values, previous)
     resolved.update(resolve_values(schema, kept, allowed_env=allowed_env, environ=environ))
     return resolved

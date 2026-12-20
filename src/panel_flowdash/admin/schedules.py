@@ -14,6 +14,7 @@ anything.
 from __future__ import annotations
 
 import logging
+import types
 import typing as t
 import zoneinfo
 from functools import partial
@@ -22,6 +23,7 @@ import panel as pn
 from panel.viewable import Viewer
 
 from panel_flowdash.admin.access import has_sign_in
+from panel_flowdash.admin.ai import _redacted_log
 from panel_flowdash.admin.audit import _when
 from panel_flowdash.admin.form import current_app
 from panel_flowdash.admin.kit import (
@@ -415,6 +417,8 @@ class EmailSettingsDialog(Viewer):
             margin=0,
             css_classes=["flowdash-smtp-password"],
         )
+        # Panel's debug log records each value a widget receives; never this one's.
+        self._password._log = types.MethodType(_redacted_log, self._password)
         self._sender = pn.ui.TextInput(
             label="From",
             placeholder="FlowDash <reports@example.com>",
@@ -435,7 +439,7 @@ class EmailSettingsDialog(Viewer):
         cancel.on_click(lambda _event: self.close())
         save = primary_button("Save settings", css_classes=["flowdash-smtp-save"])
         save.on_click(lambda _event: self.save())
-        self._stored_password: t.Any = None
+        self._stored: SMTPSettings | None = None
         self._dialog = make_dialog(
             pn.Column(
                 pn.Row(self._host, self._port, self._security, margin=0, styles={"gap": "8px"}),
@@ -452,6 +456,12 @@ class EmailSettingsDialog(Viewer):
             primary=save,
             cancel=cancel,
         )
+        self._dialog.param.watch(self._on_dialog_open, "open")
+
+    def _on_dialog_open(self, event):
+        # Escape or a click beside the dialog closes it without `close`.
+        if not event.new:
+            clear_text(self._password)
 
     def open(self):
         """Open the dialog with the settings as stored."""
@@ -463,9 +473,9 @@ class EmailSettingsDialog(Viewer):
         self._username.value = (smtp.username or "") if smtp else ""
         self._sender.value = smtp.sender if smtp else ""
         self._base_url.value = settings.base_url or ""
-        self._stored_password = smtp.password if smtp else None
+        self._stored = smtp
         self._password.placeholder = (
-            "Stored; leave empty to keep it" if self._stored_password else "or ${ENV_VAR}"
+            "Stored; leave empty to keep it" if smtp and smtp.password else "or ${ENV_VAR}"
         )
         clear_text(self._password)
         self._message.visible = False
@@ -476,10 +486,20 @@ class EmailSettingsDialog(Viewer):
         clear_text(self._password)
         self._dialog.open = False
 
-    def _password_value(self) -> t.Any:
+    def _password_value(self, host: str, port: int, security: str) -> t.Any:
         typed = (self._password.value or "").strip()
+        stored = self._stored
         if not typed:
-            return self._stored_password
+            if stored is None or not stored.password:
+                return None
+            if (host.lower(), port, security) != (
+                stored.host.lower(),
+                stored.port,
+                stored.security,
+            ):
+                # The stored password is only ever sent to the server it was entered for.
+                raise SecretError("The server changed: enter its password again.")
+            return stored.password
         if is_secret(typed):
             return typed
         blocked = storage_blocked(self.owner.signed_in())
@@ -494,8 +514,10 @@ class EmailSettingsDialog(Viewer):
     def save(self) -> bool:
         """Write the settings to the project file; shows why when it cannot."""
         host = self._host.value.strip()
+        port = int(self._port.value or 587)
+        security = self._security.value if self._security.value in SECURITY else "starttls"
         try:
-            password = self._password_value()
+            password = self._password_value(host, port, security) if host else None
         except SecretError as error:
             self._message.param.update(object=str(error), visible=True)
             return False
@@ -503,8 +525,8 @@ class EmailSettingsDialog(Viewer):
         smtp = (
             SMTPSettings(
                 host=host,
-                port=int(self._port.value or 587),
-                security=self._security.value if self._security.value in SECURITY else "starttls",
+                port=port,
+                security=security,
                 username=self._username.value.strip() or None,
                 password=password,
                 sender=self._sender.value.strip() or SMTPSettings.sender,

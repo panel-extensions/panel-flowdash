@@ -131,9 +131,29 @@ class TestStoredValues:
             resolve_values(SCHEMA, stored)
 
     def test_a_missing_secret_comes_from_the_previous_values(self):
-        previous = store_values(SCHEMA, {"host": "db", "password": PASSWORD})
-        stored = store_values(SCHEMA, {"host": "db2"}, previous=previous)
-        assert stored == {"host": "db2", "password": previous["password"]}
+        previous = store_values(SCHEMA, {"host": "db", "port": 5432, "password": PASSWORD})
+        stored = store_values(SCHEMA, {"host": "DB ", "port": 5432}, previous=previous)
+        assert stored == {"host": "DB ", "port": 5432, "password": previous["password"]}
+
+    @pytest.mark.parametrize("changed", [{"host": "db.attacker.example"}, {"port": 6543}])
+    def test_a_stored_secret_is_never_sent_to_another_server(self, monkeypatch, changed):
+        monkeypatch.setenv("FLOWDASH_SOURCE_PASSWORD", "other")
+        previous = store_values(SCHEMA, {"host": "db", "port": 5432, "password": PASSWORD})
+        values = {"host": "db", "port": 5432, **changed}
+        with pytest.raises(SourceError, match="enter Password again"):
+            store_values(SCHEMA, values, previous=previous)
+        with pytest.raises(SourceError, match="enter Password again"):
+            request_values(SCHEMA, values, previous=previous)
+        # Typing it again (or a reference) is fine.
+        typed = {**values, "password": "${FLOWDASH_SOURCE_PASSWORD}"}
+        allowed = ["FLOWDASH_SOURCE_*"]
+        assert (
+            request_values(SCHEMA, typed, previous=previous, allowed_env=allowed)["password"]
+            == "other"
+        )
+        assert store_values(SCHEMA, typed, previous=previous, allowed_env=allowed)["password"] == (
+            "${FLOWDASH_SOURCE_PASSWORD}"
+        )
 
     def test_a_secret_no_longer_asked_for_is_dropped(self):
         previous = store_values(SCHEMA, {"host": "db", "auth": "password", "password": PASSWORD})
@@ -155,8 +175,8 @@ class TestStoredValues:
         with pytest.raises(SourceError, match="not an environment variable"):
             request_values(SCHEMA, {"password": "${OPENAI_API_KEY}"}, allowed_env=allowed)
         previous = store_values(SCHEMA, {"host": "db", "auth": "password", "password": PASSWORD})
-        assert request_values(SCHEMA, {"host": "db2", "auth": "password"}, previous=previous) == {
-            "host": "db2",
+        assert request_values(SCHEMA, {"host": "db", "auth": "password"}, previous=previous) == {
+            "host": "db",
             "auth": "password",
             "password": PASSWORD,
         }
@@ -297,19 +317,35 @@ class TestAdminSection:
         assert view._widgets["password"].value == ""
         assert view._widgets["password"].helper_text == KEEP_SECRET
 
-        view._widgets["host"].value = "db2"
         assert asyncio.run(view.test()).ok
         assert "password" not in registry.requests[-1].values
         assert registry.requests[-1].replaces == "sales"
         asyncio.run(view.save())
-        assert registry.stored["sales"]["values"]["host"] == "db2"
         assert registry.stored["sales"]["values"]["password"] == before
+
+        # The stored password only goes to the server it was entered for.
+        view.open_dialog("sales")
+        view._widgets["host"].value = "db2"
+        result = asyncio.run(view.test())
+        assert not result.ok and "enter Password again" in result.message
+        _fill(view, password=PASSWORD)
+        assert asyncio.run(view.test()).ok
+        asyncio.run(view.save())
+        assert registry.stored["sales"]["values"]["host"] == "db2"
+        assert registry.stored["sales"]["values"]["password"] != before
 
         view.open_dialog("sales")
         _fill(view, password="wrong")
         assert not asyncio.run(view.test()).ok
         assert _entries(app)[-1]["action"] == "tested"
-        assert [e["action"] for e in _entries(app)] == ["tested", "updated", "tested"]
+        assert [e["action"] for e in _entries(app)] == [
+            "tested",
+            "updated",
+            "tested",
+            "tested",
+            "updated",
+            "tested",
+        ]
 
     def test_disconnect_says_what_uses_it(self, tmp_path):
         registry = FakeRegistry(used=["Sales overview", "Churn"])

@@ -43,6 +43,7 @@ import contextlib
 import datetime as dt
 import functools
 import hashlib
+import ipaddress
 import json
 import logging
 import math
@@ -176,9 +177,31 @@ def _guarded(name: str, base_url: str | None) -> bool:
     )
 
 
+def _plain_http_to_the_internet(name: str, base_url: str) -> bool:
+    """Whether a cloud provider's *base_url* would send its key unencrypted to a public host.
+
+    Plain http is for a local server (Ollama) or a gateway on this machine
+    or the private network, which `netguard` admits only when the operator
+    allows it.
+    """
+    provider = PROVIDERS.get(name)
+    parts = urlsplit(base_url)
+    if (provider is not None and provider.local) or parts.scheme.lower() != "http":
+        return False
+    host = (parts.hostname or "").rstrip(".").lower()
+    if host == "localhost" or host.endswith(".localhost"):
+        return False
+    try:
+        return ipaddress.ip_address(host).is_global
+    except ValueError:
+        return True
+
+
 def _base_url_problem(name: str, base_url: t.Any) -> str | None:
     if not valid_endpoint(base_url):
         return "`base_url` is an http(s) URL."
+    if _plain_http_to_the_internet(name, base_url):
+        return "`base_url` is an https URL: plain http would send the key unencrypted."
     if _guarded(name, base_url) and (problem := url_problem(base_url)):
         return f"`base_url`: {problem}"
     return None
@@ -654,6 +677,8 @@ def model_object(entry: ModelEntry, ai: Mapping[str, t.Any] | None) -> t.Any:
     if "base_url" in config:
         if not valid_endpoint(config["base_url"]):
             raise SecretError("Invalid provider URL.")
+        if _plain_http_to_the_internet(name, config["base_url"]):
+            raise SecretError(f"The {name} provider URL must use https.")
         base = config["base_url"].rstrip("/")
         kwargs["base_url"] = base if base.endswith("/v1") or name != "ollama" else f"{base}/v1"
         if _guarded(name, base):

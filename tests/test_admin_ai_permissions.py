@@ -154,6 +154,23 @@ class TestSecrets:
         with pytest.raises(ProjectError):
             parse_project(f"ai:\n  providers:\n    openai:\n      {setting}\n")
 
+    def test_a_cloud_provider_url_sends_its_key_over_https(self, sections, monkeypatch):
+        monkeypatch.setenv("FLOWDASH_ALLOW_PRIVATE_ENDPOINTS", "127.0.0.1 10.0.0.0/8")
+        with pytest.raises(ProjectError, match="https"):
+            parse_project(
+                "ai:\n  providers:\n    openai:\n      base_url: http://gateway.example/v1\n"
+            )
+        config = {"providers": {"openrouter": {"base_url": "http://8.8.8.8/v1"}}}
+        with pytest.raises(SecretError, match="https"):
+            ai_module.model_object(ModelEntry("openrouter:test"), config)
+        for url in (
+            "https://gateway.example/v1",
+            "http://localhost:4000/v1",
+            "http://10.0.0.5/v1",
+        ):
+            parse_project(f"ai:\n  providers:\n    openai:\n      base_url: {url}\n")
+        parse_project("ai:\n  providers:\n    ollama:\n      base_url: http://gpu.example:11434\n")
+
     @pytest.mark.parametrize(
         "url",
         [

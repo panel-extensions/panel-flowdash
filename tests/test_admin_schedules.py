@@ -199,12 +199,47 @@ def test_the_email_settings_dialog_writes_the_smtp_section(tmp_path, monkeypatch
     text = (tmp_path / "flowdash.yaml").read_text()
     assert "${SMTP_PASSWORD}" in text
 
-    # Leaving the password empty keeps the stored one.
+    # Leaving the password empty keeps the stored one for the same server.
     dialog.open()
     assert dialog._password.placeholder.startswith("Stored")
-    dialog._host.value = "smtp2.example.com"
+    dialog._sender.value = "Sales <sales@example.com>"
     assert dialog.save()
     assert delivery_settings(app._settings_project()).smtp.password == "${SMTP_PASSWORD}"
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [("_host", "smtp.elsewhere.example"), ("_port", 25), ("_security", "ssl")],
+)
+def test_the_stored_smtp_password_is_never_sent_to_another_server(tmp_path, field, value):
+    app = _app(tmp_path, [])
+    project = app._settings_project()
+    (tmp_path / "flowdash.yaml").write_text(
+        "delivery:\n  smtp:\n    host: smtp.example.com\n    username: reports\n"
+        "    password: ${SMTP_PASSWORD}\n"
+    )
+    dialog = _section(app).email_dialog
+    dialog.open()
+    getattr(dialog, field).value = value
+    assert not dialog.save()
+    assert "enter its password again" in dialog._message.object
+    assert delivery_settings(project).smtp.host == "smtp.example.com"
+
+    dialog._password.value = "${SMTP_PASSWORD}"
+    assert dialog.save()
+    assert getattr(delivery_settings(project).smtp, field[1:]) == value
+
+
+def test_the_smtp_password_is_cleared_and_never_logged(tmp_path, caplog):
+    app = _app(tmp_path, [])
+    dialog = _section(app).email_dialog
+    dialog.open()
+    with caplog.at_level("DEBUG"):
+        dialog._password._process_events({"value_input": "hunter2", "value": "hunter2"})
+    assert "hunter2" not in caplog.text
+    # Escape or a click beside the dialog closes it without `close`.
+    dialog._dialog.open = False
+    assert dialog._password.value == "" and dialog._password.value_input == ""
 
 
 def test_a_typed_password_is_stored_encrypted(tmp_path, monkeypatch):
