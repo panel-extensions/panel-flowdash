@@ -484,6 +484,27 @@ class TestDatashaderLayer:
         assert not data.highlight([day])
         assert data.mask.to_indices().tolist() == [0, 1, 2, 3]
 
+    def test_lazy_points_are_counted_then_read_without_a_limit(self, monkeypatch, point_spec):
+        from panel_flowdash.views import _points
+
+        limits = []
+        collect = _points.queryable_frame
+        monkeypatch.setattr(
+            _points,
+            "queryable_frame",
+            lambda q, **kw: limits.append(kw["limit"]) or collect(q, **kw),
+        )
+        relation = duckdb.connect().from_df(_geo_points_df())
+        view = DeckGL(data=relation, spec=point_spec)
+        assert not view._error
+        assert limits == [None] and view._points.data.length == 4
+        # Four rows of float64 coordinates, codes and capacity don't fit 50 bytes.
+        monkeypatch.setattr(_points, "_COLUMN_BYTES", 50)
+        limits.clear()
+        view = DeckGL(data=duckdb.connect().from_df(_geo_points_df()), spec=point_spec)
+        assert "memory cap" in view._error
+        assert limits == []
+
     @pytest.mark.parametrize("mode", ["resident", "server"])
     def test_intersect_cached_masks_without_refetching(self, monkeypatch, point_spec, mode):
         import datashader_rs as ds

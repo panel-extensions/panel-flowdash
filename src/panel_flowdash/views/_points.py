@@ -520,11 +520,19 @@ class PointMap:
             )
             row_bytes += 4 if narrow else 8
         limit = _COLUMN_BYTES // row_bytes
-        frame = queryable_frame(queryable, columns=columns, limit=limit + 1)
+        over = ValueError(
+            "Point columns exceed the memory cap. Filter the source or project fewer columns."
+        )
+        fetch = limit + 1
+        if isinstance(queryable, NarwhalsQueryable) and queryable.is_lazy:
+            # A LIMIT keeps DuckDB from reading in parallel: 4.3 rather than 0.5 seconds for
+            # 153M rows. Counting first is cheap, then the whole result is read at once.
+            if queryable.frame.select(nw.len()).collect().item() > limit:
+                raise over
+            fetch = None
+        frame = queryable_frame(queryable, columns=columns, limit=fetch)
         if len(frame) > limit or frame.estimated_size() > _COLUMN_BYTES:
-            raise ValueError(
-                "Point columns exceed the memory cap. Filter the source or project fewer columns."
-            )
+            raise over
         self.view = view
         # Collecting a lazy Enum, e.g. a DuckDB ENUM, to Arrow loses its declared order.
         lazy = queryable.frame if isinstance(queryable, NarwhalsQueryable) else None
