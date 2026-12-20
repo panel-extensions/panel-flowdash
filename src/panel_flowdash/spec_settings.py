@@ -35,9 +35,15 @@ from dataclasses import dataclass, field
 
 from ruamel.yaml import YAML, YAMLError
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
+from ruamel.yaml.constructor import RoundTripConstructor
+from ruamel.yaml.nodes import SequenceNode
 from ruamel.yaml.scalarbool import ScalarBoolean
 
 from panel_flowdash.project import MAX_ALIASED_CHARS, MAX_ALIASED_VALUES, MAX_DEPTH
+
+#: The most entries a spec's merge keys may merge, counting each merging mapping's own
+#: entries and those it merges once for every mapping it merges.
+MAX_MERGED = 500
 
 Path = tuple[str, ...]
 
@@ -470,9 +476,33 @@ def parse_spec(text: str) -> dict:
     return value
 
 
+class _Constructor(RoundTripConstructor):
+    """Counts what merge keys merge before ruamel merges it.
+
+    ruamel compares each mapping that merges another with every mapping that
+    merged it before, so the time merges take grows with their number times
+    the size of the mappings.
+    """
+
+    merged = 0
+
+    def flatten_mapping(self, node: t.Any) -> t.Any:
+        for key_node, value_node in node.value:
+            if key_node.tag != "tag:yaml.org,2002:merge":
+                continue
+            sources = value_node.value if isinstance(value_node, SequenceNode) else [value_node]
+            for source in sources:
+                size = len(source.value) if isinstance(source.value, list) else 1
+                self.merged += len(node.value) + size
+        if self.merged > MAX_MERGED:
+            raise SpecTextError(f"The spec's merge keys merge more than {MAX_MERGED} entries.")
+        return super().flatten_mapping(node)
+
+
 def _yaml() -> YAML:
     """Return a YAML 1.2 round-trip reader and writer, so `on` or `no` stay strings and comments are kept."""
     yaml = YAML()
+    yaml.Constructor = _Constructor
     yaml.indent(mapping=2, sequence=4, offset=2)
     # Long strings, e.g. Vega expressions, stay on one line.
     yaml.width = 4096

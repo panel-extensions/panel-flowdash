@@ -592,7 +592,7 @@ def _flatten(node: MappingNode, budget: _Budget, depth: int = 0):
                     source.start_mark,
                 )
             _flatten(source, budget, depth + 1)
-            budget.repeat(node, len(source.value))
+            budget.repeat(node, len(source.value) or 1)
             merged.extend(source.value)
     if found_merge:
         node.value = merged + own

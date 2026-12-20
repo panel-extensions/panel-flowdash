@@ -59,6 +59,12 @@ def _merges(levels: int) -> str:
     return "".join(f"a{i}: {mapping}\n" for i, mapping in enumerate(_merge_chain(levels)))
 
 
+def _empty_merges(entries: int) -> str:
+    """YAML whose ``entries`` mappings each merge a list of ``entries`` empty mappings."""
+    text = "e: &e {}\n" + f"s: &s [{', '.join(['*e'] * entries)}]\n"
+    return text + "".join(f"m{i}: {{<<: *s}}\n" for i in range(entries))
+
+
 def _repeated_text(levels: int, size: int = 50_000) -> str:
     """YAML whose aliases repeat one long string ``10 ** levels`` times."""
     text = f's: &s "{"x" * size}"\nl1: &l1 [{", ".join(["*s"] * 10)}]\n'
@@ -70,6 +76,27 @@ def _repeated_text(levels: int, size: int = 50_000) -> str:
 def _repeated_keys(size: int, mappings: int = 100) -> str:
     """YAML whose *mappings* each use one long anchored string as their key."""
     return f's: &s "{"x" * size}"\nm: [{", ".join(["{*s : 1}"] * mappings)}]\n'
+
+
+def _row_group_reads(monkeypatch) -> list:
+    """Record the bytes each Parquet row group holds once it is read."""
+    import pyarrow.parquet as pq
+
+    sizes = []
+    read = pq.ParquetFile.read_row_group
+
+    def read_row_group(self, *args, **kwargs):
+        group = read(self, *args, **kwargs)
+        sizes.append(group.nbytes)
+        return group
+
+    monkeypatch.setattr(pq.ParquetFile, "read_row_group", read_row_group)
+    return sizes
+
+
+def _missing_as_none(column) -> list:
+    """pandas 3 reads missing text as NaN where pandas 2 reads None."""
+    return [None if pd.isna(value) else value for value in column.tolist()]
 
 
 def _parquet(table, **options) -> bytes:
@@ -197,6 +224,28 @@ class TestYAMLAliases:
         with pytest.raises(ProjectError, match="Nested deeper"):
             parse_project_data("a: &a {<<: *a}\n", "flowdash.yaml")
 
+    def test_merge_keys_that_repeat_empty_mappings_are_refused(self):
+        with pytest.raises(ProjectError, match="Aliases repeat more than"):
+            parse_project_data(_empty_merges(2000), "flowdash.yaml")
+
+    def test_a_spec_whose_merge_keys_repeat_empty_mappings_is_refused(self):
+        start = time.monotonic()
+        with pytest.raises(SpecTextError, match="merge keys merge more than"):
+            parse_spec_yaml(_empty_merges(2000))
+        assert time.monotonic() - start < 5
+
+    def test_a_spec_whose_mappings_all_merge_one_anchor_is_refused(self):
+        text = "e: &e {a: 1}\n" + "".join(f"m{i}: {{<<: *e, k: {i}}}\n" for i in range(1000))
+        with pytest.raises(SpecTextError, match="merge keys merge more than"):
+            parse_spec_yaml(text)
+
+    def test_a_spec_may_merge_one_anchor_into_many_encodings(self):
+        text = "base: &b {type: quantitative, axis: {grid: false}}\n" + "".join(
+            f"e{i}: {{<<: *b, field: f{i}}}\n" for i in range(40)
+        )
+        spec, _ = parse_spec_yaml(text)
+        assert spec["e39"] == {"type": "quantitative", "axis": {"grid": False}, "field": "f39"}
+
     def test_a_mapping_key_is_refused_without_being_built(self):
         # The merge keys sit in the key alone, which no other value reaches.
         start = time.monotonic()
@@ -295,33 +344,36 @@ class TestWebTableDecoding:
         frame.to_parquet(data, index=False)
         pd.testing.assert_frame_equal(_download("parquet", data.getvalue()), frame)
 
-    def test_a_parquet_whose_dictionary_columns_expand_past_the_budget_is_refused_unread(self):
+    def test_a_parquet_whose_dictionary_columns_expand_past_the_budget_is_refused_unread(
+        self, monkeypatch
+    ):
         import pyarrow as pa
 
         entries = pa.DictionaryArray.from_arrays(
             pa.array([0] * 1024, pa.int32()), pa.array([self.TEXT])
         )
-        data = _parquet(pa.table({f"c{i}": entries for i in range(10)}))
-        pool = pa.default_memory_pool()
-        before = pool.bytes_allocated()
+        # Without the stored Arrow schema nothing but the reader keeps the columns dictionaries.
+        data = _parquet(pa.table({f"c{i}": entries for i in range(10)}), store_schema=False)
+        reads = _row_group_reads(monkeypatch)
         with pytest.raises(ValueError, match="Parquet file too large"):
             _download("parquet", data)
         # The ten columns decode to 300 MB; read as dictionaries they hold a few hundred KB.
-        assert pool.bytes_allocated() - before < 50_000_000
+        assert reads and max(reads) < 50_000_000
 
     @pytest.mark.parametrize("kind", ["string_view", "binary_view"])
-    def test_a_parquet_whose_view_columns_expand_past_the_budget_is_refused_unread(self, kind):
+    def test_a_parquet_whose_view_columns_expand_past_the_budget_is_refused_unread(
+        self, kind, monkeypatch
+    ):
         import pyarrow as pa
 
         value = self.TEXT if kind == "string_view" else self.TEXT.encode()
         column = pa.array([value] * 1024, getattr(pa, kind)())
         data = _parquet(pa.table({f"c{i}": column for i in range(10)}))
         assert len(data) < 100_000
-        pool = pa.default_memory_pool()
-        before = pool.bytes_allocated()
+        reads = _row_group_reads(monkeypatch)
         with pytest.raises(ValueError, match="Parquet file too large"):
             _download("parquet", data)
-        assert pool.bytes_allocated() - before < 50_000_000
+        assert reads and max(reads) < 50_000_000
 
     @pytest.mark.parametrize("kind", ["string_view", "binary_view"])
     def test_a_parquet_with_view_columns_is_read(self, kind):
@@ -331,7 +383,7 @@ class TestWebTableDecoding:
         frame = _download(
             "parquet", _parquet(pa.table({"v": pa.array(values, getattr(pa, kind)())}))
         )
-        assert frame["v"].tolist() == values
+        assert _missing_as_none(frame["v"]) == values
 
     def test_a_parquet_whose_fixed_size_binary_expands_past_the_budget_is_refused_unread(
         self, monkeypatch
@@ -376,7 +428,7 @@ class TestWebTableDecoding:
         )
         data = _parquet(pa.Table.from_pandas(frame, preserve_index=False), row_group_size=2)
         result = _download("parquet", data)
-        assert result["name"].tolist() == ["a", None, "c"]
+        assert _missing_as_none(result["name"]) == ["a", None, "c"]
         assert result["kind"].tolist() == ["p", "q", "p"]
         assert not isinstance(result["kind"].dtype, pd.CategoricalDtype)
 
