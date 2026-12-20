@@ -169,6 +169,7 @@ def test_the_phone_sidebar_is_a_raised_surface_in_dark_mode(page, serve_dark):
 def test_the_inspector_rows_and_the_transform_editor_in_dark_mode(page, serve_dark):
     serve_dark("energy-overview")
     _edit(page)
+    page.get_by_role("button", name="Dataflow", exact=True).click()
 
     page.locator(".react-flow__node[data-id='changes']").click(force=True, timeout=LOAD_TIMEOUT)
     row = _surface(page.locator(".fd-input-row").first)
@@ -193,6 +194,7 @@ def test_the_inspector_rows_and_the_transform_editor_in_dark_mode(page, serve_da
 def test_the_start_card_in_dark_mode(page, serve_dark):
     serve_dark()
     _edit(page)
+    page.get_by_role("button", name="Dataflow", exact=True).click()
 
     card = _surface(page.locator(".flowdash-start-card .MuiPaper-root").first)
     assert brightness(card["card"]) > brightness(card["page"])
