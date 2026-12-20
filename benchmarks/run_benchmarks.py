@@ -39,6 +39,7 @@ import os
 import pathlib
 import pstats
 import random
+import shutil
 import socket
 import statistics
 import subprocess
@@ -336,8 +337,27 @@ def connect_client(doc: Document) -> None:
     changes makes Panel dispatch them as patches instead, so interactions on
     a document cost what they cost in a live session and the counters see
     the patches a browser would receive.
+
+    The client has also received every model the document holds, as a
+    ``PULL-DOC-REPLY`` would send it, so the patches refer to those models by
+    id rather than serializing them again.
     """
+    doc.models.flush_synced()
     doc.on_change(_client_receives)
+
+
+def _sync_client(ctx: dict[str, t.Any]) -> None:
+    """Mark the models of the case's connected document as received by its client.
+
+    A live session serializes every patch, and with it syncs each model it
+    sends. The uncounted runs (warm-up, timed repeats, the heap pass) never
+    serialize theirs, so the models they added would otherwise be sent in
+    full by the next counted run, and its ``ws_patch_bytes`` would depend on
+    how many runs came before it.
+    """
+    doc = ctx.get("doc")
+    if isinstance(doc, Document) and doc.callbacks._change_callbacks:
+        doc.models.flush_synced()
 
 
 def serialize_document(doc: Document) -> tuple[int, int]:
@@ -1364,6 +1384,7 @@ def _measure_memory_pass(case: BenchmarkCase, ctx: dict[str, t.Any]) -> dict[str
     rss_before_mb = read_rss_mb()
     # Resetting Linux's VmHWM also resets ru_maxrss, so read the process peak first.
     process_peak_before_mb = read_peak_rss_mb()
+    _sync_client(ctx)
     probe = CounterProbe() if case.counters else None
     with RunPeakTracker() as tracker, probe or nullcontext():
         res_rss, _ = case.run(ctx)
@@ -1410,6 +1431,7 @@ def _measure_counters(case: BenchmarkCase, ctx: dict[str, t.Any]) -> dict[str, t
     if not case.counters:
         return {}
     case.prepare(ctx)
+    _sync_client(ctx)
     with CounterProbe() as probe:
         res, _ = case.run(ctx)
     counters = probe.collect()
@@ -2336,36 +2358,48 @@ def _setup_climate(quick: bool) -> dict[str, t.Any]:
     from panel_flowdash.command.serve import _load_project_init
 
     tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-    previous_db = os.environ.get("CLIMATE_DB")
-    # build_routes installs the app's sign-in gate as Panel's authorize callback.
-    previous_authorize = pn.config.authorize_callback
-    os.environ["CLIMATE_DB"] = str(pathlib.Path(tmp.name) / "assets.db")
-    sys.path.insert(0, str(_CLIMATE))
-    project = _load_project_init(_CLIMATE, None)
-    routes = FlowDashApp.build_routes(
-        _CLIMATE,
-        project=_CLIMATE / "flowdash.yaml",
-        store=project.store,
-        home_dashboard="city-climate",
-        admin_link=False,
-        notifications=False,
-    )
-    return {
+    ctx: dict[str, t.Any] = {
         "tmp": tmp,
-        "previous_db": previous_db,
-        "previous_authorize": previous_authorize,
-        "store": project.store,
-        "factory": routes["/"],
+        "previous_db": os.environ.get("CLIMATE_DB"),
+        # build_routes installs the app's sign-in gate as Panel's authorize callback.
+        "previous_authorize": pn.config.authorize_callback,
     }
+    try:
+        os.environ["CLIMATE_DB"] = str(pathlib.Path(tmp.name) / "assets.db")
+        # The app keeps its runtime state (.flowdash/) beside the project
+        # file, so it serves a copy rather than the example in the repository.
+        project_dir = pathlib.Path(tmp.name) / "climate"
+        shutil.copytree(
+            _CLIMATE, project_dir, ignore=shutil.ignore_patterns(".flowdash", "__pycache__")
+        )
+        ctx["project_dir"] = project_dir
+        sys.path.insert(0, str(project_dir))
+        project = _load_project_init(project_dir, None)
+        ctx["store"] = project.store
+        routes = FlowDashApp.build_routes(
+            project_dir,
+            project=project_dir / "flowdash.yaml",
+            store=project.store,
+            home_dashboard="city-climate",
+            admin_link=False,
+            notifications=False,
+        )
+        ctx["factory"] = routes["/"]
+    except BaseException:
+        _teardown_climate(ctx)
+        raise
+    return ctx
 
 
 def _teardown_climate(ctx: dict[str, t.Any]) -> None:
-    ctx["store"].close()
+    if ctx.get("store") is not None:
+        ctx["store"].close()
     pn.config.authorize_callback = ctx["previous_authorize"]
     for name in _CLIMATE_MODULES:
         sys.modules.pop(name, None)
-    if str(_CLIMATE) in sys.path:
-        sys.path.remove(str(_CLIMATE))
+    project_dir = str(ctx.get("project_dir"))
+    if project_dir in sys.path:
+        sys.path.remove(project_dir)
     if ctx["previous_db"] is None:
         os.environ.pop("CLIMATE_DB", None)
     else:
@@ -2423,9 +2457,18 @@ def _free_port() -> int:
 
 def _setup_browser_load(quick: bool) -> dict[str, t.Any]:
     """Serve the climate example and launch a headless Chromium to load it."""
+    ctx = _setup_climate(quick)
+    try:
+        _start_browser_load(ctx)
+    except BaseException:
+        _teardown_browser_load(ctx)
+        raise
+    return ctx
+
+
+def _start_browser_load(ctx: dict[str, t.Any]) -> None:
     from playwright.sync_api import sync_playwright
 
-    ctx = _setup_climate(quick)
     port = _free_port()
     ctx["server"] = pn.serve(
         ctx["factory"],
@@ -2448,8 +2491,9 @@ def _setup_browser_load(quick: bool) -> dict[str, t.Any]:
     ctx["playwright"] = sync_playwright().start()
     ctx["browser"] = ctx["playwright"].chromium.launch()
     ctx["context"] = ctx["browser"].new_context(viewport={"width": 1440, "height": 1050})
-    # panel-material-ui loads its fonts from esm.sh; the warm-up run fetches
-    # them and later runs are served from memory, so the network isn't timed.
+    # The page loads fonts, styles and basemap tiles from public hosts; the
+    # warm-up run fetches them and later runs are served from memory, so the
+    # network isn't timed. The served app itself is plain http on loopback.
     cdn: dict[str, dict[str, t.Any]] = {}
 
     def from_cache(route: t.Any) -> None:
@@ -2464,18 +2508,32 @@ def _setup_browser_load(quick: bool) -> dict[str, t.Any]:
             cdn[url] = {"status": response.status, "headers": headers, "body": response.body()}
         route.fulfill(**cdn[url])
 
-    ctx["context"].route("https://esm.sh/**", from_cache)
-    return ctx
+    ctx["context"].route("https://**", from_cache)
 
 
 def _teardown_browser_load(ctx: dict[str, t.Any]) -> None:
-    try:
-        ctx["context"].close()
-        ctx["browser"].close()
-        ctx["playwright"].stop()
-    finally:
-        ctx["server"].stop()
-        _teardown_climate(ctx)
+    closers = []
+    if ctx.get("context") is not None:
+        closers.append(ctx["context"].close)
+    if ctx.get("browser") is not None:
+        closers.append(ctx["browser"].close)
+    if ctx.get("playwright") is not None:
+        closers.append(ctx["playwright"].stop)
+    if ctx.get("server") is not None:
+        closers.append(ctx["server"].stop)
+    _close_all([*closers, lambda: _teardown_climate(ctx)])
+
+
+def _close_all(closers: list[Callable[[], t.Any]]) -> None:
+    """Call every closer even when one raises, then raise the first error."""
+    error: BaseException | None = None
+    for close in closers:
+        try:
+            close()
+        except BaseException as exc:
+            error = error or exc
+    if error is not None:
+        raise error
 
 
 def _run_browser_load(ctx: dict[str, t.Any]) -> tuple[t.Any, dict[str, t.Any]]:
@@ -2599,6 +2657,8 @@ def build_benchmark_cases() -> list[BenchmarkCase]:
             run=_run_agent_turn,
             cleanup_iter=_cleanup_agent_turn,
             prepare=_prepare_agent_turn,
+            # Disposes the editor of a run that raised before its cleanup.
+            teardown=lambda ctx: _cleanup_agent_turn(ctx, None),
             unavailable=_agent_unavailable,
             gated=(
                 "model_requests",
@@ -2913,6 +2973,7 @@ def gate_reports(
             base_data.get("meta") or {},
             cand_data.get("meta") or {},
             acknowledged=acknowledged,
+            notes=bench_gate.uncompared(base_data, cand_data),
         )
         markdown.parent.mkdir(parents=True, exist_ok=True)
         markdown.write_text(summary, encoding="utf-8")

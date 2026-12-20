@@ -50,9 +50,9 @@ Timings and memory:
 
 Counters (`counters` in the JSON), counted over the run whose RSS is measured by `bench_counters.CounterProbe`:
 
-- `bokeh_patches`, `ws_patch_bytes`: The `PATCH-DOC` messages a Bokeh server sends the browser for the run's document changes, one per change, and their bytes on the websocket (content, metadata and binary buffers).
+- `bokeh_patches`, `ws_patch_bytes`: The `PATCH-DOC` messages a Bokeh server sends the browser for the run's document changes, one per change, and their bytes on the websocket (content, metadata and binary buffers). Only changes after a client connects count, and the models the client already has are sent as references, as in a live session.
 - `param_watchers`: Param watcher calls.
-- `node_executions`: Evaluations of the output methods of dashboard nodes.
+- `node_executions`: Evaluations of the output methods of dashboard nodes, and calls of function components' bodies when their nodes are placed.
 - `queries`: Reads of `Queryable` data (`to_frame`, `distinct_values`, `column_span`, `apply_filters`) plus the SQL statements of the SQLite asset store, also reported apart as `queryable_reads` and `store_statements`.
 - `bokeh_models_created`, `parameterized_created`: Bokeh models and Param objects constructed.
 
@@ -66,12 +66,12 @@ If the platform doesn't give the RSS or the peak, the run stops with a `MemoryRe
 
 A PR fails when:
 
-- a counter, or a gated scenario metric, rises more than 10% (and by more than 2), or
+- a counter, or a gated scenario metric, rises more than 10% (and by more than 2; the agent's `tool_errors` fails on any rise), or
 - a median time rises more than 40% beyond the noise, the larger spread of the two runs' repeats (slowest minus fastest, at least 5 ms), or the Python heap peak rises more than 40% beyond 1 MB.
 
-Counters count work rather than time it, so they are the same on every machine and from run to run (within a patch or a model, where a scenario awaits the event loop) and gate strictly. Timings vary between shared runners and are only compared leniently. RSS readings and the browser's load time are known to be noisy: they're reported, marked ⚠️ when beyond the limit, but never fail.
+Counters count work rather than time it, so they are the same on every machine and from run to run (within a patch or a model, where a scenario awaits the event loop) and gate strictly. Timings vary between shared runners and are only compared leniently. How much a run grows the RSS (`run_peak_growth_mb`) and the browser's load time are known to be noisy: they're reported, marked ⚠️ when more than 40% beyond the limit (10 MB of noise for the RSS), but never fail. The other RSS readings only appear in the local `--compare` table. Scenarios that one of the runs skipped or doesn't have are listed as not compared.
 
-When a regression is intended, say a feature that sends more patches, add the `benchmark-ok` label to the PR. The job runs again and reports the regressions as acknowledged. Once the PR merges, the push to main uploads the new baseline.
+When a regression is intended, say a feature that sends more patches, add the `benchmark-ok` label to the PR and re-run the failed job. The comparison reads the PR's labels when it runs, reports the regressions as acknowledged and passes. Adding or removing labels doesn't start a run by itself. Once the PR merges, the push to main uploads the new baseline.
 
 ## Updating baselines
 

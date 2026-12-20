@@ -253,23 +253,28 @@ def test_a_failed_sample_raises_on_exit(bench, monkeypatch):
 
 
 def _counted_runs(bench, name):
-    """Count a warm-up run, as the suite runs before counting, and two counted runs."""
-    from bench_counters import CounterProbe
+    """Count two runs as the suite does: after the warm-up and timed repeats nothing counts.
 
+    Runs that aren't counted still change a persistent document, so a run
+    between the two counted ones checks that they leave nothing to the count.
+    """
     case = next(c for c in bench.build_benchmark_cases() if c.name == name)
+    reason = case.unavailable()
+    if reason:
+        pytest.skip(reason)
     ctx = case.setup(True)
     counts = []
     try:
-        for _ in range(3):
-            case.prepare(ctx)
-            with CounterProbe() as probe:
+        for uncounted in (2, 1):
+            for _ in range(uncounted):
+                case.prepare(ctx)
                 res, _metrics = case.run(ctx)
-            counts.append(probe.collect())
-            case.cleanup_iter(ctx, res)
-            del res
+                case.cleanup_iter(ctx, res)
+                del res
+            counts.append(bench._measure_counters(case, ctx)["counters"])
     finally:
         case.teardown(ctx)
-    return counts[1:]
+    return counts
 
 
 def test_counters_restore_what_they_wrap(bench):
@@ -298,9 +303,72 @@ def test_counters_restore_what_they_wrap(bench):
     ) == originals
 
 
+def _assert_same_work(first, second):
+    """Assert two counted runs did the same work, give or take the model or patch the gate allows."""
+    from bench_gate import COUNTER_SLACK
+
+    assert first.keys() == second.keys()
+    for key, value in first.items():
+        if key == "ws_patch_bytes":
+            assert abs(second[key] - value) <= 0.01 * value, key
+        else:
+            assert abs(second[key] - value) <= COUNTER_SLACK, key
+
+
+def test_counters_restore_what_they_wrap_when_the_block_raises(bench):
+    from bench_counters import CounterProbe
+    from bokeh.document.callbacks import DocumentCallbackManager
+
+    from panel_flowdash import editor
+
+    originals = (DocumentCallbackManager.trigger_on_change, editor._current, editor.panel_call)
+    with pytest.raises(RuntimeError, match="boom"), CounterProbe():
+        raise RuntimeError("boom")
+    assert (DocumentCallbackManager.trigger_on_change, editor._current, editor.panel_call) == (
+        originals
+    )
+
+
+def test_counters_restore_what_they_wrapped_when_wrapping_fails(bench, monkeypatch):
+    from bench_counters import CounterProbe
+    from bokeh.document.callbacks import DocumentCallbackManager
+
+    from panel_flowdash import editor
+    from panel_flowdash.asset_store import AssetStore
+
+    originals = (DocumentCallbackManager.trigger_on_change, editor._current, editor.panel_call)
+    # The probe wraps the store after the Bokeh, param and editor entry points.
+    monkeypatch.delattr(AssetStore, "_connection")
+    with pytest.raises(KeyError, match="_connection"), CounterProbe():
+        pass
+    assert (DocumentCallbackManager.trigger_on_change, editor._current, editor.panel_call) == (
+        originals
+    )
+
+
+def test_a_connected_document_sends_the_models_its_client_has_as_references(bench, event_loop_set):
+    from bench_counters import CounterProbe
+
+    doc = Document()
+    column = pn.ui.Column(*(pn.ui.Markdown(f"Paragraph {i} " * 20) for i in range(40)))
+    with bench.set_curdoc(doc):
+        doc.add_root(column.get_root(doc))
+        bench.connect_client(doc)
+        _, doc_bytes = bench.serialize_document(doc)
+        with CounterProbe() as probe:
+            column.objects = column.objects[1:]
+    counts = probe.collect()
+    assert counts["bokeh_patches"] == 1
+    # The 39 paragraphs left travel as ids, not as their models.
+    assert counts["ws_patch_bytes"] < doc_bytes / 10
+    bench.dispose_doc(doc)
+
+
 def test_counters_of_a_hydrated_dashboard(bench, event_loop_set):
     first, second = _counted_runs(bench, "hydrate_medium_dashboard")
     assert second == first
+    # The root goes to the client with the document it pulls, not as a patch.
+    assert first["bokeh_patches"] == 0
     assert first["node_executions"] > 0
     assert first["queryable_reads"] > 0
     assert first["bokeh_models_created"] > 0
@@ -317,8 +385,23 @@ def test_counters_of_a_filtered_dashboard_count_its_patches(bench, event_loop_se
 
 def test_a_connected_document_sends_the_patches_of_a_mode_switch(bench, event_loop_set):
     # Without a client Panel drops held changes, and the switch would send nothing.
-    _first, second = _counted_runs(bench, "editor_mode_and_surface_switch")
-    assert second["bokeh_patches"] > 0
+    first, second = _counted_runs(bench, "editor_mode_and_surface_switch")
+    _assert_same_work(first, second)
+    assert first["bokeh_patches"] > 0
+
+
+@pytest.mark.parametrize(
+    "name", ["editor_node_selection", "agent_turn_fake_model", "climate_example_session"]
+)
+def test_counters_of_a_connected_document_are_the_same_every_run(bench, event_loop_set, name):
+    first, second = _counted_runs(bench, name)
+    _assert_same_work(first, second)
+    assert first["bokeh_patches"] > 0
+
+
+def test_counters_count_the_function_components_of_the_climate_example(bench, event_loop_set):
+    first, _second = _counted_runs(bench, "climate_example_session")
+    assert first["node_executions"] > 0
 
 
 def test_counters_count_the_store_statements(bench, event_loop_set):
@@ -383,6 +466,45 @@ def test_gate_timings_fail_forty_percent_beyond_noise(bench):
     assert statuses[("c", "median_ms")] == "ok"
 
 
+def test_gate_the_python_heap_peak_fails_forty_percent_beyond_a_megabyte(bench):
+    from bench_gate import evaluate
+
+    noisy = {**_entry("d", py_peak=10.0), "noisy": ["py_peak_mb"]}
+    base = _run(_entry("a"), _entry("b"), _entry("c"), noisy)
+    cand = _run(
+        _entry("a", py_peak=14.9),
+        _entry("b", py_peak=15.1),
+        _entry("c", py_peak=6.0),
+        {**_entry("d", py_peak=30.0), "noisy": ["py_peak_mb"]},
+    )
+    statuses = _statuses(evaluate(base, cand))
+    assert statuses[("a", "py_peak_mb")] == "ok"
+    assert statuses[("b", "py_peak_mb")] == "regressed"
+    assert statuses[("c", "py_peak_mb")] == "improved"
+    assert statuses[("d", "py_peak_mb")] == "noisy"
+
+
+def test_gate_reports_the_rss_growth_of_a_run_but_never_fails_on_it(bench):
+    from bench_gate import evaluate, regressions, to_markdown
+
+    base = _run({**_entry("a"), "run_peak_growth_mb": 20.0})
+    cand = _run({**_entry("a"), "run_peak_growth_mb": 60.0})
+    checks = evaluate(base, cand)
+    assert _statuses(checks)[("a", "run_peak_growth_mb")] == "noisy"
+    assert regressions(checks) == []
+    assert "- a run_peak_growth_mb: 20.00 → 60.00 (+200.0%)" in to_markdown(checks, {}, {})
+
+
+def test_gate_any_tool_error_fails(bench):
+    from bench_gate import evaluate
+
+    base = _run({**_entry("agent"), "gated": {"tool_errors": 0, "tool_calls": 6}})
+    cand = _run({**_entry("agent"), "gated": {"tool_errors": 1, "tool_calls": 8}})
+    statuses = _statuses(evaluate(base, cand))
+    assert statuses[("agent", "tool_errors")] == "regressed"
+    assert statuses[("agent", "tool_calls")] == "ok"
+
+
 def test_gate_noisy_metrics_and_new_or_skipped_scenarios_never_fail(bench):
     from bench_gate import evaluate, regressions
 
@@ -396,6 +518,19 @@ def test_gate_noisy_metrics_and_new_or_skipped_scenarios_never_fail(bench):
     assert statuses[("new", "median_ms")] == "new"
     assert not any(c.scenario == "agent" for c in checks)
     assert regressions(checks) == []
+
+
+def test_gate_summary_lists_the_scenarios_it_did_not_compare(bench, tmp_path):
+    base, cand = tmp_path / "base.json", tmp_path / "cand.json"
+    base.write_text(json.dumps(_run(_entry("a"), _entry("b"), _entry("c"))), encoding="utf-8")
+    cand.write_text(
+        json.dumps(_run(_entry("a"), {"name": "b", "skipped": "no pydantic-ai"})), encoding="utf-8"
+    )
+    summary = tmp_path / "summary.md"
+    assert bench.main(["--compare", str(base), str(cand), "--markdown", str(summary)]) == 0
+    text = summary.read_text(encoding="utf-8")
+    assert "- b: skipped in this run (no pydantic-ai)" in text
+    assert "- c: not in this run" in text
 
 
 def test_gate_cli_writes_the_summary_and_fails_unless_acknowledged(bench, tmp_path):

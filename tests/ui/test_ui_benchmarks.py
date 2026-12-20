@@ -47,3 +47,4 @@ def test_browser_load_draws_the_dashboard_and_counts_its_websocket_bytes(bench):
     assert abs(second["ws_received_bytes"] - first["ws_received_bytes"]) < (
         0.02 * first["ws_received_bytes"]
     )
+    assert abs(second["ws_sent_bytes"] - first["ws_sent_bytes"]) < 0.02 * first["ws_sent_bytes"]

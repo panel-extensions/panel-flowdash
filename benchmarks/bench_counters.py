@@ -9,14 +9,19 @@ leniently.
 The probe wraps a handful of library entry points for the duration of a
 ``with`` block and restores them afterwards:
 
-- ``DocumentCallbackManager.trigger_on_change``: every change Bokeh would
-  dispatch to a session. After the block each one is serialized as the
-  ``PATCH-DOC`` message a Bokeh server sends per event, which gives
-  ``bokeh_patches`` and ``ws_patch_bytes`` (content, metadata and binary
-  buffers; the header only carries a message id).
+- ``DocumentCallbackManager.trigger_on_change``: every change Bokeh
+  dispatches to a document a client is subscribed to (changes before a client
+  connects travel in the document it pulls, not as patches). After the block
+  each one is serialized as the ``PATCH-DOC`` message a Bokeh server sends per
+  event, which gives ``bokeh_patches`` and ``ws_patch_bytes`` (content,
+  metadata and binary buffers; the header only carries a message id). The
+  bytes match a live session only if the document's models count as synced
+  to the client, as after its ``PULL-DOC-REPLY``: see
+  ``run_benchmarks.connect_client``.
 - ``Parameters._execute_watcher``: ``param_watchers`` counts every watcher call.
 - ``panel_flowdash.editor._current``, which every evaluation of a node's
-  output method enters: ``node_executions``.
+  output method enters, and ``panel_flowdash.editor.panel_call``, which calls
+  a function component's body when its node is placed: ``node_executions``.
 - ``NarwhalsQueryable`` / ``XarrayQueryable`` reads and the SQLite asset
   store's statements: ``queries`` is their sum, also reported apart as
   ``queryable_reads`` and ``store_statements``.
@@ -95,7 +100,11 @@ class CounterProbe:
         def on_change(original):
             @functools.wraps(original)
             def wrapper(manager, event):
-                if manager._hold is None and isinstance(event, DocumentPatchedEvent):
+                if (
+                    manager._hold is None
+                    and manager._change_callbacks
+                    and isinstance(event, DocumentPatchedEvent)
+                ):
                     events.append(event)
                 return original(manager, event)
 
@@ -114,6 +123,14 @@ class CounterProbe:
             def wrapper(editor_ref):
                 counts["node_executions"] += 1
                 return original(editor_ref)
+
+            return wrapper
+
+        def function_run(original):
+            @functools.wraps(original)
+            def wrapper(app, /, **kwargs):
+                counts["node_executions"] += 1
+                return original(app, **kwargs)
 
             return wrapper
 
@@ -150,18 +167,24 @@ class CounterProbe:
 
             return make
 
-        self._patch(DocumentCallbackManager, "trigger_on_change", on_change)
-        self._patch(param.parameterized.Parameters, "_execute_watcher", execute_watcher)
-        self._patch(fd_editor, "_current", output_run)
-        for cls in (NarwhalsQueryable, XarrayQueryable):
-            if cls is None:
-                continue
-            for name in _QUERY_METHODS:
-                if name in cls.__dict__:
-                    self._patch(cls, name, query)
-        self._patch(AssetStore, "_connection", connection)
-        self._patch(Model, "__init__", created("bokeh_models_created"))
-        self._patch(param.Parameterized, "__init__", created("parameterized_created"))
+        try:
+            self._patch(DocumentCallbackManager, "trigger_on_change", on_change)
+            self._patch(param.parameterized.Parameters, "_execute_watcher", execute_watcher)
+            self._patch(fd_editor, "_current", output_run)
+            self._patch(fd_editor, "panel_call", function_run)
+            for cls in (NarwhalsQueryable, XarrayQueryable):
+                if cls is None:
+                    continue
+                for name in _QUERY_METHODS:
+                    if name in cls.__dict__:
+                        self._patch(cls, name, query)
+            self._patch(AssetStore, "_connection", connection)
+            self._patch(Model, "__init__", created("bokeh_models_created"))
+            self._patch(param.Parameterized, "__init__", created("parameterized_created"))
+        except BaseException:
+            # __exit__ doesn't run when __enter__ raises.
+            self.__exit__(None, None, None)
+            raise
         return self
 
     def __exit__(self, *exc: object) -> None:

@@ -6,7 +6,8 @@ in ``gated`` count work, so they gate strictly: a rise of more than
 runner, so they gate leniently: the median must rise by more than
 ``TIMING_LIMIT`` beyond the noise of both runs, the larger spread of their
 repeats (slowest minus fastest), and never by less than an absolute floor. Metrics a
-case marks ``noisy`` and the RSS readings are reported but never gate.
+case marks ``noisy`` and the RSS growth of a run are reported, marked when
+beyond their limit, but never gate.
 """
 
 from __future__ import annotations
@@ -28,10 +29,15 @@ GATED_COUNTERS = tuple(key for key, _ in COUNTER_COLUMNS)
 COUNTER_LIMIT = 0.10
 # A counter may rise by this much regardless of its size, so 1 -> 2 patches isn't +100%.
 COUNTER_SLACK = 2
+# Counters where any rise is a regression: one failed tool call is a broken tool.
+EXACT_COUNTERS = frozenset({"tool_errors"})
 TIMING_LIMIT = 0.40
 TIMING_FLOOR_MS = 5.0
 MEMORY_LIMIT = 0.40
 MEMORY_FLOOR_MB = 1.0
+# How much a run grows the process RSS moves with the allocator and the
+# runner, so it is reported against a wider floor and never fails.
+RSS_FLOOR_MB = 10.0
 
 REGRESSED, IMPROVED, OK, NOISY, NEW, MISSING = (
     "regressed",
@@ -73,13 +79,18 @@ def short_count(value: t.Any) -> str:
 
 
 def _counter_check(scenario: str, metric: str, base: t.Any, cand: t.Any) -> Check:
-    limit = f"+{COUNTER_LIMIT:.0%}"
+    exact = metric in EXACT_COUNTERS
+    limit = "any rise" if exact else f"+{COUNTER_LIMIT:.0%}"
     if base is None:
         return Check(scenario, metric, "counter", None, cand, NEW, limit)
     if cand is None:
         return Check(scenario, metric, "counter", base, None, MISSING, limit)
     base, cand = float(base), float(cand)
-    if cand > base * (1 + COUNTER_LIMIT) and cand - base > COUNTER_SLACK:
+    if exact:
+        rose = cand > base
+    else:
+        rose = cand > base * (1 + COUNTER_LIMIT) and cand - base > COUNTER_SLACK
+    if rose:
         status = REGRESSED
     elif cand < base * (1 - COUNTER_LIMIT) and base - cand > COUNTER_SLACK:
         status = IMPROVED
@@ -165,7 +176,36 @@ def evaluate(base_data: dict[str, t.Any], cand_data: dict[str, t.Any]) -> list[C
                     noisy="py_peak_mb" in noisy,
                 )
             )
+        if "run_peak_growth_mb" in b or "run_peak_growth_mb" in c:
+            checks.append(
+                _lenient_check(
+                    name,
+                    "run_peak_growth_mb",
+                    "memory",
+                    b.get("run_peak_growth_mb"),
+                    c.get("run_peak_growth_mb"),
+                    ratio=MEMORY_LIMIT,
+                    noise=RSS_FLOOR_MB,
+                    noisy=True,
+                )
+            )
     return checks
+
+
+def uncompared(base_data: dict[str, t.Any], cand_data: dict[str, t.Any]) -> list[str]:
+    """Return a note for each scenario one of the runs skipped or doesn't have."""
+    base_map = {b["name"]: b for b in base_data.get("benchmarks", [])}
+    cand_map = {c["name"]: c for c in cand_data.get("benchmarks", [])}
+    notes = []
+    for name in {**base_map, **cand_map}:
+        b, c = base_map.get(name), cand_map.get(name)
+        if c is None:
+            notes.append(f"{name}: not in this run")
+        elif c.get("skipped"):
+            notes.append(f"{name}: skipped in this run ({c['skipped']})")
+        elif b is not None and b.get("skipped"):
+            notes.append(f"{name}: skipped on main ({b['skipped']})")
+    return notes
 
 
 def regressions(checks: list[Check]) -> list[Check]:
@@ -208,6 +248,7 @@ def to_markdown(
     cand_meta: dict[str, t.Any],
     *,
     acknowledged: bool = False,
+    notes: t.Sequence[str] = (),
 ) -> str:
     """Render the checks as a job summary: the verdict, the regressions, then every scenario."""
     failed = regressions(checks)
@@ -226,6 +267,9 @@ def to_markdown(
         f"above +{COUNTER_LIMIT:.0%}; timings and the Python heap peak above "
         f"+{TIMING_LIMIT:.0%} beyond noise."
     )
+    if notes:
+        lines += ["", "Not compared:"]
+        lines += [f"- {note}" for note in notes]
     if failed:
         lines += [
             "",
@@ -249,7 +293,12 @@ def to_markdown(
     by_scenario: dict[str, dict[str, Check]] = {}
     for c in checks:
         by_scenario.setdefault(c.scenario, {})[c.metric] = c
-    columns = [("median_ms", "Median ms"), ("py_peak_mb", "Py peak MB"), *COUNTER_COLUMNS]
+    columns = [
+        ("median_ms", "Median ms"),
+        ("py_peak_mb", "Py peak MB"),
+        ("run_peak_growth_mb", "RSS growth MB"),
+        *COUNTER_COLUMNS,
+    ]
     lines += [
         "",
         "| Scenario | " + " | ".join(label for _, label in columns) + " |",
