@@ -27,6 +27,7 @@ import logging
 import pickle
 import re
 import time
+import types
 import typing as t
 import uuid
 import weakref
@@ -759,9 +760,11 @@ class EditHistory:
         The document is the editor's :meth:`FlowDash.export_dashboard`, with the
         user's rights, as ``DashboardOps.get_dashboard`` writes it. The standard
         export is taken from the model rather than a second canvas model; an
-        editor whose ``export_dashboard`` is not the standard method bound to it
-        (a subclass override or an exporter set on the instance) is asked
-        itself, so its policy (and any error it raises) applies to the history too. The bytes
+        editor whose ``export_dashboard`` is not exactly the standard method bound
+        to it (a subclass override, an exporter set on the instance, or a wrapper
+        or proxy around the standard method, which may forward its ``__self__``
+        and ``__func__``) is asked itself, so its policy (and any error it
+        raises) applies to the history too. The bytes
         freeze the document when it holds only the types the YAML writer surely
         takes, see :func:`_freezable`; otherwise they are None and its YAML must
         be written at once.
@@ -774,8 +777,9 @@ class EditHistory:
         current = editor.dashboard
         exporter = editor.export_dashboard
         if (
-            getattr(exporter, "__self__", None) is editor
-            and getattr(exporter, "__func__", None) is FlowDash.export_dashboard
+            type(exporter) is types.MethodType
+            and exporter.__self__ is editor
+            and exporter.__func__ is FlowDash.export_dashboard
         ):
             exported = editor._export_model(model)
         else:

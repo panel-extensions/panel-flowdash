@@ -1008,6 +1008,39 @@ class _InstanceNoteHidingFlowDash(FlowDash):
         self.export_dashboard = export_dashboard
 
 
+class _ForwardingExporter:
+    """A wrapper that forwards attribute lookups, as decorator libraries' proxies do.
+
+    It forwards ``__self__`` and ``__func__`` of the bound method it wraps, so
+    it looks like the standard exporter to anything that only checks those.
+    """
+
+    def __init__(self, wrapped, editor):
+        self._wrapped = wrapped
+        self._editor = editor
+
+    def __getattr__(self, name):
+        return getattr(self._wrapped, name)
+
+    def __call__(self, *, questions=True):
+        if self._editor.refuse:
+            raise PermissionError("export refused")
+        return _hide_note(self._wrapped(questions=questions))
+
+
+class _ProxyNoteHidingFlowDash(FlowDash):
+    """An editor whose export policy is a forwarding proxy around the standard method."""
+
+    refuse = False
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.export_dashboard = _ForwardingExporter(self.export_dashboard, self)
+
+
+_EXPORTERS = [_NoteHidingFlowDash, _InstanceNoteHidingFlowDash, _ProxyNoteHidingFlowDash]
+
+
 def _note_hiding_editor(cls, store, coalesce):
     return cls(
         components=AGENT_OPS_COMPONENTS,
@@ -1019,7 +1052,7 @@ def _note_hiding_editor(cls, store, coalesce):
     )
 
 
-@pytest.mark.parametrize("cls", [_NoteHidingFlowDash, _InstanceNoteHidingFlowDash])
+@pytest.mark.parametrize("cls", _EXPORTERS)
 @pytest.mark.parametrize("coalesce", [0, 60])
 def test_history_writes_what_an_editors_exporter_exports(cls, coalesce):
     store = MemoryAssetStore()
@@ -1040,7 +1073,7 @@ def test_history_writes_what_an_editors_exporter_exports(cls, coalesce):
     editor.dispose()
 
 
-@pytest.mark.parametrize("cls", [_NoteHidingFlowDash, _InstanceNoteHidingFlowDash])
+@pytest.mark.parametrize("cls", _EXPORTERS)
 @pytest.mark.parametrize("coalesce", [0, 60])
 def test_history_raises_what_an_editors_exporter_refuses(cls, coalesce):
     editor = _note_hiding_editor(cls, MemoryAssetStore(), coalesce)
