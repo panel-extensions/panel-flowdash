@@ -315,3 +315,14 @@ def test_sqlite_file_uri_opens_the_project_database(cwd, project_dir, uri):
     stores(config)
     assert (project_dir / "data.db").is_file()
     assert list(cwd.iterdir()) == []
+
+
+def test_an_absolute_windows_database_path_is_not_moved_into_the_project(monkeypatch, tmp_path):
+    from sqlalchemy.engine import URL
+
+    from panel_flowdash import database
+
+    # SQLAlchemy 2.1 renders the path percent-encoded, C%3A%5CUsers%5C...
+    url = URL.create("sqlite", database=r"C:\Users\ada\flowdash.db").render_as_string()
+    monkeypatch.setattr(database, "Path", pathlib.PureWindowsPath)
+    assert database.project_sqlite_url(url, tmp_path) == url

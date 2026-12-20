@@ -29,7 +29,7 @@ import typing as t
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, unquote
 
 from panel_flowdash.project import (
     Project,
@@ -134,11 +134,12 @@ def project_sqlite_url(url: str, directory: str | os.PathLike | None) -> str:
         if options.get("mode") == ["memory"]:
             return url
         filename = filename.removeprefix("file:")
+    # SQLAlchemy 2.1 renders C:\ as C%3A%5C and decodes it when it opens the file.
     if (
         not filename
         or filename == ":memory:"
         or filename.startswith("/")
-        or Path(filename).is_absolute()
+        or Path(unquote(filename)).is_absolute()
     ):
         return url
     path = Path(directory).resolve() / filename
