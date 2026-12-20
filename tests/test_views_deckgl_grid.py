@@ -442,6 +442,26 @@ class TestDatashaderLayer:
         assert codes.dtype == np.int32
         assert codes.tolist() == expected.codes.tolist()
 
+    def test_enum_categories_keep_their_declared_order(self, point_spec):
+        from panel_flowdash.views._points import _category_codes
+
+        dtype = pl.Enum(["Tug", "Cargo", "Unused", "Tanker"])
+        values = pl.Series("v", ["Tanker", None, "Cargo", "Tug"], dtype=dtype)
+        labels, codes = _category_codes(nw.from_native(values, series_only=True))
+        assert labels.tolist() == ["Tug", "Cargo", "Tanker"]
+        assert codes.tolist() == [2, -1, 1, 0]
+        con = duckdb.connect()
+        relation = con.sql(
+            "SELECT lon, lat, v::ENUM('Tug', 'Cargo', 'Tanker') AS v "
+            "FROM (VALUES (-97.7, 30.3, 'Tanker'), (-74.0, 40.7, 'Tug')) t(lon, lat, v)"
+        )
+        point_spec["layers"][0].update(category="v", selectionFields=[])
+        point_spec["layers"][0].pop("key")
+        view = DeckGL(data=relation, spec=point_spec)
+        assert not view._error
+        # Arrow drops the ENUM's order when DuckDB collects it; the lazy schema still has it.
+        assert view._points.data.categories == ["Tug", "Tanker"]
+
     @pytest.mark.parametrize("mode", ["resident", "server"])
     def test_intersect_cached_masks_without_refetching(self, monkeypatch, point_spec, mode):
         import datashader_rs as ds

@@ -10,6 +10,7 @@ from functools import lru_cache, reduce
 from operator import and_
 from pathlib import Path
 
+import narwhals as nw
 import numpy as np
 import pandas as pd
 import panel as pn
@@ -86,11 +87,14 @@ def _coordinate_dtype(dtype):
     return np.float32 if dtype == np.float32 else np.float64
 
 
-def _category_codes(series):
+def _category_codes(series, categories=None):
     """Return sorted labels and int32 codes, -1 where missing, as `pd.Categorical` would.
 
-    Arrow encodes strings without a Python object per row, which matters at 100M+ points.
+    An Enum, or a column whose *categories* are given, keeps that order instead. Arrow
+    encodes strings without a Python object per row, which matters at 100M+ points.
     """
+    if categories is None and isinstance(series.dtype, nw.Enum):
+        categories = series.dtype.categories
     try:
         import pyarrow as pa
         import pyarrow.compute as pc
@@ -111,7 +115,11 @@ def _category_codes(series):
     )
     dictionary = pd.Index(chunks[0].dictionary.to_pylist())
     used = np.flatnonzero(np.bincount(indices[indices >= 0], minlength=len(dictionary)))
-    order = used[dictionary[used].argsort()]
+    if categories is None:
+        order = used[dictionary[used].argsort()]
+    else:
+        rank = pd.Index(list(categories)).get_indexer(dictionary[used])
+        order = used[np.argsort(np.where(rank < 0, len(categories), rank), kind="stable")]
     # The extra last entry maps the -1 of a missing value to -1.
     remap = np.full(len(dictionary) + 1, -1, np.int32)
     remap[order] = np.arange(len(order), dtype=np.int32)
@@ -168,7 +176,7 @@ def _range_tests(p):
 class PointData:
     """Keep the spatial index in source units so a lasso means the same thing in SQL."""
 
-    def __init__(self, frame, position, layer, *, schema_columns=None):
+    def __init__(self, frame, position, layer, *, schema_columns=None, categories=None):
         if missing := set(position) - set(frame.columns):
             raise ValueError(f"Missing point coordinates: {', '.join(sorted(missing))}.")
         self.schema_columns = set(frame.columns) if schema_columns is None else schema_columns
@@ -190,7 +198,7 @@ class PointData:
             if name == self.category or (
                 name not in position and kind not in ("integer", "number", "date", "datetime")
             ):
-                self.labels[name], col = _category_codes(frame[name])
+                self.labels[name], col = _category_codes(frame[name], (categories or {}).get(name))
                 self.columns[name] = col
                 continue
             col = frame[name].to_numpy()
@@ -489,7 +497,11 @@ class PointMap:
                 "Point columns exceed the memory cap. Filter the source or project fewer columns."
             )
         self.view = view
-        self.data = PointData(frame, position, layer, schema_columns=set(schema))
+        # Collecting a lazy Enum, e.g. a DuckDB ENUM, to Arrow loses its declared order.
+        lazy = queryable.frame if isinstance(queryable, NarwhalsQueryable) else None
+        declared = lazy.collect_schema() if isinstance(lazy, nw.LazyFrame) else {}
+        enums = {c: d.categories for c, d in declared.items() if isinstance(d, nw.Enum)}
+        self.data = PointData(frame, position, layer, schema_columns=set(schema), categories=enums)
         self.ready = False
         self.tool = pn.ui.RadioButtonGroup(
             options=["Pan", "Box", "Lasso"], value="Pan", size="small", margin=0
