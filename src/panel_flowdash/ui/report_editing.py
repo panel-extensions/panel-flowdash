@@ -82,6 +82,11 @@ class BlockDrag(CompiledJSComponent):
         super().__init__(**params)
         self._on_move = on_move
 
+    def _process_property_change(self, props: dict[str, t.Any]) -> dict[str, t.Any]:
+        # Only the server enables the handles; the browser cannot.
+        props = super()._process_property_change(props)
+        return {k: v for k, v in props.items() if k != "enabled"}
+
     def _handle_msg(self, msg):
         if not isinstance(msg, dict) or not self.enabled or self._on_move is None:
             return
@@ -130,6 +135,11 @@ class BlockResize(CompiledJSComponent):
         params.setdefault("height", 0)
         super().__init__(**params)
         self._on_resize = on_resize
+
+    def _process_property_change(self, props: dict[str, t.Any]) -> dict[str, t.Any]:
+        # Only the server enables the handles; the browser cannot.
+        props = super()._process_property_change(props)
+        return {k: v for k, v in props.items() if k != "enabled"}
 
     def _handle_msg(self, msg):
         if not isinstance(msg, dict) or not self.enabled or self._on_resize is None:
@@ -616,7 +626,7 @@ class InsertBar(Viewer):
 
     def _ask(self):
         text = (self.question.value_input or self.question.value or "").strip()
-        if text:
+        if text and self.ask_enabled:
             self._on_ask(text, self.selected_model_id)
 
 
