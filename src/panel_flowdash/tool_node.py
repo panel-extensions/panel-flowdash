@@ -631,13 +631,21 @@ class _Fingerprint:
 
     def _extension(self, array: t.Any) -> t.Any:
         """Return the contents of a pandas extension array: its Arrow form, with type and nulls, if it has one."""
-        import pyarrow as pa
-
         try:
+            import pyarrow as pa
+
             column = pa.array(array)
         except Exception:
-            return self(list(array))
+            return self._extension_values(array)
         return _arrow_digest(pa.table({"values": column}))
+
+    def _extension_values(self, array: t.Any) -> list[t.Any]:
+        """Return which values of an extension array are missing and the others, each as its own type."""
+        import numpy as np
+
+        missing = np.asarray(array.isna(), dtype=bool)
+        values = [None if na else v for v, na in zip(array, missing, strict=True)]
+        return [self._array(missing), self(values)]
 
     def _index(self, index: t.Any) -> dict[str, t.Any]:
         import numpy as np
@@ -653,8 +661,21 @@ class _Fingerprint:
             levels = [self._index(level) for level in index.levels]
             codes = [self._array(np.asarray(c)) for c in index.codes]
             return self.typed(index, names=self(list(index.names)), levels=levels, codes=codes)
-        freq = getattr(index, "freqstr", None)
-        return self.typed(index, name=self(index.name), freq=freq, data=self._column(index))
+        return self.typed(
+            index, name=self(index.name), freq=self._freq(index), data=self._column(index)
+        )
+
+    def _freq(self, index: t.Any) -> t.Any:
+        # freqstr alone conflates offsets with parameters, such as business
+        # days with different holidays ("C"), so the parameters count too. The
+        # calendar is left out: weekmask and holidays are what it is made of.
+        freq = getattr(index, "freq", None)
+        if freq is None:
+            return None
+        kwds = {k: v for k, v in freq.kwds.items() if k != "calendar"}
+        return self.typed(
+            freq, freqstr=freq.freqstr, n=freq.n, normalize=freq.normalize, kwds=self(kwds)
+        )
 
     def _native(self, value: t.Any) -> t.Any:
         from panel_flowdash.queryable import NarwhalsQueryable

@@ -6,6 +6,7 @@ import datetime as dt
 import enum
 import getpass
 import itertools
+import sys
 import uuid
 
 import numpy as np
@@ -593,8 +594,37 @@ async def test_ordered_and_unordered_categoricals_get_their_own_results(calls):
     assert results == ["True", "False"]
 
 
-@pytest.mark.parametrize("dtype", ["int64[pyarrow]", "uint64[pyarrow]", "Int64", "UInt64"])
-async def test_nullable_integer_series_keep_their_exact_values(calls, dtype):
+def _has_pyarrow():
+    try:
+        import pyarrow  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+_needs_pyarrow = pytest.mark.skipif(not _has_pyarrow(), reason="needs pyarrow")
+
+
+@pytest.fixture(params=["arrow", "no-arrow"])
+def arrow(request, monkeypatch):
+    """Run with PyArrow importable and, as when it is not installed, without it."""
+    if request.param == "no-arrow":
+        monkeypatch.setitem(sys.modules, "pyarrow", None)
+    elif not _has_pyarrow():
+        pytest.skip("needs pyarrow")
+    return request.param == "arrow"
+
+
+@pytest.mark.parametrize(
+    "dtype",
+    [
+        pytest.param("int64[pyarrow]", marks=_needs_pyarrow),
+        pytest.param("uint64[pyarrow]", marks=_needs_pyarrow),
+        "Int64",
+        "UInt64",
+    ],
+)
+async def test_nullable_integer_series_keep_their_exact_values(calls, dtype, arrow):
     def series(n):
         return pd.Series([n, None], dtype=dtype)
 
@@ -610,6 +640,43 @@ async def test_indexes_differing_only_in_frequency_get_their_own_results(calls):
 
     results = await _shared_result(calls, lambda x: x.index.freqstr, series("D"), series("h"))
     assert results == ["D", "h"]
+
+
+@pytest.mark.parametrize("dtype", ["Int64", "string", "boolean", "Float64"])
+async def test_frames_with_extension_columns_count_by_their_contents(calls, dtype, arrow):
+    def frame():
+        other = (
+            [True, None] if dtype == "boolean" else ["a", None] if dtype == "string" else [1, None]
+        )
+        return pd.DataFrame({"n": [10, 20], "m": pd.array(other, dtype=dtype)})
+
+    def probe(x) -> str:
+        calls.args.append(x)
+        return str(x["n"].sum())
+
+    key = call_key("t", {"x": frame()})
+    assert not key.startswith(LOCAL_KEY) and key == call_key("t", {"x": frame()})
+    value = frame()
+    tool = _value_node(probe, value, user="alice")
+    assert (await tool.run()).value == "30"
+    value.loc[0, "n"] = 100
+    tool.param.trigger("value")
+    assert tool.stale
+    assert (await tool.run()).value == "120" and not tool.stale
+
+
+async def test_business_days_with_different_holidays_get_their_own_results(calls):
+    def series(holidays):
+        freq = pd.offsets.CustomBusinessDay(holidays=holidays)
+        return pd.Series([1], index=pd.date_range("2024-01-05", periods=1, freq=freq))
+
+    results = await _shared_result(
+        calls,
+        lambda x: str(x.index.shift(1)[0].date()),
+        series([]),
+        series(["2024-01-08"]),
+    )
+    assert results == ["2024-01-08", "2024-01-09"]
 
 
 async def test_ordered_dicts_differing_in_order_get_their_own_results(calls):
