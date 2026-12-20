@@ -11,8 +11,6 @@ the nearest node upstream that has data, following the input its
 
 from __future__ import annotations
 
-import datetime
-import numbers
 import typing as t
 from collections import deque
 
@@ -22,6 +20,7 @@ from panel_flowdash.report import (
     TableSample,
     _plain,
     _plural,
+    _unwrap,
     output_value,
     placeholder_text,
     sample_table,
@@ -37,6 +36,7 @@ MAX_CATALOGUE = 6000
 _SAMPLE_ROWS = 3
 _SAMPLE_COLUMNS = 6
 _CELL = 40
+_TYPE_NAME = type.__dict__["__name__"]
 # How far upstream a view is followed to its data.
 _MAX_DEPTH = 12
 
@@ -175,13 +175,19 @@ def _cell(value: t.Any) -> str:
 
 
 def _label(label: t.Any) -> str:
-    """Return a column label a placeholder cannot name as plain text: its value if it is one, else only its type."""
-    if isinstance(label, str):
+    """Return a column label a placeholder cannot name as plain text: its value if it is plain data, else only its type.
+
+    Only exact built-in types are written out, as placeholders write them,
+    and the type's name is read past any metaclass, so no code of the
+    label's own runs.
+    """
+    label = _unwrap(label)
+    if type(label) is str:
         text = repr(label)
-    elif isinstance(label, (bool, numbers.Number, datetime.date, datetime.time)) or label is None:
+    elif _plain(label):
         text = str(label)
     else:
-        return f"<{type(label).__name__} label>"
+        text = f"<{_TYPE_NAME.__get__(type(label))} label>"
     return text if len(text) <= _CELL else text[: _CELL - 1] + "…"
 
 

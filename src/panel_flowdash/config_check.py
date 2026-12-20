@@ -377,19 +377,30 @@ class DetachedDashboard:
     Validating YAML while the event loop keeps serving the session runs
     synchronous checks in worker threads, where the session may change the
     live editor meanwhile. They see this instead: the editor's ``context``
-    (a read-only view of its entries when the validation started),
-    ``settings`` values, ``dashboard`` model, ``user`` and ``read_only``,
-    copied once and never changed.
+    (a read-only view of its entries when the validation started, each
+    dict, list or set in it copied as the editor copies them, so neither
+    side sees the other replace an entry in one), ``settings`` values,
+    ``dashboard`` model, ``user`` and ``read_only``. :meth:`copy` gives each
+    check its own copy of the containers, so no check sees what another
+    changed in them.
     """
 
-    def __init__(self, editor: FlowDash):
-        self.context = MappingProxyType(dict(editor.context))
-        self.settings = SimpleNamespace(
-            **{k: copy.deepcopy(v) for k, v in editor.settings.param.values().items()}
+    def __init__(self, editor: FlowDash | DetachedDashboard):
+        from panel_flowdash.editor import copy_context
+
+        self.context = MappingProxyType(copy_context(editor.context))
+        settings = editor.settings
+        values = (
+            vars(settings) if isinstance(settings, SimpleNamespace) else settings.param.values()
         )
+        self.settings = SimpleNamespace(**{k: copy.deepcopy(v) for k, v in values.items()})
         self.dashboard = copy.deepcopy(editor.dashboard)
         self.user = editor.user
         self.read_only = editor.read_only
+
+    def copy(self) -> DetachedDashboard:
+        """Return a copy that shares no dict, list or set of the context, nor settings, with this one."""
+        return DetachedDashboard(self)
 
 
 async def run_hook(

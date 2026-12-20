@@ -1,5 +1,6 @@
 """The data catalogue get_report gives the agent, and placeholders pointed at a node's data."""
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -392,15 +393,74 @@ class TestSampling:
         ) in text
         assert "SECRET" not in text
 
-    def test_one_report_edit_samples_each_output_once(self, fanned):
+    def test_labels_only_plain_types_are_written_out(self, fanned):
+        class Label(str):
+            def __repr__(self):
+                return "CUSTOM_REPR"
+
+            def __str__(self):
+                return "CUSTOM_STR"
+
+            def __format__(self, spec):
+                return "CUSTOM_FORMAT"
+
+        class Raising(str):
+            def __repr__(self):
+                raise RuntimeError("repr ran")
+
+            __format__ = __repr__
+
+        class Number(int):
+            def __repr__(self):
+                return "CUSTOM_NUMBER"
+
+            __str__ = __repr__
+
+        class Named(type):
+            @property
+            def __name__(cls):
+                return "CUSTOM_NAME"
+
+        class Opaque(metaclass=Named):
+            pass
+
+        ops, _, source = fanned
+        columns = pd.Index(
+            [Label("total"), Raising("raises"), Number(7), Opaque(), "ok", np.int64(3)],
+            dtype=object,
+        )
+        frame = pd.DataFrame([[1, 2, 3, 4, 5, 6]], columns=columns)
+        ops.editor._component_instances[source].data = frame
+        text = report_catalogue(ops)
+        assert "CUSTOM" not in text and "repr ran" not in text
+        assert (
+            "columns placeholders cannot name (rename them in the query): "
+            "<Label label>, <Raising label>, <Number label>, <Opaque label>, 3"
+        ) in text
+        name = ops._names()[source]
+        assert f"{{{{ {name}.data.ok }}}}" in text
+
+    def test_one_report_edit_samples_each_output_once(self, fanned, monkeypatch):
         ops, query, source = fanned
         name = ops._names()[source]
         views = [n for iid, n in ops._names().items() if iid != source]
-        with pytest.raises(OperationError):
+        indexes = []
+        report_ids = ops._report_ids
+        monkeypatch.setattr(ops, "_report_ids", lambda: indexes.append(1) or report_ids())
+
+        class Data(report_data._Data):
+            def __init__(self, *args, **kwargs):
+                indexes.append(2)
+                super().__init__(*args, **kwargs)
+
+        monkeypatch.setattr(report_data, "_Data", Data)
+        with pytest.raises(OperationError) as exc:
             ops.edit_report(
                 [
                     {"op": "insert", "block": {"text": f"{{{{ {node}.data.missing }}}}"}}
                     for node in [name, views[0], views[1]]
                 ]
             )
+        assert str(exc.value).count("has data placeholders can read") == 1
         assert [call for call in query.log if call[0] == "to_frame"] == [("to_frame", 4)]
+        assert indexes == [1, 2]

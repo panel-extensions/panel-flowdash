@@ -1429,7 +1429,7 @@ class DashboardOps:
         is of the same component and has the same incoming edges. Its
         problems are errors at ``nodes.<name>.config``.
         """
-        issues, planned = self._validation_plan(text, standalone, checks)
+        issues, planned, _ = self._validation_plan(text, standalone, checks)
         for path, spec, config, inputs, stored in planned:
             problems = run_check_sync(
                 spec, config, inputs, editor=self.editor, timeout=self.check_timeout, stored=stored
@@ -1454,16 +1454,21 @@ class DashboardOps:
             it or to a checked component changed, while a check ran: the
             problems found are about a dashboard that is gone.
         """
-        issues, planned = self._validation_plan(text, standalone, checks)
+        issues, planned, reads_source = self._validation_plan(text, standalone, checks)
         if not planned:
             return issues
         bound = (self._dashboard_id(), self.revision())
         detached = DetachedDashboard(self.editor)
         for path, spec, config, inputs, stored in planned:
             problems = await run_check(
-                spec, config, inputs, editor=detached, timeout=self.check_timeout, stored=stored
+                spec,
+                config,
+                inputs,
+                editor=detached.copy(),
+                timeout=self.check_timeout,
+                stored=stored,
             )
-            self._refuse_stale_validation(bound, text is None, [p[1] for p in planned])
+            self._refuse_stale_validation(bound, reads_source, [p[1] for p in planned])
             issues += _check_issues(path, problems)
         return issues
 
@@ -1492,21 +1497,33 @@ class DashboardOps:
         canvas: DashboardSnapshot | None = None,
         *,
         prepared: bool = False,
-    ) -> tuple[list[Issue], list[tuple[str, t.Any, dict, dict, dict | None]]]:
-        """Return the problems the document has and the config checks still to run on it.
+    ) -> tuple[list[Issue], list[tuple[str, t.Any, dict, dict, dict | None]], bool]:
+        """Return the problems the document has, the config checks still to run on it and whether they read the canvas.
 
         Everything here reads the canvas once and runs on the caller's
         thread; only the checks the plan lists call component code. A
         document whose structure is invalid gets only that problem, since
         the other checks read it as mappings. *prepared* says *text* is a
         document :meth:`_document` already returned.
+
+        The checks read the canvas when they check the editor's dashboard,
+        or a node of the canvas with its stored config and live inputs. A
+        draft is checked like that only while the user may see the
+        dashboard's definition; otherwise its nodes are checked on their
+        own, against the literals the draft gives them.
         """
         if text is None:
             self._require_open_dashboard()
         standalone = standalone or not self.has_open_dashboard
         editor = self.editor
         entries = editor._component_entries
-        canvas = canvas or self._read(check=text is None)
+        visible = None
+        if canvas is None:
+            model = editor.to_model()
+            visible = self._source_visible(model)
+            if text is None and not visible:
+                raise PermissionError(_HIDDEN_SOURCE)
+            canvas = read_canvas(editor, model)
         try:
             if text is None:
                 doc = canvas.document
@@ -1516,10 +1533,10 @@ class DashboardOps:
                 doc = self._document(text, canvas)
         except OperationError as exc:
             path, _, message = str(exc).partition(": ")
-            return [Issue(path, message)], []
+            return [Issue(path, message)], [], False
         doc, issues = check_structure(doc)
         if issues:
-            return issues, []
+            return issues, [], False
         issues = check_semantics(
             doc,
             self._authorized_specs(),
@@ -1545,8 +1562,13 @@ class DashboardOps:
             for i in issues
         ]
         issues += self._refused_nodes(doc, standalone, canvas)
-        planned = self._doc_checks(doc, issues, standalone, canvas) if checks else []
-        return issues, planned
+        if not checks:
+            return issues, [], False
+        if not standalone and visible is None:
+            visible = self._source_visible()
+        planned = self._doc_checks(doc, issues, standalone or not visible, canvas)
+        reads_source = text is None or any(stored is not None for *_, stored in planned)
+        return issues, planned, reads_source
 
     def _refused_nodes(
         self, doc: dict, standalone: bool, canvas: DashboardSnapshot
@@ -1893,7 +1915,7 @@ class DashboardOps:
         standalone: bool = False,
         canvas: DashboardSnapshot | None = None,
     ):
-        issues, _ = self._validation_plan(doc, standalone, False, canvas, prepared=True)
+        issues, _, _ = self._validation_plan(doc, standalone, False, canvas, prepared=True)
         errors = [i for i in issues if i.severity == "error"]
         if errors:
             raise OperationError(
@@ -3530,11 +3552,11 @@ class DashboardOps:
         """
         from .report_data import _Data
 
-        if name not in self._report_ids():
-            return ""
         data = data if data is not None else _Data(self)
         instance_id = data.ids.get(name)
-        hint = self._placeholder_hint(name, instance_id) if instance_id is not None else None
+        if instance_id is None:
+            return ""
+        hint = self._placeholder_hint(name, instance_id)
         parts = []
         if data.outputs(name):
             found = data.example(name)

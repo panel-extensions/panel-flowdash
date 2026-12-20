@@ -1085,8 +1085,12 @@ def _report_order(editor: FlowDash) -> list[str]:
 
 
 def _quotable(column: t.Any) -> bool:
-    """Return whether a placeholder can name a column: only a text name of word characters and dashes."""
-    return isinstance(column, str) and _KEY.fullmatch(column) is not None
+    """Return whether a placeholder can name a column: only a plain text name of word characters and dashes.
+
+    A ``str`` subclass is not plain text, since its own formatting would
+    write the examples that name it.
+    """
+    return type(_unwrap(column)) is str and _KEY.fullmatch(column) is not None
 
 
 @dataclass(frozen=True)
