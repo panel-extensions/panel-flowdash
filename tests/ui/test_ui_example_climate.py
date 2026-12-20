@@ -26,9 +26,7 @@ def project(monkeypatch, tmp_path):
     sys.modules.pop("Sources", None)
 
 
-@pytest.mark.parametrize("width,dark", [(1440, False), (390, True)])
-def test_city_climate_dashboard_and_report(page, project, width, dark):
-    page.set_viewport_size({"width": width, "height": 1050})
+def _serve_climate(page, project, dark=False):
     routes = FlowDashApp.build_routes(
         EXAMPLE,
         project=EXAMPLE / "flowdash.yaml",
@@ -40,6 +38,37 @@ def test_city_climate_dashboard_and_report(page, project, width, dark):
     )
     serve_component(page, routes)
     expect(page.get_by_text("+0.60 °C", exact=True).first).to_be_visible(timeout=30000)
+
+
+def test_climate_dialog_focus_starts_only_on_open(page, project):
+    """Closed dialogs must not poll for fields or listen for input in view mode."""
+    page.add_init_script("""
+        window.focusWork = {listeners: 0, timers: 0}
+        const listen = window.addEventListener
+        window.addEventListener = function(type, callback, options) {
+            if (['keydown', 'pointerdown'].includes(type) && options?.capture &&
+                new Error().stack.includes('Shell.bundle.js')) focusWork.listeners++
+            return listen.apply(this, arguments)
+        }
+        const schedule = window.setTimeout
+        window.setTimeout = function(callback, delay) {
+            if (delay === 50 && new Error().stack.includes('Shell.bundle.js')) focusWork.timers++
+            return schedule.apply(this, arguments)
+        }
+    """)
+    _serve_climate(page, project)
+    assert page.evaluate("focusWork") == {"listeners": 0, "timers": 0}
+
+    page.get_by_role("button", name="More actions").first.click()
+    page.get_by_role("menuitem", name="Settings").click()
+    expect(page.get_by_role("dialog").get_by_label("Name", exact=True)).to_be_focused()
+    assert page.evaluate("focusWork.listeners > 0 && focusWork.timers > 0")
+
+
+@pytest.mark.parametrize("width,dark", [(1440, False), (390, True)])
+def test_city_climate_dashboard_and_report(page, project, width, dark):
+    page.set_viewport_size({"width": width, "height": 1050})
+    _serve_climate(page, project, dark)
     charts = page.locator(".vega-embed svg.marks")
     expect(charts).to_have_count(3, timeout=30000)
     for chart in charts.all():

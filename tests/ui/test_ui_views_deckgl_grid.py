@@ -16,7 +16,7 @@ from panel.viewable import Viewer
 from panel_flowdash.agent.ops import DashboardOps
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.registry import register
-from panel_flowdash.views.deckgl import BASEMAPS, DECKGL_ID, DeckGL
+from panel_flowdash.views.deckgl import BASEMAPS, DECKGL_ID, DeckGL, WebGLGuard
 from panel_flowdash.views.grid import GRID_ID
 
 from .util import serve_component, stable_box, wait_until
@@ -433,6 +433,35 @@ def test_lasso_projected_climate_records(page, mode):
         assert not errors
     finally:
         editor.dispose()
+
+
+@pytest.mark.parametrize("supported", ["webgl2", "webgl", None])
+def test_deckgl_guards_share_and_release_the_probe_context(page, supported):
+    """Map guards share one capability check without keeping a WebGL context alive."""
+    result = page.evaluate(
+        """async ([source, supported]) => {
+            const {render} = await import('data:text/javascript,' + encodeURIComponent(source))
+            const attempts = []
+            let live = 0
+            HTMLCanvasElement.prototype.getContext = function(kind) {
+                attempts.push(kind)
+                if (kind !== supported) return null
+                live++
+                return {getExtension: name => name === 'WEBGL_lose_context'
+                    ? {loseContext: () => live--} : null}
+            }
+            const available = Array.from({length: 3}, () => {
+                const model = {}
+                render({model})
+                return model.available
+            })
+            return {attempts, live, available}
+        }""",
+        [WebGLGuard._esm.read_text(encoding="utf-8"), supported],
+    )
+    assert result["live"] == 0
+    assert result["attempts"] == (["webgl2"] if supported == "webgl2" else ["webgl2", "webgl"])
+    assert result["available"] == [supported is not None] * 3
 
 
 def test_cartesian_map_without_webgl2(page, monkeypatch):

@@ -16,7 +16,7 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import REPORT_KIND
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
-from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
+from panel_flowdash.ui.dialogs import DialogFocus, cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.menus import menu_button, with_danger_last
 
 from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, stable_box
@@ -116,6 +116,41 @@ def test_a_dialog_focuses_its_first_field_and_enter_runs_the_primary_action(page
 
     expect(shown).to_be_hidden()
     wait_until(lambda: created == ["Copy of Plant"], page)
+
+
+@pytest.mark.parametrize("has_field", [False, True])
+def test_dialog_focus_only_polls_between_open_and_removal(page, has_field):
+    """Removal stops both waiting for a field and retaining focus."""
+    work = page.evaluate(
+        """async ([source, hasField]) => {
+            const {render} = await import('data:text/javascript,' + encodeURIComponent(source))
+            const paper = document.createElement('div')
+            paper.className = 'MuiDialog-paper'
+            const el = document.createElement('div')
+            paper.append(el)
+            if (hasField) paper.append(document.createElement('input'))
+            document.body.append(paper)
+
+            const events = {}, listeners = new Map(), timers = new Set()
+            window.addEventListener = (name, fn) => listeners.set(name, fn)
+            window.removeEventListener = (name, fn) => {
+                if (listeners.get(name) === fn) listeners.delete(name)
+            }
+            window.setTimeout = fn => { timers.add(fn); return fn }
+            window.clearTimeout = fn => timers.delete(fn)
+            const pending = () => [listeners.size, timers.size]
+            const model = {opened: 0, on: (name, fn) => events[name] = fn}
+            render({el, model})
+            const closed = pending()
+            model.opened++
+            events.opened()
+            const opened = pending()
+            events.remove?.()
+            return [closed, opened, pending()]
+        }""",
+        [DialogFocus._esm.read_text(encoding="utf-8"), has_field],
+    )
+    assert work == [[0, 0], [2, 1], [0, 0]]
 
 
 def test_escape_closes_a_dialog(page):
