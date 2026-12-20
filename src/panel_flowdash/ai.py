@@ -1157,9 +1157,12 @@ async def _http_client(guarded: bool) -> t.AsyncIterator[t.Any]:
     if not guarded:
         yield AsyncHTTPClient()
         return
+    from tornado.simple_httpclient import SimpleAsyncHTTPClient
+
     from panel_flowdash.netguard import tornado_resolver
 
-    client = AsyncHTTPClient(
+    # Not AsyncHTTPClient: a host may configure curl, which ignores the resolver and honors proxies.
+    client = SimpleAsyncHTTPClient(
         force_instance=True, resolver=tornado_resolver(), max_body_size=MAX_LIST_BYTES
     )
     try:

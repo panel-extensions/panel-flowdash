@@ -20,9 +20,11 @@ refused even then.
 from __future__ import annotations
 
 import functools
+import http.client
 import ipaddress
 import os
 import socket
+import ssl
 import typing as t
 from urllib.parse import urlsplit
 
@@ -31,6 +33,11 @@ ALLOW_ENV = "FLOWDASH_ALLOW_PRIVATE_ENDPOINTS"
 #: Metadata services outside the link-local range (Azure's wire server, Alibaba's, AWS's IPv6).
 _METADATA = frozenset(
     ipaddress.ip_address(a) for a in ("168.63.129.16", "100.100.100.200", "fd00:ec2::254")
+)
+
+#: IPv6 prefixes whose last 32 bits are an IPv4 address (NAT64, IPv4-translated, IPv4-compatible).
+_EMBEDDED_IPV4 = tuple(
+    ipaddress.ip_network(n) for n in ("64:ff9b::/96", "::ffff:0:0:0/96", "::/96")
 )
 
 Address = ipaddress.IPv4Address | ipaddress.IPv6Address
@@ -48,6 +55,9 @@ def _address(value: str) -> Address:
 
 
 def _never(ip: Address) -> bool:
+    if ip.version == 6 and any(ip in n for n in _EMBEDDED_IPV4):
+        if _never(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)):
+            return True
     return (
         ip in _METADATA
         or ip.is_link_local
@@ -165,9 +175,6 @@ def create_connection(
 
 def http_connection(url: str, timeout: float) -> t.Any:
     """Return an ``http.client`` connection to *url*'s server that only reaches allowed addresses."""
-    import http.client
-    import ssl
-
     parts = urlsplit(url)
     if parts.scheme == "https":
         connection: t.Any = http.client.HTTPSConnection(
@@ -215,6 +222,13 @@ def tornado_resolver() -> t.Any:
     return GuardedResolver()
 
 
+def _default_limits() -> t.Any:
+    import httpx2
+
+    # httpx2.AsyncClient's own defaults; a bare httpcore2 pool would never expire idle sockets.
+    return httpx2.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=5.0)
+
+
 @functools.cache
 def _httpx2_types() -> tuple[type, type]:
     import anyio
@@ -228,7 +242,12 @@ def _httpx2_types() -> tuple[type, type]:
         async def connect_tcp(
             self, host, port, timeout=None, local_address=None, socket_options=None
         ):
-            pairs = await anyio.to_thread.run_sync(resolve, host, port)
+            try:
+                pairs = await anyio.to_thread.run_sync(resolve, host, port)
+            except EndpointBlocked:
+                raise
+            except OSError as exc:
+                raise httpcore2.ConnectError(str(exc)) from exc
             error: Exception | None = None
             for _family, ip in pairs:
                 try:
@@ -255,6 +274,7 @@ def _httpx2_types() -> tuple[type, type]:
             async for chunk in self._stream:
                 seen += len(chunk)
                 if seen > self._limit:
+                    await self._stream.aclose()
                     raise httpx2.DecodingError("The response is larger than FlowDash accepts.")
                 yield chunk
 
@@ -264,10 +284,20 @@ def _httpx2_types() -> tuple[type, type]:
     class GuardedTransport(httpx2.AsyncHTTPTransport):
         """httpx2's transport, connecting only to allowed addresses and capping response bodies."""
 
-        def __init__(self, *, verify: t.Any = True, max_bytes: int | None = None) -> None:
+        def __init__(
+            self,
+            *,
+            verify: t.Any = True,
+            max_bytes: int | None = None,
+            limits: t.Any = None,
+        ) -> None:
+            limits = limits or _default_limits()
             # Built without proxies: a proxy would make the connection, not FlowDash.
             self._pool = httpcore2.AsyncConnectionPool(
                 ssl_context=httpx2.create_ssl_context(verify=verify),
+                max_connections=limits.max_connections,
+                max_keepalive_connections=limits.max_keepalive_connections,
+                keepalive_expiry=limits.keepalive_expiry,
                 network_backend=GuardedBackend(),
             )
             self._max_bytes = max_bytes
@@ -275,9 +305,18 @@ def _httpx2_types() -> tuple[type, type]:
         async def handle_async_request(self, request):
             if request.url.scheme not in ("http", "https"):
                 raise httpx2.UnsupportedProtocol("Only http(s) URLs are allowed.")
+            if self._max_bytes is not None:
+                # The cap counts wire bytes, so a compressed body could still expand past it.
+                request.headers["accept-encoding"] = "identity"
             response = await super().handle_async_request(request)
             if self._max_bytes is None:
                 return response
+            if response.headers.get("content-encoding", "").strip().lower() not in (
+                "",
+                "identity",
+            ):
+                await response.aclose()
+                raise httpx2.DecodingError("FlowDash accepts only uncompressed responses here.")
             length = response.headers.get("content-length", "")
             if length.isdigit() and int(length) > self._max_bytes:
                 await response.aclose()
@@ -292,10 +331,12 @@ def _httpx2_types() -> tuple[type, type]:
     return GuardedTransport, LimitedStream
 
 
-def async_transport(*, max_bytes: int | None = None, verify: t.Any = True) -> t.Any:
+def async_transport(
+    *, max_bytes: int | None = None, verify: t.Any = True, limits: t.Any = None
+) -> t.Any:
     """Return an ``httpx2.AsyncBaseTransport`` that connects only to allowed addresses."""
     transport, _ = _httpx2_types()
-    return transport(verify=verify, max_bytes=max_bytes)
+    return transport(verify=verify, max_bytes=max_bytes, limits=limits)
 
 
 def async_client(*, max_bytes: int | None = None, **kwargs: t.Any) -> t.Any:
@@ -303,9 +344,12 @@ def async_client(*, max_bytes: int | None = None, **kwargs: t.Any) -> t.Any:
     import httpx2
 
     verify = kwargs.pop("verify", True)
+    limits = kwargs.pop("limits", None)
     kwargs.setdefault("follow_redirects", False)
     return httpx2.AsyncClient(
-        transport=async_transport(max_bytes=max_bytes, verify=verify), trust_env=False, **kwargs
+        transport=async_transport(max_bytes=max_bytes, verify=verify, limits=limits),
+        trust_env=False,
+        **kwargs,
     )
 
 

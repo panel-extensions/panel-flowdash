@@ -932,6 +932,46 @@ class TestRouteHardening:
             assert await status(Referer="https://dash.example.com/admin/mcp") == 302
             assert await status(**{"Sec-Fetch-Site": "none"}) == 302
 
+            same = {"Sec-Fetch-Site": "same-origin"}
+            image = {**same, "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "image"}
+            assert await status(**image) == 403
+            assert await status(**{**same, "Sec-Fetch-Dest": "iframe"}) == 403
+            assert await status(**{**same, "Sec-Purpose": "prefetch"}) == 403
+            assert (
+                await status(Referer="https://dash.example.com/admin", Purpose="prefetch") == 403
+            )
+            link = {**same, "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
+            assert await status(**link) == 302
+
+    async def test_callback_and_disconnect_check_the_login_like_start(
+        self, github, fake, tmp_path, monkeypatch
+    ):
+        import panel as pn
+
+        monkeypatch.setattr(
+            pn.config, "authorize_callback", lambda info, path: info["login"] != "bob"
+        )
+        alice, mallory = _github_login(), _github_login("mallory")
+        mismatched = alice.replace(alice.split("; ")[1], mallory.split("; ")[1])
+        ctx = route_context(oauth_manager_for(tmp_path), {"pages": pages(fake)})
+        async with serve_routes(ctx) as base:
+
+            async def codes(cookie):
+                headers = {"Cookie": cookie}
+                callback = await fetch(f"{base}/oauth/callback?state=unknown", headers=headers)
+                disconnect = await fetch(
+                    f"{base}/oauth/disconnect",
+                    method="POST",
+                    body="server=pages",
+                    headers={**headers, "Origin": base},
+                )
+                return callback.code, disconnect.code
+
+            assert await codes(_github_login("bob")) == (403, 403)
+            assert await codes(mismatched) == (403, 403)
+            callback, disconnect = await codes(alice)
+            assert callback == 400 and disconnect != 403
+
     async def test_start_is_capped_per_user(self, fake, tmp_path, signed, monkeypatch):
         from panel_flowdash import oauth_routes
 

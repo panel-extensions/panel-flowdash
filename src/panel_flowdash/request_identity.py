@@ -67,13 +67,16 @@ def _panel_login(request: HTTPServerRequest) -> tuple[str, dict[str, Any]] | Non
     # oauth_expiry cookie has to say when, since a client can drop the cookie but
     # not forge it. A basic-auth login has no token; the cookies' age bounds it.
     expiries = []
-    if "exp" in info:
-        expiries.append(float(info["exp"]))
-    if "oauth_expiry" in request.cookies or ("exp" not in info and pn.config.oauth_provider):
-        expires = signed("oauth_expiry")
-        if not expires:
-            return None
-        expiries.append(float(expires))
+    try:
+        if "exp" in info:
+            expiries.append(float(info["exp"]))
+        if "oauth_expiry" in request.cookies or ("exp" not in info and pn.config.oauth_provider):
+            expires = signed("oauth_expiry")
+            if not expires:
+                return None
+            expiries.append(float(expires))
+    except (TypeError, ValueError):
+        return None
     if not all(math.isfinite(e) and e > now for e in expiries):
         return None
     return user, info

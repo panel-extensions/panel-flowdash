@@ -44,15 +44,18 @@ def dns(monkeypatch):
 def local_server():
     """An HTTP server on 127.0.0.1 that records requests and answers with *body*."""
     seen: list[tuple[str, str | None]] = []
-    state = {"body": b"{}"}
+    state = {"body": b"{}", "headers": {}, "request_headers": None}
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def _answer(self):
             length = int(self.headers.get("Content-Length") or 0)
             self.rfile.read(length)
             seen.append((self.path, self.headers.get("Host")))
+            state["request_headers"] = self.headers
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
+            for name, value in state["headers"].items():
+                self.send_header(name, value)
             self.send_header("Content-Length", str(len(state["body"])))
             self.end_headers()
             self.wfile.write(state["body"])
@@ -117,9 +120,17 @@ def test_the_operator_allows_networks_and_hosts_but_never_metadata(monkeypatch):
         netguard.check("other.example", "192.168.5.5")
     monkeypatch.setenv(ALLOW_ENV, "*")
     netguard.check("anything", "127.0.0.1")
-    for ip in ("169.254.169.254", "168.63.129.16", "fd00:ec2::254"):
+    for ip in (
+        "169.254.169.254",
+        "168.63.129.16",
+        "fd00:ec2::254",
+        "64:ff9b::169.254.169.254",
+        "::ffff:0:169.254.169.254",
+        "::169.254.169.254",
+    ):
         with pytest.raises(EndpointBlocked):
             netguard.check("anything", ip)
+    netguard.check("anything", "64:ff9b::10.0.0.1")
 
 
 def test_a_name_with_any_private_answer_is_refused(dns):
@@ -173,6 +184,51 @@ async def test_the_http_client_caps_response_bodies(local_server, monkeypatch):
         assert len((await client.get(url)).content) == 2048
 
 
+async def test_the_http_client_refuses_compressed_bodies_when_capped(local_server, monkeypatch):
+    import gzip
+
+    import httpx2
+
+    monkeypatch.setenv(ALLOW_ENV, "127.0.0.1")
+    local_server.state["body"] = gzip.compress(b"x" * 200_000)
+    local_server.state["headers"] = {"Content-Encoding": "gzip"}
+    assert len(local_server.state["body"]) < 1024
+    url = f"http://127.0.0.1:{local_server.server_address[1]}/bomb"
+    async with netguard.async_client(max_bytes=1024) as client:
+        with pytest.raises(httpx2.DecodingError):
+            await client.get(url)
+    assert local_server.state["request_headers"]["Accept-Encoding"] == "identity"
+
+
+async def test_the_http_client_reports_lookup_failures_as_connect_errors(monkeypatch):
+    import httpx2
+
+    def fail(*args, **kwargs):
+        raise socket.gaierror("no such name")
+
+    monkeypatch.setattr(socket, "getaddrinfo", fail)
+    async with netguard.async_client() as client:
+        with pytest.raises(httpx2.ConnectError):
+            await client.get("http://nowhere.example/")
+
+
+def test_the_http_client_keeps_httpx2s_pool_limits():
+    pool = netguard.async_transport()._pool
+    assert (pool._max_connections, pool._max_keepalive_connections) == (100, 20)
+    assert pool._keepalive_expiry == 5.0
+
+
+def test_trailing_dots_and_case_do_not_hide_localhost():
+    from panel_flowdash.oauth import allowed_endpoint
+
+    for url in (
+        "https://localhost./token",
+        "https://sub.localhost./token",
+        "https://LOCALHOST/token",
+    ):
+        assert not allowed_endpoint(url, allow_loopback=False), url
+
+
 async def test_mcp_http_transport_uses_the_guarded_client(local_server):
     from panel_flowdash.agent.mcp import _guarded_http_client
 
@@ -193,6 +249,51 @@ async def test_oauth_discovery_refuses_private_and_mapped_loopback_servers(dns):
         await oauth_client.discover("https://mcp.example/mcp")
 
 
+async def test_oauth_discovery_refuses_metadata_pointing_at_private_hosts(dns, monkeypatch):
+    """A public MCP server can't send FlowDash's next requests to a private address."""
+    httpx2 = pytest.importorskip("httpx2")
+    pytest.importorskip("mcp.client.auth")
+    from panel_flowdash import oauth_client
+    from panel_flowdash.oauth import OAuthError
+
+    url = "https://remote.example/mcp"
+    documents = {
+        "/.well-known/oauth-protected-resource": {
+            "resource": url,
+            "authorization_servers": ["https://auth.example"],
+        }
+    }
+    guarded = netguard.async_transport(max_bytes=oauth_client.MAX_RESPONSE_BYTES)
+
+    class Transport(httpx2.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            if request.url.host == "remote.example":
+                for prefix, document in documents.items():
+                    if request.url.path.startswith(prefix):
+                        return httpx2.Response(200, json=document)
+                return httpx2.Response(404)
+            return await guarded.handle_async_request(request)
+
+    monkeypatch.setattr(
+        oauth_client, "_client", lambda *a: httpx2.AsyncClient(transport=Transport())
+    )
+    dns["auth.example"] = ["192.168.7.7"]
+    with pytest.raises(OAuthError, match="private network"):
+        await oauth_client.discover(url)
+
+    documents["/.well-known/oauth-protected-resource"]["authorization_servers"] = [
+        "https://remote.example"
+    ]
+    documents["/.well-known/oauth-authorization-server"] = {
+        "issuer": "https://remote.example",
+        "authorization_endpoint": "https://remote.example/authorize",
+        "token_endpoint": "https://10.1.2.3/token",
+        "code_challenge_methods_supported": ["S256"],
+    }
+    with pytest.raises(OAuthError, match="private network"):
+        await oauth_client.discover(url)
+
+
 def test_webhook_refuses_private_targets_without_connecting(dns, local_server, monkeypatch):
     from panel_flowdash.delivery import DeliveryError, WebhookDelivery
 
@@ -205,8 +306,23 @@ def test_webhook_refuses_private_targets_without_connecting(dns, local_server, m
     assert local_server.seen == []
 
     monkeypatch.setenv(ALLOW_ENV, "hook.example")
+    # A proxy would get the absolute URL; the webhook goes straight to the checked address.
+    monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{port}")
+    monkeypatch.setenv("http_proxy", f"http://127.0.0.1:{port}")
     WebhookDelivery(f"http://hook.example:{port}/hook", "ops")(message)
     assert local_server.seen == [("/hook", f"hook.example:{port}")]
+
+
+def test_webhook_connection_errors_do_not_reach_the_history(monkeypatch):
+    from panel_flowdash.delivery import DeliveryError, WebhookDelivery
+
+    monkeypatch.setenv(ALLOW_ENV, "127.0.0.1")
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    with pytest.raises(DeliveryError) as info:
+        WebhookDelivery(f"http://127.0.0.1:{port}/hook", "ops")(_message())
+    assert str(info.value) == "Webhook 'ops' could not be reached."
 
 
 def test_webhook_and_smtp_settings_refuse_literal_private_hosts(monkeypatch):
@@ -293,18 +409,31 @@ async def test_ai_requests_to_a_configured_url_are_guarded(dns, local_server, mo
     assert local_server.seen == [("/api/tags", f"llm.example:{local_server.server_address[1]}")]
 
 
-def test_ai_model_gets_a_guarded_client_for_a_configured_url(monkeypatch):
+async def test_ai_model_requests_go_through_the_guarded_client(dns, local_server, monkeypatch):
     pytest.importorskip("pydantic_ai")
+    pytest.importorskip("openai")
     from panel_flowdash import ai
 
-    made = []
-    monkeypatch.setattr(ai, "_guarded_client", lambda name, base: made.append(base) or None)
+    port = local_server.server_address[1]
+    dns["llm.example"] = ["127.0.0.1"]
     config = {
-        "providers": {"openai": {"api_key": "sk-test", "base_url": "https://llm.example/v1"}}
+        "providers": {
+            "openai": {"api_key": "sk-test", "base_url": f"http://llm.example:{port}/v1"}
+        }
     }
     monkeypatch.setattr(ai, "resolve_provider_key", lambda key: key)
-    try:
-        ai.model_object(ai.ModelEntry("openai:gpt-test"), config)
-    except ai.SecretError:
-        pass  # without the openai package the model can't be made, after the client is.
-    assert made == ["https://llm.example/v1"]
+    model = ai.model_object(ai.ModelEntry("openai:gpt-test"), config)
+    with pytest.raises(Exception) as info:
+        await model.client.with_options(max_retries=0).models.list()
+    chain, error = [], info.value
+    while error is not None:
+        chain.append(error)
+        error = error.__cause__ or error.__context__
+    assert any(isinstance(e, EndpointBlocked) for e in chain), chain
+    assert local_server.seen == []
+
+    monkeypatch.setenv(ALLOW_ENV, "llm.example")
+    local_server.state["body"] = b'{"object": "list", "data": []}'
+    model = ai.model_object(ai.ModelEntry("openai:gpt-test"), config)
+    await model.client.models.list()
+    assert local_server.seen == [("/v1/models", f"llm.example:{port}")]

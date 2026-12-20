@@ -295,6 +295,14 @@ class OAuthStartHandler(_FlowHandler):
 
     def _from_flowdash(self) -> bool:
         headers = self.request.headers
+        purpose = f"{headers.get('Sec-Purpose', '')} {headers.get('Purpose', '')}".lower()
+        if "prefetch" in purpose:
+            return False
+        # Only a top-level navigation starts a flow, not an image or frame on a FlowDash page.
+        mode = (headers.get("Sec-Fetch-Mode") or "").strip().lower()
+        dest = (headers.get("Sec-Fetch-Dest") or "").strip().lower()
+        if (mode and mode != "navigate") or (dest and dest != "document"):
+            return False
         site = (headers.get("Sec-Fetch-Site") or "").strip().lower()
         if site:
             return site in ("same-origin", "none")

@@ -33,7 +33,7 @@ from mcp.shared.auth_utils import check_resource_allowed, resource_url_from_serv
 from panel_agents.oauth import ReauthorizationRequired, StoredOAuthProvider
 
 from panel_flowdash.mcp import origin_base_url, url_origin
-from panel_flowdash.netguard import EndpointBlocked, async_client
+from panel_flowdash.netguard import EndpointBlocked, async_client, url_problem
 from panel_flowdash.oauth import (
     OAuthError,
     OAuthReauthRequired,
@@ -116,6 +116,8 @@ async def discover(server_url: str) -> tuple[ProtectedResourceMetadata | None, O
         raise OAuthError(f"Authorization server issuer {metadata.issuer} is not {expected}.")
     check(metadata.authorization_endpoint, "authorization endpoint")
     check(metadata.token_endpoint, "token endpoint")
+    if problem := url_problem(str(metadata.token_endpoint)):
+        raise OAuthError(problem)
     methods = metadata.code_challenge_methods_supported
     if not methods or "S256" not in methods:
         raise OAuthError("The authorization server does not support PKCE S256.")
