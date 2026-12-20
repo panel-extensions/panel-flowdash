@@ -394,6 +394,7 @@ async def test_approval_only_for_changes_to_saved_web_table(monkeypatch):
 
 
 async def test_model_read_redacts_before_dump_but_review_tracks_rows(monkeypatch):
+    pytest.importorskip("pydantic_ai")
     from pydantic_ai.tools import ToolDefinition
 
     from panel_flowdash import MemoryAssetStore
@@ -440,6 +441,7 @@ async def test_model_read_redacts_before_dump_but_review_tracks_rows(monkeypatch
 
 
 async def test_bounded_preview_keeps_the_full_snapshot_off_the_loop(monkeypatch):
+    pytest.importorskip("pydantic_ai")
     from panel_flowdash.agent.ops import DashboardOps
     from panel_flowdash.agent.tools import FlowDashDeps, search_web_tables
 
