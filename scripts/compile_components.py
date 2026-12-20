@@ -152,6 +152,7 @@ STYLESHEETS = (
     "menus.css",
     "model-picker.css",
     "model-result.css",
+    "multichoice-chips.css",
     "navigation-progress.css",
     "node-card.css",
     "off-phone.css",

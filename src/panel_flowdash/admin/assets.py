@@ -45,6 +45,7 @@ from panel_flowdash.ui.compiled import AssetSheet
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.lineage import show, what_breaks_markup, what_breaks_pane
+from panel_flowdash.ui.multi_choice import ChipsMultiChoice
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.value_text import error_text
 
@@ -600,7 +601,7 @@ class AssetsAdmin(Viewer):
         self._dialog_text = cell("")
         self._dialog_breaks = what_breaks_pane(css_classes=["flowdash-admin-what-breaks"])
         self._share_choice = pn.ui.RadioBoxGroup(options={}, value=None, margin=0, inline=False)
-        self._share_groups = pn.ui.MultiChoice(
+        self._share_groups = ChipsMultiChoice(
             label="Groups and people", options=[], sizing_mode="stretch_width", margin=0
         )
         self._owner_input = pn.ui.AutocompleteInput(

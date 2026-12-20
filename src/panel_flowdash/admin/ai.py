@@ -79,6 +79,7 @@ from panel_flowdash.secret_store import (
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
+from panel_flowdash.ui.multi_choice import ChipsMultiChoice
 from panel_flowdash.ui.text import code_span, escape_markdown, text_typography
 from panel_flowdash.ui.tokens import SURFACE_CARD
 from panel_flowdash.util import models_changed
@@ -691,7 +692,7 @@ class AISettings(Viewer):
         self._offered.param.watch(
             lambda event: setattr(self._offered_note, "visible", not event.new), "value"
         )
-        self._groups = pn.ui.MultiChoice(
+        self._groups = ChipsMultiChoice(
             label="Only for these groups",
             placeholder="Everyone",
             options=[],
