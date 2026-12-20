@@ -59,6 +59,14 @@ def test_edit_opens_at_browser_width(page, width, direct):
     assert history.snapshot()[1] == history._saved
 
 
+def _stored_views(page):
+    """The edit views stored under any of the app's split keys, which carry its path."""
+    stored = page.evaluate(
+        f"Object.entries(localStorage).filter(([k]) => k.startsWith({STORAGE_KEY!r}))"
+    )
+    return {k: v for _key, raw in stored for k, v in json.loads(raw).get("edit_views", {}).items()}
+
+
 def test_edit_view_is_remembered_per_dashboard_until_reset(page):
     page.set_viewport_size({"width": 1440, "height": 900})
     store, (plant, sales) = _store_with("Plant", "Sales")
@@ -69,6 +77,8 @@ def test_edit_view_is_remembered_per_dashboard_until_reset(page):
     split.click()
     gutter = page.locator(".gutter")
     expect(gutter).to_be_visible()
+    # The choice reaches localStorage in a later message than the split itself.
+    wait_until(lambda: _stored_views(page).get(plant) == "split", page)
     page.goto(url.replace(plant, sales))
     expect(split).to_be_enabled()
     expect(gutter).to_have_count(0)
