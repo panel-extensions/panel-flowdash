@@ -2,7 +2,10 @@
 
 import asyncio
 import datetime as dt
+import enum
 import getpass
+import itertools
+import uuid
 
 import numpy as np
 import pandas as pd
@@ -247,6 +250,143 @@ def test_values_of_different_types_get_different_keys():
     assert call_key("t", {"x": {1: "a"}}) != call_key("t", {"x": {"1": "a"}})
 
 
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (
+            pd.Series([np.arange(5000)]),
+            pd.Series([np.where(np.arange(5000) == 2500, -1, np.arange(5000))]),
+        ),
+        (pd.Series([1], dtype=object), pd.Series(["1"], dtype=object)),
+        (pd.DataFrame({"a": [True, "x"]}), pd.DataFrame({"a": [1, "x"]})),
+        (pd.DataFrame({1: [1]}), pd.DataFrame({"1": [1]})),
+        (pd.DataFrame({"a": [1]}, index=[0]), pd.DataFrame({"a": [1]}, index=[1])),
+        (pd.DataFrame({"a": [1]}, index=[0]), pd.DataFrame({"a": [1]}, index=["0"])),
+        (pd.Series(["a", "b"], dtype="string"), pd.Series(["a", "c"], dtype="string")),
+        (pd.Series([1, None], dtype="Int64"), pd.Series([1, 2], dtype="Int64")),
+        (pd.Series(["a", "b"], dtype="category"), pd.Series(["a", 1], dtype="category")),
+        (pd.Series([1.0]), pd.Series([1])),
+        (pd.Series([1], name=1), pd.Series([1], name="1")),
+    ],
+    ids=[
+        "array-cells",
+        "object-int-vs-str",
+        "object-bool-vs-int",
+        "column-labels",
+        "index-values",
+        "index-label-types",
+        "string-dtype",
+        "nullable-int",
+        "categories",
+        "float-vs-int",
+        "name-types",
+    ],
+)
+def test_pandas_inputs_that_differ_anywhere_get_different_keys(first, second):
+    assert call_key("t", {"x": first}) != call_key("t", {"x": second})
+    assert call_key("t", {"x": first}) == call_key("t", {"x": first.copy()})
+    assert not call_key("t", {"x": first}).startswith(LOCAL_KEY)
+
+
+class Size(enum.IntEnum):
+    ONE = 1
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ({1}, {"set": [1]}),
+        ({1}, frozenset({1})),
+        ((1, 2), [1, 2]),
+        ({"a": 1}, {"\x00": "builtins.dict", "items": [["a", 1]]}),
+        (pd.Timedelta(1), pd.Timedelta(2)),
+        (pd.Timestamp(1), pd.Timestamp(2)),
+        (np.ma.masked_array([1, 2], mask=[0, 1]), np.array([1, 2])),
+        (np.ma.masked_array([1, 2], mask=[0, 1]), np.ma.masked_array([1, 2], mask=[1, 0])),
+        (np.float64(1.5), 1.5),
+        (Size.ONE, 1),
+        (b"1", "1"),
+        ({1: "a"}, {"1": "a"}),
+        ({"x": (1,)}, {"x": [1]}),
+    ],
+    ids=[
+        "set-vs-dict",
+        "set-vs-frozenset",
+        "tuple-vs-list",
+        "dict-vs-its-encoding",
+        "timedelta-nanoseconds",
+        "timestamp-nanoseconds",
+        "masked-vs-plain",
+        "masks",
+        "numpy-vs-float",
+        "int-enum-vs-int",
+        "bytes-vs-str",
+        "key-types",
+        "nested-tuple",
+    ],
+)
+def test_typed_values_never_encode_like_plain_arguments(first, second):
+    assert call_key("t", {"x": first}) != call_key("t", {"x": second})
+
+
+async def test_nested_values_hit_the_cache_only_when_equal(calls):
+    def echo(x) -> str:
+        calls.args.append(x)
+        return repr(x)
+
+    def node(value):
+        service = _service(_tools(calls, echo=echo))
+        editor, _source, node = _editor(service, tool="echo", arguments={"x": "{{ value }}"})
+        tool = _tool(editor, node)
+        tool.value = value
+        return tool
+
+    first = node({"a": [1, (2, 3)], "b": {4}})
+    await first.run()
+    other = node({"a": [1, [2, 3]], "b": {"set": [4]}})
+    assert other.text == ""
+    await other.run()
+    assert len(calls.args) == 2
+    again = node({"a": [1, (2, 3)], "b": {4}})
+    assert again.text == first.text and len(calls.args) == 2
+
+
+class Opaque:
+    pass
+
+
+async def test_a_result_keyed_by_identity_is_stale_after_a_restart(calls, monkeypatch):
+    def echo(x) -> str:
+        calls.args.append(x)
+        return "seen"
+
+    def node(output=None):
+        service = _service(_tools(calls, echo=echo))
+        config = {"tool": "echo", "arguments": {"x": "{{ value }}"}}
+        editor, _source, node = _editor(
+            service, **config, **({"output": output} if output else {})
+        )
+        tool = _tool(editor, node)
+        tool.value = Opaque()
+        return tool
+
+    def restart():
+        monkeypatch.setattr(tool_node, "_PROCESS", uuid.uuid4().hex)
+        monkeypatch.setattr(tool_node, "_IDENTITIES", {})
+        monkeypatch.setattr(tool_node, "_IDENTITY_COUNTER", itertools.count(1))
+
+    restart()
+    saved = node()
+    await saved.run()
+    output = dict(saved.output)
+    assert output["key"].startswith(LOCAL_KEY)
+    restart()
+    restored = node(output)
+    assert restored.text == "seen" and restored.stale
+    await restored.run()
+    assert len(calls.args) == 2 and not restored.stale
+
+
 def test_lazy_queryables_and_unknown_objects_are_never_shared_through_the_cache():
     pl = pytest.importorskip("polars")
     from panel_flowdash.queryable import NarwhalsQueryable
@@ -268,24 +408,27 @@ def test_lazy_queryables_and_unknown_objects_are_never_shared_through_the_cache(
     assert tool_node.cached(key) is None
 
 
-async def test_a_tool_taking_ctx_never_reuses_another_persons_result(calls):
+async def test_a_tool_taking_ctx_answers_for_its_own_person_and_dashboard(calls):
     def summarize(data: pd.DataFrame, ctx) -> str:
         calls.args.append(ctx)
-        return f"summary {len(calls.args)}"
+        return f"{ctx.person} on {ctx.asset['id']}"
 
-    def node(user):
-        service = ToolService(tools=_tools(calls, summarize=summarize), user=user)
+    def node(person, asset, user=None):
+        models = ModelService(user=person, asset=lambda: {"id": asset})
+        service = ToolService(tools=_tools(calls, summarize=summarize), models=models, user=user)
         editor, _source, node = _editor(service, tool="summarize")
         return _tool(editor, node)
 
-    alice = node("alice")
-    await alice.run()
-    assert alice.text == "summary 1"
-    bob = node("bob")
-    assert bob.key() != alice.key() and bob.text == ""
-    await bob.run()
-    assert bob.text == "summary 2"
-    assert node("alice").text == "summary 1" and len(calls.args) == 2
+    # The person comes from the session's models only, as when no tool user is configured.
+    alice = node("alice", "one")
+    assert (await alice.run()).value == "alice on one"
+    assert tool_node._CACHE == {}
+    bob = node("bob", "one")
+    assert bob.key() != alice.key()
+    assert (await bob.run()).value == "bob on one" and bob.text == "bob on one"
+    # The same person on another dashboard isn't served the first dashboard's result.
+    assert (await node("alice", "two", user="alice").run()).value == "alice on two"
+    assert len(calls.args) == 3
 
 
 def test_a_tool_registered_per_user_is_scoped_to_the_user():
@@ -295,8 +438,14 @@ def test_a_tool_registered_per_user_is_scoped_to_the_user():
     try:
         register_tool(rows, per_user=True)
         assert ToolService(user="a").scope("rows") != ToolService(user="b").scope("rows")
+        assert ToolService(models=ModelService(user="a")).scope("rows") == ToolService(
+            user="a"
+        ).scope("rows")
+        assert ToolService(user="a").shares("rows") and not ToolService().shares("rows")
+        assert call_key("rows", {"n": 1}, "", ToolService().shares("rows")).startswith(LOCAL_KEY)
         register_tool(rows)
         assert ToolService(user="a").scope("rows") == ToolService(user="b").scope("rows") == ""
+        assert ToolService().shares("rows")
     finally:
         tool_node.unregister_tool("rows")
 

@@ -25,6 +25,7 @@ from panel_flowdash.asset_store import (
     MemoryAssetStore,
 )
 from panel_flowdash.auth import Identity, Permission
+from panel_flowdash.groups import DashboardGroup
 from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.routing_store import RoutingAssetStore
 
@@ -543,6 +544,14 @@ def _corrupt(kind, store, tmp_path, name, value):
             conn.execute(table.update().values(model_json=json.dumps(stored)))
 
 
+#: Valid, nonempty sections seeded before one section is corrupted.
+_SEEDED = {
+    "settings": {"refresh_period": 30},
+    "groups": [DashboardGroup("g1", "Group 1", ["n1"])],
+    "filters": [{"column": "region", "widget": "select", "value": ["US"]}],
+}
+
+
 @pytest.mark.parametrize("kind", ["sqlite", "json", "object", "sql"])
 @pytest.mark.parametrize(
     ("name", "value", "empty"),
@@ -571,15 +580,31 @@ async def test_a_malformed_section_drops_only_that_section(
         from panel_flowdash.sql_store import SQLAssetStore
 
         store = SQLAssetStore(request.getfixturevalue("sql_database"))
+    for section, seeded in _SEEDED.items():
+        setattr(sample_dashboard, section, seeded)
+    sample_dashboard.permission = Permission(allow_users=frozenset({"user1"}))
     store.save_asset(sample_dashboard)
     _corrupt(kind, store, tmp_path, name, value)
     with caplog.at_level(logging.WARNING):
-        listed = store.list_assets("user1")
+        [listed] = store.list_assets("user1")
         loaded = store.load_asset("user1", "d1")
-    assert [d.asset_id for d in listed] == ["d1"]
-    assert getattr(loaded, name) == empty
-    assert [i.instance_id for i in loaded.items] == [i.instance_id for i in sample_dashboard.items]
+        authorized = store.load_for_access(_identity("user1"), "d1")
+        assert store.load_for_access(_identity("mallory"), "d1") is None
     assert f"malformed {name}" in caplog.text
+    for model in (listed, loaded, authorized):
+        assert model.asset_id == "d1"
+        assert getattr(model, name) == empty
+        for section, seeded in _SEEDED.items():
+            if section != name:
+                assert getattr(model, section) == seeded
+    assert [i.instance_id for i in loaded.items] == [i.instance_id for i in sample_dashboard.items]
+
+
+def test_decoding_a_model_leaves_the_stored_dict_alone():
+    fields = AssetModel(asset_id="d1", user_id="u", title="T", settings={"a": 1}).to_dict()
+    before = json.loads(json.dumps(fields))
+    model = asset_store.decode_model(fields, lambda name, exc: None)
+    assert fields == before and model.settings == {"a": 1}
 
 
 class TestAccessControl:

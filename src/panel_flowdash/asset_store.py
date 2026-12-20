@@ -663,6 +663,12 @@ class AssetModel:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> AssetModel:
         """Read a model from its dict, including one written before the rename with ``dashboard_id``."""
+        sections = {name: decode(data.get(name), False) for name, decode in _SECTIONS.items()}
+        return cls._from_dict(data, sections)
+
+    @classmethod
+    def _from_dict(cls, data: Mapping[str, Any], sections: Mapping[str, Any]) -> AssetModel:
+        """Read a model from its dict, with its optional *sections* already decoded."""
         if "asset_id" not in data and "dashboard_id" in data:
             data = {**data, "asset_id": data["dashboard_id"]}
         # These are compared and hashed by every access check, so a wrong type
@@ -684,16 +690,10 @@ class AssetModel:
             responsive_layouts=data.get("responsive_layouts", {}),
             reference_width=data.get("reference_width"),
             permission=Permission.from_dict(data.get("permission")),
-            settings=decode_settings(data.get("settings")),
-            turns=decode_turns(data.get("turns")),
-            parameters=decode_parameters(data.get("parameters")),
-            groups=decode_groups(data.get("groups")),
-            report=decode_report(data.get("report")),
-            filters=decode_filters(data.get("filters")),
-            selections=check_selections(data.get("selections")),
             revision=_decode_revision(data.get("revision")),
             kind=decode_kind(data.get("kind")),
             source=decode_source(data.get("source")),
+            **sections,
         )
 
 
@@ -740,11 +740,8 @@ def decode_model(fields: Any, warn: Callable[[str, BaseException], None]) -> Ass
     """
     if not isinstance(fields, dict):
         raise TypeError("Expected a JSON object.")
-    optional = {name: fields.pop(name) for name in OPTIONAL_SECTIONS if name in fields}
-    model = AssetModel.from_dict(fields)
-    for name, value in decode_sections(optional, warn).items():
-        setattr(model, name, value)
-    return model
+    optional = {name: fields[name] for name in OPTIONAL_SECTIONS if name in fields}
+    return AssetModel._from_dict(fields, decode_sections(optional, warn))
 
 
 def _migrated(version: Any) -> int:
