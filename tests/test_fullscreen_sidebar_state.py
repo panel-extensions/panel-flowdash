@@ -2,15 +2,12 @@
 
 import pytest
 
-from tests._helpers.view_header import (
-    _open_with_picker,
-    make_app as make_app,
-)
+from tests._helpers.view_header import _open_with_picker
 
 
 @pytest.mark.parametrize("was_open", [True, False])
-async def test_leaving_full_screen_restores_the_page_sidebar(make_app, was_open):
-    app = await make_app(editor_options={"controls_bar": False})
+async def test_leaving_full_screen_restores_the_page_sidebar(make_plant_app, was_open):
+    app = await make_plant_app(editor_options={"controls_bar": False})
     _open_with_picker(app)
     views = list(app._editor.sidebar)
     assert app._page.sidebar_open
@@ -25,8 +22,8 @@ async def test_leaving_full_screen_restores_the_page_sidebar(make_app, was_open)
     assert app._page.sidebar_open is was_open
 
 
-async def test_new_sidebar_views_keep_a_collapsed_sidebar_collapsed(make_app):
-    app = await make_app(editor_options={"controls_bar": False})
+async def test_new_sidebar_views_keep_a_collapsed_sidebar_collapsed(make_plant_app):
+    app = await make_plant_app(editor_options={"controls_bar": False})
     _open_with_picker(app)
     app._page.sidebar_open = False
     app._editor.add_component("Plant/picker")

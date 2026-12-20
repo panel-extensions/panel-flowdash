@@ -18,12 +18,11 @@ from panel_flowdash.editor import FlowDash
 from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.registry import RegistryEntry
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
-from tests._helpers.projects import _create_project as create_project
+from tests._helpers.projects import _create_project
 
 
-def _create_project(tmp_path: Path):
-    """Create a minimal project structure with components."""
-    create_project(tmp_path)
+def _create_restricted_project(tmp_path: Path):
+    _create_project(tmp_path)
     section = tmp_path / "Analytics"
     (section / "restricted.py").write_text(
         "from panel_flowdash import register\n\n"
@@ -38,7 +37,7 @@ def _create_project(tmp_path: Path):
 
 class TestBuildRegistry:
     def test_module_that_is_not_utf8_is_skipped_with_a_warning(self, tmp_path, caplog):
-        _create_project(tmp_path)
+        _create_restricted_project(tmp_path)
         (tmp_path / "Analytics" / "broken.py").write_bytes(
             b"# na\xefve\nfrom panel_flowdash import register\n"
         )
@@ -51,7 +50,7 @@ class TestBuildRegistry:
         assert "broken.py" in caplog.text
 
     async def test_scans_sections(self, tmp_path):
-        _create_project(tmp_path)
+        _create_restricted_project(tmp_path)
         sys.path.insert(0, str(tmp_path))
         try:
             registry = build_registry(tmp_path)
@@ -64,7 +63,7 @@ class TestBuildRegistry:
         assert "Analytics/_private" not in registry
 
     async def test_metadata_extracted(self, tmp_path):
-        _create_project(tmp_path)
+        _create_restricted_project(tmp_path)
         sys.path.insert(0, str(tmp_path))
         try:
             registry = build_registry(tmp_path)
@@ -93,7 +92,7 @@ class TestBuildRegistry:
         assert registry["Analytics/chart"].metadata.placeholder == "Pick a company"
 
     async def test_permission_fields_captured_by_ast(self, tmp_path):
-        _create_project(tmp_path)
+        _create_restricted_project(tmp_path)
         sys.path.insert(0, str(tmp_path))
         try:
             registry = build_registry(tmp_path)
@@ -111,7 +110,7 @@ class TestBuildRegistry:
         assert registry["Analytics/page"].metadata.permission.is_empty
 
     async def test_ignores_dot_dirs(self, tmp_path):
-        _create_project(tmp_path)
+        _create_restricted_project(tmp_path)
         hidden = tmp_path / ".hidden"
         hidden.mkdir()
         (hidden / "mod.py").write_text(
@@ -161,7 +160,7 @@ def package_project(tmp_path, monkeypatch):
 
 class TestBuildRegistryPackage:
     async def test_default_names_modules_relative_to_project_dir(self, tmp_path):
-        _create_project(tmp_path)
+        _create_restricted_project(tmp_path)
         registry = build_registry(tmp_path)
         assert registry["Analytics/chart"].module_name == "Analytics.chart"
 
@@ -257,7 +256,7 @@ class TestBuildRegistryPackage:
 
 class TestFlowDashApp:
     async def test_creates_viewer_instance(self, tmp_path):
-        _create_project(tmp_path)
+        _create_restricted_project(tmp_path)
         sys.path.insert(0, str(tmp_path))
         try:
             db_path = tmp_path / "test.db"
@@ -272,7 +271,7 @@ class TestFlowDashApp:
         assert len(app._page_entries) == 2
 
     async def test_builtin_widgets_can_be_disabled(self, tmp_path):
-        _create_project(tmp_path)
+        _create_restricted_project(tmp_path)
         app = FlowDashApp(
             project_dir=tmp_path,
             store=AssetStore(tmp_path / "widgets.db"),
@@ -281,7 +280,7 @@ class TestFlowDashApp:
         assert len(app._component_entries) == 2
 
     async def test_editor_options_reach_editor(self, tmp_path):
-        _create_project(tmp_path)
+        _create_restricted_project(tmp_path)
 
         def value_repr(value):
             return f"custom: {value}"
@@ -303,7 +302,7 @@ class TestFlowDashApp:
 
     @pytest.mark.parametrize("key", ["components", "include_page_dialog", "store", "user"])
     async def test_editor_options_reject_app_owned_keys(self, tmp_path, key):
-        _create_project(tmp_path)
+        _create_restricted_project(tmp_path)
         with pytest.raises(ValueError, match=f"editor_options may not set '{key}'"):
             FlowDashApp(
                 project_dir=tmp_path,
@@ -312,7 +311,7 @@ class TestFlowDashApp:
             )
 
     async def test_editor_class_substitution(self, tmp_path):
-        _create_project(tmp_path)
+        _create_restricted_project(tmp_path)
 
         class CustomFlowDash(FlowDash):
             pass
@@ -330,7 +329,7 @@ class TestFlowDashApp:
 
     @pytest.mark.failures
     async def test_propagate_failures_reaches_the_editor(self, tmp_path):
-        _create_project(tmp_path)
+        _create_restricted_project(tmp_path)
         store = AssetStore(tmp_path / "failures.db")
 
         assert FlowDashApp(project_dir=tmp_path, store=store)._editor.propagate_failures is False
@@ -340,7 +339,7 @@ class TestFlowDashApp:
 
     @pytest.mark.parametrize("backend", [MemoryAssetStore, JSONFolderAssetStore])
     async def test_accepts_any_store_backend(self, tmp_path, backend):
-        _create_project(tmp_path)
+        _create_restricted_project(tmp_path)
         store = backend() if backend is MemoryAssetStore else backend(tmp_path / "json")
         store.create_asset("local", "Sales")
         app = FlowDashApp(project_dir=tmp_path, store=store)
@@ -349,7 +348,7 @@ class TestFlowDashApp:
         assert [d.title for d in app.store.list_accessible(app._identity)] == ["Sales"]
 
     async def test_home_dashboard_param_passthrough(self, tmp_path):
-        _create_project(tmp_path)
+        _create_restricted_project(tmp_path)
         sys.path.insert(0, str(tmp_path))
         try:
             store = AssetStore(tmp_path / "test.db")
@@ -360,7 +359,7 @@ class TestFlowDashApp:
         assert app.home_dashboard == "Sales"
 
     async def test_build_routes(self, tmp_path):
-        _create_project(tmp_path)
+        _create_restricted_project(tmp_path)
         sys.path.insert(0, str(tmp_path))
         try:
             db_path = tmp_path / "test.db"
@@ -376,7 +375,7 @@ class TestFlowDashApp:
         assert not app._is_route("/nowhere")
 
     async def test_db_defaults_to_project_dir(self, tmp_path):
-        _create_project(tmp_path)
+        _create_restricted_project(tmp_path)
         db_path = tmp_path / "assets.db"
         AssetStore(db_path)
         assert db_path.exists()
@@ -454,7 +453,7 @@ class TestCLI:
         assert "--oauth-provider" in result.stdout
 
     def test_package_mismatch_fails_before_serving(self, tmp_path):
-        _create_project(tmp_path)
+        _create_restricted_project(tmp_path)
         result = subprocess.run(
             [sys.executable, "-m", "panel_flowdash", "serve", str(tmp_path), "--package", "json"],
             capture_output=True,
@@ -486,7 +485,7 @@ class _CountingStore(MemoryAssetStore):
 class TestDashboardListings:
     @pytest.fixture
     async def app(self, tmp_path):
-        _create_project(tmp_path)
+        _create_restricted_project(tmp_path)
         store = _CountingStore()
         for n in range(5):
             store.create_asset("someone", f"Dash {n}")

@@ -26,7 +26,7 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import AuthConfig, Identity
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.editor import FlowDash
-from tests._helpers.editors import COMPONENTS, _editor
+from tests._helpers.editors import COMPONENTS
 
 
 class Factory:
@@ -244,14 +244,6 @@ def _resolve(state, approved):
             )
 
     state.subscribe(callback)
-
-
-@pytest.fixture
-def ops(store):
-    editor = _editor(store)
-    editor.new_dashboard("Mine")
-    yield DashboardOps(editor)
-    editor.dispose()
 
 
 def _app(store, monkeypatch, user="alice", components=COMPONENTS, **params):

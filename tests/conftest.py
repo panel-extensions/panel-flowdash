@@ -16,6 +16,22 @@ from panel.io.reload import _local_modules, _modules, _watched_files
 from panel.io.state import state
 from panel.theme import Design
 
+pytest_plugins = [
+    "tests._helpers.code_panel",
+    "tests._helpers.config_choices",
+    "tests._helpers.editors",
+    "tests._helpers.fakes",
+    "tests._helpers.import_restricted_components",
+    "tests._helpers.input_literals",
+    "tests._helpers.layout",
+    "tests._helpers.mcp_oauth",
+    "tests._helpers.projects",
+    "tests._helpers.command_palette",
+    "tests._helpers.store_errors",
+    "tests._helpers.transform_editor_previews",
+    "tests._helpers.view_header",
+]
+
 optional_markers = {
     "benchmarks": {
         "help": "Run the performance and memory benchmark scenarios",
@@ -290,12 +306,13 @@ def memory_store():
 
 
 @pytest.fixture
-def make_store(request, tmp_path):
+def make_store(request):
     """Reopen the same data in another session. Only @all_stores tests use disk."""
     backend = getattr(request, "param", "memory")
     if backend == "memory":
         memory = request.getfixturevalue("memory_store")
         return lambda: memory
+    tmp_path = request.getfixturevalue("tmp_path")
     if backend == "sqlite":
         from panel_flowdash.asset_store import AssetStore
 

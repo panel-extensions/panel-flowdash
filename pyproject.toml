@@ -227,7 +227,7 @@ combine-as-imports = true
 [tool.pytest.ini_options]
 # Spawned processes must be able to import tests.* even with --import-mode=importlib.
 pythonpath = ["."]
-addopts = "--pyargs --doctest-ignore-import-errors --color=yes"
+addopts = "--pyargs --import-mode=importlib --doctest-ignore-import-errors --color=yes"
 norecursedirs = "doc .git dist build _build .ipynb_checkpoints examples"
 xfail_strict = true
 minversion = "7"

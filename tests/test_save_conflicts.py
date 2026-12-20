@@ -29,7 +29,6 @@ from panel_flowdash.editor import FlowDash
 from panel_flowdash.json_store import _LOCK_FILE
 from panel_flowdash.util import page_dialog
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
-from tests._helpers.store_errors import make_app as make_app
 from tests._helpers.stores import all_stores
 
 WIDGET = next(iter(BUILTIN_COMPONENTS))

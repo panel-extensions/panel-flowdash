@@ -1,10 +1,10 @@
 """The asset store, usage ledger and audit log in a database, through SQLAlchemy.
 
-The asset store contract tests (test_asset_store, test_save_conflicts,
-test_chats and test_history) run on the SQLAlchemy store too, as their
-``sql`` backend. These tests hold its ledger and audit log to the files'
-semantics, check that several processes sharing the database lose nothing,
-and cover configuring the database and copying a project into it.
+The SQLAlchemy store runs the full asset store contract in test_asset_store
+and selected persistence and concurrency cases in test_save_conflicts,
+test_chats and test_history. These tests hold its ledger and audit log to the
+files' semantics, check that several processes sharing the database lose
+nothing, and cover configuring the database and copying a project into it.
 
 They run on a SQLite file unless ``FLOWDASH_TEST_DATABASE_URL`` names
 another database, e.g. a PostgreSQL server's; ``pixi run -e test-postgres

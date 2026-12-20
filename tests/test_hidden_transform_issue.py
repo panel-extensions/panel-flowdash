@@ -2,11 +2,7 @@
 
 from panel_flowdash.transforms import parse_transform
 from panel_flowdash.ui.status_bar import select_on_canvas
-from tests._helpers.transform_editor_previews import (
-    FRAME,
-    _edges,
-    checks as checks,
-)
+from tests._helpers.transform_editor_previews import FRAME, _edges
 
 
 def _draft(view, steps):

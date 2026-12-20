@@ -1,6 +1,6 @@
 import pytest
 
-from panel_flowdash import MemoryAssetStore, register
+from panel_flowdash import register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import AssetEdge, AssetItem
 from panel_flowdash.auth import AuthConfig, Identity
@@ -50,8 +50,7 @@ def _edges(model):
 
 
 @pytest.fixture
-def store():
-    store = MemoryAssetStore()
+def restricted_store(store):
     model = store.create_asset("alice", "Plant")
     model.items = [
         AssetItem(instance_id="r1", component_id="T/restricted", config=SECRET),

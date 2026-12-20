@@ -47,11 +47,11 @@ MAP, CHART, FILTER = "Demo/map", "Demo/chart", "Demo/filter"
 
 
 @pytest.fixture
-def editor():
+def layout_editor():
     return _editor()
 
 
-@pytest.fixture(name="editor")
+@pytest.fixture
 def filtered_editor():
     return FlowDash(
         {MAP: MapView, CHART: ChartView, FILTER: StateFilter},

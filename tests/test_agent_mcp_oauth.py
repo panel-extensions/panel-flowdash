@@ -25,18 +25,18 @@ from panel_flowdash.agent.mcp import build_mcp_toolset, build_mcp_toolsets
 from panel_flowdash.auth import Identity
 from panel_flowdash.mcp import MCP_CHECKS, MCPServerConfig, OAuthConfig, get_mcp_check
 from panel_flowdash.oauth import oauth_manager_for
-from tests._helpers.mcp_oauth import (  # noqa: F401
+from tests._helpers.mcp_oauth import (
     CLIENT_ID,
     FakeAuthorizationServer,
     LocalFakeOAuthServer,
-    _databases,
     _free_port,
-    _secret_env,
     connect,
     stored_tokens,
 )
 
-pytestmark = pytest.mark.usefixtures("allow_local_endpoints")
+pytestmark = pytest.mark.usefixtures(
+    "allow_local_endpoints", "oauth_secret_env", "oauth_databases"
+)
 
 
 @pytest.fixture(autouse=True)

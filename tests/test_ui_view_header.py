@@ -19,10 +19,7 @@ from panel_flowdash.ui.dashboard_bar import DashboardBar, format_period
 from panel_flowdash.ui.issue_banner import ISSUE_CLASS
 from panel_flowdash.ui.pipeline import Stage, pipeline_stages
 from tests._helpers.components import CHART, COMPONENTS, SELECTOR, SHOUTER, Shouter, _session_doc
-from tests._helpers.view_header import (
-    _open_with_picker,
-    make_app as make_app,
-)
+from tests._helpers.view_header import _open_with_picker
 
 
 @register(page=False, component=True, sidebar=True, title="Filter", provides=["ticker"])
@@ -525,8 +522,8 @@ class TestControlsPosition:
 
 
 class TestApp:
-    async def test_controls_stay_out_of_the_page_sidebar(self, make_app):
-        app = await make_app()
+    async def test_controls_stay_out_of_the_page_sidebar(self, make_plant_app):
+        app = await make_plant_app()
         _open_with_picker(app)
         assert len(app._editor.sidebar) == 1
         assert app._sidebar_views == []
@@ -534,19 +531,19 @@ class TestApp:
         assert not app._page.sidebar_open
         assert app._editor._view_controls.controls == app._editor.sidebar
 
-    async def test_page_sidebar_when_the_controls_bar_is_off(self, make_app):
-        app = await make_app(editor_options={"controls_bar": False})
+    async def test_page_sidebar_when_the_controls_bar_is_off(self, make_plant_app):
+        app = await make_plant_app(editor_options={"controls_bar": False})
         _open_with_picker(app)
         assert app._page.sidebar == list(app._editor.sidebar)
         assert app._page.sidebar_open
 
-    async def test_loading_raises_no_notification(self, make_app):
-        app = await make_app()
+    async def test_loading_raises_no_notification(self, make_plant_app):
+        app = await make_plant_app()
         _open_with_picker(app)
         assert not [n for n in app.notices if n[1].startswith("Loaded dashboard")]
 
-    async def test_show_in_editor_opens_the_wiring_canvas(self, make_app):
-        app = await make_app()
+    async def test_show_in_editor_opens_the_wiring_canvas(self, make_plant_app):
+        app = await make_plant_app()
         editor = app._editor
         editor.new_dashboard("Plant")
         instance_id = editor.add_component("Plant/chart")
@@ -563,11 +560,11 @@ class TestApp:
         assert editor.mode == "wiring"
         assert pn.state.location.search == "?edit=true"
 
-    async def test_contextbar_is_persistent_unless_configured(self, make_app):
-        app = await make_app()
+    async def test_contextbar_is_persistent_unless_configured(self, make_plant_app):
+        app = await make_plant_app()
         assert app._page.contextbar_variant == "persistent"
         assert app._page.contextbar == []
         app.contextbar = [pn.pane.Markdown("Assistant")]
         assert len(app._page.contextbar) == 1
-        configured = await make_app(page_options={"contextbar_variant": "temporary"})
+        configured = await make_plant_app(page_options={"contextbar_variant": "temporary"})
         assert configured._page.contextbar_variant == "temporary"

@@ -21,7 +21,6 @@ from pydantic_ai.models.function import FunctionModel
 
 from panel_flowdash.agent.assistant import create_agent, create_explore_agent
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
-from tests._helpers.agent import ops as ops
 
 
 def _parts_model(seen):

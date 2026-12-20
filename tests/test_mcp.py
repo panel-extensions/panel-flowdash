@@ -59,11 +59,7 @@ from panel_flowdash.mcp import (
     url_origin,
     validate_server_name,
 )
-from tests._helpers.mcp import (
-    ME,
-    _app,
-    sections as sections,
-)
+from tests._helpers.mcp import ME, _app
 
 # Absolute on every platform: "/opt/mcp" has no drive, so Windows treats it as relative.
 OPT = str(Path("C:/opt/mcp") if sys.platform == "win32" else Path("/opt/mcp"))

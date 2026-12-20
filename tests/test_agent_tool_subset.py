@@ -33,13 +33,7 @@ from panel_flowdash.agent.tools import (
     list_components,
 )
 from panel_flowdash.editor import FlowDash
-from tests._helpers.agent import (
-    _app,
-    _request,
-    _resolve,
-    ops as ops,
-    scripted,
-)
+from tests._helpers.agent import _app, _request, _resolve, scripted
 from tests._helpers.editors import _editor, number
 
 

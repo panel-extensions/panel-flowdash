@@ -32,7 +32,6 @@ from panel_flowdash.agent.steps import (
     unresolved_failures,
 )
 from panel_flowdash.agent.tools import FlowDashDeps
-from tests._helpers.agent import ops as ops
 
 
 def test_a_refusal_is_read_from_its_prefix():

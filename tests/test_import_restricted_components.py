@@ -13,7 +13,6 @@ from tests._helpers.import_restricted_components import (
     _editor,
     _items,
     _loaded,
-    store as store,
 )
 
 EVIL = {
@@ -35,8 +34,8 @@ class TestImport:
         assert _items(model) == [("o2", "T/open", {})]
         assert model.edges == []
 
-    def test_restricted_item_keeps_its_stored_config_and_wiring(self, store):
-        editor, did = _loaded(store)
+    def test_restricted_item_keeps_its_stored_config_and_wiring(self, restricted_store):
+        editor, did = _loaded(restricted_store)
         editor.import_dashboard(
             {
                 "items": [
@@ -50,7 +49,7 @@ class TestImport:
             }
         )
         editor.save()
-        saved = store._load_any(did)
+        saved = restricted_store._load_any(did)
         assert _items(saved)[0] == ("r1", "T/restricted", SECRET)
         assert _edges(saved) == [("r1", "o1")]
 
@@ -62,8 +61,8 @@ class TestImport:
 
 
 class TestExport:
-    def test_restricted_items_keep_only_their_id_and_position(self, store):
-        editor, _ = _loaded(store)
+    def test_restricted_items_keep_only_their_id_and_position(self, restricted_store):
+        editor, _ = _loaded(restricted_store)
         data = editor.export_dashboard()
         assert data["items"][0] == {
             "instance_id": "r1",
@@ -75,32 +74,34 @@ class TestExport:
         assert data["edges"] == []
         assert "secret" not in json.dumps(data)
 
-    def test_users_with_access_export_everything(self, store):
-        editor, _ = _loaded(store, allowed=True)
+    def test_users_with_access_export_everything(self, restricted_store):
+        editor, _ = _loaded(restricted_store, allowed=True)
         data = editor.export_dashboard()
         assert data["items"][0]["config"] == SECRET
         assert len(data["edges"]) == 1
 
     @pytest.mark.parametrize("allowed", [False, True])
-    def test_reimporting_a_redacted_export_restores_the_stored_item(self, store, allowed):
-        exported = _loaded(store)[0].export_dashboard()
-        editor, did = _loaded(store, allowed)
+    def test_reimporting_a_redacted_export_restores_the_stored_item(
+        self, restricted_store, allowed
+    ):
+        exported = _loaded(restricted_store)[0].export_dashboard()
+        editor, did = _loaded(restricted_store, allowed)
         editor.import_dashboard(exported)
         editor.save()
-        saved = store._load_any(did)
+        saved = restricted_store._load_any(did)
         assert _items(saved) == [("r1", "T/restricted", SECRET), ("o1", "T/open", {})]
         assert _edges(saved) == [("r1", "o1")]
 
-    def test_redacted_export_into_another_dashboard_drops_the_item(self, store):
-        exported = _loaded(store)[0].export_dashboard()
-        editor = _editor(store, allowed=True)
+    def test_redacted_export_into_another_dashboard_drops_the_item(self, restricted_store):
+        exported = _loaded(restricted_store)[0].export_dashboard()
+        editor = _editor(restricted_store, allowed=True)
         editor.new_dashboard("other")
         editor.import_dashboard(exported)
         assert _items(editor.to_model()) == [("o1", "T/open", {})]
 
-    async def test_launcher_download_redacts_restricted_items(self, store, monkeypatch):
-        app = _app(store, monkeypatch)
-        (model,) = store._all_assets()
+    async def test_launcher_download_redacts_restricted_items(self, restricted_store, monkeypatch):
+        app = _app(restricted_store, monkeypatch)
+        (model,) = restricted_store._all_assets()
         assert app._download_dashboard(model.asset_id)
         data = json.loads(app._downloader.callback().getvalue())
         assert data["items"][0]["component_id"] == RESTRICTED_COMPONENT_ID

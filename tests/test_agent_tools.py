@@ -36,7 +36,6 @@ from tests._helpers.agent import (
     _resolve,
     _results,
     _runner,
-    ops as ops,
     responses,
     scripted,
 )

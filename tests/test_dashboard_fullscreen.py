@@ -4,7 +4,6 @@ import panel as pn
 import pytest
 
 from panel_flowdash.editor import FlowDash
-from tests._helpers.command_palette import app as app
 from tests._helpers.components import COMPONENTS, SELECTOR
 from tests._helpers.fullscreen import _open
 

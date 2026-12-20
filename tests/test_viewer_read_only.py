@@ -20,10 +20,7 @@ from panel_flowdash.turns import AssetTurn
 from panel_flowdash.ui import dashboard_bar
 from panel_flowdash.ui.launcher import send_download
 from panel_flowdash.ui.tile_layout import GRID
-from tests._helpers.code_panel import (
-    settle,
-    setup as setup,
-)
+from tests._helpers.code_panel import settle
 from tests._helpers.groups import DOC as GROUPS_DOC, _editor as _groups_editor
 from tests._helpers.roles import BOB, COMPONENTS, DAVE, SOURCE, _app
 

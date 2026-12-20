@@ -10,11 +10,7 @@ from pydantic_ai.models.function import FunctionModel
 from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.assistant import create_agent
 from tests._helpers.agent import _app
-from tests._helpers.projects import (
-    _serve,
-    _write_init,
-    project as project,
-)
+from tests._helpers.projects import _serve, _write_init
 
 
 @pytest.fixture(autouse=True)

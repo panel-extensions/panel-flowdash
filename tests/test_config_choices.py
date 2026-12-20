@@ -30,14 +30,7 @@ from panel_flowdash.ui.choice_widgets import (
 )
 from panel_flowdash.ui.column_types import column_type, icon_token
 from panel_flowdash.ui.status_bar import select_on_canvas
-from tests._helpers.config_choices import (
-    CALLS,
-    COMPONENTS,
-    Pick,
-    TablePick,
-    _settle,
-    port_types_restored as port_types_restored,
-)
+from tests._helpers.config_choices import CALLS, COMPONENTS, Pick, TablePick, _settle
 
 NUMBER = icon_token("number")
 TEXT = icon_token("text")

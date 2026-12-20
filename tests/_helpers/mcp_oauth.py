@@ -194,15 +194,15 @@ class LocalFakeOAuthServer:
         self._thread.join(5)
 
 
-@pytest.fixture(autouse=True)
-def _secret_env(monkeypatch, tmp_path):
+@pytest.fixture
+def oauth_secret_env(monkeypatch, tmp_path):
     monkeypatch.setenv(KEY_ENV, fernet_key())
     monkeypatch.setenv("FLOWDASH_SECRET_KEY_FILE", str(tmp_path / "keys" / "secret.key"))
     monkeypatch.setattr("panel_flowdash.secret_store._keyring", lambda: (None, ()))
 
 
-@pytest.fixture(autouse=True)
-def _databases(monkeypatch):
+@pytest.fixture
+def oauth_databases(monkeypatch):
     from panel_flowdash import sql_store
 
     monkeypatch.setattr(sql_store, "_DATABASES", {})

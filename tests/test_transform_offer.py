@@ -11,7 +11,6 @@ from panel_flowdash.editor import FlowDash
 from panel_flowdash.transforms import apply_transform, parse_transform
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.transform_offer import bridge_kind, bridge_steps
-from tests._helpers.config_choices import port_types_restored as port_types_restored
 from tests._helpers.transform_offer import COMPONENTS, _drop
 
 

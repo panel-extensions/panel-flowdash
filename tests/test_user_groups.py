@@ -25,7 +25,6 @@ from panel_flowdash.auth import (
 )
 from panel_flowdash.permissions import project_permissions
 from panel_flowdash.project import PROJECT_FILE
-from tests._helpers.fakes import sign_in as sign_in
 
 ME = getpass.getuser()
 

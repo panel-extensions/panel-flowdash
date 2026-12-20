@@ -42,24 +42,21 @@ from panel_flowdash.oauth import (
 from panel_flowdash.oauth_routes import OAuthRouteContext, oauth_extra_patterns
 from panel_flowdash.project import PROJECT_FILE, Project, ProjectError, Section, load_project
 from panel_flowdash.secret_store import KEY_ENV
-from tests._helpers.mcp import (
-    _app,
-    sections as sections,
-)
-from tests._helpers.mcp_oauth import (  # noqa: F401
+from tests._helpers.mcp import _app
+from tests._helpers.mcp_oauth import (
     CLIENT_ID,
     REDIRECT_URI,
     FakeAuthorizationServer,
     LocalFakeOAuthServer,
-    _databases,
     _free_port,
-    _secret_env,
     authorize,
     connect,
     stored_tokens,
 )
 
-pytestmark = pytest.mark.usefixtures("allow_local_endpoints")
+pytestmark = pytest.mark.usefixtures(
+    "allow_local_endpoints", "oauth_secret_env", "oauth_databases"
+)
 
 pytest.importorskip("cryptography")
 pytest.importorskip("sqlalchemy")

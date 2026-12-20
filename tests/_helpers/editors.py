@@ -2,7 +2,7 @@ import pandas as pd
 import param
 import pytest
 
-from panel_flowdash import FlowDash, MemoryAssetStore, register
+from panel_flowdash import FlowDash, register
 from panel_flowdash.asset_store import AssetEdge, AssetItem
 
 
@@ -91,8 +91,17 @@ def _editor(store=None, *, finance=False, access=None, **params):
 
 
 @pytest.fixture
-def store():
-    store = MemoryAssetStore()
+def ops(store):
+    from panel_flowdash.agent import DashboardOps
+
+    editor = _editor(store)
+    editor.new_dashboard("Mine")
+    yield DashboardOps(editor)
+    editor.dispose()
+
+
+@pytest.fixture
+def finance_store(store):
     model = store.create_asset("bob", "Finance")
     model.items = [
         AssetItem("secret", "T/secret", config={"query": "SELECT salary"}),

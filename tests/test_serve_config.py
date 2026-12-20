@@ -10,11 +10,7 @@ import pytest
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.command.serve import PROJECT_OPTIONS
 from panel_flowdash.schedules import schedules_for
-from tests._helpers.projects import (
-    _serve,
-    _write_init,
-    project as project,
-)
+from tests._helpers.projects import _serve, _write_init
 
 PROJECT_INIT = """
 import param

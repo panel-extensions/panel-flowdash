@@ -8,7 +8,6 @@ from panel_flowdash import AssetStoreError, JSONFolderAssetStore, Permission
 from panel_flowdash.app import ASSET_ROUTE_PREFIX
 from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.editor import FlowDash
-from tests._helpers.store_errors import make_app as make_app
 
 REFUSAL = "Dashboards cannot be changed right now."
 LOGGED = "Could not {} the dashboard. The error has been logged."

@@ -7,7 +7,7 @@ from panel_flowdash.app import ASSET_ROUTE_PREFIX, FlowDashApp
 from panel_flowdash.asset_store import AssetStore
 
 
-def _create_project(tmp_path):
+def _create_plant_project(tmp_path):
     section = tmp_path / "Plant"
     section.mkdir()
     (section / "__init__.py").write_text("")
@@ -26,8 +26,8 @@ def _create_project(tmp_path):
 
 
 @pytest.fixture
-async def make_app(tmp_path, location):
-    _create_project(tmp_path)
+async def make_plant_app(tmp_path, location):
+    _create_plant_project(tmp_path)
     sys.path.insert(0, str(tmp_path))
     store = AssetStore(tmp_path / "test.db")
 

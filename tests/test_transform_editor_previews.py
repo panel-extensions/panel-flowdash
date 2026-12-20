@@ -4,11 +4,7 @@ import panel as pn
 
 from panel_flowdash.ui.status_bar import select_on_canvas
 from panel_flowdash.ui.text import escape_markdown
-from tests._helpers.transform_editor_previews import (
-    FRAME,
-    _edges,
-    checks as checks,
-)
+from tests._helpers.transform_editor_previews import FRAME, _edges
 
 
 def _texts(view):

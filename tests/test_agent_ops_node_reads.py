@@ -6,13 +6,7 @@ import pytest
 from panel_flowdash import FlowDash, register
 from panel_flowdash.agent import DashboardOps, OperationError, OutputUnavailable
 from tests._helpers.components import FAILING_COMPONENTS
-from tests._helpers.editors import (
-    COMPONENTS,
-    _editor,
-    frame,
-    needs,
-    store as store,
-)
+from tests._helpers.editors import COMPONENTS, _editor, frame, needs
 
 
 @register(
@@ -141,8 +135,8 @@ async def test_failed_output_and_failed_upstream_are_reported():
     editor.dispose()
 
 
-def test_restricted_node_is_masked(store):
-    ops = _opened(store)
+def test_restricted_node_is_masked(finance_store):
+    ops = _opened(finance_store)
     assert ops.nodes() == [
         {"name": "secret", "component": "flowdash:restricted"},
         {"name": "double", "component": "T/doubler"},
@@ -159,9 +153,9 @@ def test_restricted_node_is_masked(store):
 
 
 @pytest.mark.parametrize("viewers_can_inspect", [False, True])
-def test_viewer_reads_only_what_inspect_allows(store, viewers_can_inspect):
-    (model,) = store._all_assets()
-    ops = _opened(store, access={model.asset_id: "view"}, inspect_outputs=True)
+def test_viewer_reads_only_what_inspect_allows(finance_store, viewers_can_inspect):
+    (model,) = finance_store._all_assets()
+    ops = _opened(finance_store, access={model.asset_id: "view"}, inspect_outputs=True)
     ops.editor.settings.viewers_can_inspect = viewers_can_inspect
     if viewers_can_inspect:
         assert [n["name"] for n in ops.nodes()] == ["secret", "double"]
@@ -179,18 +173,18 @@ def test_viewer_reads_only_what_inspect_allows(store, viewers_can_inspect):
             ops.node_output("nope.x")
 
 
-def test_definition_visible_without_sampling(store):
-    (model,) = store._all_assets()
-    ops = _opened(store, access={model.asset_id: "view"}, inspect_outputs=False)
+def test_definition_visible_without_sampling(finance_store):
+    (model,) = finance_store._all_assets()
+    ops = _opened(finance_store, access={model.asset_id: "view"}, inspect_outputs=False)
     assert ops.node_config("double") == {}
     with pytest.raises(PermissionError, match="inspect"):
         ops.node_output("double.doubled")
 
 
-def test_reads_refused_once_edit_access_is_revoked(store):
-    (model,) = store._all_assets()
+def test_reads_refused_once_edit_access_is_revoked(finance_store):
+    (model,) = finance_store._all_assets()
     access = {}
-    ops = _opened(store, access=access, inspect_outputs=True)
+    ops = _opened(finance_store, access=access, inspect_outputs=True)
     ops.add_node("T/number", name="n")
     access[model.asset_id] = "view"
     ops.editor.read_only = True

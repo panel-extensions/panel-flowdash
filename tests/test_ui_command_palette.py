@@ -19,10 +19,7 @@ from panel_flowdash.ui.command_palette import (
 )
 from panel_flowdash.ui.home import HOME_BROWSE_URL
 from panel_flowdash.ui.status_bar import select_on_canvas
-from tests._helpers.command_palette import (
-    _open,
-    app as app,
-)
+from tests._helpers.command_palette import _open
 from tests._helpers.projects import _create_project
 
 SELECTOR = "Analytics/selector"

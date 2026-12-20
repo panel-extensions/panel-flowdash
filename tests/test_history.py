@@ -797,13 +797,14 @@ def _published(store, asset_id):
     return [r for r in store.load_history(asset_id) if r.get("type") == "ARTIFACT_PUBLISHED"]
 
 
-def test_opening_a_dashboard_keeps_only_the_newest_versions(store):
+@all_stores
+def test_opening_a_dashboard_keeps_only_the_newest_versions(store, make_store):
     editor = _editor(store, history_coalesce=0)
     model = editor.new_dashboard("Mine")
     for i in range(8):
         editor.add_component("T/number", instance_id=f"n{i}")
     editor.save()
-    reopened = _editor(store, history_limit=5)
+    reopened = _editor(make_store(), history_limit=5)
     reopened.load(model.asset_id)
     # Loaded at the first look, not when the dashboard opens.
     assert len(_published(store, model.asset_id)) == 9
@@ -814,7 +815,8 @@ def test_opening_a_dashboard_keeps_only_the_newest_versions(store):
     assert reopened.undo() and "n7" not in _names(reopened)
 
 
-def test_old_versions_are_dropped_after_max_days(store):
+@all_stores
+def test_old_versions_are_dropped_after_max_days(store, make_store):
     editor = _editor(store, history_coalesce=0)
     model = editor.new_dashboard("Mine")
     editor.add_component("T/number", instance_id="old")
@@ -825,7 +827,7 @@ def test_old_versions_are_dropped_after_max_days(store):
     for record in records[1:3]:
         record["timestamp"] = time.time() - 100 * 86400
     store.replace_history(model.asset_id, records)
-    reopened = _editor(store, history_max_days=30)
+    reopened = _editor(make_store(), history_max_days=30)
     reopened.load(model.asset_id)
     assert len(reopened.edit_history.versions) == 1
     assert [r["metadata"]["op"] for r in _published(store, model.asset_id)] == ["add_node"]
@@ -881,7 +883,7 @@ def test_compact_keeps_the_runs_and_applied_records_of_kept_versions():
 
 
 @pytest.fixture
-def finance_store():
+def finance_dashboard():
     store = MemoryAssetStore()
     model = store.create_asset("alice", "Finance")
     model.items = [AssetItem("double", "T/doubler")]
@@ -889,8 +891,8 @@ def finance_store():
     return store, model.asset_id
 
 
-def test_versions_hide_what_the_loading_user_may_not_see(finance_store):
-    store, asset_id = finance_store
+def test_versions_hide_what_the_loading_user_may_not_see(finance_dashboard):
+    store, asset_id = finance_dashboard
     banker = _editor(store, finance=True)
     banker.load(asset_id)
     banker.add_component("T/secret", {"query": "SELECT salary"}, instance_id="secret")
@@ -908,8 +910,8 @@ def test_versions_hide_what_the_loading_user_may_not_see(finance_store):
     assert connect.metadata["args"] == {"source": "secret", "target": "double.value"}
 
 
-def test_undo_never_brings_back_a_node_the_user_may_not_use(finance_store):
-    store, asset_id = finance_store
+def test_undo_never_brings_back_a_node_the_user_may_not_use(finance_dashboard):
+    store, asset_id = finance_dashboard
     banker = _editor(store, finance=True, history_coalesce=0)
     banker.load(asset_id)
     banker.add_component("T/secret", {"query": "SELECT salary"}, instance_id="secret")
@@ -925,8 +927,8 @@ def test_undo_never_brings_back_a_node_the_user_may_not_use(finance_store):
     assert alice.edit_history.artifact.applied == len(alice.edit_history.versions)
 
 
-def test_undo_keeps_a_restricted_node_as_it_is(finance_store):
-    store, asset_id = finance_store
+def test_undo_keeps_a_restricted_node_as_it_is(finance_dashboard):
+    store, asset_id = finance_dashboard
     banker = _editor(store, finance=True)
     banker.load(asset_id)
     banker.add_component("T/secret", {"query": "SELECT salary"}, instance_id="secret")
@@ -994,8 +996,8 @@ def test_undo_waits_while_an_agent_request_runs(editor):
     assert editor.can_undo and editor.undo() and _names(editor) == ["mine"]
 
 
-def test_a_person_can_undo_removing_a_node_they_may_not_use(finance_store):
-    store, asset_id = finance_store
+def test_a_person_can_undo_removing_a_node_they_may_not_use(finance_dashboard):
+    store, asset_id = finance_dashboard
     banker = _editor(store, finance=True)
     banker.load(asset_id)
     banker.add_component("T/secret", {"query": "SELECT salary"}, instance_id="secret")
@@ -1013,8 +1015,8 @@ def test_a_person_can_undo_removing_a_node_they_may_not_use(finance_store):
     assert alice.redo() and "secret" not in _names(alice)
 
 
-def test_can_undo_says_no_when_undo_would_be_refused(finance_store):
-    store, asset_id = finance_store
+def test_can_undo_says_no_when_undo_would_be_refused(finance_dashboard):
+    store, asset_id = finance_dashboard
     banker = _editor(store, finance=True, history_coalesce=0)
     banker.load(asset_id)
     banker.add_component("T/secret", {"query": "SELECT salary"}, instance_id="secret")
@@ -1025,10 +1027,10 @@ def test_can_undo_says_no_when_undo_would_be_refused(finance_store):
     assert not alice.can_undo
 
 
-def test_undo_keeps_the_origin_a_version_gives_a_restricted_node(finance_store):
+def test_undo_keeps_the_origin_a_version_gives_a_restricted_node(finance_dashboard):
     from panel_agents.events import RunFinished as Finished
 
-    store, asset_id = finance_store
+    store, asset_id = finance_dashboard
     banker = _editor(store, finance=True, history_coalesce=0)
     banker.load(asset_id)
     banker.add_component("T/secret", {"query": "SELECT 1"}, instance_id="secret")
@@ -1051,8 +1053,8 @@ def test_undo_keeps_the_origin_a_version_gives_a_restricted_node(finance_store):
     assert {t.id for t in alice.turns} >= {first}
 
 
-def test_config_keys_of_a_node_the_user_may_not_use_are_hidden(finance_store):
-    store, asset_id = finance_store
+def test_config_keys_of_a_node_the_user_may_not_use_are_hidden(finance_dashboard):
+    store, asset_id = finance_dashboard
     banker = _editor(store, finance=True, history_coalesce=0)
     banker.load(asset_id)
     banker.add_component("T/secret", {"query": "SELECT 1"}, instance_id="secret")
@@ -1476,8 +1478,8 @@ def test_a_long_session_keeps_the_stored_history_within_max_bytes(store):
     assert size <= 12000 * 1.1
 
 
-def test_a_node_a_batch_removed_again_shows_no_ports_to_whom_may_not_use_it(finance_store):
-    store, asset_id = finance_store
+def test_a_node_a_batch_removed_again_shows_no_ports_to_whom_may_not_use_it(finance_dashboard):
+    store, asset_id = finance_dashboard
     banker = _editor(store, finance=True, history_coalesce=600)
     banker.load(asset_id)
     banker.add_component("T/secret", {"query": "SELECT salary"}, instance_id="secret")

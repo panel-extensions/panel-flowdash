@@ -106,7 +106,7 @@ def _editor(**params):
 
 
 @pytest.fixture
-async def editor():
+async def input_editor():
     # Async, so the editor is disposed while the test's event loop still runs:
     # disposing it may schedule work on the loop.
     editor = _editor(store=MemoryAssetStore())

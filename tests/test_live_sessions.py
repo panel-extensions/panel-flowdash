@@ -24,7 +24,6 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import AuthConfig
 from panel_flowdash.project import PROJECT_FILE
 from panel_flowdash.routing import navigate
-from tests._helpers.fakes import sign_in as sign_in
 
 ADMIN = "admin@example.com"
 KIM = "kim@example.com"

@@ -27,7 +27,6 @@ from tests._helpers.code_panel import (
     make_one_result_editor,
     make_opaque_editor,
     settle,
-    setup as setup,
 )
 
 
