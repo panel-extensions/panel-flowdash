@@ -3,7 +3,8 @@
 A component declares the hook with ``@register(check_config=check)``. It is
 called as ``check(config, inputs)``, sync or async, where ``config`` is the
 node's whole effective config with the proposed change applied and ``inputs``
-holds the node's live input values that are set and not failed. It returns
+holds the node's input values that are set and not failed, with any literal
+values the change sets on unconnected inputs, see :func:`planned_inputs`. It returns
 ``None``, a string or an iterable of strings, each non-empty string a problem;
 it may also raise ``ValueError`` with the problem as its message. A
 :class:`CheckWarning` in place of a string, alone or in the list, is a warning
@@ -29,6 +30,7 @@ import typing as t
 import weakref
 from collections.abc import Callable, Iterable, Mapping
 
+from panel_flowdash.input_literals import port_literal
 from panel_flowdash.util import is_failure
 from panel_flowdash.value_text import error_text
 
@@ -92,6 +94,50 @@ def node_inputs(editor: FlowDash, instance_id: str, spec: ComponentSpec) -> dict
         if value is None or is_failure(value):
             continue
         inputs[port.name] = value
+    return inputs
+
+
+def planned_inputs(
+    editor: FlowDash,
+    instance_id: str,
+    spec: ComponentSpec,
+    literals: t.Mapping[str, t.Any] | None = None,
+) -> dict[str, t.Any]:
+    """Return a placed node's input values as they will be once *literals* are set.
+
+    *literals* holds new literal values of inputs, by port name or a former
+    one, None removing one, as :meth:`FlowDash.set_input_values` takes them.
+    A connected input keeps the value of its connection, or stays out when
+    that failed, since a connection wins over a literal; an unconnected one
+    takes its new literal. Removing a literal sets an unconnected input back
+    to what :meth:`DataflowGraph.clear_literal` does, its default or an empty
+    list, and leaves an input without a literal as it is. The other inputs
+    are those of :func:`node_inputs`.
+    """
+    inputs = node_inputs(editor, instance_id, spec)
+    graph = editor._dataflow_graph
+    state = graph.get_state(instance_id)
+    if not literals or state is None:
+        return inputs
+    ports = {p.name: p for p in spec.inputs}
+    current = graph.literals(instance_id)
+    resolved = {spec.resolve_name(key): value for key, value in literals.items()}
+    for name, value in resolved.items():
+        port = ports.get(name)
+        if port is None or name not in state.param or graph.is_wired(instance_id, name):
+            continue
+        if value is not None:
+            value = port_literal(port, copy.deepcopy(value))
+        elif name not in current:
+            continue
+        elif graph._is_list_input(instance_id, name):
+            value = []
+        else:
+            value = graph._default(instance_id, name)
+        if value is None:
+            inputs.pop(name, None)
+        else:
+            inputs[name] = value
     return inputs
 
 
@@ -475,9 +521,12 @@ def same_config(a: t.Mapping[str, t.Any], b: t.Mapping[str, t.Any]) -> bool:
 
 
 def _check_args(
-    editor: FlowDash, instance_id: str, patch: t.Mapping[str, t.Any] | None = None
+    editor: FlowDash,
+    instance_id: str,
+    patch: t.Mapping[str, t.Any] | None = None,
+    literals: t.Mapping[str, t.Any] | None = None,
 ) -> tuple[ComponentSpec | None, dict[str, t.Any], dict[str, t.Any]]:
-    """Return the spec, effective config with *patch* and live inputs of a placed node."""
+    """Return the spec, effective config with *patch* and inputs with *literals* of a placed node."""
     item = next((i for i in editor._tile_items if i["instance_id"] == instance_id), None)
     if item is None or "placeholder" in item:
         return None, {}, {}
@@ -487,34 +536,75 @@ def _check_args(
     config = node_config(editor, instance_id, spec)
     for key, value in (patch or {}).items():
         config[spec.resolve_name(key)] = value
-    return spec, config, node_inputs(editor, instance_id, spec)
+    return spec, config, planned_inputs(editor, instance_id, spec, literals)
+
+
+def _node_state(editor: FlowDash, instance_id: str) -> tuple | None:
+    """Return what a check of a placed node reads besides upstream values, to compare.
+
+    That is its state object, which tells it from a node placed in its place
+    under the same id, and its component, config, incoming edges and input
+    literals; None when it is not placed or has no check.
+    """
+    item = next((i for i in editor._tile_items if i["instance_id"] == instance_id), None)
+    if item is None or "placeholder" in item:
+        return None
+    spec = editor._component_specs.get(item["component_id"])
+    if spec is None or spec.check_config is None:
+        return None
+    return (
+        editor._dataflow_graph.get_state(instance_id),
+        item["component_id"],
+        node_config(editor, instance_id, spec),
+        node_wiring(editor, instance_id),
+        editor._dataflow_graph.literals(instance_id),
+    )
+
+
+def _same_state(a: tuple | None, b: tuple | None, inputs: bool) -> bool:
+    if a is None or b is None:
+        return a is b
+    if a[0] is not b[0] or a[1] != b[1] or not same_config(a[2], b[2]):
+        return False
+    return not inputs or (a[3] == b[3] and same_config(a[4], b[4]))
 
 
 async def check_node(
     editor: FlowDash,
     instance_id: str,
     patch: t.Mapping[str, t.Any] | None = None,
+    literals: t.Mapping[str, t.Any] | None = None,
     *,
     timeout: float = CHECK_TIMEOUT,
     attempts: int = 3,
+    rewired: bool = True,
 ) -> CheckResult:
-    """Check a placed node's config with *patch* applied, against its live inputs.
+    """Check a placed node's config with *patch* applied, against its inputs with *literals* set.
 
-    The node's config may change while the check runs, e.g. by another edit
-    of the agent or the user. The check then runs again on the new config, so
-    the result holds for the config the caller applies *patch* to, as long as
-    the caller applies it without awaiting anything first.
+    *literals* are new literal values of the node's inputs, see
+    :func:`planned_inputs`, so a change of config and literals is checked as
+    a whole. The node's component, config, edges or literals may change while
+    the check runs, e.g. by another edit of the agent or the user. The check
+    then runs again on the new state, so the result holds for the node the
+    caller applies *patch* and *literals* to, as long as the caller applies
+    them without awaiting anything first. With ``rewired=False`` only a
+    change of component or config runs it again, for callers that check
+    again after each change of the inputs anyway, as :func:`recheck_node`.
+
+    A node removed, or replaced by another under the same id, is not checked
+    again: the result is that of the node the check started on, and the
+    caller must find out that the node is gone before applying anything.
     """
     for _ in range(attempts):
-        spec, config, inputs = _check_args(editor, instance_id, patch)
-        if spec is None:
+        before = _node_state(editor, instance_id)
+        spec, config, inputs = _check_args(editor, instance_id, patch, literals)
+        if spec is None or before is None:
             return CheckResult()
-        base = node_config(editor, instance_id, spec)
         problems = await run_check(
-            spec, config, inputs, editor=editor, timeout=timeout, stored=base
+            spec, config, inputs, editor=editor, timeout=timeout, stored=before[2]
         )
-        current, _, _ = _check_args(editor, instance_id)
-        if current is None or same_config(base, node_config(editor, instance_id, current)):
+        after = _node_state(editor, instance_id)
+        if after is None or after[0] is not before[0] or _same_state(before, after, rewired):
             return problems
     return CheckResult(
         [f"The config of '{spec.title}' kept changing while it was checked; try again."]
@@ -525,11 +615,12 @@ def check_node_sync(
     editor: FlowDash,
     instance_id: str,
     patch: t.Mapping[str, t.Any] | None = None,
+    literals: t.Mapping[str, t.Any] | None = None,
     *,
     timeout: float = CHECK_TIMEOUT,
 ) -> CheckResult:
     """Like :func:`check_node`, for callers that cannot await."""
-    spec, config, inputs = _check_args(editor, instance_id, patch)
+    spec, config, inputs = _check_args(editor, instance_id, patch, literals)
     if spec is None:
         return CheckResult()
     stored = node_config(editor, instance_id, spec)
@@ -567,13 +658,21 @@ def _snapshot(editor: FlowDash, instance_id: str, patch: dict[str, t.Any]) -> tu
     spec, config, _ = _check_args(editor, instance_id, patch)
     if spec is None:
         return None
-    return config, node_wiring(editor, instance_id)
+    return (
+        config,
+        node_wiring(editor, instance_id),
+        editor._dataflow_graph.literals(instance_id),
+    )
 
 
 def _unchanged(before: tuple | None, after: tuple | None) -> bool:
     if before is None or after is None:
         return False
-    return same_config(before[0], after[0]) and before[1] == after[1]
+    return (
+        same_config(before[0], after[0])
+        and before[1] == after[1]
+        and same_config(before[2], after[2])
+    )
 
 
 async def _drive(
@@ -588,7 +687,9 @@ async def _drive(
             if result is None or not _unchanged(read, state):
                 read = state
                 try:
-                    result = await check_node(editor, instance_id, patch, timeout=timeout)
+                    result = await check_node(
+                        editor, instance_id, patch, timeout=timeout, rewired=False
+                    )
                 except Exception as exc:
                     logger.error("The config check of %s failed", instance_id, exc_info=exc)
                     result = CheckResult([f"The config check failed ({type(exc).__name__})."])
@@ -655,6 +756,7 @@ __all__ = [
     "effective_config",
     "node_inputs",
     "node_wiring",
+    "planned_inputs",
     "recheck_node",
     "run_check",
     "run_check_sync",

@@ -21,6 +21,7 @@ from panel_flowdash.config_check import (
     check_node,
     effective_config,
     node_inputs,
+    planned_inputs,
     recheck_node,
     run_check,
     run_check_sync,
@@ -166,9 +167,48 @@ class Sum(Viewer):
 
 register(page=False, component=True, title="Sum", config=["cap"], check_config=check_sum)(Sum)
 
+
+@register(
+    page=False,
+    component=True,
+    title="Capped query",
+    config=["sql", "rows"],
+    check_config=check_sql,
+    port_aliases={"cap": "limit"},
+)
+class CappedQuery(Query):
+    limit = param.Integer(default=3, allow_None=True, metadata={"flowdash": {"required": False}})
+
+
+def check_items(config, inputs):
+    CALLS.append((dict(config), dict(inputs), None))
+    if config["need_items"] and not inputs.get("items"):
+        return "items must not be empty"
+    return None
+
+
+@register(
+    page=False, component=True, title="Items", config=["need_items"], check_config=check_items
+)
+class Items(Viewer):
+    items = param.List(default=["default_item"], metadata={"flowdash": {"required": False}})
+    need_items = param.Boolean(default=False)
+
+    def __panel__(self):
+        return "items"
+
+
 LIMIT, QUERY, ASYNC, PLAIN, DROP = "T/limit", "T/query", "T/async_query", "T/plain", "T/drop"
-SUM = "T/sum"
-COMPONENTS = {LIMIT: Limit, QUERY: Query, ASYNC: AsyncQuery, PLAIN: Plain, DROP: DropQuery}
+SUM, CAPPED, ITEMS = "T/sum", "T/capped_query", "T/items"
+COMPONENTS = {
+    LIMIT: Limit,
+    QUERY: Query,
+    ASYNC: AsyncQuery,
+    PLAIN: Plain,
+    DROP: DropQuery,
+    CAPPED: CappedQuery,
+    ITEMS: Items,
+}
 
 
 @pytest.fixture(autouse=True)
@@ -316,6 +356,204 @@ class TestNodeInputs:
         assert await check_node(editor, query, {"rows": 6}) == ["rows must be at most 5"]
         config, inputs, _ = CALLS[-1]
         assert config == {"sql": "SELECT 1", "rows": 6} and inputs == {"limit": 5}
+
+    async def test_planned_inputs_put_new_literals_on_unconnected_inputs_only(self, editor):
+        query = editor.add_component(QUERY)
+        spec = _spec(editor, QUERY)
+        editor.set_input_values(query, {"limit": 3})
+        assert planned_inputs(editor, query, spec) == {"limit": 3}
+        assert planned_inputs(editor, query, spec, {"limit": 12}) == {"limit": 12}
+        assert planned_inputs(editor, query, spec, {"limit": None}) == {}
+        limit = editor.add_component(LIMIT)
+        editor.connect(limit, "limit", query, "limit")
+        assert planned_inputs(editor, query, spec, {"limit": 12}) == {"limit": 5}
+        editor.graph.get_state(query).limit = ReactiveError(ValueError("upstream"))
+        assert planned_inputs(editor, query, spec, {"limit": 12}) == {}
+
+
+async def _set_config(ops, use_async, name, config, inputs):
+    if use_async:
+        return await ops.set_config_async(name, config, inputs)
+    return ops.set_config(name, config, inputs)
+
+
+def _errors(issues):
+    return [(i.path, i.message) for i in issues if i.severity == "error"]
+
+
+class TestConfigWithLiterals:
+    """A config change with literal inputs is checked as one change, against the inputs it makes."""
+
+    @pytest.mark.parametrize("use_async", [False, True])
+    async def test_a_new_literal_that_refuses_the_config_changes_nothing(self, ops, use_async):
+        ops.add_node(QUERY, {"rows": 2}, name="q")
+        instance_id = ops.instance_id("q")
+        versions = len(ops.editor.edit_history.versions)
+        with pytest.raises(OperationError, match="rows must be at most 3"):
+            await _set_config(ops, use_async, "q", {"rows": 8}, {"limit": 3})
+        assert CALLS[-1][1] == {"limit": 3}
+        assert ops.node_config("q") == {"rows": 2}
+        assert ops.editor.input_values(instance_id) == {}
+        assert len(ops.editor.edit_history.versions) == versions
+
+    @pytest.mark.parametrize("use_async", [False, True])
+    async def test_a_new_literal_that_allows_the_config_is_one_undoable_edit(self, ops, use_async):
+        ops.add_node(QUERY, {"rows": 2}, name="q")
+        instance_id = ops.instance_id("q")
+        ops.set_inputs("q", {"limit": 3})
+        versions = len(ops.editor.edit_history.versions)
+        assert await _set_config(ops, use_async, "q", {"rows": 8}, {"limit": 12}) == {"rows": 8}
+        assert ops.editor.input_values(instance_id) == {"limit": 12}
+        assert _errors(ops.validate()) == []
+        assert len(ops.editor.edit_history.versions) == versions + 1
+        assert ops.editor.undo(whole_runs=False)
+        assert ops.node_config("q") == {"rows": 2}
+        assert ops.editor.input_values(instance_id) == {"limit": 3}
+
+    @pytest.mark.parametrize("use_async", [False, True])
+    async def test_a_removed_literal_is_checked_as_the_default(self, ops, use_async):
+        ops.add_node(QUERY, {"rows": 2}, name="q")
+        ops.set_inputs("q", {"limit": 3})
+        assert await _set_config(ops, use_async, "q", {"rows": 8}, {"limit": None}) == {"rows": 8}
+        assert CALLS[-1][1] == {}
+        assert ops.editor.input_values(ops.instance_id("q")) == {}
+
+    @pytest.mark.parametrize("use_async", [False, True])
+    async def test_a_connection_wins_over_a_new_literal(self, ops, use_async):
+        ops.add_node(QUERY, {"rows": 2}, name="q")
+        ops.add_node(LIMIT, name="cap")
+        ops.connect("cap.limit", "q.limit")
+        with pytest.raises(OperationError, match="rows must be at most 5"):
+            await _set_config(ops, use_async, "q", {"rows": 8}, {"limit": 12})
+        assert ops.editor.input_values(ops.instance_id("q")) == {}
+        assert await _set_config(ops, use_async, "q", {"rows": 4}, {"limit": 3}) == {"rows": 4}
+        assert CALLS[-1][1] == {"limit": 5}
+
+    @pytest.mark.parametrize("change", ["connect", "literal"])
+    async def test_inputs_that_change_during_the_check_are_checked_again(self, ops, change):
+        ops.add_node(QUERY, {"rows": 2}, name="q")
+        ops.add_node(LIMIT, name="cap")
+        versions = len(ops.editor.edit_history.versions)
+        task = asyncio.ensure_future(ops.set_config_async("q", {"sql": "SELECT SLOW", "rows": 8}))
+        await _check_started("SELECT SLOW")
+        if change == "connect":
+            ops.connect("cap.limit", "q.limit")
+        else:
+            ops.set_inputs("q", {"limit": 5})
+        with pytest.raises(OperationError, match="rows must be at most 5"):
+            await task
+        assert ops.node_config("q") == {"rows": 2}
+        assert len(ops.editor.edit_history.versions) == versions + 1
+
+    @pytest.mark.parametrize("use_async", [False, True])
+    async def test_a_removed_literal_is_checked_as_a_default_that_is_set(self, ops, use_async):
+        ops.add_node(CAPPED, {"rows": 2}, name="q")
+        ops.set_inputs("q", {"limit": 12})
+        with pytest.raises(OperationError, match="rows must be at most 3"):
+            await _set_config(ops, use_async, "q", {"rows": 8}, {"limit": None})
+        assert ops.editor.input_values(ops.instance_id("q")) == {"limit": 12}
+        assert await _set_config(ops, use_async, "q", {"rows": 3}, {"limit": None}) == {"rows": 3}
+        assert _errors(ops.validate()) == []
+
+    @pytest.mark.parametrize("use_async", [False, True])
+    async def test_a_removed_literal_of_a_list_input_is_checked_as_empty(self, ops, use_async):
+        ops.add_node(ITEMS, name="i")
+        ops.set_inputs("i", {"items": ["x"]})
+        with pytest.raises(OperationError, match="items must not be empty"):
+            await _set_config(ops, use_async, "i", {"need_items": True}, {"items": None})
+        assert CALLS[-1][1] == {"items": []}
+        assert ops.editor.input_values(ops.instance_id("i")) == {"items": ["x"]}
+
+    @pytest.mark.parametrize("use_async", [False, True])
+    async def test_removing_a_literal_that_is_not_set_keeps_the_input(self, ops, use_async):
+        ops.add_node(QUERY, {"rows": 2}, name="q")
+        ops.add_node(LIMIT, name="cap")
+        ops.connect("cap.limit", "q.limit")
+        ops.remove_node("cap")
+        assert ops.editor.graph.get_state(ops.instance_id("q")).limit == 5
+        with pytest.raises(OperationError, match="rows must be at most 5"):
+            await _set_config(ops, use_async, "q", {"rows": 8}, {"limit": None})
+        assert ops.node_config("q") == {"rows": 2}
+
+    @pytest.mark.parametrize("use_async", [False, True])
+    async def test_a_literal_can_be_set_by_a_former_input_name(self, ops, use_async):
+        ops.add_node(CAPPED, {"rows": 2}, name="q")
+        instance_id = ops.instance_id("q")
+        spec = _spec(ops.editor, CAPPED)
+        assert planned_inputs(ops.editor, instance_id, spec, {"cap": 6}) == {"limit": 6}
+        with pytest.raises(OperationError, match="rows must be at most 6"):
+            await _set_config(ops, use_async, "q", {"rows": 8}, {"cap": 6})
+        assert await _set_config(ops, use_async, "q", {"rows": 8}, {"cap": 9}) == {"rows": 8}
+        assert ops.editor.input_values(instance_id) == {"limit": 9}
+
+    @pytest.mark.parametrize(
+        "component, inputs",
+        [(QUERY, None), (QUERY, {"limit": 12}), (PLAIN, None), (PLAIN, {"limit": 12})],
+    )
+    async def test_a_node_replaced_during_the_check_is_left_alone(self, ops, component, inputs):
+        ops.add_node(QUERY, {"rows": 2}, name="q")
+        task = asyncio.ensure_future(ops.set_config_async("q", {"sql": "SELECT SLOW"}, inputs))
+        await _check_started("SELECT SLOW")
+        ops.remove_node("q")
+        ops.add_node(component, name="q")
+        assert ops.instance_id("q") == "q"
+        with pytest.raises(OperationError, match="'q' was replaced while its config"):
+            await task
+        assert ops.node_config("q") == {}
+        assert ops.editor.input_values("q") == {}
+        assert [c[0]["sql"] for c in CALLS].count("SELECT SLOW") == 1
+
+    async def test_a_draft_is_checked_with_its_own_literals(self, ops):
+        ops.add_node(QUERY, {"rows": 2}, name="q")
+        ops.set_config("q", {"rows": 8}, {"limit": 3}, check=False)
+        text = ops.get_dashboard()
+        assert "limit: 3" in text
+        assert _errors(ops.validate()) == [("nodes.q.config", "rows must be at most 3")]
+        assert _errors(ops.validate(text.replace("limit: 3", "limit: 12"))) == []
+        removed = yaml.safe_load(text)
+        del removed["nodes"]["q"]["inputs"]
+        assert _errors(ops.validate(yaml.safe_dump(removed))) == []
+        assert ops.replace_yaml(text.replace("limit: 3", "limit: 12")) == []
+        assert ops.editor.input_values(ops.instance_id("q")) == {"limit": 12}
+
+    async def test_a_connection_in_a_draft_wins_over_its_literal(self, ops):
+        ops.add_node(QUERY, {"rows": 2}, name="q")
+        ops.add_node(LIMIT, name="cap")
+        ops.connect("cap.limit", "q.limit")
+        doc = yaml.safe_load(ops.get_dashboard())
+        doc["nodes"]["q"]["config"]["rows"] = 8
+        doc["nodes"]["q"]["inputs"] = {"limit": 12}
+        assert _errors(ops.validate(yaml.safe_dump(doc))) == [
+            ("nodes.q.config", "rows must be at most 5")
+        ]
+        doc["nodes"]["q"]["config"]["rows"] = 2
+        doc["nodes"]["r"] = {"component": QUERY, "config": {"rows": 20}, "inputs": {"limit": 12}}
+        doc["edges"].append({**doc["edges"][0], "to": "r.limit"})
+        assert _errors(ops.validate(yaml.safe_dump(doc))) == []
+
+    async def test_a_new_node_in_a_draft_is_checked_with_its_defaults(self, ops):
+        text = ops.get_dashboard()
+        doc = yaml.safe_load(text)
+        doc["nodes"] = {"q": {"component": CAPPED, "config": {"rows": 8}}}
+
+        def draft():
+            return f"{text.splitlines()[0]}\n{yaml.safe_dump(doc)}"
+
+        assert _errors(ops.validate(draft())) == [("nodes.q.config", "rows must be at most 3")]
+        doc["nodes"]["q"]["inputs"] = {"cap": 12}
+        assert _errors(ops.validate(draft())) == []
+        assert ops.replace_yaml(draft()) == []
+        assert _errors(ops.validate()) == []
+        doc["nodes"]["q"]["inputs"] = {"limit": None}
+        assert _errors(ops.validate(draft())) == [("nodes.q.config", "rows must be at most 3")]
+
+    async def test_a_new_node_in_a_draft_is_checked_with_its_literals(self, ops):
+        ops.add_node(QUERY, {"rows": 2}, name="q")
+        doc = yaml.safe_load(ops.get_dashboard())
+        doc["nodes"]["r"] = {"component": QUERY, "config": {"rows": 8}, "inputs": {"limit": 3}}
+        assert _errors(ops.validate(yaml.safe_dump(doc))) == [
+            ("nodes.r.config", "rows must be at most 3")
+        ]
 
 
 class TestOps:
