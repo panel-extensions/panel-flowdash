@@ -451,6 +451,59 @@ def test_snapshot_masks_a_node_whose_component_was_withdrawn_after_placement():
     editor.dispose()
 
 
+def test_a_withdrawn_node_does_not_name_its_selected_output():
+    allowed = {"T/frame", "T/doubler"}
+    shared = MemoryAssetStore()
+
+    def opened():
+        editor = FlowDash(
+            components={**COMPONENTS, "T/frame": frame},
+            include_builtin_components=False,
+            notifications=False,
+            user="alice",
+            store=shared,
+            authorize_component=lambda entry: entry.app_id in allowed,
+        )
+        return editor, DashboardOps(editor)
+
+    editor, ops = opened()
+    editor.new_dashboard("Mine")
+    ops.add_node("T/frame", {"rows": 3}, name="n")
+    text = ops.get_dashboard()
+    doc = yaml.safe_load(text)
+    doc["nodes"]["n"]["preview_output"] = "df"
+    ops.replace_yaml(text.splitlines()[0] + "\n" + yaml.safe_dump(doc, sort_keys=False))
+    ops.save()
+    asset_id = editor.dashboard.asset_id
+    assert editor.to_model().node("n").preview_output == "df"
+    allowed.discard("T/frame")
+
+    def masked(ops):
+        assert ops.editor._node_restricted(ops.instance_id("n"))
+        snapshot = ops.snapshot()
+        node = snapshot.document["nodes"]["n"]
+        assert node["component"] == "flowdash:restricted"
+        assert (
+            "preview_output" not in node and "preview_output" not in _yaml_doc(ops)["nodes"]["n"]
+        )
+        assert "df" not in ops.get_dashboard() and "df" not in snapshot.text
+        assert "df" not in ops.dashboard_with_schemas()[0]
+
+    masked(ops)
+    ops.replace_yaml(ops.get_dashboard())
+    assert editor.to_model().node("n").preview_output == "df"
+    ops.save()
+    editor.dispose()
+
+    editor, reopened = opened()
+    reopened.open_dashboard(asset_id)
+    masked(reopened)
+    reopened.replace_yaml(reopened.get_dashboard())
+    assert editor.to_model().node("n").preview_output == "df"
+    assert editor.to_model().node("n").config == {"rows": 3}
+    editor.dispose()
+
+
 def test_the_snapshot_builder_is_not_public():
     from panel_flowdash.agent import DashboardSnapshot
 
