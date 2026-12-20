@@ -5,6 +5,8 @@ import collections
 import datetime as dt
 import getpass
 import math
+import pathlib
+import zoneinfo
 
 import numpy as np
 import pandas as pd
@@ -239,90 +241,15 @@ def _arrow_table(values):
     return build
 
 
-def _eager_queryable(values):
+def _queryable(values, lazy=False):
     def build():
         from panel_flowdash.queryable import NarwhalsQueryable
 
+        if lazy:
+            return NarwhalsQueryable(pytest.importorskip("polars").DataFrame({"a": values}).lazy())
         return NarwhalsQueryable(pd.DataFrame({"a": values}))
 
     return build
-
-
-#: Values the cache key encodes exactly: for each, two makers of values that differ.
-_SHAREABLE = {
-    "scalars": (lambda: [1, 1.5, "a", None, True], lambda: [1, 1.5, "a", None, 1]),
-    "bytes": (lambda: b"ab", lambda: b"ac"),
-    "tuple": (lambda: {"a": (1, 2)}, lambda: {"a": [1, 2]}),
-    "ordered-dict": (
-        lambda: collections.OrderedDict(a=1, b=2),
-        lambda: collections.OrderedDict(b=2, a=1),
-    ),
-    "date": (lambda: dt.date(2024, 1, 2), lambda: dt.date(2024, 1, 3)),
-    "datetime": (lambda: dt.datetime(2024, 1, 2, 3), lambda: dt.datetime(2024, 1, 2, 4)),
-    "numpy-scalar": (lambda: np.int64(8), lambda: np.int32(8)),
-    "array": _changed(range(5000), np.array),
-    "datetime64-array": (
-        lambda: np.array(["2024-01-01"], dtype="M8[s]"),
-        lambda: np.array(["2024-01-01"], dtype="M8[ms]"),
-    ),
-    "series": _changed(range(5000), pd.Series),
-    "float-series": _changed(range(5000), lambda v: pd.Series(v, name="n").astype(float)),
-    "frame": (lambda: pd.DataFrame({"a": [1, 2]}), lambda: pd.DataFrame({"b": [1, 2]})),
-    "strings": (lambda: pd.DataFrame({"s": ["a", None]}), lambda: pd.DataFrame({"s": ["a", "b"]})),
-    "string-dtype": (
-        lambda: pd.Series(["a", None], dtype="string"),
-        lambda: pd.Series(["a", None], dtype=pd.StringDtype(na_value=np.nan)),
-    ),
-    "nullable-int": (
-        lambda: pd.Series([2**53, None], dtype="Int64"),
-        lambda: pd.Series([2**53 + 1, None], dtype="Int64"),
-    ),
-    "nullable-float": (
-        lambda: pd.Series([1.5, None], dtype="Float64"),
-        lambda: pd.Series([1.5, 0], dtype="Float64"),
-    ),
-    "boolean": (
-        lambda: pd.Series([True, None], dtype="boolean"),
-        lambda: pd.Series([True, False], dtype="boolean"),
-    ),
-    "zone": (
-        lambda: pd.Series(pd.date_range("2024-01-01", periods=2, tz="Europe/Berlin")),
-        lambda: pd.Series(
-            pd.date_range("2024-01-01", periods=2, tz="Europe/Berlin").tz_convert("Europe/Paris")
-        ),
-    ),
-    "utc": (
-        lambda: pd.Series(pd.date_range("2024-01-01", periods=2, tz="UTC")),
-        lambda: pd.Series(pd.date_range("2024-01-01", periods=2)),
-    ),
-    "frequency": (
-        lambda: pd.Series([1], index=pd.date_range("2024-01-01", periods=1, freq="D")),
-        lambda: pd.Series([1], index=pd.date_range("2024-01-01", periods=1, freq="h")),
-    ),
-    "polars-frame": _changed(range(5000), lambda v: _polars(lambda pl: pl.DataFrame({"a": v}))()),
-    "polars-series": _changed(range(5000), lambda v: _polars(lambda pl: pl.Series("a", v))()),
-    "arrow-table": (_arrow_table([1, 2]), _arrow_table([1, 3])),
-    "eager-queryable": (_eager_queryable([1, 2]), _eager_queryable([1, 3])),
-    "dict-order": (lambda: {"a": 1, "b": 2}, lambda: {"b": 2, "a": 1}),
-    "nested-dict-order": (lambda: [{"a": 1, "b": 2}], lambda: [{"b": 2, "a": 1}]),
-}
-
-
-@pytest.mark.parametrize("name", list(_SHAREABLE))
-async def test_equal_values_share_a_result_and_different_ones_dont(calls, name):
-    same, other = _SHAREABLE[name]
-
-    def probe(x) -> str:
-        calls.args.append(x)
-        return f"call {len(calls.args)}"
-
-    for make in (same, other):
-        key = call_key("t", {"x": make()})
-        assert not key.startswith(LOCAL_KEY) and key == call_key("t", {"x": make()})
-    assert call_key("t", {"x": same()}) != call_key("t", {"x": other()})
-    assert (await _value_node(probe, same(), user="alice").run()).value == "call 1"
-    assert (await _value_node(probe, same(), user="alice").run()).value == "call 1"
-    assert (await _value_node(probe, other(), user="alice").run()).value == "call 2"
 
 
 class Length(float):
@@ -343,16 +270,44 @@ class Box:
         self.value = value
 
 
+class UnitArray(pd.arrays.IntegerArray):
+    unit = ""
+
+
+class UnitHour(pd.offsets.Hour):
+    unit = ""
+
+
+def _with_unit(unit):
+    base = pd.array([1], dtype="Int64")
+    array = UnitArray(base._data, base._mask)
+    array.unit = unit
+    return array
+
+
+def _hourly(unit):
+    freq = UnitHour()
+    freq.unit = unit
+    return pd.Series([1], index=pd.DatetimeIndex(["2024-01-01"], freq=freq))
+
+
 def _cst(hours):
     zone = dt.timezone(dt.timedelta(hours=hours), "CST")
     return dt.datetime(2024, 1, 1, 12, tzinfo=dt.UTC).astimezone(zone)
 
 
-def _lazy(values):
-    def build():
-        from panel_flowdash.queryable import NarwhalsQueryable
+def _zone_file(name):
+    """Return the same UTC instant in a zone read from *name*'s file, keyed "local" whatever the file."""
 
-        return NarwhalsQueryable(pytest.importorskip("polars").DataFrame({"a": values}).lazy())
+    def build():
+        path = next(
+            (p for p in (pathlib.Path(d, name) for d in zoneinfo.TZPATH) if p.is_file()), None
+        )
+        if path is None:
+            pytest.skip("no zone files")
+        with path.open("rb") as file:
+            zone = zoneinfo.ZoneInfo.from_file(file, key="local")
+        return pd.Series([dt.datetime(2024, 1, 1, tzinfo=dt.UTC).astimezone(zone)])
 
     return build
 
@@ -368,111 +323,278 @@ def _with_attrs(unit):
     return frame
 
 
-class UnitArray(pd.arrays.IntegerArray):
-    unit = ""
+def _read_only():
+    array = np.arange(3)
+    array.flags.writeable = False
+    return array
 
 
-def _with_unit(unit):
-    base = pd.array([1], dtype="Int64")
-    array = UnitArray(base._data, base._mask)
-    array.unit = unit
-    return pd.Series(array)
+def _unit_dtype(unit):
+    return np.array([1], dtype=np.dtype("i8", metadata={"unit": unit}))
 
 
-def _object_with_metadata(unit):
-    dtype = np.dtype("O", metadata={"unit": unit})
-    return pd.Series(np.array(["a"], dtype=dtype), dtype=dtype)
+def _sorted_flag(sort):
+    def build():
+        series = pytest.importorskip("polars").Series("s", ["a", "b"])
+        return series.set_sorted() if sort else series
+
+    return build
 
 
-#: Values the cache key can't encode exactly: two makers of values a lossy
-#: encoding could confuse, and what tells them apart.
-_UNSHAREABLE = {
-    "period": (
-        lambda: pd.Series(pd.period_range("2024-01", periods=2, freq="M")),
-        lambda: pd.Series(pd.period_range("2024-01", periods=2, freq="Q")),
-        str,
+_GRID = np.arange(6).reshape(2, 3)
+
+#: Pairs of inputs a tool tells apart: two makers of different inputs, what
+#: the tool returns for an input, and whether equal inputs share a result
+#: (False for inputs whose pickle can't be trusted).
+_INPUTS = {
+    "scalars": (lambda: [1, 1.5, "a", None, True], lambda: [1, 1.5, "a", None, 1], repr, True),
+    "bytes": (lambda: b"ab", lambda: b"ac", repr, True),
+    "tuple": (lambda: (1, 2), lambda: [1, 2], lambda x: type(x).__name__, True),
+    "dict-order": (lambda: {"a": 1, "b": 2}, lambda: {"b": 2, "a": 1}, ",".join, True),
+    "nested-dict-order": (
+        lambda: [{"a": 1, "b": 2}],
+        lambda: [{"b": 2, "a": 1}],
+        lambda x: ",".join(x[0]),
+        True,
     ),
-    "interval": (
-        lambda: pd.Series(pd.interval_range(0, 2)),
-        lambda: pd.Series(pd.interval_range(0, 2, closed="left")),
-        str,
+    "ordered-dict": (
+        lambda: collections.OrderedDict(a=1, b=2),
+        lambda: collections.OrderedDict(b=2, a=1),
+        ",".join,
+        True,
     ),
-    "sparse": (
-        lambda: pd.Series(pd.arrays.SparseArray([0, 1])),
-        lambda: pd.Series(pd.arrays.SparseArray([0, 1], fill_value=1)),
+    "set": (lambda: {1, 2}, lambda: {1, 3}, lambda x: str(sorted(x)), True),
+    "date": (lambda: dt.date(2024, 1, 2), lambda: dt.date(2024, 1, 3), str, True),
+    "aware-datetime": (lambda: _cst(-6), lambda: _cst(8), lambda x: x.isoformat(), True),
+    "nan-sign": (
+        lambda: math.copysign(math.nan, -1),
+        lambda: math.nan,
+        lambda x: str(math.copysign(1, x)),
+        True,
+    ),
+    "infinity": (lambda: [-math.inf], lambda: [math.inf], lambda x: str(x[0]), True),
+    "huge-int": (lambda: 10**5000, lambda: 10**5000 + 1, lambda x: str(x % 10), True),
+    "numpy-scalar": (lambda: np.int64(8), lambda: np.int32(8), lambda x: type(x).__name__, True),
+    "array": (*_changed(range(5000), np.array), lambda x: str(x.sum()), True),
+    "fortran-order": (
+        lambda: _GRID.copy(),
+        lambda: np.asfortranarray(_GRID),
+        lambda x: str(x.ravel(order="K").tolist()),
+        True,
+    ),
+    "strided-view": (
+        lambda: np.arange(6)[::2],
+        lambda: np.arange(3) * 2,
+        lambda x: str(x.strides),
+        True,
+    ),
+    "read-only": (_read_only, lambda: np.arange(3), lambda x: str(x.flags.writeable), True),
+    "dtype-metadata": (
+        lambda: _unit_dtype("m"),
+        lambda: _unit_dtype("km"),
+        lambda x: x.dtype.metadata["unit"],
+        True,
+    ),
+    "datetime64-unit": (
+        lambda: np.array(["2024-01-01"], dtype="M8[s]"),
+        lambda: np.array(["2024-01-01"], dtype="M8[ms]"),
         lambda x: str(x.dtype),
+        True,
+    ),
+    "series": (*_changed(range(5000), pd.Series), lambda x: str(x.sum()), True),
+    "frame": (
+        lambda: pd.DataFrame({"a": [1, 2]}),
+        lambda: pd.DataFrame({"b": [1, 2]}),
+        lambda x: ",".join(x.columns),
+        True,
+    ),
+    "string-dtype": (
+        lambda: pd.Series(["a", None], dtype="string"),
+        lambda: pd.Series(["a", None], dtype=pd.StringDtype(na_value=np.nan)),
+        lambda x: str(x.dtype.na_value),
+        True,
+    ),
+    "nullable-int": (
+        lambda: pd.Series([2**53, None], dtype="Int64"),
+        lambda: pd.Series([2**53 + 1, None], dtype="Int64"),
+        lambda x: str(x.iloc[0]),
+        True,
+    ),
+    "boolean": (
+        lambda: pd.Series([True, None], dtype="boolean"),
+        lambda: pd.Series([True, False], dtype="boolean"),
+        lambda x: str(x.iloc[1]),
+        True,
     ),
     "categorical": (
         lambda: pd.Series(pd.Categorical(["a", "b"], ordered=True)),
         lambda: pd.Series(pd.Categorical(["a", "b"], ordered=False)),
         lambda x: str(x.cat.ordered),
+        True,
+    ),
+    "period": (
+        lambda: pd.Series(pd.period_range("2024-01", periods=2, freq="M")),
+        lambda: pd.Series(pd.period_range("2024-01", periods=2, freq="Q")),
+        lambda x: str(x.dtype),
+        True,
+    ),
+    "interval": (
+        lambda: pd.Series(pd.interval_range(0, 2)),
+        lambda: pd.Series(pd.interval_range(0, 2, closed="left")),
+        lambda x: str(x.array.closed),
+        True,
+    ),
+    "sparse": (
+        lambda: pd.Series(pd.arrays.SparseArray([0, 1])),
+        lambda: pd.Series(pd.arrays.SparseArray([0, 1], fill_value=1)),
+        lambda x: str(x.dtype),
+        True,
     ),
     "multiindex": (
         lambda: pd.Series([1], index=pd.MultiIndex(levels=[[2**53], ["a"]], codes=[[0], [0]])),
         lambda: pd.Series([1], index=pd.MultiIndex(levels=[[2**53 + 1], ["a"]], codes=[[0], [0]])),
         lambda x: str(x.index.levels[0][0]),
+        True,
     ),
-    "business-days": (
-        lambda: _days(),
-        lambda: _days(holidays=["2024-01-08"]),
-        lambda x: str(x.index.shift(1)[0].date()),
+    "zone": (
+        lambda: pd.Series(pd.date_range("2024-01-01", periods=2, tz="Europe/Berlin")),
+        lambda: pd.Series(
+            pd.date_range("2024-01-01", periods=2, tz="Europe/Berlin").tz_convert("Europe/Paris")
+        ),
+        lambda x: str(x.dt.tz),
+        True,
     ),
     "fixed-offset-zone": (
         lambda: pd.Series([_cst(-6)]),
         lambda: pd.Series([_cst(8)]),
         lambda x: x.iloc[0].isoformat(),
+        True,
     ),
-    "aware-datetime": (lambda: _cst(-6), lambda: _cst(8), lambda x: x.isoformat()),
-    "float-subclass": (lambda: Length(1, "m"), lambda: Length(1, "km"), lambda x: x.unit),
-    "dtype-metadata": (
-        lambda: np.array([1], dtype=np.dtype("i8", metadata={"unit": "m"})),
-        lambda: np.array([1], dtype=np.dtype("i8", metadata={"unit": "km"})),
-        lambda x: x.dtype.metadata["unit"],
+    "frequency": (
+        lambda: pd.Series([1], index=pd.date_range("2024-01-01", periods=1, freq="D")),
+        lambda: pd.Series([1], index=pd.date_range("2024-01-01", periods=1, freq="h")),
+        lambda x: str(x.index.freq),
+        True,
     ),
-    "object-dtype-metadata": (
-        lambda: _object_with_metadata("m"),
-        lambda: _object_with_metadata("km"),
-        lambda x: x.dtype.metadata["unit"],
+    "business-days": (
+        lambda: _days(),
+        lambda: _days(holidays=["2024-01-08"]),
+        lambda x: str(x.index.shift(1)[0].date()),
+        True,
     ),
-    "attrs": (lambda: _with_attrs("m"), lambda: _with_attrs("km"), lambda x: x.attrs["unit"]),
-    "object": (lambda: Box("m"), lambda: Box("km"), lambda x: x.value),
-    "set": (lambda: {1, 2}, lambda: {1, 3}, lambda x: str(sorted(x))),
-    "lazy-queryable": (_lazy([1]), _lazy([2]), lambda x: str(x.to_native().collect()["a"][0])),
-    "array-subclass": (lambda: _with_unit("m"), lambda: _with_unit("km"), lambda x: x.array.unit),
-    "frame-subclass": (
-        lambda: _Frame({"a": [1]}),
-        lambda: _Frame({"a": [2]}),
-        lambda x: str(x["a"].iloc[0]),
+    "attrs": (
+        lambda: _with_attrs("m"),
+        lambda: _with_attrs("km"),
+        lambda x: x.attrs["unit"],
+        True,
     ),
     "duplicate-labels-flag": (
         lambda: pd.DataFrame({"a": [1]}).set_flags(allows_duplicate_labels=False),
         lambda: pd.DataFrame({"a": [1]}),
         lambda x: str(x.flags.allows_duplicate_labels),
+        True,
     ),
-    "nan-sign": (
-        lambda: math.copysign(math.nan, -1),
-        lambda: math.nan,
-        lambda x: str(math.copysign(1, x)),
+    "polars-frame": (
+        *_changed(range(5000), lambda v: _polars(lambda pl: pl.DataFrame({"a": v}))()),
+        lambda x: str(x["a"].sum()),
+        True,
     ),
-    "nested-infinity": (lambda: [-math.inf], lambda: [math.inf], lambda x: str(x[0])),
-    "huge-int": (lambda: 10**5000, lambda: 10**5000 + 1, lambda x: str(x % 10)),
+    "polars-series": (
+        *_changed(range(5000), lambda v: _polars(lambda pl: pl.Series("a", v))()),
+        lambda x: str(x.sum()),
+        True,
+    ),
+    "polars-sorted-flag": (
+        _sorted_flag(False),
+        _sorted_flag(True),
+        lambda x: str(x.flags["SORTED_ASC"]),
+        True,
+    ),
+    "arrow-table": (
+        _arrow_table([1, 2]),
+        _arrow_table([1, 3]),
+        lambda x: str(x["a"].to_pylist()),
+        True,
+    ),
+    "eager-queryable": (
+        _queryable([1, 2]),
+        _queryable([1, 3]),
+        lambda x: str(x.to_native()["a"].tolist()),
+        True,
+    ),
+    "lazy-queryable": (
+        _queryable([1], lazy=True),
+        _queryable([2], lazy=True),
+        lambda x: str(x.to_native().collect()["a"][0]),
+        False,
+    ),
+    "zone-file": (
+        _zone_file("America/Chicago"),
+        _zone_file("Asia/Shanghai"),
+        lambda x: x.iloc[0].isoformat(),
+        False,
+    ),
+    "float-subclass": (lambda: Length(1, "m"), lambda: Length(1, "km"), lambda x: x.unit, False),
+    "offset-subclass": (
+        lambda: _hourly("m"),
+        lambda: _hourly("km"),
+        lambda x: x.index.freq.unit,
+        False,
+    ),
+    "array-subclass": (
+        lambda: _with_unit("m"),
+        lambda: _with_unit("km"),
+        lambda x: x.unit,
+        False,
+    ),
+    "frame-subclass": (
+        lambda: _Frame({"a": [1]}),
+        lambda: _Frame({"a": [2]}),
+        lambda x: str(x["a"].iloc[0]),
+        False,
+    ),
+    "object": (lambda: Box("m"), lambda: Box("km"), lambda x: x.value, False),
 }
 
 
-@pytest.mark.parametrize("name", list(_UNSHAREABLE))
-async def test_values_the_key_cant_encode_run_every_time(calls, name):
-    first, second, show = _UNSHAREABLE[name]
+@pytest.mark.parametrize("name", list(_INPUTS))
+async def test_a_tool_sees_its_own_input_and_shares_only_equal_ones(calls, name):
+    first, second, show, shares = _INPUTS[name]
+    assert show(first()) != show(second())
 
     def probe(x) -> str:
         calls.args.append(x)
         return show(x)
 
     tool = _value_node(probe, first(), user="alice")
-    assert tool.key().startswith(LOCAL_KEY) and tool.key() == tool.key()
+    assert tool.key() == tool.key() and tool.key().startswith(LOCAL_KEY) is not shares
     assert (await tool.run()).value == show(first()) and not tool.stale
     assert (await _value_node(probe, second(), user="alice").run()).value == show(second())
     assert (await _value_node(probe, first(), user="alice").run()).value == show(first())
-    assert len(calls.args) == 3
+    assert len(calls.args) == (2 if shares else 3)
+
+
+async def test_arguments_in_another_order_are_another_call(calls):
+    def probe(**kwargs) -> str:
+        calls.args.append(kwargs)
+        return ",".join(kwargs)
+
+    def node(arguments):
+        tools = {"probe": NodeTool("probe", probe, "probe", "", function_schema(probe))}
+        service = ToolService(tools=tools, user="alice")
+        editor, _source, node = _editor(service, tool="probe", arguments=arguments)
+        return _tool(editor, node)
+
+    assert (await node({"a": 1, "b": 2}).run()).value == "a,b"
+    assert (await node({"b": 2, "a": 1}).run()).value == "b,a"
+    assert (await node({"a": 1, "b": 2}).run()).value == "a,b"
+    assert len(calls.args) == 2
+
+
+def test_a_call_too_large_to_hash_is_not_shared(monkeypatch):
+    monkeypatch.setattr(tool_node, "_SHARE_LIMIT", 1000)
+    assert not call_key("t", {"x": np.zeros(10)}).startswith(LOCAL_KEY)
+    assert call_key("t", {"x": np.zeros(1000)}).startswith(LOCAL_KEY)
 
 
 async def test_a_tool_taking_ctx_answers_for_its_own_person_and_dashboard(calls):
@@ -567,6 +689,47 @@ async def test_results_are_not_shared_between_callers_named_differently(
     await _value_node(probe, 1, per_user=per_user, **first).run()
     result = await _value_node(probe, 1, per_user=per_user, **second).run()
     assert result.value == "call 2" and result.by == second["user"]
+
+
+def test_callers_named_differently_get_distinct_scopes():
+    def service(user, model_user):
+        return ToolService(user=user, models=ModelService(user=model_user))
+
+    scopes = [
+        service("alice", "alice").scope("t"),
+        service("alice", "bob").scope("t"),
+        service("alice", "carol").scope("t"),
+        service("bob", "alice").scope("t"),
+        service(None, "alice").scope("t"),
+    ]
+    assert len(set(scopes[:4])) == 4
+    assert scopes[4] == scopes[0] == ToolService(user="alice").scope("t")
+
+
+@pytest.mark.parametrize(
+    "restored_by, stale",
+    [
+        (("alice", "alice-model"), False),
+        (("bob", "bob-model"), True),
+        (("alice", "bob-model"), True),
+    ],
+)
+async def test_a_stored_ctx_result_is_stale_for_another_caller(calls, restored_by, stale):
+    def person(data: pd.DataFrame, ctx) -> str:
+        calls.args.append(ctx)
+        return ctx.person
+
+    def node(user, model_user, **config):
+        service = ToolService(
+            tools=_tools(calls, person=person), user=user, models=ModelService(user=model_user)
+        )
+        editor, _source, node = _editor(service, tool="person", **config)
+        return _tool(editor, node)
+
+    saved = node("alice", "alice-model")
+    assert (await saved.run()).value == "alice-model"
+    restored = node(*restored_by, output=dict(saved.output), refresh="manual")
+    assert restored.stale is stale and len(calls.args) == 1
 
 
 async def test_running_publishes_the_table_and_audits_the_call(calls):

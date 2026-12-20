@@ -46,7 +46,9 @@ import io
 import itertools
 import json
 import logging
+import pickle
 import re
+import sys
 import time
 import typing as t
 import weakref
@@ -414,208 +416,180 @@ def wired_ports(arguments: Mapping[str, t.Any]) -> dict[str, str]:
     return wired
 
 
-#: Keys of calls the process cache never shares start with this: those with an
-#: argument the shared key can't encode exactly, and those whose result
-#: depends on the session calling.
+#: Keys of calls the process cache never shares start with this: those whose
+#: result depends on the session calling, and those with an argument whose
+#: pickle can't be trusted to hold everything the tool sees.
 LOCAL_KEY = "local-"
 
-#: Marks the typed values in a shared key.
-_TAG = "\x00"
+#: Packages whose objects, classes and functions a shared key's pickle may
+#: hold: their pickles keep what a tool can observe (values, dtypes, layout,
+#: flags, attrs, time zones, offsets).
+_TRUSTED = frozenset(
+    {
+        "builtins",
+        "collections",
+        "copyreg",
+        "datetime",
+        "decimal",
+        "fractions",
+        "uuid",
+        "zoneinfo",
+        "numpy",
+        "pandas",
+        "polars",
+        "pyarrow",
+        "pytz",
+        "dateutil",
+    }
+)
 
-#: NumPy dtype kinds whose bytes, with the dtype, are the values: bool,
-#: integers, floats, complex, timedelta64 and datetime64.
-_NUMPY_KINDS = frozenset("biufcmM")
+#: Modules of those packages whose objects describe data elsewhere (a lazy
+#: plan, a dataset, a file), which their pickle names rather than holds.
+_LAZY = (
+    "polars.lazyframe",
+    "pyarrow._dataset",
+    "pyarrow.dataset",
+    "pyarrow._fs",
+    "pyarrow.fs",
+    "pyarrow._parquet",
+    "pyarrow.parquet",
+    "pandas.io",
+)
+
+#: Calls whose arguments pickle to more than this many bytes aren't shared:
+#: hashing them may cost more than the call.
+_SHARE_LIMIT = 256 * 2**20
+
+_ATOMS = frozenset({type(None), bool, int, float, complex, str, bytes, pickle.PickleBuffer})
 
 
 class _Unshareable(Exception):
-    """Raised for a value the shared key can't encode exactly."""
-
-
-def _digest(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+    """Raised for a call whose arguments' pickle can't be trusted to tell it apart."""
 
 
 def _type_name(value: t.Any) -> str:
     return f"{type(value).__module__}.{type(value).__qualname__}"
 
 
-def _zone(tz: t.Any) -> list[str]:
-    """Return the implementation and name of a time zone whose name says what it does."""
-    import zoneinfo
-
-    if tz is dt.UTC:
-        return ["utc"]
-    if type(tz) is zoneinfo.ZoneInfo and tz.key:
-        return ["zoneinfo", tz.key]
-    if type(tz).__module__.startswith("pytz") and type(getattr(tz, "zone", None)) is str:
-        return ["pytz", tz.zone]
-    raise _Unshareable(repr(tz))
+def _trusted(module: t.Any) -> bool:
+    return (
+        isinstance(module, str)
+        and module.split(".", 1)[0] in _TRUSTED
+        and not module.startswith(_LAZY)
+    )
 
 
-class _Key:
-    """Turns call arguments into JSON whose hash tells calls apart, for the shared cache.
+class _HashSink:
+    """A file that hashes what is written to it, refusing more than :data:`_SHARE_LIMIT` bytes."""
 
-    Only these exact types are encoded, so the cache may share their
-    results: None, bool, int, finite float, str, bytes, naive dates and
-    datetimes; lists, tuples, dicts and OrderedDicts of these, in their
-    order; NumPy scalars and arrays of bool, numbers, datetime64 and
-    timedelta64; pandas DataFrames and Series without attrs or flags whose
-    columns and index hold those, strings, nullable integers, floats or
-    booleans, or datetimes in a UTC, zoneinfo or pytz zone; Arrow tables and
-    Polars frames and series. Subclasses of these are not. Anything else
-    raises :class:`_Unshareable`, and the call isn't shared.
+    def __init__(self) -> None:
+        self.hash = hashlib.sha256()
+        self.size = 0
+
+    def write(self, data: t.Any) -> int:
+        size = memoryview(data).nbytes
+        self.size += size
+        if self.size > _SHARE_LIMIT:
+            raise _Unshareable("too large")
+        self.hash.update(data)
+        return size
+
+
+class _KeyPickler(pickle.Pickler):
+    """Pickles a call for its key, refusing any object not from a :data:`_TRUSTED` package.
+
+    Pickles of these packages' objects hold what a tool sees of them, except
+    a NumPy array's strides and flags, which are kept in :attr:`layouts`,
+    and pandas' caches of derived properties, which are left out.
+    Classes and functions pickle by name, and subclasses or objects of other
+    packages may pickle without state the tool reads, so neither is trusted.
+    An eager :class:`~panel_flowdash.queryable.NarwhalsQueryable` is its frame.
     """
 
-    def typed(self, value: t.Any, /, **payload: t.Any) -> dict[str, t.Any]:
-        return {_TAG: _type_name(value), **payload}
+    def __init__(self, file: _HashSink) -> None:
+        super().__init__(file, protocol=5)
+        self.layouts: list[t.Any] = []
 
-    def __call__(self, value: t.Any) -> t.Any:
-        kind = type(value)
-        if value is None or kind in (bool, int, float, str):
-            return value
-        if kind is list:
-            return [self(v) for v in value]
-        if kind is tuple:
-            return self.typed(value, items=[self(v) for v in value])
-        if kind in (dict, OrderedDict):
-            # A tool may depend on the order of a dict's keys, though equality doesn't.
-            return self.typed(value, items=[[self(k), self(v)] for k, v in value.items()])
-        return self._exact(value)
+    def persistent_id(self, obj: t.Any) -> None:
+        kind = type(obj)
+        if kind in _ATOMS:
+            return None
+        if isinstance(obj, type) or inspect.isroutine(obj):
+            # A C type's class method names its module through the type it's bound to.
+            owner = getattr(obj, "__self__", None)
+            module = getattr(owner if isinstance(owner, type) else obj, "__module__", None)
+            if obj is _eager_queryable or _trusted(module):
+                return None
+            raise _Unshareable(repr(obj))
+        if self._queryable(obj) is not None:
+            return None
+        if not _trusted(kind.__module__):
+            raise _Unshareable(_type_name(obj))
+        np = sys.modules.get("numpy")
+        if np is not None and isinstance(obj, np.ndarray):
+            flags = obj.flags
+            self.layouts.append([obj.strides, flags.writeable, flags.aligned])
+        return None
 
-    def _exact(self, value: t.Any) -> t.Any:
-        import sys
+    def reducer_override(self, obj: t.Any) -> t.Any:
+        native = self._queryable(obj)
+        if native is not None:
+            return _eager_queryable, (native,)
+        if type(obj).__module__.startswith("pandas") and not isinstance(obj, type):
+            reduced = obj.__reduce_ex__(5)
+            if type(reduced) is tuple and len(reduced) > 2:
+                return (*reduced[:2], _without_caches(reduced[2]), *reduced[3:])
+        return NotImplemented
 
-        import numpy as np
-        import pandas as pd
-
-        kind = type(value)
-        if kind is bytes:
-            return self.typed(value, digest=_digest(value))
-        if kind is dt.date or (kind is dt.datetime and value.tzinfo is None):
-            return self.typed(
-                value, value=value.isoformat(), fold=value.fold if kind is dt.datetime else 0
-            )
-        if kind is np.ndarray or (isinstance(value, np.generic) and kind.__module__ == "numpy"):
-            return self.typed(value, data=self._array(np.asarray(value)))
-        if kind in (pd.DataFrame, pd.Series):
-            if value.attrs or not value.flags.allows_duplicate_labels:
-                raise _Unshareable("pandas attrs or flags")
-            if kind is pd.Series:
-                return self.typed(
-                    value,
-                    name=self(value.name),
-                    index=self._index(value.index),
-                    data=self._column(value),
-                )
-            return self.typed(
-                value,
-                columns=self._index(value.columns),
-                index=self._index(value.index),
-                data=[self._column(value.iloc[:, i]) for i in range(value.shape[1])],
-            )
-        pl, pa = sys.modules.get("polars"), sys.modules.get("pyarrow")
-        if pl is not None and kind in (pl.DataFrame, pl.Series):
-            table = value.to_arrow()
-            if kind is pl.Series:
-                return self.typed(
-                    value, name=value.name, data=_arrow_digest(pa.table({"values": table}))
-                )
-            return self.typed(value, data=_arrow_digest(table))
-        if pa is not None and kind is pa.Table:
-            return self.typed(value, data=_arrow_digest(value))
+    @staticmethod
+    def _queryable(obj: t.Any) -> t.Any:
+        if type(obj).__name__ != "NarwhalsQueryable":
+            return None
         from panel_flowdash.queryable import NarwhalsQueryable
 
-        if kind is NarwhalsQueryable and not value.is_lazy:
-            return self.typed(value, data=self(value.to_native()))
-        raise _Unshareable(_type_name(value))
-
-    def _array(self, value: t.Any) -> dict[str, t.Any]:
-        import numpy as np
-
-        if (
-            type(value) is not np.ndarray
-            or value.dtype.kind not in _NUMPY_KINDS
-            or value.dtype.metadata is not None
-        ):
-            raise _Unshareable(str(value.dtype))
-        return {
-            "dtype": value.dtype.str,
-            "shape": list(value.shape),
-            "data": _digest(np.ascontiguousarray(value).tobytes()),
-        }
-
-    def _column(self, values: t.Any) -> list[t.Any]:
-        """Return the dtype and contents of a series or index, without its labels."""
-        import numpy as np
-        import pandas as pd
-
-        dtype, array = values.dtype, values.array
-        if getattr(dtype, "metadata", None) is not None:
-            raise _Unshareable(str(dtype))
-        if isinstance(dtype, np.dtype) and type(array) is pd.arrays.NumpyExtensionArray:
-            if dtype.kind == "O":
-                return ["object", _strings(values.tolist(), np.zeros(len(values), bool))]
-            return ["numpy", self._array(values.to_numpy())]
-        if isinstance(dtype, np.dtype) and type(array) in (
-            pd.arrays.DatetimeArray,
-            pd.arrays.TimedeltaArray,
-        ):
-            return ["numpy", self._array(values.to_numpy())]
-        mask = np.asarray(array.isna(), dtype=bool)
-        if type(dtype) is pd.StringDtype and type(array).__module__.startswith("pandas."):
-            return ["string", dtype.storage, repr(dtype.na_value), _strings(values.tolist(), mask)]
-        masked = (pd.arrays.IntegerArray, pd.arrays.FloatingArray, pd.arrays.BooleanArray)
-        if type(array) in masked and type(dtype) is type(pd.api.types.pandas_dtype(dtype.name)):
-            data = array.to_numpy(dtype=dtype.numpy_dtype, na_value=dtype.numpy_dtype.type(0))
-            return [str(dtype), self._array(data), _digest(mask.tobytes())]
-        if type(dtype) is pd.DatetimeTZDtype and type(array) is pd.arrays.DatetimeArray:
-            return ["datetimetz", dtype.unit, _zone(dtype.tz), self._array(np.asarray(array.asi8))]
-        raise _Unshareable(str(dtype))
-
-    def _index(self, index: t.Any) -> list[t.Any]:
-        import pandas as pd
-
-        if type(index) is pd.RangeIndex:
-            return ["range", index.start, index.stop, index.step, self(index.name)]
-        if type(index) not in (pd.Index, pd.DatetimeIndex, pd.TimedeltaIndex):
-            raise _Unshareable(_type_name(index))
-        freq = getattr(index, "freq", None)
-        if freq is not None:
-            # Offsets with parameters (business days, calendars) aren't told apart by n alone.
-            if not isinstance(freq, pd.offsets.Tick) and type(freq) is not pd.offsets.Day:
-                raise _Unshareable(str(freq))
-            freq = [type(freq).__name__, freq.n]
-        return [type(index).__name__, self(index.name), freq, self._column(index)]
+        if type(obj) is not NarwhalsQueryable or obj.is_lazy:
+            return None
+        return obj.to_native()
 
 
-def _strings(values: list[t.Any], mask: t.Any) -> str:
-    """Return a hash of strings, with the missing ones in *mask*, raising if any other value is there."""
-    items = [None if missing else v for v, missing in zip(values, mask, strict=True)]
-    if not all(v is None or type(v) is str for v in items):
-        raise _Unshareable("object")
-    return _digest(json.dumps(items).encode())
+def _without_caches(state: t.Any) -> t.Any:
+    """Return a pandas object's pickle state without the properties it caches on first use.
+
+    pandas keeps them (a dtype's kind, an array's resolution) in a ``_cache``
+    entry of the object's ``__dict__``, which a Cython class makes only when
+    first set and pickles as the last item of its state.
+    """
+    if type(state) is dict:
+        return {k: v for k, v in state.items() if k != "_cache"} if "_cache" in state else state
+    if type(state) is tuple and state:
+        parts = [_without_caches(part) for part in state]
+        if type(state[-1]) is dict and "_cache" in state[-1] and not parts[-1]:
+            parts.pop()
+        return tuple(parts)
+    return state
 
 
-def _arrow_digest(table: t.Any) -> str:
-    import pyarrow as pa
-
-    sink = pa.BufferOutputStream()
-    with pa.ipc.new_stream(sink, table.schema) as writer:
-        writer.write_table(table)
-    return _digest(sink.getvalue().to_pybytes())
+def _eager_queryable(native: t.Any) -> t.Any:
+    """Stands for an eager Queryable over *native* in a key's pickle; never called."""
+    raise NotImplementedError
 
 
-def _shared_text(call: dict[str, t.Any], args: Mapping[str, t.Any]) -> str | None:
-    """Return the exact JSON of a call for the shared cache, None if an argument can't be encoded exactly."""
-    encode = _Key()
+def _digest(call: dict[str, t.Any], args: Mapping[str, t.Any]) -> str | None:
+    """Return a hash of the pickle of a call, None if its pickle can't be trusted to tell it apart.
+
+    The arguments are pickled as (name, value) pairs in the order the tool
+    receives them. Nothing is ever unpickled.
+    """
+    sink = _HashSink()
+    pickler = _KeyPickler(sink)
     try:
-        arguments = {name: encode(value) for name, value in args.items()}
-        # Non-finite floats print alike whatever their sign or payload.
-        return json.dumps({**call, "args": arguments}, sort_keys=True, allow_nan=False)
+        pickler.dump((call, list(args.items())))
     except Exception as exc:
         if not isinstance(exc, _Unshareable):
-            logger.debug("Could not key a call to %s exactly", call["tool"], exc_info=True)
+            logger.debug("Could not pickle a call to %s for its key", call["tool"], exc_info=True)
         return None
+    layouts = json.dumps(pickler.layouts).encode()
+    return hashlib.sha256(sink.hash.digest() + layouts).hexdigest()[:32]
 
 
 def _fingerprint(value: t.Any) -> t.Any:
@@ -630,34 +604,31 @@ def _fingerprint(value: t.Any) -> t.Any:
             try:
                 digest = hashlib.sha256(value.to_csv().encode()).hexdigest()
             except Exception:
-                return _type_name(value)
+                return f"{_type_name(value)}@{id(value)}"
         return {"frame": digest, "columns": [str(c) for c in value.columns]}
     return repr(value)
-
-
-def _local_text(call: dict[str, t.Any], args: Mapping[str, t.Any]) -> str:
-    """Return the JSON a call the process cache never shares is told apart by within its node."""
-    try:
-        return json.dumps({**call, "args": args}, sort_keys=True, default=_fingerprint)
-    except Exception:
-        types = {str(name): _type_name(value) for name, value in args.items()}
-        return json.dumps({**call, "args": types}, sort_keys=True)
 
 
 def call_key(tool: str, args: Mapping[str, t.Any], scope: str = "", shared: bool = True) -> str:
     """Return the key a call's result is cached and stored under: a hash of the tool and its arguments.
 
     *scope* tells apart calls whose result depends on more than these, such
-    as the project whose MCP server answers them or who calls. A call is
-    shared with other sessions only when *shared* and every argument is one
-    :class:`_Key` encodes exactly; any other call gets a key starting with
-    :data:`LOCAL_KEY`, which :func:`cached` and :func:`remember` skip.
+    as the project whose MCP server answers them or who calls. The key is a
+    hash of the call's pickle, shared with other sessions when *shared*. A
+    call whose pickle can't be trusted (see :class:`_KeyPickler`) is keyed
+    by its JSON instead. Keys not shared start with :data:`LOCAL_KEY`, which
+    :func:`cached` and :func:`remember` skip.
     """
     call = {"tool": tool, **({"scope": scope} if scope else {})}
-    text = _shared_text(call, args) if shared else None
-    if text is not None:
-        return hashlib.sha256(text.encode()).hexdigest()[:32]
-    return LOCAL_KEY + hashlib.sha256(_local_text(call, args).encode()).hexdigest()[:32]
+    digest = _digest(call, args)
+    if digest is not None:
+        return digest if shared else LOCAL_KEY + digest
+    try:
+        text = json.dumps({**call, "args": args}, sort_keys=True, default=_fingerprint)
+    except Exception:
+        ids = {str(name): f"{_type_name(value)}@{id(value)}" for name, value in args.items()}
+        text = json.dumps({**call, "args": ids}, sort_keys=True)
+    return LOCAL_KEY + hashlib.sha256(text.encode()).hexdigest()[:32]
 
 
 def result_kind(value: t.Any, declared: str = "auto") -> str:
@@ -923,10 +894,13 @@ class ToolService:
         """Return what the result of a call to the tool *name* depends on beyond its arguments.
 
         A tool may answer each person differently (their own account, their
-        own data), so one person's result is never handed to another.
+        own data), so one person's result is never handed to another. When
+        the tool user and the models' user differ, both are kept in their roles.
         """
         users = self._users()
-        return json.dumps((self.project_key, next(iter(users)) if len(users) == 1 else None))
+        if len(users) > 1:
+            return json.dumps((self.project_key, self.user, self.models.user))
+        return json.dumps((self.project_key, next(iter(users), None)))
 
     def shares(self, name: str) -> bool:
         """Return whether results of the tool *name* may be shared with other sessions of this process.

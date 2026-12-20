@@ -124,13 +124,15 @@ to read a list of records as a table.
 
 As for a Model node, the result is cached by the tool and its arguments, and
 by the project and the person who called it, so one person's result is never
-reused for another. A tool taking `ctx`, and an MCP tool or one registered
-with `register_tool(..., per_user=True)` when nobody is signed in, is never
-served a result another session cached; nor is a call with an input the
-key can't encode exactly (a lazy query, an object of an unknown type or a
-subclass, a non-finite number, or a table with a column or index of a type
-such as periods, intervals or categoricals). Such a call runs rather than
-share a result. It is also
+reused for another. Calls are told apart by a hash of their pickled
+arguments, so a result is only shared for inputs the tool can't tell apart.
+A tool taking `ctx`, and an MCP tool or one registered with
+`register_tool(..., per_user=True)` when nobody is signed in, is never
+served a result another session cached; nor is a call with an input whose
+pickle can't be trusted: a lazy query, a function, arguments over 256 MB, or
+an object whose class isn't one of Python's built-in, date and collection
+types or from NumPy, pandas, Polars or PyArrow (a subclass, say). Such a
+call runs rather than share a result. It is also
 stored with the dashboard (a table up to 500 rows and text up to 20,000
 characters; a larger result is kept for the session only). When an input
 changes, **Refresh** decides what happens: **Manual** keeps the result,
