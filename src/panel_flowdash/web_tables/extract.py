@@ -12,6 +12,7 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
 import pandas as pd
 from lxml import etree, html
 
+from . import TableResult, preview_json
 from .fetch import MAX_BYTES, file_kind
 
 MAX_CELLS = 250_000
@@ -236,6 +237,34 @@ def _table(table):
     return pd.read_html(StringIO(html.tostring(table, encoding="unicode")), flavor="lxml")[0]
 
 
+def _preview(frame, snapshot):
+    # Use the same ISO dates, nulls and float precision as the saved JSON.
+    sample = frame.iloc[:5, :12]
+    rows = json.loads(sample.to_json(orient="values", date_format="iso", double_precision=15))
+    clipped = [[v[:120] if isinstance(v, str) else v for v in row] for row in rows]
+    types = {name: snapshot["types"][name] for name in sample}
+    # Count escaped text, including column names and dtypes. Keep complete columns.
+    while types and len(preview_json([types, clipped])) > 2048:
+        if len(types) == 1 and len(clipped) > 1:
+            clipped.pop()
+        else:
+            types.popitem()
+            for row in clipped:
+                row.pop()
+    if not types:
+        clipped.clear()
+    omissions = []
+    for count, what in (
+        (len(frame) - len(clipped), "row"),
+        (len(frame.columns) - len(types), "column"),
+    ):
+        if count:
+            omissions.append(f"{count} {what}{'s' if count != 1 else ''} omitted")
+    if any(row != original[: len(types)] for row, original in zip(clipped, rows, strict=False)):
+        omissions.append("cells truncated")
+    return TableResult(snapshot, types, clipped, ", ".join(omissions))
+
+
 def _candidate(frame, source, query, heading=""):
     if frame is None or frame.empty or frame.size > MAX_CELLS or len(frame.columns) > 256:
         return None
@@ -259,7 +288,7 @@ def _candidate(frame, source, query, heading=""):
         len(frame.select_dtypes("number").columns) / len(frame.columns)
         + min(frame.size, 1000) / 1000
     )
-    return score, dict(
+    snapshot = dict(
         source,
         description=description,
         retrieved=dt.datetime.now(dt.UTC).isoformat(),
@@ -267,6 +296,7 @@ def _candidate(frame, source, query, heading=""):
         types=frame.dtypes.astype(str).to_dict(),
         data=data,
     )
+    return score, _preview(frame, snapshot)
 
 
 def extract(fetcher, target, query, *, links=None, parent=None):

@@ -2035,16 +2035,23 @@ async def search_web_tables(
         return f"{NOT_AVAILABLE} Check the URL or search provider configuration."
     if refusal := deps.check_pin(ctx.run_id):
         return refusal
-    deps.web_candidates = {uuid.uuid4().hex: item for item in results}
     found = []
-    for key, item in deps.web_candidates.items():
-        rows = json.loads(item["data"])["data"][:5]
-        preview = [[str(v)[:120] if isinstance(v, str) else v for v in row] for row in rows]
-        info = {k: v for k, v in item.items() if k != "data"}
-        found.append(dict(info, candidate_id=key, preview=preview))
-    payload = (
-        json.dumps({"untrusted_table_data": found}).replace("<", "\\u003c").replace(">", "\\u003e")
-    )
+    candidates = {}
+    for result in results:
+        key = uuid.uuid4().hex
+        candidates[key] = result.snapshot
+        info = {k: v for k, v in result.snapshot.items() if k not in ("data", "types")}
+        found.append(
+            dict(
+                info,
+                candidate_id=key,
+                types=result.types,
+                preview=result.preview,
+                omissions=result.omissions,
+            )
+        )
+    deps.web_candidates = candidates
+    payload = web_tables.preview_json({"untrusted_table_data": found})
     return _fenced("Web table data", payload)
 
 

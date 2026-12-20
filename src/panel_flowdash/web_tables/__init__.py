@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import zlib
+from dataclasses import dataclass
 from itertools import islice
 from zipfile import BadZipFile
 
@@ -42,6 +43,21 @@ def settings(value):
             raise ValueError(f"{key} must list domains, e.g. example.org.")
         config[key] = [d.lower() for d in domains]
     return config
+
+
+def preview_json(value):
+    """Count and send the same escaped text inside the agent's data fence."""
+    return json.dumps(value).replace("<", r"\u003c").replace(">", r"\u003e")
+
+
+@dataclass
+class TableResult:
+    """Only the snapshot belongs in the saved source."""
+
+    snapshot: dict
+    types: dict
+    preview: list
+    omissions: str
 
 
 def frame(snapshot):
@@ -87,7 +103,7 @@ class WebTables:
             return False
 
     def search(self, query, max_results=5, *, refresh=None):
-        """Rank snapshots from a query or URL, or reload a specific table for review."""
+        """Return ranked TableResults, or reload a specific table for review."""
         import httpx
         from lxml.etree import ParserError, XMLSyntaxError
 
@@ -154,12 +170,13 @@ class WebTables:
                     )
 
         if refresh:
-            for _, item in candidates():
+            for _, result in candidates():
+                item = result.snapshot
                 if item["index"] == refresh["index"] and item["caption"] == refresh["caption"]:
                     if refresh["page"] != refresh["url"]:
                         item.update(
                             {k: refresh[k] for k in ("page", "title", "licence", "description")}
                         )
-                    return [item]
+                    return [result]
             raise ValueError("Table no longer found.")
         return [s for _, s in heapq.nlargest(count, candidates(), key=lambda pair: pair[0])]
