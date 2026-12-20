@@ -140,7 +140,12 @@ def _destination_value(value: t.Any) -> t.Any:
         if "://" in value:
             try:
                 parts = urlsplit(value)
-                return (parts.scheme.lower(), (parts.hostname or "").lower(), parts.port)
+                origin = (parts.scheme.lower(), (parts.hostname or "").lower(), parts.port)
+                if origin[0] in ("http", "https"):
+                    return origin
+                # A database URL's path and query can name another host
+                # (``?host=``) or turn off encryption (``?sslmode=disable``).
+                return (*origin, parts.path, parts.query, parts.fragment)
             except ValueError:
                 return value
         return value.lower() or None
@@ -150,8 +155,8 @@ def _destination_value(value: t.Any) -> t.Any:
 def changed_destinations(old: t.Any, new: t.Any) -> list[str]:
     """Return the settings of *new* that send a credential somewhere else than *old* does.
 
-    Compares the settings `is_destination` names, a URL by its scheme, host
-    and port, so a credential stored for one server is never reused for
+    Compares the settings `is_destination` names, an HTTP URL by its scheme,
+    host and port and any other URL by all but its user name and password, so a credential stored for one server is never reused for
     another without being entered again.
     """
     old = old if isinstance(old, Mapping) else {}

@@ -2,6 +2,7 @@
 
 import datetime as dt
 import pathlib
+from types import SimpleNamespace
 
 import panel as pn
 import pytest
@@ -344,6 +345,31 @@ def test_another_admin_who_changes_what_a_schedule_sends_becomes_its_owner(tmp_p
     assert section.save(changed).owner == app._identity.user
 
 
+@pytest.mark.parametrize("field", ["asset_id", "channel", "alert", "attach"])
+def test_another_admin_who_changes_what_is_sent_or_where_becomes_its_owner(tmp_path, field):
+    app = _app(tmp_path, [])
+    app.deliveries = {**app.deliveries, "other": lambda message: None}
+    section = _section(app)
+    schedule = section.save(
+        Schedule(asset_id=app.asset_id, owner="alice", channel="capture", subscribers=["x"]),
+        new=True,
+    )
+    if field == "asset_id":
+        editor = app._editor
+        other = editor.new_dashboard("Monthly sales")
+        editor.import_dashboard(DOC)
+        editor.save()
+        value = other.asset_id
+    else:
+        value = {
+            "channel": "other",
+            "alert": {"node": "note", "output": "value", "op": ">", "threshold": 1},
+            "attach": "md",
+        }[field]
+    changed = Schedule.from_dict({**schedule.to_dict(), field: value})
+    assert section.save(changed).owner == app._identity.user != "alice"
+
+
 def test_an_admin_schedules_only_reports_they_may_open(tmp_path):
     app = _app(tmp_path, [])
     app.store.set_permission(app.asset_id, Permission.from_spec(deny_users=[app._identity.user]))
@@ -363,3 +389,28 @@ async def test_send_now_needs_an_admin_who_may_open_the_report(tmp_path):
     app.store.set_permission(app.asset_id, Permission.from_spec(deny_users=[app._identity.user]))
     assert await section.send_now(schedule.id) is None
     assert posts == [] and "may not open" in section._alert.object
+
+
+def test_the_schedule_context_reads_a_logins_address_from_the_user_directory(
+    tmp_path, monkeypatch
+):
+    app = _app(tmp_path, [])
+    people = [
+        SimpleNamespace(login="alice", email="alice@company.example"),
+        SimpleNamespace(login=None, email="carol@company.example"),
+    ]
+
+    class Directory:
+        def person(self, email):
+            return next((p for p in people if p.email == email), None)
+
+        def everyone(self):
+            return people
+
+    monkeypatch.setattr(app, "_user_directory", lambda create=False: Directory())
+    email_of = app._schedule_context().email_of
+    assert email_of("alice") == "alice@company.example"
+    assert email_of("carol@company.example") == "carol@company.example"
+    assert email_of("mallory") is None
+    monkeypatch.setattr(app, "_user_directory", lambda create=False: None)
+    assert email_of("alice") is None

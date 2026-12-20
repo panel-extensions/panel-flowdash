@@ -664,6 +664,11 @@ def model_object(entry: ModelEntry, ai: Mapping[str, t.Any] | None) -> t.Any:
     config = provider_config(ai, name)
     if not config or name not in PROVIDERS:
         return None
+    if "base_url" in config:
+        if not valid_endpoint(config["base_url"]):
+            raise SecretError("Invalid provider URL.")
+        if _plain_http_to_the_internet(name, config["base_url"]):
+            raise SecretError(f"The {name} provider URL must use https.")
     try:
         from pydantic_ai.models import infer_model
         from pydantic_ai.providers import infer_provider_class
@@ -675,10 +680,6 @@ def model_object(entry: ModelEntry, ai: Mapping[str, t.Any] | None) -> t.Any:
         if not kwargs["api_key"]:
             raise SecretError(f"The configured {name} key is missing.")
     if "base_url" in config:
-        if not valid_endpoint(config["base_url"]):
-            raise SecretError("Invalid provider URL.")
-        if _plain_http_to_the_internet(name, config["base_url"]):
-            raise SecretError(f"The {name} provider URL must use https.")
         base = config["base_url"].rstrip("/")
         kwargs["base_url"] = base if base.endswith("/v1") or name != "ollama" else f"{base}/v1"
         if _guarded(name, base):

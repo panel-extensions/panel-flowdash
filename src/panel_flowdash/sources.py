@@ -387,16 +387,17 @@ def _kept_secrets(
 
     fields = form_fields(schema)
     defaults = {f.name: f.default for f in fields if not f.secret}
+    secrets = {f.name for f in fields if f.secret}
 
     def settings(given: Mapping[str, t.Any]) -> dict[str, t.Any]:
-        return {**defaults, **{k: v for k, v in given.items() if k in defaults}}
+        return {**defaults, **{k: v for k, v in given.items() if k not in secrets}}
 
     changed = changed_destinations(settings(previous), settings(values))
     if changed:
         titles = {f.name: f.title for f in fields}
-        fields = ", ".join(titles.get(k, k) for k in changed)
+        changed_names = ", ".join(titles.get(k, k) for k in changed)
         secret = ", ".join(titles.get(k, k) for k in sorted(kept))
-        raise SourceError(f"{fields} changed: enter {secret} again.")
+        raise SourceError(f"{changed_names} changed: enter {secret} again.")
     return kept
 
 

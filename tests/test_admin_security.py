@@ -581,3 +581,23 @@ def test_the_admin_token_claims_once_across_the_servers_workers(monkeypatch, tmp
         assert access.consume_token("scripted-token")
     finally:
         access.reset_admin_token()
+
+
+def test_workers_that_import_flowdash_after_the_fork_claim_the_token_once(monkeypatch, tmp_path):
+    import tornado.process
+
+    monkeypatch.setattr(access.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setenv(access.TOKEN_ENV, "scripted-token")
+    monkeypatch.setattr(tornado.process, "task_id", lambda: 0)
+    access.reset_admin_token()
+    try:
+        assert access.consume_token("scripted-token")
+        # The next worker imported the module itself, so its start differs.
+        access.reset_admin_token()
+        monkeypatch.setattr(tornado.process, "task_id", lambda: 1)
+        assert not access.consume_token("scripted-token")
+        # A restarted server is a new parent.
+        monkeypatch.setattr(access.os, "getppid", lambda: -1)
+        assert access.consume_token("scripted-token")
+    finally:
+        access.reset_admin_token()

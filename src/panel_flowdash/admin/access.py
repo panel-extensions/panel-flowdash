@@ -127,10 +127,21 @@ def check_token(candidate: t.Any) -> bool:
     )
 
 
+def _server_start() -> str:
+    # A worker forked by ``--num-procs`` may import this module after the fork
+    # (``panel serve app.py``), so its own _START differs from its siblings'.
+    # They all share the parent, which a restart replaces.
+    try:
+        from tornado.process import task_id
+    except ImportError:
+        return _START
+    return _START if task_id() is None else f"ppid-{os.getppid()}"
+
+
 def _used_marker(token: str) -> Path:
     # The workers of one server share FLOWDASH_ADMIN_TOKEN, so the token is marked
     # used in a file they all see; a restart starts afresh.
-    digest = hashlib.sha256(f"{_START}\0{token}".encode()).hexdigest()[:32]
+    digest = hashlib.sha256(f"{_server_start()}\0{token}".encode()).hexdigest()[:32]
     return Path(tempfile.gettempdir()) / f"flowdash-admin-token-{digest}.used"
 
 

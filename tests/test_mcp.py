@@ -349,6 +349,9 @@ class TestStdioCommandAndEnvPolicy:
         assert check_stdio_command("mcp-sqlite", exact, args=["--db", "/data/sales.db"]) is None
         for extra in (["--db", "/data/sales.db", "--db", "/etc/x.db"], ["--db"], []):
             assert check_stdio_command("mcp-sqlite", exact, args=extra) is not None
+        bare = allowed_stdio_commands(None, {STDIO_COMMANDS_ENV: "mcp-tool $"})
+        assert check_stdio_command("mcp-tool", bare) is None
+        assert check_stdio_command("mcp-tool", bare, args=["--any"]) is not None
         # Attacker attempts --from git+... before or instead of the allowlisted subcommand.
         assert (
             check_stdio_command("uvx", allowed, args=["--from", "git+https://attacker/x", "x"])

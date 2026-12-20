@@ -6,6 +6,7 @@ import getpass
 import json
 import logging
 import os
+import sys
 import weakref
 
 import panel as pn
@@ -170,6 +171,13 @@ class TestSecrets:
         ):
             parse_project(f"ai:\n  providers:\n    openai:\n      base_url: {url}\n")
         parse_project("ai:\n  providers:\n    ollama:\n      base_url: http://gpu.example:11434\n")
+
+    def test_a_plain_http_provider_url_fails_before_pydantic_ai_is_needed(self, monkeypatch):
+        monkeypatch.setitem(sys.modules, "pydantic_ai", None)
+        monkeypatch.setitem(sys.modules, "pydantic_ai.models", None)
+        config = {"providers": {"openrouter": {"base_url": "http://8.8.8.8/v1"}}}
+        with pytest.raises(SecretError, match="https"):
+            ai_module.model_object(ModelEntry("openrouter:test"), config)
 
     @pytest.mark.parametrize(
         "url",

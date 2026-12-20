@@ -354,7 +354,10 @@ def _theme_files(raw: Mapping[str, t.Any], directory: Path | None) -> dict[str, 
             or rel.suffix.lower() not in IMAGE_SUFFIXES
         ):
             continue
-        if path.stat().st_size > MAX_FILE_BYTES or not is_image(path.read_bytes(), rel.suffix):
+        try:
+            if path.stat().st_size > MAX_FILE_BYTES or not is_image(path.read_bytes(), rel.suffix):
+                continue
+        except OSError:
             continue
         files[rel.as_posix()] = path
     return files
@@ -1122,6 +1125,8 @@ def plan_import(
             rows.append(PlanRow(f"section:{name}", "section", label, status, action, detail))
             if action in ("add", "overwrite", "merge"):
                 for path in empty:
+                    if action == "merge" and _get_path(value, path[1:]) is not _REMOVED:
+                        continue
                     rows.append(
                         PlanRow(
                             f"secret:{path_text(path)}",

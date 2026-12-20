@@ -256,12 +256,20 @@ def _spreadsheet_text(value: t.Any) -> t.Any:
 
 def csv_text(frame: t.Any) -> str:
     """Return *frame* as CSV a spreadsheet opens without running any of its text."""
+    import pandas as pd
+
     safe = safe_frame(frame).copy()
-    safe.columns = [_spreadsheet_text(c) for c in safe.columns]
+    safe.columns = safe.columns.map(
+        lambda c: (
+            tuple(map(_spreadsheet_text, c)) if isinstance(c, tuple) else _spreadsheet_text(c)
+        )
+    )
     for i in range(safe.shape[1]):
         column = safe.iloc[:, i]
-        if column.dtype == object or str(column.dtype) in ("string", "str"):
-            safe.isetitem(i, column.map(_spreadsheet_text))
+        dtype = column.dtype
+        # Arrow strings and categories hold text too, under dtypes that aren't object.
+        if isinstance(dtype, pd.CategoricalDtype) or pd.api.types.is_string_dtype(dtype):
+            safe.isetitem(i, column.astype(object).map(_spreadsheet_text))
     return safe.to_csv(index=False)
 
 

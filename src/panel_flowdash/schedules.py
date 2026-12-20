@@ -647,7 +647,7 @@ class ScheduleContext:
     base_url: Callable[[], str | None] = lambda: None
     render_timeout: float = RENDER_TIMEOUT
     #: The host's lookup of a user's current groups (None for someone unknown), sync or async.
-    groups_of: Callable[[str], Iterable[str] | None | Awaitable[Iterable[str] | None]] | None = (
+    groups_of: Callable[[str], Iterable[str] | Awaitable[Iterable[str] | None] | None] | None = (
         None
     )
     #: Without *groups_of*, how long ago someone may have been seen to get a report.
@@ -655,6 +655,8 @@ class ScheduleContext:
     #: Called before each run, e.g. to read the project file's settings again.
     refresh: Callable[[], None] | None = None
     workspace_groups: Callable[[str], set[str] | None] | None = None
+    #: The host's verified address of a user, which wins over one written in ``Name <address>``.
+    email_of: Callable[[str], str | None] | None = None
 
     def allow_by_default(self) -> bool:
         """Whether a report without sharing rules is open to everyone, as configured now."""
@@ -871,6 +873,8 @@ async def _deliver(
     errors = []
     allow = context.allow_by_default()
     for recipient in recipients:
+        if context.email_of is not None and (verified := context.email_of(recipient.user)):
+            recipient = replace(recipient, email=verified)
         if not recipient.email:
             record["skipped"].append({"user": recipient.user, "why": "no email address"})
             continue

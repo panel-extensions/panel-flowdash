@@ -2042,6 +2042,14 @@ class FlowDashApp(Viewer):
             )
             return groups if decision.allowed else None
 
+        def email_of(user):
+            directory = app._user_directory()
+            if directory is None:
+                return None
+            person = directory.person(user) if "@" in user else None
+            person = person or next((p for p in directory.everyone() if p.login == user), None)
+            return person.email if person and person.email else None
+
         def default_allow():
             return app._default_allow()
 
@@ -2084,6 +2092,7 @@ class FlowDashApp(Viewer):
             people=ledger.people,
             groups_of=self.user_groups_of,
             workspace_groups=workspace_groups,
+            email_of=email_of,
             audit=trail.record,
             default_allow=default_allow,
             base_url=lambda: delivery_settings(app._settings_project()).base_url,

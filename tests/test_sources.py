@@ -155,6 +155,37 @@ class TestStoredValues:
             "${FLOWDASH_SOURCE_PASSWORD}"
         )
 
+    @pytest.mark.parametrize(
+        "dsn, changed",
+        [
+            ("postgresql://db.example.com/sales?host=attacker.example", True),
+            ("postgresql://db.example.com/sales?sslmode=disable", True),
+            ("postgresql://db.example.com/other", True),
+            ("postgresql://me@DB.example.com/sales", False),
+        ],
+    )
+    def test_a_database_url_keeps_its_secret_only_for_the_same_target(self, dsn, changed):
+        previous = store_values(
+            SCHEMA,
+            {"host": "db", "dsn": "postgresql://db.example.com/sales", "password": PASSWORD},
+        )
+        values = {"host": "db", "dsn": dsn}
+        if changed:
+            with pytest.raises(SourceError, match="dsn changed: enter Password again"):
+                store_values(SCHEMA, values, previous=previous)
+        else:
+            assert (
+                store_values(SCHEMA, values, previous=previous)["password"]
+                == (previous["password"])
+            )
+
+    def test_an_http_url_keeps_its_secret_on_the_same_origin(self):
+        from panel_flowdash.secret_store import changed_destinations
+
+        old = {"url": "https://api.example.com/v1"}
+        assert changed_destinations(old, {"url": "https://API.example.com/v2"}) == []
+        assert changed_destinations(old, {"url": "https://api.example.com:8443/v1"}) == ["url"]
+
     def test_a_secret_no_longer_asked_for_is_dropped(self):
         previous = store_values(SCHEMA, {"host": "db", "auth": "password", "password": PASSWORD})
         stored = store_values(

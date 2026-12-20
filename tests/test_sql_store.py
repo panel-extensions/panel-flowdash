@@ -18,6 +18,7 @@ import multiprocessing
 import traceback
 from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -581,6 +582,12 @@ def test_the_project_files_url_reads_the_password_from_the_environment():
     assert config.url == "postgresql://fd:pw@db/fd"
     assert project.raw("database")["url"].endswith("${DB_PASSWORD}@db/fd")
     with pytest.raises(ValueError, match="DB_PASSWORD"):
+        database_config(None, project, {})
+
+
+def test_a_database_prefix_that_skipped_the_file_check_is_still_refused():
+    project = SimpleNamespace(get=lambda name: {"url": "sqlite:///x.db", "prefix": "fd; DROP"})
+    with pytest.raises(ValueError):
         database_config(None, project, {})
 
 
