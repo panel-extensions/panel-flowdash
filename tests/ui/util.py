@@ -61,6 +61,14 @@ def ask_button(page):
     ).filter(visible=True)
 
 
+def refresh_button(page):
+    """The dashboard bar's Refresh button, named by its description and the last refresh.
+
+    Palette items whose description mentions refreshing match a bare "Refresh".
+    """
+    return page.get_by_role("button", name=re.compile(r"^Refresh now\b"))
+
+
 def open_assistant(page):
     """Open the assistant's drawer on a dashboard: Edit if in view mode, then Ask.
 

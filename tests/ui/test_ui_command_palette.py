@@ -18,6 +18,7 @@ from tests._helpers.ui.command_palette import (
     expect,
 )
 from tests._helpers.ui.shell import _store_with
+from tests.ui.util import refresh_button
 
 # The app re-renders the editor as it loads a dashboard, so a click can reach
 # Bokeh as a model it already knows, which only warns; see test_ui.py.
@@ -142,7 +143,7 @@ def test_shortcuts_switch_modes_and_are_ignored_while_typing(page):
 
     page.keyboard.press("Escape")
     wait_until(lambda: "edit=true" not in page.url, page, timeout=10000)
-    page.get_by_role("button", name="Refresh").wait_for()
+    refresh_button(page).wait_for()
     assert not apps[0]._editor.editable
 
 
