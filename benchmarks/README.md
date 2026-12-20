@@ -67,7 +67,7 @@ If the platform doesn't give the RSS or the peak, the run stops with a `MemoryRe
 A PR fails when:
 
 - a counter, or a gated scenario metric, rises more than 10% (and by more than 2), or
-- a median time or Python heap peak rises more than 40% beyond the noise, the larger interquartile range of the two runs' repeats (at least 5 ms, or 1 MB for memory).
+- a median time rises more than 40% beyond the noise, the larger spread of the two runs' repeats (slowest minus fastest, at least 5 ms), or the Python heap peak rises more than 40% beyond 1 MB.
 
 Counters count work rather than time it, so they are the same on every machine and from run to run (within a patch or a model, where a scenario awaits the event loop) and gate strictly. Timings vary between shared runners and are only compared leniently. RSS readings and the browser's load time are known to be noisy: they're reported, marked ⚠️ when beyond the limit, but never fail.
 

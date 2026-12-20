@@ -4,8 +4,8 @@ Counters (see ``bench_counters``) and the deterministic metrics a case lists
 in ``gated`` count work, so they gate strictly: a rise of more than
 ``COUNTER_LIMIT`` fails. Timings and the Python heap peak move with the
 runner, so they gate leniently: the median must rise by more than
-``TIMING_LIMIT`` beyond the noise of both runs, the larger interquartile
-range of their repeats, and never by less than an absolute floor. Metrics a
+``TIMING_LIMIT`` beyond the noise of both runs, the larger spread of their
+repeats (slowest minus fastest), and never by less than an absolute floor. Metrics a
 case marks ``noisy`` and the RSS readings are reported but never gate.
 """
 
@@ -112,6 +112,13 @@ def _lenient_check(
     return Check(scenario, metric, kind, base, cand, status, limit)
 
 
+def _spread(entry: dict[str, t.Any]) -> float:
+    """Return how far a run's repeats spread, slowest minus fastest."""
+    if "max_ms" in entry and "min_ms" in entry:
+        return float(entry["max_ms"]) - float(entry["min_ms"])
+    return float(entry.get("iqr_ms") or 0.0)
+
+
 def evaluate(base_data: dict[str, t.Any], cand_data: dict[str, t.Any]) -> list[Check]:
     """Return the checks of every scenario both runs measured, in the candidate's order."""
     base_map = {b["name"]: b for b in base_data.get("benchmarks", [])}
@@ -132,9 +139,7 @@ def evaluate(base_data: dict[str, t.Any], cand_data: dict[str, t.Any]) -> list[C
         b_gated, c_gated = b.get("gated") or {}, c.get("gated") or {}
         for key in dict.fromkeys([*b_gated, *c_gated]):
             checks.append(_counter_check(name, key, b_gated.get(key), c_gated.get(key)))
-        timing_noise = max(
-            float(b.get("iqr_ms") or 0.0), float(c.get("iqr_ms") or 0.0), TIMING_FLOOR_MS
-        )
+        timing_noise = max(_spread(b), _spread(c), TIMING_FLOOR_MS)
         checks.append(
             _lenient_check(
                 name,

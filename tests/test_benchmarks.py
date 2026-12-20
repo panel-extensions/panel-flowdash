@@ -252,14 +252,15 @@ def test_a_failed_sample_raises_on_exit(bench, monkeypatch):
         bench.time.sleep(0.05)
 
 
-def _run_once_counted(bench, name):
+def _counted_runs(bench, name):
+    """Count a warm-up run, as the suite runs before counting, and two counted runs."""
     from bench_counters import CounterProbe
 
     case = next(c for c in bench.build_benchmark_cases() if c.name == name)
     ctx = case.setup(True)
     counts = []
     try:
-        for _ in range(2):
+        for _ in range(3):
             case.prepare(ctx)
             with CounterProbe() as probe:
                 res, _metrics = case.run(ctx)
@@ -268,7 +269,7 @@ def _run_once_counted(bench, name):
             del res
     finally:
         case.teardown(ctx)
-    return counts
+    return counts[1:]
 
 
 def test_counters_restore_what_they_wrap(bench):
@@ -298,7 +299,7 @@ def test_counters_restore_what_they_wrap(bench):
 
 
 def test_counters_of_a_hydrated_dashboard(bench, event_loop_set):
-    first, second = _run_once_counted(bench, "hydrate_medium_dashboard")
+    first, second = _counted_runs(bench, "hydrate_medium_dashboard")
     assert second == first
     assert first["node_executions"] > 0
     assert first["queryable_reads"] > 0
@@ -307,7 +308,7 @@ def test_counters_of_a_hydrated_dashboard(bench, event_loop_set):
 
 
 def test_counters_of_a_filtered_dashboard_count_its_patches(bench, event_loop_set):
-    first, second = _run_once_counted(bench, "global_filter_propagate")
+    first, second = _counted_runs(bench, "global_filter_propagate")
     assert second == first
     assert first["bokeh_patches"] > 0
     assert first["ws_patch_bytes"] > first["bokeh_patches"]
@@ -316,21 +317,22 @@ def test_counters_of_a_filtered_dashboard_count_its_patches(bench, event_loop_se
 
 def test_a_connected_document_sends_the_patches_of_a_mode_switch(bench, event_loop_set):
     # Without a client Panel drops held changes, and the switch would send nothing.
-    _first, second = _run_once_counted(bench, "editor_mode_and_surface_switch")
+    _first, second = _counted_runs(bench, "editor_mode_and_surface_switch")
     assert second["bokeh_patches"] > 0
 
 
 def test_counters_count_the_store_statements(bench, event_loop_set):
-    _first, second = _run_once_counted(bench, "store_list_200")
+    _first, second = _counted_runs(bench, "store_list_200")
     assert second["store_statements"] > 0
     assert second["queries"] == second["store_statements"]
 
 
-def _entry(name, median=100.0, iqr=2.0, py_peak=10.0, **counters):
+def _entry(name, median=100.0, spread=2.0, py_peak=10.0, **counters):
     return {
         "name": name,
         "median_ms": median,
-        "iqr_ms": iqr,
+        "min_ms": median - spread / 2,
+        "max_ms": median + spread / 2,
         "p95_ms": median,
         "py_peak_mb": py_peak,
         "counters": {"bokeh_patches": 100, "param_watchers": 1000, **counters},
@@ -372,7 +374,7 @@ def test_gate_a_small_counter_may_rise_by_two(bench):
 def test_gate_timings_fail_forty_percent_beyond_noise(bench):
     from bench_gate import evaluate
 
-    base = _run(_entry("a"), _entry("b"), _entry("c", iqr=30.0))
+    base = _run(_entry("a"), _entry("b"), _entry("c", spread=30.0))
     cand = _run(_entry("a", median=144.0), _entry("b", median=146.0), _entry("c", median=160.0))
     statuses = _statuses(evaluate(base, cand))
     assert statuses[("a", "median_ms")] == "ok"

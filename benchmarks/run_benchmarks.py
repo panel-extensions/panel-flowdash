@@ -5,14 +5,22 @@ data, including SQLite store listing, app shell cold session construction,
 medium and large dashboard hydration plus Bokeh Document serialization, global
 filter propagation (categorical and date range, pandas and NarwhalsQueryable),
 editor mode and surface switching, sequential node selection across the
-inspector and SpecEditor, authoring operations with history snapshots, and
-20-block report rendering in view and edit modes.
+inspector and SpecEditor, authoring operations with history snapshots,
+20-block report rendering in view and edit modes, one assistant turn with a
+scripted model, the climate example end to end, and the climate dashboard
+loading in headless Chromium.
+
+Next to the timings and memory each case counts its work (Bokeh patches and
+their websocket bytes, param watcher calls, node executions, queries and
+objects created, see ``bench_counters``), which CI gates strictly against the
+latest run on main (see ``bench_gate`` and README.md).
 
 Usage:
     python benchmarks/run_benchmarks.py --output fd-baseline.json
     python benchmarks/run_benchmarks.py --quick
     python benchmarks/run_benchmarks.py --filter hydrate --profile
     python benchmarks/run_benchmarks.py --compare baseline.json candidate.json
+    python benchmarks/run_benchmarks.py --compare base.json cand.json --markdown summary.md --fail-on-regression
 """
 
 from __future__ import annotations
@@ -1467,7 +1475,7 @@ def _extract_profile(prof: cProfile.Profile, limit: int = 15) -> dict[str, list[
 
 
 # ---------------------------------------------------------------------------
-# Concrete benchmark definitions (9 scenarios)
+# Concrete benchmark definitions
 # ---------------------------------------------------------------------------
 
 
