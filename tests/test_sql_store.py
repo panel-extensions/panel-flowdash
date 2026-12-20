@@ -563,7 +563,9 @@ def test_the_project_files_url_reads_the_password_from_the_environment():
 
 
 def test_a_database_prefix_that_skipped_the_file_check_is_still_refused():
-    project = SimpleNamespace(get=lambda name: {"url": "sqlite:///x.db", "prefix": "fd; DROP"})
+    project = SimpleNamespace(
+        path=None, get=lambda name: {"url": "sqlite:///x.db", "prefix": "fd; DROP"}
+    )
     with pytest.raises(ValueError):
         database_config(None, project, {})
 

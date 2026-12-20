@@ -79,8 +79,11 @@ def _parameter_schema(p: param.Parameter) -> dict[str, t.Any]:
     if default is None or isinstance(default, (str, int, float, bool, list, dict)):
         schema["default"] = copy.deepcopy(default)
     schema["x-flowdash-type"] = type(p).__name__
-    if (p.metadata or {}).get("flowdash", {}).get("agent") is False:
+    flowdash = (p.metadata or {}).get("flowdash", {})
+    if flowdash.get("agent") is False:
         schema["x-flowdash-hidden"] = True
+    if flowdash.get("catalogue") is False:
+        schema["x-flowdash-catalogue"] = False
     return schema
 
 

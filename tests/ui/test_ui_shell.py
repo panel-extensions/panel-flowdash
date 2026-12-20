@@ -20,7 +20,7 @@ from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.shell import RAIL_PREFERENCE
 from tests._helpers.ui.shell import COMPONENTS, _overflow, _serve_app, _store_with
 
-from .util import serve_component, stable_box
+from .util import refresh_button, serve_component, stable_box
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -56,7 +56,7 @@ def test_edit_and_done_switch_modes_and_url(page):
     assert apps[0]._editor.editable
 
     page.get_by_role("button", name="Done").click()
-    page.get_by_role("button", name="Refresh").wait_for()
+    refresh_button(page).wait_for()
     wait_until(lambda: "edit=true" not in page.url, page, timeout=10000)
     assert not apps[0]._editor.editable
 
@@ -74,7 +74,7 @@ def test_done_with_unsaved_changes_asks_and_discards(page):
     dialog = page.get_by_role("dialog")
     dialog.get_by_role("button", name="Leave without saving").click()
 
-    page.get_by_role("button", name="Refresh").wait_for()
+    refresh_button(page).wait_for()
     wait_until(lambda: len(apps[0]._editor._tile_items) == 1, page, timeout=10000)
     assert not apps[0]._editor.dirty
     assert "edit=true" not in page.url
@@ -257,7 +257,7 @@ def test_standalone_editor_view_mode_offers_edit(page):
     editor.add_component("Test/note")
     serve_component(page, editor)
 
-    page.get_by_role("button", name="Refresh").wait_for()
+    refresh_button(page).wait_for()
     page.get_by_role("button", name="Edit").click()
     page.get_by_role("button", name="Done").wait_for()
     wait_until(lambda: editor.editable, page, timeout=10000)

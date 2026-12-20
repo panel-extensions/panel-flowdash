@@ -170,7 +170,6 @@ async def _check(editor, template_id, bindings):
     assert {name: entry["status"] for name, entry in report["nodes"].items()} == dict.fromkeys(
         names, "ok"
     )
-    doc = ops._export()
     from panel_flowdash.agent.yaml_format import dashboard_to_dict
 
     problems = await ops.view_problems_async(dashboard_to_dict(editor), names)
@@ -180,7 +179,6 @@ async def _check(editor, template_id, bindings):
         if component == "Widgets/KPI":
             value = graph.get_state(name).value
             assert isinstance(value, int | float) and value == value, (name, value)
-    return doc
 
 
 @pytest.mark.parametrize("template_id", list(WIND))

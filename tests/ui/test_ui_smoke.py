@@ -12,7 +12,7 @@ from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 from tests._helpers.components import CHART, COMPONENTS, SHOUTER
 
-from .util import DASHBOARD_LOAD_TIMEOUT
+from .util import DASHBOARD_LOAD_TIMEOUT, refresh_button
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -64,7 +64,7 @@ def test_launcher_view_edit_and_back(page):
     expect(page.locator(".react-flow__node")).to_have_count(2)
 
     page.get_by_role("button", name="Done").click()
-    page.get_by_role("button", name="Refresh").wait_for()
+    refresh_button(page).wait_for()
     wait_until(lambda: "edit=true" not in page.url, page)
     expect(page.get_by_text("chart", exact=True)).to_be_visible()
 
