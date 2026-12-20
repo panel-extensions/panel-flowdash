@@ -28,7 +28,12 @@ _COMMON_METRICS = {
     "editor_node_selection": {"n_selected", "per_selection_ms", "bokeh_models"},
     "authoring_ops_and_history": {"after_nodes", "history_versions"},
     "report_render_20_blocks": {"n_blocks", "view_bokeh_models", "bokeh_models"},
+    "agent_turn_fake_model": {"tool_calls", "tool_schema_bytes", "prompt_tokens"},
+    "climate_example_session": {"city_filter_ms", "bokeh_models", "report_bokeh_models"},
+    "browser_dashboard_load": {"first_render_ms", "ws_received_bytes", "ws_sent_bytes"},
 }
+# tests/ui/test_ui_benchmarks.py runs the browser case, which needs Chromium.
+_IN_PROCESS = sorted(set(_COMMON_METRICS) - {"browser_dashboard_load"})
 
 
 @pytest.fixture(scope="module")
@@ -97,11 +102,24 @@ def _check_case_metrics(bench, name, metrics, res):
     if name == "authoring_ops_and_history":
         assert metrics["history_versions"] > metrics["history_versions_before"]
         assert metrics["after_nodes"] == metrics["base_nodes"] + 2
+    if name == "agent_turn_fake_model":
+        assert metrics["tool_calls"] == len(bench._AGENT_CALLS)
+        assert metrics["tool_errors"] == 0, res.all_messages()
+        assert metrics["model_requests"] == len(bench._AGENT_CALLS) + 1
+        assert metrics["after_nodes"] == 14
+        assert metrics["n_tools"] > 0 and metrics["instructions_bytes"] > 0
+        sent_once = metrics["tool_schema_bytes"] + metrics["instructions_bytes"]
+        assert metrics["prompt_tokens"] * 4 > sent_once * metrics["model_requests"]
+    if name == "climate_example_session":
+        assert metrics["n_vega_plots"] == 3
+        assert metrics["report_bokeh_models"] > 0
 
 
-@pytest.mark.parametrize("name", sorted(_COMMON_METRICS))
+@pytest.mark.parametrize("name", _IN_PROCESS)
 def test_benchmark_case_runs_twice_and_releases_its_documents(bench, name, unrelated_view):
     case = next(c for c in bench.build_benchmark_cases() if c.name == name)
+    if reason := case.unavailable():
+        pytest.skip(reason)
     views_before = set(pn.state._views)
     assert unrelated_view in views_before
     ctx = case.setup(True)
@@ -232,3 +250,167 @@ def test_a_failed_sample_raises_on_exit(bench, monkeypatch):
     monkeypatch.setattr(bench, "read_rss_mb", read_rss)
     with pytest.raises(bench.MemoryReadError), bench.RunPeakTracker(interval=0.001):
         bench.time.sleep(0.05)
+
+
+def _run_once_counted(bench, name):
+    from bench_counters import CounterProbe
+
+    case = next(c for c in bench.build_benchmark_cases() if c.name == name)
+    ctx = case.setup(True)
+    counts = []
+    try:
+        for _ in range(2):
+            case.prepare(ctx)
+            with CounterProbe() as probe:
+                res, _metrics = case.run(ctx)
+            counts.append(probe.collect())
+            case.cleanup_iter(ctx, res)
+            del res
+    finally:
+        case.teardown(ctx)
+    return counts
+
+
+def test_counters_restore_what_they_wrap(bench):
+    import param
+    from bench_counters import CounterProbe
+    from bokeh.document.callbacks import DocumentCallbackManager
+
+    from panel_flowdash import editor
+
+    originals = (
+        DocumentCallbackManager.trigger_on_change,
+        param.parameterized.Parameters._execute_watcher,
+        editor._current,
+        param.Parameterized.__init__,
+    )
+    with CounterProbe() as probe:
+        assert DocumentCallbackManager.trigger_on_change is not originals[0]
+        pn.ui.Markdown("counted")
+    counts = probe.collect()
+    assert counts["parameterized_created"] > 0
+    assert (
+        DocumentCallbackManager.trigger_on_change,
+        param.parameterized.Parameters._execute_watcher,
+        editor._current,
+        param.Parameterized.__init__,
+    ) == originals
+
+
+def test_counters_of_a_hydrated_dashboard(bench, event_loop_set):
+    first, second = _run_once_counted(bench, "hydrate_medium_dashboard")
+    assert second == first
+    assert first["node_executions"] > 0
+    assert first["queryable_reads"] > 0
+    assert first["bokeh_models_created"] > 0
+    assert first["param_watchers"] > 0
+
+
+def test_counters_of_a_filtered_dashboard_count_its_patches(bench, event_loop_set):
+    first, second = _run_once_counted(bench, "global_filter_propagate")
+    assert second == first
+    assert first["bokeh_patches"] > 0
+    assert first["ws_patch_bytes"] > first["bokeh_patches"]
+    assert first["queries"] == first["queryable_reads"] > 0
+
+
+def test_a_connected_document_sends_the_patches_of_a_mode_switch(bench, event_loop_set):
+    # Without a client Panel drops held changes, and the switch would send nothing.
+    _first, second = _run_once_counted(bench, "editor_mode_and_surface_switch")
+    assert second["bokeh_patches"] > 0
+
+
+def test_counters_count_the_store_statements(bench, event_loop_set):
+    _first, second = _run_once_counted(bench, "store_list_200")
+    assert second["store_statements"] > 0
+    assert second["queries"] == second["store_statements"]
+
+
+def _entry(name, median=100.0, iqr=2.0, py_peak=10.0, **counters):
+    return {
+        "name": name,
+        "median_ms": median,
+        "iqr_ms": iqr,
+        "p95_ms": median,
+        "py_peak_mb": py_peak,
+        "counters": {"bokeh_patches": 100, "param_watchers": 1000, **counters},
+        "gated": {"bokeh_models": 500},
+        "noisy": [],
+    }
+
+
+def _run(*entries, quick=True):
+    return {"meta": {"quick": quick, "seed": 42, "repeats": 3}, "benchmarks": list(entries)}
+
+
+def _statuses(checks):
+    return {(c.scenario, c.metric): c.status for c in checks}
+
+
+def test_gate_counters_fail_above_ten_percent(bench):
+    from bench_gate import evaluate
+
+    base = _run(_entry("a"), _entry("b"))
+    cand = _run(_entry("a", bokeh_patches=109), _entry("b", bokeh_patches=111))
+    statuses = _statuses(evaluate(base, cand))
+    assert statuses[("a", "bokeh_patches")] == "ok"
+    assert statuses[("b", "bokeh_patches")] == "regressed"
+    assert statuses[("a", "param_watchers")] == "ok"
+    assert statuses[("a", "bokeh_models")] == "ok"
+
+
+def test_gate_a_small_counter_may_rise_by_two(bench):
+    from bench_gate import evaluate
+
+    statuses = _statuses(
+        evaluate(_run(_entry("a", queries=4)), _run(_entry("a", queries=6, bokeh_patches=50)))
+    )
+    assert statuses[("a", "queries")] == "ok"
+    assert statuses[("a", "bokeh_patches")] == "improved"
+
+
+def test_gate_timings_fail_forty_percent_beyond_noise(bench):
+    from bench_gate import evaluate
+
+    base = _run(_entry("a"), _entry("b"), _entry("c", iqr=30.0))
+    cand = _run(_entry("a", median=144.0), _entry("b", median=146.0), _entry("c", median=160.0))
+    statuses = _statuses(evaluate(base, cand))
+    assert statuses[("a", "median_ms")] == "ok"
+    assert statuses[("b", "median_ms")] == "regressed"
+    # Within 40% of the baseline plus the 30 ms its repeats spread over.
+    assert statuses[("c", "median_ms")] == "ok"
+
+
+def test_gate_noisy_metrics_and_new_or_skipped_scenarios_never_fail(bench):
+    from bench_gate import evaluate, regressions
+
+    noisy = {**_entry("browser"), "noisy": ["median_ms"]}
+    cand_noisy = {**_entry("browser", median=500.0), "noisy": ["median_ms"]}
+    base = _run(noisy, _entry("agent"))
+    cand = _run(cand_noisy, {"name": "agent", "skipped": "no pydantic-ai"}, _entry("new"))
+    checks = evaluate(base, cand)
+    statuses = _statuses(checks)
+    assert statuses[("browser", "median_ms")] == "noisy"
+    assert statuses[("new", "median_ms")] == "new"
+    assert not any(c.scenario == "agent" for c in checks)
+    assert regressions(checks) == []
+
+
+def test_gate_cli_writes_the_summary_and_fails_unless_acknowledged(bench, tmp_path):
+    base, cand = tmp_path / "base.json", tmp_path / "cand.json"
+    base.write_text(json.dumps(_run(_entry("a"))), encoding="utf-8")
+    cand.write_text(json.dumps(_run(_entry("a", bokeh_patches=150))), encoding="utf-8")
+    summary = tmp_path / "summary.md"
+    args = ["--compare", str(base), str(cand), "--markdown", str(summary)]
+    assert bench.main(args) == 0
+    assert bench.main([*args, "--fail-on-regression"]) == 1
+    text = summary.read_text(encoding="utf-8")
+    assert "**1 regression**" in text
+    assert "| a | bokeh_patches | 100 | 150 | +50.0% | +10% |" in text
+    assert "❌ 100 → 150 (+50.0%)" in text
+    assert bench.main([*args, "--fail-on-regression", "--acknowledge"]) == 0
+    assert "acknowledged by the `benchmark-ok` label" in summary.read_text(encoding="utf-8")
+
+    cand.write_text(json.dumps(_run(_entry("a"))), encoding="utf-8")
+    assert bench.main([*args, "--fail-on-regression"]) == 0
+    assert "**No regressions**" in summary.read_text(encoding="utf-8")
