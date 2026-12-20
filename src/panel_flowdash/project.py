@@ -518,8 +518,33 @@ def _mark(node: Node) -> tuple[int, int]:
 MAX_ALIASED_VALUES = 100_000
 MAX_ALIASED_CHARS = 4_000_000
 MAX_DEPTH = 100
+#: The most digits an integer may have, Python's limit on converting integers to text.
+MAX_INT_DIGITS = 4300
 
 _MERGE_TAG = "tag:yaml.org,2002:merge"
+
+#: The YAML tags of JSON-shaped values, the only ones a project file or spec may use; any
+#: other (``!!set``, ``!!omap``, ``!!pairs``, ``!!binary``, a local or python tag) is refused.
+#: A date is kept as YAML reads it.
+JSON_TAGS = frozenset(
+    f"tag:yaml.org,2002:{name}"
+    for name in ("map", "seq", "str", "int", "float", "bool", "null", "timestamp")
+)
+
+
+def tag_problem(node: Node) -> str | None:
+    """Return why *node* is not a JSON-shaped YAML value, or None if it is."""
+    if node.tag not in JSON_TAGS:
+        tag = node.tag.replace("tag:yaml.org,2002:", "!!")
+        return f"Values must be text, numbers, booleans, lists or mappings, not {tag}"
+    if node.tag == "tag:yaml.org,2002:int" and len(node.value) > MAX_INT_DIGITS:
+        return f"Integers may have at most {MAX_INT_DIGITS:,} digits"
+    return None
+
+
+def int_digits(value: int) -> int:
+    """Return how many decimal digits *value* has, or one more, without converting it to text."""
+    return value.bit_length() * 30103 // 100_000 + 1
 
 
 class _Budget:
@@ -538,6 +563,11 @@ class _Budget:
         if depth > MAX_DEPTH:
             self._refuse(f"Nested deeper than {MAX_DEPTH} levels.", node)
 
+    def check_tag(self, node: Node):
+        problem = tag_problem(node)
+        if problem:
+            self._refuse(f"{problem}.", node)
+
     def repeat(self, node: Node, values: int = 1, chars: int = 0):
         """Count *values* and *chars* an alias or merge key repeats at *node*."""
         self.repeated += values
@@ -550,6 +580,7 @@ class _Budget:
     def visit(self, node: Node, depth: int, shared: bool) -> bool:
         """Count *node*; return whether it is reached again, through an alias."""
         self.check_depth(node, depth)
+        self.check_tag(node)
         shared = shared or id(node) in self.seen
         self.seen.add(id(node))
         if shared:
@@ -591,6 +622,7 @@ def _flatten(node: MappingNode, budget: _Budget, depth: int = 0):
                     f"expected a mapping or list of mappings for merging, but found {source.id}",
                     source.start_mark,
                 )
+            budget.check_tag(source)
             _flatten(source, budget, depth + 1)
             budget.repeat(node, len(source.value) or 1)
             merged.extend(source.value)
@@ -673,6 +705,11 @@ def parse_project_data(
         raise ProjectError([Problem(message, source, line, column)]) from None
     except RecursionError:
         raise ProjectError([Problem(f"Nested deeper than {MAX_DEPTH} levels.", source)]) from None
+    except ProjectError:
+        raise
+    except (ValueError, AssertionError) as exc:
+        # Python refuses an integer of more than MAX_INT_DIGITS digits.
+        raise ProjectError([Problem(f"Not valid YAML: {exc}", source)]) from None
     if not isinstance(data, dict):
         raise ProjectError([Problem(_NOT_A_MAPPING, source, 1, 1)])
     if problems:

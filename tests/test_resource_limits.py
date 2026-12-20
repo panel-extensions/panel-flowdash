@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import datetime
 import io
 import json
 import re
@@ -243,23 +244,101 @@ class TestYAMLAliases:
         assert spec["c"] == {"x": 1, "d": {"x": 1}}
 
     @pytest.mark.parametrize(
-        "text",
-        [
-            "s: !!set {? a, ? b}\n",
-            "s: &s !!set {? " + "x" * 50_000 + "}\nl: [" + ", ".join(["*s"] * 1000) + "]\n",
-            "s: &s !!set {? "
-            + "x" * 50_000
-            + "}\n"
-            + "".join(
-                f"l{i}: &l{i} [{', '.join([f'*{prev}'] * 10)}]\n"
-                for i, prev in enumerate(["s", "l0", "l1", "l2"])
-            ),
-        ],
-        ids=["plain", "aliased", "aliased-through-lists"],
+        "parse", [parse_spec_yaml, parse_project_data], ids=["spec", "project"]
     )
-    def test_a_spec_with_a_set_is_refused(self, text):
-        with pytest.raises(SpecTextError, match="values must be"):
-            parse_spec_yaml(text)
+    @pytest.mark.parametrize("aliased", [False, True], ids=["direct", "aliased"])
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "!!set {? a, ? b}",
+            "!!pairs [a: 1, b: 2]",
+            "!!pairs [a: !!set {? x}]",
+            "!!omap [a: 1, b: 2]",
+            "!!omap [a: 1, a: 2]",
+            "!!binary aGVsbG8=",
+            "!!python/name:os.system",
+            "!local text",
+            "[1, {k: !!set {? x}}]",
+            "{<<: !!set {? a}}",
+        ],
+        ids=[
+            "set",
+            "pairs",
+            "set-in-pairs",
+            "omap",
+            "omap-duplicate-keys",
+            "binary",
+            "python",
+            "local",
+            "nested-set",
+            "merged-set",
+        ],
+    )
+    def test_a_value_that_is_not_json_shaped_is_refused(self, parse, aliased, value):
+        if aliased:
+            text = f"v: &v {value}\n" + "".join(
+                f"l{i}: &l{i} [{', '.join([f'*{prev}'] * 10)}]\n"
+                for i, prev in enumerate(["v", "l0", "l1", "l2"])
+            )
+        else:
+            text = f"v: {value}\n"
+        error = SpecTextError if parse is parse_spec_yaml else ProjectError
+        with pytest.raises(error, match="must be text, numbers"):
+            parse(text)
+
+    @pytest.mark.parametrize(
+        "parse", [parse_spec_yaml, parse_project_data], ids=["spec", "project"]
+    )
+    @pytest.mark.parametrize("levels", [1, 4])
+    def test_aliased_integers_count_their_digits_against_the_budget(self, parse, levels):
+        digits = 4000 if levels == 1 else 1000
+        aliases = MAX_ALIASED_CHARS // digits + 10 if levels == 1 else 10
+        text = f"i: &i {'9' * digits}\nl1: &l1 [{', '.join(['*i'] * aliases)}]\n"
+        for i in range(2, levels + 1):
+            text += f"l{i}: &l{i} [{', '.join([f'*l{i - 1}'] * 10)}]\n"
+        error = SpecTextError if parse is parse_spec_yaml else ProjectError
+        with pytest.raises(error, match="characters"):
+            parse(text)
+
+    @pytest.mark.parametrize(
+        "parse", [parse_spec_yaml, parse_project_data], ids=["spec", "project"]
+    )
+    @pytest.mark.parametrize("number", ["9" * 4500, "0x" + "f" * 5000], ids=["decimal", "hex"])
+    def test_an_integer_past_pythons_digit_limit_is_refused(self, parse, number):
+        error = SpecTextError if parse is parse_spec_yaml else ProjectError
+        with pytest.raises(error, match="at most 4,300 digits"):
+            parse(f"i: {number}\n")
+
+    @pytest.mark.parametrize(
+        "parse", [parse_spec_yaml, parse_project_data], ids=["spec", "project"]
+    )
+    @pytest.mark.parametrize("text", ["x: 2024-02-30\n", "x: !!int abc\n"], ids=["date", "int"])
+    def test_a_scalar_its_tag_cannot_read_is_refused(self, parse, text):
+        error = SpecTextError if parse is parse_spec_yaml else ProjectError
+        with pytest.raises(error, match="Not valid YAML"):
+            parse(text)
+
+    def test_json_shaped_values_and_core_tags_are_still_read(self):
+        text = (
+            "a: 1\nb: 2.5\nc: true\nd: null\ne: text\nf: 2024-01-31\n"
+            'g: !!str 123\nh: !!int "5"\ni: [1, {j: k}]\nbig: ' + "9" * 4300 + "\n"
+        )
+        spec, _ = parse_spec_yaml(text)
+        expected = {
+            "a": 1,
+            "b": 2.5,
+            "c": True,
+            "d": None,
+            "e": "text",
+            "f": "2024-01-31",
+            "g": "123",
+            "h": 5,
+            "i": [1, {"j": "k"}],
+            "big": int("9" * 4300),
+        }
+        assert spec == expected
+        data, _ = parse_project_data(text)
+        assert data == {**expected, "f": datetime.date(2024, 1, 31)}
 
     def test_merge_keys_that_repeat_empty_mappings_are_refused(self):
         with pytest.raises(ProjectError, match="Aliases repeat more than"):
@@ -311,12 +390,6 @@ class TestYAMLAliases:
     def test_a_project_file_whose_aliased_keys_repeat_too_much_text_is_refused(self):
         with pytest.raises(ProjectError, match="characters"):
             parse_project_data(_repeated_keys(MAX_ALIASED_CHARS // 100 + 1), "flowdash.yaml")
-
-    def test_a_spec_whose_aliased_binary_repeats_too_much_is_refused(self):
-        data = base64.b64encode(b"x" * (MAX_ALIASED_CHARS // 10 + 1)).decode()
-        text = f"b: &b !!binary {data}\nl1: [{', '.join(['*b'] * 10)}]\n"
-        with pytest.raises(SpecTextError, match="characters"):
-            parse_spec_yaml(text)
 
     @pytest.mark.parametrize(
         "key", ["[*s, *s]", "{k: *s}", "[*l]"], ids=["list", "mapping", "aliased-list"]
