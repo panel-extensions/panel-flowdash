@@ -111,6 +111,8 @@ _OPS: dict[str, Callable[[str], nw.Expr]] = {
 _NON_ADDITIVE = frozenset(_OPS) - {"sum", "count"}
 #: Ops Vega-Lite applies to values of any type; the others need numbers.
 _ANY_VALUES = frozenset({"count", "valid", "distinct"})
+#: The largest integer a float64 holds exactly.
+_EXACT_FLOAT = 2**53
 
 ChartDesignHook = Callable[
     [dict[str, t.Any], nw.DataFrame[t.Any]], tuple[dict[str, t.Any], nw.DataFrame[t.Any]]
@@ -581,7 +583,25 @@ class _Bars(t.NamedTuple):
 
 
 def _is_number(series: nw.Series[t.Any] | None) -> bool:
-    return series is not None and (series.dtype.is_numeric() or series.dtype == nw.Boolean)
+    """Whether *series* holds numbers that convert to float64 exactly, as the bars need."""
+    if series is None:
+        return False
+    dtype = series.dtype
+    if dtype == nw.Boolean or dtype.is_float() or dtype == nw.Decimal:
+        return True
+    if dtype in (nw.Int8, nw.Int16, nw.Int32, nw.UInt8, nw.UInt16, nw.UInt32):
+        return True
+    if not dtype.is_integer():
+        return False
+    # A wider integer converts only while float64 holds it exactly; PyArrow refuses otherwise.
+    bounds = [_unwrap_scalar(series.min()), _unwrap_scalar(series.max())]
+    return all(value is None or abs(int(value)) <= _EXACT_FLOAT for value in bounds)
+
+
+def _finite(field: str) -> nw.Expr:
+    """*field* as float64, with infinities and NaN null, as the chart's records send them."""
+    value = nw.col(field).cast(nw.Float64)
+    return nw.when(value.is_finite()).then(value).alias(field)
 
 
 def _bars(spec: dict[str, t.Any], frame: nw.DataFrame[t.Any]) -> _Bars | None:
@@ -680,12 +700,17 @@ def _measure_sort(sort: t.Any, bars: _Bars) -> tuple[str, str | None, bool] | No
     ``_UNSUPPORTED`` that the ranking cannot be reproduced.
     """
     own = (bars.measure["aggregate"], _field(bars.measure))
-    if isinstance(sort, str) and sort.lstrip("-") in ("x", "y"):
-        return (*own, sort.startswith("-")) if sort.lstrip("-") == bars.channel else None
-    if not isinstance(sort, dict):
+    if sort is None or sort in ("ascending", "descending"):
         return None
+    if isinstance(sort, str):
+        sort = {"encoding": sort.removeprefix("-")} | (
+            {"order": "descending"} if sort.startswith("-") else {}
+        )
+    if not isinstance(sort, dict):
+        return _UNSUPPORTED
     descending = sort.get("order") == "descending"
     if "encoding" in sort:
+        # Another channel ranks by its own scale, which the cut cannot reproduce.
         return (*own, descending) if sort["encoding"] == bars.channel else _UNSUPPORTED
     op, field = sort.get("op"), sort.get("field")
     if op == "count":
@@ -722,24 +747,26 @@ def _cut(frame: nw.DataFrame[t.Any], bars: _Bars, limit: int) -> _Cut:
             ops.add(ranked[:2])
     numeric = {f for op, f in ops if op not in _ANY_VALUES and f is not None}
     columns = list(dict.fromkeys([field, measure_field, *(f for _, f in ops if f is not None)]))
-    frame = (
-        frame.select(columns).with_columns(nw.col(*numeric).cast(nw.Float64))
-        if numeric
-        else frame.select(columns)
-    )
-    if frame.implementation is nw.Implementation.PYARROW and "median" in {op for op, _ in ops}:
-        # PyArrow's median is approximate, Vega-Lite's is exact.
-        frame = nw.from_native(frame.to_pandas(), eager_only=True)
+    frame = frame.select(columns).with_columns(*map(_finite, numeric))
     index, first, shown, rank = _unused(frame.columns, "__index", "__first", "__shown", "__rank")
     aggs = [nw.col(index).min().alias(first), _OPS[aggregate](measure_field).alias(shown)]
     if ranked and ranked is not _UNSUPPORTED:
         aggs.append(_OPS[ranked[0]](ranked[1] or measure_field).alias(rank))
-    grouped = frame.with_row_index(index).group_by(field).agg(*aggs).sort(first)
-    groups = [
-        row
-        for row in grouped.select(field, shown, *([rank] if len(aggs) == 3 else [])).iter_rows()
-        if _defined(row[1])
-    ]
+
+    def grouped(frame: nw.DataFrame[t.Any]) -> list[tuple[t.Any, ...]]:
+        out = frame.with_row_index(index).group_by(field).agg(*aggs).sort(first)
+        rows = out.select(field, shown, *([rank] if len(aggs) == 3 else [])).iter_rows()
+        return [row for row in rows if _defined(row[1])]
+
+    groups = grouped(frame)
+    if (
+        len(groups) > limit
+        and frame.implementation is nw.Implementation.PYARROW
+        and "median" in {op for op, _ in ops}
+    ):
+        # PyArrow's median is approximate, Vega-Lite's is exact. Both are defined for
+        # the same groups, so only a cut that ranks bars needs the exact values.
+        groups = grouped(nw.from_native(frame.to_pandas(), eager_only=True))
     keys = [_unwrap_scalar(row[0]) for row in groups]
     keys = [key if _defined(key) else None for key in keys]
     ordered = isinstance(sort, list) or bool(ranked)
@@ -785,11 +812,6 @@ def _captioned(spec: dict[str, t.Any], caption: str) -> None:
     spec["title"] = title
 
 
-def _null_bar(series: nw.Series[t.Any], measure: dict[str, t.Any]) -> bool:
-    """Whether the folded chart still draws a bar for null categories: an aggregate keeps them."""
-    return series.null_count() > 0 and measure.get("aggregate") is not None
-
-
 def top_categories(
     spec: dict[str, t.Any],
     rows: t.Any,
@@ -822,7 +844,7 @@ def top_categories(
         if cut.kept is None or len(cut.kept) == cut.drawn:
             return spec, rows
         spec = copy.deepcopy(spec)
-        spec["transform"] = [{"filter": {"field": field, "oneOf": cut.kept}}]
+        spec["transform"] = [{"filter": {"field": vega_field(field), "oneOf": cut.kept}}]
         _captioned(spec, _not_shown(cut.drawn - len(cut.kept)))
         return spec, rows
     measure_field = _field(measure)
@@ -833,7 +855,7 @@ def top_categories(
         assert measure_field is not None
         grouped = (
             frame.filter(~nw.col(field).is_null())
-            .with_columns(nw.col(measure_field).cast(nw.Float64).alias(total))
+            .with_columns(_finite(measure_field).alias(total))
             .group_by(field)
             .agg(nw.col(total).sum())
         )
@@ -841,7 +863,7 @@ def top_categories(
     vals = [float(_unwrap_scalar(v) or 0.0) for v in grouped[total].to_list()]
     totals = dict(zip(keys, vals, strict=True))
     kept_list = sorted(keys, key=lambda k: totals[k], reverse=True)[
-        : limit - 1 - _null_bar(series, measure)
+        : limit - 1 - (series.null_count() > 0)
     ]
     kept = set(kept_list)
     label = OTHER if OTHER not in kept else f"{OTHER} ({len(totals) - len(kept)})"
@@ -853,15 +875,9 @@ def top_categories(
         .then(col_expr)
         .otherwise(nw.lit(label))
     )
+    # Relabel the rows rather than summing them here: linked selections send masks
+    # that index the rows, so each one must stay in place.
     out = frame.with_columns(replaced.alias(field))
-    if measure.get("aggregate") is None:
-        assert measure_field is not None
-        out = (
-            out.filter(~nw.col(field).is_null())
-            .with_columns(nw.col(measure_field).cast(nw.Float64))
-            .group_by(field)
-            .agg(nw.col(measure_field).sum())
-        )
 
     order = [
         name
@@ -869,6 +885,12 @@ def top_categories(
         if name in kept
     ]
     spec = copy.deepcopy(spec)
+    if measure.get("aggregate") is None:
+        # The rows of one bar now overlap, so Vega-Lite sums them, as the fold does.
+        for view in _views(spec):
+            channel = _channel(view, bars.channel, spec)
+            if channel is not None:
+                channel["aggregate"] = "sum"
     for view in _views(spec):
         for channel in [
             *(view.get("encoding") or {}).values(),
@@ -948,7 +970,14 @@ def _bar_notes(frame: nw.DataFrame[t.Any], bars: _Bars, count: int) -> list[str]
             f"'{OTHER}' bar. To show another cut, rank and limit to the bars you want "
             "and say so in the title, or draw points (a dot plot)."
         ]
-    largest = TOP_CATEGORIES - 1 - _null_bar(series, measure)
+    if series.null_count() > 0:
+        largest = TOP_CATEGORIES - 2
+        return [
+            f"{field!r} has {count + 1} values, one of them null, so the chart draws the "
+            f"{largest} largest, one bar for null and one '{OTHER}' bar summing the other "
+            f"{count - largest}."
+        ]
+    largest = TOP_CATEGORIES - 1
     return [
         f"{field!r} has {count} values, so the chart draws the {largest} largest and one "
         f"'{OTHER}' bar summing the other {count - largest}."

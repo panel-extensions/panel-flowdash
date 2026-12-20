@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import math
 import re
 import typing as t
@@ -51,6 +52,8 @@ VEGALITE_ID = "Views/VegaLite"
 _BRUSHES = "__flowdash_brushes"
 _SHAPES = "__flowdash_shapes"
 _FILTERS = "__flowdash_filters"
+#: The parts of a drawn spec ``drawn_chart`` derives from the rows.
+_ROW_DEPENDENT = ("transform", "title", "encoding")
 
 COLOR_SCHEMES = [
     "tableau10",
@@ -1106,6 +1109,39 @@ def _filter_spec(spec):
     ]
 
 
+def _cap_step(spec: dict[str, t.Any], drawn_spec: dict[str, t.Any]) -> dict[str, t.Any] | None:
+    """Return the filter ``drawn_chart`` adds to keep the first bars of a chart, if any."""
+    steps = drawn_spec.get("transform")
+    if spec.get("transform") or not isinstance(steps, list) or len(steps) != 1:
+        return None
+    (step,) = steps
+    predicate = step.get("filter") if isinstance(step, dict) else None
+    return step if isinstance(predicate, dict) and "oneOf" in predicate else None
+
+
+def _lift_cap(spec: t.Any, cap: dict[str, t.Any]) -> t.Any:
+    """
+    Apply *cap* only while no peer filters the rows.
+
+    The cut keeps the first bars of all the rows; a peer may filter them down to
+    bars it left out, which should still be drawn.
+    """
+    if spec == cap:
+        field = json.dumps(field_column(cap["filter"]["field"]))
+        kept = json.dumps(cap["filter"]["oneOf"])
+        return {
+            "filter": (
+                f"datum.__fd_filter || datum.__fd_filter_mask || "
+                f"indexof({kept}, datum[{field}]) >= 0"
+            )
+        }
+    if isinstance(spec, list):
+        return [_lift_cap(item, cap) for item in spec]
+    if isinstance(spec, dict):
+        return {key: _lift_cap(value, cap) for key, value in spec.items()}
+    return spec
+
+
 def _highlight_spec(spec, columns) -> str | None:
     aggregate = _aggregates(spec)
     encoding = spec.setdefault("encoding", {})
@@ -1425,6 +1461,15 @@ class VegaLite(ChartView):
         if self._bins is None:
             encoded, _ = self._render_spec(self._last_spec, self._last_frame, for_export=True)
             records = encoded["data"]["values"]
+            # The bars a chart keeps, their order and the caption saying how many it
+            # leaves out depend on the rows, so redraw the chart when the rows change them.
+            current = self._pane.object
+            if any(encoded.get(key) != current.get(key) for key in _ROW_DEPENDENT):
+                refreshed = {k: v for k, v in current.items() if k not in _ROW_DEPENDENT}
+                refreshed.update((key, encoded[key]) for key in _ROW_DEPENDENT if key in encoded)
+                refreshed["data"] = {**current["data"], "values": records}
+                self._pane.object = refreshed
+                return
         else:
             records = frame_to_records(self._last_frame)
         self._pane.object["data"]["values"] = records
@@ -1472,6 +1517,8 @@ class VegaLite(ChartView):
                 self.highlight_fallback = _highlight_spec(full_spec, drawn_frame.columns)
             if not (self._truncated and self.highlight_fallback):
                 _filter_spec(full_spec)
+                if cap := _cap_step(spec, drawn_spec):
+                    full_spec = _lift_cap(full_spec, cap)
         if is_geodataframe(native):
             features = geometry_to_geojson(native, clockwise=True)["features"]
             encoded = {**full_spec, "data": {"values": features}}

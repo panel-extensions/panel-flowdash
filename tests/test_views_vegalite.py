@@ -293,7 +293,9 @@ class TestVegaLiteValidationAndDesign:
         assert d_spec["mark"]["tooltip"] is True
         assert d_spec["config"]["numberFormat"] == ",.2~f"
         assert OTHER in d_df["category"].to_list()
-        assert len(d_df) == TOP_CATEGORIES
+        # Rows stay in place for linked selections; Vega-Lite sums the folded ones.
+        assert len(d_df) == len(pl_df) and d_df["category"].n_unique() == TOP_CATEGORIES
+        assert d_spec["encoding"]["y"]["aggregate"] == "sum"
         notes = chart_notes(bar_spec, pl_df)
         assert any(OTHER in n for n in notes)
 
