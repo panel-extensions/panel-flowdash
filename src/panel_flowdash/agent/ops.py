@@ -37,7 +37,7 @@ from panel_flowdash.config_check import (
     run_check,
     run_check_sync,
 )
-from panel_flowdash.dataflow_engine import connection_type
+from panel_flowdash.dataflow_engine import _is_list_port, connection_type
 from panel_flowdash.editor import (
     _SESSION_EDITORS,
     FILL_HEIGHT,
@@ -209,11 +209,23 @@ def _incoming_ports(edges: t.Any, name: str) -> set[str]:
     }
 
 
-def _unwired_literals(spec, literals: dict[str, t.Any], wired: set[str]) -> dict[str, t.Any]:
-    """Return the literals of a document's node on inputs that no edge connects, by port."""
+def _unwired_inputs(spec, literals: dict[str, t.Any], wired: set[str]) -> dict[str, t.Any]:
+    """Return the values of a new node's inputs that no edge connects, by port.
+
+    That is the literal a dashboard document gives an input, or else the
+    value a newly placed node starts with: the port's default, or an empty
+    list for a list input.
+    """
     wired = {spec.resolve_name(port) for port in wired}
     ports = {p.name: p for p in spec.inputs}
     inputs = {}
+    for port in spec.inputs:
+        if port.name in wired:
+            continue
+        if port.default is not None:
+            inputs[port.name] = copy.deepcopy(port.default)
+        elif _is_list_port(port):
+            inputs[port.name] = []
     for key, value in literals.items():
         port = ports.get(spec.resolve_name(key))
         if port is None or port.name in wired or value is None:
@@ -1379,9 +1391,11 @@ class DashboardOps:
         is set, for YAML of a new dashboard rather than one for this canvas.
 
         With *checks*, the config of each node whose component declares a
-        ``check_config`` is checked too, against the live inputs of the node
-        of the same name on the canvas, and its problems are errors at
-        ``nodes.<name>.config``.
+        ``check_config`` is checked too, against the inputs it will have: the
+        literals the YAML gives its unconnected inputs, and the live values
+        of the connected ones when the node of the same name on the canvas
+        is of the same component and has the same incoming edges. Its
+        problems are errors at ``nodes.<name>.config``.
         """
         if text is None:
             self._require_open_dashboard()
@@ -1467,8 +1481,8 @@ class DashboardOps:
         A node that already has an error is left out. A node of the same
         component and incoming edges as the canvas node of the same name gets
         that node's live inputs, with the literals *doc* gives it in place of
-        the canvas node's; any other node gets only the literals of the
-        inputs *doc* connects nothing to.
+        the canvas node's; any other node gets, on each input *doc* connects
+        nothing to, its literal in *doc* or the value a new node starts with.
         """
         editor = self.editor
         specs = self._authorized_specs()
@@ -1494,11 +1508,11 @@ class DashboardOps:
                 stored = node_config(editor, item["instance_id"], spec)
             literals = node.get("inputs") if isinstance(node.get("inputs"), dict) else {}
             if same and _incoming(doc.get("edges"), name) == _incoming(canvas_edges, name):
-                changes = dict.fromkeys(editor._dataflow_graph.literals(item["instance_id"]))
-                changes.update({spec.resolve_name(k): v for k, v in literals.items()})
+                current = editor._dataflow_graph.literals(item["instance_id"])
+                changes = {**dict.fromkeys(current), **literals}
                 inputs = planned_inputs(editor, item["instance_id"], spec, changes)
             else:
-                inputs = _unwired_literals(spec, literals, _incoming_ports(doc.get("edges"), name))
+                inputs = _unwired_inputs(spec, literals, _incoming_ports(doc.get("edges"), name))
             config = effective_config(spec, node.get("config"))
             checks.append((f"nodes.{name}.config", spec, config, inputs, stored))
         return checks
@@ -2234,13 +2248,20 @@ class DashboardOps:
         literals = self._inputs_patch(name, inputs) if inputs else {}
         instance_id, patch = self._config_patch(name, config)
         dashboard_id = self._dashboard_id()
+        graph = self.editor._dataflow_graph
+        state = graph.get_state(instance_id)
         problems = await check_node(
             self.editor, instance_id, patch, literals, timeout=self.check_timeout
         )
         self._check_still_open(dashboard_id)
-        _refuse_config(f"The config of '{name}' was not changed", problems)
-        if self._config_patch(name, config)[0] != instance_id:
+        # A node placed under the same id in its place has a new state; checked
+        # first, as the replacement may not even have the fields or inputs.
+        if (
+            graph.get_state(instance_id) is not state
+            or self._config_patch(name, config)[0] != instance_id
+        ):
             raise OperationError(f"'{name}' was replaced while its config was being checked.")
+        _refuse_config(f"The config of '{name}' was not changed", problems)
         return self._apply_config(instance_id, patch, problems, literals)
 
     def _config_patch(self, name: str, config: dict[str, t.Any]) -> tuple[str, dict[str, t.Any]]:

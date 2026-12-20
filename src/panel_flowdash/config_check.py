@@ -109,8 +109,10 @@ def planned_inputs(
     one, None removing one, as :meth:`FlowDash.set_input_values` takes them.
     A connected input keeps the value of its connection, or stays out when
     that failed, since a connection wins over a literal; an unconnected one
-    takes its new literal, or its default when the literal is removed. The
-    other inputs are those of :func:`node_inputs`.
+    takes its new literal. Removing a literal sets an unconnected input back
+    to what :meth:`DataflowGraph.clear_literal` does, its default or an empty
+    list, and leaves an input without a literal as it is. The other inputs
+    are those of :func:`node_inputs`.
     """
     inputs = node_inputs(editor, instance_id, spec)
     graph = editor._dataflow_graph
@@ -118,18 +120,24 @@ def planned_inputs(
     if not literals or state is None:
         return inputs
     ports = {p.name: p for p in spec.inputs}
-    for key, value in literals.items():
-        port = ports.get(spec.resolve_name(key))
-        if port is None or port.name not in state.param or graph.is_wired(instance_id, port.name):
+    current = graph.literals(instance_id)
+    resolved = {spec.resolve_name(key): value for key, value in literals.items()}
+    for name, value in resolved.items():
+        port = ports.get(name)
+        if port is None or name not in state.param or graph.is_wired(instance_id, name):
             continue
-        if value is None:
-            value = graph._default(instance_id, port.name)
-        else:
+        if value is not None:
             value = port_literal(port, copy.deepcopy(value))
-        if value is None:
-            inputs.pop(port.name, None)
+        elif name not in current:
+            continue
+        elif graph._is_list_input(instance_id, name):
+            value = []
         else:
-            inputs[port.name] = value
+            value = graph._default(instance_id, name)
+        if value is None:
+            inputs.pop(name, None)
+        else:
+            inputs[name] = value
     return inputs
 
 
@@ -534,8 +542,9 @@ def _check_args(
 def _node_state(editor: FlowDash, instance_id: str) -> tuple | None:
     """Return what a check of a placed node reads besides upstream values, to compare.
 
-    That is its component, config, incoming edges and input literals; None
-    when it is not placed or has no check.
+    That is its state object, which tells it from a node placed in its place
+    under the same id, and its component, config, incoming edges and input
+    literals; None when it is not placed or has no check.
     """
     item = next((i for i in editor._tile_items if i["instance_id"] == instance_id), None)
     if item is None or "placeholder" in item:
@@ -544,6 +553,7 @@ def _node_state(editor: FlowDash, instance_id: str) -> tuple | None:
     if spec is None or spec.check_config is None:
         return None
     return (
+        editor._dataflow_graph.get_state(instance_id),
         item["component_id"],
         node_config(editor, instance_id, spec),
         node_wiring(editor, instance_id),
@@ -554,9 +564,9 @@ def _node_state(editor: FlowDash, instance_id: str) -> tuple | None:
 def _same_state(a: tuple | None, b: tuple | None, inputs: bool) -> bool:
     if a is None or b is None:
         return a is b
-    if a[0] != b[0] or not same_config(a[1], b[1]):
+    if a[0] is not b[0] or a[1] != b[1] or not same_config(a[2], b[2]):
         return False
-    return not inputs or (a[2] == b[2] and same_config(a[3], b[3]))
+    return not inputs or (a[3] == b[3] and same_config(a[4], b[4]))
 
 
 async def check_node(
@@ -580,6 +590,10 @@ async def check_node(
     them without awaiting anything first. With ``rewired=False`` only a
     change of component or config runs it again, for callers that check
     again after each change of the inputs anyway, as :func:`recheck_node`.
+
+    A node removed, or replaced by another under the same id, is not checked
+    again: the result is that of the node the check started on, and the
+    caller must find out that the node is gone before applying anything.
     """
     for _ in range(attempts):
         before = _node_state(editor, instance_id)
@@ -587,10 +601,10 @@ async def check_node(
         if spec is None or before is None:
             return CheckResult()
         problems = await run_check(
-            spec, config, inputs, editor=editor, timeout=timeout, stored=before[1]
+            spec, config, inputs, editor=editor, timeout=timeout, stored=before[2]
         )
         after = _node_state(editor, instance_id)
-        if after is None or _same_state(before, after, rewired):
+        if after is None or after[0] is not before[0] or _same_state(before, after, rewired):
             return problems
     return CheckResult(
         [f"The config of '{spec.title}' kept changing while it was checked; try again."]

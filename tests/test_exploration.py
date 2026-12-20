@@ -268,6 +268,25 @@ async def test_editing_an_earlier_answer_edits_a_copy(store, monkeypatch):
     assert {f"explore:{first}:s2", f"explore:{second}:s2_2"} <= cards
 
 
+@pytest.mark.parametrize("factor", [3, 99], ids=["allowed", "refused"])
+async def test_config_and_inputs_of_an_earlier_answer_go_to_a_copy(store, monkeypatch, factor):
+    app, _ = _open(store, monkeypatch, explore_agent=_scaled_chain())
+    session = app._agent_session
+    runner = session.explore_runner
+    await runner.run("Scale it")
+    call = {"name": "s2", "config": {"factor": factor}, "inputs": {"value": 7}}
+    second = await _follow_up(runner, ("set_config", call))
+    exploration = session.explorations.exploration()
+    graph = exploration.editor.graph
+    assert _config(exploration, "s2") == {} and graph.literals("s2") == {}
+    if factor == 3:
+        assert _config(exploration, "s2_2") == {"factor": 3}
+        assert graph.literals("s2_2") == {"value": 7}
+    else:
+        assert _nodes(exploration.editor) == ["base", "sc", "s2"]
+        assert exploration.made_by(second) == []
+
+
 async def test_an_earlier_chain_is_copied_once_per_request(store, monkeypatch):
     app, _ = _open(store, monkeypatch, explore_agent=_scaled_chain())
     session = app._agent_session
