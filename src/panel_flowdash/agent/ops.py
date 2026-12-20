@@ -1535,6 +1535,7 @@ class DashboardOps:
         if text is None:
             self._require_open_dashboard()
             return self._preview(self.editor, rows, self._canvas_problems(self.editor))
+        self._check_draft()
         data = self._preview_data(text)
         scratch = self._scratch_editor()
         try:
@@ -1559,6 +1560,7 @@ class DashboardOps:
             self._require_open_dashboard()
             invalid = await self._canvas_problems_async(self.editor)
             return self._preview(self.editor, rows, invalid)
+        self._check_draft()
         data = self._preview_data(text)
         scratch = self._scratch_editor()
         deadline = time.monotonic() + timeout
@@ -1613,6 +1615,15 @@ class DashboardOps:
         finally:
             scratch.dispose()
         return problems
+
+    def _check_draft(self):
+        """Refuse to run a draft of the open dashboard for someone who may not edit it.
+
+        A draft runs every node it names, so a viewer could otherwise query
+        any source the dashboard's owner may use.
+        """
+        if self.has_open_dashboard:
+            self._check_edit()
 
     def _document(self, text: str | dict) -> dict:
         return without_provenance(self._parse(text), self._turns())

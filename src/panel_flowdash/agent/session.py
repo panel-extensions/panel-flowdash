@@ -1410,6 +1410,15 @@ class _SessionRunner(AgentRunner):
             self._last_refusal = "You no longer have access to Ask."
             app._notify("error", self._last_refusal, duration=8000)
             return None
+        if (
+            self._surface != "explore"
+            and app._current_dashboard is not None
+            and app._editor.read_only
+        ):
+            # The assistant edits the open asset, so a viewer's request never reaches it.
+            self._last_refusal = "You may only view this dashboard, so Ask cannot change it."
+            app._notify("info", self._last_refusal)
+            return None
         # Approval rules, MCP servers and sensitive components changed in Admin apply on this run.
         self.approval_policy = self._session.approval_policy(self.deps.ops)
         mcp_toolsets = self._session._mcp_toolsets(self._surface)

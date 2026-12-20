@@ -247,7 +247,8 @@ async def test_unavailable_handovers_are_hidden_and_refused(monkeypatch, restric
     else:
         app._asset_kinds = {DASHBOARD_KIND}
     await session.runner.run("Make a report")
-    assert "create_asset" not in seen["tools"]
+    # A viewer's request is refused before it reaches the model.
+    assert "create_asset" not in seen.get("tools", ())
     with pytest.raises(PermissionError):
         session.ops.create_asset(REPORT_KIND, True, "Weekly")
     assert not store.list_assets("alice", kind=REPORT_KIND)
@@ -316,7 +317,7 @@ async def test_the_agent_is_told_it_edits_a_report_and_has_no_tile_tools(monkeyp
     _, _, session = _open(monkeypatch, kind, agent=create_agent(_seeing(seen)))
     await session.runner.run("Hi")
     report = kind == REPORT_KIND
-    assert ("The open asset is the report 'Notes'" in seen["instructions"]) is report
+    assert ("The open asset is a report" in seen["instructions"]) is report
     assert ("place_tile" in seen["tools"]) is not report
     assert ("arrange_tiles" in seen["tools"]) is not report
     assert "add_node" in seen["tools"]
@@ -333,8 +334,8 @@ async def test_an_explore_agent_is_not_told_about_the_report(monkeypatch):
         explore_agent=create_explore_agent(_seeing(seen)),
     )
     await session.explore_runner.run("How many rows?")
-    assert "The open report is 'Notes'" in seen["instructions"]
-    assert "The open asset is the report" not in seen["instructions"]
+    assert "A report is open." in seen["instructions"]
+    assert "The open asset is a report" not in seen["instructions"]
 
 
 async def test_answering_a_pending_question_in_a_report_does_not_duplicate_blocks(monkeypatch):
@@ -451,7 +452,7 @@ async def test_set_report_only_agent_names_set_report_not_edit_report():
         await agent.run("Hi", deps=FlowDashDeps(DashboardOps(editor)))
     finally:
         editor.dispose()
-    assert "The open asset is the report 'Notes'" in seen["instructions"]
+    assert "The open asset is a report" in seen["instructions"]
     assert "write\nabout it with set_report." in seen["instructions"]
     assert "add_node" not in seen["instructions"]
 

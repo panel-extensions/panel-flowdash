@@ -20,6 +20,7 @@ from .tools import (
     ASKING_TOOLS,
     PALETTE_PROFILES,
     FlowDashDeps,
+    _fenced,
     dashboard_toolset,
     in_profile,
     open_model,
@@ -207,7 +208,7 @@ _REPORT_WRITERS = ("edit_report", "set_report")
 
 #: What an agent that writes reports is told while a standalone report is open.
 REPORT_OPEN = """\
-The open asset is the report {title!r}: a document of headings, prose and node
+The open asset is a report: a document of headings, prose and node
 outputs, with no tile grid. You are editing this report, not a dashboard. A
 chart or table you add gets a block at the end of the report; move it and write
 about it with {writer}. Data sources and transforms stay off the page. Never
@@ -233,7 +234,8 @@ def asset_instructions(ops: DashboardOps, *, writer: str = "edit_report") -> str
     parts: list[str] = []
     current = open_model(ops)
     if current is not None and current.kind == REPORT_KIND:
-        parts.append(REPORT_OPEN.format(title=current.title, writer=writer))
+        parts.append(REPORT_OPEN.format(writer=writer))
+        parts.append(_fenced("The report's title", current.title))
     insert = getattr(ops, "report_insert", None)
     if insert is not None:
         parts.append(REPORT_INSERT.format(index=insert.index, writer=writer))
@@ -550,8 +552,9 @@ def create_explore_agent(
         current = open_model(ctx.deps.ops)
         if current is None:
             return ""
+        title = _fenced(f"The open {current.kind}'s title", current.title)
         if current.kind == CHAT_KIND:
-            return f"The open chat is {current.title!r}.\n{scope_instructions(ctx.deps.scope)}".strip()
-        return f"The open {current.kind} is {current.title!r}. Explore is read-only."
+            return f"A chat is open.\n{title}\n{scope_instructions(ctx.deps.scope)}".strip()
+        return f"A {current.kind} is open. Explore is read-only.\n{title}"
 
     return agent

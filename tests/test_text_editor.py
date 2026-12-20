@@ -142,7 +142,10 @@ class TestRenderMarkdownHtml:
 
     def test_images_only_when_asked(self):
         assert render_markdown_html("![a <b>](https://x.test/a.png)") == "<p>a &lt;b&gt;</p>\n"
-        assert "<img" in render_markdown_html("![a](https://x.test/a.png)", images=True)
+        assert "<img" in render_markdown_html("![a](/files/a.png)", images=True)
+        # Another site's image could carry what the text says in its URL: it is a link.
+        shown = render_markdown_html("![a](https://x.test/a.png)", images=True)
+        assert "<img" not in shown and 'href="https://x.test/a.png"' in shown
 
     def test_unsafe_links_stay_text(self):
         for url in ("javascript:alert(1)", "vbscript:x", "data:text/html,x"):

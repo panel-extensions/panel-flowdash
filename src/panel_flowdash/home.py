@@ -294,13 +294,19 @@ def note_on_chat(editor: FlowDash, key: str, value: t.Any) -> bool:
 
 def scope_instructions(chips: t.Sequence[DataChip]) -> str:
     """Tell the Explore agent which data the open chat is about, if it is scoped."""
+    from panel_flowdash.agent.tools import _fenced
+
     if not chips:
         return ""
     names = ", ".join(
         f"{chip.label!r} (id {chip.id!r}{f', in {chip.group!r}' if chip.group else ''})"
         for chip in chips
     )
-    return f"This chat is about this data only: {names}. Answer from it and no other data."
+    # Labels can come from table names people uploaded.
+    return (
+        "This chat is about the data listed below only. Answer from it and no other data.\n"
+        + _fenced("The list of data", names)
+    )
 
 
 def chat_title(question: str, limit: int = CHAT_TITLE_LENGTH) -> str:

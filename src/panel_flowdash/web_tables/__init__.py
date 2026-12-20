@@ -103,14 +103,17 @@ class WebTables:
             raise ValueError("Enter a URL or search terms.")
         fetcher = Fetcher(config["allow"], config["deny"])
         count = max(1, min(10, max_results))
-        if refresh or re.match(r"^https?://", query, re.I):
+        direct = bool(refresh or re.match(r"^https?://", query, re.I))
+        if not direct and provider == "url":
+            raise ValueError("Enter an HTTP or HTTPS URL.")
+        # Every request leaving the server counts, so a URL cannot carry data out without limit.
+        # An editor reloading a saved table's own URL does not.
+        if not refresh and not self.ledger.reserve_request(USAGE, config["monthly_limit"]):
+            raise PermissionError("Monthly web search limit reached.")
+        if direct:
             urls = [query]
             query = ""
         else:
-            if provider == "url":
-                raise ValueError("Enter an HTTP or HTTPS URL.")
-            if not self.ledger.reserve_request(USAGE, config["monthly_limit"]):
-                raise PermissionError("Monthly web search limit reached.")
             try:
                 if provider == "custom":
                     urls = list(islice(self.custom(query, count), 5))
