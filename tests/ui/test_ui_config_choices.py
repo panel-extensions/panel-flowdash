@@ -6,7 +6,7 @@ from panel.tests.util import wait_until
 
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
-from tests.test_config_choices import COMPONENTS
+from tests.test_config_choices import COMPONENTS, rejected_secret_editor
 from tests.ui.util import serve_component
 
 pytest.importorskip("playwright")
@@ -19,6 +19,17 @@ pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference alrea
 
 def _node(page, instance_id):
     return page.locator(f".react-flow__node[data-id='{instance_id}']")
+
+
+def test_rejected_secret_shows_a_notice_without_either_value(page):
+    editor, node = rejected_secret_editor()
+    serve_component(page, editor)
+    _node(page, node).click()
+    alert = page.locator(".fd-config-rejected")
+    expect(alert).to_contain_text("saved value is invalid", timeout=8000)
+    expect(alert).not_to_contain_text("12345")
+    expect(alert).not_to_contain_text("live-value")
+    expect(page.get_by_role("textbox", name="Credential")).to_have_count(0)
 
 
 def test_a_column_field_offers_the_columns_of_its_input(page):

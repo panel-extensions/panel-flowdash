@@ -10,6 +10,76 @@ from panel_flowdash import (
     build_component_spec,
     register,
 )
+from panel_flowdash.component_spec import parameter_patch
+from panel_flowdash.text_components import MultilineText
+
+
+@pytest.mark.parametrize(
+    "descriptor",
+    [
+        param.Path(),
+        param.Filename(),
+        param.Foldername(),
+        param.FileSelector(),
+        param.DataFrame(),
+        param.Array(),
+        param.Callable(),
+        param.ClassSelector(class_=object, is_instance=False),
+        param.Event(),
+    ],
+    ids=lambda p: type(p).__name__,
+)
+def test_wire_patch_refuses_unsafe_descriptors_without_native_validation(descriptor, monkeypatch):
+    class Config(param.Parameterized):
+        field = descriptor
+        text = param.String()
+
+    def unexpected(*args):
+        pytest.fail("Unsafe descriptor reached native validation")
+
+    monkeypatch.setattr("panel_flowdash.component_spec.validate_native", unexpected)
+    state = Config()
+    for owner, apply in [(Config, False), (state, True)]:
+        with pytest.raises(param.ValidationError) as error:
+            parameter_patch(owner, {"field": "missing", "text": "changed"}, apply=apply)
+        assert [e["loc"] for e in error.value.errors] == [("field",)]
+    assert state.text == ""
+
+
+def test_custom_patch_redacts_sibling_secrets_on_rollback():
+    class Config(param.Parameterized):
+        text = MultilineText()
+        credential = param.String(default="private-value", secret=True)
+
+    state = Config()
+
+    def reject(event):
+        raise ValueError(f"Rejected with {state.credential}")
+
+    state.param.watch(reject, "text")
+    with pytest.raises(param.ValidationError) as error:
+        parameter_patch(state, {"text": "changed"}, apply=True)
+    assert state.text == ""
+    assert state.credential not in str(error.value)
+    assert error.value.__cause__ is None
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_custom_patch_checks_immutable_fields_against_the_current_value(apply):
+    class Config(param.Parameterized):
+        fixed = MultilineText(default="initial", constant=True)
+        output = MultilineText(default="result", readonly=True)
+
+    state = Config(fixed="chosen")
+    parameter_patch(Config, {"output": "result", "fixed": "chosen"})
+    parameter_patch(state, {"output": "result", "fixed": "chosen"}, apply=apply)
+    with pytest.raises(param.ValidationError) as error:
+        parameter_patch(state, {"output": "other", "fixed": "initial"}, apply=apply)
+    assert {e["path"]: e["code"] for e in error.value.errors} == {
+        "output": "readonly",
+        "fixed": "constant",
+    }
+    assert state.fixed == "chosen" and state.output == "result"
 
 
 def make_entry(app, *, component_id="test/comp"):

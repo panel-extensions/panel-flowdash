@@ -11,7 +11,7 @@ import param
 
 from panel_flowdash.asset_store import legacy_selection_edge
 from panel_flowdash.component_aliases import component_aliases
-from panel_flowdash.component_spec import ComponentSpec, parameter_patch, validate_native
+from panel_flowdash.component_spec import ComponentSpec, parameter_patch
 from panel_flowdash.dataflow_engine import _is_list_port, connection_type
 from panel_flowdash.input_literals import check_literal, explain
 from panel_flowdash.port_types import conversion
@@ -64,15 +64,6 @@ def _suggest(name: str, options: t.Iterable[str]) -> str:
     if options and len(options) <= 12:
         return f" Available: {', '.join(options)}."
     return ""
-
-
-def _check_value(p: param.Parameter, value) -> str | None:
-    """Check a single native value bound to a dashboard parameter."""
-    try:
-        validate_native(p, value)
-    except (TypeError, ValueError) as exc:
-        return "Invalid secret value." if p.secret else error_text(exc)
-    return None
 
 
 def _field_errors(owner, exc: param.ValidationError) -> list[Issue]:

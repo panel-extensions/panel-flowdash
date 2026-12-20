@@ -14,6 +14,7 @@ from typing import Any
 import param
 from panel.viewable import Viewable, Viewer
 from param._jsonschema import parameter_from_schema
+from param.parameterized import Comparator
 from param.serializer import UnsafeserializableException
 
 from panel_flowdash.port_types import conversion, convert_value
@@ -28,7 +29,12 @@ def validate_native(p: param.Parameter, value: Any) -> None:
     """Check a Python value (e.g. a callback or live table) without deserializing it."""
     # Bind a copy with the current bounds, without running the owner's constructor or watchers.
     name = p.name or "value"
-    cls = type("Input", (param.Parameterized,), {name: copy.copy(p)})
+    owner = p.owner if isinstance(p.owner, type) else type(p.owner)
+    cls = type(
+        owner.__name__ if p.owner is not None else "Input",
+        (param.Parameterized,),
+        {name: copy.copy(p)},
+    )
     cls(**{name: value})
 
 
@@ -42,8 +48,8 @@ def parameter_patch(owner, values: dict, *, apply=False, subset=None) -> None:
             owner.param.deserialize_parameters(values, mode="dict", subset=allowed)
         return
     except UnsafeserializableException:
-        # Param rejects custom descriptors (e.g. MultilineText) before checking
-        # any fields. Check them as native values, never with an unsafe loader.
+        # Param checks the whole subset before validating any values. Retry
+        # per field to report every refusal and handle custom text fields.
         pass
 
     errors = []
@@ -59,7 +65,32 @@ def parameter_patch(owner, values: dict, *, apply=False, subset=None) -> None:
             errors.extend(exc.errors)
         except UnsafeserializableException:
             p = owner.param[key]
+            # Only direct String subclasses (e.g. MultilineText) take plain text.
+            # Never run a refused path, file or other descriptor's native validator.
+            if type(p).__bases__ != (param.String,) or (
+                value is not None and type(value) is not str
+            ):
+                errors.append(
+                    {
+                        "loc": (key,),
+                        "reason": f"Cannot load {type(p).__name__} from this value.",
+                        "code": "type_error",
+                    }
+                )
+                continue
             if p.secret and value == "***":
+                continue
+            if p.readonly or (not isinstance(owner, type) and p.constant):
+                current = p.default if isinstance(owner, type) else getattr(owner, key)
+                if not Comparator.is_equal(value, current):
+                    code = "readonly" if p.readonly else "constant"
+                    errors.append(
+                        {
+                            "loc": (key,),
+                            "reason": f"Cannot change a {code} parameter.",
+                            "code": code,
+                        }
+                    )
                 continue
             try:
                 validate_native(p, value)
@@ -77,10 +108,10 @@ def parameter_patch(owner, values: dict, *, apply=False, subset=None) -> None:
     except Exception as exc:
         with param.discard_events(owner):
             owner.param.update(before)
-        if any(owner.param[k].secret for k in parsed):
+        if any(p.secret for p in owner.param.objects("existing").values()):
             raise param.ValidationError([{"reason": "Invalid secret value."}]) from None
         if isinstance(exc, (TypeError, ValueError)):
-            raise param.ValidationError([{"reason": error_text(exc)}]) from exc
+            raise param.ValidationError([{"reason": error_text(exc)}]) from None
         raise
 
 
@@ -343,9 +374,13 @@ def config_json_schema(cls: type[param.Parameterized] | None) -> dict[str, Any] 
 
 def config_value(parameter: param.Parameter, value: Any) -> Any:
     """Return *value* in the form *parameter* takes, e.g. a list read from JSON as a tuple."""
-    if isinstance(
-        parameter, (param.Date, param.CalendarDate, param.DateRange, param.CalendarDateRange)
-    ) and isinstance(value, (str, list)):
+    if (
+        parameter.owner is not None
+        and isinstance(
+            parameter, (param.Date, param.CalendarDate, param.DateRange, param.CalendarDateRange)
+        )
+        and isinstance(value, (str, list, tuple))
+    ):
         return parameter.owner.param.deserialize_value(parameter.name, value, mode="dict")
     if isinstance(parameter, param.Tuple) and isinstance(value, list):
         return tuple(value)
@@ -378,22 +413,37 @@ def _schema_type(prop: dict[str, Any]) -> tuple[str | None, bool]:
     return (kinds if isinstance(kinds, str) else None), nullable
 
 
+def _enum_choices(prop: dict[str, Any]) -> dict[str, Any]:
+    """Collapse a union only when every branch lists literal choices."""
+    choices = []
+    for branch in prop.get("anyOf", []):
+        if not isinstance(branch, dict) or branch == {"const": "***"}:
+            return prop
+        if "const" in branch:
+            choices.append(branch["const"])
+        elif isinstance(branch.get("enum"), list):
+            choices.extend(branch["enum"])
+        elif branch.get("type") == "null":
+            choices.append(None)
+        else:
+            return prop
+    return {**prop, "enum": choices} if choices else prop
+
+
 def _param_from_schema(prop: dict[str, Any]) -> param.Parameter:
     """Use Param's inverse mapping, allowing tool arguments to start unset."""
     default = prop.get("default")
     try:
-        options = prop.get("anyOf")
-        if options and all(
-            isinstance(o, dict) and ("const" in o or o.get("type") == "null") for o in options
-        ):
-            prop = {**prop, "enum": [o.get("const") for o in options]}
+        prop = _enum_choices(prop)
+        if isinstance(prop.get("items"), dict):
+            prop = {**prop, "items": _enum_choices(prop["items"])}
         cls, kwargs = parameter_from_schema(prop)
         if cls is param.ListSelector and "default" not in prop and not kwargs.get("allow_None"):
             default = kwargs["default"] = []
         if cls is param.Tuple and "prefixItems" in prop:
             # Pydantic tuple defaults are already JSON lists in a node's data.
             cls = param.List
-            kwargs.pop("length")
+            kwargs.pop("length", None)
             kwargs["default"] = default
         if cls is param.List and isinstance(default, tuple):
             cls = param.Tuple

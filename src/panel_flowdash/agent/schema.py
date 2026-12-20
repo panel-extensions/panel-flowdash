@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import typing as t
 from collections import defaultdict
+from urllib.parse import quote
 
 import param
 
@@ -39,36 +40,41 @@ _PORT_REF = r"^[A-Za-z_][A-Za-z0-9_-]*(\.[^.]+)?$"
 _EXTENSIONS = {"^x-": {}}
 
 
-def _parameter_schema(p: param.Parameter) -> dict[str, t.Any]:
-    schema = p.schema()
-    schema["x-flowdash-type"] = type(p).__name__
-    if (p.metadata or {}).get("flowdash", {}).get("agent") is False:
-        schema["x-flowdash-hidden"] = True
-    return schema
-
-
-def _class_properties(cls: type[param.Parameterized]) -> dict[str, dict[str, t.Any]]:
-    return {
-        name: _parameter_schema(p)
-        for name, p in cls.param.objects("existing").items()
-        if name != "name" and p.serializable
-    }
+def _class_schema(cls: type[param.Parameterized], scope: str, names=None) -> dict[str, t.Any]:
+    params = cls.param.objects("existing")
+    if names is None:
+        names = [name for name in params if name != "name"]
+    document = cls.param.schema(mode="dict", safe=False, subset=names, properties_only=False)
+    properties = document["properties"]
+    for name, schema in properties.items():
+        p = params[name]
+        schema["x-flowdash-type"] = type(p).__name__
+        if (p.metadata or {}).get("flowdash", {}).get("agent") is False:
+            schema["x-flowdash-hidden"] = True
+    result = {"type": "object", "properties": properties}
+    if "$defs" in document:
+        # A local schema resource keeps Param's recursive refs relative to
+        # this class even when two components define types with the same name.
+        result["$id"] = f"{SCHEMA_ID}/{quote(scope, safe='')}"
+        result["$defs"] = document["$defs"]
+    return result
 
 
 def config_schema(spec: ComponentSpec) -> dict[str, t.Any]:
     """Return the JSON Schema of a component's ``config`` mapping."""
-    properties: dict[str, dict[str, t.Any]] = {}
     state = spec.config_state_class
+    if state is None:
+        schema = {"type": "object", "properties": {}}
+    else:
+        schema = _class_schema(state, f"config/{spec.component_id}", [f.name for f in spec.config])
     for field in spec.config:
-        p = state.param.objects("existing").get(field.name) if state is not None else None
-        if p is not None:
-            properties[field.name] = _parameter_schema(p)
-        else:
+        if state is None or field.name not in state.param:
             entry: dict[str, t.Any] = {"title": field.label or field.name}
             if field.default is not None:
                 entry["default"] = copy.deepcopy(field.default)
-            properties[field.name] = entry
-    return {"type": "object", "properties": properties, "additionalProperties": False}
+            schema["properties"][field.name] = entry
+    schema["additionalProperties"] = False
+    return schema
 
 
 def inputs_schema(spec: ComponentSpec) -> dict[str, t.Any]:
@@ -155,14 +161,14 @@ def _tile_schema(names: dict[str, t.Any], *, framed: bool = True) -> dict[str, t
 def _transform_schema() -> dict[str, t.Any]:
     steps = []
     for op, cls in sorted(TRANSFORMS.items()):
-        properties = {"op": {"const": op}, **_class_properties(cls)}
+        schema = _class_schema(cls, f"transform/{op}")
+        schema["properties"] = {"op": {"const": op}, **schema["properties"]}
         steps.append(
             {
                 "title": cls.label or op,
                 "description": " ".join((cls.__doc__ or "").split()),
-                "type": "object",
+                **schema,
                 "required": ["op"],
-                "properties": properties,
                 "additionalProperties": False,
             }
         )
@@ -287,7 +293,6 @@ def dashboard_schema(
     )
     names = {"type": "string", "pattern": NAME_PATTERN.pattern}
     tile = _tile_schema(names)
-    settings = _class_properties(settings_class)
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": SCHEMA_ID,
@@ -299,7 +304,7 @@ def dashboard_schema(
         "properties": {
             "flowdash": {"const": FORMAT_VERSION},
             "title": {"type": "string"},
-            "settings": {"type": "object", "properties": settings},
+            "settings": _class_schema(settings_class, "settings"),
             "parameters": {
                 "type": "object",
                 "propertyNames": {"type": "string", "pattern": PARAMETER_NAME.pattern},

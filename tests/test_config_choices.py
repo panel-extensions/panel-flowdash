@@ -14,9 +14,9 @@ from panel.viewable import Viewer
 
 from panel_flowdash import Choices, columns_of, port_types, register, register_port_type
 from panel_flowdash.agent import DashboardOps, OperationError
-from panel_flowdash.agent.schema import config_schema
+from panel_flowdash.agent.schema import config_schema, dashboard_schema
 from panel_flowdash.asset_store import AssetModel
-from panel_flowdash.component_spec import build_component_spec
+from panel_flowdash.component_spec import build_component_spec, config_value
 from panel_flowdash.config_choices import compute_choices, node_choices
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.registry import RegistryEntry
@@ -595,6 +595,7 @@ class TestSchemaTypes:
     def test_agent_schema_round_trips_parameter_constraints(self):
         class Params(param.Parameterized):
             span = param.Range(default=(1, 3), bounds=(0, 10))
+            day = param.Date(default=dt.date(2025, 1, 2))
             dates = param.DateRange(default=None, allow_None=True)
             alpha = param.Magnitude(default=0.5)
             mode = param.Selector(default="a", objects=["a", "b"], allow_None=True)
@@ -616,6 +617,8 @@ class TestSchemaTypes:
         _, cls = self._state(schema)
         p = cls.param
         assert isinstance(p.span, param.Range) and p.span.bounds == (0, 10)
+        assert props["day"]["default"] == "2025-01-02"
+        assert p.day.default == dt.date(2025, 1, 2)
         assert isinstance(p.dates, param.DateRange) and p.dates.allow_None
         assert p.alpha.bounds == (0, 1)
         assert p.mode.objects == ["a", "b"] and p.mode.allow_None
@@ -624,6 +627,41 @@ class TestSchemaTypes:
         assert p.labels.bounds == (0, 2) and p.labels.item_type is str
         assert p.output.readonly and p.credential.secret
         assert cls().span == (1, 3)
+
+    def test_recursive_config_refs_resolve_in_the_component_and_dashboard(self):
+        jsonschema = pytest.importorskip("jsonschema")
+
+        class TreeNode(param.Parameterized):
+            value = param.Integer()
+
+        TreeNode.param.add_parameter("child", param.ClassSelector(class_=TreeNode))
+
+        class Config(param.Parameterized):
+            tree = param.ClassSelector(class_=TreeNode)
+
+        spec, _ = self._state(Config)
+        config = {"tree": {"child": {"value": 2}}}
+        doc = {"flowdash": 1, "nodes": {"n": {"component": "Demo/schema", "config": config}}}
+        for schema, data in [
+            (config_schema(spec), config),
+            (dashboard_schema({"Demo/schema": spec}), doc),
+        ]:
+            validator = jsonschema.Draft202012Validator(schema)
+            validator.validate(data)
+            config["tree"]["child"]["value"] = "wrong"
+            assert not validator.is_valid(data)
+            config["tree"]["child"]["value"] = 2
+
+    def test_config_value_converts_date_tuples_and_handles_unbound_parameters(self):
+        class Config(param.Parameterized):
+            dates = param.DateRange(default=None)
+
+        dates = ("2025-01-01", "2025-01-02")
+        assert config_value(Config.param.dates, dates) == (
+            dt.date(2025, 1, 1),
+            dt.date(2025, 1, 2),
+        )
+        assert config_value(param.Date(), dates[0]) == dates[0]
 
     def test_json_schema_declares_choices(self):
         spec, _ = self._state(
@@ -674,6 +712,24 @@ class TestSchemaTypes:
         )
         assert cls.param.mode.objects == ["a", "b"]
         assert cls.param.mode.allow_None
+
+    def test_mixed_and_nullable_enum_branches_are_choices(self):
+        options = [{"enum": ["b", "c"]}, {"type": "null"}]
+        _, cls = self._state(
+            {
+                "mode": {"anyOf": [{"const": "a"}, *options]},
+                "tags": {"type": "array", "items": {"anyOf": options}},
+                "pair": {
+                    "type": "array",
+                    "prefixItems": [{"type": "integer"}, {"type": "string"}],
+                },
+            }
+        )
+        assert isinstance(cls.param.mode, param.Selector) and cls.param.mode.allow_None
+        assert cls.param.mode.objects == ["a", "b", "c"]
+        assert isinstance(cls.param.tags, param.ListSelector)
+        assert cls.param.tags.objects == ["b", "c", None]
+        assert isinstance(cls.param.pair, param.List)
 
     def test_json_schema_enums_with_null_and_arrays_of_enums(self):
         _, cls = self._state(
@@ -845,7 +901,34 @@ class Modes(Viewer):
         return self.mode
 
 
+class SecretConfig(param.Parameterized):
+    credential = param.String(default="live-value", secret=True)
+
+
+@register(page=False, component=True, config_schema=SecretConfig)
+def protected_app(config):
+    return "protected"
+
+
+def rejected_secret_editor():
+    editor = FlowDash(
+        {"Demo/protected": protected_app}, notifications=False, include_builtin_components=False
+    )
+    node = editor.add_component("Demo/protected", config={"credential": 12345})
+    return editor, node
+
+
 class TestSavedConfig:
+    async def test_rejected_secrets_are_not_retained_or_displayed(self):
+        editor, node = rejected_secret_editor()
+        state = editor.graph.get_config_state(node)
+        assert editor._rejected_config[node] == {"credential": "***"}
+        assert state.credential == "live-value"
+        alert = editor._inspector._rejected_alert(node, state)
+        assert "Credential" in alert.object
+        assert "12345" not in alert.object and state.credential not in alert.object
+        editor.dispose()
+
     def _reload(self, editor):
         data = json.loads(json.dumps(editor.to_model().to_dict()))
         reloaded = FlowDash(

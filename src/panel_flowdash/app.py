@@ -929,6 +929,7 @@ class FlowDashApp(Viewer):
 
     auth_config = param.ClassSelector(
         class_=AuthConfig,
+        serializable=False,
         doc="""
         Project-level authorization configuration controlling group discovery,
         the admin groups and the default access policy.""",

@@ -4526,7 +4526,9 @@ class FlowDash(Viewer):
                     _restore_config_value(config_state, key, value)
                 except Exception as exc:
                     logger.warning("Saved config '%s' rejected on %s: %s", key, instance_id, exc)
-                    self._rejected_config.setdefault(instance_id, {})[key] = value
+                    self._rejected_config.setdefault(instance_id, {})[key] = (
+                        "***" if config_state.param[key].secret else value
+                    )
         return {
             name: getattr(config_state, name)
             for name, p in config_state.param.objects("existing").items()
@@ -8191,7 +8193,7 @@ class FlowDash(Viewer):
 
         Raises as :meth:`bind_parameters` does.
         """
-        from panel_flowdash.agent.validation import _check_value
+        from panel_flowdash.agent.validation import _check_values
         from panel_flowdash.agent.yaml_format import node_names
         from panel_flowdash.config_check import CHECK_TIMEOUT, check_node_sync, node_config
 
@@ -8213,10 +8215,14 @@ class FlowDash(Viewer):
             if node_config(self, parameter.node, spec).get(key) == config[key]:
                 continue
             state = self._dataflow_graph.get_config_state(parameter.node)
-            p = state.param.objects("existing").get(key) if state is not None else None
-            if p is not None and (reason := _check_value(p, config[key])):
+            if (
+                state is not None
+                and key in state.param
+                and (issues := _check_values(state, {key: config[key]}))
+            ):
                 raise ParameterError(
-                    f"parameters.{name}", f"{names[parameter.node]}.{parameter.field}: {reason}"
+                    f"parameters.{name}",
+                    f"{names[parameter.node]}.{parameter.field}: {issues[0].message}",
                 )
             patches.setdefault(parameter.node, {})[key] = copy.deepcopy(config[key])
             owners[(parameter.node, key)] = name
