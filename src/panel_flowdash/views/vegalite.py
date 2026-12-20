@@ -45,6 +45,7 @@ from panel_flowdash.views.chart_design import (
     drawn as drawn_chart,
     field_column,
     label_channels,
+    live_caption,
     vega_field,
 )
 
@@ -1486,6 +1487,7 @@ class VegaLite(ChartView):
                 self.highlight_fallback = _highlight_spec(full_spec, drawn_frame.columns)
             if not (self._truncated and self.highlight_fallback):
                 _filter_spec(full_spec)
+                live_caption(full_spec)
         if is_geodataframe(native):
             features = geometry_to_geojson(native, clockwise=True)["features"]
             encoded = {**full_spec, "data": {"values": features}}

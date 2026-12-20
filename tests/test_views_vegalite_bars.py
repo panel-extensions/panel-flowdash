@@ -64,7 +64,11 @@ def rendered(spec, rows, field="state"):
     chart = {**spec, "data": {"values": records(rows)}, "width": 600, "height": 400}
     chart["encoding"] = {**chart["encoding"], "tooltip": tooltip}
     scene = vl.vegalite_to_scenegraph(chart)["scenegraph"]
-    (marks,) = [g["items"] for g in scene["items"][0]["items"] if g["role"] == "mark"]
+    (marks,) = [
+        g["items"]
+        for g in scene["items"][0]["items"]
+        if g["role"] == "mark" and g["marktype"] == "rect"
+    ]
     marks = sorted(marks, key=lambda mark: mark[channel])
     return [mark["description"].split(f"{field}: ", 1)[-1].split(";")[0] for mark in marks]
 
@@ -333,7 +337,11 @@ def test_a_folded_null_category_counts_as_a_bar(frame, aggregate):
 def mark_count(spec, rows):
     chart = {**spec, "data": {"values": records(rows)}, "width": 600, "height": 400}
     scene = vl.vegalite_to_scenegraph(chart)["scenegraph"]
-    (marks,) = [g["items"] for g in scene["items"][0]["items"] if g["role"] == "mark"]
+    (marks,) = [
+        g["items"]
+        for g in scene["items"][0]["items"]
+        if g["role"] == "mark" and g["marktype"] == "rect"
+    ]
     return len(marks)
 
 
@@ -511,7 +519,11 @@ class TestLinkedSelections:
         }
         chart = {**view._pane.object, "datasets": datasets, "width": 600, "height": 400}
         scene = vl.vegalite_to_scenegraph(chart)["scenegraph"]
-        layers = [g["items"] for g in scene["items"][0]["items"] if g["role"] == "mark"]
+        layers = [
+            g["items"]
+            for g in scene["items"][0]["items"]
+            if g["role"] == "mark" and g["marktype"] == "rect"
+        ]
         return [
             sorted(m["description"].split("state: ", 1)[1].split(";")[0] for m in layer)
             for layer in layers
@@ -557,7 +569,11 @@ class TestLinkedSelections:
         if view._pane.filters is not None:
             chart["datasets"] = datasets
         scene = vl.vegalite_to_scenegraph(chart)["scenegraph"]
-        layers = [g["items"] for g in scene["items"][0]["items"] if g["role"] == "mark"]
+        layers = [
+            g["items"]
+            for g in scene["items"][0]["items"]
+            if g["role"] == "mark" and g["marktype"] == "rect"
+        ]
         return [
             sorted(m["description"].split("state: ", 1)[1].split(";")[0] for m in layer)
             for layer in layers
@@ -648,3 +664,141 @@ class TestPeerFilters:
             for key, values in data.items()
         }
         assert drawn == sorted(rendered(spec, pd.DataFrame(kept)), key=str)
+
+
+def descriptions(spec, rows):
+    """The descriptions of the bars Vega-Lite draws for *spec* as it stands, tooltip included."""
+    chart = {**spec, "data": {"values": records(rows)}, "width": 600, "height": 400}
+    scene = vl.vegalite_to_scenegraph(chart)["scenegraph"]
+    (marks,) = [g["items"] for g in scene["items"][0]["items"] if g["role"] == "mark"]
+    return sorted(mark["description"] for mark in marks)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_an_explicit_null_sort_keeps_the_first_rows_bars(frame, reverse):
+    names = [f"S{i:02d}" for i in range(22)]
+    rows = frame({"state": names[::-1] if reverse else names, "rate": [1.0] * 22})
+    spec = mean_bar(sort=None)
+    plain = rendered(spec, rows)
+    assert plain[0] == ("S21" if reverse else "S00")
+    assert drawn_bars(spec, rows) == plain[:TOP_CATEGORIES]
+    folded = mean_bar("sum", sort=None)
+    assert folded_bars(folded, rows) == [*plain[: TOP_CATEGORIES - 1], OTHER]
+
+
+@pytest.mark.parametrize("reverse", [True, {"expr": "true"}])
+def test_a_reversed_category_scale_leaves_a_non_additive_chart_whole(frame, reverse):
+    rows = states(frame)
+    spec = mean_bar(sort="-y", scale={"reverse": reverse})
+    assert top_categories(spec, rows) == (spec, rows)
+    assert bars_drawn(spec, rows) == 22
+    (note,) = chart_notes(spec, rows)
+    assert "more bars than can be read" in note
+
+
+def test_a_category_scale_domain_leaves_the_chart_whole(frame):
+    rows = states(frame)
+    for aggregate in ("mean", "sum"):
+        spec = mean_bar(aggregate, scale={"domain": ["S00", "S01"]})
+        assert top_categories(spec, rows) == (spec, rows)
+        assert bars_drawn(spec, rows) is None
+
+
+def rising(frame):
+    """S00 to S21 with rates 1 to 22."""
+    return frame(
+        {"state": [f"S{i:02d}" for i in range(22)], "rate": [float(i + 1) for i in range(22)]}
+    )
+
+
+@pytest.mark.parametrize(
+    "channels",
+    [
+        {"tooltip": [{"field": "state", "type": "nominal"}]},
+        {"tooltip": {"field": "state", "type": "nominal"}},
+        {"color": {"field": "state", "type": "nominal"}},
+        {
+            "tooltip": [
+                {"field": "state", "type": "nominal"},
+                {"field": "rate", "type": "quantitative"},
+            ]
+        },
+    ],
+    ids=["tooltip-list", "tooltip", "color", "tooltip-measure"],
+)
+def test_every_channel_of_the_category_draws_one_other_bar(frame, channels):
+    spec = bar({"field": "state", "type": "nominal"}, {"field": "rate", "type": "quantitative"})
+    spec["encoding"].update(channels)
+    rows = rising(frame)
+    capped, kept = drawn_chart(spec, rows)
+    drawn = descriptions(capped, kept)
+    assert len(drawn) == TOP_CATEGORIES
+    (other,) = [d for d in drawn if OTHER in d]
+    assert f"state: {OTHER};" in other and other.endswith(": 6")
+
+
+def test_a_raw_measure_tooltip_on_a_sum_leaves_the_chart_whole(frame):
+    spec = mean_bar("sum")
+    spec["encoding"]["tooltip"] = [{"field": "rate", "type": "quantitative"}]
+    rows = rising(frame)
+    assert top_categories(spec, rows) == (spec, rows)
+    assert "more bars than can be read" in chart_notes(spec, rows)[0]
+
+
+def test_the_other_label_is_never_a_category_name(frame):
+    names = [OTHER, *(f"S{i:02d}" for i in range(1, 21)), f"{OTHER} (3)"]
+    rows = frame({"state": names, "rate": [float(i + 1) for i in range(22)]})
+    spec = bar({"field": "state", "type": "nominal"}, {"field": "rate", "type": "quantitative"})
+    capped, kept = drawn_chart(spec, rows)
+    drawn = descriptions(capped, kept)
+    assert len(drawn) == TOP_CATEGORIES
+    others = sorted(d for d in drawn if d.startswith(f"state: {OTHER}"))
+    assert others == [
+        f"state: {OTHER} (3); Sum of rate: 22",
+        f"state: {OTHER} 2 (3); Sum of rate: 6",
+    ]
+
+
+class TestLiveCaption:
+    """A linked chart counts the bars it leaves out after its peer filters."""
+
+    def captions(self, view, filters=None, filter_mask=None):
+        datasets = {
+            "__flowdash_filters": [
+                dict(zip(filters, values, strict=True))
+                for values in zip(*filters.values(), strict=True)
+            ]
+            if filters
+            else [{"unit": 0, "active": False}],
+            "__flowdash_brushes": [{"unit": 0, "active": False}],
+            "__flowdash_shapes": [{"unit": 0, "mask": None, "filterMask": filter_mask}],
+        }
+        chart = {**view._pane.object, "datasets": datasets, "width": 600, "height": 400}
+        scene = vl.vegalite_to_scenegraph(chart)["scenegraph"]
+        groups = scene["items"][0]["items"]
+        texts = [g["items"] for g in groups if g["role"] == "mark" and g["marktype"] == "text"]
+        return [item["text"] for items in texts for item in items]
+
+    @pytest.mark.parametrize("title", [None, "Rates", {"text": "Rates", "subtitle": "Per state"}])
+    def test_the_static_caption_becomes_a_counted_one(self, title):
+        spec = mean_bar(sort="-y") | ({"title": title} if title else {})
+        view = VegaLite(data=states(pd.DataFrame), spec=spec)
+        assert view._pane.object.get("title") == title
+        assert self.captions(view) == ["2 more not shown"]
+
+    @pytest.mark.parametrize("how", ["predicate", "mask"])
+    @pytest.mark.parametrize(("keep", "caption"), [(1, []), (21, ["1 more not shown"]), (20, [])])
+    def test_a_peer_filter_recounts_the_bars_left_out(self, how, keep, caption):
+        rows = states(pd.DataFrame)
+        view = VegaLite(data=rows, spec=mean_bar(sort="-y"), filter_selections=True)
+        kept = [f"S{i:02d}" for i in range(keep)]
+        if how == "predicate":
+            peer = Selection((Predicate("state", "in", kept),), source="map")
+            view.__flowdash_apply_selections__([peer])
+            assert self.captions(view, view._pane.filters) == caption
+            view.__flowdash_apply_selections__([])
+            assert self.captions(view, view._pane.filters) == ["2 more not shown"]
+        else:
+            mask = [name in kept for name in rows["state"]]
+            assert self.captions(view, filter_mask=mask) == caption
+            assert self.captions(view) == ["2 more not shown"]
