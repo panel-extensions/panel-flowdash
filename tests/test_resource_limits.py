@@ -67,6 +67,11 @@ def _repeated_text(levels: int, size: int = 50_000) -> str:
     return text
 
 
+def _repeated_keys(size: int, mappings: int = 100) -> str:
+    """YAML whose *mappings* each use one long anchored string as their key."""
+    return f's: &s "{"x" * size}"\nm: [{", ".join(["{*s : 1}"] * mappings)}]\n'
+
+
 def _parquet(table, **options) -> bytes:
     import pyarrow.parquet as pq
 
@@ -213,6 +218,37 @@ class TestYAMLAliases:
         with pytest.raises(ProjectError, match="characters"):
             parse_project_data(_repeated_text(4), "flowdash.yaml")
 
+    def test_a_spec_whose_aliased_keys_repeat_too_much_text_is_refused(self):
+        with pytest.raises(SpecTextError, match="characters"):
+            parse_spec_yaml(_repeated_keys(MAX_ALIASED_CHARS // 100 + 1))
+
+    def test_a_project_file_whose_aliased_keys_repeat_too_much_text_is_refused(self):
+        with pytest.raises(ProjectError, match="characters"):
+            parse_project_data(_repeated_keys(MAX_ALIASED_CHARS // 100 + 1), "flowdash.yaml")
+
+    def test_a_spec_whose_aliased_binary_repeats_too_much_is_refused(self):
+        data = base64.b64encode(b"x" * (MAX_ALIASED_CHARS // 10 + 1)).decode()
+        text = f"b: &b !!binary {data}\nl1: [{', '.join(['*b'] * 10)}]\n"
+        with pytest.raises(SpecTextError, match="characters"):
+            parse_spec_yaml(text)
+
+    @pytest.mark.parametrize(
+        "key", ["[*s, *s]", "{k: *s}", "[*l]"], ids=["list", "mapping", "aliased-list"]
+    )
+    def test_a_spec_with_a_mapping_or_list_key_is_refused(self, key):
+        with pytest.raises(SpecTextError, match="keys must be text"):
+            parse_spec_yaml(f"s: &s xyz\nl: &l [1, 2]\n? {key}\n: 1\n")
+
+    def test_a_spec_with_aliased_keys_within_the_budget_is_read(self):
+        spec, _ = parse_spec_yaml(_repeated_keys(1000, mappings=3))
+        assert spec["m"] == [{"x" * 1000: 1}] * 3
+        data, _ = parse_project_data(_repeated_keys(1000, mappings=3))
+        assert data["m"] == [{"x" * 1000: 1}] * 3
+
+    def test_a_spec_may_use_numbers_and_dates_as_keys(self):
+        spec, _ = parse_spec_yaml("1: a\n2024-01-31: b\n2.5: c\n")
+        assert spec == {"1": "a", "2024-01-31": "b", "2.5": "c"}
+
     def test_aliased_text_within_the_budget_is_read(self):
         spec, _ = parse_spec_yaml(_repeated_text(1, size=1000))
         assert spec["l1"] == ["x" * 1000] * 10
@@ -272,6 +308,53 @@ class TestWebTableDecoding:
             _download("parquet", data)
         # The ten columns decode to 300 MB; read as dictionaries they hold a few hundred KB.
         assert pool.bytes_allocated() - before < 50_000_000
+
+    @pytest.mark.parametrize("kind", ["string_view", "binary_view"])
+    def test_a_parquet_whose_view_columns_expand_past_the_budget_is_refused_unread(self, kind):
+        import pyarrow as pa
+
+        value = self.TEXT if kind == "string_view" else self.TEXT.encode()
+        column = pa.array([value] * 1024, getattr(pa, kind)())
+        data = _parquet(pa.table({f"c{i}": column for i in range(10)}))
+        assert len(data) < 100_000
+        pool = pa.default_memory_pool()
+        before = pool.bytes_allocated()
+        with pytest.raises(ValueError, match="Parquet file too large"):
+            _download("parquet", data)
+        assert pool.bytes_allocated() - before < 50_000_000
+
+    @pytest.mark.parametrize("kind", ["string_view", "binary_view"])
+    def test_a_parquet_with_view_columns_is_read(self, kind):
+        import pyarrow as pa
+
+        values = ["a", None] if kind == "string_view" else [b"a", None]
+        frame = _download(
+            "parquet", _parquet(pa.table({"v": pa.array(values, getattr(pa, kind)())}))
+        )
+        assert frame["v"].tolist() == values
+
+    def test_a_parquet_whose_fixed_size_binary_expands_past_the_budget_is_refused_unread(
+        self, monkeypatch
+    ):
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        column = pa.array([self.TEXT.encode()] * 1024, pa.binary(len(self.TEXT)))
+        data = _parquet(pa.table({f"c{i}": column for i in range(10)}), compression="zstd")
+        assert len(data) < 100_000
+
+        def read_row_group(*args, **kwargs):
+            raise AssertionError("A fixed size column is read at its full size.")
+
+        monkeypatch.setattr(pq.ParquetFile, "read_row_group", read_row_group)
+        with pytest.raises(ValueError, match="Parquet file too large"):
+            _download("parquet", data)
+
+    def test_a_parquet_with_a_small_fixed_size_binary_column_is_read(self):
+        import pyarrow as pa
+
+        data = _parquet(pa.table({"id": pa.array([b"ab", b"cd"], pa.binary(2))}))
+        assert _download("parquet", data)["id"].tolist() == [b"ab", b"cd"]
 
     def test_a_parquet_with_too_many_columns_is_refused(self):
         import pyarrow as pa

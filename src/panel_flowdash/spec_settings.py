@@ -507,13 +507,14 @@ def _plain(value: t.Any) -> t.Any:
         nonlocal repeated, chars
         if depth > MAX_DEPTH:
             raise SpecTextError(f"The spec is nested deeper than {MAX_DEPTH} levels.")
-        if isinstance(value, (dict, list, str)):
-            # A mapping, list or text YAML read once is reached again only through an alias.
+        # A mapping, list, text or binary YAML read once is reached again only through an
+        # alias; text of one character may be one Python shares, and repeats nothing large.
+        if isinstance(value, (dict, list)) or (isinstance(value, (str, bytes)) and len(value) > 1):
             shared = shared or id(value) in seen
             seen.add(id(value))
         if shared:
             repeated += 1
-            if isinstance(value, str):
+            if isinstance(value, (str, bytes)):
                 chars += len(value)
             if repeated > MAX_ALIASED_VALUES:
                 raise SpecTextError(
@@ -524,7 +525,14 @@ def _plain(value: t.Any) -> t.Any:
                     f"The spec's aliases repeat more than {MAX_ALIASED_CHARS:,} characters."
                 )
         if isinstance(value, dict):
-            return {str(k): plain(v, depth + 1, shared) for k, v in value.items()}
+            result = {}
+            for k, v in value.items():
+                # A key is counted like a value, and a list or mapping key is never JSON.
+                key = plain(k, depth + 1, shared)
+                if key is not None and not isinstance(key, (str, int, float)):
+                    raise SpecTextError("The spec's keys must be text.")
+                result[str(key)] = plain(v, depth + 1, shared)
+            return result
         if isinstance(value, list):
             return [plain(v, depth + 1, shared) for v in value]
         if isinstance(value, bool) or value is None:
@@ -577,6 +585,9 @@ def parse_spec_yaml(text: str) -> tuple[dict, t.Any]:
         raise SpecTextError(f"Line {line}, column {column}: {problem}.", line, column) from exc
     except RecursionError:
         raise SpecTextError(f"The spec is nested deeper than {MAX_DEPTH} levels.") from None
+    except TypeError:
+        # ruamel cannot hash a list or mapping key that holds an alias.
+        raise SpecTextError("The spec's keys must be text.") from None
     if doc is None:
         return {}, None
     if not isinstance(doc, dict):

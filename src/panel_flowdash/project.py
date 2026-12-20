@@ -617,11 +617,10 @@ def _build(
         result: dict[Any, Any] = {}
         for key_node, value_node in node.value:
             # A mapping or list key is never text, and ruamel would build it without a budget.
-            key = (
-                constructor.construct_object(key_node, deep=True)
-                if isinstance(key_node, ScalarNode)
-                else None
-            )
+            key = None
+            if isinstance(key_node, ScalarNode):
+                budget.visit(key_node, len(path) + 1, shared)
+                key = constructor.construct_object(key_node, deep=True)
             if key is None or not isinstance(key, (str, int, float, bool)):
                 problems.append(_problem("Keys must be text.", source, *_mark(key_node), path))
                 continue

@@ -150,6 +150,12 @@ def _download(kind, body):
     schema = file.schema_arrow
     if any(pa.types.is_nested(field.type) for field in schema):
         raise ValueError("Expected a flat Parquet table")
+    # pyarrow reads a fixed size column at its full width even when it is dictionary-encoded.
+    fixed = sum(
+        field.type.byte_width for field in schema if pa.types.is_fixed_size_binary(field.type)
+    )
+    if fixed * meta.num_rows > MAX_DECODED_BYTES:
+        raise ValueError("Parquet file too large")
     # The footer's sizes are the file's own claims, and a dictionary-encoded column decodes
     # every cell to a copy of its entry, so text is read as dictionaries and what it would
     # decode to is counted before it is.
@@ -180,6 +186,8 @@ def _is_text(type_):
         or pa.types.is_large_string(type_)
         or pa.types.is_binary(type_)
         or pa.types.is_large_binary(type_)
+        or pa.types.is_string_view(type_)
+        or pa.types.is_binary_view(type_)
     )
 
 
