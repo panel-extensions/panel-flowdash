@@ -35,6 +35,8 @@ from panel_flowdash.schedules import (
     run_schedule,
 )
 
+pytestmark = pytest.mark.usefixtures("allow_local_endpoints")
+
 UTC = dt.UTC
 
 STATE = {"revenue": 120.0}

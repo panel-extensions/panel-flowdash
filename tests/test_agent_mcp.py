@@ -399,6 +399,7 @@ class TestFastMCPIntegration:
         assert get_mcp_check("demo") == check
 
 
+@pytest.mark.usefixtures("allow_local_endpoints")
 class TestRealMCPTransports:
     async def test_http_transport_sends_encrypted_bearer_token(self, tmp_path):
         pytest.importorskip("cryptography")

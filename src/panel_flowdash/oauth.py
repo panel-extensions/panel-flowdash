@@ -160,12 +160,16 @@ def session_url_prefix() -> str:
 
 
 def _is_loopback_host(host: str) -> bool:
+    host = host.strip().strip("[]").rstrip(".").lower()
     if host == "localhost" or host.endswith(".localhost"):
         return True
     try:
-        return ipaddress.ip_address(host).is_loopback
+        address = ipaddress.ip_address(host)
     except ValueError:
         return False
+    if address.version == 6 and address.ipv4_mapped:
+        address = address.ipv4_mapped
+    return address.is_loopback
 
 
 def allowed_endpoint(url: str | None, *, allow_loopback: bool) -> bool:

@@ -57,6 +57,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from panel_flowdash.auth import Identity, Permission, evaluate_permission
+from panel_flowdash.netguard import url_problem
 from panel_flowdash.project import (
     ProjectError,
     Section,
@@ -1204,6 +1205,8 @@ def _server_problems(section: Section, name: str, config: t.Any) -> list:
         url = config.get("url")
         if url_origin(url) is None:
             problems.append(section.problem((*path, "url"), "`url` is an http(s) URL."))
+        elif problem := url_problem(url):
+            problems.append(section.problem((*path, "url"), f"`url` {problem}"))
         has_auth = config.get("auth") is not None
         if has_auth:
             problems.extend(_check_oauth_config(section, (*path, "auth"), config.get("auth")))

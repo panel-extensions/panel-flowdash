@@ -159,6 +159,26 @@ def _find_oauth_reauth(exc: BaseException) -> t.Any:
     return find_reauthorization(exc)
 
 
+def _guarded_http_client(
+    headers: dict[str, str] | None = None,
+    timeout: t.Any = None,
+    auth: t.Any = None,
+    follow_redirects: bool = False,
+    **_: t.Any,
+) -> t.Any:
+    """Return the MCP SDK's client, reaching only the addresses :mod:`panel_flowdash.netguard` allows."""
+    import httpx2
+
+    from panel_flowdash.netguard import async_client
+
+    return async_client(
+        headers=headers,
+        timeout=timeout or httpx2.Timeout(30, read=300),
+        auth=auth,
+        follow_redirects=follow_redirects,
+    )
+
+
 def _create_raw_toolset(
     config: MCPServerConfig,
     *,
@@ -202,7 +222,12 @@ def _create_raw_toolset(
                 raise OAuthReauthRequired(f"{what} {config.name} to use its tools.")
             headers = {k: v for k, v in headers.items() if k.lower() != "authorization"}
             auth = oauth_manager.auth_for(config, user_key)
-        transport = StreamableHttpTransport(config.url, headers=headers or None, auth=auth)
+        transport = StreamableHttpTransport(
+            config.url,
+            headers=headers or None,
+            auth=auth,
+            httpx_client_factory=_guarded_http_client,
+        )
         return MCPToolset(
             transport,
             id=f"mcp_{config.name}",

@@ -36,6 +36,8 @@ from tests.test_mcp_oauth import (  # noqa: F401
     stored_tokens,
 )
 
+pytestmark = pytest.mark.usefixtures("allow_local_endpoints")
+
 
 @pytest.fixture(autouse=True)
 def _checks():
