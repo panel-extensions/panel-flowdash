@@ -21,6 +21,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
+from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.tokens import m
 
 if t.TYPE_CHECKING:
@@ -137,11 +138,13 @@ class _ChatDialog(Viewer):
         self.dialog.open = False
 
     def _fail(self, message: str):
-        self.status.param.update(object=message, visible=True, sx={"color": "error.main"})
+        self.status.param.update(
+            object=escape_markdown(message), visible=True, sx={"color": "error.main"}
+        )
 
     def _finished(self, model: AssetModel, message: str):
         self._done = model.asset_id
-        self.status.param.update(object=message, visible=True, sx={})
+        self.status.param.update(object=escape_markdown(message), visible=True, sx={})
         self.confirm.visible = False
         for widget in self._inputs():
             widget.disabled = True
@@ -313,7 +316,7 @@ class MakeDashboardDialog(_ChatDialog):
         chat = ops.dashboard.editor.dashboard
         self.title.value = chat.title if chat is not None else ""
         noun = _NOUNS[DASHBOARD_KIND] if DASHBOARD_KIND in kinds else _NOUNS[kinds[0]]
-        self.empty.object = f"This chat has no answers to make a {noun} from yet."
+        self.empty.object = f"This chat has no answers to make a {escape_markdown(noun)} from yet."
         self.empty.visible = not answers
         self.picked.visible = self.title.visible = bool(answers)
         # With one kind on there is nothing to pick.

@@ -9,6 +9,7 @@ from panel_flowdash import register, register_port_type
 from panel_flowdash.agent import DashboardOps, OperationError
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.transforms import apply_transform, parse_transform
+from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.transform_offer import bridge_kind, bridge_steps
 
 from .test_config_choices import port_types_restored  # noqa: F401
@@ -293,7 +294,9 @@ class TestBuiltinKPI:
         assert offer._confirm.disabled and "not a number" in offer._result.object
         offer._column.value = "nullable"
         offer._how.value = "last"
-        assert offer._result.object == "This gives <NA>, not a number the input can show."
+        assert offer._result.object == escape_markdown(
+            "This gives <NA>, not a number the input can show."
+        )
         offer._column.value = "capacity"
         offer._how.value = "sum"
         assert offer._result.object == "Gives 1,500.50"

@@ -448,7 +448,7 @@ class TestHeaderLayout:
             bar.refresh_label,
         ]
         assert bar.description.object == "What the plant produced today."
-        assert re.fullmatch(r"Refreshed \d\d:\d\d", bar.refresh_label.object)
+        assert re.fullmatch(r"Refreshed \d\d\\:\d\d", bar.refresh_label.object)
 
     async def test_both_layouts_share_the_actions(self, editor):
         editor.editable = False

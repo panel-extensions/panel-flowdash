@@ -106,7 +106,7 @@ def test_the_dialog_says_why_a_schedule_is_refused(tmp_path):
     assert dialog._message.visible and "at least one" in dialog._message.object
     dialog._subscribers.value = "a@example.com"
     dialog._time.value = "7 am"
-    assert dialog.save() is None and "HH:MM" in dialog._message.object
+    assert dialog.save() is None and "HH\\:MM" in dialog._message.object
     assert section._table.object == []
 
 

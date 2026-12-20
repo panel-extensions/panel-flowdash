@@ -23,6 +23,8 @@ import panel as pn
 import param
 from panel.widgets.base import CompositeWidget
 
+from panel_flowdash.ui.text import escape_markdown, text_typography
+
 FORMAT_WIDGET = "format"
 THRESHOLDS_WIDGET = "thresholds"
 
@@ -164,7 +166,7 @@ def _label(text: str, description: str | None) -> pn.Row:
         value=description or "", margin=(0, 0, 0, 4), visible=bool(description)
     )
     return pn.Row(
-        pn.ui.Typography(text, variant="caption", sx=_LABEL_SX, margin=(0, 0, 2, 0)),
+        text_typography(text, variant="caption", sx=_LABEL_SX, margin=(0, 0, 2, 0)),
         tooltip,
         margin=0,
     )
@@ -235,10 +237,12 @@ class FormatInput(CompositeWidget):
         problem = format_problem(spec)
         if problem:
             self._note.param.update(
-                object=problem, styles={"color": "var(--mui-palette-error-main)"}
+                object=escape_markdown(problem), styles={"color": "var(--mui-palette-error-main)"}
             )
         else:
-            self._note.param.update(object=f"Shows like {format_example(spec)}", styles={})
+            self._note.param.update(
+                object=escape_markdown(f"Shows like {format_example(spec)}"), styles={}
+            )
         self._note.visible = self._custom.visible
 
     def _picked(self, event):
@@ -305,7 +309,9 @@ class ThresholdsInput(CompositeWidget):
         )
         self._add.on_click(self._append)
         self.param.watch(self._on_value, "value")
-        self.param.watch(lambda event: setattr(self._label[0], "object", event.new or ""), "label")
+        self.param.watch(
+            lambda event: setattr(self._label[0], "object", escape_markdown(event.new)), "label"
+        )
         self._composite.margin = (5, 10)
         self._render()
 
@@ -360,7 +366,7 @@ class ThresholdsInput(CompositeWidget):
 
     def _unreadable(self, index: int, entry: t.Any) -> tuple[pn.Row]:
         """Show a stored entry that is no ``[limit, color]`` pair, so it can be removed."""
-        note = pn.ui.Typography(
+        note = text_typography(
             f"Can't read {entry!r}; the KPI ignores it.",
             variant="caption",
             sx=_LABEL_SX,

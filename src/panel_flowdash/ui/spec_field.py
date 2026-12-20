@@ -49,6 +49,7 @@ from panel_flowdash.spec_settings import (
     unrepresented_paths,
 )
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, CompiledJSComponent, stylesheet
+from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tokens import m
 from panel_flowdash.value_text import error_text
 
@@ -184,7 +185,7 @@ class SpecEditor(CompositeWidget):
         self._changed: list = []
         self._controls: dict[str, tuple[SpecSetting, t.Any]] = {}
         self._spans: dict = {}
-        self._label = pn.ui.Typography(
+        self._label = text_typography(
             self.label or "", variant="caption", sx=_CAPTION_SX, margin=0
         )
         self.mode_toggle = pn.ui.RadioButtonGroup(
@@ -265,7 +266,7 @@ class SpecEditor(CompositeWidget):
         self.param.watch(self._syntax_set, "syntax")
         self.param.watch(self._layout_set, "layout")
         self.param.watch(self._disabled_set, "disabled")
-        self.param.watch(lambda e: setattr(self._label, "object", e.new or ""), "label")
+        self.param.watch(lambda e: setattr(self._label, "object", escape_markdown(e.new)), "label")
         self._rebuild_form()
         self._show_text(self.value)
         self._sync_form()
@@ -361,7 +362,7 @@ class SpecEditor(CompositeWidget):
 
     def _row(self, setting: SpecSetting, control: t.Any) -> pn.Row:
         """Lay a control out beside its label, as one row of the form."""
-        label = pn.ui.Typography(
+        label = text_typography(
             "" if setting.widget == "switch" else setting.title,
             variant="body2",
             width=_LABEL_WIDTH,
@@ -384,7 +385,7 @@ class SpecEditor(CompositeWidget):
         for group, rows in groups.items():
             if group:
                 objects.append(
-                    pn.ui.Typography(
+                    text_typography(
                         group,
                         variant="caption",
                         sx=_GROUP_SX,
@@ -456,7 +457,7 @@ class SpecEditor(CompositeWidget):
         try:
             new = setting.write(self.value or {}, value)
         except SpecPathError as exc:
-            self.status.object = error_text(exc)
+            self.status.object = escape_markdown(error_text(exc))
             self._sync_form()
             return
         if new != self.value or list(new) != list(self.value or {}):
@@ -646,7 +647,7 @@ class SpecEditor(CompositeWidget):
             spec, doc = self._parse(text)
         except SpecTextError as exc:
             self.error = error_text(exc)
-            self.status.object = f"Not applied. {self.error}"
+            self.status.object = f"Not applied. {escape_markdown(self.error)}"
             self.editor.annotations = [
                 {
                     "row": exc.line - 1,

@@ -21,6 +21,7 @@ from panel_flowdash.comments import (
     open_counts,
 )
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
+from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.text_editor import TextEditor, render_markdown_html
 
 
@@ -214,7 +215,7 @@ class CommentsPanel(Viewer):
         )
         self._empty.visible = not shown
         self._scope_text.object = (
-            f"On {html.escape(self._anchor_label(self.scope))}" if self.scope else ""
+            f"On {escape_markdown(self._anchor_label(self.scope))}" if self.scope else ""
         )
         self._scope_text.visible = self._all_button.visible = bool(self.scope)
         self._viewers_switch.param.update(
@@ -233,7 +234,7 @@ class CommentsPanel(Viewer):
         if self.scope is None and thread.anchor:
             objects.append(
                 pn.ui.Typography(
-                    f"On {html.escape(self._anchor_label(thread.anchor))}",
+                    f"On {escape_markdown(self._anchor_label(thread.anchor))}",
                     variant="caption",
                     margin=0,
                     sx={"color": "text.secondary"},
@@ -258,7 +259,7 @@ class CommentsPanel(Viewer):
         if thread.resolved:
             objects.append(
                 pn.ui.Typography(
-                    f"Resolved by {html.escape(thread.root.resolved_by or '')}",
+                    f"Resolved by {escape_markdown(thread.root.resolved_by)}",
                     variant="caption",
                     margin=0,
                     sx={"color": "success.main"},
@@ -317,7 +318,7 @@ class CommentsPanel(Viewer):
     def _start_reply(self, thread: Thread):
         self._editing = None
         self._reply_to = thread
-        self._context.object = f"Replying to {html.escape(thread.root.author)}"
+        self._context.object = f"Replying to {escape_markdown(thread.root.author)}"
         self._context.visible = self._cancel_button.visible = True
         self.post_button.label = "Reply"
 

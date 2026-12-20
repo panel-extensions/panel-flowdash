@@ -398,7 +398,7 @@ class TestSaveState:
         assert not store_editor._dashboard_bar.discard_button.disabled
 
     async def test_saved_time(self, store_editor):
-        assert re.fullmatch(r"Saved \d\d:\d\d", store_editor._dashboard_bar.save_state.object)
+        assert re.fullmatch(r"Saved \d\d\\:\d\d", store_editor._dashboard_bar.save_state.object)
         assert store_editor._save_button.disabled
         assert store_editor._dashboard_bar.discard_button.disabled
 

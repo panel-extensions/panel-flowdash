@@ -193,14 +193,25 @@ _IDENTIFIER = re.compile(r"[A-Za-z_$][\w$]*")
 _SECOND_POINT = ("end", "dest", "destination", "dropoff", "to", "target", "arrival")
 
 _EXPRESSION = "@@="
-_STRINGS = re.compile(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"")
-_BRACKETS = re.compile(
-    r"(?<![\w$.])(this|properties)\s*\[\s*('(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")\s*\]"
+_TOKEN = re.compile(
+    r"""\s*(?:
+    (?P<number>(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)
+    |(?P<string>'[^'\\\n]*'|"[^"\\\n]*")
+    |(?P<name>[A-Za-z_$][\w$]*)
+    |(?P<op>===|!==|==|!=|<=|>=|&&|\|\||[-+*/%<>!?:,.()\[\]])
+    )""",
+    re.VERBOSE,
 )
-_NAMES = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)(?:\s*\.\s*([A-Za-z_$][\w$]*))?")
-_CALL = re.compile(r"[\w$)\]]\s*\(")
+_BINARY = (
+    ("||",),
+    ("&&",),
+    ("==", "!=", "===", "!=="),
+    ("<", "<=", ">", ">="),
+    ("+", "-"),
+    ("*", "/", "%"),
+)
 _LITERALS = frozenset({"true", "false", "null"})
-_HIDDEN = re.compile(r"(?<![\w$])(constructor|prototype|__proto__)(?![\w$])")
+_HIDDEN = frozenset({"constructor", "prototype", "__proto__"})
 _GLOBALS = frozenset(
     {
         "Math",
@@ -246,26 +257,164 @@ def _expressions(value: t.Any) -> list[str]:
     return []
 
 
-def _unquote(literal: str) -> str:
-    return re.sub(r"\\(.)", r"\1", literal[1:-1])
+class _ExpressionError(ValueError):
+    pass
+
+
+class _CallError(_ExpressionError):
+    pass
+
+
+class _Expression:
+    """Parse a deck.gl ``@@=`` expression into the references it reads.
+
+    Only a small part of JavaScript is allowed: number and string literals, true, false
+    and null, ``[...]`` arrays, ``(...)``, the operators ``+ - * / % < <= > >= == != ===
+    !== && || !`` and ``?:``, and references to the row: ``name``, ``name.member``,
+    ``this.name``, ``properties.name``, ``this['name']``, ``properties['name']`` and
+    ``reference[0]``. Anything else, such as calls, template literals, comments or
+    computed member access, raises ``_ExpressionError``.
+    """
+
+    def __init__(self, expression: str):
+        self.tokens: list[tuple[str, str]] = []
+        pos = 0
+        rest = expression.rstrip()
+        while pos < len(rest):
+            match = _TOKEN.match(rest, pos)
+            if match is None or match.end() == pos:
+                bad = rest[pos:].lstrip()[:1]
+                raise _ExpressionError(f"`{bad}` is not allowed")
+            kind = match.lastgroup or ""
+            self.tokens.append((kind, match.group(kind)))
+            pos = match.end()
+        self.pos = 0
+        self.references: list[list[str]] = []
+        self.strings: list[str] = []
+        if not self.tokens:
+            raise _ExpressionError("it is empty")
+        self._ternary()
+        if self.pos < len(self.tokens):
+            if self._peek() == "(":
+                raise _CallError("it calls a function")
+            raise _ExpressionError(f"`{self.tokens[self.pos][1]}` is unexpected")
+
+    def _peek(self) -> str | None:
+        return self.tokens[self.pos][1] if self.pos < len(self.tokens) else None
+
+    def _take(self, *values: str) -> str | None:
+        if self._peek() in values and self.tokens[self.pos][0] != "string":
+            self.pos += 1
+            return self.tokens[self.pos - 1][1]
+        return None
+
+    def _expect(self, value: str) -> None:
+        if not self._take(value):
+            found = self._peek()
+            raise _ExpressionError(f"expected `{value}`" + (f", not `{found}`" if found else ""))
+
+    def _ternary(self) -> None:
+        self._binary(0)
+        if self._take("?"):
+            self._ternary()
+            self._expect(":")
+            self._ternary()
+
+    def _binary(self, level: int) -> None:
+        if level == len(_BINARY):
+            self._unary()
+            return
+        self._binary(level + 1)
+        while self._take(*_BINARY[level]):
+            self._binary(level + 1)
+
+    def _unary(self) -> None:
+        if self._take("-", "+", "!"):
+            self._unary()
+        else:
+            self._primary()
+        if self._peek() == "(":
+            raise _CallError("it calls a function")
+
+    def _primary(self) -> None:
+        if self.pos >= len(self.tokens):
+            raise _ExpressionError("it ends early")
+        kind, value = self.tokens[self.pos]
+        self.pos += 1
+        if kind == "number" or (kind == "name" and value in _LITERALS):
+            return
+        if kind == "string":
+            self.strings.append(value[1:-1])
+            return
+        if value == "(":
+            self._ternary()
+            self._expect(")")
+            return
+        if value == "[":
+            if not self._take("]"):
+                self._ternary()
+                while self._take(","):
+                    self._ternary()
+                self._expect("]")
+            return
+        if kind == "name":
+            self._reference(value)
+            return
+        raise _ExpressionError(f"`{value}` is unexpected")
+
+    def _reference(self, head: str) -> None:
+        path = [head]
+        while True:
+            if self._take("."):
+                kind, value = self.tokens[self.pos] if self.pos < len(self.tokens) else ("", "")
+                if kind != "name":
+                    raise _ExpressionError("`.` must be followed by a name")
+                self.pos += 1
+                path.append(value)
+            elif self._peek() == "[" and self.pos + 2 < len(self.tokens):
+                kind, value = self.tokens[self.pos + 1]
+                closed = self.tokens[self.pos + 2] == ("op", "]")
+                if not closed or kind not in ("string", "number"):
+                    raise _ExpressionError(
+                        "`[...]` after a name takes only a quoted name or a number"
+                    )
+                if kind == "string" and (len(path) > 1 or head not in ("this", "properties")):
+                    raise _ExpressionError(
+                        "a quoted name in `[...]` may only follow this or properties"
+                    )
+                self.pos += 3
+                if kind == "string":
+                    path.append(value[1:-1])
+                    self.strings.append(value[1:-1])
+                else:
+                    break
+            else:
+                break
+        if path == ["this"]:
+            raise _ExpressionError("`this` must be followed by a column")
+        self.references.append(path)
+
+
+def _references(expression: str) -> _Expression | None:
+    try:
+        return _Expression(expression)
+    except _ExpressionError:
+        return None
 
 
 def expression_names(expression: str, feature: bool = False) -> tuple[set[str], set[str]]:
-    """Return ``(columns, stray_names)`` read by a deck.gl ``@@=`` *expression*."""
+    """Return ``(columns, stray_names)`` read by a deck.gl ``@@=`` *expression*.
+
+    An expression ``check_deckgl`` would reject reads nothing.
+    """
     expression = expression.strip()
-    if expression == "-":
-        return set(), set()
+    parsed = None if expression == "-" else _references(expression)
     columns: set[str] = set()
     stray: set[str] = set()
-    for match in _BRACKETS.finditer(expression):
-        if match.group(1) == "properties" or not feature:
-            columns.add(_unquote(match.group(2)))
-    expression = _STRINGS.sub("''", _BRACKETS.sub("0", expression))
-    for name, member in _NAMES.findall(expression):
-        if name == "this" and member:
-            name, member = member, ""
-        if name in _LITERALS or name == "this":
-            continue
+    for path in parsed.references if parsed else []:
+        if path[0] == "this":
+            path = path[1:]
+        name, member = path[0], path[1] if len(path) > 1 else ""
         if name in _GLOBALS:
             stray.add(name)
         elif not feature:
@@ -317,7 +466,9 @@ def _suggest(name: str, options: list[str]) -> str:
     return f" Did you mean {close[0]!r}?" if close else ""
 
 
-def _check_value(where: str, key: str, value: t.Any, *, top: bool = False) -> None:
+def _check_value(
+    where: str, key: str, value: t.Any, *, top: bool = False, expressions: bool = True
+) -> None:
     if isinstance(value, dict):
         if "@@function" in value:
             raise ValueError(
@@ -333,11 +484,15 @@ def _check_value(where: str, key: str, value: t.Any, *, top: bool = False) -> No
                 raise ValueError(f"{where} sets `{item_key}`, which a map spec may not set.")
             if top and item_key == "@@type":
                 continue
-            _check_value(where, item_key, item)
+            _check_value(where, item_key, item, expressions=expressions)
     elif isinstance(value, list):
         for item in value:
-            _check_value(where, key, item)
+            _check_value(where, key, item, expressions=expressions)
     elif isinstance(value, str):
+        if value.startswith(_EXPRESSION) and not expressions:
+            raise ValueError(
+                f"{where} sets `{key}` to {value!r}; views take fixed settings, not @@= expressions."
+            )
         if value.startswith(_EXPRESSION) or _CONSTANT.fullmatch(value):
             return
         if key in STRING_PROPS and _PLAIN.fullmatch(value):
@@ -360,17 +515,34 @@ def _check_columns(name: str, fields: set[str], columns: list[str]) -> None:
 
 
 def _check_expression(name: str, expression: str, feature: bool, columns: list[str]) -> None:
-    if any(re.search(r"[:/]", literal) for literal in _STRINGS.findall(expression)):
+    if expression.strip() == "-":
+        return
+    try:
+        parsed = _Expression(expression)
+    except _CallError:
+        raise ValueError(
+            f'{name} calls a function in "@@={expression}"; deck.gl expressions take no function '
+            'calls, so use arithmetic, comparisons and ?: instead, e.g. "@@=value * 10".'
+        ) from None
+    except _ExpressionError as exc:
+        raise ValueError(
+            f'{name} has "@@={expression}", which a map spec does not allow: {exc}. Expressions '
+            "read the row's columns (name, this.name or properties.name) and combine them with "
+            "numbers, quoted strings, [...] arrays, arithmetic, comparisons, && || ! and ?:."
+        ) from None
+    if any(re.search(r"[:/]", literal) for literal in parsed.strings):
         raise ValueError(
             f'{name} has a string with ":" or "/" in "@@={expression}"; a map spec may not name '
             "URLs or paths."
         )
-    if _CALL.search(_STRINGS.sub("''", expression)):
-        raise ValueError(
-            f'{name} calls a function in "@@={expression}"; deck.gl expressions take no function '
-            'calls, so use arithmetic, comparisons and ?: instead, e.g. "@@=value * 10".'
-        )
-    if hidden := sorted(set(_HIDDEN.findall(expression))):
+    if hidden := sorted(
+        {
+            part
+            for path in parsed.references
+            for part in path
+            if part in _HIDDEN or part.startswith("__")
+        }
+    ):
         raise ValueError(
             f'{name} reads {", ".join(hidden)} in "@@={expression}"; deck.gl expressions can only '
             "read the row's columns and their values, not object internals."
@@ -451,7 +623,7 @@ def check_deckgl(spec: dict[str, t.Any], columns: list[str]) -> dict[str, t.Any]
             'e.g. [{"@@type": "MapView", "controller": true}].'
         )
     for view in views:
-        _check_value("A view", "views", view, top=True)
+        _check_value("A view", "views", view, top=True, expressions=False)
     layers = spec.get("layers")
     if not isinstance(layers, list) or not layers:
         raise ValueError("The spec needs a `layers` list with at least one layer.")

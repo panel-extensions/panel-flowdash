@@ -18,6 +18,7 @@ from panel.io.model import JSCode
 
 from panel_flowdash.queryable import ColumnMeta, NarwhalsQueryable, Predicate, Queryable
 from panel_flowdash.spec_settings import SpecSetting
+from panel_flowdash.ui.number_widgets import _CSS_COLOR
 from panel_flowdash.views._geo import geometry_to_wkt, is_geodataframe
 from panel_flowdash.views.base import PREVIEW_ROWS, SpecView, register_view, spec_param
 
@@ -50,6 +51,7 @@ FORMATTER_PARAMS: dict[str, tuple[str, ...]] = {
 }
 
 FORMATTERS = tuple(FORMATTER_PARAMS)
+_COLOR_PARAMS = frozenset({"color", "legendColor"})
 
 # Tabulator's formatters of numbers draw a missing value, which reaches the browser as NaN, as
 # "NaN", an empty bar or no stars; each is wrapped to leave the cell empty instead. The wrapper
@@ -141,6 +143,13 @@ def _check_formatter(column: str, formatter: t.Any) -> None:
                 raise ValueError(
                     f"The formatter of {column!r} has {key}={value!r}; params are numbers, "
                     "true/false or text without HTML."
+                )
+            if key in _COLOR_PARAMS and not (
+                isinstance(value, str) and _CSS_COLOR.fullmatch(value.strip())
+            ):
+                raise ValueError(
+                    f"{key} of {column!r} is {value!r}; it must be a CSS color such as "
+                    '"steelblue", "#4682b4" or "rgb(70, 130, 180)".'
                 )
             if key == "decimals" and (not _is_int(value) or not 0 <= value <= 10):
                 raise ValueError(

@@ -205,15 +205,20 @@ def alert_pane(object: t.Any = "", **params) -> pn.pane.Alert:
 
 
 def text_typography(text: t.Any, **params) -> pn.ui.Typography:
-    """Return a ``pn.ui.Typography`` showing ``text``, a string or a reactive one, as literal text."""
+    """Return a ``pn.ui.Typography`` showing ``text`` as literal text.
+
+    ``text`` is a string, or a reactive one: an ``rx``, a parameter or a function or
+    ``param.depends`` method whose result it shows.
+    """
+    if isinstance(text, param.Parameter) or callable(text):
+        # param.bind would reject a param.depends method on Param < 2.6.
+        text = param.rx(text)
     if isinstance(text, param.rx):
-        text = text.rx.pipe(escape_markdown)
-    elif isinstance(text, param.Parameter):
-        text = param.bind(escape_markdown, text)
+        shown = text.rx.pipe(lambda value: escape_markdown(value))
     else:
-        text = escape_markdown(text)
+        shown = escape_markdown(text)
     params.setdefault("disable_math", True)
-    return pn.ui.Typography(text, **params)
+    return pn.ui.Typography(shown, **params)
 
 
 def text_alert(text: t.Any, **params) -> pn.ui.Alert:

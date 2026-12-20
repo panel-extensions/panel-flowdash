@@ -14,6 +14,7 @@ from panel.viewable import Viewer
 from panel_flowdash.groups import component_nodes
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, CompiledJSComponent, stylesheet
 from panel_flowdash.ui.node_card import NodeCard
+from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.tile_layout import GRID_COLUMNS, layout_summary
 from panel_flowdash.ui.tokens import m
 
@@ -254,7 +255,7 @@ class StatusBar(Viewer):
             sx=_NOWRAP,
         )
         self.grid_label = pn.ui.Typography(
-            f"{GRID_COLUMNS}-column grid",
+            f"{GRID_COLUMNS:d}-column grid",
             variant="caption",
             margin=(0, 12, 0, 0),
             styles={"flex": "none"},
@@ -438,7 +439,7 @@ class StatusBar(Viewer):
         for item in (self.issues_button, self.keys, self.view_controls):
             item.visible = not layout
         if layout:
-            self.counts.object = layout_summary(editor)
+            self.counts.object = escape_markdown(layout_summary(editor))
             return
         self.sync_collapse_toggle()
         issues = canvas_issues(editor)

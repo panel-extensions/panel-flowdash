@@ -63,6 +63,7 @@ from panel_flowdash.secret_store import (
 )
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
+from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
@@ -367,7 +368,7 @@ class ScheduleDialog(Viewer):
         try:
             saved = self.owner.save(self.schedule(), new=self.editing is None)
         except (ScheduleError, PermissionError) as error:
-            self._message.param.update(object=str(error), visible=True)
+            self._message.param.update(object=escape_markdown(error), visible=True)
             return None
         self.close()
         return saved
@@ -497,7 +498,7 @@ class EmailSettingsDialog(Viewer):
         try:
             password = self._password_value()
         except SecretError as error:
-            self._message.param.update(object=str(error), visible=True)
+            self._message.param.update(object=escape_markdown(error), visible=True)
             return False
         current = self.owner.settings()
         smtp = (
@@ -514,7 +515,7 @@ class EmailSettingsDialog(Viewer):
         )
         refusal = plaintext_login_refusal(smtp) if smtp else None
         if refusal:
-            self._message.param.update(object=refusal, visible=True)
+            self._message.param.update(object=escape_markdown(refusal), visible=True)
             return False
         settings = DeliverySettings(
             base_url=self._base_url.value.strip() or None, smtp=smtp, webhooks=current.webhooks
@@ -522,7 +523,7 @@ class EmailSettingsDialog(Viewer):
         try:
             self.owner.save_settings(settings)
         except (ProjectError, PermissionError) as error:
-            self._message.param.update(object=error_text(error), visible=True)
+            self._message.param.update(object=escape_markdown(error_text(error)), visible=True)
             return False
         self.close()
         return True
@@ -682,7 +683,9 @@ class SchedulesAdmin(Viewer):
         self._history.object = [self._delivery_row(d) for d in store.history()[:HISTORY_SHOWN]]
         names = [channel_label(c) for c in self.channel_names()]
         self._channels.object = (
-            f"Channels: {', '.join(names)}" if names else "No channel set up yet"
+            f"Channels: {', '.join(escape_markdown(n) for n in names)}"
+            if names
+            else "No channel set up yet"
         )
 
     def _row(self, schedule: Schedule) -> dict[str, t.Any]:
@@ -839,7 +842,9 @@ class SchedulesAdmin(Viewer):
             )
         except Exception as error:
             logger.exception("Send now failed")
-            self._alert.param.update(object=f"Could not send: {error_text(error)}", visible=True)
+            self._alert.param.update(
+                object=f"Could not send: {escape_markdown(error_text(error))}", visible=True
+            )
             record = None
         finally:
             self._sending.discard(schedule_id)
