@@ -128,7 +128,9 @@ will happen (`panel_flowdash.agent.tools.approval_policy`):
   file cannot, so anyone the approval card reaches can decide them.
 
 Tool nodes ask the same way, per run or with a standing approval kept with
-the dashboard that only counts while the audit log holds it (see
+the dashboard that counts only for the signed-in person who gave it, only
+for the call they approved (tool, arguments, refresh mode and where each
+input comes from) and only while the audit log holds it (see
 [Tool Nodes](../how-to/tool-nodes.md#approval)). Every decision is in the
 [audit log](audit-log.md).
 

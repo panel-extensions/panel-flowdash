@@ -23,7 +23,7 @@ def clear_cache():
     tool_node._CACHE.clear()
 
 
-def _editor(calls, audited, arguments, **params):
+def _editor(calls, audited, arguments, config=None, **params):
     editor = FlowDash(
         {"Demo/genes": Genes},
         notifications=False,
@@ -32,7 +32,7 @@ def _editor(calls, audited, arguments, **params):
     )
     source = editor.add_component("Demo/genes", position=(0, 0))
     node = editor.add_component(
-        TOOL, config={"tool": "count", "arguments": arguments}, position=(320, 0)
+        TOOL, config={"tool": "count", "arguments": arguments, **(config or {})}, position=(320, 0)
     )
     editor.connect(source, "rows", node, "data")
     return editor, node
@@ -66,7 +66,7 @@ def test_a_run_waits_for_approval_then_shows_the_result(page):
     expect(tile.get_by_text("count", exact=True)).to_be_visible()
     approve = tile.get_by_role("button", name="Approve and run")
     expect(approve).to_be_visible()
-    expect(tile.get_by_role("button", name="Approve for this dashboard")).to_be_visible()
+    expect(tile.get_by_role("button", name="Approve for me on this dashboard")).to_be_visible()
     assert calls.args == []
     approve.click()
     expect(tile.get_by_text("Count rows ran at")).to_be_visible()
@@ -75,3 +75,16 @@ def test_a_run_waits_for_approval_then_shows_the_result(page):
     expect(tile.get_by_text("Approved by")).to_be_visible()
     wait_until(lambda: len(calls.args) == 1, page)
     assert [e["kind"] for e in audited] == ["approval", "tool_call"]
+
+
+def test_a_node_asking_every_run_offers_no_standing_approval(page):
+    calls, audited = Calls(), []
+    editor, _node = _editor(
+        calls, audited, {"data": "{{ data }}"}, {"approval": "always"}, editable=False
+    )
+    serve_component(page, editor)
+    tile = page.locator(".fd-tool-node")
+    expect(tile.get_by_text("Not run yet.")).to_be_visible(timeout=15000)
+    tile.get_by_role("button", name="Run").click()
+    expect(tile.get_by_role("button", name="Approve and run")).to_be_visible()
+    expect(tile.get_by_role("button", name="Approve for me on this dashboard")).to_have_count(0)

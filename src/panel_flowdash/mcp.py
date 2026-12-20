@@ -670,8 +670,10 @@ class MCPServerCheck:
     when: dt.datetime = field(default_factory=lambda: dt.datetime.now(dt.UTC))
 
 
-# Process-level cache of last test / discovery result keyed by (project_key, server_name).
-MCP_CHECKS: dict[tuple[str, str], MCPServerCheck] = {}
+# Process-level cache of last test / discovery result keyed by (project_key, server_name),
+# plus the user for a server each user connects to with their own account (OAuth),
+# whose tools that account decides.
+MCP_CHECKS: dict[tuple[str, ...], MCPServerCheck] = {}
 
 
 def project_check_key(project: t.Any = None, directory: Path | None = None) -> str:
@@ -704,10 +706,20 @@ def mcp_check_key(
     project: t.Any = None,
     directory: Path | None = None,
     project_key: str | None = None,
-) -> tuple[str, str]:
-    """Return the :data:`MCP_CHECKS` key for *server_name* scoped to *project*."""
+    user: str | None = None,
+) -> tuple[str, ...]:
+    """Return the :data:`MCP_CHECKS` key for *server_name* scoped to *project* and *user*."""
     scope = project_key if project_key is not None else project_check_key(project, directory)
-    return (scope, server_name)
+    return (scope, server_name) if user is None else (scope, server_name, user)
+
+
+def check_user(config: MCPServerConfig, identity: Identity | None) -> str | None:
+    """Return the user a check of *config* is kept for: theirs on an OAuth server, None otherwise."""
+    if not config.is_oauth:
+        return None
+    from panel_flowdash.oauth import oauth_user_key
+
+    return oauth_user_key(identity)
 
 
 def get_mcp_check(
@@ -716,10 +728,16 @@ def get_mcp_check(
     project: t.Any = None,
     directory: Path | None = None,
     project_key: str | None = None,
+    user: str | None = None,
 ) -> MCPServerCheck | None:
-    """Return the cached :class:`MCPServerCheck` for *server_name* in *project*, or None."""
+    """Return the cached :class:`MCPServerCheck` for *server_name* in *project*, or None.
+
+    Pass *user* for an OAuth server, whose check each user keeps for themselves.
+    """
     return MCP_CHECKS.get(
-        mcp_check_key(server_name, project=project, directory=directory, project_key=project_key)
+        mcp_check_key(
+            server_name, project=project, directory=directory, project_key=project_key, user=user
+        )
     )
 
 
@@ -730,10 +748,13 @@ def set_mcp_check(
     project: t.Any = None,
     directory: Path | None = None,
     project_key: str | None = None,
+    user: str | None = None,
 ) -> None:
-    """Store *check* for *server_name* scoped to *project*."""
+    """Store *check* for *server_name* scoped to *project*, and to *user* on an OAuth server."""
     MCP_CHECKS[
-        mcp_check_key(server_name, project=project, directory=directory, project_key=project_key)
+        mcp_check_key(
+            server_name, project=project, directory=directory, project_key=project_key, user=user
+        )
     ] = check
 
 
@@ -743,12 +764,26 @@ def clear_mcp_check(
     project: t.Any = None,
     directory: Path | None = None,
     project_key: str | None = None,
+    user: str | None = None,
 ) -> None:
-    """Remove any cached :class:`MCPServerCheck` for *server_name* in *project*."""
-    MCP_CHECKS.pop(
-        mcp_check_key(server_name, project=project, directory=directory, project_key=project_key),
-        None,
+    """Remove the cached :class:`MCPServerCheck` for *server_name* in *project*.
+
+    Without *user*, every user's check of the server goes too. The tools
+    Tool nodes listed from the server are forgotten alike.
+    """
+    key = mcp_check_key(
+        server_name, project=project, directory=directory, project_key=project_key, user=user
     )
+    if user is not None:
+        MCP_CHECKS.pop(key, None)
+    else:
+        for cached in [k for k in MCP_CHECKS if k[:2] == key]:
+            MCP_CHECKS.pop(cached, None)
+    try:
+        from panel_flowdash.tool_node import clear_mcp_tools
+    except ImportError:
+        return
+    clear_mcp_tools(server_name, project_key=key[0], user=user)
 
 
 @dataclass(frozen=True)
@@ -1451,21 +1486,31 @@ async def check_mcp_server(
     identity: Identity | None = None,
     oauth_manager: t.Any = None,
 ) -> MCPServerCheck:
-    """Connect to *config*, list its tools, cache and return the :class:`MCPServerCheck`."""
+    """Connect to *config*, list its tools, cache and return the :class:`MCPServerCheck`.
+
+    The check of an OAuth server is cached for *identity*'s user alone, since
+    their account decides which tools it lists, and not at all without one.
+    """
     scope = project_key if project_key is not None else project_check_key(project, directory)
+    user = check_user(config, identity)
+
+    def remember(result: MCPServerCheck) -> None:
+        if not config.is_oauth or user is not None:
+            set_mcp_check(config.name, result, project_key=scope, user=user)
+
     if config.transport == "stdio" and not config.locked and config.toolset is None:
         problem = check_stdio_command(config.command or "", allowed_stdio, args=config.args)
         if problem is None and config.env:
             problem = check_stdio_env(config.env, allowed_stdio_env)
         if problem is not None:
             result = MCPServerCheck(False, problem)
-            set_mcp_check(config.name, result, project_key=scope)
+            remember(result)
             return result
     try:
         from panel_flowdash.agent.mcp import probe_mcp_server
     except ImportError:
         result = MCPServerCheck(False, MCP_EXTRA_MISSING)
-        set_mcp_check(config.name, result, project_key=scope)
+        remember(result)
         return result
     try:
         result = await probe_mcp_server(
@@ -1481,7 +1526,7 @@ async def check_mcp_server(
         result = MCPServerCheck(False, str(exc))
     except Exception as exc:
         result = MCPServerCheck(False, f"{type(exc).__name__}: {error_text(exc)}")
-    set_mcp_check(config.name, result, project_key=scope)
+    remember(result)
     return result
 
 
@@ -1511,6 +1556,7 @@ __all__ = [
     "check_mcp_server",
     "check_stdio_command",
     "check_stdio_env",
+    "check_user",
     "clear_mcp_check",
     "configured_servers",
     "dump_mcp",

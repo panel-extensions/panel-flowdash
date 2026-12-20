@@ -1151,10 +1151,19 @@ class BaseAssetStore(ABC):
         """
         model = self._load_any(ref)
         if model is not None:
-            return model
+            return self._viewable(model, identity, default_allow)
         match = self._pick_titled(self._titled(ref), identity, default_allow)
         # Listings may hand out shared, cached models; return a private copy.
         return None if match is None else self._load_any(match.asset_id)
+
+    @staticmethod
+    def _viewable(
+        model: AssetModel, identity: Identity | None, default_allow: bool
+    ) -> AssetModel | None:
+        """Return *model* if *identity* may open it or none is given (trusted code), else None."""
+        if identity is None or may_view(model, identity, default_allow=default_allow):
+            return model
+        return None
 
     def _titled(self, title: str) -> list[AssetModel]:
         """Return all candidates so ambiguity can be checked across stores."""
@@ -1897,7 +1906,7 @@ class AssetStore(BaseAssetStore):
     ) -> AssetModel | None:
         model = self._load_any(ref)
         if model is not None:
-            return model
+            return self._viewable(model, identity, default_allow)
         return self._pick_titled(self._titled(ref), identity, default_allow)
 
     def _titled(self, title: str) -> list[AssetModel]:
