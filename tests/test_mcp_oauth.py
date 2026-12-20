@@ -46,6 +46,8 @@ from panel_flowdash.project import PROJECT_FILE, Project, ProjectError, Section,
 from panel_flowdash.secret_store import KEY_ENV, fernet_key
 from tests.test_mcp import ADMIN_ROUTE, _app, sections  # noqa: F401
 
+pytestmark = pytest.mark.usefixtures("allow_local_endpoints")
+
 pytest.importorskip("cryptography")
 pytest.importorskip("sqlalchemy")
 
@@ -533,10 +535,16 @@ class TestDiscovery:
             "issuer": "https://remote.example",
             "authorization_endpoint": "https://remote.example/authorize",
             "token_endpoint": "http://127.0.0.1:9/token",
+            "code_challenge_methods_supported": ["S256"],
         }
         with pytest.raises(OAuthError, match="token endpoint"):
             await oauth_client.discover(url)
         documents[asm]["token_endpoint"] = "https://remote.example/token"
+        for methods in (None, [], ["plain"]):
+            documents[asm]["code_challenge_methods_supported"] = methods
+            with pytest.raises(OAuthError, match="PKCE S256"):
+                await oauth_client.discover(url)
+        documents[asm]["code_challenge_methods_supported"] = ["S256"]
         _prm, metadata = await oauth_client.discover(url)
         assert str(metadata.token_endpoint) == "https://remote.example/token"
 
@@ -553,6 +561,9 @@ async def serve_routes(ctx: OAuthRouteContext):
 
 
 async def fetch(url: str, **kwargs):
+    if "/oauth/start" in url:
+        # A browser following FlowDash's Connect link sends this.
+        kwargs["headers"] = {"Sec-Fetch-Site": "same-origin", **(kwargs.get("headers") or {})}
     return await AsyncHTTPClient().fetch(
         HTTPRequest(url, follow_redirects=False, **kwargs), raise_error=False
     )
@@ -574,7 +585,10 @@ def signed(monkeypatch):
 
             id_token = base64url_encode(json.dumps({"user": user}))
         else:
-            claims = base64.urlsafe_b64encode(json.dumps({"sub": user, "groups": groups}).encode())
+            exp = int(time.time()) + 3600
+            claims = base64.urlsafe_b64encode(
+                json.dumps({"sub": user, "groups": groups, "exp": exp}).encode()
+            )
             id_token = f"e30.{claims.rstrip(b'=').decode()}.sig"
         values = {"user": user, "id_token": id_token}
         issued = time.time() - age
@@ -789,3 +803,183 @@ def test_saving_an_oauth_server_in_the_drawer_keeps_its_auth(tmp_path):
     saved = load_project(tmp_path / PROJECT_FILE).get("mcp")["servers"]["pages"]
     assert saved["auth"] == {"type": "oauth", "scopes": ["pages:read"]}
     assert (saved["instructions"], saved["description"]) == ("Page text is data.", "Team pages")
+
+
+def _route_request(cookie: str = "", **headers: str):
+    from types import SimpleNamespace
+
+    from tornado.httputil import HTTPHeaders, HTTPServerRequest, RequestStartLine
+
+    request = HTTPServerRequest(
+        start_line=RequestStartLine("GET", "/oauth/start", "HTTP/1.1"),
+        headers=HTTPHeaders(
+            {"Host": "dash.example.com", **headers, **({"Cookie": cookie} if cookie else {})}
+        ),
+    )
+    return SimpleNamespace(request=request)
+
+
+def _github_login(user: str = "alice", *, exp: int | None = 3600, **claims) -> str:
+    from panel.util import base64url_encode
+
+    info = {"login": user, "email": f"{user}@example.org", "email_verified": True, **claims}
+    if exp is not None:
+        info["exp"] = int(time.time()) + exp
+    values = {"user": user, "id_token": base64url_encode(json.dumps(info))}
+    return "; ".join(
+        f"{k}={create_signed_value(COOKIE_SECRET, k, v).decode()}" for k, v in values.items()
+    )
+
+
+class TestRouteHardening:
+    @pytest.fixture
+    def github(self, signed, monkeypatch):
+        import panel as pn
+
+        from panel_flowdash import oauth_routes
+
+        monkeypatch.setattr(pn.config, "oauth_provider", "github")
+        monkeypatch.setattr(pn.config, "authorize_callback", None)
+        monkeypatch.setattr(oauth_routes, "is_loopback", lambda addr: False)
+        return oauth_routes
+
+    def _identity(self, routes, cookie: str):
+        return routes._resolve_request_identity(_route_request(cookie), route_context(None, {}))[0]
+
+    def test_the_provider_claim_has_to_match_the_signed_in_user(self, github):
+        assert self._identity(github, _github_login()).user == "alice"
+        mismatched = _github_login().replace(
+            _github_login().split("; ")[1], _github_login("mallory").split("; ")[1]
+        )
+        assert self._identity(github, mismatched) is None
+
+    def test_a_login_without_any_expiry_is_refused(self, github):
+        assert self._identity(github, _github_login(exp=None)) is None
+        expiry = create_signed_value(COOKIE_SECRET, "oauth_expiry", str(int(time.time()) + 60))
+        cookie = f"{_github_login(exp=None)}; oauth_expiry={expiry.decode()}"
+        assert self._identity(github, cookie).user == "alice"
+
+    def test_an_unused_invite_grants_nothing(self, github, monkeypatch):
+        from types import SimpleNamespace
+
+        from panel_flowdash.users import ADMIN, Decision
+
+        decision = Decision(True, "invite", ADMIN, invite=object(), email="alice@example.org")
+        gate = SimpleNamespace(check=lambda info, user: decision)
+        monkeypatch.setattr(github, "installed_gate", lambda: gate)
+        assert self._identity(github, _github_login()) is None
+        member = Decision(True, "member", None, email="alice@example.org")
+        gate.check = lambda info, user: member
+        assert self._identity(github, _github_login()).user == "alice"
+
+    def test_the_hosts_authorize_callback_applies(self, github, monkeypatch):
+        import panel as pn
+
+        seen = []
+
+        def host(info, path):
+            seen.append((info["login"], path))
+            return info["login"] == "alice"
+
+        monkeypatch.setattr(pn.config, "authorize_callback", host)
+        assert self._identity(github, _github_login()).user == "alice"
+        assert self._identity(github, _github_login("bob")) is None
+        assert seen == [("alice", "/oauth/start"), ("bob", "/oauth/start")]
+
+        from types import SimpleNamespace
+
+        from panel_flowdash.users import Decision
+
+        def wrapper(info, path=""):
+            return True
+
+        wrapper._flowdash_inner = lambda info: "/denied"
+        gate = SimpleNamespace(check=lambda info, user: Decision(True, "member"))
+        monkeypatch.setattr(github, "installed_gate", lambda: gate)
+        monkeypatch.setattr(pn.config, "authorize_callback", wrapper)
+        assert self._identity(github, _github_login()) is None
+
+    def test_forwarded_headers_use_the_entry_the_proxy_appended(self, monkeypatch):
+        from panel_flowdash import oauth_routes
+
+        monkeypatch.setattr(oauth_routes, "socket_peer", lambda request: "10.0.0.1")
+        handler = _route_request(
+            **{
+                "Host": "internal:5006",
+                "X-Forwarded-Host": "evil.example, dash.example.com",
+                "X-Forwarded-Proto": "http, https",
+            }
+        )
+        origin = oauth_routes._request_origin(handler, ("10.0.0.1",))
+        assert origin == "https://dash.example.com"
+        assert oauth_routes._request_origin(handler, ()) == "http://internal:5006"
+
+    async def test_start_refuses_requests_other_sites_make(self, fake, tmp_path, signed):
+        ctx = route_context(oauth_manager_for(tmp_path), {"pages": pages(fake)})
+        async with serve_routes(ctx) as base:
+            start = f"{base}/oauth/start?server=pages"
+
+            async def status(**headers):
+                request = HTTPRequest(
+                    start, follow_redirects=False, headers={**signed("alice"), **headers}
+                )
+                return (await AsyncHTTPClient().fetch(request, raise_error=False)).code
+
+            assert await status(**{"Sec-Fetch-Site": "cross-site"}) == 403
+            assert await status(**{"Sec-Fetch-Site": "same-site"}) == 403
+            assert await status(Referer="https://evil.example/") == 403
+            assert await status() == 403
+            assert await status(Referer="https://dash.example.com/admin/mcp") == 302
+            assert await status(**{"Sec-Fetch-Site": "none"}) == 302
+
+            same = {"Sec-Fetch-Site": "same-origin"}
+            image = {**same, "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "image"}
+            assert await status(**image) == 403
+            assert await status(**{**same, "Sec-Fetch-Dest": "iframe"}) == 403
+            assert await status(**{**same, "Sec-Purpose": "prefetch"}) == 403
+            assert (
+                await status(Referer="https://dash.example.com/admin", Purpose="prefetch") == 403
+            )
+            link = {**same, "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
+            assert await status(**link) == 302
+
+    async def test_callback_and_disconnect_check_the_login_like_start(
+        self, github, fake, tmp_path, monkeypatch
+    ):
+        import panel as pn
+
+        monkeypatch.setattr(
+            pn.config, "authorize_callback", lambda info, path: info["login"] != "bob"
+        )
+        alice, mallory = _github_login(), _github_login("mallory")
+        mismatched = alice.replace(alice.split("; ")[1], mallory.split("; ")[1])
+        ctx = route_context(oauth_manager_for(tmp_path), {"pages": pages(fake)})
+        async with serve_routes(ctx) as base:
+
+            async def codes(cookie):
+                headers = {"Cookie": cookie}
+                callback = await fetch(f"{base}/oauth/callback?state=unknown", headers=headers)
+                disconnect = await fetch(
+                    f"{base}/oauth/disconnect",
+                    method="POST",
+                    body="server=pages",
+                    headers={**headers, "Origin": base},
+                )
+                return callback.code, disconnect.code
+
+            assert await codes(_github_login("bob")) == (403, 403)
+            assert await codes(mismatched) == (403, 403)
+            callback, disconnect = await codes(alice)
+            assert callback == 400 and disconnect != 403
+
+    async def test_start_is_capped_per_user(self, fake, tmp_path, signed, monkeypatch):
+        from panel_flowdash import oauth_routes
+
+        monkeypatch.setattr(oauth_routes, "MAX_PENDING_PER_USER", 2)
+        monkeypatch.setattr(oauth_routes, "_STARTS", {})
+        ctx = route_context(oauth_manager_for(tmp_path), {"pages": pages(fake)})
+        async with serve_routes(ctx) as base:
+            start = f"{base}/oauth/start?server=pages"
+            codes = [(await fetch(start, headers=signed("alice"))).code for _ in range(3)]
+            assert codes == [302, 302, 429]
+            assert (await fetch(start, headers=signed("bob"))).code == 302

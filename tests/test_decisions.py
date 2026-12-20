@@ -965,3 +965,77 @@ def test_the_gate_nodes_are_builtin_components():
 
 def test_export_context_is_importable():
     assert ExportContext().format is None
+
+
+def test_an_answers_key_covers_the_instructions_and_whom_it_is_for():
+    question = Question("noul", "Plausible?")
+    key = decisions.answer_key(question, "m", "model", "row")
+    assert key == decisions.answer_key(
+        question, "m", "model", "row", decisions.DEFAULT_INSTRUCTIONS, ""
+    )
+    assert key != decisions.answer_key(question, "m", "model", "row", "Answer no.")
+    assert key != decisions.answer_key(question, "m", "model", "row", scope='["bob", "d1"]')
+
+
+@pytest.mark.parametrize("per_row", [True, False])
+async def test_a_providers_answers_for_one_person_are_not_reused_for_another(per_row):
+    provider = Recording()
+    for user in (ME, "bob"):
+        service = _service(provider)
+        service.user = user
+        service.asset = lambda: {"id": "d1", "title": "Targets", "kind": "dashboard"}
+        editor, _source, node = _editor(service, question="Plausible?", per_row=per_row)
+        await _i(editor, node).regenerate()
+    assert [c.person for c in provider.contexts] == [ME, "bob"]
+
+
+@pytest.mark.parametrize("per_row", [True, False])
+async def test_answers_kept_in_the_process_are_not_reused_for_another_person(per_row):
+    # A provider not told whom it answers may still answer from the session's tenant.
+    provider = Provider()
+    for user in (ME, "bob"):
+        service = _service(provider)
+        service.user = user
+        editor, _source, node = _editor(service, question="Plausible?", per_row=per_row)
+        await _i(editor, node).regenerate()
+    assert len(provider.requests) == 2
+
+
+@pytest.mark.parametrize("provider", [Provider, Recording])
+async def test_answers_kept_in_the_process_are_not_reused_on_another_dashboard(provider):
+    provider = provider()
+    for asset in ("d1", "d2", "d1"):
+        service = _service(provider)
+        service.asset = lambda asset=asset: {"id": asset, "title": asset, "kind": "dashboard"}
+        editor, _source, node = _editor(service, question="Plausible?", per_row=True)
+        await _i(editor, node).regenerate()
+    asked = provider.contexts if isinstance(provider, Recording) else provider.requests
+    assert len(asked) == 2
+
+
+async def test_answers_stored_with_a_dashboard_are_read_by_everyone_who_opens_it():
+    provider = Provider()
+    service = _service(provider)
+    service.asset = lambda: {"id": "d1", "title": "Targets", "kind": "dashboard"}
+    editor, _source, node = _editor(service, question="Plausible?", per_row=True)
+    await _i(editor, node).regenerate()
+    stored = _i(editor, node).output
+
+    bob = _service(provider)
+    bob.user, bob.asset = "bob", service.asset
+    shared, _source, shared_node = _editor(bob, question="Plausible?", per_row=True, output=stored)
+    shared.read_only = True
+    assert _i(shared, shared_node).decision is not None
+    assert len(provider.requests) == 1
+
+
+def test_nothing_is_kept_in_the_process_when_the_dashboard_cannot_be_told():
+    service = _service(Provider())
+
+    def broken():
+        raise RuntimeError("no session")
+
+    service.asset = broken
+    assert service.cache_scope() is None
+    decisions.remember_answer("k", decisions.Answer("yes", {"yes": 1.0}), service.cache_scope())
+    assert not decisions._ROW_CACHE

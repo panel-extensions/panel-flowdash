@@ -208,10 +208,11 @@ the dashboard and lists its issues. The status bar under the canvas counts the
 components, connections and issues; clicking the issue count selects the
 first component with one. The canvas follows the page's light or dark theme.
 
-Set `read_only=True` to refuse saves while still letting the user rearrange the
-canvas; `save` then raises `RuntimeError`. This is the seam for your own
-authorization logic, and it is exactly what `FlowDashApp` uses to enforce
-per-dashboard permissions.
+Set `read_only=True` for someone who may only view the dashboard: the editor
+refuses the Edit action, ignores changes sent from the page (wiring, configs, code,
+adding, importing or clearing components) and Download, and `save` raises
+`RuntimeError`. This is the seam for your own authorization logic, and it is
+exactly what `FlowDashApp` uses to enforce per-dashboard permissions.
 
 ---
 

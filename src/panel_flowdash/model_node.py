@@ -73,6 +73,7 @@ from panel_flowdash.decisions import (
     provider_label,
     remember_answer,
     row_text,
+    takes_context,
 )
 from panel_flowdash.registry import register
 from panel_flowdash.text_components import MultilineText
@@ -466,21 +467,29 @@ def estimate_cost(model_id: str, input_tokens: int, output_tokens: int) -> float
     return float(price.total_price)
 
 
-_CACHE: OrderedDict[str, ModelResult] = OrderedDict()
+_CACHE: OrderedDict[tuple[str, str], ModelResult] = OrderedDict()
 
 
-def cached(key: str) -> ModelResult | None:
-    """Return the answer cached under *key* in this process, None if there is none."""
-    result = _CACHE.get(key)
+def cached(key: str, scope: str | None = "") -> ModelResult | None:
+    """Return the answer cached under *key* for *scope* in this process, None if there is none.
+
+    *scope* says whom the answer was for (see :meth:`ModelService.cache_scope`);
+    None reads nothing.
+    """
+    if scope is None:
+        return None
+    result = _CACHE.get((scope, key))
     if result is not None:
-        _CACHE.move_to_end(key)
+        _CACHE.move_to_end((scope, key))
     return result
 
 
-def remember(result: ModelResult) -> None:
-    """Cache *result* under its key for the nodes of every session of this process."""
-    _CACHE[result.key] = result
-    _CACHE.move_to_end(result.key)
+def remember(result: ModelResult, scope: str | None = "") -> None:
+    """Cache *result* under its key for the nodes of this process asking for *scope*; None keeps nothing."""
+    if scope is None:
+        return
+    _CACHE[(scope, result.key)] = result
+    _CACHE.move_to_end((scope, result.key))
     while len(_CACHE) > _CACHE_SIZE:
         _CACHE.popitem(last=False)
 
@@ -536,6 +545,40 @@ class ModelService:
     decision_provider: t.Any = None
     audit: Callable[..., t.Any] | None = None
     asset: Callable[[], Mapping[str, t.Any] | None] | None = None
+
+    def _asset_id(self) -> tuple[bool, str | None]:
+        """Return whether the dashboard open now is known, and its id."""
+        try:
+            asset = self.asset() if self.asset is not None else None
+        except Exception:
+            logger.exception("Could not read the dashboard open in the session")
+            return False, None
+        return True, (asset or {}).get("id")
+
+    def decision_scope(self) -> str:
+        """Return whom a decision stored with the dashboard is for.
+
+        The person and the dashboard when the provider is told (see
+        :func:`~panel_flowdash.decisions.takes_context`) and so may answer
+        each differently; empty for the node's model and other providers,
+        so everyone who opens the dashboard reads the answers stored with it.
+        """
+        if self.decision_provider is None or not takes_context(self.decision_provider):
+            return ""
+        known, asset_id = self._asset_id()
+        # Not knowing the dashboard, the session's answers are its own.
+        return json.dumps((self.user, asset_id if known else f"session:{id(self)}"))
+
+    def cache_scope(self) -> str | None:
+        """Return whom the answers this session keeps in the process are for.
+
+        The person and the dashboard open, so an answer reached through
+        another person's session or dashboard, before this person's access,
+        limits and cost cap are checked, is never handed out. None, so
+        nothing is kept or read, when the dashboard cannot be told.
+        """
+        known, asset_id = self._asset_id()
+        return json.dumps((self.user, asset_id)) if known else None
 
     def offered(self) -> list[ModelEntry]:
         """Return the models offered to this person."""
@@ -1110,9 +1153,13 @@ class Model(_AutoRefresh, Viewer):
             return _Plan(cache_key(self.mode, model_id, message), message, model_id)
         question = self._question()
         decider = self._decider()
+        scope = service.decision_scope() if service is not None else ""
         if not self.per_row:
             message = build_message(self.question, inputs, self.sharing, mask)
-            spec = json.dumps({"q": question.to_data(), "by": decider})
+            spec = {"q": question.to_data(), "by": decider}
+            if scope:
+                spec["scope"] = scope
+            spec = json.dumps(spec)
             return _Plan(cache_key("decide", model_id, spec + "\n" + message), message, model_id)
         frame = inputs.get("data")
         if not _is_frame(frame):
@@ -1122,7 +1169,10 @@ class Model(_AutoRefresh, Viewer):
         )
         records = shared.to_dict("records")
         items = [row_text(r) for r in records]
-        row_keys = tuple(answer_key(question, model_id, decider, text) for text in items)
+        row_keys = tuple(
+            answer_key(question, model_id, decider, text, INSTRUCTIONS["decide"], scope)
+            for text in items
+        )
         key = hashlib.sha256("".join(row_keys).encode()).hexdigest()[:32]
         return _Plan(
             key, "\n".join(items), model_id, frame, tuple(records), tuple(items), row_keys
@@ -1133,9 +1183,13 @@ class Model(_AutoRefresh, Viewer):
         prepared = self._prepare()
         return prepared.key if prepared is not None else None
 
+    def _cache_scope(self) -> str | None:
+        service = self.service
+        return service.cache_scope() if service is not None else ""
+
     def _known(self, row_key: str) -> Answer | None:
-        """Return the answer about a row asked before: by any node of this process, or stored with this one."""
-        answer = cached_answer(row_key)
+        """Return the answer about a row asked before: in this session's scope of the process, or stored with this node."""
+        answer = cached_answer(row_key, self._cache_scope())
         if answer is not None or self._result is None or not self._result.decision:
             return answer
         stored = (self._result.decision.get("rows") or {}).get(row_key)
@@ -1180,7 +1234,7 @@ class Model(_AutoRefresh, Viewer):
             self._publish(self._result)
             self.stale = False
             return
-        hit = cached(key)
+        hit = cached(key, self._cache_scope())
         if hit is not None:
             self._use(hit, store=True)
             return
@@ -1349,7 +1403,7 @@ class Model(_AutoRefresh, Viewer):
         self._cancel_pending()
         prepared = self._prepare()
         if prepared is not None:
-            hit = cached(prepared.key)
+            hit = cached(prepared.key, self._cache_scope())
             if hit is not None:
                 self._use(hit, store=True)
                 return hit
@@ -1420,7 +1474,7 @@ class Model(_AutoRefresh, Viewer):
         result = ModelResult(**{**asdict(result), "key": key})
         if self._disposed or key != self.key():
             return result
-        remember(result)
+        remember(result, service.cache_scope())
         self._use(result, store=True)
         return result
 
@@ -1492,10 +1546,11 @@ class Model(_AutoRefresh, Viewer):
             service.record(plan.model_id or label, cost, node=context.node, provider=label)
         if self._disposed or plan.key != self.key():
             return None
+        scope = service.cache_scope()
         if unknown is not None:
             new = {plan.row_keys[i]: a for i, a in zip(unknown, answers, strict=True)}
             for k, a in new.items():
-                remember_answer(k, a)
+                remember_answer(k, a, scope)
             result = self._assemble(plan, new, cost)
         else:
             answer = answers[0]
@@ -1518,7 +1573,7 @@ class Model(_AutoRefresh, Viewer):
                 cost=cost,
                 decision=data,
             )
-            remember(result)
+            remember(result, scope)
         self._use(result, store=True)
         return result
 

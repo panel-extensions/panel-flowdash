@@ -27,6 +27,7 @@ from panel_flowdash.queryable import (
     _duckdb_lock,
     _unwrap_scalar,
     apply_predicates,
+    lazy_method,
     queryable_frame,
     queryable_span,
     try_as_queryable,
@@ -361,8 +362,8 @@ class SpecView(Viewer):
         q = self._input_queryable()
         if q is None:
             return None
-        declared = getattr(q, "filterable_columns", None)
-        if callable(declared):
+        declared = lazy_method(q, "filterable_columns")
+        if declared is not None:
             columns = declared()
             return None if columns is None else [str(c) for c in columns]
         return schema_to_columns(q.schema())
@@ -376,8 +377,8 @@ class SpecView(Viewer):
         q = self._input_queryable()
         if q is None:
             return None
-        declared = getattr(q, "filter_values", None)
-        if callable(declared):
+        declared = lazy_method(q, "filter_values")
+        if declared is not None:
             return declared(column)
         schema = q.schema()
         meta = schema.get(column)

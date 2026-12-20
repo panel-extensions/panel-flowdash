@@ -32,19 +32,26 @@ or encrypted as the admin view stores them (see
 from __future__ import annotations
 
 import asyncio
+import http.client
 import inspect
 import json
 import logging
 import smtplib
 import ssl
 import typing as t
-import urllib.error
-import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
+from urllib.parse import urlsplit
 
+from panel_flowdash.netguard import (
+    EndpointBlocked,
+    GuardedSMTPMixin,
+    host_problem,
+    http_connection,
+    url_problem,
+)
 from panel_flowdash.project import Project, SectionError, current_section, register_section
 from panel_flowdash.secret_store import (
     SecretError,
@@ -244,6 +251,8 @@ def load_delivery(section) -> DeliverySettings:
         refusal = plaintext_login_refusal(smtp)
         if refusal:
             raise SectionError(refusal, ("smtp", "security"))
+        if problem := host_problem(smtp.host):
+            raise SectionError(problem, ("smtp", "host"))
     webhooks: dict[str, dict[str, t.Any]] = {}
     raw_hooks = value.get("webhooks") or {}
     if not isinstance(raw_hooks, Mapping):
@@ -257,6 +266,8 @@ def load_delivery(section) -> DeliverySettings:
         if isinstance(url, str) and not url.startswith("${"):
             if not valid_endpoint(url):
                 raise SectionError("is an http(s) URL.", ("webhooks", name, "url"))
+            if problem := url_problem(url):
+                raise SectionError(problem, ("webhooks", name, "url"))
         elif problem := check_scope(url, "WEBHOOK"):
             raise SectionError(problem, ("webhooks", name, "url"))
         elif not is_secret(url):
@@ -386,11 +397,11 @@ class SMTPDelivery:
         s = self.settings
         password = _resolve(s.password, "SMTP") if s.username else None
         if s.security == "ssl":
-            server: smtplib.SMTP = smtplib.SMTP_SSL(
+            server: smtplib.SMTP = _GuardedSMTPSSL(
                 s.host, s.port, timeout=TIMEOUT, context=ssl.create_default_context()
             )
         else:
-            server = smtplib.SMTP(s.host, s.port, timeout=TIMEOUT)
+            server = _GuardedSMTP(s.host, s.port, timeout=TIMEOUT)
             if s.security == "starttls":
                 server.starttls(context=ssl.create_default_context())
         if s.username:
@@ -408,13 +419,23 @@ class SMTPDelivery:
                     server.send_message(email_message(message, recipient, self.settings.sender))
         except DeliveryError:
             raise
-        except (OSError, smtplib.SMTPException) as error:
+        except EndpointBlocked as error:
+            raise DeliveryError(f"The SMTP server is not allowed: {error}") from None
+        except smtplib.SMTPException as error:
             raise DeliveryError(f"The SMTP server {self.settings.host} refused: {error}") from None
+        except OSError:
+            # The socket error says what answered on which port; keep that out of the history.
+            raise DeliveryError(
+                f"The SMTP server {self.settings.host} could not be reached."
+            ) from None
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
+class _GuardedSMTP(GuardedSMTPMixin, smtplib.SMTP):
+    pass
+
+
+class _GuardedSMTPSSL(GuardedSMTPMixin, smtplib.SMTP_SSL):
+    pass
 
 
 class WebhookDelivery:
@@ -432,20 +453,22 @@ class WebhookDelivery:
         if not valid_endpoint(url):
             raise DeliveryError(f"The URL of webhook {self.name!r} is not an http(s) URL.")
         body = json.dumps(message.to_json()).encode("utf-8")
-        request = urllib.request.Request(
-            url, data=body, method="POST", headers={"Content-Type": "application/json"}
-        )
+        parts = urlsplit(url)
+        target = parts.path or "/"
+        # Redirects are not followed and no proxy is used: the connection goes
+        # straight to the checked address of the configured host.
+        connection = http_connection(url, TIMEOUT)
         try:
-            with urllib.request.build_opener(_NoRedirect()).open(
-                request, timeout=TIMEOUT
-            ) as response:
-                status = response.status
-        except urllib.error.HTTPError as error:
-            error.close()
-            raise DeliveryError(f"Webhook {self.name!r} answered {error.code}.") from None
-        except OSError as error:
-            reason = getattr(error, "reason", error)
-            raise DeliveryError(f"Webhook {self.name!r} could not be reached: {reason}") from None
+            connection.request(
+                "POST", target, body=body, headers={"Content-Type": "application/json"}
+            )
+            status = connection.getresponse().status
+        except EndpointBlocked as error:
+            raise DeliveryError(f"Webhook {self.name!r} is not allowed: {error}") from None
+        except (OSError, http.client.HTTPException):
+            raise DeliveryError(f"Webhook {self.name!r} could not be reached.") from None
+        finally:
+            connection.close()
         if status >= 300:
             raise DeliveryError(f"Webhook {self.name!r} answered {status}.")
 

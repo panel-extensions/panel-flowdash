@@ -274,6 +274,12 @@ def served_stylesheets(monkeypatch):
     monkeypatch.setattr(AssetSheet, "url", lambda sheet, doc: f"/assets/{sheet.name}.css")
 
 
+@pytest.fixture
+def allow_local_endpoints(monkeypatch):
+    """Let FlowDash connect to the test servers these tests run on this machine."""
+    monkeypatch.setenv("FLOWDASH_ALLOW_PRIVATE_ENDPOINTS", "127.0.0.1 ::1 localhost")
+
+
 @pytest.fixture(autouse=True)
 def module_cleanup():
     """Cleanup Panel extensions after each test."""

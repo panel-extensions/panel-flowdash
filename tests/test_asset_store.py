@@ -1302,3 +1302,30 @@ class TestSQLiteRowCache:
         params = decode_parameters(raw_params)
         raw_params["p"]["expects"]["cols"].append("c2")
         assert params["p"].expects == {"cols": ["c1"]}
+
+
+class TestFindById:
+    def test_an_id_the_identity_may_not_open_resolves_to_nothing(self, store):
+        private = store.create_asset("admin", "Board")
+        store.set_permission(private.asset_id, Permission.from_spec(allow_users=["admin"]))
+
+        assert store.find_by_id_or_title(private.asset_id, _identity("mallory")) is None
+        assert store.find_by_id_or_title(private.asset_id, _identity("admin")).owner == "admin"
+        assert store.find_by_id_or_title(private.asset_id).owner == "admin"
+
+    def test_an_id_without_permissions_follows_the_default(self, store):
+        board = store.create_asset("admin", "Board")
+
+        assert store.find_by_id_or_title(board.asset_id, _identity("mallory")) is not None
+        assert (
+            store.find_by_id_or_title(board.asset_id, _identity("mallory"), default_allow=False)
+            is None
+        )
+        found = store.find_by_id_or_title(board.asset_id, _identity("admin"), default_allow=False)
+        assert found is not None and found.asset_id == board.asset_id
+
+    def test_a_private_chats_id_resolves_only_for_its_owner(self, store):
+        chat = store.create_asset("alice", "Chat", kind=asset_store.CHAT_KIND)
+
+        assert store.find_by_id_or_title(chat.asset_id, _identity("bob")) is None
+        assert store.find_by_id_or_title(chat.asset_id, _identity("alice")).owner == "alice"

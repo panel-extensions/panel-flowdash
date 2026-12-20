@@ -65,6 +65,7 @@ from panel_flowdash.mcp import (
     check_mcp_server,
     check_stdio_command,
     check_stdio_env,
+    check_user,
     clear_mcp_check,
     configured_servers,
     dump_mcp,
@@ -414,6 +415,13 @@ class MCPSettings(Viewer):
         next_path = safe_return_to(pathname, route_url("/admin/mcp"))
         return f"{prefix}/oauth/start?{urlencode({'server': server_name, 'next': next_path})}"
 
+    def _check(self, server: MCPServerConfig) -> MCPServerCheck | None:
+        """Return the last check of *server*: the person's own for an OAuth server."""
+        user = check_user(server, self._identity())
+        if server.is_oauth and user is None:
+            return None
+        return get_mcp_check(server.name, project=self.project, user=user)
+
     def _oauth_connection_info(self, server: MCPServerConfig) -> OAuthConnectionInfo | None:
         if not server.is_oauth:
             return None
@@ -622,7 +630,7 @@ class MCPSettings(Viewer):
                 f'<div class="detail"><span class="small muted">{esc(status.detail)}</span></div>'
             )
 
-        check = get_mcp_check(server.name, project=self.project)
+        check = self._check(server)
         tools_html = ""
         if check is not None and check.ok:
             visible_tools = self._visible_tools(server, check.tools)
@@ -802,6 +810,7 @@ class MCPSettings(Viewer):
         if manager is None or user_key is None:
             return False
         removed = await manager.disconnect(server.name, user_key)
+        clear_mcp_check(server.name, project=self.project, user=user_key)
         self.refresh()
         if removed:
             self._notify("info", f"Disconnected {name}.")
@@ -1517,7 +1526,7 @@ class MCPSettings(Viewer):
         self._existing_env = dict(server.env) if server is not None else {}
         self._clear_secret_inputs()
 
-        check = get_mcp_check(server.name, project=self.project) if server is not None else None
+        check = self._check(server) if server is not None else None
         discovered = [t.name for t in check.tools] if check and check.ok else []
         auto_values = list(server.auto_approve) if server is not None else []
         auto_options = list(dict.fromkeys([*discovered, *auto_values]))

@@ -460,27 +460,59 @@ def row_text(row: Mapping[str, t.Any]) -> str:
     return json.dumps(dict(row), default=str, ensure_ascii=False)
 
 
-def answer_key(question: Question, model: str | None, provider: str, text: str) -> str:
-    """Return the key an answer about *text* is cached under: the item, question, model and provider."""
-    parts = {"q": question.to_data(), "model": model, "provider": provider, "item": text}
+def answer_key(
+    question: Question,
+    model: str | None,
+    provider: str,
+    text: str,
+    instructions: str = DEFAULT_INSTRUCTIONS,
+    scope: str = "",
+) -> str:
+    """Return the key an answer about *text* is cached under.
+
+    It covers the item, question, model, provider and instructions, and
+    *scope*: whom the answer is for, when the provider is told (see
+    :func:`takes_context`) and so may answer each person or dashboard
+    differently.
+    """
+    parts: dict[str, t.Any] = {
+        "q": question.to_data(),
+        "model": model,
+        "provider": provider,
+        "item": text,
+    }
+    # Left out at their defaults, so the keys of answers stored with dashboards stay valid.
+    if instructions != DEFAULT_INSTRUCTIONS:
+        parts["instructions"] = instructions
+    if scope:
+        parts["scope"] = scope
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:32]
 
 
-_ROW_CACHE: OrderedDict[str, Answer] = OrderedDict()
+_ROW_CACHE: OrderedDict[tuple[str, str], Answer] = OrderedDict()
 
 
-def cached_answer(key: str) -> Answer | None:
-    """Return the answer cached under *key* in this process, None if there is none."""
-    answer = _ROW_CACHE.get(key)
+def cached_answer(key: str, scope: str | None = "") -> Answer | None:
+    """Return the answer cached under *key* for *scope* in this process, None if there is none.
+
+    *scope* says whom the answer was for (see
+    :meth:`~panel_flowdash.model_node.ModelService.cache_scope`); None
+    reads nothing.
+    """
+    if scope is None:
+        return None
+    answer = _ROW_CACHE.get((scope, key))
     if answer is not None:
-        _ROW_CACHE.move_to_end(key)
+        _ROW_CACHE.move_to_end((scope, key))
     return answer
 
 
-def remember_answer(key: str, answer: Answer) -> None:
-    """Cache *answer* under *key* for every node of this process."""
-    _ROW_CACHE[key] = answer
-    _ROW_CACHE.move_to_end(key)
+def remember_answer(key: str, answer: Answer, scope: str | None = "") -> None:
+    """Cache *answer* under *key* for the nodes of this process asking for *scope*; None keeps nothing."""
+    if scope is None:
+        return
+    _ROW_CACHE[(scope, key)] = answer
+    _ROW_CACHE.move_to_end((scope, key))
     while len(_ROW_CACHE) > _ROW_CACHE_SIZE:
         _ROW_CACHE.popitem(last=False)
 
