@@ -345,8 +345,18 @@ def _theme_files(raw: Mapping[str, t.Any], directory: Path | None) -> dict[str, 
         if not isinstance(value, str) or not value or "://" in value or value.startswith("data:"):
             continue
         path = (root / value).resolve()
-        if path.is_file() and path.is_relative_to(root):
-            files[path.relative_to(root).as_posix()] = path
+        if not (path.is_file() and path.is_relative_to(root)):
+            continue
+        rel = path.relative_to(root)
+        # Only an image goes in, never a dotfile, the project file or a database it names.
+        if (
+            any(part.startswith(".") for part in rel.parts)
+            or rel.suffix.lower() not in IMAGE_SUFFIXES
+        ):
+            continue
+        if path.stat().st_size > MAX_FILE_BYTES or not is_image(path.read_bytes(), rel.suffix):
+            continue
+        files[rel.as_posix()] = path
     return files
 
 

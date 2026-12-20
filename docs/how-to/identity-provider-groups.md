@@ -217,7 +217,11 @@ permissions:
 You can also pass `entra_graph` as a `panel_flowdash.EntraGraphConfig` (or
 mapping) on `AuthConfig` or in `__init__.py`. In `flowdash.yaml`,
 `client_secret` must be a `${VARIABLE}` reference or a Fernet-encrypted secret;
-plain-text secrets are rejected at startup.
+plain-text secrets are rejected at startup. A reference may name
+`ENTRA_GRAPH_CLIENT_SECRET`, `ENTRA_CLIENT_SECRET` or a `FLOWDASH_ENTRA_*`
+variable; the operator allows others by listing them in
+`FLOWDASH_ENTRA_ENV_VARS`, so editing the project file cannot send the server's
+other secrets to Microsoft.
 
 How overage lookups behave at runtime:
 

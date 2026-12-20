@@ -7096,7 +7096,8 @@ class FlowDashApp(Viewer):
                 or cls.param.title.default
             )
             logo = theme.get("logo")
-            if logo and file_dir is not None:
+            if logo:
+                # Without a project directory only an http(s) URL is shown.
                 logo = resolve_image(logo, file_dir)
             primary = theme.get("primary_color")
             return Branding(title=title, logo=logo or None, primary=primary or None)

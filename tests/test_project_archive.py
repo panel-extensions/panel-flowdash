@@ -1119,3 +1119,14 @@ class TestSecretsStayWithTheirServer:
         assert written.raw("ai")["providers"]["openrouter"]["api_key"]["key_id"] == "prod1"
         assert written.raw("mcp")["servers"]["warehouse"]["token"]["key_id"] == "prod1"
         assert written.raw("delivery")["smtp"]["password"]["key_id"] == "prod1"
+
+
+@pytest.mark.parametrize("logo", [".env", "flowdash.yaml", "assets.db", "notes.png"])
+def test_an_export_bundles_only_theme_images(sections, tmp_path, logo):
+    project = _project(tmp_path / "dev", f"theme:\n  title: Dev\n  logo: {logo}\n")
+    (tmp_path / "dev" / ".env").write_text("FLOWDASH_SECRET_KEY=hunter2\n")
+    (tmp_path / "dev" / "assets.db").write_bytes(b"SQLite format 3\x00hunter2")
+    (tmp_path / "dev" / "notes.png").write_text("hunter2")
+    data = export_project(project, MemoryAssetStore())
+    assert read_archive(data).manifest["files"] == []
+    assert not any(n.startswith("files/") for n in _names(data))
