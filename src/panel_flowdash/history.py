@@ -756,18 +756,27 @@ class EditHistory:
     def _take(self) -> tuple[AssetModel, bytes | None, dict[str, t.Any]]:
         """Return a model of the canvas and the dashboard's YAML document as plain data.
 
-        The document is exported from the model as :meth:`FlowDash.export_dashboard`
-        does, with the user's rights. The bytes freeze it when it holds only the
-        types the YAML writer surely takes, see :func:`_freezable`; otherwise
-        they are None and its YAML must be written at once.
+        The document is the editor's :meth:`FlowDash.export_dashboard`, with the
+        user's rights, as ``DashboardOps.get_dashboard`` writes it. The standard
+        export is taken from the model rather than a second canvas model; an
+        editor class that overrides ``export_dashboard`` is asked itself, so its
+        policy (and any error it raises) applies to the history too. The bytes
+        freeze the document when it holds only the types the YAML writer surely
+        takes, see :func:`_freezable`; otherwise they are None and its YAML must
+        be written at once.
         """
         from panel_flowdash.agent.yaml_format import dashboard_to_dict, editor_restricted_edges
+        from panel_flowdash.editor import FlowDash
 
         editor = self.editor
         model = editor.to_model()
         current = editor.dashboard
+        if type(editor).export_dashboard is FlowDash.export_dashboard:
+            exported = editor._export_model(model)
+        else:
+            exported = editor.export_dashboard()
         doc = dashboard_to_dict(
-            editor._export_model(model),
+            exported,
             editor_restricted_edges(editor),
             asset_id=current.asset_id if current is not None else None,
         )
@@ -1047,7 +1056,13 @@ class EditHistory:
                 self._schedule()
             return
         model, frozen, doc = self._take()
-        known = self._snapshot_of(frozen, doc) if frozen is None else self._known(frozen)
+        # An edit published at once writes its YAML from the document in hand
+        # rather than freezing it only to thaw it in the flush below.
+        immediate = not self._grouping and window <= 0
+        if frozen is None or immediate:
+            known = self._snapshot_of(frozen, doc)
+        else:
+            known = self._known(frozen)
         value, revision = known or (None, None)
         try:
             self._refresh_pending()

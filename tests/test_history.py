@@ -11,7 +11,7 @@ import yaml
 from panel_agents.context import _scope
 from panel_agents.events import RunFinished, RunStarted
 
-from panel_flowdash import MemoryAssetStore
+from panel_flowdash import FlowDash, MemoryAssetStore
 from panel_flowdash.agent import DashboardOps
 from panel_flowdash.agent.ops import read_revision
 from panel_flowdash.asset_store import (
@@ -24,6 +24,7 @@ from panel_flowdash.history import (
     ARTIFACT_KIND,
     BURST_SECONDS,
     MAX_EVENTS,
+    _value_revision,
     artifact_id_for,
     compact,
     decode,
@@ -32,7 +33,7 @@ from panel_flowdash.history import (
 from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.turns import agent_edits
 
-from .test_agent_ops import _editor as _agent_ops_editor
+from .test_agent_ops import COMPONENTS as AGENT_OPS_COMPONENTS, _editor as _agent_ops_editor
 
 
 def _editor(store=None, **params):
@@ -959,15 +960,55 @@ def test_a_burst_of_edits_is_relabelled_on_every_edit(editor):
     editor.history_coalesce = 60
     for name in ("a1", "a2", "a3", "a4"):
         editor.add_component("T/number", instance_id=name)
-    pending = editor.edit_history._pending
-    assert pending.metadata["label"] == "Added 4 components"
-    pending.extend(
-        pending.value, pending.revision, "settings", {}, "Changed the settings", pending.last
+    history = editor.edit_history
+    assert history._pending.metadata["label"] == "Added 4 components"
+    editor.settings.refresh_period = 5
+    editor.settings.refresh_period = 6
+    assert history._pending.metadata["label"] == "Added 4 components and made 2 other changes"
+    history.flush()
+    version = _last(editor)
+    assert version.metadata["label"] == "Added 4 components and made 2 other changes"
+    doc = yaml.safe_load(version.value)
+    assert sorted(doc["nodes"]) == ["a1", "a2", "a3", "a4"]
+    assert doc["settings"]["refresh_period"] == 6
+    assert version.metadata["revision"] == history.snapshot()[1]
+    assert _value_revision(version.value) == version.metadata["revision"]
+
+
+class _NoteHidingFlowDash(FlowDash):
+    """An editor whose export leaves out a ``note`` setting."""
+
+    def export_dashboard(self, *, questions=True):
+        data = super().export_dashboard(questions=questions)
+        data.get("settings", {}).pop("note", None)
+        return data
+
+
+@pytest.mark.parametrize("coalesce", [0, 60])
+def test_history_writes_what_an_editor_subclass_exports(coalesce):
+    store = MemoryAssetStore()
+    editor = _NoteHidingFlowDash(
+        components=AGENT_OPS_COMPONENTS,
+        include_builtin_components=False,
+        notifications=False,
+        store=store,
+        user="alice",
+        history_coalesce=coalesce,
     )
-    pending.extend(
-        pending.value, pending.revision, "settings", {}, "Changed the settings", pending.last
-    )
-    assert pending.metadata["label"] == "Added 4 components and made 2 other changes"
+    model = editor.new_dashboard("Mine")
+    editor.add_component("T/number", instance_id="n")
+    editor.dashboard.settings["note"] = "private"
+    editor.settings.refresh_period = 9
+    history = editor.edit_history
+    history.flush()
+    ops = DashboardOps(editor)
+    assert "private" not in ops.get_dashboard()
+    value, revision = history.snapshot()
+    assert "private" not in value
+    assert revision == ops.revision() == _last(editor).metadata["revision"]
+    assert "private" not in _last(editor).value
+    assert "private" not in json.dumps(store.load_history(model.asset_id), default=str)
+    editor.dispose()
 
 
 def test_a_persons_edit_during_a_request_splits_it_and_loses_nothing():
