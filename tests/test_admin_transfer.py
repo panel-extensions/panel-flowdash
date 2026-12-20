@@ -1,0 +1,87 @@
+"""Exercise the transfer controls without building an app or opening a browser."""
+
+from unittest.mock import Mock
+
+import pytest
+
+from panel_flowdash.admin import transfer
+from panel_flowdash.asset_store import AssetItem, MemoryAssetStore
+from panel_flowdash.project import Project
+from panel_flowdash.project_archive import export_project
+from panel_flowdash.sources import ConnectedSource
+
+from .fake_sources import FakeRegistry
+
+
+@pytest.fixture
+def archive():
+    store = MemoryAssetStore()
+    model = store.create_asset("ana", "Sales")
+    model.items = [AssetItem(instance_id="n", component_id="T/table", config={"source": "dev"})]
+    store.save_asset(model)
+    return export_project(None, store)
+
+
+@pytest.fixture
+def app(monkeypatch):
+    app = Mock(
+        store=MemoryAssetStore(),
+        source_registry=FakeRegistry(defined=[ConnectedSource("prod", "postgres")]),
+    )
+    app._identity.user = "bo"
+    app._still_admin.return_value = True
+    monkeypatch.setattr(transfer, "current_app", lambda: app)
+    return app
+
+
+@pytest.mark.parametrize(
+    ("policy", "action", "expected"),
+    [
+        ("skip", "skip", {"Sales": ("cy", None)}),
+        ("overwrite", "overwrite", {"Sales": ("cy", "prod")}),
+        ("keep_both", "keep both", {"Sales": ("cy", None), "Sales (2)": ("bo", "prod")}),
+    ],
+)
+def test_source_and_conflict_choices_replan_without_writing(
+    app, archive, policy, action, expected
+):
+    existing = app.store.create_asset("cy", "Sales")
+    view = transfer.ProjectTransfer(Project())
+    assert view.load(archive)
+    assert view.plan.counts() == {"missing": 1, "conflict": 1}
+    assert not view.plan.changes
+
+    view.set_source("dev", "prod")
+    view.policy = policy
+    assert view.plan.source_map == {"dev": "prod"}
+    assert {row.kind: row.action for row in view.plan.rows} == {
+        "source": "use as prod",
+        "dashboard": action,
+    }
+    assert [m.asset_id for m in app.store.all_assets()] == [existing.asset_id]
+    assert not app.store.get_asset(existing.asset_id).items
+    assert view.apply() == (policy != "skip")
+    assert {
+        m.title: (m.user_id, m.items[0].config["source"] if m.items else None)
+        for m in app.store.all_assets()
+    } == expected
+
+
+def test_removing_admin_rights_after_preview_blocks_import(app, archive):
+    view = transfer.ProjectTransfer(Project())
+    assert view.load(archive) and view.plan.changes
+    app._still_admin.return_value = False
+    assert not view.apply()
+    assert not app.store.all_assets()
+    assert not view.export()
+    app._downloader.transfer.assert_not_called()
+    assert "Only admins" in view._alert.object
+
+
+def test_bad_replacement_upload_discards_the_previous_plan(app, archive):
+    view = transfer.ProjectTransfer(Project())
+    assert view.load(archive) and view.plan.changes
+    assert not view.load(b"not a zip")
+    assert view.plan is None
+    assert not view.apply()
+    assert not app.store.all_assets()
