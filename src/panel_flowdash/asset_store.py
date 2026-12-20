@@ -18,7 +18,7 @@ import time
 import uuid
 import weakref
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -666,6 +666,12 @@ class AssetModel:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> AssetModel:
         """Read a model from its dict, including one written before the rename with ``dashboard_id``."""
+        sections = {name: decode(data.get(name), False) for name, decode in _SECTIONS.items()}
+        return cls._from_dict(data, sections)
+
+    @classmethod
+    def _from_dict(cls, data: Mapping[str, Any], sections: Mapping[str, Any]) -> AssetModel:
+        """Read a model from its dict, with its optional *sections* already decoded."""
         if "asset_id" not in data and "dashboard_id" in data:
             data = {**data, "asset_id": data["dashboard_id"]}
         # These are compared and hashed by every access check, so a wrong type
@@ -687,17 +693,76 @@ class AssetModel:
             responsive_layouts=data.get("responsive_layouts", {}),
             reference_width=data.get("reference_width"),
             permission=Permission.from_dict(data.get("permission")),
-            settings=decode_settings(data.get("settings")),
-            turns=decode_turns(data.get("turns")),
-            parameters=decode_parameters(data.get("parameters")),
-            groups=decode_groups(data.get("groups")),
-            report=decode_report(data.get("report")),
-            filters=decode_filters(data.get("filters")),
-            selections=check_selections(data.get("selections")),
             revision=_decode_revision(data.get("revision")),
             kind=decode_kind(data.get("kind")),
             source=decode_source(data.get("source")),
+            **sections,
         )
+
+
+#: The optional sections of a stored dashboard and how each is decoded. Damage
+#: to one drops just that section, with a warning, not the whole dashboard.
+_SECTIONS: dict[str, Callable[[Any, bool], Any]] = {
+    "settings": lambda value, fresh: decode_settings(value, _copy=not fresh),
+    "turns": lambda value, fresh: decode_turns(value),
+    "parameters": lambda value, fresh: decode_parameters(value, _copy=not fresh),
+    "groups": lambda value, fresh: decode_groups(value),
+    "report": lambda value, fresh: decode_report(value),
+    "filters": lambda value, fresh: decode_filters(value),
+    "selections": lambda value, fresh: check_selections(value),
+}
+OPTIONAL_SECTIONS = tuple(_SECTIONS)
+#: How SQLite stores each section's default value, which needs no parsing.
+_SECTION_DEFAULTS = {
+    "settings": "{}",
+    "turns": "[]",
+    "parameters": "{}",
+    "groups": "[]",
+    "report": "null",
+    "filters": "[]",
+    "selections": "[]",
+}
+
+
+def decode_sections(
+    sections: Mapping[str, Any],
+    warn: Callable[[str, BaseException], None],
+    *,
+    fresh: bool = False,
+) -> dict[str, Any]:
+    """Decode a stored dashboard's optional *sections*, by name, leaving out malformed ones.
+
+    Each malformed section is reported as ``warn(name, exc)``. With *fresh*
+    the values were just parsed and nothing else holds them, so they are not
+    copied.
+    """
+    decoded = {}
+    for name, value in sections.items():
+        try:
+            decoded[name] = _SECTIONS[name](value, fresh)
+        except MALFORMED_ERRORS as exc:
+            warn(name, exc)
+    return decoded
+
+
+def decode_model(fields: Any, warn: Callable[[str, BaseException], None]) -> AssetModel:
+    """Read a model from its stored dict, dropping malformed optional sections.
+
+    Raises one of :data:`MALFORMED_ERRORS` when a required part is malformed.
+    Only once the rest of the model has decoded is each dropped section
+    reported as ``warn(name, exc)``, so a skipped dashboard is logged as
+    skipped rather than as missing a section.
+    """
+    if not isinstance(fields, dict):
+        raise TypeError("Expected a JSON object.")
+    optional = {name: fields[name] for name in OPTIONAL_SECTIONS if name in fields}
+    dropped: list[tuple[str, BaseException]] = []
+    model = AssetModel._from_dict(
+        fields, decode_sections(optional, lambda name, exc: dropped.append((name, exc)))
+    )
+    for name, exc in dropped:
+        warn(name, exc)
+    return model
 
 
 def _migrated(version: Any) -> int:
@@ -2143,7 +2208,8 @@ class AssetStore(BaseAssetStore):
         )
         reference_raw = row["reference_width_json"] if "reference_width_json" in keys else "null"
         reference_width = None if reference_raw == "null" else json.loads(reference_raw)
-        return AssetModel(
+        sections, dropped = self._row_sections(row, keys)
+        model = AssetModel(
             asset_id=asset_id,
             user_id=row["user_id"],
             title=row["title"],
@@ -2155,23 +2221,16 @@ class AssetStore(BaseAssetStore):
             responsive_layouts=responsive_layouts,
             reference_width=reference_width,
             permission=permission,
-            settings=self._row_settings(row) if "settings_json" in keys else {},
-            turns=self._row_turns(row) if "turns_json" in keys else [],
-            parameters=self._row_parameters(row) if "parameters_json" in keys else {},
-            groups=self._row_groups(row) if "groups_json" in keys else [],
-            report=self._row_report(row) if "report_json" in keys else None,
-            filters=self._row_filters(row, "filters", decode_filters)
-            if "filters_json" in keys
-            else [],
-            selections=self._row_filters(row, "selections", check_selections)
-            if "selections_json" in keys
-            else [],
+            **sections,
             revision=row["revision"] if "revision" in keys else 0,
             created_at=_parse_sqlite_time(row["created_at"]) if "created_at" in keys else None,
             updated_at=_parse_sqlite_time(row["updated_at"]),
             kind=decode_kind(row["kind"]) if "kind" in keys else DASHBOARD_KIND,
             source=self._row_source(row) if "source_json" in keys else None,
         )
+        for name, exc in dropped:
+            self._warn_section(row, name, exc)
+        return model
 
     @staticmethod
     def _row_source(row: sqlite3.Row) -> str | None:
@@ -2183,100 +2242,36 @@ class AssetStore(BaseAssetStore):
         except ValueError:
             return None
 
-    def _row_settings(self, row: sqlite3.Row) -> dict[str, Any]:
-        """Decode a row's settings, or log (once per revision) and drop them if malformed."""
-        raw = row["settings_json"]
-        if raw == "{}" or raw == "null":
-            return {}
-        try:
-            return decode_settings(json.loads(raw), _copy=False)
-        except MALFORMED_ERRORS as exc:
-            key = (row["asset_id"], row["updated_at"], "settings")
-            if key not in self._warned:
-                self._warned.add(key)
-                logger.warning(
-                    "Ignoring malformed settings of dashboard %r (%r)", row["asset_id"], exc
-                )
-            return {}
+    def _row_sections(
+        self, row: sqlite3.Row, keys: set[str]
+    ) -> tuple[dict[str, Any], list[tuple[str, BaseException]]]:
+        """Decode a row's optional sections, returning them and the malformed ones left out."""
+        dropped: list[tuple[str, BaseException]] = []
+        parsed = {}
+        for name in OPTIONAL_SECTIONS:
+            column = f"{name}_json"
+            if column not in keys:
+                continue
+            text = row[column]
+            if text is None or text == "null" or text == _SECTION_DEFAULTS[name]:
+                continue
+            try:
+                parsed[name] = json.loads(text)
+            except MALFORMED_ERRORS as exc:
+                dropped.append((name, exc))
+        sections = decode_sections(
+            parsed, lambda name, exc: dropped.append((name, exc)), fresh=True
+        )
+        return sections, dropped
 
-    def _row_turns(self, row: sqlite3.Row) -> list[AssetTurn]:
-        """Decode a row's turns, or log (once per revision) and drop them if malformed."""
-        raw = row["turns_json"]
-        if raw == "[]" or raw == "null":
-            return []
-        try:
-            return decode_turns(json.loads(raw))
-        except MALFORMED_ERRORS as exc:
-            key = (row["asset_id"], row["updated_at"], "turns")
-            if key not in self._warned:
-                self._warned.add(key)
-                logger.warning(
-                    "Ignoring malformed turns of dashboard %r (%r)", row["asset_id"], exc
-                )
-            return []
-
-    def _row_parameters(self, row: sqlite3.Row) -> dict[str, DashboardParameter]:
-        """Decode a row's parameters, or log (once per revision) and drop them if malformed."""
-        raw = row["parameters_json"]
-        if raw == "{}" or raw == "null":
-            return {}
-        try:
-            return decode_parameters(json.loads(raw), _copy=False)
-        except MALFORMED_ERRORS as exc:
-            key = (row["asset_id"], row["updated_at"], "parameters")
-            if key not in self._warned:
-                self._warned.add(key)
-                logger.warning(
-                    "Ignoring malformed parameters of dashboard %r (%r)", row["asset_id"], exc
-                )
-            return {}
-
-    def _row_groups(self, row: sqlite3.Row) -> list[DashboardGroup]:
-        """Decode a row's groups, or log (once per revision) and drop them if malformed."""
-        raw = row["groups_json"]
-        if raw == "[]" or raw == "null":
-            return []
-        try:
-            return decode_groups(json.loads(raw))
-        except MALFORMED_ERRORS as exc:
-            key = (row["asset_id"], row["updated_at"], "groups")
-            if key not in self._warned:
-                self._warned.add(key)
-                logger.warning(
-                    "Ignoring malformed groups of dashboard %r (%r)", row["asset_id"], exc
-                )
-            return []
-
-    def _row_report(self, row: sqlite3.Row) -> dict[str, Any] | None:
-        """Decode a row's report, or log (once per revision) and drop it if malformed."""
-        raw = row["report_json"]
-        if raw == "null":
-            return None
-        try:
-            return decode_report(json.loads(raw))
-        except MALFORMED_ERRORS as exc:
-            key = (row["asset_id"], row["updated_at"], "report")
-            if key not in self._warned:
-                self._warned.add(key)
-                logger.warning(
-                    "Ignoring malformed report of dashboard %r (%r)", row["asset_id"], exc
-                )
-            return None
-
-    def _row_filters(
-        self, row: sqlite3.Row, name: str, decode: Callable[[Any], list[dict[str, Any]]]
-    ) -> list[dict[str, Any]]:
-        """Decode filters or linked selections, logging malformed entries once per revision."""
-        raw = row[f"{name}_json"]
-        if raw == "[]" or raw == "null":
-            return []
-        try:
-            return decode(json.loads(raw))
-        except MALFORMED_ERRORS as exc:
-            key = (row["asset_id"], row["updated_at"], name)
-            if key not in self._warned:
-                self._warned.add(key)
-                logger.warning(
-                    "Ignoring malformed %s of dashboard %r (%r)", name, row["asset_id"], exc
-                )
-            return []
+    def _warn_section(self, row: sqlite3.Row, name: str, exc: BaseException) -> None:
+        """Log (once per revision) that a row's malformed *name* section was dropped."""
+        key = (row["asset_id"], row["updated_at"], name)
+        if key not in self._warned:
+            self._warned.add(key)
+            logger.warning(
+                "Ignoring malformed %s of dashboard %r (%s)",
+                name,
+                row["asset_id"],
+                type(exc).__name__,
+            )
