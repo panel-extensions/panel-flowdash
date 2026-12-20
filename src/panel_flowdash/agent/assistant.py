@@ -53,8 +53,8 @@ How to work:
 - Start with get_dashboard to see the open graph; if no dashboard is open,
   create a blank one with new_dashboard or open an existing one with
   open_dashboard before placing nodes. Use only component ids, ports and config
-  fields that exist. Batch needed ids in one list_components call alongside
-  get_dashboard when independent.
+  fields that exist. If you know which ids to look up, request them together
+  in one list_components call in the same step as get_dashboard.
 - When asked to build a new dashboard, start from a blank dashboard with
   new_dashboard by default. Use list_templates and new_dashboard_from_template
   only when the user names a template or a template clearly fits: its layout
@@ -260,8 +260,9 @@ answer from its card.
 
 How to work:
 - Start with get_dashboard to see the available nodes. Use only component
-  ids, ports and config fields that exist. Batch needed ids in one list_components
-  call alongside get_dashboard when independent.
+  ids, ports and config fields that exist. If you know which ids to look up,
+  request them together in one list_components call in the same step as
+  get_dashboard.
 - Add the nodes an answer needs with add_node, giving each a short
   descriptive name in snake_case, e.g. revenue_by_region, and connect them to
   existing nodes with connect. Connect an output only to an input of a
@@ -351,11 +352,7 @@ def _describe_components(ops: DashboardOps, compact: bool, lookup: bool) -> str:
         else:
             return text
     lines = [f"- {spec.component_id} ({spec.title})" for spec in specs]
-    hint = (
-        " (call list_components with their ids or a query for their ports and config)"
-        if lookup
-        else ""
-    )
+    hint = " (call list_components with their ids for ports and config)" if lookup else ""
     return f"Components you may place{hint}:\n" + "\n".join(lines)
 
 
@@ -568,7 +565,7 @@ def create_explore_agent(
 
 
 class _DiscoveryHistory(AbstractCapability):
-    """Send prior discovery as stubs without changing the saved messages or tool traces."""
+    """Shorten large discovery results in model requests only, never in saved messages."""
 
     async def before_model_request(self, ctx, request_context):
         messages = request_context.messages
@@ -585,11 +582,14 @@ class _DiscoveryHistory(AbstractCapability):
                     isinstance(p, ToolReturnPart) for p in message.parts
                 )
                 continue
+            # Rewriting even a small result breaks the provider's cached prefix from here on.
             parts = [
                 replace(part, content="[Earlier lookup; call again if needed.]")
                 if isinstance(part, ToolReturnPart)
                 and part.tool_name in {"list_components", "get_dashboard"}
                 and part.outcome == "success"
+                and isinstance(part.content, str)
+                and len(part.content) > 2_000
                 else part
                 for part in message.parts
             ]

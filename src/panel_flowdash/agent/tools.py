@@ -742,7 +742,7 @@ def list_components(
     Args:
         query: Match all words, e.g. "map".
         components: Get full schemas for these ids together.
-        offset: Pass next_offset to continue the same search.
+        offset: Pass next_offset for the next page. Ignored with explicit component ids.
     """
     ops = ctx.deps.ops
     requested = set(components or ())

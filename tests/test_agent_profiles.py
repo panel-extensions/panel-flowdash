@@ -201,7 +201,9 @@ async def test_a_hosts_tool_can_be_offered_in_some_profiles_only(monkeypatch):
 
 
 @pytest.mark.parametrize("kind", [DASHBOARD_KIND, REPORT_KIND])
-async def test_dashboard_and_component_reads_share_one_step(monkeypatch, kind):
+async def test_dashboard_and_component_reads_run_in_one_step_with_compact_results(
+    monkeypatch, kind
+):
     model = responses(
         [
             ("get_dashboard", {}),
