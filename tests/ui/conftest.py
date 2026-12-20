@@ -1,10 +1,8 @@
-"""Fixtures shared by the UI tests.
-
-Tests that open their own context with ``browser.new_context`` don't get the
-cached route and still fetch from esm.sh.
-"""
+"""Fixtures shared by the UI tests."""
 
 import pytest
+
+from .util import ModuleServer, serve_module_app
 
 # panel-material-ui links its Roboto and Material Icons stylesheets (and any
 # uncompiled module) from esm.sh, so every page would fetch them over the
@@ -37,7 +35,31 @@ def _from_cache(route):
 
 
 @pytest.fixture
-def context(context):
-    """Pytest-playwright's browser context, with esm.sh requests served from the worker's cache."""
-    context.route(_CDN, _from_cache)
-    return context
+def new_cached_context(new_context):
+    """Let pytest-playwright close custom contexts along with the default one."""
+
+    def create(**kwargs):
+        context = new_context(**kwargs)
+        context.route(_CDN, _from_cache)
+        return context
+
+    return create
+
+
+@pytest.fixture
+def context(new_cached_context):
+    return new_cached_context()
+
+
+@pytest.fixture(scope="module")
+def _module_server():
+    server = ModuleServer()
+    with serve_module_app(server.create, subpaths=True) as server.base_url:
+        yield server
+
+
+@pytest.fixture
+def shared_server(page, _module_server):
+    """Opt a module into server reuse together with its xdist_group mark."""
+    with _module_server.for_page(page):
+        yield

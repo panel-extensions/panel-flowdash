@@ -12,7 +12,12 @@ from tests._helpers.ui.report import DOC, REPORT, _editor, _report
 
 from .util import DASHBOARD_LOAD_TIMEOUT, ask_button, in_session, serve_component, stable_box
 
-pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+pytestmark = [
+    pytest.mark.ui,
+    pytest.mark.filterwarnings("ignore:reference already known"),
+    pytest.mark.xdist_group(__name__),
+    pytest.mark.usefixtures("shared_server"),
+]
 
 
 def test_switching_to_the_report_and_back_keeps_the_tiles_working(page):

@@ -22,7 +22,12 @@ from .util import DASHBOARD_LOAD_TIMEOUT, serve_component
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
-pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+pytestmark = [
+    pytest.mark.ui,
+    pytest.mark.filterwarnings("ignore:reference already known"),
+    pytest.mark.xdist_group(__name__),
+    pytest.mark.usefixtures("shared_server"),
+]
 
 # Long enough for the placeholder of the whole page to be on screen for a while.
 CREATE_DELAY = 1.0

@@ -23,7 +23,12 @@ from tests._helpers.ui.shell import _serve_app, _store_with
 
 from .util import DASHBOARD_LOAD_TIMEOUT, ask_button, in_session, open_assistant, serve_component
 
-pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+pytestmark = [
+    pytest.mark.ui,
+    pytest.mark.filterwarnings("ignore:reference already known"),
+    pytest.mark.xdist_group(__name__),
+    pytest.mark.usefixtures("shared_server"),
+]
 
 
 def _report(apps):
@@ -264,7 +269,7 @@ def _serve_provenance_app(page, kind=REPORT_KIND):
 
     apps = []
     page.set_viewport_size({"width": 1280, "height": 900})
-    _serve_app(page, store, f"/asset/{model.asset_id}", apps)
+    _serve_app(page, store, f"/asset/{model.asset_id}", apps, include_builtin_components=True)
     shown = page.locator(".flowdash-report") if kind == REPORT_KIND else page
     expect(shown.get_by_text("40 MW")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     editor = apps[0]._editor

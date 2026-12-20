@@ -1,6 +1,7 @@
 """Tests for duration-weighted UI test sharding in tests/conftest.py."""
 
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from panel.io.state import state
@@ -13,6 +14,7 @@ from tests.conftest import (
     _select_shard,
     server_cleanup,
 )
+from tests.ui.util import ModuleServer, serve_component
 
 
 def _item(nodeid: str, group: str | None = None):
@@ -160,6 +162,42 @@ def test_duration_recorder_writes_fresh_file_and_drops_stale_keys(tmp_path):
 
     loaded = _load_durations(_Config())
     assert loaded == {"a::t1": 4.0, "a::t2": 1.5}
+
+
+def test_module_server_reuses_the_port_but_not_the_test_app():
+    server = ModuleServer()
+    server.base_url = "http://127.0.0.1:1234"
+    page = Mock()
+    store = {}
+    with server.for_page(page):
+        messages, port = serve_component(page, {"/": lambda: store}, suffix="/admin", wait=False)
+        assert port == 1234
+        page.goto.assert_called_once_with(
+            f"{server.base_url}/admin", wait_until="domcontentloaded"
+        )
+        page.on.call_args.args[1]("loaded")
+        assert messages == ["loaded"]
+        assert server.create() is store
+
+    with server.for_page(Mock()) as other:
+        assert server.create() is None
+        editor = object()
+        _, other_port = serve_component(other, editor, wait=False)
+        assert other_port == port
+        assert server.create() is editor
+
+
+@pytest.mark.parametrize("options", [{"prefix": "/dash"}, {"subpaths": False}])
+def test_module_server_leaves_custom_server_options_to_panel(monkeypatch, options):
+    start = Mock(return_value=([], 4321))
+    monkeypatch.setattr("tests.ui.util._serve_component", start)
+    server = ModuleServer()
+    editor = object()
+    with server.for_page(Mock()) as page:
+        _, port = serve_component(page, editor, wait=False, **options)
+        assert port == 4321
+        start.assert_called_once_with(page, editor, suffix="", wait=False, **options)
+        assert server.create() is None
 
 
 def test_server_cleanup_preserves_persistent_servers_and_stops_transient_ones():

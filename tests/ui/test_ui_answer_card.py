@@ -29,7 +29,12 @@ from .util import (
 
 pytest.importorskip("playwright")
 
-pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+pytestmark = [
+    pytest.mark.ui,
+    pytest.mark.filterwarnings("ignore:reference already known"),
+    pytest.mark.xdist_group(__name__),
+    pytest.mark.usefixtures("shared_server"),
+]
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])

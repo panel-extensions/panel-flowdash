@@ -17,7 +17,12 @@ expect = pytest.importorskip("playwright.sync_api").expect
 
 # The inspector swaps in new widgets on every selection, so a click can reach
 # Bokeh as a model it already knows, which only warns; see test_ui.py.
-pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+pytestmark = [
+    pytest.mark.ui,
+    pytest.mark.filterwarnings("ignore:reference already known"),
+    pytest.mark.xdist_group(__name__),
+    pytest.mark.usefixtures("shared_server"),
+]
 
 # Pairs each port label on a card with the ReactFlow handle of the same port.
 _ALIGNMENT = """() => {

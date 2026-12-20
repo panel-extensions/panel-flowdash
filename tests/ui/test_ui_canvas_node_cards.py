@@ -16,7 +16,12 @@ from tests._helpers.ui.view_header import COMPONENTS
 
 from .util import serve_component
 
-pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+pytestmark = [
+    pytest.mark.ui,
+    pytest.mark.filterwarnings("ignore:reference already known"),
+    pytest.mark.xdist_group(__name__),
+    pytest.mark.usefixtures("shared_server"),
+]
 
 
 def test_canvas_handlers_are_removed_on_unmount(page):
