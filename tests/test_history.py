@@ -32,6 +32,7 @@ from panel_flowdash.history import (
 from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.turns import agent_edits
 
+from ._seeds import seeds
 from .test_agent_ops import _editor as _agent_ops_editor
 
 
@@ -1216,7 +1217,7 @@ def test_a_restore_it_cannot_patch_loads_the_whole_version(editor, monkeypatch):
     assert editor.undo() and _names(editor) == ["base"] and calls
 
 
-@pytest.mark.parametrize("seed", range(20))
+@pytest.mark.parametrize("seed", seeds(default=5, full=20))
 def test_undo_and_redo_land_exactly_on_each_version(seed):
     import random
 

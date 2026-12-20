@@ -10,10 +10,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from zipfile import ZipFile
 
-import httpx
 import pandas as pd
 import pytest
 import yaml
+
+httpx = pytest.importorskip("httpx")
 
 from panel_flowdash import FlowDash
 from panel_flowdash.ai import UsageLedger

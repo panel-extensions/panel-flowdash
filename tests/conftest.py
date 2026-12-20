@@ -16,6 +16,11 @@ from panel.io.state import state
 from panel.theme import Design
 
 optional_markers = {
+    "benchmarks": {
+        "help": "Run the performance and memory benchmark scenarios",
+        "marker-descr": "Runs benchmark scenarios",
+        "skip-reason": "Test only runs with the --benchmarks option.",
+    },
     "ui": {
         "help": "Runs UI related tests",
         "marker-descr": "UI test marker",
@@ -62,7 +67,10 @@ FLAKY_UI_TESTS = {
 
 
 def pytest_sessionstart(session):
-    """Stop at once when the component bundles were never compiled, which git doesn't hold."""
+    """A browser cannot render the components without the bundles."""
+    if not session.config.getoption("--ui"):
+        return
+
     from ._components import compiler
 
     if missing := compiler.missing():
@@ -344,25 +352,16 @@ def server_cleanup():
 
 
 @pytest.fixture(autouse=True)
-def fresh_usage_ledgers(monkeypatch):
-    """Give each test its own ledgers, so preferences such as a hidden rail do not carry over."""
+def isolate_ai(monkeypatch):
+    """Keep usage and model lists local to a test and model discovery offline."""
     from panel_flowdash import ai
 
-    monkeypatch.setattr(ai, "_LEDGERS", {})
-
-
-@pytest.fixture(autouse=True)
-def no_model_lists(monkeypatch):
-    """Keep model listing off the network; a test that wants lists replaces ``_fetch_body``."""
-    from panel_flowdash import ai
-
-    async def unreachable(url, headers):
+    async def unreachable(url, headers, **kwargs):
         raise OSError("no network in tests")
 
+    monkeypatch.setattr(ai, "_LEDGERS", {})
+    monkeypatch.setattr(ai, "_MODEL_LISTS", {})
     monkeypatch.setattr(ai, "_fetch_body", unreachable)
-    ai._MODEL_LISTS.clear()
-    yield
-    ai._MODEL_LISTS.clear()
 
 
 @pytest.fixture(autouse=True)
