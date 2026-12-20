@@ -33,7 +33,6 @@ from tests._helpers.ui.header import (
 )
 from tests._helpers.ui.view_header import COMPONENTS
 
-from .conftest import _CDN, _from_cache
 from .util import (
     DASHBOARD_LOAD_TIMEOUT,
     goto_served,
@@ -314,18 +313,14 @@ def test_crumbs_give_way_before_the_title_truncates(page, width):
     assert text.evaluate("el => el.scrollWidth <= el.clientWidth")
 
 
-def test_tapping_an_icon_only_control_leaves_no_tooltip_open(browser, _header_server):
-    context = browser.new_context(
+def test_tapping_an_icon_only_control_leaves_no_tooltip_open(new_cached_context, _header_server):
+    context = new_cached_context(
         viewport={"width": 800, "height": 900}, has_touch=True, is_mobile=True
     )
-    context.route(_CDN, _from_cache)
     page = context.new_page()
-    try:
-        for edit, name in ((False, "Ask"), (True, "Dataflow")):
-            _serve(page, _header_server, 800, edit)
-            button = _button(page, name)
-            button.tap()
-            page.wait_for_timeout(800)
-            assert button.evaluate(_TOOLTIP) == "none"
-    finally:
-        context.close()
+    for edit, name in ((False, "Ask"), (True, "Dataflow")):
+        _serve(page, _header_server, 800, edit)
+        button = _button(page, name)
+        button.tap()
+        page.wait_for_timeout(800)
+        assert button.evaluate(_TOOLTIP) == "none"

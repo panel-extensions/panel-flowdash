@@ -27,7 +27,12 @@ expect = pytest.importorskip("playwright.sync_api").expect
 
 # The app re-renders the editor as it loads a dashboard, so a click can reach
 # Bokeh as a model it already knows, which only warns; see test_ui.py.
-pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+pytestmark = [
+    pytest.mark.ui,
+    pytest.mark.filterwarnings("ignore:reference already known"),
+    pytest.mark.xdist_group(__name__),
+    pytest.mark.usefixtures("shared_server"),
+]
 
 
 def _path(page):
@@ -481,7 +486,10 @@ def test_custom_sidebar_section_in_rail_and_narrow_drawer(page):
     expect(reports_button).to_be_hidden()
     page.get_by_role("button", name="Open drawer").click()
     drawer = page.locator(".MuiDrawer-paper.sidebar")
-    expect(drawer.get_by_role("button", name="Reports", exact=True)).to_be_visible()
+    reports_row = drawer.get_by_role("button", name="Reports", exact=True).and_(
+        drawer.locator(".MuiListItemButton-root")
+    )
+    expect(reports_row).to_be_visible()
     expect(
         drawer.locator(".MuiListItemButton-root")
         .filter(has_text="Weekly Summary")

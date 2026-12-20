@@ -11,7 +11,12 @@ from tests.ui.util import serve_component
 pytest.importorskip("playwright")
 from tests._helpers.ui.code_panel import VIEWPORT, _open, _type_at_end, expect
 
-pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+pytestmark = [
+    pytest.mark.ui,
+    pytest.mark.filterwarnings("ignore:reference already known"),
+    pytest.mark.xdist_group(__name__),
+    pytest.mark.usefixtures("shared_server"),
+]
 
 SHOTS = os.environ.get("FLOWDASH_CODE_PANEL_SHOTS")
 

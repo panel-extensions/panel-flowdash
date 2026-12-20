@@ -16,7 +16,12 @@ from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, stable_box, stable_bo
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
-pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+pytestmark = [
+    pytest.mark.ui,
+    pytest.mark.filterwarnings("ignore:reference already known"),
+    pytest.mark.xdist_group(__name__),
+    pytest.mark.usefixtures("shared_server"),
+]
 
 
 def _serve(page, store, dash, width=1440, edit=False, **params):

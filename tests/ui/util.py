@@ -6,9 +6,13 @@ import time
 import uuid
 import warnings
 from contextlib import contextmanager
+from types import FunctionType, MethodType
+from urllib.parse import urlsplit
 
 from panel.io.state import state
 from panel.tests.util import serve_and_wait, serve_component as _serve_component, wait_until
+
+_MODULE_SERVERS = {}
 
 # Whether every stylesheet linked into a shadow root has loaded. Panel's own
 # test utilities only gained this helper after the oldest Panel tested here.
@@ -116,6 +120,16 @@ def serve_component(page, app, suffix="", wait=True, **kwargs):
     the overlay instead.
     """
     app = as_served_app(app, kwargs)
+    server = _MODULE_SERVERS.get(page)
+    # The shared server serves every subpath. Pass subpaths=False to test a 404.
+    # Distinct route handlers and options such as a prefix need their own server.
+    if server is not None and not isinstance(app, dict) and kwargs in ({}, {"subpaths": True}):
+        server.app = app
+        messages = []
+        page.on("console", lambda msg: messages.append(msg))
+        goto_served(page, server.base_url, suffix, wait)
+        return messages, urlsplit(server.base_url).port
+
     result = _serve_component(page, app, suffix=suffix, wait=False, **kwargs)
     if wait:
         wait_for_page(page)
@@ -387,6 +401,27 @@ def brightness(color: str) -> float:
     if color.startswith("color("):
         values = [255 * v for v in values]
     return sum(values) / 3
+
+
+class ModuleServer:
+    """Share the listener, not the editor or factory that owns the test's store."""
+
+    base_url: str
+    app = None
+
+    def create(self):
+        app = self.app
+        # Like Panel, call factories on the server thread once per session.
+        return app() if isinstance(app, (FunctionType, MethodType)) else app
+
+    @contextmanager
+    def for_page(self, page):
+        _MODULE_SERVERS[page] = self
+        try:
+            yield page
+        finally:
+            del _MODULE_SERVERS[page]
+            self.app = None
 
 
 class HeldSocket:
