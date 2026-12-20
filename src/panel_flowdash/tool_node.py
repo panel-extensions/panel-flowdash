@@ -419,15 +419,22 @@ def wired_ports(arguments: Mapping[str, t.Any]) -> dict[str, str]:
 #: session calling.
 LOCAL_KEY = "local-"
 
-#: Marks the typed values in a key; a mapping with a key starting with it can't be shared.
+#: Marks the typed values in a key.
 _TAG = "\x00"
 
 #: NumPy dtype kinds whose bytes, with the dtype, are the values: bool,
 #: integers, floats, complex, timedelta64 and datetime64.
 _NUMPY_KINDS = frozenset("biufcmM")
 
-_IDENTITIES: dict[int, tuple[weakref.ref, int]] = {}
-_IDENTITY_COUNTER = itertools.count(1)
+#: Numbers the binding revisions of Tool nodes, unique in the process.
+_REVISIONS = itertools.count(1)
+
+
+def _call_of(key: str | None) -> str | None:
+    """Return *key* without the binding revision a Tool node adds to a local key."""
+    if key is None or not key.startswith(LOCAL_KEY):
+        return key
+    return LOCAL_KEY + key[len(LOCAL_KEY) :].partition("-")[0]
 
 
 class _Unshareable(Exception):
@@ -440,49 +447,6 @@ def _digest(data: bytes) -> str:
 
 def _type_name(value: t.Any) -> str:
     return f"{type(value).__module__}.{type(value).__qualname__}"
-
-
-def _identity(value: t.Any) -> int | None:
-    """Return a number no other object alive gets, None if *value* can't be weakly referenced."""
-    address = id(value)
-    entry = _IDENTITIES.get(address)
-    if entry is not None and entry[0]() is value:
-        return entry[1]
-    try:
-        ref = weakref.ref(value, lambda _, address=address: _IDENTITIES.pop(address, None))
-    except TypeError:
-        return None
-    number = next(_IDENTITY_COUNTER)
-    _IDENTITIES[address] = (ref, number)
-    return number
-
-
-def _local(value: t.Any) -> dict[str, t.Any]:
-    """Encode a value the key can't encode exactly, stably while it is unchanged.
-
-    It may confuse different values, so it only goes into keys the cache never
-    shares, where it tells when a node's input changed.
-    """
-    import numpy as np
-    import pandas as pd
-
-    try:
-        if isinstance(value, np.ndarray) and not value.dtype.hasobject:
-            return {
-                "array": _digest(np.ascontiguousarray(value).tobytes()),
-                "dtype": str(value.dtype),
-            }
-        if isinstance(value, (pd.DataFrame, pd.Series)):
-            hashes = np.asarray(pd.util.hash_pandas_object(value, index=True))
-            labels = repr(list(value.columns)) if isinstance(value, pd.DataFrame) else ""
-            return {"pandas": _digest(labels.encode() + hashes.tobytes())}
-    except Exception:
-        logger.debug("Could not hash a %s", _type_name(value), exc_info=True)
-    text = repr(value)
-    # A default repr names the address, which a later object may reuse.
-    if " at 0x" in text and (number := _identity(value)) is not None:
-        return {"identity": number}
-    return {"repr": text}
 
 
 def _zone(tz: t.Any) -> list[str]:
@@ -503,13 +467,14 @@ class _Key:
 
     Only these are encoded exactly, so the cache may share their results:
     None, bool, int, float, str, bytes, naive dates and datetimes; lists,
-    tuples, OrderedDicts and dicts with string keys of these; NumPy scalars
+    tuples, dicts and OrderedDicts of these, in their order; NumPy scalars
     and arrays of bool, numbers, datetime64 and timedelta64; pandas
     DataFrames and Series whose columns and index hold those, strings,
     nullable integers, floats or booleans, or datetimes in a UTC, zoneinfo
     or pytz zone; Arrow tables and Polars frames and series. Anything else
     makes the key local (see :data:`LOCAL_KEY`): the call runs rather than
-    share a result.
+    share a result. Only the type of such a value goes into the key, so it
+    never depends on how the value prints.
     """
 
     def __init__(self) -> None:
@@ -524,12 +489,10 @@ class _Key:
             return value
         if kind is list:
             return [self(v) for v in value]
-        if kind is dict and all(type(k) is str and not k.startswith(_TAG) for k in value):
-            return {k: self(v) for k, v in value.items()}
         if kind is tuple:
             return self.typed(value, items=[self(v) for v in value])
-        if kind is OrderedDict:
-            # Unlike a dict, an OrderedDict's order counts towards equality.
+        if kind in (dict, OrderedDict):
+            # A tool may depend on the order of a dict's keys, though equality doesn't.
             return self.typed(value, items=[[self(k), self(v)] for k, v in value.items()])
         try:
             return self._exact(value)
@@ -537,7 +500,7 @@ class _Key:
             if not isinstance(exc, _Unshareable):
                 logger.debug("Could not key a %s", _type_name(value), exc_info=True)
             self.shared = False
-            return self.typed(value, local=_local(value))
+            return self.typed(value, local=True)
 
     def _exact(self, value: t.Any) -> t.Any:
         import sys
@@ -599,6 +562,8 @@ class _Key:
         import pandas as pd
 
         dtype, array = values.dtype, values.array
+        if getattr(dtype, "metadata", None) is not None:
+            raise _Unshareable(str(dtype))
         if isinstance(dtype, np.dtype) and dtype.kind == "O":
             return ["object", _strings(values.tolist(), np.zeros(len(values), bool))]
         if isinstance(dtype, np.dtype):
@@ -665,7 +630,8 @@ def call_key(tool: str, args: Mapping[str, t.Any], scope: str = "", shared: bool
     whose MCP server answers them or who calls.
     """
     encode = _Key()
-    call = {"tool": tool, "args": encode(dict(args)), **({"scope": scope} if scope else {})}
+    arguments = {name: encode(value) for name, value in args.items()}
+    call = {"tool": tool, "args": arguments, **({"scope": scope} if scope else {})}
     text = json.dumps(call, sort_keys=True)
     digest = hashlib.sha256(text.encode()).hexdigest()[:32]
     return digest if encode.shared and shared else LOCAL_KEY + digest
@@ -1447,6 +1413,9 @@ class Tool(_AutoRefresh, Viewer):
         self._key: str | None = None
         # The result of this node's own last run.
         self._live: ToolResult | None = None
+        # Advances whenever the node's config or inputs are set, even to an
+        # equal value: a local key can't tell whether they changed.
+        self._revision = next(_REVISIONS)
         self._storing = False
         self._approval: tuple[t.Any, t.Any, asyncio.Future] | None = None
         self._card = self._standing_button = None
@@ -1520,8 +1489,12 @@ class Tool(_AutoRefresh, Viewer):
     def _call_key(self, args: Mapping[str, t.Any]) -> str:
         service = self.service
         if service is None:
-            return call_key(self.tool, args)
-        return call_key(self.tool, args, service.scope(self.tool), service.shares(self.tool))
+            key = call_key(self.tool, args)
+        else:
+            key = call_key(self.tool, args, service.scope(self.tool), service.shares(self.tool))
+        # A local key names this binding of the node's inputs, so a pending
+        # approval or run is for the inputs it was made with.
+        return f"{key}-{self._revision}" if key.startswith(LOCAL_KEY) else key
 
     def _current(self, result: ToolResult, key: str) -> bool:
         """Whether *result* is that of the call *key*.
@@ -1556,6 +1529,10 @@ class Tool(_AutoRefresh, Viewer):
         return node_names(self._editor()._tile_items).get(instance_id) or instance_id
 
     @param.depends("data", "context", "value", "tool", "arguments", watch=True)
+    def _on_binding(self):
+        self._revision = next(_REVISIONS)
+        self._check()
+
     def _check(self):
         """Use the result of the current call if there is one, else mark it stale and maybe run."""
         self._cancel_pending()
@@ -1588,7 +1565,7 @@ class Tool(_AutoRefresh, Viewer):
         stored = ToolResult.from_data(self.output)
         if stored is None or stored == self._result:
             return
-        if self._result is not None and stored.key != self._key:
+        if self._result is not None and _call_of(stored.key) != _call_of(self._key):
             return
         self._result = stored
         self._publish(stored)

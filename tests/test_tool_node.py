@@ -4,6 +4,7 @@ import asyncio
 import collections
 import datetime as dt
 import getpass
+import time
 
 import numpy as np
 import pandas as pd
@@ -302,6 +303,8 @@ _SHAREABLE = {
     "polars-series": _changed(range(5000), lambda v: _polars(lambda pl: pl.Series("a", v))()),
     "arrow-table": (_arrow_table([1, 2]), _arrow_table([1, 3])),
     "eager-queryable": (_eager_queryable([1, 2]), _eager_queryable([1, 3])),
+    "dict-order": (lambda: {"a": 1, "b": 2}, lambda: {"b": 2, "a": 1}),
+    "nested-dict-order": (lambda: [{"a": 1, "b": 2}], lambda: [{"b": 2, "a": 1}]),
 }
 
 
@@ -359,6 +362,11 @@ def _with_attrs(unit):
     return frame
 
 
+def _object_with_metadata(unit):
+    dtype = np.dtype("O", metadata={"unit": unit})
+    return pd.Series(np.array(["a"], dtype=dtype), dtype=dtype)
+
+
 #: Values the cache key can't encode exactly: two makers of values a lossy
 #: encoding could confuse, and what tells them apart.
 _UNSHAREABLE = {
@@ -402,6 +410,11 @@ _UNSHAREABLE = {
     "dtype-metadata": (
         lambda: np.array([1], dtype=np.dtype("i8", metadata={"unit": "m"})),
         lambda: np.array([1], dtype=np.dtype("i8", metadata={"unit": "km"})),
+        lambda x: x.dtype.metadata["unit"],
+    ),
+    "object-dtype-metadata": (
+        lambda: _object_with_metadata("m"),
+        lambda: _object_with_metadata("km"),
         lambda x: x.dtype.metadata["unit"],
     ),
     "attrs": (lambda: _with_attrs("m"), lambda: _with_attrs("km"), lambda x: x.attrs["unit"]),
@@ -452,6 +465,67 @@ async def test_a_local_result_follows_changes_made_in_place(calls):
     tool.param.trigger("value")
     assert tool.stale
     assert (await tool.run()).value == "120" and not tool.stale and len(calls.args) == 2
+
+
+class Restless:
+    """Prints differently every time, or not at all."""
+
+    def __init__(self, fails=False):
+        self.fails = fails
+
+    def __repr__(self):
+        if self.fails:
+            raise RuntimeError("no repr")
+        return str(time.monotonic_ns())
+
+
+@pytest.mark.parametrize("fails", [False, True])
+@pytest.mark.parametrize("projected", [False, True])
+async def test_how_an_input_prints_does_not_decide_whether_it_runs(calls, fails, projected):
+    def probe(x) -> str:
+        calls.args.append(x)
+        return "ran"
+
+    value = Restless(fails)
+    if projected:
+        tool = _value_node(probe, pd.DataFrame({"m": [value]}), argument="{{ value.m }}", user="a")
+    else:
+        tool = _value_node(probe, value, user="a")
+    assert tool.key() == tool.key()
+    assert (await tool.run()).value == "ran" and len(calls.args) == 1 and not tool.stale
+
+
+async def test_replacing_a_local_input_while_it_waits_for_approval_cancels_the_call(calls):
+    def total(x) -> str:
+        calls.args.append(x)
+        return str(x.sum())
+
+    tool = _value_node(total, np.ma.array([1, 2], mask=[0, 1]), user="a")
+    tool.approval = "always"
+    run = asyncio.ensure_future(tool.run())
+    await _until(lambda: tool.waiting and tool._card is not None)
+    card = tool._card
+    tool.value = np.ma.array([1, 2], mask=[1, 0])
+    card.approve()
+    assert await run is None and not calls.args
+    assert tool.result is None and tool._approval is None
+
+
+@pytest.mark.parametrize("replace", ["replace", "trigger"])
+async def test_replacing_a_local_input_after_a_run_makes_it_stale(calls, replace):
+    def shown(x) -> str:
+        calls.args.append(x)
+        return x.iloc[0].isoformat()
+
+    tool = _value_node(shown, pd.Series([_cst(-6)]), user="a")
+    assert (await tool.run()).value.endswith("-06:00") and not tool.stale
+    if replace == "replace":
+        tool.value = pd.Series([_cst(8)])
+    else:
+        tool.param.trigger("value")
+    assert tool.stale
+    assert (await tool.run()).value.endswith("+08:00" if replace == "replace" else "-06:00")
+    assert not tool.stale and len(calls.args) == 2
 
 
 def test_a_local_key_is_never_cached():
