@@ -107,8 +107,13 @@ def test_a_responsive_grid_view_fills_a_new_tile(page, editable):
     wait_until(lambda: _fills(page, editor, mesh), page, timeout=15000)
     assert _boxes(page, editor, mesh)[1]["height"] > 250
     tile, plot = _boxes(page, editor, fixed)
-    assert plot["width"] == pytest.approx(360, abs=1)
-    assert plot["height"] == pytest.approx(260, abs=1)
+    # Layout and Split scale the grid to the emulated screen width, so compare unscaled sizes.
+    key = next(c for c in editor._inspect_tiles[fixed].css_classes if "-key-" in c)
+    width, height = page.locator(f".{key} .bk-Canvas").first.evaluate(
+        "el => [el.clientWidth, el.clientHeight]"
+    )
+    assert width == pytest.approx(360, abs=1)
+    assert height == pytest.approx(260, abs=1)
     assert plot["height"] <= tile["height"]
 
 
