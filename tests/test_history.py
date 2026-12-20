@@ -975,19 +975,41 @@ def test_a_burst_of_edits_is_relabelled_on_every_edit(editor):
     assert _value_revision(version.value) == version.metadata["revision"]
 
 
+def _hide_note(data):
+    data.get("settings", {}).pop("note", None)
+    return data
+
+
 class _NoteHidingFlowDash(FlowDash):
-    """An editor whose export leaves out a ``note`` setting."""
+    """An editor whose export leaves out a ``note`` setting and can refuse to export."""
+
+    refuse = False
 
     def export_dashboard(self, *, questions=True):
-        data = super().export_dashboard(questions=questions)
-        data.get("settings", {}).pop("note", None)
-        return data
+        if self.refuse:
+            raise PermissionError("export refused")
+        return _hide_note(super().export_dashboard(questions=questions))
 
 
-@pytest.mark.parametrize("coalesce", [0, 60])
-def test_history_writes_what_an_editor_subclass_exports(coalesce):
-    store = MemoryAssetStore()
-    editor = _NoteHidingFlowDash(
+class _InstanceNoteHidingFlowDash(FlowDash):
+    """An editor whose export policy is set on the instance rather than the class."""
+
+    refuse = False
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        standard = self.export_dashboard
+
+        def export_dashboard(*, questions=True):
+            if self.refuse:
+                raise PermissionError("export refused")
+            return _hide_note(standard(questions=questions))
+
+        self.export_dashboard = export_dashboard
+
+
+def _note_hiding_editor(cls, store, coalesce):
+    return cls(
         components=AGENT_OPS_COMPONENTS,
         include_builtin_components=False,
         notifications=False,
@@ -995,6 +1017,13 @@ def test_history_writes_what_an_editor_subclass_exports(coalesce):
         user="alice",
         history_coalesce=coalesce,
     )
+
+
+@pytest.mark.parametrize("cls", [_NoteHidingFlowDash, _InstanceNoteHidingFlowDash])
+@pytest.mark.parametrize("coalesce", [0, 60])
+def test_history_writes_what_an_editors_exporter_exports(cls, coalesce):
+    store = MemoryAssetStore()
+    editor = _note_hiding_editor(cls, store, coalesce)
     model = editor.new_dashboard("Mine")
     editor.add_component("T/number", instance_id="n")
     editor.dashboard.settings["note"] = "private"
@@ -1008,6 +1037,20 @@ def test_history_writes_what_an_editor_subclass_exports(coalesce):
     assert revision == ops.revision() == _last(editor).metadata["revision"]
     assert "private" not in _last(editor).value
     assert "private" not in json.dumps(store.load_history(model.asset_id), default=str)
+    editor.dispose()
+
+
+@pytest.mark.parametrize("cls", [_NoteHidingFlowDash, _InstanceNoteHidingFlowDash])
+@pytest.mark.parametrize("coalesce", [0, 60])
+def test_history_raises_what_an_editors_exporter_refuses(cls, coalesce):
+    editor = _note_hiding_editor(cls, MemoryAssetStore(), coalesce)
+    editor.new_dashboard("Mine")
+    editor.add_component("T/number", instance_id="n")
+    editor.edit_history.flush()
+    editor.refuse = True
+    with pytest.raises(PermissionError, match="export refused"):
+        editor.edit_history.snapshot()
+    editor.refuse = False
     editor.dispose()
 
 
