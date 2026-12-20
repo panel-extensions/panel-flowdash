@@ -52,9 +52,10 @@ function within(paper, node) {
 const handled = new WeakMap()
 
 function request(el, model) {
-  const pending = {opened: model.opened, timer: null, stop}
+  const pending = {opened: model.opened, timer: null, stopped: false, stop}
   handled.set(model, pending)
   function stop() {
+    pending.stopped = true
     clearTimeout(pending.timer)
     window.removeEventListener("keydown", stop, true)
     window.removeEventListener("pointerdown", stop, true)
@@ -85,6 +86,9 @@ function focusFirst(el, pending, tries = 0) {
     return
   }
   field.focus()
+  if (pending.stopped) {
+    return
+  }
   if (field.tagName === "INPUT" && typeof field.select === "function") {
     field.select()
   }
@@ -94,6 +98,9 @@ function focusFirst(el, pending, tries = 0) {
 // A menu that opened the dialog hands the focus back to its button as it
 // closes, after the dialog has opened, so the field takes it back.
 function keep(paper, field, pending, checks = 0) {
+  if (pending.stopped) {
+    return
+  }
   if (checks >= 30) {
     pending.stop()
     return

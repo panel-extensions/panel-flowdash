@@ -435,8 +435,16 @@ def test_lasso_projected_climate_records(page, mode):
         editor.dispose()
 
 
-@pytest.mark.parametrize("supported", ["webgl2", "webgl", None])
-def test_deckgl_guards_share_and_release_the_probe_context(page, supported):
+@pytest.mark.parametrize(
+    "supported,attempts,available",
+    [
+        ("webgl2", ["webgl2"], True),
+        ("webgl", ["webgl2", "webgl"], True),
+        (None, ["webgl2", "webgl"], False),
+        ("throw", ["webgl2"], False),
+    ],
+)
+def test_deckgl_guards_share_and_release_the_probe_context(page, supported, attempts, available):
     """Map guards share one capability check without keeping a WebGL context alive."""
     result = page.evaluate(
         """async ([source, supported]) => {
@@ -445,23 +453,24 @@ def test_deckgl_guards_share_and_release_the_probe_context(page, supported):
             let live = 0
             HTMLCanvasElement.prototype.getContext = function(kind) {
                 attempts.push(kind)
+                if (supported === 'throw') throw new Error('WebGL disabled')
                 if (kind !== supported) return null
                 live++
                 return {getExtension: name => name === 'WEBGL_lose_context'
                     ? {loseContext: () => live--} : null}
             }
-            const available = Array.from({length: 3}, () => {
+            const guards = Array.from({length: 3}, () => {
                 const model = {}
-                render({model})
-                return model.available
+                const el = render({model})
+                return [model.available, el.style.display]
             })
-            return {attempts, live, available}
+            return {attempts, live, guards}
         }""",
         [WebGLGuard._esm.read_text(encoding="utf-8"), supported],
     )
     assert result["live"] == 0
-    assert result["attempts"] == (["webgl2"] if supported == "webgl2" else ["webgl2", "webgl"])
-    assert result["available"] == [supported is not None] * 3
+    assert result["attempts"] == attempts
+    assert result["guards"] == [[available, "none" if available else "block"]] * 3
 
 
 def test_cartesian_map_without_webgl2(page, monkeypatch):

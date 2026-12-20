@@ -62,7 +62,7 @@ def test_climate_dialog_focus_starts_only_on_open(page, project):
     page.get_by_role("button", name="More actions").first.click()
     page.get_by_role("menuitem", name="Settings").click()
     expect(page.get_by_role("dialog").get_by_label("Name", exact=True)).to_be_focused()
-    assert page.evaluate("focusWork.listeners > 0 && focusWork.timers > 0")
+    page.wait_for_function("focusWork.listeners >= 2")
 
 
 @pytest.mark.parametrize("width,dark", [(1440, False), (390, True)])
