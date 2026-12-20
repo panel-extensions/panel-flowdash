@@ -16,18 +16,18 @@ if t.TYPE_CHECKING:
     from panel_flowdash.editor import FlowDash
 
 
-def _revision(text: str) -> str:
+def text_revision(text: str) -> str:
     return hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
 
 
-def _web_document(doc: dict, *, for_revision: bool = False) -> dict:
+def web_document(doc: dict, *, for_revision: bool = False) -> dict:
     """Keep table rows out of model YAML, but count them in the canvas revision."""
-    nodes = doc.get("nodes", {})
+    nodes = doc.get("nodes") or {}
     replacements = {}
     for name, node in nodes.items():
         if node["component"] != web_tables.COMPONENT:
             continue
-        config = node.get("config", {})
+        config = node.get("config") or {}
         snapshot = config.get("snapshot")
         if not snapshot:
             continue
@@ -292,8 +292,9 @@ class DashboardSnapshot:
     def revision(self) -> str:
         """Identify the full canvas even when the caller can see only a summary of a web table."""
         if self._revision is None:
-            doc = _web_document(self.document, for_revision=True)
-            self._revision = _revision(self.text if doc is self.document else dict_to_yaml(doc))
+            doc = web_document(self.document, for_revision=True)
+            text = self.text if doc is self.document else dict_to_yaml(doc)
+            self._revision = text_revision(text)
         return self._revision
 
     @property

@@ -81,11 +81,11 @@ from .preview import node_health, output_failures, preview_editor
 from .schema import component_schema
 from .snapshot import (
     DashboardSnapshot,
-    _revision,
-    _web_document,
     listed_nodes,
     read_canvas,
     restricted_ids,
+    text_revision,
+    web_document,
 )
 from .validation import Issue, _check_value, _suggest, check_semantics, check_structure
 from .yaml_format import (
@@ -291,6 +291,10 @@ class NotApplied(OperationError):
 
 class NotFound(OperationError, KeyError):
     """The dashboard asked for does not exist, or the user may not open it."""
+
+    @classmethod
+    def dashboard(cls, dashboard_id: str) -> NotFound:
+        return cls(f"No dashboard '{dashboard_id}'. Call list_dashboards to see yours.")
 
     def __str__(self) -> str:
         """Return the message, without the quotes ``KeyError`` adds."""
@@ -539,11 +543,18 @@ class DashboardOps:
     # ------------------------------------------------------------------
 
     def _stored(self, dashboard_id: str) -> AssetModel:
+        model = self._stored_if_present(dashboard_id)
+        if model is None:
+            raise NotFound.dashboard(dashboard_id)
+        return model
+
+    def _stored_if_present(self, dashboard_id: str) -> AssetModel | None:
         editor = self.editor
         model = editor.store._load_any(dashboard_id) if editor.store is not None else None
-        # A dashboard the user may not view is answered like a missing one.
-        if model is None or not editor._dashboard_authorized(model, "view"):
-            raise NotFound(f"No dashboard '{dashboard_id}'. Call list_dashboards to see yours.")
+        if model is None:
+            return None
+        if not editor._dashboard_authorized(model, "view"):
+            raise NotFound.dashboard(dashboard_id)
         if model.kind not in editor.asset_kinds:
             raise OperationError(f"{model.kind.capitalize()}s are turned off in this app.")
         return model
@@ -1002,16 +1013,15 @@ class DashboardOps:
         )
 
     def _stored_exported(
-        self, dashboard_id: str
-    ) -> tuple[dict[str, t.Any], list[dict[str, t.Any]], set[str], str]:
-        model = self._stored(dashboard_id)
+        self, model: AssetModel
+    ) -> tuple[dict[str, t.Any], list[dict[str, t.Any]], set[str]]:
         if not self._can_read_source(model):
             raise PermissionError(
                 "Only people who can edit this dashboard may read its definition."
             )
         restricted = self.editor._restricted_ids(model)
         hidden = [e.to_dict() for e in model.all_edges() if {e.source, e.target} & restricted]
-        return export_model(model, restricted=restricted), hidden, restricted, model.asset_id
+        return export_model(model, restricted=restricted), hidden, restricted
 
     @staticmethod
     def _schemas_from_items(
@@ -1056,12 +1066,13 @@ class DashboardOps:
             self._require_open_dashboard()
         if self._is_open_dashboard(dashboard_id):
             canvas = self._read(check=True)
-            doc = _web_document(canvas.document)
+            doc = web_document(canvas.document)
             summary = canvas.text if doc is canvas.document else dict_to_yaml(doc)
             return f"# revision: {canvas.revision}\n{summary}", canvas.output_schemas()
-        exported, hidden, restricted, asset_id = self._stored_exported(dashboard_id)
-        doc = dashboard_to_dict(exported, hidden, asset_id=asset_id)
-        return dict_to_yaml(_web_document(doc)), self._schemas_from_items(
+        model = self._stored(dashboard_id)
+        exported, hidden, restricted = self._stored_exported(model)
+        doc = dashboard_to_dict(exported, hidden, asset_id=model.asset_id)
+        return dict_to_yaml(web_document(doc)), self._schemas_from_items(
             exported["items"], restricted
         )
 
@@ -1090,8 +1101,9 @@ class DashboardOps:
             self._require_open_dashboard()
         if self._is_open_dashboard(dashboard_id):
             return self._read(check=True).versioned_text
-        exported, hidden, _, asset_id = self._stored_exported(dashboard_id)
-        return dashboard_to_yaml(exported, hidden, asset_id=asset_id)
+        model = self._stored(dashboard_id)
+        exported, hidden, _ = self._stored_exported(model)
+        return dashboard_to_yaml(exported, hidden, asset_id=model.asset_id)
 
     def revision(self) -> str:
         """Return a token identifying the editor's canvas as it is now."""
@@ -3364,7 +3376,7 @@ class DashboardOps:
     def _report_revision(self, report: dict | None = None) -> str:
         """Return a token identifying the report as it is now, nodes by name."""
         report = self.report() if report is None else report
-        return _revision(json.dumps(report, sort_keys=True, default=str))
+        return text_revision(json.dumps(report, sort_keys=True, default=str))
 
     def report_revision(self) -> str:
         """Return the token :meth:`get_report` writes, which :meth:`edit_report` can check."""

@@ -1735,9 +1735,7 @@ def save_dashboard(ctx: RunContext[FlowDashDeps]) -> str:
     deps.ops._require_open_dashboard()
     review = deps._save_review
     if review is None or review.step != (ctx.run_id, ctx.run_step) or review.revision is None:
-        raise OperationError(
-            "Could not review what saving stores. Call save_dashboard again on its own."
-        )
+        raise NotApplied("Could not review the dashboard changes, so nothing was saved.")
     if review.asset_id != _open_id(deps.ops) or review.revision != deps.ops.revision():
         raise OperationError(
             "The dashboard changed after the user was shown what saving stores. Call "
@@ -1762,10 +1760,11 @@ def unsaved_changes(ops: DashboardOps) -> list[str]:
 def _changes_since_save(ops: DashboardOps, canvas: DashboardSnapshot) -> list[str]:
     editor = ops.editor
     current = editor.dashboard
+    model = ops._stored_if_present(current.asset_id) if current is not None else None
     stored = None
-    if current is not None and editor.store is not None:
-        exported, hidden, _, asset_id = ops._stored_exported(current.asset_id)
-        stored = dashboard_to_dict(exported, hidden, asset_id=asset_id)
+    if model is not None:
+        exported, hidden, _ = ops._stored_exported(model)
+        stored = dashboard_to_dict(exported, hidden, asset_id=model.asset_id)
     defaults = editor.settings_class(**editor._layout_defaults())
     lines = []
     for change in dashboard_changes(stored, canvas.document):
