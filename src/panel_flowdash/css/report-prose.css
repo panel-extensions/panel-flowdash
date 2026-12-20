@@ -14,7 +14,11 @@ code { font-family: "Roboto Mono", monospace; font-size: var(--fd-text-lg, 0.875
 /* Fixed steps fit the 16px body; in a heading they take its size instead. */
 :is(h1, h2, h3, h4, h5, h6) :is(code, .fd-text-missing) { font-size: 1em; }
 /* The primary text colour drawn towards the text colour, so the value keeps
-   at least 4.5:1 against its tint in both themes. */
+   at least 4.5:1 against its tint in both themes.
+   The value wraps like the text around it, its tint and rounding repeated on
+   each line, and its side padding is taken back by a negative margin so it sits
+   flush against units and punctuation ("$380,000", "43%"): the tint reaches
+   2px over its neighbours instead of pushing them away. */
 .fd-report-value {
   background: rgba(var(--mui-palette-primary-mainChannel, 0 114 181) / 0.12);
   color: color-mix(
@@ -23,9 +27,13 @@ code { font-family: "Roboto Mono", monospace; font-size: var(--fd-text-lg, 0.875
     var(--mui-palette-text-primary, #212121)
   );
   border-radius: var(--fd-radius-sm, 4px);
-  padding: 2px 4px;
+  padding: 2px 2px;
+  margin: 0 -2px;
   font-weight: 500;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 /* A marker for a value the text cannot show: visible, but quieter than a value.
    One step below the 16px body, as text_components.py puts it one step below its own. */

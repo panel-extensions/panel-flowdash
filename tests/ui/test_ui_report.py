@@ -117,6 +117,79 @@ def test_live_values_follow_a_control(page):
     expect(report.locator(".fd-report-meta")).to_contain_text("Level: 75")
 
 
+_NOTE = (
+    "Over budget: 170% of the hour budget is used. As a fixed-fee project, revenue stops "
+    "at the fee while costs keep coming. Losing money: cost exceeds revenue"
+)
+
+_UNITS = """\
+report:
+  title: Plant review
+  blocks:
+  - text: 'Revenue is ${{ level.selected }}, a margin of {{ level.selected }}%. {{ note.text }}.'
+"""
+
+# Each value's text against the text beside it: the gap between the last glyph
+# before (or the first after) and the value's own glyphs, measured with Ranges
+# so the highlight's padding and margins are left out.
+_GAPS = """(span) => {
+    const rect = (node, start, end) => {
+        const range = document.createRange();
+        range.setStart(node, start);
+        range.setEnd(node, end);
+        return range.getBoundingClientRect();
+    };
+    const text = span.firstChild;
+    const value = [rect(text, 0, 1), rect(text, text.length - 1, text.length)];
+    const before = span.previousSibling, after = span.nextSibling;
+    return {
+        before: before.textContent.slice(-1),
+        after: after.textContent.slice(0, 1),
+        left: value[0].left - rect(before, before.length - 1, before.length).right,
+        right: rect(after, 0, 1).left - value[1].right,
+    };
+}"""
+
+
+@pytest.mark.parametrize("editable", [False, True], ids=["read", "edit"])
+def test_live_values_wrap_and_sit_against_their_units(page, editable):
+    page.set_viewport_size({"width": 520, "height": 900})
+    doc = DOC.replace(
+        "edges:\n",
+        f"  note: {{component: Widgets/TextInput, config: {{default_value: '{_NOTE}'}}, "
+        "position: [0, 200]}\nedges:\n",
+    )
+    editor = FlowDash({}, notifications=False, editable=editable)
+    editor.import_dashboard(doc + _UNITS)
+    editor.read_only = not editable
+    editor.surface = "report"
+    serve_component(page, editor)
+    report = _report(page)
+    values = report.locator(".fd-report-value")
+    expect(values).to_have_text(["40", "40", _NOTE])
+    paragraph = values.first.locator("xpath=..")
+    expect(paragraph).to_have_text(f"Revenue is $40, a margin of 40%. {_NOTE}.")
+
+    money, margin, note = (values.nth(i).evaluate(_GAPS) for i in range(3))
+    assert (money["before"], money["after"], margin["after"], note["after"]) == (
+        "$",
+        ",",
+        "%",
+        ".",
+    )
+    for gap in (money["left"], money["right"], margin["right"], note["right"]):
+        assert abs(gap) < 1, (money, margin, note)
+
+    # The long value breaks over lines, each inside the text's column.
+    column = paragraph.bounding_box()
+    lines = values.nth(2).evaluate("el => Array.from(el.getClientRects(), r => [r.left, r.right])")
+    assert len(lines) > 1
+    assert all(
+        column["x"] - 4 <= left and right <= column["x"] + column["width"] + 4
+        for left, right in lines
+    ), (lines, column)
+
+
 def test_derived_and_authored_reports(page):
     editor = _editor(report=False)
     editor.read_only = False
