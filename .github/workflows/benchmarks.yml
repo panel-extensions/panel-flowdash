@@ -1,0 +1,152 @@
+name: Benchmarks
+# The quick suite runs on every PR that touches the code and on every push to
+# main; the full suite runs nightly. Each run compares itself with the latest
+# run on main of the same suite, kept as a workflow artifact, and writes the
+# comparison to the job summary. A PR fails when a counter rises more than 10%
+# or a timing more than 40% beyond noise, unless it has the `benchmark-ok`
+# label: add it, then re-run the failed job. The label is read when the
+# comparison runs, so editing labels never triggers or skips a run. See
+# benchmarks/README.md.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "src/**"
+      - "benchmarks/**"
+      - "examples/climate/**"
+      - "pixi.toml"
+      - "pixi.lock"
+      - "pyproject.toml"
+      - ".github/workflows/benchmarks.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "src/**"
+      - "benchmarks/**"
+      - "examples/climate/**"
+      - "pixi.toml"
+      - "pixi.lock"
+      - "pyproject.toml"
+      - ".github/workflows/benchmarks.yml"
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash -e {0}
+
+env:
+  # Python randomizes str hashes per process, which can reorder set iteration
+  # and with it the work the counters count.
+  PYTHONHASHSEED: "0"
+
+jobs:
+  bench:
+    name: ${{ matrix.suite }} suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # The full suite runs nightly and by hand; PRs and pushes run the quick one.
+        suite: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["quick", "full"]' || '["quick"]') }}
+    env:
+      SUITE: ${{ matrix.suite }}
+      EVENT: ${{ github.event_name }}
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Pixi
+        uses: prefix-dev/setup-pixi@f00437f565399d418b0acc85936d12c1fb668347 # v0.10.1
+        with:
+          environments: test-ui
+
+      - name: Fetch the main baseline
+        id: baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          # Only artifacts of this repository's own runs on main: a PR, even one
+          # from a fork's branch named main, uploads benchmarks-<suite>-pr.
+          id=$(gh api "repos/${REPO}/actions/artifacts?name=benchmarks-${SUITE}-main&per_page=100" --jq '
+            [.artifacts[]
+             | select(.expired | not)
+             | select(.workflow_run.head_branch == "main")
+             | select(.workflow_run.head_repository_id == .workflow_run.repository_id)]
+            | sort_by(.created_at) | last | .id // empty')
+          if [[ -z "$id" ]]; then
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh api "repos/${REPO}/actions/artifacts/${id}/zip" > baseline.zip
+          unzip -o baseline.zip -d baseline
+          echo "found=true" >> "$GITHUB_OUTPUT"
+
+      - name: Compile the components and install Chromium
+        run: |
+          pixi run -e test-ui compile
+          pixi run -e test-ui _install-ui
+
+      - name: Run the ${{ matrix.suite }} suite
+        run: |
+          if [[ "$SUITE" == quick ]]; then
+            ARGS=(--quick --repeats 3)
+          else
+            ARGS=()
+          fi
+          pixi run -e test-ui python benchmarks/run_benchmarks.py "${ARGS[@]}" --output "bench/${SUITE}.json"
+
+      - name: Upload the results
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          # A run on main is the next baseline.
+          name: benchmarks-${{ matrix.suite }}-${{ github.event_name != 'pull_request' && github.ref_name == 'main' && 'main' || 'pr' }}
+          path: bench/${{ matrix.suite }}.json
+          retention-days: ${{ github.event_name != 'pull_request' && github.ref_name == 'main' && 90 || 14 }}
+
+      - name: Compare with the main baseline
+        if: steps.baseline.outputs.found == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          ARGS=(--compare "baseline/${SUITE}.json" "bench/${SUITE}.json" --markdown bench/summary.md)
+          # Only a PR fails: on main the comparison reports what merged.
+          if [[ "$EVENT" == pull_request ]]; then
+            ARGS+=(--fail-on-regression)
+            # The PR's labels now, not when the run started, so a re-run sees a label added since.
+            acknowledged=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}" --jq 'any(.labels[]; .name == "benchmark-ok")')
+            if [[ "$acknowledged" == true ]]; then
+              ARGS+=(--acknowledge)
+            fi
+          fi
+          set +e
+          pixi run -e test-ui python benchmarks/run_benchmarks.py "${ARGS[@]}"
+          rc=$?
+          set -e
+          if [[ -f bench/summary.md ]]; then
+            cat bench/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit $rc
+
+      - name: Report a missing baseline
+        if: steps.baseline.outputs.found != 'true'
+        run: |
+          echo "No ${SUITE} baseline from main yet, so nothing was compared." >> "$GITHUB_STEP_SUMMARY"
