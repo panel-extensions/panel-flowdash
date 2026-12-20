@@ -7,7 +7,7 @@
 }
 :host > div > :first-child { margin-top: 0; }
 :host > div > :last-child { margin-bottom: 0; }
-p { margin: 0 0 0.75em; }
+p { margin: 0 0 0.75em; overflow-wrap: anywhere; }
 a { color: var(--mui-palette-primary-text, var(--mui-palette-primary-main, #0072b5)); }
 h1, h2, h3, h4, h5, h6 { font-weight: 500; line-height: 1.3; margin: 1em 0 0.4em; }
 code { font-family: "Roboto Mono", monospace; font-size: var(--fd-text-lg, 0.875rem); }

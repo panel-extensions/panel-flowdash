@@ -126,7 +126,7 @@ _UNITS = """\
 report:
   title: Plant review
   blocks:
-  - text: 'Revenue is ${{ level.selected }}, a margin of {{ level.selected }}%. {{ note.text }}.'
+  - text: 'Revenue is ${{ revenue.selected:,.0f }}, a margin of {{ margin.selected }}%. {{ note.text }}.'
 """
 
 # Each value's text against the text beside it: the gap between the last glyph
@@ -156,8 +156,12 @@ def test_live_values_wrap_and_sit_against_their_units(page, editable):
     page.set_viewport_size({"width": 520, "height": 900})
     doc = DOC.replace(
         "edges:\n",
+        "  revenue: {component: Widgets/NumberInput, config: {default_value: 380000}, "
+        "position: [0, 200]}\n"
+        "  margin: {component: Widgets/NumberInput, config: {default_value: -7.4}, "
+        "position: [0, 400]}\n"
         f"  note: {{component: Widgets/TextInput, config: {{default_value: '{_NOTE}'}}, "
-        "position: [0, 200]}\nedges:\n",
+        "position: [0, 600]}\nedges:\n",
     )
     editor = FlowDash({}, notifications=False, editable=editable)
     editor.import_dashboard(doc + _UNITS)
@@ -166,9 +170,9 @@ def test_live_values_wrap_and_sit_against_their_units(page, editable):
     serve_component(page, editor)
     report = _report(page)
     values = report.locator(".fd-report-value")
-    expect(values).to_have_text(["40", "40", _NOTE])
+    expect(values).to_have_text(["380,000", "-7.4", _NOTE])
     paragraph = values.first.locator("xpath=..")
-    expect(paragraph).to_have_text(f"Revenue is $40, a margin of 40%. {_NOTE}.")
+    expect(paragraph).to_have_text(f"Revenue is $380,000, a margin of -7.4%. {_NOTE}.")
 
     money, margin, note = (values.nth(i).evaluate(_GAPS) for i in range(3))
     assert (money["before"], money["after"], margin["after"], note["after"]) == (
@@ -188,6 +192,60 @@ def test_live_values_wrap_and_sit_against_their_units(page, editable):
         column["x"] - 4 <= left and right <= column["x"] + column["width"] + 4
         for left, right in lines
     ), (lines, column)
+
+
+_TOKEN = "A" * 160
+
+_OVERFLOW = "el => [el.scrollWidth, el.clientWidth]"
+
+
+def _token_editor():
+    editor = FlowDash({}, notifications=False, editable=False)
+    note = f"  note: {{component: Widgets/TextInput, config: {{default_value: {_TOKEN}}}, position: [0, 200]}}\n"
+    report = (
+        "report:\n  title: Plant review\n  blocks:\n  - text: 'Before {{ note.text }} after'\n"
+    )
+    editor.import_dashboard(DOC.replace("edges:\n", note + "edges:\n", 1) + report)
+    prose = editor.add_component("Text/Markdown", config={"text": "Before {{ value }} after"})
+    assert editor.connect("note", "text", prose, "value") is True
+    return editor
+
+
+def test_an_unbroken_live_value_wraps_in_the_report_tile_and_export(page, tmp_path):
+    page.set_viewport_size({"width": 520, "height": 900})
+    editor = _token_editor()
+    editor.read_only = True
+    editor.surface = "report"
+    serve_component(page, editor)
+    report = _report(page)
+    paragraph = report.locator(".fd-report-value").locator("xpath=..")
+    expect(paragraph).to_contain_text(_TOKEN)
+    scroll, client = paragraph.evaluate(_OVERFLOW)
+    # The highlight reaches 2px past the text on each side by design.
+    assert scroll <= client + 4, (scroll, client)
+
+    report.locator(".fd-report-export").click()
+    dialog = page.get_by_role("dialog", name="Export report")
+    with page.expect_download() as download:
+        dialog.get_by_role("button", name="Export", exact=True).click()
+    path = tmp_path / "report.html"
+    download.value.save_as(path)
+    for media in ("screen", "print"):
+        page.emulate_media(media=media)
+        page.goto(path.as_uri())
+        text = page.locator(".fd-text").first
+        expect(text).to_contain_text(_TOKEN)
+        scroll, client = text.evaluate(_OVERFLOW)
+        assert scroll <= client, (media, scroll, client)
+    page.emulate_media(media="screen")
+
+    editor = _token_editor()
+    editor.mode = "dashboard"
+    serve_component(page, editor)
+    prose = page.locator(".fd-text-view").first
+    expect(prose).to_contain_text(_TOKEN)
+    scroll, client = prose.evaluate(_OVERFLOW)
+    assert scroll <= client, (scroll, client)
 
 
 def test_derived_and_authored_reports(page):

@@ -1,5 +1,5 @@
 :host { display: block; width: 100%; }
-.fd-text-view { border-radius: var(--fd-radius-sm, 4px); min-height: 1.5em; outline: 1px solid transparent; }
+.fd-text-view { overflow-wrap: anywhere; border-radius: var(--fd-radius-sm, 4px); min-height: 1.5em; outline: 1px solid transparent; }
 .fd-text-view > :first-child { margin-top: 0; }
 .fd-text-view > :last-child { margin-bottom: 0; }
 .fd-text-editable { position: relative; cursor: text; margin: -4px -8px; padding: 4px 8px; transition: background-color 120ms, outline-color 120ms; }
