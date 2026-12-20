@@ -260,6 +260,9 @@ class TestYAMLAliases:
             "!local text",
             "[1, {k: !!set {? x}}]",
             "{<<: !!set {? a}}",
+            "{<<: !!omap [x: 1]}",
+            "{<<: !!pairs [x: 1]}",
+            "{<<: !local [{x: 1}]}",
         ],
         ids=[
             "set",
@@ -272,6 +275,9 @@ class TestYAMLAliases:
             "local",
             "nested-set",
             "merged-set",
+            "merged-omap",
+            "merged-pairs",
+            "merged-local-list",
         ],
     )
     def test_a_value_that_is_not_json_shaped_is_refused(self, parse, aliased, value):
@@ -303,16 +309,48 @@ class TestYAMLAliases:
     @pytest.mark.parametrize(
         "parse", [parse_spec_yaml, parse_project_data], ids=["spec", "project"]
     )
-    @pytest.mark.parametrize("number", ["9" * 4500, "0x" + "f" * 5000], ids=["decimal", "hex"])
-    def test_an_integer_past_pythons_digit_limit_is_refused(self, parse, number):
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "i: " + "9" * 4500,
+            "i: 0x" + "f" * 5000,
+            # Fewer than 4,300 characters, but more than 4,300 decimal digits.
+            "i: 0x" + "f" * 4000,
+            "? 0x" + "f" * 4000 + "\n: 1",
+        ],
+        ids=["decimal", "hex", "short-hex", "short-hex-key"],
+    )
+    def test_an_integer_past_pythons_digit_limit_is_refused(self, parse, text):
         error = SpecTextError if parse is parse_spec_yaml else ProjectError
         with pytest.raises(error, match="at most 4,300 digits"):
-            parse(f"i: {number}\n")
+            parse(text + "\n")
 
     @pytest.mark.parametrize(
         "parse", [parse_spec_yaml, parse_project_data], ids=["spec", "project"]
     )
-    @pytest.mark.parametrize("text", ["x: 2024-02-30\n", "x: !!int abc\n"], ids=["date", "int"])
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "x: 2024-02-30\n",
+            "x: !!int abc\n",
+            "x: !!bool notabool\n",
+            "x: !!bool ''\n",
+            "x: !!int ''\n",
+            "x: !!int 0x\n",
+            "x: !!float ''\n",
+            "x: !!float 1e\n",
+        ],
+        ids=[
+            "date",
+            "int",
+            "bool",
+            "empty-bool",
+            "empty-int",
+            "bare-hex",
+            "empty-float",
+            "exponent",
+        ],
+    )
     def test_a_scalar_its_tag_cannot_read_is_refused(self, parse, text):
         error = SpecTextError if parse is parse_spec_yaml else ProjectError
         with pytest.raises(error, match="Not valid YAML"):

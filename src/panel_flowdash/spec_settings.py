@@ -40,6 +40,7 @@ from ruamel.yaml.nodes import SequenceNode
 from ruamel.yaml.scalarbool import ScalarBoolean
 
 from panel_flowdash.project import (
+    INT_LIMIT,
     MAX_ALIASED_CHARS,
     MAX_ALIASED_VALUES,
     MAX_DEPTH,
@@ -61,8 +62,6 @@ SETTING_WIDGETS = ("text", "select", "radio", "switch", "integer", "number")
 SPEC_WIDGET = "spec"
 
 _MISSING = object()
-
-_INT_LIMIT = 10**MAX_INT_DIGITS
 
 
 class SpecPathError(ValueError):
@@ -607,7 +606,7 @@ def _plain(value: t.Any) -> t.Any:
         if isinstance(value, (dt.date, dt.datetime)):
             return value.isoformat()
         if is_int:
-            if abs(value) >= _INT_LIMIT:
+            if abs(value) >= INT_LIMIT:
                 raise SpecTextError(f"Integers may have at most {MAX_INT_DIGITS:,} digits.")
             return int(value)
         if isinstance(value, float):
@@ -653,8 +652,9 @@ def parse_spec_yaml(text: str) -> tuple[dict, t.Any]:
         raise SpecTextError("The spec's keys must be text.") from None
     except SpecTextError:
         raise
-    except (ValueError, AssertionError) as exc:
-        # E.g. Python refusing an integer of more than MAX_INT_DIGITS digits.
+    except (ValueError, AssertionError, KeyError, IndexError) as exc:
+        # A scalar its tag cannot read, e.g. ``!!bool maybe``, ``!!int ''`` or an integer of
+        # more than MAX_INT_DIGITS digits.
         raise SpecTextError(f"Not valid YAML: {exc or type(exc).__name__}.") from None
     if doc is None:
         return {}, None

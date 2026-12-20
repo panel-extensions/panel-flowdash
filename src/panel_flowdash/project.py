@@ -520,6 +520,9 @@ MAX_ALIASED_CHARS = 4_000_000
 MAX_DEPTH = 100
 #: The most digits an integer may have, Python's limit on converting integers to text.
 MAX_INT_DIGITS = 4300
+#: The smallest integer with more than MAX_INT_DIGITS digits; a hex, octal or binary literal
+#: shorter than MAX_INT_DIGITS can still build one.
+INT_LIMIT = 10**MAX_INT_DIGITS
 
 _MERGE_TAG = "tag:yaml.org,2002:merge"
 
@@ -568,6 +571,13 @@ class _Budget:
         if problem:
             self._refuse(f"{problem}.", node)
 
+    def construct(self, constructor, node: Node):
+        """Build the scalar *node*, refusing an integer Python could not turn into text."""
+        value = constructor.construct_object(node, deep=True)
+        if isinstance(value, int) and not isinstance(value, bool) and abs(value) >= INT_LIMIT:
+            self._refuse(f"Integers may have at most {MAX_INT_DIGITS:,} digits.", node)
+        return value
+
     def repeat(self, node: Node, values: int = 1, chars: int = 0):
         """Count *values* and *chars* an alias or merge key repeats at *node*."""
         self.repeated += values
@@ -613,6 +623,7 @@ def _flatten(node: MappingNode, budget: _Budget, depth: int = 0):
                 key_node.start_mark,
             )
         found_merge = True
+        budget.check_tag(value_node)
         sources = value_node.value if isinstance(value_node, SequenceNode) else [value_node]
         for source in reversed(sources):
             if not isinstance(source, MappingNode):
@@ -652,7 +663,7 @@ def _build(
             key = None
             if isinstance(key_node, ScalarNode):
                 budget.visit(key_node, len(path) + 1, shared)
-                key = constructor.construct_object(key_node, deep=True)
+                key = budget.construct(constructor, key_node)
             if key is None or not isinstance(key, (str, int, float, bool)):
                 problems.append(_problem("Keys must be text.", source, *_mark(key_node), path))
                 continue
@@ -677,7 +688,7 @@ def _build(
             _build(yaml, item, (*path, i), positions, problems, source, budget, shared)
             for i, item in enumerate(node.value)
         ]
-    return constructor.construct_object(node, deep=True)
+    return budget.construct(constructor, node)
 
 
 def parse_project_data(
@@ -707,9 +718,11 @@ def parse_project_data(
         raise ProjectError([Problem(f"Nested deeper than {MAX_DEPTH} levels.", source)]) from None
     except ProjectError:
         raise
-    except (ValueError, AssertionError) as exc:
-        # Python refuses an integer of more than MAX_INT_DIGITS digits.
-        raise ProjectError([Problem(f"Not valid YAML: {exc}", source)]) from None
+    except (ValueError, AssertionError, KeyError, IndexError) as exc:
+        # A scalar its tag cannot read, e.g. ``!!bool maybe`` or ``!!int ''``.
+        raise ProjectError(
+            [Problem(f"Not valid YAML: {exc or type(exc).__name__}", source)]
+        ) from None
     if not isinstance(data, dict):
         raise ProjectError([Problem(_NOT_A_MAPPING, source, 1, 1)])
     if problems:
