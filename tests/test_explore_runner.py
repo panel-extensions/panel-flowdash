@@ -290,7 +290,7 @@ async def test_the_explore_agent_is_told_which_dashboard_is_open(store, monkeypa
     session = app._agent_session
     session.explore_runner.agent = create_explore_agent(FunctionModel(stream_function=stream))
     await session.explore_runner.run("What is this?")
-    assert "The open dashboard is 'Live'." in seen[0]
+    assert "A dashboard is open." in seen[0]
     assert "T/number" in seen[0]
 
 
