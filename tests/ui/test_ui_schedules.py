@@ -90,3 +90,35 @@ def test_schedules_are_not_offered_to_someone_not_an_admin(page, tmp_path):
     _serve(page, tmp_path, suffix="/admin/schedules", admin=False)
     page.wait_for_timeout(2000)
     expect(page.locator(".flowdash-admin-schedules-section")).to_have_count(0)
+
+
+def test_the_smtp_password_is_asked_for_again_when_the_server_changes(page, tmp_path):
+    import getpass
+
+    from panel_flowdash.project import PROJECT_FILE
+
+    (tmp_path / PROJECT_FILE).write_text(
+        f"general:\n  admins: [{getpass.getuser()}]\n"
+        "delivery:\n  smtp:\n    host: smtp.example.com\n    username: reports\n"
+        "    password: ${SMTP_PASSWORD}\n"
+    )
+    _serve(page, tmp_path, suffix="/admin/schedules", admin=False)
+    section = page.locator(".flowdash-admin-schedules-section")
+    expect(section).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+
+    page.get_by_role("button", name="Email settings").click()
+    dialog = page.locator(".flowdash-smtp-dialog")
+    expect(dialog).to_be_visible()
+    host = dialog.locator(".flowdash-smtp-host input")
+    expect(host).to_have_value("smtp.example.com")
+    host.fill("smtp.elsewhere.example")
+    page.locator(".flowdash-smtp-save").click()
+    expect(dialog).to_contain_text("The server changed: enter its password again.")
+    text = (tmp_path / PROJECT_FILE).read_text()
+    assert "smtp.example.com" in text and "smtp.elsewhere.example" not in text
+
+    password = dialog.locator(".flowdash-smtp-password input")
+    password.fill("${SMTP_PASSWORD}")
+    page.locator(".flowdash-smtp-save").click()
+    expect(dialog).to_have_count(0)
+    wait_until(lambda: "smtp.elsewhere.example" in (tmp_path / PROJECT_FILE).read_text(), page)
