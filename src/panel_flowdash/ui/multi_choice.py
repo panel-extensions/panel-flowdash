@@ -27,26 +27,28 @@ def _label_of(widget: pn.ui.MultiChoice, value: t.Any) -> str:
 
 
 def one_line_label(widget: pn.ui.MultiChoice) -> str:
-    """Return the label showing *widget*'s picks on one line: its first and how many more.
+    """Return the label showing *widget*'s picks on one line: how many and its first.
 
     One pick or none shows as Panel shows it, the pick or the placeholder.
     """
     value = list(widget.value or [])
     if len(value) < 2:
         return ""
-    return f"{_label_of(widget, value[0])} +{len(value) - 1}"
+    return f"{len(value)} selected: {_label_of(widget, value[0])}"
 
 
 class OneLineMultiChoice(pn.ui.MultiChoice):
     """A multi-select showing its picks on one line, as high as a select beside it.
 
-    It shows the first pick and how many more, e.g. ``Atlas Grid Energy +4``;
-    the menu lists every pick, checked.
+    It shows how many picks there are, then the first, e.g. ``5 selected: Atlas Grid
+    Energy``, so the count stays visible when the first name is cut off; the menu lists
+    every pick, checked.
     """
 
     chip = param.Boolean(default=False)
 
     def __init__(self, **params):
+        params["stylesheets"] = [*params.get("stylesheets", []), stylesheet("multichoice-oneline")]
         super().__init__(**params)
         self._update_one_line()
 

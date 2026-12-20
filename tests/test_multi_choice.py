@@ -14,31 +14,65 @@ SRC = pathlib.Path(__file__).parents[1] / "src" / "panel_flowdash"
 _MULTI = {"MultiChoice", "MultiSelect", "CrossSelector"}
 
 
+def _is_panel(module):
+    return module is not None and module.split(".")[0] == "panel"
+
+
 def _bare_multi_selects(path):
-    """Return the lines where *path* builds one of Panel's multi-selects directly."""
+    """Return the lines where *path* builds, or subclasses, one of Panel's multi-selects directly."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    imported = {
+        alias.asname or alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and _is_panel(node.module)
+        for alias in node.names
+        if alias.name in _MULTI
+    }
     found = []
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+    for node in ast.walk(tree):
         if isinstance(node, ast.Call):
-            func = node.func
+            targets = [node.func]
         elif isinstance(node, ast.ClassDef):
-            func = next((base for base in node.bases if isinstance(base, ast.Attribute)), None)
+            targets = node.bases
         else:
             continue
-        if isinstance(func, ast.Attribute) and func.attr in _MULTI:
-            owner = ast.unparse(func.value)
-            if owner.startswith(("pn", "panel")):
+        for target in targets:
+            if isinstance(target, ast.Name) and target.id in imported:
+                found.append(node.lineno)
+            elif (
+                isinstance(target, ast.Attribute)
+                and target.attr in _MULTI
+                and ast.unparse(target.value).split(".")[0] in {"pn", "panel"}
+            ):
                 found.append(node.lineno)
     return found
 
 
-@pytest.mark.parametrize(
-    "path",
-    [p for p in sorted(SRC.rglob("*.py")) if p.name != "multi_choice.py"],
-    ids=lambda p: str(p.relative_to(SRC)),
-)
-def test_multi_selects_are_one_line_or_capped_chips(path):
+def test_multi_selects_are_one_line_or_capped_chips():
     # Panel's own MultiChoice grows a row per chip; FlowDash builds its one-line or capped kinds.
-    assert _bare_multi_selects(path) == []
+    offenders = [
+        f"{path.relative_to(SRC)}:{line}"
+        for path in sorted(SRC.rglob("*.py"))
+        if path.name != "multi_choice.py"
+        for line in _bare_multi_selects(path)
+    ]
+    assert offenders == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import panel as pn\nx = pn.ui.MultiChoice()",
+        "import panel\nx = panel.widgets.MultiSelect()",
+        "from panel.ui import MultiChoice\nx = MultiChoice()",
+        "from panel.ui import MultiChoice as MC\nclass A(MC): pass",
+        "import panel as pn\nclass A(Mixin, pn.ui.CrossSelector): pass",
+    ],
+)
+def test_the_guard_finds_direct_multi_selects(source, tmp_path):
+    path = tmp_path / "mod.py"
+    path.write_text(source)
+    assert _bare_multi_selects(path)
 
 
 def test_one_line_label_shows_the_first_pick_and_how_many_more():
@@ -50,7 +84,7 @@ def test_one_line_label_shows_the_first_pick_and_how_many_more():
     assert widget.value_label == ""
 
     widget.value = ["Cobalt", "Atlas", "Blue Ridge"]
-    assert widget.value_label == "Cobalt +2"
+    assert widget.value_label == "3 selected: Cobalt"
 
     widget.value = []
     assert widget.value_label == ""
@@ -58,7 +92,7 @@ def test_one_line_label_shows_the_first_pick_and_how_many_more():
 
 def test_one_line_label_uses_the_options_labels():
     widget = OneLineMultiChoice(options={"First quarter": 1, "Second quarter": 2}, value=[2, 1])
-    assert widget.value_label == "Second quarter +1"
+    assert widget.value_label == "2 selected: Second quarter"
     assert one_line_label(OneLineMultiChoice(options=[], value=[])) == ""
 
 
@@ -66,7 +100,7 @@ def test_the_tile_widget_is_one_line():
     tile = MultiChoice(default_options=["a", "b", "c"])
     assert isinstance(tile._widget, OneLineMultiChoice)
     tile.value = ["a", "b"]
-    assert tile._widget.value_label == "a +1"
+    assert tile._widget.value_label == "2 selected: a"
 
 
 def test_form_multi_selects_keep_capped_chips():

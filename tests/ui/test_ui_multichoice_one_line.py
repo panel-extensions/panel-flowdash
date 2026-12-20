@@ -128,8 +128,37 @@ def test_five_picks_keep_a_multichoice_one_line(page, label):
     assert abs(_bottom(field_box) - _bottom(quarter_box)) <= 1
     if label == "Clients":
         assert field_box["height"] == quarter_box["height"]
-    # The first pick and how many more show on that one line.
-    expect(field).to_contain_text(f"{CLIENTS[0]} +4")
+    # The count leads, so it is on screen and not behind the ellipsis.
+    expect(field).to_contain_text(f"5 selected: {CLIENTS[0][:6]}")
+    assert _count_is_visible(field)
+
+
+def _count_is_visible(field):
+    return field.locator(".MuiSelect-select").evaluate(
+        """el => {
+            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            let node;
+            while ((node = walker.nextNode())) {
+                const at = node.data.indexOf("selected:");
+                if (at < 0) continue;
+                const range = document.createRange();
+                range.setStart(node, 0);
+                range.setEnd(node, at + "selected:".length);
+                return range.getBoundingClientRect().right <= el.getBoundingClientRect().right;
+            }
+            return false;
+        }"""
+    )
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_the_label_covers_the_outline_behind_it(page, scheme):
+    # The notch fits the label's text and not the icon before it, so the label has its own backing.
+    row = _serve_report(page, scheme)
+    for name in ("Clients", "Client"):
+        label = row.locator("label").filter(has=page.get_by_text(name, exact=True)).first
+        background = label.evaluate("el => getComputedStyle(el).backgroundColor")
+        assert background not in ("rgba(0, 0, 0, 0)", "transparent"), name
 
 
 def test_form_chips_scroll_past_two_rows(page):
