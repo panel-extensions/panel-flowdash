@@ -111,6 +111,13 @@ EXAMPLES: dict[str, Shot] = {
         db_env=("CLIMATE_DB",),
         requires=("pyarrow",),
     ),
+    "ship_traffic": Shot(
+        path="/asset/us-waters",
+        ready="Positions by vessel type",
+        db_env=("SHIP_TRAFFIC_DB",),
+        settle=6.0,
+        requires=("duckdb", "datashader_rs", "panel_deckgl"),
+    ),
     "energy_transition": Shot(
         path="/asset/energy-overview",
         ready="Electricity mix of the selected countries",
