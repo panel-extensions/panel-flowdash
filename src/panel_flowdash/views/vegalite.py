@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import json
 import math
 import re
 import typing as t
@@ -41,6 +40,7 @@ from panel_flowdash.views.base import (
 from panel_flowdash.views.chart_design import (
     TOP_CATEGORIES,
     YEARS,
+    cap_steps,
     derived_title,
     drawn as drawn_chart,
     field_column,
@@ -1109,44 +1109,13 @@ def _filter_spec(spec):
     ]
 
 
-def _cap_step(spec: dict[str, t.Any], drawn_spec: dict[str, t.Any]) -> dict[str, t.Any] | None:
-    """Return the filter ``drawn_chart`` adds to keep the first bars of a chart, if any."""
-    steps = drawn_spec.get("transform")
-    if spec.get("transform") or not isinstance(steps, list) or len(steps) != 1:
-        return None
-    (step,) = steps
-    predicate = step.get("filter") if isinstance(step, dict) else None
-    return step if isinstance(predicate, dict) and "oneOf" in predicate else None
-
-
-def _lift_cap(spec: t.Any, cap: dict[str, t.Any]) -> t.Any:
-    """
-    Apply *cap* only while no peer filters the rows.
-
-    The cut keeps the first bars of all the rows; a peer may filter them down to
-    bars it left out, which should still be drawn.
-    """
-    if spec == cap:
-        field = json.dumps(field_column(cap["filter"]["field"]))
-        kept = json.dumps(cap["filter"]["oneOf"])
-        return {
-            "filter": (
-                f"datum.__fd_filter || datum.__fd_filter_mask || "
-                f"indexof({kept}, datum[{field}]) >= 0"
-            )
-        }
-    if isinstance(spec, list):
-        return [_lift_cap(item, cap) for item in spec]
-    if isinstance(spec, dict):
-        return {key: _lift_cap(value, cap) for key, value in spec.items()}
-    return spec
-
-
 def _highlight_spec(spec, columns) -> str | None:
     aggregate = _aggregates(spec)
     encoding = spec.setdefault("encoding", {})
     transforms = spec.get("transform", [])
-    shared = []
+    # Limit the bars before the layers split the rows, so both rank the same bars.
+    capped = cap_steps(transforms)
+    shared, transforms = transforms[:capped], transforms[capped:]
     if aggregate and (layer_sort := _layer_sort(encoding)):
         group, measure, sort = layer_sort
         if "bin" in group and group["bin"] is not False:
@@ -1517,8 +1486,6 @@ class VegaLite(ChartView):
                 self.highlight_fallback = _highlight_spec(full_spec, drawn_frame.columns)
             if not (self._truncated and self.highlight_fallback):
                 _filter_spec(full_spec)
-                if cap := _cap_step(spec, drawn_spec):
-                    full_spec = _lift_cap(full_spec, cap)
         if is_geodataframe(native):
             features = geometry_to_geojson(native, clockwise=True)["features"]
             encoded = {**full_spec, "data": {"values": features}}

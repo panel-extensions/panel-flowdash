@@ -292,9 +292,9 @@ class TestVegaLiteValidationAndDesign:
         d_spec, d_df = drawn_chart(bar_spec, nw.from_native(pl_df))
         assert d_spec["mark"]["tooltip"] is True
         assert d_spec["config"]["numberFormat"] == ",.2~f"
-        assert OTHER in d_df["category"].to_list()
-        # Rows stay in place for linked selections; Vega-Lite sums the folded ones.
-        assert len(d_df) == len(pl_df) and d_df["category"].n_unique() == TOP_CATEGORIES
+        # Vega-Lite folds and sums the rows, so they stay in place for linked selections.
+        assert d_df.to_native().equals(pl_df)
+        assert OTHER in str(d_spec["transform"])
         assert d_spec["encoding"]["y"]["aggregate"] == "sum"
         notes = chart_notes(bar_spec, pl_df)
         assert any(OTHER in n for n in notes)

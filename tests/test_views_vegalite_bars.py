@@ -15,7 +15,7 @@ import panel_flowdash as fd
 from panel_flowdash import TOP_CATEGORIES, VegaLite, bars_drawn, chart_notes, drawn_chart
 from panel_flowdash.queryable import Predicate
 from panel_flowdash.selection import Selection
-from panel_flowdash.views.chart_design import OTHER, top_categories
+from panel_flowdash.views.chart_design import OTHER, label_channels, top_categories
 
 vl = pytest.importorskip("vl_convert")
 
@@ -57,13 +57,15 @@ def records(rows):
 
 def rendered(spec, rows, field="state"):
     """The categories Vega-Lite draws a bar for, in axis order."""
-    channel = "x" if spec["encoding"]["x"].get("field") == field else "y"
+    channel = "x" if spec["encoding"]["x"].get("type") in ("nominal", "ordinal") else "y"
+    # A folded category is drawn from a derived field titled by the column.
+    category = {**spec["encoding"][channel], "title": field}
+    tooltip = [{key: category[key] for key in ("field", "type", "title")}]
     chart = {**spec, "data": {"values": records(rows)}, "width": 600, "height": 400}
-    chart["encoding"] = {**chart["encoding"], "tooltip": [{"field": field, "type": "nominal"}]}
+    chart["encoding"] = {**chart["encoding"], "tooltip": tooltip}
     scene = vl.vegalite_to_scenegraph(chart)["scenegraph"]
     (marks,) = [g["items"] for g in scene["items"][0]["items"] if g["role"] == "mark"]
     marks = sorted(marks, key=lambda mark: mark[channel])
-    # Vega-Lite leaves fields starting with "__" out of the description.
     return [mark["description"].split(f"{field}: ", 1)[-1].split(";")[0] for mark in marks]
 
 
@@ -125,6 +127,8 @@ def outlier_rates(frame):
         ({"op": "count", "order": "descending"}, "mean", False),
         ({"field": "rate", "op": "distinct", "order": "descending"}, "mean", False),
         ([f"S{i:02d}" for i in (21, 0, 7, 99)], "mean", False),
+        ({"field": "rate", "op": "q1", "order": "descending"}, "mean", False),
+        ({"field": "missing", "op": "max"}, "mean", False),
     ],
     ids=[
         "-y",
@@ -137,6 +141,8 @@ def outlier_rates(frame):
         "count",
         "distinct",
         "listed",
+        "quartile",
+        "missing-field",
     ],
 )
 def test_a_non_additive_chart_keeps_the_bars_its_sort_puts_first(
@@ -157,14 +163,16 @@ def test_a_non_additive_chart_keeps_the_bars_its_sort_puts_first(
 @pytest.mark.parametrize(
     "sort",
     [
-        {"field": "rate", "op": "q1"},
-        {"field": "missing", "op": "max"},
         {"encoding": "color"},
         {"encoding": "color", "order": "descending"},
         "color",
         "-color",
         "-opacity",
         "rate",
+        {"field": "rate", "op": "argmax"},
+        {"op": "mean"},
+        {"field": "rate", "order": None},
+        {"field": "state", "op": "valid", "order": "descending"},
     ],
 )
 def test_a_sort_that_cannot_be_reproduced_leaves_the_chart_whole(frame, sort):
@@ -177,21 +185,22 @@ def test_a_sort_that_cannot_be_reproduced_leaves_the_chart_whole(frame, sort):
     assert "more bars than can be read" in note
 
 
-def test_an_unsorted_non_additive_chart_keeps_the_bars_furthest_from_zero(frame):
+def test_an_unsorted_non_additive_chart_keeps_the_first_names(frame):
     rows = frame(
         {
-            "state": [f"S{i:02d}" for i in range(22)],
+            "state": [f"S{i:02d}" for i in range(22)][::-1],
             "rate": [float((-1) ** i * i) for i in range(22)],
         }
     )
     spec, kept = top_categories(mean_bar(), rows)
     assert kept is rows
-    assert drawn_bars(mean_bar(), rows) == [f"S{i:02d}" for i in range(2, 22)]
+    # Vega-Lite sorts a nominal axis by name unless told otherwise.
+    assert drawn_bars(mean_bar(), rows) == [f"S{i:02d}" for i in range(20)]
     assert spec["title"] == {"text": "2 more not shown", "fontWeight": "normal"}
     (note,) = chart_notes(mean_bar(), rows)
     assert note.startswith(
-        f"'state' has 22 values, so the chart draws the {TOP_CATEGORIES} furthest from zero "
-        "and says '2 more not shown'"
+        f"'state' has 22 values, so the chart draws the first {TOP_CATEGORIES} in its sort "
+        "order and says '2 more not shown'"
     )
     assert OTHER in note and "dot plot" in note
 
@@ -271,16 +280,40 @@ def test_a_sum_still_folds_the_rest_into_other(frame):
         {"field": "state", "type": "nominal", "sort": "-y"},
         {"field": "rate", "type": "quantitative"},
     )
-    capped, folded = top_categories(spec, states(frame))
-    names = nw.from_native(folded)["state"].to_list()
-    # The rows stay in place for linked selections and Vega-Lite sums the folded ones.
-    assert len(folded) == 22 and names[3:] == [f"S{i:02d}" for i in range(3, 22)]
-    assert names[:3] == [OTHER] * 3 and capped["encoding"]["y"]["aggregate"] == "sum"
-    drawn = folded_bars(spec, states(frame))
-    assert len(drawn) == bars_drawn(spec, states(frame)) == TOP_CATEGORIES
-    assert drawn[-1] == OTHER and drawn[0] == "S21"
-    (note,) = chart_notes(spec, states(frame))
+    rows = states(frame)
+    capped, kept = top_categories(spec, rows)
+    # Vega-Lite folds and sums the rows, so they stay in place for linked selections.
+    assert kept is rows and capped["encoding"]["y"]["aggregate"] == "sum"
+    assert capped["encoding"]["x"]["title"] == "state"
+    drawn = folded_bars(spec, rows)
+    assert drawn == [*(f"S{i:02d}" for i in range(21, 2, -1)), OTHER]
+    assert bars_drawn(spec, rows) == TOP_CATEGORIES
+    (note,) = chart_notes(spec, rows)
     assert f"'{OTHER}' bar summing the other 3" in note
+
+
+def test_a_fold_keeps_the_chart_sort_with_other_last(frame):
+    spec = bar(
+        {"field": "state", "type": "nominal"},
+        {"field": "rate", "aggregate": "sum", "type": "quantitative"},
+    )
+    rows = frame({"state": [f"S{i:02d}" for i in range(22)][::-1], "rate": [1.0] * 22})
+    # Ties keep the bars that come first in the rows, drawn in name order.
+    assert folded_bars(spec, rows) == [*(f"S{i:02d}" for i in range(3, 22)), OTHER]
+
+
+def test_a_folded_category_keeps_its_column_label(frame):
+    capped, _ = drawn_chart(mean_bar("sum"), states(frame))
+    label_channels(capped, {"state": "US state"})
+    assert capped["encoding"]["x"]["title"] == "US state"
+
+
+def test_a_category_named_other_gets_its_own_bar(frame):
+    names = [OTHER, *(f"S{i:02d}" for i in range(21))]
+    rows = frame({"state": names, "rate": [100.0, *map(float, range(21))]})
+    spec = mean_bar("sum", sort="-y")
+    drawn = folded_bars(spec, rows)
+    assert drawn[0] == OTHER and drawn[-1] == f"{OTHER} (3)"
 
 
 @pytest.mark.parametrize("aggregate", ["sum", "count", None])
@@ -334,41 +367,26 @@ def test_infinite_and_nan_values_count_as_missing(frame):
     assert drawn_bars(spec, rows) == [f"S{i:02d}" for i in range(21, 1, -1)]
 
 
-def test_integers_a_float_cannot_hold_leave_the_chart_whole(frame):
+def test_integers_a_float_cannot_hold_are_capped_too(frame):
     rows = frame(
         {"state": [f"S{i:02d}" for i in range(22)], "rate": [2**54 + i for i in range(22)]}
     )
-    for spec in (mean_bar(), mean_bar(sort="-y"), mean_bar("sum"), mean_bar("count")):
-        if spec["encoding"]["y"]["aggregate"] == "count":
-            assert bars_drawn(spec, rows) == TOP_CATEGORIES
-            continue
-        assert top_categories(spec, rows) == (spec, rows)
-        assert bars_drawn(spec, rows) is None
-        (note,) = chart_notes(spec, rows)
-        assert "more bars than can be read" in note
+    for spec in (mean_bar(sort="-y"), mean_bar("sum"), mean_bar("count")):
+        assert bars_drawn(spec, rows) == len(folded_bars(spec, rows)) == TOP_CATEGORIES
+    assert drawn_bars(mean_bar(sort="-y"), rows) == rendered(mean_bar(sort="-y"), rows)[:20]
     view = VegaLite(data=rows, spec=mean_bar())
     assert view._error == "" and isinstance(view._rendered, pn.ui.Vega)
 
-    # A sort field is checked the same way.
-    rows = frame(
-        {
-            "state": [f"S{i:02d}" for i in range(22)],
-            "rate": [float(i) for i in range(22)],
-            "big": [2**54 + i for i in range(22)],
-        }
-    )
-    spec = mean_bar(sort={"field": "big", "op": "max"})
-    assert top_categories(spec, rows) == (spec, rows)
-    assert "more bars than can be read" in chart_notes(spec, rows)[0]
 
-
-def test_a_median_is_only_made_exact_when_bars_are_cut(monkeypatch):
+def test_counting_bars_never_converts_to_pandas(monkeypatch):
     def refuse(self):
         raise AssertionError("converted to pandas")
 
     monkeypatch.setattr(nw.DataFrame, "to_pandas", refuse)
-    assert bars_drawn(mean_bar("median"), states(pa.table, 2)) == 2
-    assert chart_notes(mean_bar("median"), states(pa.table, 2)) == []
+    for aggregate in ("median", "sum"):
+        assert bars_drawn(mean_bar(aggregate), states(pa.table)) == TOP_CATEGORIES
+        assert len(chart_notes(mean_bar(aggregate), states(pa.table))) == 1
+        drawn_chart(mean_bar(aggregate), states(pa.table))
 
 
 @pytest.mark.parametrize("aggregate", ["mean", "sum", "count"])
@@ -429,6 +447,57 @@ def test_bars_neither_rule_covers_are_kept(frame, spec):
 def test_the_quartile_note_asks_to_rank_and_limit(frame):
     (note,) = chart_notes(mean_bar("q1"), states(frame))
     assert "more bars than can be read" in note
+
+
+def ranked(**changes):
+    """S00 to S21 with rising rates and scores, and a quality column of "yes"."""
+    data = {
+        "state": [f"S{i:02d}" for i in range(22)],
+        "rate": [float(i) for i in range(22)],
+        "score": [float(i) for i in range(22)],
+        "quality": ["yes"] * 22,
+    }
+    for column, (index, value) in changes.items():
+        data[column] = [value if i == index else v for i, v in enumerate(data[column])]
+    return data
+
+
+VEGA_CASES = {
+    # Vega's valid op skips empty strings, as Narwhals' count does not.
+    "valid-empty-string": (
+        ranked(quality=(21, "")),
+        mean_bar("mean", sort={"field": "quality", "op": "valid", "order": "ascending"}),
+    ),
+    "valid-infinity": (
+        ranked(rate=(21, math.inf)),
+        bar(
+            {"field": "state", "type": "nominal"}
+            | {"sort": {"field": "rate", "op": "valid", "order": "ascending"}},
+            {"field": "score", "aggregate": "mean", "type": "quantitative"},
+        ),
+    ),
+    "mean-descending": (ranked(), mean_bar("mean", sort="-y")),
+    "sum-of-a-mean": (
+        ranked(),
+        mean_bar("mean", sort={"field": "rate", "op": "sum", "order": "descending"}),
+    ),
+    "nulls-and-empty-names": (
+        ranked(state=(3, None)) | {"state": [None, "", *ranked()["state"][2:]]},
+        mean_bar("mean", sort="y"),
+    ),
+    "names-with-null": (ranked(state=(21, None)), mean_bar("median", sort="descending")),
+}
+
+
+@pytest.mark.parametrize(("data", "spec"), VEGA_CASES.values(), ids=VEGA_CASES)
+def test_the_cut_keeps_the_bars_vega_lite_draws_first(frame, data, spec):
+    rows = frame(data)
+    plain = rendered(spec, rows)
+    assert len(plain) > TOP_CATEGORIES
+    assert drawn_bars(spec, rows) == plain[:TOP_CATEGORIES]
+    assert bars_drawn(spec, rows) == TOP_CATEGORIES
+    capped, _ = drawn_chart(spec, rows)
+    assert capped["title"]["text"] == f"{len(plain) - TOP_CATEGORIES} more not shown"
 
 
 class TestLinkedSelections:
@@ -517,8 +586,8 @@ class TestLinkedSelections:
         assert self.scene(view) == [bars]
         assert view._pane.object["title"]["text"] == "2 more not shown"
 
-    @pytest.mark.parametrize(("row", "bar"), [(5, "S05"), (20, OTHER)])
-    def test_a_projected_filter_keeps_a_folded_row_in_place(self, row, bar):
+    @pytest.mark.parametrize(("row", "bar"), [(5, "S05"), (20, "S20")])
+    def test_a_projected_filter_ranks_only_the_rows_it_keeps(self, row, bar):
         duckdb = pytest.importorskip("duckdb")
         names = [None, *(f"S{i:02d}" for i in range(1, 21)), "S21"]
         rows = pd.DataFrame(
@@ -538,3 +607,44 @@ class TestLinkedSelections:
         assert tag["filter"] and tag["values"] == [i == row for i in range(22)]
         layers = self.scene(view, view._pane.filters, tag["values"])
         assert layers[0] == [bar]
+
+
+def peer_rows(names):
+    """*names* S-states and a null, with rates rising from 0."""
+    states = [*(f"S{i:02d}" for i in range(names)), None]
+    return {"state": states, "rate": [float(i) for i in range(len(states))]}
+
+
+PEER_SPECS = {
+    "unaggregated": bar(
+        {"field": "state", "type": "nominal"}, {"field": "rate", "type": "quantitative"}
+    ),
+    "mean": mean_bar("mean", sort="-y"),
+}
+
+
+class TestPeerFilters:
+    """A peer filter decides which bars there are before the chart ranks them."""
+
+    scene = TestLinkedSelections.scene
+
+    @pytest.mark.parametrize("names", [21, 20])
+    @pytest.mark.parametrize("spec", PEER_SPECS.values(), ids=PEER_SPECS)
+    @pytest.mark.parametrize("keep", [["S02"], ["S00", "S02"], ["S00", None]])
+    @pytest.mark.parametrize("how", ["predicate", "mask"])
+    def test_a_filtered_bar_is_drawn_as_without_the_cap(self, frame, names, spec, keep, how):
+        data = peer_rows(names)
+        view = VegaLite(data=frame(data), spec=spec, filter_selections=True)
+        assert len(self.scene(view, view._pane.filters)[0]) == TOP_CATEGORIES
+        mask = [state in keep for state in data["state"]]
+        if how == "predicate":
+            peer = Selection((Predicate("state", "in", keep),), source="map")
+            view.__flowdash_apply_selections__([peer])
+            drawn = self.scene(view, view._pane.filters)[0]
+        else:
+            drawn = self.scene(view, filter_mask=mask)[0]
+        kept = {
+            key: [v for v, m in zip(values, mask, strict=True) if m]
+            for key, values in data.items()
+        }
+        assert drawn == sorted(rendered(spec, pd.DataFrame(kept)), key=str)
