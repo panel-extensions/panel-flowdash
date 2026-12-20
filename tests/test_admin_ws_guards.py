@@ -7,7 +7,7 @@ import pathlib
 import pytest
 
 from panel_flowdash import ai, app as app_module, audit, project as project_module
-from panel_flowdash.admin import ADMIN_ROUTE, AdminPage
+from panel_flowdash.admin import ADMIN_ROUTE, AdminPage, ai as ai_module
 from panel_flowdash.admin.ai import AISettings
 from panel_flowdash.admin.form import using_app
 from panel_flowdash.admin.permissions import PermissionsForm
@@ -179,10 +179,24 @@ class TestAISettingsReadOnly:
         view._model_id.value = "openai:c"
         assert not view.save_model()
         view.open_key_dialog("openai")
+        assert view._key_provider is None
         view._env_name.value = "TEAM_OPENAI_KEY"
         assert not view.save_key()
         view._save_web(None)
         assert (tmp_path / PROJECT_FILE).read_text() == before
+
+    async def test_a_read_only_view_tests_no_key(self, sections, tmp_path, monkeypatch):
+        checked = []
+
+        async def check_key(*args):
+            checked.append(args)
+
+        monkeypatch.setattr(ai_module, "check_key", check_key)
+        view = _read_only(_app(tmp_path, AI_TEXT), AISettings)
+        view._key_provider = "openai"
+
+        assert await view.test_typed() is None
+        assert checked == []
 
     def test_an_editable_view_writes(self, sections, tmp_path):
         app = _app(tmp_path, AI_TEXT)

@@ -5390,10 +5390,10 @@ class FlowDashApp(Viewer):
     @pn.io.hold()
     def _show_edit_mode(self, view: str | None = None):
         current = self._current_dashboard
-        can_admin, can_edit = (
-            self._dashboard_rights(current.asset_id) if current else (False, False)
-        )
-        if current is not None and not can_edit:
+        if current is None:
+            return
+        can_admin, can_edit = self._dashboard_rights(current.asset_id)
+        if not can_edit:
             # Every way in (a link, Back, the bar's menu, a message from the page)
             # ends here, so a viewer stays in view mode whatever asked.
             self._show_view_mode()

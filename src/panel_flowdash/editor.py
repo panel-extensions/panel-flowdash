@@ -5585,6 +5585,8 @@ class FlowDash(Viewer):
             self._record_edit(label, op=op)
 
     def _on_node_moved(self, payload):
+        if self.read_only:
+            return
         node_id = payload.get("node_id") if isinstance(payload, dict) else None
         if node_id is None:
             self._floating_nodes.clear()
@@ -7594,7 +7596,7 @@ class FlowDash(Viewer):
         return group
 
     def _on_group_toggled(self, event):
-        if self._muted:
+        if self._muted or self.read_only:
             return
         group_id = group_id_of(event.get("node_id", "") if isinstance(event, dict) else "")
         group = self._groups.get(group_id) if group_id else None
@@ -12223,10 +12225,10 @@ class FlowDash(Viewer):
             # The bar only offers Download to people who may edit; a viewer's
             # page can still ask the hidden download button for the file.
             raise PermissionError("Only people who may edit this dashboard may download it.")
-        from panel_flowdash.value_text import redact_secrets
+        from panel_flowdash.project_archive import strip_secrets
 
         redacted = any(turn.run is not None and self.run_redacted(turn.run) for turn in self.turns)
-        data = self.export_dashboard(questions=not redacted)
+        data, _ = strip_secrets(self.export_dashboard(questions=not redacted), redact_inline=True)
         extension = self._download_format
         self._download_button.filename = export_filename(data["title"], extension)
         if extension == "yaml":
@@ -12236,7 +12238,7 @@ class FlowDash(Viewer):
             text = export_text(data, "yaml", editor_restricted_edges(self), asset_id=asset_id)
         else:
             text = export_text(data)
-        return io.StringIO(redact_secrets(text))
+        return io.StringIO(text)
 
     def _on_files_dropped(self, files: list[dict]):
         if self.read_only:

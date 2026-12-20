@@ -15,9 +15,10 @@ import pytest
 from panel_flowdash import Permission, SpecSetting
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.chat_page import ChatBar
-from panel_flowdash.ui.report_editing import BlockDrag, BlockResize, InsertBar
+from panel_flowdash.ui.report_editing import BlockDrag, BlockResize, InsertBar, TextBlockEditor
 from panel_flowdash.ui.settings_dialog import SharingAccess
 from panel_flowdash.ui.spec_field import APPLY_DELAY, SpecEditor
+from panel_flowdash.ui.text_editor import TextEditor
 from panel_flowdash.ui.tile import Tile
 from panel_flowdash.ui.tile_drag import TileDrag
 
@@ -64,7 +65,7 @@ class TestSpecEditor:
 def _tile():
     calls = []
     tile = Tile(
-        pn.pane.Markdown("view"),
+        pn.ui.Markdown("view"),
         title="Fleet",
         label="Fleet",
         on_inspect=lambda: calls.append("inspect"),
@@ -207,6 +208,58 @@ class TestInsertBar:
         bar.ask_enabled = True
         bar.question.param.trigger("enter_pressed")
         assert asked == [("Add a chart", None)]
+
+
+# ----------------------------------------------------------------------
+# TextEditor and TextBlockEditor
+# ----------------------------------------------------------------------
+
+
+class TestTextEditor:
+    @pytest.mark.parametrize("disabled", [True, False], ids=["disabled", "enabled"])
+    def test_typing_from_the_browser(self, disabled):
+        editor = TextEditor(value="Hello", inline=False, disabled=disabled)
+
+        _from_browser(editor._editor, value="Changed")
+
+        assert (editor.value == "Hello") is disabled
+
+    @pytest.mark.parametrize("disabled", [True, False], ids=["disabled", "enabled"])
+    def test_insert(self, disabled):
+        editor = TextEditor(value="Hello", inline=True, disabled=disabled)
+
+        editor.insert(" there")
+
+        assert (editor.value == "Hello") is disabled
+
+
+class TestTextBlockEditor:
+    def _block(self, disabled):
+        committed = []
+        block = TextBlockEditor(
+            "Hello",
+            "<p>Hello</p>",
+            on_commit=committed.append,
+            choices=lambda: [{"label": "Value", "ref": "n1.val"}],
+            disabled=disabled,
+        )
+        return block, committed
+
+    @pytest.mark.parametrize("disabled", [True, False], ids=["disabled", "enabled"])
+    def test_insert_value_menu(self, disabled):
+        block, _committed = self._block(disabled)
+
+        block.insert_value.clicks += 1
+
+        assert block.value_popup.open is not disabled
+
+    @pytest.mark.parametrize("disabled", [True, False], ids=["disabled", "enabled"])
+    def test_inserting_a_value(self, disabled):
+        block, committed = self._block(disabled)
+
+        block._on_value({"ref": "n1.val"})
+
+        assert committed == ([] if disabled else ["Hello{{ n1.val }}"])
 
 
 # ----------------------------------------------------------------------

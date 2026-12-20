@@ -322,15 +322,19 @@ class TextBlockEditor(Viewer):
             self._on_open()
 
     def _on_value_synced(self, event):
-        if event.new != event.old and not self._updating:
+        if event.new != event.old and not self._updating and not self.disabled:
             self._on_commit(event.new)
 
     def _open_values(self, _event=None):
+        if self.disabled:
+            return
         if self._choices is not None:
             self.values = self._choices()
         self.value_popup.open = not self.value_popup.open
 
     def _on_value(self, item):
+        if self.disabled:
+            return
         ref = item.get("ref") if isinstance(item, dict) else None
         if ref:
             self.value_popup.open = False

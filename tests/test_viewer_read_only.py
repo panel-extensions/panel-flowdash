@@ -10,14 +10,19 @@ from types import SimpleNamespace
 
 import panel as pn
 import pytest
+import yaml
 
 from panel_flowdash.asset_store import AssetItem, MemoryAssetStore
 from panel_flowdash.auth import Permission
 from panel_flowdash.editor import FlowDash
+from panel_flowdash.groups import group_node_id
 from panel_flowdash.turns import AssetTurn
+from panel_flowdash.ui import dashboard_bar
 from panel_flowdash.ui.launcher import send_download
+from panel_flowdash.ui.tile_layout import GRID
 from tests.test_code_panel import settle, setup  # noqa: F401
 from tests.test_editor_role import BOB, COMPONENTS, DAVE, SOURCE, _app, location  # noqa: F401
+from tests.test_groups import DOC as GROUPS_DOC, _editor as _groups_editor
 
 SECRET_URL = "postgresql://scott:tiger@db.example.com/sales"
 
@@ -54,6 +59,15 @@ def _editor(read_only=False):
         AssetItem(instance_id="s2", component_id=SOURCE),
     ]
     editor.load_model(model)
+    return editor
+
+
+def _grouped(read_only=False):
+    """An editor with a collapsed group, whose read_only is set after the dashboard loads."""
+    editor = _groups_editor()
+    editor.new_dashboard("Picks")
+    editor.import_dashboard(GROUPS_DOC)
+    editor.read_only = read_only
     return editor
 
 
@@ -138,22 +152,79 @@ class TestCanvasChanges:
 
         assert ("s1" in [item["instance_id"] for item in editor._tile_items]) is read_only
 
-    def test_wiring_is_refused(self):
-        editor = _editor(read_only=True)
+    @pytest.mark.parametrize("read_only", [True, False], ids=["viewer", "editor"])
+    def test_wiring(self, read_only):
+        editor = _grouped()
+        editor.disconnect("first", "picked", "out", "picked")
+        editor.read_only = read_only
         sent = []
         editor._flow._send_msg = sent.append
         edge = {
             "id": "e1",
-            "source": "s1",
-            "sourceHandle": "value",
-            "target": "s2",
-            "targetHandle": "value",
+            "source": "first",
+            "sourceHandle": "picked",
+            "target": "out",
+            "targetHandle": "picked",
         }
 
         editor._flow._emit("edge_added", {"type": "edge_added", "edge": edge})
 
-        assert editor._edge_id_map == {}
-        assert sent[-1]["type"] == "edge_rejected"
+        assert (len(editor._dataflow_graph.edges) == 2) is read_only
+        assert any(m.get("type") == "edge_rejected" for m in sent) is read_only
+
+    @pytest.mark.parametrize("read_only", [True, False], ids=["viewer", "editor"])
+    def test_deleting_an_edge(self, read_only):
+        editor = _grouped(read_only=read_only)
+        (edge_id,) = [k for k, m in editor._edge_id_map.items() if m[2] == "out"]
+
+        editor._flow._emit("edge_deleted", {"type": "edge_deleted", "edge_id": edge_id})
+
+        assert (len(editor._dataflow_graph.edges) == 3) is read_only
+
+    @pytest.mark.parametrize("read_only", [True, False], ids=["viewer", "editor"])
+    def test_ungrouping(self, read_only):
+        editor = _grouped(read_only=read_only)
+
+        editor._on_nodes_ungrouped({"group_id": group_node_id("picks")})
+
+        assert ("picks" in editor.groups) is read_only
+
+    @pytest.mark.parametrize("read_only", [True, False], ids=["viewer", "editor"])
+    def test_expanding_a_group(self, read_only):
+        editor = _grouped(read_only=read_only)
+
+        editor._on_group_toggled({"node_id": group_node_id("picks"), "collapsed": False})
+
+        assert editor.groups["picks"].collapsed is read_only
+
+    @pytest.mark.parametrize("read_only", [True, False], ids=["viewer", "editor"])
+    def test_moving_a_node(self, read_only):
+        editor = _grouped(read_only=read_only)
+        editor._floating_nodes.add("data")
+
+        editor._flow._emit("node_moved", {"type": "node_moved", "node_id": "data"})
+
+        assert ("data" in editor._floating_nodes) is read_only
+
+    @pytest.mark.parametrize("read_only", [True, False], ids=["viewer", "editor"])
+    def test_dropping_a_tile_in_another_place(self, read_only):
+        editor = _editor(read_only=read_only)
+        editor.editable = True
+        versions = len(editor.edit_history.versions)
+
+        editor._on_tile_dropped("s2", GRID, "s1")
+
+        assert (len(editor.edit_history.versions) == versions) is read_only
+
+    @pytest.mark.parametrize("read_only", [True, False], ids=["viewer", "editor"])
+    def test_applying_an_import(self, read_only, monkeypatch):
+        editor = _editor(read_only=read_only)
+        scheduled = []
+        monkeypatch.setattr(pn.state, "execute", lambda *a, **kw: scheduled.append(a))
+
+        editor._apply_import(MemoryAssetStore().create_asset("alice", "Other"))
+
+        assert bool(scheduled) is not read_only
 
     @pytest.mark.parametrize("read_only", [True, False], ids=["viewer", "editor"])
     def test_dropping_a_dashboard_file(self, read_only):
@@ -227,6 +298,16 @@ class TestOverflowActions:
 
         assert sent == [True]
 
+    @pytest.mark.parametrize("read_only", [True, False], ids=["viewer", "editor"])
+    def test_import_dialog(self, read_only, monkeypatch):
+        editor = _editor(read_only=read_only)
+        opened = []
+        monkeypatch.setattr(dashboard_bar, "open_dialog", lambda *a, **kw: opened.append(a[0]))
+
+        editor._dashboard_bar.open_import()
+
+        assert bool(opened) is not read_only
+
     async def test_period_outside_the_menu_is_refused(self, location):  # noqa: F811
         app, _store, _did = await _open(DAVE)
         bar = app._editor._dashboard_bar
@@ -235,6 +316,9 @@ class TestOverflowActions:
         assert app._editor.settings.refresh_period == 0
 
         bar._on_period_chosen({"label": "Every minute", "period": 60})
+        assert app._editor.settings.refresh_period == 60
+
+        bar._on_period_chosen({"label": "x", "period": False})
         assert app._editor.settings.refresh_period == 60
 
 
@@ -256,6 +340,28 @@ class TestDownloads:
         assert "db.example.com" in text
         if extension == "json":
             assert json.loads(text)["items"]
+
+    @pytest.mark.parametrize("redacted", [True, False], ids=["redacted", "own"])
+    async def test_editor_download_leaves_out_redacted_questions(self, location, redacted):  # noqa: F811
+        app, _store, _did = await _open(BOB)
+        app._editor.run_redacted = lambda run_id: redacted
+
+        text = app._editor._download_callback().read()
+
+        assert ("the merger plan" in text) is not redacted
+
+    @pytest.mark.parametrize("extension", ["json", "yaml"])
+    async def test_editor_download_drops_secret_keys_and_stays_valid(self, location, extension):  # noqa: F811
+        app, _store, _did = await _open(BOB)
+        editor = app._editor
+        editor._apply_config_patch("s2", {"token": "ghp_secret123456789", "note": 'password: "x"'})
+        editor._download_format = extension
+
+        text = editor._download_callback().read()
+
+        assert "ghp_secret123456789" not in text
+        data = json.loads(text) if extension == "json" else yaml.safe_load(text)
+        assert data
 
     async def test_launcher_download_masks_credentials_and_questions(self, location):  # noqa: F811
         store, did = _shared()

@@ -1167,6 +1167,8 @@ class AISettings(Viewer):
 
     def open_key_dialog(self, name: str):
         """Open the key dialog of provider *name*."""
+        if not self.editable:
+            return
         provider = PROVIDERS[name]
         ai = self.ai()
         configured = provider_config(ai, name)
@@ -1264,7 +1266,7 @@ class AISettings(Viewer):
     async def test_typed(self) -> KeyCheck | None:
         """Test the key the dialog describes, without saving it."""
         name = self._key_provider
-        if name is None:
+        if name is None or not self.editable:
             return None
         if not self._still_admin():
             result = KeyCheck(False, NOT_ADMIN)
