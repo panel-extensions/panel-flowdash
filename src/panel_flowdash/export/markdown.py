@@ -84,7 +84,8 @@ def _inline(tokens, cell: bool = False) -> str:
             if src and not image_allowed(src):
                 # As the app shows it: a viewer opening the file loads no other site's image.
                 label = f"image: {alt}" if alt else "image"
-                parts.append(f"[{label}]({_destination(src, cell)})")
+                # A link inside a link is not valid Markdown, so within one the label is plain text.
+                parts.append(label if links else f"[{label}]({_destination(src, cell)})")
             else:
                 parts.append(f"![{alt}]({_destination(src, cell)})" if src else alt)
         else:

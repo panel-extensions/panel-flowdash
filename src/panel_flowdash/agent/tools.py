@@ -377,9 +377,11 @@ def _transform_steps(steps: t.Any) -> t.Any:
 def _sensitive_nodes(
     doc: t.Any, ops: DashboardOps, sensitive: t.Callable[[str], bool]
 ) -> dict[str, tuple[str, str, str]]:
-    """Map each node of *doc* whose component is sensitive to what decides what it does.
+    """Map each node of *doc* that is sensitive or feeds one to what decides what it does.
 
-    That is its resolved component, its config with the fields at their
+    A node feeds a sensitive one when an edge, or a chain of edges, leads from
+    it into one, so its output reaches what the sensitive node does. What
+    decides what a node does is its resolved component, its config with the fields at their
     defaults left out, and its incoming edges by input port, each with the
     resolved component of its source and its transform, in edge order. Former
     component, field and port names are resolved, so two documents that load
@@ -403,12 +405,14 @@ def _sensitive_nodes(
 
     # By target node and port, in edge order: a port taking several values gets them in that order.
     incoming: dict[str, dict[str, list[tuple[str, str, str]]]] = {}
+    sources: dict[str, set[str]] = {}
     edges = doc.get("edges")
     for edge in edges if isinstance(edges, list) else []:
         if not isinstance(edge, dict):
             continue
         source, _, source_port = str(edge.get("from")).partition(".")
         target, _, target_port = str(edge.get("to")).partition(".")
+        sources.setdefault(target, set()).add(source)
         ports = incoming.setdefault(target, {})
         ports.setdefault(port(target, target_port), []).append(
             (
@@ -418,9 +422,17 @@ def _sensitive_nodes(
             )
         )
 
+    closure = [name for name, (component, _, _) in specs.items() if sensitive(component)]
+    seen = set(closure)
+    while closure:
+        for source in sources.get(closure.pop(), ()):
+            if source in specs and source not in seen:
+                seen.add(source)
+                closure.append(source)
+
     found = {}
-    for name, (component, resolved, spec) in specs.items():
-        if not sensitive(component):
+    for name, (_, resolved, spec) in specs.items():
+        if name not in seen:
             continue
         config = nodes[name].get("config") or {}
         if isinstance(config, dict):
@@ -440,7 +452,7 @@ def _sensitive_nodes(
 
 
 def _changes_sensitive(text: t.Any, ops: DashboardOps, sensitive: t.Callable[[str], bool]) -> bool:
-    """Whether loading YAML *text* would add, remove or change a sensitive node or its inputs."""
+    """Whether loading YAML *text* would add, remove or change a sensitive node, its inputs or a node feeding it."""
     if not isinstance(text, str):
         return False
     # The same reader the operations use, so the policy sees what they would load.
@@ -487,9 +499,9 @@ def approval_policy(
         connecting, disconnecting or transforming an edge into one or a node
         upstream of one, since the agent's input may come from text other
         people wrote. Previewing or loading YAML needs it when the YAML adds,
-        removes or renames one, or changes its component, config or incoming
-        edges compared with the canvas; YAML that leaves them as they are
-        does not.
+        removes or renames one or a node feeding one, or changes the
+        component, config or incoming edges of either compared with the
+        canvas; YAML that leaves them as they are does not.
     ops
         The operations the tools run against, used to resolve former
         component ids and the component of a node. Required with
@@ -522,7 +534,7 @@ def approval_policy(
             )
 
         def target_is_sensitive(args: dict[str, t.Any]) -> bool:
-            return node_is_sensitive(str(args.get("target", "")).partition(".")[0])
+            return node_is_sensitive(_node(str(args.get("target", ""))))
 
         def adds_sensitive(args: dict[str, t.Any]) -> bool:
             command = str(args.get("command", ""))
@@ -1746,8 +1758,8 @@ def unsaved_instructions(deps: FlowDashDeps) -> str:
         logger.exception("Could not tell whether the dashboard has unsaved changes")
         return ""
     return (
-        f"The dashboard you created, {current.title!r}, has unsaved changes. Say so in your "
-        "answer and offer to save it."
+        "The dashboard you created has unsaved changes. Say so in your answer and offer to "
+        "save it.\n" + _fenced("Its title", current.title)
     )
 
 

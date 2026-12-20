@@ -1624,6 +1624,8 @@ class DashboardOps:
         """
         if self.has_open_dashboard:
             self._check_edit()
+        elif self.editor.read_only:
+            raise PermissionError("You may only view this dashboard, so it cannot be changed.")
 
     def _document(self, text: str | dict) -> dict:
         return without_provenance(self._parse(text), self._turns())

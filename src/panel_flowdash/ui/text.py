@@ -119,11 +119,11 @@ def image_allowed(url: str) -> bool:
     the assistant's replies use. Any other URL, e.g. one an injected
     instruction made an agent write with private data in it, may not.
     """
-    from panel_agents.security import trusted_image_origins
-
     url = url.strip()
     if _IMAGE_DATA.match(url) or _same_site(url):
         return True
+    from panel_agents.security import trusted_image_origins
+
     parts = urlsplit(url)
     if parts.scheme.lower() not in ("http", "https") or not parts.netloc:
         return False
@@ -133,6 +133,9 @@ def image_allowed(url: str) -> bool:
 
 def _same_site(url: str) -> bool:
     """Whether *url* is relative, and not one a browser reads as another host's, e.g. ``//host``."""
+    if not url:
+        # An empty src loads the page itself.
+        return False
     parts = urlsplit(url)
     return not parts.scheme and not parts.netloc and not url.startswith("//") and "\\" not in url
 
@@ -171,7 +174,11 @@ def markdown_renderer(
             return image(tokens, idx, options, env)
         alt = renderer.renderInlineAsText(token.children or [], options, env)
         label = html.escape(f"image: {alt}" if alt else "image", quote=False)
-        if not _linkable(src.strip()):
+        # A link inside a link is not valid HTML, so within one the label is plain text.
+        in_link = sum(
+            (tok.type == "link_open") - (tok.type == "link_close") for tok in tokens[:idx]
+        )
+        if in_link or not _linkable(src.strip()):
             return label
         return f'<a href="{html.escape(src)}"{target}>{label}</a>'
 
