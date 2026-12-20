@@ -35,15 +35,10 @@ from panel_flowdash.asset_store import (
     blank_report,
     check_revision,
     decode_kind,
-    decode_settings,
+    decode_model,
     initial_permission,
 )
 from panel_flowdash.auth import Identity, Permission
-from panel_flowdash.global_filters import check_selections, decode_filters
-from panel_flowdash.groups import decode_groups
-from panel_flowdash.parameters import decode_parameters
-from panel_flowdash.report import decode_report
-from panel_flowdash.turns import decode_turns
 
 log = logging.getLogger(__name__)
 
@@ -84,26 +79,8 @@ def _model_json(model: AssetModel, **metadata) -> str:
 
 
 def _decode_model(fields: dict, warn) -> AssetModel:
-    # Damage to an optional section should not hide the rest of the dashboard.
-    decoders = {
-        "settings": decode_settings,
-        "turns": decode_turns,
-        "parameters": decode_parameters,
-        "groups": decode_groups,
-        "report": decode_report,
-        "filters": decode_filters,
-        "selections": check_selections,
-    }
-    if not isinstance(fields, dict):
-        raise TypeError("Expected a JSON object.")
-    optional = {name: fields.pop(name) for name in decoders if name in fields}
-    model = AssetModel.from_dict(fields)
+    model = decode_model(fields, warn)
     model._creation_id = fields.get("creation_id")
-    for name, value in optional.items():
-        try:
-            setattr(model, name, decoders[name](value))
-        except MALFORMED_ERRORS as exc:
-            warn(f"Ignoring malformed {name} in dashboard file %s (%r)", exc)
     if model.revision is None:
         model.revision = 0
     return model
@@ -692,7 +669,9 @@ class JSONFolderAssetStore(BaseAssetStore):
         try:
             model = _decode_model(
                 json.loads(data.decode("utf-8")),
-                lambda msg, exc: self._warn_once(path, mtime, msg, exc),
+                lambda name, exc: self._warn_once(
+                    path, mtime, f"Ignoring malformed {name} in dashboard file %s (%r)", exc
+                ),
             )
         except MALFORMED_ERRORS as exc:
             return self._warn_once(path, mtime, "Skipping dashboard file %s: malformed (%r)", exc)

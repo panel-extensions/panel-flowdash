@@ -347,13 +347,13 @@ class TestParseCache:
     @pytest.fixture
     def parses(self, monkeypatch):
         calls = []
-        original = AssetModel.from_dict.__func__
+        original = AssetModel._from_dict.__func__
 
-        def counting(cls, data):
+        def counting(cls, data, sections):
             calls.append(data["asset_id"])
-            return original(cls, data)
+            return original(cls, data, sections)
 
-        monkeypatch.setattr(AssetModel, "from_dict", classmethod(counting))
+        monkeypatch.setattr(AssetModel, "_from_dict", classmethod(counting))
         return calls
 
     def test_listing_parses_only_changed_files(self, tmp_path, parses):

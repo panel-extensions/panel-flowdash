@@ -232,7 +232,12 @@ class ObjectAssetStore(BaseAssetStore):
     def _parse_model(aid, data):
         try:
             fields = json.loads(data)
-            model = _decode_model(fields, lambda msg, exc: log.warning(msg, aid, exc))
+            model = _decode_model(
+                fields,
+                lambda name, exc: log.warning(
+                    "Ignoring malformed %s in dashboard file %s (%r)", name, aid, exc
+                ),
+            )
             if model.asset_id != aid:
                 raise ValueError("asset id does not match the object name")
             for name in ("created_at", "updated_at"):
