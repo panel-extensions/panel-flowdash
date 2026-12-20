@@ -54,10 +54,7 @@ def _retry_conflicts(operation):
 
 
 def _file_path(url: str) -> Path:
-    path = Path(url2pathname(url.removeprefix("file://")))
-    if not path.is_absolute():
-        raise ValueError("Use an absolute file:// URL for a local object store.")
-    return path.resolve()
+    return Path(url2pathname(url.removeprefix("file://")))
 
 
 def _filesystem(url, last_writer_wins, options):
@@ -89,7 +86,10 @@ def _filesystem(url, last_writer_wins, options):
             # accepts max_concurrency on the filesystem but not on cat.
             options = {"max_concurrency": 1, **options}
         elif protocol == "file":
-            url = str(_file_path(url))
+            path = _file_path(url)
+            if not path.is_absolute():
+                raise ValueError("Use an absolute file:// URL for a local object store.")
+            url = str(path.resolve())
         fs, root = url_to_fs(url, **{**options, "use_listings_cache": False})
     except ImportError as exc:
         raise ImportError(

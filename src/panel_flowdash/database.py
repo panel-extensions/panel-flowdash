@@ -27,6 +27,8 @@ import threading
 import typing as t
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import parse_qs
 
 from panel_flowdash.project import (
     Project,
@@ -34,6 +36,7 @@ from panel_flowdash.project import (
     current_section,
     expand_env,
     register_section,
+    resolve_project,
 )
 
 if t.TYPE_CHECKING:
@@ -107,21 +110,53 @@ register_section(
 )
 
 
+def project_sqlite_url(url: str, directory: str | os.PathLike | None) -> str:
+    """Resolve a SQLite filename without importing SQLAlchemy or changing its query options."""
+    if directory is None or not isinstance(url, str):
+        return url
+    driver, _, target = url.partition(":///")
+    if driver.partition("+")[0] != "sqlite" or not target:
+        return url
+    filename, separator, query = target.partition("?")
+    # SQLite's URI form puts the path after 'file:' and can name a shared memory database.
+    options = parse_qs(query)
+    uri = options.get("uri", [""])[-1].strip().lower()
+    file_uri = filename.startswith("file:") and uri in {"true", "1", "yes", "on", "t", "y"}
+    if file_uri:
+        if options.get("mode") == ["memory"]:
+            return url
+        filename = filename.removeprefix("file:")
+    if (
+        not filename
+        or filename == ":memory:"
+        or filename.startswith("/")
+        or Path(filename).is_absolute()
+    ):
+        return url
+    path = Path(directory).resolve() / filename
+    target = f"file:{path.as_posix()}" if file_uri else str(path)
+    return f"{driver}:///{target}{separator}{query}"
+
+
 def database_config(
     url: str | None = None,
     project: Project | None = None,
     environ: Mapping[str, str] | None = None,
     *,
     fresh: bool = False,
+    project_dir: str | os.PathLike | None = None,
 ) -> DatabaseConfig | None:
     """Return the database to use: *url* if given, else the environment's, else *project*'s.
 
     None keeps the assets, ledger and audit log in files. Raises
     ``ValueError`` when the project file's URL names an environment
     variable that is not set. With *fresh*, *project*'s section is read
-    from its file as it is now, raising when it can't be read.
+    from its file as it is now, raising when it can't be read. Relative SQLite
+    paths are relative to the project file or *project_dir*, except for the
+    operator's ``FLOWDASH_DATABASE_URL``.
     """
     env = os.environ if environ is None else environ
+    project, directory = resolve_project(project, project_dir)
     section: dict[str, t.Any] = {}
     if project is not None:
         value = (
@@ -132,11 +167,13 @@ def database_config(
         section = dict(value or {})
     prefix = section.get("prefix") or "flowdash_"
     if url:
-        return DatabaseConfig(url, prefix)
+        return DatabaseConfig(project_sqlite_url(url, directory), prefix)
     if env.get(DATABASE_ENV):
         return DatabaseConfig(env[DATABASE_ENV], prefix)
     if section.get("url"):
-        return DatabaseConfig(expand_env(section["url"], env), prefix)
+        return DatabaseConfig(
+            project_sqlite_url(expand_env(section["url"], env), directory), prefix
+        )
     return None
 
 
@@ -187,5 +224,6 @@ __all__ = [
     "DatabaseConfig",
     "database_config",
     "oauth_store",
+    "project_sqlite_url",
     "stores",
 ]

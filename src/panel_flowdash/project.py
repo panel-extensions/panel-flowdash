@@ -32,7 +32,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -63,6 +63,7 @@ __all__ = [
     "parse_project",
     "parse_project_data",
     "register_section",
+    "resolve_project",
     "sections",
     "unregister_section",
 ]
@@ -77,6 +78,20 @@ logger = logging.getLogger(__name__)
 KEY = object()
 
 _NOT_A_MAPPING = "A project file is a mapping of sections, e.g. `metrics:`."
+
+
+def resolve_project(
+    project: Project | None, project_dir: str | os.PathLike | None = None
+) -> tuple[Project | None, Path | None]:
+    """Bind a relative project file to its directory for both rereads and storage paths."""
+    if project is None or not project.path:
+        return project, Path(project_dir).resolve() if project_dir is not None else None
+    path = Path(project.path)
+    if path.is_absolute():
+        return project, path.parent.resolve()
+    # Keep the filename, as in _file_key: a broken symlink must not look like a missing file.
+    directory = (Path(project_dir or ".") / path.parent).resolve()
+    return replace(project, path=str(directory / path.name)), directory
 
 
 @dataclass(frozen=True)

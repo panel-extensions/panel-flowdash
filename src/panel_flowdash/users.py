@@ -55,7 +55,8 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from panel_flowdash.project import SectionError, register_section
+from panel_flowdash.database import project_sqlite_url
+from panel_flowdash.project import SectionError, register_section, resolve_project
 
 if t.TYPE_CHECKING:
     from panel_flowdash.audit import AuditTrail
@@ -1171,7 +1172,7 @@ def directory_url(
     section = section or {}
     prefix = section.get("prefix") or getattr(database, "prefix", None) or "flowdash_"
     if section.get("url"):
-        return expand_env(section["url"], env), prefix
+        return project_sqlite_url(expand_env(section["url"], env), project_dir), prefix
     if env.get(USERS_DATABASE_ENV):
         return env[USERS_DATABASE_ENV], prefix
     if database is not None:
@@ -1254,14 +1255,12 @@ def directory_for(
     """
     global _NO_SQL_WARNED
     from panel_flowdash.database import database_config
-
-    if project is not None and getattr(project, "path", None):
-        project_dir = Path(project.path).parent
     from panel_flowdash.project import ProjectError
 
     try:
+        project, project_dir = resolve_project(project, project_dir)
         # As the file has it now: another process may have pointed it elsewhere.
-        database = database_config(database_url, project, fresh=True)
+        database = database_config(database_url, project, fresh=True, project_dir=project_dir)
     except (ValueError, OSError, ProjectError) as exc:
         raise DirectoryUnavailable(f"The project's database setting is invalid: {exc}") from exc
     where = directory_url(
