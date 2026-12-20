@@ -224,6 +224,43 @@ class TestYAMLAliases:
         with pytest.raises(ProjectError, match="Nested deeper"):
             parse_project_data("a: &a {<<: *a}\n", "flowdash.yaml")
 
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "a: &a {<<: *a}\n",
+            "a: &a {<<: [*a]}\n",
+            "a: &a {b: {<<: *a}}\n",
+            "a: &a {b: &b {<<: *a}, <<: *b}\n",
+        ],
+        ids=["itself", "in-a-list", "from-inside", "through-another"],
+    )
+    def test_a_spec_whose_merge_key_merges_a_mapping_that_holds_it_is_refused(self, text):
+        with pytest.raises(SpecTextError, match="merges a mapping that holds it"):
+            parse_spec_yaml(text)
+
+    def test_a_spec_may_merge_one_anchor_at_several_depths(self):
+        spec, _ = parse_spec_yaml("base: &b {x: 1}\nc: {<<: *b, d: {<<: *b}}\n")
+        assert spec["c"] == {"x": 1, "d": {"x": 1}}
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "s: !!set {? a, ? b}\n",
+            "s: &s !!set {? " + "x" * 50_000 + "}\nl: [" + ", ".join(["*s"] * 1000) + "]\n",
+            "s: &s !!set {? "
+            + "x" * 50_000
+            + "}\n"
+            + "".join(
+                f"l{i}: &l{i} [{', '.join([f'*{prev}'] * 10)}]\n"
+                for i, prev in enumerate(["s", "l0", "l1", "l2"])
+            ),
+        ],
+        ids=["plain", "aliased", "aliased-through-lists"],
+    )
+    def test_a_spec_with_a_set_is_refused(self, text):
+        with pytest.raises(SpecTextError, match="values must be"):
+            parse_spec_yaml(text)
+
     def test_merge_keys_that_repeat_empty_mappings_are_refused(self):
         with pytest.raises(ProjectError, match="Aliases repeat more than"):
             parse_project_data(_empty_merges(2000), "flowdash.yaml")

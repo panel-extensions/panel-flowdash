@@ -31,6 +31,7 @@ import datetime as dt
 import io
 import json
 import typing as t
+from collections.abc import Set
 from dataclasses import dataclass, field
 
 from ruamel.yaml import YAML, YAMLError
@@ -492,6 +493,8 @@ class _Constructor(RoundTripConstructor):
                 continue
             sources = value_node.value if isinstance(value_node, SequenceNode) else [value_node]
             for source in sources:
+                if source in self.recursive_objects:
+                    raise SpecTextError("A merge key merges a mapping that holds it.")
                 size = len(source.value) if isinstance(source.value, list) else 1
                 self.merged += len(node.value) + size
         if self.merged > MAX_MERGED:
@@ -565,6 +568,9 @@ def _plain(value: t.Any) -> t.Any:
             return result
         if isinstance(value, list):
             return [plain(v, depth + 1, shared) for v in value]
+        if isinstance(value, Set):
+            # A `!!set`, which JSON has no type for.
+            raise SpecTextError("The spec's values must be text, numbers, lists or mappings.")
         if isinstance(value, bool) or value is None:
             return value
         if isinstance(value, ScalarBoolean):
