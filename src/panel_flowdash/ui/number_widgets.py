@@ -60,8 +60,8 @@ _CUSTOM_LABEL = "Custom"
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 # The colors "Add threshold" cycles through.
 _NEXT_COLORS = ("error", "warning", "success", "info", "primary", "secondary")
-# What the KPI accepts as a color besides a theme name, as widgets._css_color does.
-_CSS_COLOR = re.compile(r"^(#[0-9a-fA-F]{3,8}|[a-zA-Z]{3,24}|(rgb|hsl)a?\([0-9\s.,%/+-]{1,40}\))$")
+# A CSS color FlowDash passes on into styles besides a theme name; use with fullmatch.
+CSS_COLOR = re.compile(r"#[0-9a-fA-F]{3,8}|[a-zA-Z]{3,24}|(rgb|hsl)a?\([0-9\s.,%/+-]{1,40}\)")
 
 _LABEL_SX = {"color": "text.secondary"}
 
@@ -125,7 +125,7 @@ def color_problem(color: t.Any) -> str | None:
     """Return why *color* is no threshold color, or None if the KPI can show it."""
     if isinstance(color, str):
         name = color.strip()
-        if name.lower() in {*THEME_COLORS.values(), *_ALIASES} or _CSS_COLOR.match(name):
+        if name.lower() in {*THEME_COLORS.values(), *_ALIASES} or CSS_COLOR.fullmatch(name):
             return None
     return (
         f"{color!r} is not a color; use a theme color (primary, secondary, success, "

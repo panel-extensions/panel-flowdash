@@ -17,9 +17,24 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import AuthConfig, Identity
 from panel_flowdash.project import PROJECT_FILE, Project
 
-from .test_text_escaping import PAYLOAD, _assert_shown_as_text
+from .test_text_escaping import _inner_html
+from .test_ui_text_sink_escaping import _TEX, PAYLOAD, _shown
 
 ME = getpass.getuser()
+
+
+def _assert_shown_as_text(viewable, text=PAYLOAD):
+    """No pane in *viewable* renders HTML, Markdown or TeX from *text*, and one shows it."""
+    panes = pn.panel(viewable).select(
+        lambda obj: isinstance(obj, (pn.ui.Markdown, pn.ui.HTML, pn.ui.Alert))
+    )
+    rendered = [_inner_html(pane) for pane in panes if isinstance(pane.object, str)]
+    for markup in rendered:
+        assert "<img" not in markup, markup
+        assert "<em>" not in markup, markup
+        assert not _TEX.search(markup), markup
+    shown = [_shown(markup) for markup in rendered]
+    assert any(" ".join(text.split()) in s for s in shown), shown
 
 
 @pytest.fixture(autouse=True)
@@ -73,7 +88,7 @@ def test_model_drawer_title_shows_the_label(tmp_path):
 
 def test_a_wizard_step_that_failed_shows_its_error_as_text(tmp_path):
     step = _BrokenStep(Project(tmp_path / PROJECT_FILE), PAYLOAD)
-    _assert_shown_as_text(pn.Column(step.view()))
+    _assert_shown_as_text(pn.ui.Column(step.view()))
 
 
 def test_permission_editor_problems_and_lockout_reason(tmp_path):

@@ -47,6 +47,8 @@ def test_column_expressions_are_allowed(expression):
         "properties['capacity'] * 2",
         "this.properties.capacity",
         "geometry.coordinates[0]",
+        "geometry.coordinates[0][1]",
+        "this.properties['capacity']",
     ],
 )
 def test_geojson_expressions_are_allowed(expression):
@@ -84,6 +86,14 @@ def test_geojson_expressions_are_allowed(expression):
         "a.",
         "a ? b",
         "",
+        "++capacity",
+        "--capacity",
+        "capacity++",
+        "a+++b",
+        "a---b",
+        "geometry.coordinates[0]['x']",
+        "geometry.coordinates[0].x",
+        "name.x['y']",
     ],
 )
 def test_other_javascript_is_rejected(expression):
@@ -110,6 +120,26 @@ def test_other_javascript_is_rejected(expression):
 )
 def test_calls_internals_globals_and_urls_are_rejected(expression, message):
     with pytest.raises(ValueError, match=message):
+        check_deckgl(_spec(expression), COLUMNS)
+
+
+def test_spaced_signs_are_still_allowed():
+    assert check_deckgl(_spec("a - -b + +capacity"), COLUMNS)
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "!" * 2000 + "a",
+        "-" * 2000 + "a",
+        "(" * 1000 + "a" + ")" * 1000,
+        "[" * 1000 + "a" + "]" * 1000,
+        "a ? " * 1000 + "b" + " : a" * 1000,
+        "a + " * 2000 + "b",
+    ],
+)
+def test_deeply_nested_or_long_expressions_are_rejected(expression):
+    with pytest.raises(ValueError, match="does not allow"):
         check_deckgl(_spec(expression), COLUMNS)
 
 

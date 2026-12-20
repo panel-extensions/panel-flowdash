@@ -33,7 +33,7 @@ from panel_flowdash.ui.ask_mode import ask_mode_bar
 from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.move_dialog import move_approvals
 from panel_flowdash.ui.split_view import ASK_MAX_RATIO, ASK_MIN_WIDTH
-from panel_flowdash.ui.text import text_typography
+from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.util import confirm
 
 logger = logging.getLogger(__name__)
@@ -380,16 +380,18 @@ class AgentSession:
         editor.run_pending = self.run_pending
         editor.ask_report = self.ask_report
         editor.ask_report_models = self._report_ask_models
+        self._history_text = text_typography("", variant="body2", margin=0)
         self.history_notice = pn.ui.Alert(
-            text_typography("", variant="body2", margin=0),
+            self._history_text,
             severity="warning",
             variant="outlined",
             visible=False,
             margin=(8, 12, 0, 12),
         )
         # Says that the assistant's request waits for the Explore view's to finish its edits.
+        self._wait_text = text_typography("", variant="body2", margin=0)
         self.wait_notice = pn.ui.Alert(
-            text_typography("", variant="body2", margin=0),
+            self._wait_text,
             severity="info",
             variant="outlined",
             visible=False,
@@ -1094,7 +1096,7 @@ class AgentSession:
 
     def _on_drawer_wait(self, waiting: str | None):
         if waiting is not None:
-            self.wait_notice.objects[0].object = f"Waiting for {waiting} to finish…"
+            self._wait_text.object = f"Waiting for {escape_markdown(waiting)} to finish…"
         self.wait_notice.visible = waiting is not None
 
     def _place_notice(self, notice):
@@ -1122,7 +1124,7 @@ class AgentSession:
     def _on_history_loaded(self):
         refused = self.app._editor.edit_history.refused
         if refused:
-            self.history_notice.objects[0].object = refused
+            self._history_text.object = escape_markdown(refused)
         self.history_notice.visible = bool(refused)
 
     def publish_user_edits(self):

@@ -18,7 +18,7 @@ from panel.io.model import JSCode
 
 from panel_flowdash.queryable import ColumnMeta, NarwhalsQueryable, Predicate, Queryable
 from panel_flowdash.spec_settings import SpecSetting
-from panel_flowdash.ui.number_widgets import _CSS_COLOR
+from panel_flowdash.ui.number_widgets import CSS_COLOR
 from panel_flowdash.views._geo import geometry_to_wkt, is_geodataframe
 from panel_flowdash.views.base import PREVIEW_ROWS, SpecView, register_view, spec_param
 
@@ -150,7 +150,7 @@ def _check_formatter(column: str, formatter: t.Any) -> None:
                     "true/false or text without HTML."
                 )
             if key in _COLOR_PARAMS and not (
-                isinstance(value, str) and _CSS_COLOR.fullmatch(value.strip())
+                isinstance(value, str) and CSS_COLOR.fullmatch(value.strip())
             ):
                 raise ValueError(
                     f"{key} of {column!r} is {value!r}; it must be a CSS color such as "

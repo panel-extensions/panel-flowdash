@@ -198,6 +198,7 @@ _TOKEN = re.compile(
     (?P<number>(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)
     |(?P<string>'[^'\\\n]*'|"[^"\\\n]*")
     |(?P<name>[A-Za-z_$][\w$]*)
+    |(?P<update>\+\+|--)
     |(?P<op>===|!==|==|!=|<=|>=|&&|\|\||[-+*/%<>!?:,.()\[\]])
     )""",
     re.VERBOSE,
@@ -211,6 +212,10 @@ _BINARY = (
     ("*", "/", "%"),
 )
 _LITERALS = frozenset({"true", "false", "null"})
+# Bounds the parser's recursion, so deeply nested input is refused instead of
+# exhausting Python's stack.
+_MAX_DEPTH = 32
+_MAX_LENGTH = 2000
 _HIDDEN = frozenset({"constructor", "prototype", "__proto__"})
 _GLOBALS = frozenset(
     {
@@ -272,20 +277,25 @@ class _Expression:
     and null, ``[...]`` arrays, ``(...)``, the operators ``+ - * / % < <= > >= == != ===
     !== && || !`` and ``?:``, and references to the row: ``name``, ``name.member``,
     ``this.name``, ``properties.name``, ``this['name']``, ``properties['name']`` and
-    ``reference[0]``. Anything else, such as calls, template literals, comments or
-    computed member access, raises ``_ExpressionError``.
+    ``reference[0][1]``. Anything else, such as calls, ``++``/``--``, template literals,
+    comments or computed member access, raises ``_ExpressionError``.
     """
 
     def __init__(self, expression: str):
         self.tokens: list[tuple[str, str]] = []
+        self.depth = 0
         pos = 0
         rest = expression.rstrip()
+        if len(rest) > _MAX_LENGTH:
+            raise _ExpressionError(f"it is longer than {_MAX_LENGTH} characters")
         while pos < len(rest):
             match = _TOKEN.match(rest, pos)
             if match is None or match.end() == pos:
                 bad = rest[pos:].lstrip()[:1]
                 raise _ExpressionError(f"`{bad}` is not allowed")
             kind = match.lastgroup or ""
+            if kind == "update":
+                raise _ExpressionError(f"`{match.group(kind)}` is not allowed")
             self.tokens.append((kind, match.group(kind)))
             pos = match.end()
         self.pos = 0
@@ -313,12 +323,19 @@ class _Expression:
             found = self._peek()
             raise _ExpressionError(f"expected `{value}`" + (f", not `{found}`" if found else ""))
 
+    def _nest(self) -> None:
+        self.depth += 1
+        if self.depth > _MAX_DEPTH:
+            raise _ExpressionError("it is nested too deeply")
+
     def _ternary(self) -> None:
+        self._nest()
         self._binary(0)
         if self._take("?"):
             self._ternary()
             self._expect(":")
             self._ternary()
+        self.depth -= 1
 
     def _binary(self, level: int) -> None:
         if level == len(_BINARY):
@@ -330,7 +347,9 @@ class _Expression:
 
     def _unary(self) -> None:
         if self._take("-", "+", "!"):
+            self._nest()
             self._unary()
+            self.depth -= 1
         else:
             self._primary()
         if self._peek() == "(":
@@ -364,7 +383,10 @@ class _Expression:
 
     def _reference(self, head: str) -> None:
         path = [head]
+        indexed = False
         while True:
+            if indexed and self._peek() != "[":
+                break
             if self._take("."):
                 kind, value = self.tokens[self.pos] if self.pos < len(self.tokens) else ("", "")
                 if kind != "name":
@@ -378,7 +400,9 @@ class _Expression:
                     raise _ExpressionError(
                         "`[...]` after a name takes only a quoted name or a number"
                     )
-                if kind == "string" and (len(path) > 1 or head not in ("this", "properties")):
+                if kind == "string" and (
+                    indexed or path not in (["this"], ["properties"], ["this", "properties"])
+                ):
                     raise _ExpressionError(
                         "a quoted name in `[...]` may only follow this or properties"
                     )
@@ -387,7 +411,7 @@ class _Expression:
                     path.append(value[1:-1])
                     self.strings.append(value[1:-1])
                 else:
-                    break
+                    indexed = True
             else:
                 break
         if path == ["this"]:
