@@ -362,7 +362,14 @@ def _sync_client(ctx: dict[str, t.Any]) -> None:
 
 def serialize_document(doc: Document) -> tuple[int, int]:
     """Serialize *doc* via Bokeh's JSON encoder and return ``(model_count, byte_size)``."""
-    payload = serialize_json(doc.to_json())
+    # Document.to_json() flushes _new_models as if a client had pulled the
+    # document. Restore them so a CounterProbe that serializes its buffered
+    # patches afterwards still sends the models added since in full.
+    pending = set(doc.models._new_models)
+    try:
+        payload = serialize_json(doc.to_json())
+    finally:
+        doc.models._new_models |= pending
     return len(doc.models), len(payload.encode("utf-8"))
 
 

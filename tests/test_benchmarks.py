@@ -364,6 +364,24 @@ def test_a_connected_document_sends_the_models_its_client_has_as_references(benc
     bench.dispose_doc(doc)
 
 
+def test_measuring_a_connected_document_still_sends_its_new_models_in_full(bench, event_loop_set):
+    from bench_counters import CounterProbe
+
+    doc = Document()
+    column = pn.ui.Column(pn.ui.Markdown("Intro"))
+    with bench.set_curdoc(doc):
+        doc.add_root(column.get_root(doc))
+        bench.connect_client(doc)
+        with CounterProbe() as probe:
+            column.append(pn.ui.Markdown("Added paragraph " * 200))
+            bench.serialize_document(doc)
+    counts = probe.collect()
+    assert counts["bokeh_patches"] == 1
+    # The new paragraph's text travels with its model, not as a bare id.
+    assert counts["ws_patch_bytes"] > len("Added paragraph " * 200)
+    bench.dispose_doc(doc)
+
+
 def test_counters_of_a_hydrated_dashboard(bench, event_loop_set):
     first, second = _counted_runs(bench, "hydrate_medium_dashboard")
     assert second == first
@@ -397,6 +415,13 @@ def test_counters_of_a_connected_document_are_the_same_every_run(bench, event_lo
     first, second = _counted_runs(bench, name)
     _assert_same_work(first, second)
     assert first["bokeh_patches"] > 0
+
+
+def test_counters_of_a_report_send_the_models_editing_adds(bench, event_loop_set):
+    first, second = _counted_runs(bench, "report_render_20_blocks")
+    _assert_same_work(first, second)
+    # Switching to edit mode adds hundreds of models, sent in full.
+    assert first["ws_patch_bytes"] > 100_000
 
 
 def test_counters_count_the_function_components_of_the_climate_example(bench, event_loop_set):
