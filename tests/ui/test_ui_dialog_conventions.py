@@ -16,7 +16,7 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import REPORT_KIND
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
-from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
+from panel_flowdash.ui.dialogs import DialogFocus, cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.menus import menu_button, with_danger_last
 
 from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, stable_box
@@ -116,6 +116,108 @@ def test_a_dialog_focuses_its_first_field_and_enter_runs_the_primary_action(page
 
     expect(shown).to_be_hidden()
     wait_until(lambda: created == ["Copy of Plant"], page)
+
+
+@pytest.mark.parametrize("has_field", [False, True])
+def test_dialog_focus_only_polls_between_open_and_removal(page, has_field):
+    """Only the latest opening can poll, and input or removal stops it."""
+    work = page.evaluate(
+        """async ([source, hasField]) => {
+            const {render} = await import('data:text/javascript,' + encodeURIComponent(source))
+            const paper = document.createElement('div')
+            paper.className = 'MuiDialog-paper'
+            const el = document.createElement('div')
+            paper.append(el)
+            const field = document.createElement('input')
+            if (hasField) paper.append(field)
+            document.body.append(paper)
+
+            const events = {}, listeners = new Set(), timers = new Set()
+            const capture = opts => typeof opts === 'boolean' ? opts : !!opts?.capture
+            window.addEventListener = (name, fn, opts) => {
+                listeners.add({name, fn, capture: capture(opts)})
+            }
+            window.removeEventListener = (name, fn, opts) => {
+                for (const listener of listeners) {
+                    if (listener.name === name && listener.fn === fn &&
+                        listener.capture === capture(opts)) listeners.delete(listener)
+                }
+            }
+            window.setTimeout = fn => { timers.add(fn); return fn }
+            window.clearTimeout = fn => timers.delete(fn)
+            const pending = () => [listeners.size, timers.size]
+            const model = {opened: 0, on: (name, fn) => events[name] = fn}
+            render({el, model})
+            function openDialog() {
+                field.blur()
+                model.opened++
+                events.opened()
+                return pending()
+            }
+            const work = {closed: pending(), opened: openDialog()}
+            const [firstTimer] = timers
+            events.opened()
+            work.repeated = pending()
+            work.sameTimer = timers.has(firstTimer)
+            work.reopened = openDialog()
+            work.replaced = !timers.has(firstTimer)
+            for (const name of ['keydown', 'pointerdown']) {
+                const listener = [...listeners].find(l => l.name === name && l.capture)
+                listener.fn()
+                work[name] = pending()
+                openDialog()
+            }
+            work.beforeRemoval = pending()
+            events.remove()
+            work.removed = pending()
+            return work
+        }""",
+        [DialogFocus._esm.read_text(encoding="utf-8"), has_field],
+    )
+    assert work == {
+        "closed": [0, 0],
+        "opened": [2, 1],
+        "repeated": [2, 1],
+        "sameTimer": True,
+        "reopened": [2, 1],
+        "replaced": True,
+        "keydown": [0, 0],
+        "pointerdown": [0, 0],
+        "beforeRemoval": [2, 1],
+        "removed": [0, 0],
+    }
+
+
+@pytest.mark.parametrize("refocus", [False, True])
+def test_dialog_removal_during_focus_stops_polling(page, refocus):
+    """A focus handler can remove the dialog before focus() returns."""
+    page.set_content('<div class="MuiDialog-paper"><input><div id="helper"></div></div>')
+    timers = page.evaluate(
+        """async ([source, refocus]) => {
+            const {render} = await import('data:text/javascript,' + encodeURIComponent(source))
+            const events = {}
+            const model = {opened: 1, on: (name, fn) => events[name] = fn}
+            const field = document.querySelector('input')
+            const timers = []
+            window.setTimeout = fn => timers.push(fn)
+            let focuses = 0
+            field.addEventListener('focus', () => {
+                if (++focuses === 1 && refocus) return
+                field.parentNode.remove()
+                events.remove()
+            })
+            render({el: document.querySelector('#helper'), model})
+            if (refocus) {
+                field.blur()
+                const checkFocus = timers.shift()
+                checkFocus()
+            }
+            return timers.length
+        }""",
+        [DialogFocus._esm.read_text(encoding="utf-8"), refocus],
+    )
+    expect(page.locator("input")).to_have_count(0)
+    assert timers == 0
 
 
 def test_escape_closes_a_dialog(page):

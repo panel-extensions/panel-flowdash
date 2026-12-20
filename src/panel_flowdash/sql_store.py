@@ -567,7 +567,7 @@ class SQLAssetStore(BaseAssetStore):
     ) -> AssetModel | None:
         model = self._load_any(ref)
         if model is not None:
-            return model
+            return self._viewable(model, identity, default_allow)
         return self._pick_titled(self._titled(ref), identity, default_allow)
 
     def _titled(self, title: str) -> list[AssetModel]:

@@ -1,9 +1,11 @@
 // FlowDash preloads Panel's deck.gl for ordinary maps. Loading panel-deckgl's
 // own copy in the same document fails deck.gl's version check. Use the existing
-// runtime for the orthographic view and keep panel-deckgl's binary channel.
-function webgl2Available() {
+// runtime for both views and keep panel-deckgl's binary channel. A geographic
+// map draws its basemap as Panel's DeckGL pane does: a MapLibre map that follows
+// deck.gl's camera.
+function webglAvailable(kind) {
   try {
-    const gl = document.createElement('canvas').getContext('webgl2')
+    const gl = document.createElement('canvas').getContext(kind)
     gl?.getExtension('WEBGL_lose_context')?.loseContext()
     return gl != null
   } catch {
@@ -11,18 +13,31 @@ function webgl2Available() {
   }
 }
 
+function camera({longitude, latitude, zoom = 0, bearing = 0, pitch = 0} = {}) {
+  if (!Number.isFinite(longitude) || !Number.isFinite(latitude)) return {}
+  return {center: [longitude, latitude], zoom, bearing, pitch}
+}
+
 export async function render({model, el}) {
-  if (!webgl2Available()) {
-    el.textContent = 'Cartesian maps require WebGL 2.'
+  const cartesian = model._spec.views?.[0]?.['@@type'] === 'OrthographicView'
+  if (!webglAvailable('webgl2')) {
+    // A geographic map's WebGL guard already reports a browser without any WebGL.
+    if (cartesian || webglAvailable('webgl')) {
+      el.textContent = 'Point maps require WebGL 2.'
+    }
     return
   }
   const deck = window.deck
   let removed = false
-  let plot, zoomTimer
+  let plot, basemap, zoomTimer
+  // MapLibre only follows window resizes, not the tile's: a sidebar or drawer moves it.
+  const resizer = new ResizeObserver(() => basemap?.resize())
   model.on('remove', () => {
     removed = true
     clearTimeout(zoomTimer)
+    resizer.disconnect()
     plot?.finalize()
+    basemap?.remove()
   })
   const {default: makeLayer} = await import(model._layer_modules[0].url)
   if (removed) return
@@ -58,9 +73,8 @@ export async function render({model, el}) {
     clearTimeout(zoomTimer)
     if (model.view_state.zoom !== zoom) model.view_state = {zoom}
   }
-  plot = new deck.Deck({
-    parent: el, width: '100%', height: '100%',
-    views: new deck.OrthographicView(model._spec.views[0]),
+  const options = {
+    width: '100%', height: '100%',
     initialViewState: model._initial_view_state,
     layers: [new DatashaderLayer(props)],
     userData: {panelChannel: () => channel},
@@ -69,10 +83,34 @@ export async function render({model, el}) {
       model.send_msg({type: 'click', coordinate})
     },
     onViewStateChange: ({viewState}) => {
+      const view = camera(viewState)
+      if (view.center) basemap?.jumpTo(view)
       if (zoom === viewState.zoom) return
       zoom = viewState.zoom
       clearTimeout(zoomTimer)
       zoomTimer = setTimeout(syncZoom, model.throttle?.view ?? 200)
     },
+  }
+  if (cartesian) {
+    plot = new deck.Deck({...options, parent: el, views: new deck.OrthographicView(model._spec.views[0])})
+    return
+  }
+  const style = model._spec.mapStyle
+  if (style && window.maplibregl) {
+    basemap = new window.maplibregl.Map({
+      container: el, style, interactive: false, attributionControl: {compact: true},
+      ...camera(model._initial_view_state),
+    })
+    resizer.observe(el)
+  }
+  // The scripting DeckGL class fails on the layer's function props, so draw with
+  // a plain Deck on a canvas laid over the basemap.
+  el.style.position = 'relative'
+  const canvas = document.createElement('canvas')
+  canvas.style.cssText = 'position: absolute; inset: 0; width: 100%; height: 100%;'
+  el.appendChild(canvas)
+  plot = new deck.Deck({
+    ...options, canvas, controller: model._spec.controller ?? true,
+    views: new deck.MapView({repeat: true}),
   })
 }

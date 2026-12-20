@@ -1,6 +1,7 @@
 """Dashboard templates: the file format, loading, binding slots, the create dialog and the agent's tools."""
 
 import asyncio
+import re
 import sys
 import textwrap
 
@@ -831,7 +832,8 @@ class TestAgentRules:
         assert unsaved_instructions(deps) == ""
         ops.set_title("Sales by region")
         line = unsaved_instructions(deps)
-        assert "'Sales by region', has unsaved changes" in line and "offer to save it" in line
+        assert "has unsaved changes" in line and "offer to save it" in line
+        assert re.search(r"<data-(\w+)>\nSales by region\n</data-\1>", line)
         deps.end_request()
         deps.start_request("save it")
         assert unsaved_instructions(deps) == line

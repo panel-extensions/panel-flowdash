@@ -1,0 +1,155 @@
+flowdash: 1
+title: Baltimore after the Key Bridge
+settings:
+  description: The Francis Scott Key Bridge fell into the Patapsco River at 01:28 on 26 March 2024 and closed the main channel into Baltimore. Compare the harbour before and after, and see which ports took the cargo ships.
+  tile_titles: false
+  tile_cards: true
+  header_layout: compact
+groups:
+  harbour: {label: Baltimore harbour}
+  ports: {label: East Coast ports}
+nodes:
+  ais:
+    component: Sources/ais
+    position: [0, 300]
+  before:
+    component: Widgets/KPI
+    group: harbour
+    position: [400, 0]
+    config: {label: Cargo ships and tankers a day, caption: 11 to 25 March, column: Before, aggregation: first, format: .0f, delta: none}
+  after:
+    component: Widgets/KPI
+    group: harbour
+    position: [400, 150]
+    config: {label: After the collapse, caption: 26 March to 9 April, column: After, aggregation: first, format: .0f, delta: none}
+  change:
+    component: Widgets/KPI
+    group: harbour
+    position: [400, 300]
+    config: {label: Change, caption: Daily cargo ships and tankers, column: percent, aggregation: first, format: +.0f, suffix: ' %', delta: none}
+  map:
+    component: Views/DeckGL
+    group: harbour
+    position: [830, 0]
+    config:
+      spec:
+        initialViewState: {longitude: -76.47, latitude: 39.2, zoom: 10.3}
+        layers:
+          - '@@type': DatashaderLayer
+            getPosition: '@@=[lon, lat]'
+            category: period
+            key: vessel_id
+            selectionFields: [date, vessel]
+  harbour_days:
+    component: Views/VegaLite
+    group: harbour
+    position: [830, 320]
+    config:
+      spec:
+        title: {text: Positions in the harbour, subtitle: AIS reports inside the harbour window, anchor: start}
+        params:
+          - name: brush
+            select: {type: interval, encodings: [x]}
+        mark: {type: bar, tooltip: true}
+        encoding:
+          x: {field: date, type: temporal, title: null, axis: {format: '%d %b'}}
+          y: {aggregate: count, type: quantitative, title: Positions}
+  calls:
+    component: Views/VegaLite
+    group: ports
+    position: [1240, 0]
+    config:
+      spec:
+        title: {text: Cargo ships and tankers a day, subtitle: Distinct vessels in each port window, anchor: start}
+        transform:
+          - {filter: "indexof(['Cargo', 'Tanker'], datum.vessel) >= 0 && indexof(['Baltimore', 'Norfolk', 'New York and New Jersey', 'Philadelphia'], datum.port) >= 0"}
+          - {aggregate: [{op: sum, field: vessels, as: vessels}], groupby: [port, date]}
+        layer:
+          - mark: {type: line, strokeWidth: 2.5, point: {size: 14, filled: true}, tooltip: true}
+            encoding:
+              x: {field: date, type: temporal, title: null, axis: {format: '%d %b'}}
+              y: {field: vessels, type: quantitative, title: Vessels}
+              color:
+                field: port
+                type: nominal
+                scale: {domain: [Baltimore, Norfolk, New York and New Jersey, Philadelphia], range: ['#D43C4F', '#286B84', '#E0A43A', '#7A8B99']}
+                legend: {title: null, orient: bottom, direction: horizontal}
+          - mark: {type: rule, strokeDash: [4, 4], color: '#888'}
+            encoding:
+              x: {datum: {year: 2024, month: 3, date: 26}, type: temporal}
+  shift:
+    component: Views/VegaLite
+    group: ports
+    position: [1240, 320]
+    config:
+      spec:
+        padding: {left: 12, top: 5, right: 5, bottom: 5}
+        title: {text: Change after the collapse, subtitle: Cargo ships and tankers a day, after minus before, anchor: start}
+        mark: {type: bar, tooltip: true}
+        encoding:
+          y: {field: port, type: nominal, sort: -x, axis: {title: null}}
+          x: {field: change, type: quantitative, title: Vessels a day}
+          color:
+            condition: {test: datum.change < 0, value: '#D43C4F'}
+            value: '#286B84'
+          tooltip:
+            - {field: port, type: nominal, title: Port}
+            - {field: Before, type: quantitative, format: .1f, title: Before}
+            - {field: After, type: quantitative, format: .1f, title: After}
+            - {field: percent, type: quantitative, format: +.0f, title: Change (%)}
+edges:
+  - from: ais.ports
+    to: before.data
+    transform: [{op: filter, column: port, comparison: '==', value: Baltimore}]
+  - from: ais.ports
+    to: after.data
+    transform: [{op: filter, column: port, comparison: '==', value: Baltimore}]
+  - from: ais.ports
+    to: change.data
+    transform: [{op: filter, column: port, comparison: '==', value: Baltimore}]
+  - {from: ais.baltimore, to: map.data}
+  - {from: ais.baltimore, to: harbour_days.data}
+  - {from: ais.daily, to: calls.data}
+  - {from: ais.ports, to: shift.data}
+selections:
+  - group: harbour
+    exclude: [calls, shift, before, after, change]
+layout:
+  tiles:
+    - {node: before, width: 33.33, height: 110}
+    - {node: after, width: 33.33, height: 110}
+    - {node: change, width: 33.34, height: 110}
+    - {node: map, width: 60, height: 460}
+    - {node: calls, width: 40, height: 460}
+    - {node: shift, width: 50, height: 260}
+    - {node: harbour_days, width: 50, height: 260}
+    - {node: ais, visible: false}
+  reference_width: 1200
+  responsive:
+    xs:
+      - {node: before, width: 50, height: 110}
+      - {node: after, width: 50, height: 110}
+      - {node: change, width: 100, height: 110}
+      - {node: map, width: 100, height: 360}
+      - {node: calls, width: 100, height: 280}
+      - {node: shift, width: 100, height: 240}
+      - {node: harbour_days, width: 100, height: 200}
+report:
+  title: US port traffic around the Key Bridge collapse
+  blocks:
+    - text: |
+        NOAA's Marine Cadastre logged **{{ ais.summary.positions:,.0f }} AIS positions** in US waters over the {{ ais.summary.days }} days from 11 March to 9 April 2024, about {{ ais.summary.vessels_per_day:,.0f }} vessels a day. On 26 March at 01:28 the container ship *Dali* lost power and struck the Francis Scott Key Bridge. The bridge fell into the Fort McHenry Channel, the only deep-water route into the Port of Baltimore.
+    - heading: Baltimore
+    - text: |
+        Before the collapse, **{{ ais.summary.baltimore_before:.0f }} cargo ships and tankers** were in Baltimore's port window on an average day. Afterwards there were {{ ais.summary.baltimore_after:.0f }}, a change of **{{ ais.summary.baltimore_percent:+.0f }} %**. {{ ais.summary.baltimore_upstream:.0% }} of their reports after the collapse came from above the bridge, from ships held at their berths until the first temporary channels opened in early April.
+    - node: map
+      caption: Positions in the harbour before (blue) and after (orange) 26 March.
+    - node: calls
+      height: 280
+    - heading: Where did the ships go?
+    - text: |
+        Of the other seven port windows, **{{ ais.summary.gained_port }}** gained the most: {{ ais.summary.gained:+.1f }} cargo ships and tankers a day. Ports gain and lose traffic for many reasons, so read these as what changed around the closure, not as diverted ships counted one by one.
+    - node: shift
+      height: 260
+    - text: |
+        **Coverage.** These are positions from US terrestrial AIS receivers, sampled every minute, with names and registrations removed. A port window is a rectangle around the harbour and its anchorages, and a vessel counts on each day it reports inside one. Data: NOAA Office for Coastal Management and US Coast Guard Navigation Center, CC0.

@@ -1,0 +1,10 @@
+general:
+  controls_position: top
+  tile_cards: true
+  live_values: hover
+
+theme:
+  title: Ship Traffic
+  primary_color: "#1F5F8B"
+  font_family: Inter
+  border_radius: 8

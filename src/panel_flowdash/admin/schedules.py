@@ -642,7 +642,7 @@ class SchedulesAdmin(Viewer):
 
     def save_settings(self, settings: DeliverySettings) -> None:
         """Write *settings* to the project file's ``delivery`` section, and log it."""
-        if not self._allowed():
+        if not self.editable or not self._allowed():
             raise PermissionError(NOT_ADMIN)
         self.project.set(DELIVERY_SECTION, settings)
         self._app._audit("schedule", action="changed the email settings")
@@ -766,11 +766,12 @@ class SchedulesAdmin(Viewer):
         Raises
         ------
         PermissionError
-            If the session is no longer an admin, or the owner may not open the report.
+            If the section is read-only, the session is no longer an admin, or the
+            owner may not open the report.
         ScheduleError
             If its settings are not valid.
         """
-        if not self._allowed():
+        if not self.editable or not self._allowed():
             raise PermissionError(NOT_ADMIN)
         model = self._app.store._load_any(schedule.asset_id)
         if model is None:

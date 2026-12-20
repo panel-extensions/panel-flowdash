@@ -16,7 +16,7 @@ from panel.viewable import Viewer
 from panel_flowdash.agent.ops import DashboardOps
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.registry import register
-from panel_flowdash.views.deckgl import BASEMAPS, DECKGL_ID, DeckGL
+from panel_flowdash.views.deckgl import BASEMAPS, DECKGL_ID, DeckGL, WebGLGuard
 from panel_flowdash.views.grid import GRID_ID
 
 from .util import serve_component, stable_box, wait_until
@@ -435,7 +435,46 @@ def test_lasso_projected_climate_records(page, mode):
         editor.dispose()
 
 
-def test_cartesian_map_without_webgl2(page, monkeypatch):
+@pytest.mark.parametrize(
+    "supported,attempts,available",
+    [
+        ("webgl2", ["webgl2"], True),
+        ("webgl", ["webgl2", "webgl"], True),
+        (None, ["webgl2", "webgl"], False),
+        ("throw", ["webgl2"], False),
+    ],
+)
+def test_deckgl_guards_share_and_release_the_probe_context(page, supported, attempts, available):
+    """Map guards share one capability check without keeping a WebGL context alive."""
+    result = page.evaluate(
+        """async ([source, supported]) => {
+            const {render} = await import('data:text/javascript,' + encodeURIComponent(source))
+            const attempts = []
+            let live = 0
+            HTMLCanvasElement.prototype.getContext = function(kind) {
+                attempts.push(kind)
+                if (supported === 'throw') throw new Error('WebGL disabled')
+                if (kind !== supported) return null
+                live++
+                return {getExtension: name => name === 'WEBGL_lose_context'
+                    ? {loseContext: () => live--} : null}
+            }
+            const guards = Array.from({length: 3}, () => {
+                const model = {}
+                const el = render({model})
+                return [model.available, el.style.display]
+            })
+            return {attempts, live, guards}
+        }""",
+        [WebGLGuard._esm.read_text(encoding="utf-8"), supported],
+    )
+    assert result["live"] == 0
+    assert result["attempts"] == attempts
+    assert result["guards"] == [[available, "none" if available else "block"]] * 3
+
+
+@pytest.mark.parametrize("coordinates", ["cartesian", "lnglat"])
+def test_point_map_without_webgl2(page, monkeypatch, coordinates):
     """A WebGL 1 browser gets a message instead of a failed deck.gl device."""
     monkeypatch.setattr(
         "panel_flowdash.views._points._layer_module", lambda _: "data:text/javascript,"
@@ -448,10 +487,31 @@ def test_cartesian_map_without_webgl2(page, monkeypatch):
     """)
     errors = []
     page.on("pageerror", lambda err: errors.append(str(err)))
-    layer = {"@@type": "DatashaderLayer", "coordinates": "cartesian", "getPosition": "@@=[x, y]"}
+    layer = {"@@type": "DatashaderLayer", "coordinates": coordinates, "getPosition": "@@=[x, y]"}
     view = DeckGL(data=pl.DataFrame({"x": [1], "y": [2]}), spec={"layers": [layer]})
     serve_component(page, pn.ui.Column(view, width=500, height=400))
-    expect(page.get_by_text("Cartesian maps require WebGL 2.")).to_be_visible()
+    expect(page.get_by_text("Point maps require WebGL 2.")).to_be_visible()
+    assert not errors
+
+
+def test_geographic_point_map_without_webgl(page, monkeypatch):
+    """Without any WebGL only the tile's WebGL guard reports the requirement."""
+    monkeypatch.setattr(
+        "panel_flowdash.views._points._layer_module", lambda _: "data:text/javascript,"
+    )
+    page.add_init_script("""
+        const getContext = HTMLCanvasElement.prototype.getContext
+        HTMLCanvasElement.prototype.getContext = function(kind, ...args) {
+            return kind.startsWith('webgl') ? null : getContext.call(this, kind, ...args)
+        }
+    """)
+    errors = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    layer = {"@@type": "DatashaderLayer", "coordinates": "lnglat", "getPosition": "@@=[x, y]"}
+    view = DeckGL(data=pl.DataFrame({"x": [1], "y": [2]}), spec={"layers": [layer]})
+    serve_component(page, pn.ui.Column(view, width=500, height=400))
+    expect(page.get_by_text("deck.gl maps require WebGL.", exact=False)).to_be_visible()
+    expect(page.get_by_text("Point maps require WebGL 2.")).to_have_count(0)
     assert not errors
 
 

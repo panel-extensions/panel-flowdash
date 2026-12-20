@@ -561,9 +561,7 @@ class SettingsDialog(param.Parameterized):
             {"label": SECTION_LABELS[name], "icon": SECTION_ICONS[name]} for name in sections
         ]
         self._nav_sections = sections
-        self._delete_button.visible = (
-            self.delete is not None and self._access is not None and self._target_id is not None
-        )
+        self._delete_button.visible = self._can_delete()
         self.section = section
         if section in sections:
             self._nav.active = (sections.index(section),)
@@ -829,8 +827,12 @@ class SettingsDialog(param.Parameterized):
     # Saving and deleting
     # ------------------------------------------------------------------
 
+    def _can_delete(self) -> bool:
+        return self.delete is not None and self._access is not None and self._target_id is not None
+
     def _on_delete(self, _event):
-        if self.delete is None or self._target_id is None:
+        # The button's visibility is not a guard: the browser can show it and click.
+        if not self._can_delete():
             return
         self.dialog.open = False
         self.delete(self._target_id, self._target_title)
