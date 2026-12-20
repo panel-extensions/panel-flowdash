@@ -40,10 +40,15 @@ _COLUMN_BYTES = 4 << 30
 def _column_budget():
     """Return the column cap, which the host may raise, e.g. for a month of AIS positions."""
     value = os.environ.get("FLOWDASH_DATASHADER_MAX_BYTES", "")
+    if not value.strip():
+        return _COLUMN_BYTES
     try:
-        return int(float(value)) if value.strip() else _COLUMN_BYTES
+        parsed = float(value)
     except ValueError:
-        raise ValueError("FLOWDASH_DATASHADER_MAX_BYTES must be a number of bytes.") from None
+        parsed = math.nan
+    if not math.isfinite(parsed) or parsed < 1:
+        raise ValueError("FLOWDASH_DATASHADER_MAX_BYTES must be a positive number of bytes.")
+    return int(parsed)
 
 
 _COLORS = (
@@ -107,8 +112,9 @@ def _mercator(lon, lat, chunk=1 << 22):
     return x, y
 
 
-def _coordinate_dtype(dtype):
-    return np.float32 if dtype == np.float32 else np.float64
+def _coordinate_dtype(*dtypes):
+    """Return float32 only when every coordinate is float32: the spatial index needs one dtype."""
+    return np.float32 if all(d == np.float32 for d in dtypes) else np.float64
 
 
 def _category_codes(series, categories=None):
@@ -126,6 +132,10 @@ def _category_codes(series, categories=None):
         native = series.to_arrow()
     except (ImportError, NotImplementedError):
         values = pd.Categorical(series.to_numpy())
+        if categories is not None:
+            declared = [c for c in categories if c in values.categories]
+            rest = [c for c in values.categories if c not in set(declared)]
+            values = values.reorder_categories(declared + rest)
         return values.categories, values.codes.astype(np.int32)
     if not pa.types.is_dictionary(native.type):
         native = pc.dictionary_encode(native)
@@ -139,6 +149,8 @@ def _category_codes(series, categories=None):
     )
     dictionary = pd.Index(chunks[0].dictionary.to_pylist())
     used = np.flatnonzero(np.bincount(indices[indices >= 0], minlength=len(dictionary)))
+    # Arrow keeps a float NaN, or a null in the dictionary itself, as a value: both are missing.
+    used = used[~pd.isna(dictionary[used])]
     if categories is None:
         order = used[dictionary[used].argsort()]
     else:
@@ -220,6 +232,10 @@ class PointData:
         self.cache = {}
         self.mask = None
         self.categories = []
+        dtypes = frame.schema
+        coordinate_dtype = _coordinate_dtype(
+            *(np.float32 if dtypes[f] == nw.Float32 else np.float64 for f in position)
+        )
         for name in frame.columns:
             kind = schema[name].kind
             if name == self.category or (
@@ -231,7 +247,7 @@ class PointData:
             col = frame[name].to_numpy()
             if name in position:
                 # Float32 sources stay float32: the index and the aggregation accept both.
-                col = np.ascontiguousarray(col, dtype=_coordinate_dtype(col.dtype))
+                col = np.ascontiguousarray(col, dtype=coordinate_dtype)
             elif kind in ("date", "datetime"):
                 self.temporal.add(name)
                 if col.dtype.kind != "M":
@@ -521,14 +537,15 @@ class PointMap:
         if not columns:
             raise ValueError("DatashaderLayer needs longitude and latitude columns.")
         # Category codes and 32-bit numbers, including float32 coordinates, need 4 bytes a row.
+        # Coordinates stay float32 only when both are: the spatial index needs one dtype.
+        float32_position = all(schema[c].dtype == "Float32" for c in position if c in schema)
         row_bytes = 0
         for name in columns:
             meta = schema[name]
-            narrow = (meta.kind == "categorical" and name not in position) or meta.dtype in (
-                "Float32",
-                "Int32",
-                "UInt32",
-            )
+            if name in position:
+                narrow = float32_position
+            else:
+                narrow = meta.kind == "categorical" or meta.dtype in ("Float32", "Int32", "UInt32")
             row_bytes += 4 if narrow else 8
         budget = _column_budget()
         limit = budget // row_bytes

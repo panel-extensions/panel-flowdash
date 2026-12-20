@@ -414,6 +414,51 @@ class TestDatashaderLayer:
         assert not data.highlight([box])
         assert data.mask.to_indices().tolist() == [0, 1]
 
+    @pytest.mark.parametrize("mode", ["resident", "server"])
+    @pytest.mark.parametrize("lat_dtype", ["float64", "int64"])
+    def test_mixed_coordinate_dtypes_share_float64(self, monkeypatch, point_spec, mode, lat_dtype):
+        from panel_flowdash.views import _points
+
+        frame = _geo_points_df()[["lon", "lat", "state"]].astype(
+            {"lon": "float32", "state": "category"}
+        )
+        frame["lat"] = frame["lat"].round().astype(lat_dtype)
+        point_spec["layers"][0].update(mode=mode, selectionFields=[])
+        point_spec["layers"][0].pop("key")
+        # Both coordinates count as float64: 4 rows * (8 + 8 + 4) bytes fit, one byte less doesn't.
+        monkeypatch.setattr(_points, "_COLUMN_BYTES", 80)
+        view = DeckGL(data=pl.from_pandas(frame), spec=point_spec)
+        assert not view._error
+        data = view._points.data
+        assert data.columns["lon"].dtype == data.columns["lat"].dtype == np.float64
+        monkeypatch.setattr(_points, "_COLUMN_BYTES", 79)
+        assert "memory cap" in DeckGL(data=pl.from_pandas(frame), spec=point_spec)._error
+
+    def test_category_codes_treat_nan_and_null_dictionary_entries_as_missing(self):
+        import pyarrow as pa
+
+        from panel_flowdash.views._points import _category_codes
+
+        numbers = pa.table({"v": pa.array([1.0, float("nan"), 2.0, None])})
+        labels, codes = _category_codes(nw.from_native(numbers)["v"])
+        assert labels.tolist() == [1.0, 2.0]
+        assert codes.tolist() == [0, -1, 1, -1]
+        strings = pa.DictionaryArray.from_arrays(
+            pa.array([0, 1, 2, 1], pa.int32()), pa.array(["b", None, "a"])
+        )
+        labels, codes = _category_codes(nw.from_native(pa.table({"v": strings}))["v"])
+        assert labels.tolist() == ["a", "b"]
+        assert codes.tolist() == [1, -1, 0, -1]
+
+    def test_category_codes_without_arrow_keep_the_declared_order(self, monkeypatch):
+        from panel_flowdash.views._points import _category_codes
+
+        series = nw.from_native(pd.Series(["Tanker", None, "Cargo", "Tug"]), series_only=True)
+        monkeypatch.setattr(type(series), "to_arrow", Mock(side_effect=NotImplementedError))
+        labels, codes = _category_codes(series, ["Tug", "Cargo", "Tanker"])
+        assert labels.tolist() == ["Tug", "Cargo", "Tanker"]
+        assert codes.tolist() == [2, -1, 1, 0]
+
     @pytest.mark.parametrize("backend", ["pandas", "polars", "arrow_chunks", "arrow_dictionaries"])
     def test_category_codes_match_pandas_categorical(self, backend):
         import pyarrow as pa
@@ -512,8 +557,10 @@ class TestDatashaderLayer:
         assert "memory cap" in DeckGL(data=_geo_points_df(), spec=point_spec)._error
         monkeypatch.setenv("FLOWDASH_DATASHADER_MAX_BYTES", "1e3")
         assert not DeckGL(data=_geo_points_df(), spec=point_spec)._error
-        monkeypatch.setenv("FLOWDASH_DATASHADER_MAX_BYTES", "lots")
-        assert "number of bytes" in DeckGL(data=_geo_points_df(), spec=point_spec)._error
+        for value in ("lots", "inf", "-inf", "1e309", "nan", "0", "-100", "0.5"):
+            monkeypatch.setenv("FLOWDASH_DATASHADER_MAX_BYTES", value)
+            error = DeckGL(data=_geo_points_df(), spec=point_spec)._error
+            assert "positive number of bytes" in error, value
 
     @pytest.mark.parametrize("mode", ["resident", "server"])
     def test_intersect_cached_masks_without_refetching(self, monkeypatch, point_spec, mode):
