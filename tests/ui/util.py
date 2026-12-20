@@ -121,11 +121,12 @@ def serve_component(page, app, suffix="", wait=True, **kwargs):
     """
     app = as_served_app(app, kwargs)
     server = _MODULE_SERVERS.get(page)
+    # The shared server serves every subpath. Pass subpaths=False to test a 404.
     # Distinct route handlers and options such as a prefix need their own server.
     if server is not None and not isinstance(app, dict) and kwargs in ({}, {"subpaths": True}):
         server.app = app
         messages = []
-        page.on("console", messages.append)
+        page.on("console", lambda msg: messages.append(msg))
         goto_served(page, server.base_url, suffix, wait)
         return messages, urlsplit(server.base_url).port
 

@@ -36,7 +36,7 @@ def _from_cache(route):
 
 @pytest.fixture
 def new_cached_context(new_context):
-    """Let pytest-playwright close custom contexts along with the default one."""
+    """Serve esm.sh from the worker's cache in contexts pytest-playwright closes at teardown."""
 
     def create(**kwargs):
         context = new_context(**kwargs)

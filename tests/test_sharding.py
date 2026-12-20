@@ -1,5 +1,7 @@
-"""Tests for duration-weighted UI test sharding in tests/conftest.py."""
+"""Tests for duration-weighted UI sharding and module-scoped server fixtures."""
 
+import inspect
+import json
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -141,6 +143,20 @@ def test_select_shard_rejects_bad_spec():
         _select_shard(_Config("0/3"), [])
 
 
+@pytest.mark.parametrize("suffix", ["", "@header_narrow", "@tests.ui.test_ui_asset_pages"])
+def test_duration_recorder_uses_the_collected_nodeid(tmp_path, suffix):
+    """Keep @ in parameter IDs but drop any group that xdist appends after collection."""
+    out = tmp_path / "durations.json"
+    recorder = _DurationRecorder(str(out))
+    nodeid = "test_ui.py::test_user[me@example.org]"
+    recorder.pytest_runtest_logreport(
+        SimpleNamespace(nodeid=nodeid + suffix, when="call", duration=2.5)
+    )
+    recorder.pytest_sessionfinish(None, 0)
+
+    assert json.loads(out.read_text(encoding="utf-8")) == {nodeid: 2.5}
+
+
 def test_duration_recorder_writes_fresh_file_and_drops_stale_keys(tmp_path):
     """Recording durations writes a fresh file so renamed or deleted tests do not accumulate."""
     out = tmp_path / "durations.json"
@@ -175,7 +191,11 @@ def test_module_server_reuses_the_port_but_not_the_test_app():
         page.goto.assert_called_once_with(
             f"{server.base_url}/admin", wait_until="domcontentloaded"
         )
-        page.on.call_args.args[1]("loaded")
+        event, handler = page.on.call_args.args
+        assert event == "console"
+        # Older Playwright versions attach attributes to the handler.
+        assert inspect.isfunction(handler)
+        handler("loaded")
         assert messages == ["loaded"]
         assert server.create() is store
 
