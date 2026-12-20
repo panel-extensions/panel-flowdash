@@ -98,6 +98,12 @@ def test_the_tables_are_the_data_sources_and_their_presets():
     assert data_tables(_editor()) == ["Sales", "Orders", "Stock"]
 
 
+def test_an_empty_web_table_source_is_not_offered_as_a_table():
+    editor = FlowDash(COMPONENTS, notifications=False)
+    assert editor._component_offered("Sources/WebTable")
+    assert data_tables(editor) == ["Sales", "Orders", "Stock"]
+
+
 def test_tables_the_person_may_not_place_are_left_out():
     editor = _editor(authorize_component=lambda entry: entry.app_id != "S/sales")
     assert data_tables(editor) == ["Orders", "Stock"]

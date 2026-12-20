@@ -78,13 +78,16 @@ def data_tables(editor) -> list[str]:
     """Return the titles of the tables the person may place, from the palette's data sources.
 
     A data source with palette presets offers each preset, a concrete
-    table, rather than the source itself. Nothing is imported or loaded.
+    table, rather than the source itself. A Web table has no rows until
+    the person picks a table, so it is left out. Nothing is imported or
+    loaded.
     """
+    from panel_flowdash import web_tables
     from panel_flowdash.ui.palette import editor_presets, palette_entry
 
     titles: list[str] = []
     for component_id, entry in editor._component_entries.items():
-        if not editor._component_offered(component_id):
+        if component_id == web_tables.COMPONENT or not editor._component_offered(component_id):
             continue
         base = palette_entry(entry, editor._component_specs.get(component_id))
         if base.role != "source":
