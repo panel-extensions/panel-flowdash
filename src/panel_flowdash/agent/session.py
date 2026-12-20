@@ -1396,8 +1396,24 @@ class _SessionRunner(AgentRunner):
             if turns:
                 self._last_refusal = None
                 self._last_cancelled = False
+                if self._refuse_viewer():
+                    return None
                 return await turns.dispatch(self, prompt, answering, kwargs)
             return await self._run_request(prompt, answering, kwargs)
+
+    def _refuse_viewer(self) -> bool:
+        """Refuse an edit-surface request on a dashboard the person may only view."""
+        app = self._session.app
+        if (
+            self._surface == "explore"
+            or app._current_dashboard is None
+            or not app._editor.read_only
+        ):
+            return False
+        # The assistant edits the open asset, so a viewer's request never reaches it.
+        self._last_refusal = "You may only view this dashboard, so Ask cannot change it."
+        app._notify("info", self._last_refusal)
+        return True
 
     async def _run_request(self, prompt, answering, kwargs):
         # The id is known before the run starts, so its turn, version and tile layout are
@@ -1409,6 +1425,8 @@ class _SessionRunner(AgentRunner):
         if not app._assistant_still_allowed():
             self._last_refusal = "You no longer have access to Ask."
             app._notify("error", self._last_refusal, duration=8000)
+            return None
+        if self._refuse_viewer():
             return None
         # Approval rules, MCP servers and sensitive components changed in Admin apply on this run.
         self.approval_policy = self._session.approval_policy(self.deps.ops)

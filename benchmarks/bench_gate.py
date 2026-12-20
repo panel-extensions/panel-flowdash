@@ -1,0 +1,323 @@
+"""Compare a benchmark run with a baseline and decide whether it regressed.
+
+Counters (see ``bench_counters``) and the deterministic metrics a case lists
+in ``gated`` count work, so they gate strictly: a rise of more than
+``COUNTER_LIMIT`` fails. Timings and the Python heap peak move with the
+runner, so they gate leniently: the median must rise by more than
+``TIMING_LIMIT`` beyond the noise of both runs, the larger spread of their
+repeats (slowest minus fastest), and never by less than an absolute floor. Metrics a
+case marks ``noisy`` and the RSS growth of a run are reported, marked when
+beyond their limit, but never gate.
+"""
+
+from __future__ import annotations
+
+import typing as t
+from dataclasses import dataclass
+
+COUNTER_COLUMNS = (
+    ("bokeh_patches", "Patches"),
+    ("ws_patch_bytes", "Patch bytes"),
+    ("param_watchers", "Watchers"),
+    ("node_executions", "Node runs"),
+    ("queries", "Queries"),
+    ("bokeh_models_created", "Models new"),
+    ("parameterized_created", "Params new"),
+)
+GATED_COUNTERS = tuple(key for key, _ in COUNTER_COLUMNS)
+
+COUNTER_LIMIT = 0.10
+# A counter may rise by this much regardless of its size, so 1 -> 2 patches isn't +100%.
+COUNTER_SLACK = 2
+# Counters where any rise is a regression: one failed tool call is a broken tool.
+EXACT_COUNTERS = frozenset({"tool_errors"})
+TIMING_LIMIT = 0.40
+TIMING_FLOOR_MS = 5.0
+MEMORY_LIMIT = 0.40
+MEMORY_FLOOR_MB = 1.0
+# How much a run grows the process RSS moves with the allocator and the
+# runner, so it is reported against a wider floor and never fails.
+RSS_FLOOR_MB = 10.0
+
+REGRESSED, IMPROVED, OK, NOISY, NEW, MISSING = (
+    "regressed",
+    "improved",
+    "ok",
+    "noisy",
+    "new",
+    "missing",
+)
+
+
+@dataclass
+class Check:
+    """How one metric of one scenario compares with the baseline."""
+
+    scenario: str
+    metric: str
+    kind: str  # "counter", "timing" or "memory"
+    base: float | None
+    cand: float | None
+    status: str
+    limit: str = ""
+
+    @property
+    def change(self) -> float | None:
+        if self.base in (None, 0) or self.cand is None:
+            return None
+        return (self.cand - self.base) / self.base
+
+
+def short_count(value: t.Any) -> str:
+    """Format a count compactly: 1234 -> 1,234 and 2_345_678 -> 2.35M."""
+    if value is None:
+        return "-"
+    value = float(value)
+    if abs(value) >= 1_000_000:
+        return f"{value / 1_000_000:.2f}M"
+    return f"{value:,.0f}"
+
+
+def _counter_check(scenario: str, metric: str, base: t.Any, cand: t.Any) -> Check:
+    exact = metric in EXACT_COUNTERS
+    limit = "any rise" if exact else f"+{COUNTER_LIMIT:.0%}"
+    if base is None:
+        return Check(scenario, metric, "counter", None, cand, NEW, limit)
+    if cand is None:
+        return Check(scenario, metric, "counter", base, None, MISSING, limit)
+    base, cand = float(base), float(cand)
+    if exact:
+        rose = cand > base
+    else:
+        rose = cand > base * (1 + COUNTER_LIMIT) and cand - base > COUNTER_SLACK
+    if rose:
+        status = REGRESSED
+    elif cand < base * (1 - COUNTER_LIMIT) and base - cand > COUNTER_SLACK:
+        status = IMPROVED
+    else:
+        status = OK
+    return Check(scenario, metric, "counter", base, cand, status, limit)
+
+
+def _lenient_check(
+    scenario: str,
+    metric: str,
+    kind: str,
+    base: t.Any,
+    cand: t.Any,
+    *,
+    ratio: float,
+    noise: float,
+    noisy: bool,
+) -> Check:
+    limit = f"+{ratio:.0%} beyond {noise:,.1f}"
+    if base is None or cand is None:
+        return Check(scenario, metric, kind, base, cand, NEW if base is None else MISSING, limit)
+    base, cand = float(base), float(cand)
+    if cand - noise > base * (1 + ratio):
+        status = NOISY if noisy else REGRESSED
+    elif cand + noise < base / (1 + ratio):
+        status = IMPROVED
+    else:
+        status = OK
+    return Check(scenario, metric, kind, base, cand, status, limit)
+
+
+def _spread(entry: dict[str, t.Any]) -> float:
+    """Return how far a run's repeats spread, slowest minus fastest."""
+    if "max_ms" in entry and "min_ms" in entry:
+        return float(entry["max_ms"]) - float(entry["min_ms"])
+    return float(entry.get("iqr_ms") or 0.0)
+
+
+def evaluate(base_data: dict[str, t.Any], cand_data: dict[str, t.Any]) -> list[Check]:
+    """Return the checks of every scenario both runs measured, in the candidate's order."""
+    base_map = {b["name"]: b for b in base_data.get("benchmarks", [])}
+    checks: list[Check] = []
+    for c in cand_data.get("benchmarks", []):
+        name = c["name"]
+        b = base_map.get(name)
+        if c.get("skipped") or (b is not None and b.get("skipped")):
+            continue
+        if b is None:
+            checks.append(Check(name, "median_ms", "timing", None, c.get("median_ms"), NEW))
+            continue
+        noisy = set(c.get("noisy") or ())
+        b_counts, c_counts = b.get("counters") or {}, c.get("counters") or {}
+        for key in GATED_COUNTERS:
+            if key in b_counts or key in c_counts:
+                checks.append(_counter_check(name, key, b_counts.get(key), c_counts.get(key)))
+        b_gated, c_gated = b.get("gated") or {}, c.get("gated") or {}
+        for key in dict.fromkeys([*b_gated, *c_gated]):
+            checks.append(_counter_check(name, key, b_gated.get(key), c_gated.get(key)))
+        timing_noise = max(_spread(b), _spread(c), TIMING_FLOOR_MS)
+        checks.append(
+            _lenient_check(
+                name,
+                "median_ms",
+                "timing",
+                b.get("median_ms"),
+                c.get("median_ms"),
+                ratio=TIMING_LIMIT,
+                noise=timing_noise,
+                noisy="median_ms" in noisy,
+            )
+        )
+        if "py_peak_mb" in b or "py_peak_mb" in c:
+            checks.append(
+                _lenient_check(
+                    name,
+                    "py_peak_mb",
+                    "memory",
+                    b.get("py_peak_mb"),
+                    c.get("py_peak_mb"),
+                    ratio=MEMORY_LIMIT,
+                    noise=MEMORY_FLOOR_MB,
+                    noisy="py_peak_mb" in noisy,
+                )
+            )
+        if "run_peak_growth_mb" in b or "run_peak_growth_mb" in c:
+            checks.append(
+                _lenient_check(
+                    name,
+                    "run_peak_growth_mb",
+                    "memory",
+                    b.get("run_peak_growth_mb"),
+                    c.get("run_peak_growth_mb"),
+                    ratio=MEMORY_LIMIT,
+                    noise=RSS_FLOOR_MB,
+                    noisy=True,
+                )
+            )
+    return checks
+
+
+def uncompared(base_data: dict[str, t.Any], cand_data: dict[str, t.Any]) -> list[str]:
+    """Return a note for each scenario one of the runs skipped or doesn't have."""
+    base_map = {b["name"]: b for b in base_data.get("benchmarks", [])}
+    cand_map = {c["name"]: c for c in cand_data.get("benchmarks", [])}
+    notes = []
+    for name in {**base_map, **cand_map}:
+        b, c = base_map.get(name), cand_map.get(name)
+        if c is None:
+            notes.append(f"{name}: not in this run")
+        elif c.get("skipped"):
+            notes.append(f"{name}: skipped in this run ({c['skipped']})")
+        elif b is not None and b.get("skipped"):
+            notes.append(f"{name}: skipped on main ({b['skipped']})")
+    return notes
+
+
+def regressions(checks: list[Check]) -> list[Check]:
+    """Return the checks that fail the run."""
+    return [c for c in checks if c.status == REGRESSED]
+
+
+def _fmt(value: float | None, kind: str) -> str:
+    if value is None:
+        return "n/a"
+    if kind == "timing":
+        return f"{value:,.1f}"
+    if kind == "memory":
+        return f"{value:,.2f}"
+    return short_count(value)
+
+
+def _pct(change: float | None) -> str:
+    return "n/a" if change is None else f"{change:+.1%}"
+
+
+_MARKS = {REGRESSED: "❌", IMPROVED: "✅", NOISY: "⚠️"}
+
+
+def _cell(check: Check | None) -> str:
+    if check is None:
+        return "-"
+    if check.base is None or check.cand is None or check.base == check.cand:
+        return _fmt(check.cand if check.cand is not None else check.base, check.kind)
+    mark = _MARKS.get(check.status, "")
+    text = (
+        f"{_fmt(check.base, check.kind)} → {_fmt(check.cand, check.kind)} ({_pct(check.change)})"
+    )
+    return f"{mark} {text}".strip()
+
+
+def to_markdown(
+    checks: list[Check],
+    base_meta: dict[str, t.Any],
+    cand_meta: dict[str, t.Any],
+    *,
+    acknowledged: bool = False,
+    notes: t.Sequence[str] = (),
+) -> str:
+    """Render the checks as a job summary: the verdict, the regressions, then every scenario."""
+    failed = regressions(checks)
+    base_ref = base_meta.get("commit") or "baseline"
+    workload = "quick" if cand_meta.get("quick") else "full"
+    lines = ["## FlowDash benchmarks", ""]
+    if failed:
+        verdict = f"**{len(failed)} regression{'s' if len(failed) != 1 else ''}**"
+        if acknowledged:
+            verdict += ", acknowledged by the `benchmark-ok` label"
+    else:
+        verdict = "**No regressions**"
+    lines.append(
+        f"{verdict} against main `{str(base_ref)[:10]}` from {base_meta.get('timestamp', '?')} "
+        f"({workload} suite, median of {cand_meta.get('repeats', '?')} repeats). Counters fail "
+        f"above +{COUNTER_LIMIT:.0%}; timings and the Python heap peak above "
+        f"+{TIMING_LIMIT:.0%} beyond noise."
+    )
+    if notes:
+        lines += ["", "Not compared:"]
+        lines += [f"- {note}" for note in notes]
+    if failed:
+        lines += [
+            "",
+            "| Scenario | Metric | main | PR | Change | Limit |",
+            "| --- | --- | ---: | ---: | ---: | --- |",
+        ]
+        for c in failed:
+            lines.append(
+                f"| {c.scenario} | {c.metric} | {_fmt(c.base, c.kind)} | {_fmt(c.cand, c.kind)} "
+                f"| {_pct(c.change)} | {c.limit} |"
+            )
+    noisy = [c for c in checks if c.status == NOISY]
+    if noisy:
+        lines += ["", "Known-noisy metrics beyond their limit, not gated:"]
+        lines += [
+            f"- {c.scenario} {c.metric}: {_fmt(c.base, c.kind)} → {_fmt(c.cand, c.kind)} "
+            f"({_pct(c.change)})"
+            for c in noisy
+        ]
+
+    by_scenario: dict[str, dict[str, Check]] = {}
+    for c in checks:
+        by_scenario.setdefault(c.scenario, {})[c.metric] = c
+    columns = [
+        ("median_ms", "Median ms"),
+        ("py_peak_mb", "Py peak MB"),
+        ("run_peak_growth_mb", "RSS growth MB"),
+        *COUNTER_COLUMNS,
+    ]
+    lines += [
+        "",
+        "| Scenario | " + " | ".join(label for _, label in columns) + " |",
+        "| --- |" + " ---: |" * len(columns),
+    ]
+    for scenario, metrics in by_scenario.items():
+        cells = [_cell(metrics.get(key)) for key, _ in columns]
+        lines.append(f"| {scenario} | " + " | ".join(cells) + " |")
+
+    shown = {key for key, _ in columns}
+    extra = [c for c in checks if c.metric not in shown]
+    if extra:
+        lines += [
+            "",
+            "<details><summary>Scenario metrics gated like counters</summary>",
+            "",
+            "| Scenario | Metric | main → PR |",
+            "| --- | --- | ---: |",
+        ]
+        lines += [f"| {c.scenario} | {c.metric} | {_cell(c)} |" for c in extra]
+        lines += ["", "</details>"]
+    return "\n".join(lines) + "\n"

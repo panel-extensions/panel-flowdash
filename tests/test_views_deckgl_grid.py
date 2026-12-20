@@ -381,6 +381,188 @@ class TestDatashaderLayer:
         assert len(view._last_frame) == 4
 
     @pytest.mark.parametrize("mode", ["resident", "server"])
+    def test_float32_coordinates_stay_float32_on_the_server(self, monkeypatch, point_spec, mode):
+        from panel_flowdash.views import _points
+
+        frame = _geo_points_df()[["lon", "lat", "state"]].astype(
+            {"lon": "float32", "lat": "float32", "state": "category"}
+        )
+        point_spec["layers"][0].update(mode=mode)
+        point_spec["layers"][0].pop("key")
+        point_spec["layers"][0]["selectionFields"] = []
+        # Four rows of float32 coordinates and category codes fit; float64 coordinates would not.
+        monkeypatch.setattr(_points, "_COLUMN_BYTES", 64)
+        view = DeckGL(data=pl.from_pandas(frame), spec=point_spec)
+        assert not view._error
+        data = view._points.data
+        assert data.columns["lon"].dtype == data.columns["lat"].dtype == np.float32
+        if mode == "server":
+            assert data.service.x.dtype == np.float32
+            x, y = _points._mercator(frame.lon.to_numpy(), frame.lat.to_numpy(), chunk=3)
+            np.testing.assert_allclose(
+                np.stack([x, y]),
+                np.stack(
+                    _points._mercator(frame.lon.to_numpy("float64"), frame.lat.to_numpy("float64"))
+                ),
+                rtol=1e-6,
+            )
+        else:
+            assert data.attributes["x"].dtype == np.float64
+        box = Selection(
+            (Predicate("lon", "range", (-98, -96)), Predicate("lat", "range", (30, 33))), "b"
+        )
+        assert not data.highlight([box])
+        assert data.mask.to_indices().tolist() == [0, 1]
+
+    @pytest.mark.parametrize("mode", ["resident", "server"])
+    @pytest.mark.parametrize("lat_dtype", ["float64", "int64"])
+    def test_mixed_coordinate_dtypes_share_float64(self, monkeypatch, point_spec, mode, lat_dtype):
+        from panel_flowdash.views import _points
+
+        frame = _geo_points_df()[["lon", "lat", "state"]].astype(
+            {"lon": "float32", "state": "category"}
+        )
+        frame["lat"] = frame["lat"].round().astype(lat_dtype)
+        point_spec["layers"][0].update(mode=mode, selectionFields=[])
+        point_spec["layers"][0].pop("key")
+        # Both coordinates count as float64: 4 rows * (8 + 8 + 4) bytes fit, one byte less doesn't.
+        monkeypatch.setattr(_points, "_COLUMN_BYTES", 80)
+        view = DeckGL(data=pl.from_pandas(frame), spec=point_spec)
+        assert not view._error
+        data = view._points.data
+        assert data.columns["lon"].dtype == data.columns["lat"].dtype == np.float64
+        monkeypatch.setattr(_points, "_COLUMN_BYTES", 79)
+        assert "memory cap" in DeckGL(data=pl.from_pandas(frame), spec=point_spec)._error
+
+    def test_category_codes_treat_nan_and_null_dictionary_entries_as_missing(self):
+        import pyarrow as pa
+
+        from panel_flowdash.views._points import _category_codes
+
+        numbers = pa.table({"v": pa.array([1.0, float("nan"), 2.0, None])})
+        labels, codes = _category_codes(nw.from_native(numbers)["v"])
+        assert labels.tolist() == [1.0, 2.0]
+        assert codes.tolist() == [0, -1, 1, -1]
+        strings = pa.DictionaryArray.from_arrays(
+            pa.array([0, 1, 2, 1], pa.int32()), pa.array(["b", None, "a"])
+        )
+        labels, codes = _category_codes(nw.from_native(pa.table({"v": strings}))["v"])
+        assert labels.tolist() == ["a", "b"]
+        assert codes.tolist() == [1, -1, 0, -1]
+
+    def test_category_codes_without_arrow_keep_the_declared_order(self, monkeypatch):
+        from panel_flowdash.views._points import _category_codes
+
+        series = nw.from_native(pd.Series(["Tanker", None, "Cargo", "Tug"]), series_only=True)
+        monkeypatch.setattr(type(series), "to_arrow", Mock(side_effect=NotImplementedError))
+        labels, codes = _category_codes(series, ["Tug", "Cargo", "Tanker"])
+        assert labels.tolist() == ["Tug", "Cargo", "Tanker"]
+        assert codes.tolist() == [2, -1, 1, 0]
+
+    @pytest.mark.parametrize("backend", ["pandas", "polars", "arrow_chunks", "arrow_dictionaries"])
+    def test_category_codes_match_pandas_categorical(self, backend):
+        import pyarrow as pa
+
+        from panel_flowdash.views._points import _category_codes
+
+        values = ["Tug", None, "Cargo", "Tanker", "Cargo", None, "Tug"]
+        if backend == "pandas":
+            native = pd.DataFrame({"v": values})
+        elif backend == "polars":
+            native = pl.DataFrame({"v": values})
+        elif backend == "arrow_chunks":
+            native = pa.table({"v": pa.chunked_array([values[:3], values[3:]])})
+        else:
+            # Chunks with their own dictionaries, one holding a value no row uses.
+            chunks = [
+                pa.DictionaryArray.from_arrays(
+                    pa.array([2, None, 0], pa.int32()), pa.array(["Cargo", "Unused", "Tug"])
+                ),
+                pa.array(values[3:]).dictionary_encode(),
+            ]
+            native = pa.table({"v": pa.chunked_array(chunks)})
+        labels, codes = _category_codes(nw.from_native(native)["v"])
+        expected = pd.Categorical(values)
+        assert labels.tolist() == expected.categories.tolist() == ["Cargo", "Tanker", "Tug"]
+        assert codes.dtype == np.int32
+        assert codes.tolist() == expected.codes.tolist()
+
+    def test_enum_categories_keep_their_declared_order(self, point_spec):
+        from panel_flowdash.views._points import _category_codes
+
+        dtype = pl.Enum(["Tug", "Cargo", "Unused", "Tanker"])
+        values = pl.Series("v", ["Tanker", None, "Cargo", "Tug"], dtype=dtype)
+        labels, codes = _category_codes(nw.from_native(values, series_only=True))
+        assert labels.tolist() == ["Tug", "Cargo", "Tanker"]
+        assert codes.tolist() == [2, -1, 1, 0]
+        con = duckdb.connect()
+        relation = con.sql(
+            "SELECT lon, lat, v::ENUM('Tug', 'Cargo', 'Tanker') AS v "
+            "FROM (VALUES (-97.7, 30.3, 'Tanker'), (-74.0, 40.7, 'Tug')) t(lon, lat, v)"
+        )
+        point_spec["layers"][0].update(category="v", selectionFields=[])
+        point_spec["layers"][0].pop("key")
+        view = DeckGL(data=relation, spec=point_spec)
+        assert not view._error
+        # Arrow drops the ENUM's order when DuckDB collects it; the lazy schema still has it.
+        assert view._points.data.categories == ["Tug", "Tanker"]
+
+    def test_point_data_releases_the_collected_frame(self):
+        import gc
+        import weakref
+
+        import pyarrow as pa
+
+        from panel_flowdash.views._points import PointData
+
+        df = _geo_points_df().assign(day=pd.to_datetime(["2025-01-01"] * 4).date)
+        table = pa.Table.from_pandas(df, preserve_index=False)
+        alive = weakref.ref(table)
+        data = PointData(nw.from_native(table), ("lon", "lat"), {"key": "state"})
+        del table
+        gc.collect()
+        assert alive() is None
+        assert len(data.frame) == data.length == 4
+        assert data.key_values([2, 0]) == ["CA", "TX"]
+        assert data.click(-118.2, 34.1, 4, "map").predicates[0].values == ("CA",)
+        day = Selection((Predicate("day", "range", (None, pd.Timestamp("2025-01-02"))),), "days")
+        assert not data.highlight([day])
+        assert data.mask.to_indices().tolist() == [0, 1, 2, 3]
+
+    def test_lazy_points_are_counted_then_read_without_a_limit(self, monkeypatch, point_spec):
+        from panel_flowdash.views import _points
+
+        limits = []
+        collect = _points.queryable_frame
+        monkeypatch.setattr(
+            _points,
+            "queryable_frame",
+            lambda q, **kw: limits.append(kw["limit"]) or collect(q, **kw),
+        )
+        relation = duckdb.connect().from_df(_geo_points_df())
+        view = DeckGL(data=relation, spec=point_spec)
+        assert not view._error
+        assert limits == [None] and view._points.data.length == 4
+        # Four rows of float64 coordinates, codes and capacity don't fit 50 bytes.
+        monkeypatch.setattr(_points, "_COLUMN_BYTES", 50)
+        limits.clear()
+        view = DeckGL(data=duckdb.connect().from_df(_geo_points_df()), spec=point_spec)
+        assert "memory cap" in view._error
+        assert limits == []
+
+    def test_host_raises_the_memory_cap(self, monkeypatch, point_spec):
+        from panel_flowdash.views import _points
+
+        monkeypatch.setattr(_points, "_COLUMN_BYTES", 50)
+        assert "memory cap" in DeckGL(data=_geo_points_df(), spec=point_spec)._error
+        monkeypatch.setenv("FLOWDASH_DATASHADER_MAX_BYTES", "1e3")
+        assert not DeckGL(data=_geo_points_df(), spec=point_spec)._error
+        for value in ("lots", "inf", "-inf", "1e309", "nan", "0", "-100", "0.5"):
+            monkeypatch.setenv("FLOWDASH_DATASHADER_MAX_BYTES", value)
+            error = DeckGL(data=_geo_points_df(), spec=point_spec)._error
+            assert "positive number of bytes" in error, value
+
+    @pytest.mark.parametrize("mode", ["resident", "server"])
     def test_intersect_cached_masks_without_refetching(self, monkeypatch, point_spec, mode):
         import datashader_rs as ds
 

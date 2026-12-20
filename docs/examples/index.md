@@ -46,6 +46,12 @@ starting another project.
 
 <div class="grid cards" markdown>
 
+-   [![Ship Traffic: 232 million AIS positions on a national map coloured by vessel type](../assets/images/gallery/ship_traffic.webp)](ship-traffic.md)
+
+    **[Ship Traffic](ship-traffic.md)**
+
+    Brush a month of US ship positions on a datashaded map, then follow Baltimore's cargo ships after the Key Bridge collapse.
+
 -   [![City Climate: station trends, annual temperatures and heat extremes](../assets/images/gallery/climate.webp)](climate.md)
 
     **[City Climate](climate.md)**

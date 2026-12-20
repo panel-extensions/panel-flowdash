@@ -1,0 +1,85 @@
+flowdash: 1
+title: Vessel types
+settings:
+  description: Who is out on the water? Daily counts of vessels by type across US waters, how many of them are moving, and how long each type stays in port.
+  tile_titles: false
+  tile_cards: true
+  header_layout: compact
+nodes:
+  ais:
+    component: Sources/ais
+    position: [0, 200]
+  fleet:
+    component: Views/VegaLite
+    position: [400, 0]
+    config:
+      spec:
+        title: {text: Vessels a day, subtitle: Distinct vessels reporting in US waters, anchor: start}
+        transform:
+          - {filter: "datum.port === 'All US waters'"}
+        mark: {type: area, tooltip: true}
+        encoding:
+          x: {field: date, type: temporal, title: null, axis: {format: '%d %b'}}
+          y: {field: vessels, aggregate: sum, type: quantitative, stack: true, title: Vessels}
+          color: {field: vessel, type: nominal, legend: {title: null, orient: right}}
+          order: {field: vessel, type: nominal}
+  moving:
+    component: Views/VegaLite
+    position: [400, 300]
+    config:
+      spec:
+        title: {text: Share under way, subtitle: Vessels reporting 1 knot or more at least once a day, anchor: start}
+        transform:
+          - {filter: "datum.port === 'All US waters'"}
+          - {aggregate: [{op: sum, field: vessels, as: vessels}, {op: sum, field: under_way, as: moving}], groupby: [vessel]}
+          - {calculate: datum.moving / datum.vessels, as: share}
+        mark: {type: bar, tooltip: true}
+        encoding:
+          y: {field: vessel, type: nominal, sort: -x, axis: {title: null}}
+          x: {field: share, type: quantitative, axis: {format: '%'}, title: null, scale: {domain: [0, 1]}}
+  stays:
+    component: Views/VegaLite
+    position: [800, 0]
+    config:
+      spec:
+        title: {text: Median port stay, subtitle: Hours per call across the eight port windows, anchor: start}
+        mark: {type: bar, tooltip: true}
+        encoding:
+          y: {field: vessel, type: nominal, sort: -x, axis: {title: null}}
+          x: {field: hours, aggregate: median, type: quantitative, title: Hours}
+  positions:
+    component: Views/VegaLite
+    position: [800, 300]
+    config:
+      spec:
+        title: {text: Reports per vessel a day, subtitle: Moored ships report less often than moving ones, anchor: start}
+        transform:
+          - {filter: "datum.port === 'All US waters'"}
+          - {aggregate: [{op: sum, field: vessels, as: vessels}, {op: sum, field: positions, as: positions}], groupby: [vessel]}
+          - {calculate: datum.positions / datum.vessels, as: rate}
+        mark: {type: bar, tooltip: true}
+        encoding:
+          y: {field: vessel, type: nominal, sort: -x, axis: {title: null}}
+          x: {field: rate, type: quantitative, title: Positions, axis: {format: ',.0f'}}
+edges:
+  - {from: ais.daily, to: fleet.data}
+  - {from: ais.daily, to: moving.data}
+  - {from: ais.calls, to: stays.data}
+  - {from: ais.daily, to: positions.data}
+filters:
+  - {column: vessel, label: Vessel type, widget: select}
+  - {column: date, label: Period, widget: range}
+layout:
+  tiles:
+    - {node: fleet, width: 100, height: 300}
+    - {node: moving, width: 33.33, height: 280}
+    - {node: stays, width: 33.33, height: 280}
+    - {node: positions, width: 33.34, height: 280}
+    - {node: ais, visible: false}
+  reference_width: 1200
+  responsive:
+    xs:
+      - {node: fleet, width: 100, height: 300}
+      - {node: moving, width: 100, height: 260}
+      - {node: stays, width: 100, height: 260}
+      - {node: positions, width: 100, height: 260}

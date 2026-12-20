@@ -1,3 +1,7 @@
+import importlib.abc
+import importlib.machinery
+import sys
+
 import panel as pn
 import param
 import pytest
@@ -29,6 +33,40 @@ def test_both_routes_are_served(tmp_path):
     assert app._is_route(f"{ASSET_ROUTE_PREFIX}abc")
     assert app._is_route(f"{DASH_ROUTE_PREFIX}abc")
     assert not app._is_route(f"{ASSET_ROUTE_PREFIX}abc/extra")
+
+
+class _StubPoints(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    """Stands in for the point map module so the test doesn't define its Bokeh models twice."""
+
+    name = "panel_flowdash.views._points"
+
+    def __init__(self, missing=False):
+        self.missing = missing
+        self.loaded = 0
+
+    def find_spec(self, fullname, path, target=None):
+        if fullname != self.name:
+            return None
+        if self.missing:
+            raise ImportError("Install panel-flowdash[points] to use DatashaderLayer.")
+        return importlib.machinery.ModuleSpec(fullname, self)
+
+    def exec_module(self, module):
+        self.loaded += 1
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_routes_define_the_point_map_models_first(monkeypatch, tmp_path, missing):
+    import panel_flowdash.views
+
+    stub = _StubPoints(missing)
+    monkeypatch.delitem(sys.modules, stub.name, raising=False)
+    monkeypatch.delattr(panel_flowdash.views, "_points", raising=False)
+    monkeypatch.setattr(sys, "meta_path", [stub, *sys.meta_path])
+    routes = FlowDashApp.build_routes(project_dir=tmp_path, store=MemoryAssetStore())
+    assert "/" in routes
+    assert stub.loaded == (0 if missing else 1)
+    assert (stub.name in sys.modules) is not missing
 
 
 async def test_an_old_dash_link_opens_the_asset_at_its_new_route(tmp_path, location):

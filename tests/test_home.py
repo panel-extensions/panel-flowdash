@@ -2,6 +2,7 @@
 
 import asyncio
 import inspect
+import re
 import threading
 from types import SimpleNamespace
 
@@ -944,7 +945,7 @@ class TestAsking:
             await asyncio.sleep(0.02)
         questions = [m.content for m in runner.state.items if getattr(m, "role", None) == "user"]
         assert questions == ["How many turbines are there?"]
-        assert "The open chat is 'How many turbines are there?'" in prompts[0]
+        assert re.search(r"<data-(\w+)>\nHow many turbines are there\?\n</data-\1>", prompts[0])
         assert "'turbines' (id 'duckdb:turbines', in 'Wind')" in prompts[0]
         assert app._home_question is None
 
@@ -984,7 +985,8 @@ class TestAsking:
         app = _home_app(store, monkeypatch, explore_agent=_answering(prompts))
         app._load_dashboard_sync(model.asset_id)
         await app._agent_session.explore_runner.run("Anything?")
-        assert "The open dashboard is 'Fleet'." in prompts[0]
+        assert "A dashboard is open." in prompts[0]
+        assert re.search(r"<data-(\w+)>\nFleet\n</data-\1>", prompts[0])
         assert "This chat is about" not in prompts[0]
 
     async def test_the_deps_expose_the_open_chats_scope(self, store, monkeypatch, location):

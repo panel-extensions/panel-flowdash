@@ -6898,6 +6898,12 @@ class FlowDashApp(Viewer):
         here; sections added later with :meth:`add_section` load on reload
         too, once the session added them.
         """
+        try:
+            # Define the point map's Bokeh models before the first page loads. Defined
+            # during a session, the browser cannot reference them in that session.
+            import panel_flowdash.views._points  # noqa: F401
+        except ImportError:
+            pass
         if registry is None:
             if project_dir is None:
                 raise ValueError("build_routes requires either project_dir or registry.")

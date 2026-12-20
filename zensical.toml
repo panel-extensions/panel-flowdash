@@ -83,6 +83,7 @@ nav = [
     {"Wind Energy Explorer" = "examples/wind-energy.md"},
     {"Energy Transition Tracker" = "examples/energy-transition.md"},
     {"City Climate" = "examples/climate.md"},
+    {"Ship Traffic" = "examples/ship-traffic.md"},
     {"Complex Dataflow" = "examples/complex-dataflow.md"},
     {"Simple Dataflow" = "examples/simple-dataflow.md"},
     {"Basic Pages" = "examples/basic.md"},

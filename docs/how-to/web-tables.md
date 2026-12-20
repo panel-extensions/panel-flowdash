@@ -50,15 +50,17 @@ ai:
 
 An empty `allow` permits all public hosts except those in `deny`. The lists
 apply to downloads, including linked files and redirects. Search terms go to
-the configured provider. Each provider request, including a failed attempt,
-counts toward the project's monthly limit in the usage ledger (UTC). Direct
-URLs and refreshes don't use the provider. To use your own search function,
+the configured provider. Each search and each direct URL, including a failed
+attempt, counts toward the project's monthly limit in the usage ledger (UTC).
+Refreshing a saved table doesn't. To use your own search function,
 set `provider: custom` and pass `web_table_search` to `FlowDashApp`: the
 callable takes `(query, count)` and returns an iterable of URLs.
 
-Only editors allowed to place `Sources/WebTable` can search. Include that ID
-in `agent_sensitive_components` to require approval for assistant searches
-and imports. Restrict outbound access at the network level as well.
+Only editors allowed to place `Sources/WebTable` can search. The assistant
+asks before each search, showing the search terms or URL it would send, since
+a request can carry what it read out to another site. Include `Sources/WebTable`
+in `agent_sensitive_components` to require approval for its imports too.
+Restrict outbound access at the network level as well.
 
 ## Supported data
 

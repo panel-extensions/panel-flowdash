@@ -31,8 +31,9 @@ import typing as t
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
+from urllib.parse import urlsplit
 
-from panel_flowdash.ai import check_cost
+from panel_flowdash.ai import check_cost, model_base_url, provider_config, provider_name
 
 if t.TYPE_CHECKING:
     from panel_flowdash.model_node import ModelService
@@ -300,7 +301,9 @@ class DecisionContext:
 #: second argument is also given a :class:`DecisionContext` to report its
 #: model calls through (see :func:`takes_context`). Set ``label`` on it to
 #: name it in captions, and ``calibrated = False`` if its probabilities are
-#: not calibrated.
+#: not calibrated. A provider with its own endpoint can expose
+#: ``cache_identity`` as a non-secret (provider name, base URL, model id)
+#: tuple. Use a property if the endpoint can change between calls.
 DecisionProvider = Callable[..., "Sequence[Answer | Mapping] | Awaitable[Sequence]"]
 
 
@@ -329,6 +332,87 @@ _POSITIONAL = (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_O
 def provider_label(provider: t.Any) -> str:
     """Return the name a provider is shown with."""
     return str(getattr(provider, "label", None) or "Decision model")
+
+
+def _configured_url(service: ModelService, name: str | None) -> str | None:
+    if name and (url := provider_config(service.ai, name).get("base_url")):
+        return model_base_url(name, str(url).strip())
+    return None
+
+
+def _model_endpoint(
+    service: ModelService, model_id: str | None
+) -> tuple[str | None, t.Any, str | None]:
+    entry = service.entries.get(model_id or "")
+    if entry is None or entry.model is None:
+        name = provider_name(model_id or "")
+        return name, _configured_url(service, name), model_id
+    # A supplied client bypasses the project's provider configuration.
+    client = entry.model
+    if isinstance(client, str):
+        return provider_name(client), None, client
+    backend = getattr(client, "provider", None)
+    base_url = getattr(backend, "base_url", None) or getattr(client, "base_url", None)
+    return (
+        getattr(client, "system", entry.provider),
+        base_url,
+        getattr(client, "model_name", model_id),
+    )
+
+
+def _provider_endpoint(service: ModelService) -> tuple[str | None, t.Any, str | None]:
+    # The decision provider need not use the node's chat model or its endpoint.
+    provider = service.decision_provider
+    spec = getattr(provider, "model", None)
+    if isinstance(spec, Mapping):
+        model, url = spec.get("id"), spec.get("base_url")
+    elif isinstance(spec, str):
+        model, url = spec, None
+    else:
+        model = getattr(spec, "id", None) or getattr(spec, "model_name", None)
+        url = getattr(spec, "base_url", None)
+    if not isinstance(model, str):
+        model_id = getattr(provider, "model_id", None)
+        model = model_id if isinstance(model_id, str) else None
+    name = getattr(provider, "provider", None)
+    if not isinstance(name, str):
+        name = provider_name(model or "")
+    base_url = getattr(provider, "base_url", None) or url or _configured_url(service, name)
+    return name, base_url, model
+
+
+def _endpoint_url(base_url: t.Any) -> tuple[str, str, str] | None:
+    if not base_url:
+        return None
+    raw = str(base_url).strip()
+    url = urlsplit(raw)
+    if not url.netloc:
+        # Without //, urlsplit treats user:password@host as a scheme and path.
+        url = urlsplit(f"//{raw}")
+    return url.scheme, url.netloc.rsplit("@", 1)[-1].lower(), url.path.rstrip("/")
+
+
+def decision_identity(service: ModelService, model_id: str | None) -> str:
+    """Identify the endpoint before a cache lookup, without building a client or resolving a key."""
+    provider = service.decision_provider
+    if provider is None:
+        name, base_url, model = _model_endpoint(service, model_id)
+        # Keep stored keys when the node's model id already identifies the default endpoint.
+        if not base_url and model == model_id and name == provider_name(model_id or ""):
+            return "model"
+        return json.dumps(("model", name, _endpoint_url(base_url), model))
+
+    kind = provider if inspect.isroutine(provider) else type(provider)
+    match getattr(provider, "cache_identity", None):
+        case (str() | None as name, base_url, str() | None as model):
+            label = None
+        case _:
+            name, base_url, model = _provider_endpoint(service)
+            # Instances can share a URL but hide the model behind different labels.
+            label = provider_label(provider) if model is None else None
+    return json.dumps(
+        (kind.__module__, kind.__qualname__, name, _endpoint_url(base_url), model, label)
+    )
 
 
 def provider_calibrated(provider: t.Any) -> bool:

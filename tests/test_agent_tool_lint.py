@@ -95,7 +95,7 @@ async def test_every_tool_the_instructions_name_is_offered(role):
 @pytest.mark.parametrize("role", ["layout", "report"])
 async def test_every_tool_the_report_instructions_name_is_offered(role):
     seen = await _seen(role, kind=REPORT_KIND)
-    assert "The open asset is the report 'Notes'" in seen["instructions"]
+    assert "The open asset is a report" in seen["instructions"]
     problems = instruction_problems(seen["instructions"], set(seen["tools"]))
     listed = "\n".join(f"- {p}" for p in problems)
     assert not problems, f"The {role!r} report instructions name tools it cannot call:\n{listed}"

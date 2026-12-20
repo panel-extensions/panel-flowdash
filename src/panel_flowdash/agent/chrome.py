@@ -237,6 +237,18 @@ class SessionChrome:
         if not text:
             return
         app = self.session.app
+        if turn is None and app._current_dashboard is not None and app._editor.read_only:
+            # The drawer's assistant edits; a viewer asks the read-only Explore agent instead.
+            if app._open_chat_id() is not None:
+                app._notify("info", "This chat is read-only.")
+            elif not app._can_ask():
+                app._notify("info", "You may only view this dashboard.")
+            else:
+                app._editor.show_ask()
+                pn.state.execute(
+                    partial(app._editor.explore_feed.chat.submit, text), schedule=True
+                )
+            return
         if turn is None and (app._current_dashboard is None or app._open_chat_id() is not None):
             if not app._kind_on(CHAT_KIND):
                 app._notify("info", "Chats are turned off.")
@@ -244,8 +256,6 @@ class SessionChrome:
                 app._notify("info", "Ask needs a model for Explore.")
             elif app._current_dashboard is None:
                 app._ask_from_home(text)
-            elif app._editor.read_only:
-                app._notify("info", "This chat is read-only.")
             else:
                 pn.state.execute(
                     partial(app._editor.explore_feed.chat.submit, text), schedule=True
