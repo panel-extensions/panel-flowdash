@@ -544,6 +544,20 @@ def _corrupt(kind, store, tmp_path, name, value):
             conn.execute(table.update().values(model_json=json.dumps(stored)))
 
 
+def _section_store(kind, tmp_path, request):
+    if kind == "sqlite":
+        return AssetStore(tmp_path / "test.db")
+    if kind == "json":
+        return JSONFolderAssetStore(tmp_path / "dashboards")
+    if kind == "object":
+        from panel_flowdash.object_store import ObjectAssetStore
+
+        return ObjectAssetStore(f"memory://{tmp_path.name}", last_writer_wins=True)
+    from panel_flowdash.sql_store import SQLAssetStore
+
+    return SQLAssetStore(request.getfixturevalue("sql_database"))
+
+
 #: Valid, nonempty sections seeded before one section is corrupted.
 _SEEDED = {
     "settings": {"refresh_period": 30},
@@ -568,18 +582,7 @@ _SEEDED = {
 async def test_a_malformed_section_drops_only_that_section(
     kind, name, value, empty, sample_dashboard, tmp_path, request, caplog
 ):
-    if kind == "sqlite":
-        store = AssetStore(tmp_path / "test.db")
-    elif kind == "json":
-        store = JSONFolderAssetStore(tmp_path / "dashboards")
-    elif kind == "object":
-        from panel_flowdash.object_store import ObjectAssetStore
-
-        store = ObjectAssetStore(f"memory://{tmp_path.name}", last_writer_wins=True)
-    else:
-        from panel_flowdash.sql_store import SQLAssetStore
-
-        store = SQLAssetStore(request.getfixturevalue("sql_database"))
+    store = _section_store(kind, tmp_path, request)
     for section, seeded in _SEEDED.items():
         setattr(sample_dashboard, section, seeded)
     sample_dashboard.permission = Permission(allow_users=frozenset({"user1"}))
@@ -598,6 +601,25 @@ async def test_a_malformed_section_drops_only_that_section(
             if section != name:
                 assert getattr(model, section) == seeded
     assert [i.instance_id for i in loaded.items] == [i.instance_id for i in sample_dashboard.items]
+
+
+@pytest.mark.parametrize("kind", ["sqlite", "json", "object", "sql"])
+async def test_dropped_sections_are_logged_by_name_without_their_content(
+    kind, sample_dashboard, tmp_path, request, caplog
+):
+    store = _section_store(kind, tmp_path, request)
+    sample_dashboard.permission = Permission(allow_users=frozenset({"user1"}))
+    store.save_asset(sample_dashboard)
+    _corrupt(kind, store, tmp_path, "settings", ["sentinel-settings"])
+    _corrupt(kind, store, tmp_path, "groups", {"sentinel-groups": "sentinel-value"})
+    with caplog.at_level(logging.WARNING):
+        for _ in range(2):
+            [listed] = store.list_assets("user1")
+        store.list_assets("user1")
+    assert listed.settings == {} and listed.groups == []
+    assert "sentinel" not in caplog.text
+    for name in ("settings", "groups"):
+        assert sum(f"malformed {name}" in m for m in caplog.messages) == 1
 
 
 def test_decoding_a_model_leaves_the_stored_dict_alone():

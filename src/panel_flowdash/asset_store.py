@@ -712,6 +712,16 @@ _SECTIONS: dict[str, Callable[[Any, bool], Any]] = {
     "selections": lambda value, fresh: check_selections(value),
 }
 OPTIONAL_SECTIONS = tuple(_SECTIONS)
+#: How SQLite stores each section's default value, which needs no parsing.
+_SECTION_DEFAULTS = {
+    "settings": "{}",
+    "turns": "[]",
+    "parameters": "{}",
+    "groups": "[]",
+    "report": "null",
+    "filters": "[]",
+    "selections": "[]",
+}
 
 
 def decode_sections(
@@ -738,13 +748,21 @@ def decode_sections(
 def decode_model(fields: Any, warn: Callable[[str, BaseException], None]) -> AssetModel:
     """Read a model from its stored dict, dropping malformed optional sections.
 
-    Raises one of :data:`MALFORMED_ERRORS` when a required part is malformed;
-    each dropped section is reported as ``warn(name, exc)``.
+    Raises one of :data:`MALFORMED_ERRORS` when a required part is malformed.
+    Only once the rest of the model has decoded is each dropped section
+    reported as ``warn(name, exc)``, so a skipped dashboard is logged as
+    skipped rather than as missing a section.
     """
     if not isinstance(fields, dict):
         raise TypeError("Expected a JSON object.")
     optional = {name: fields[name] for name in OPTIONAL_SECTIONS if name in fields}
-    return AssetModel._from_dict(fields, decode_sections(optional, warn))
+    dropped: list[tuple[str, BaseException]] = []
+    model = AssetModel._from_dict(
+        fields, decode_sections(optional, lambda name, exc: dropped.append((name, exc)))
+    )
+    for name, exc in dropped:
+        warn(name, exc)
+    return model
 
 
 def _migrated(version: Any) -> int:
@@ -2190,7 +2208,8 @@ class AssetStore(BaseAssetStore):
         )
         reference_raw = row["reference_width_json"] if "reference_width_json" in keys else "null"
         reference_width = None if reference_raw == "null" else json.loads(reference_raw)
-        return AssetModel(
+        sections, dropped = self._row_sections(row, keys)
+        model = AssetModel(
             asset_id=asset_id,
             user_id=row["user_id"],
             title=row["title"],
@@ -2202,13 +2221,16 @@ class AssetStore(BaseAssetStore):
             responsive_layouts=responsive_layouts,
             reference_width=reference_width,
             permission=permission,
-            **self._row_sections(row, keys),
+            **sections,
             revision=row["revision"] if "revision" in keys else 0,
             created_at=_parse_sqlite_time(row["created_at"]) if "created_at" in keys else None,
             updated_at=_parse_sqlite_time(row["updated_at"]),
             kind=decode_kind(row["kind"]) if "kind" in keys else DASHBOARD_KIND,
             source=self._row_source(row) if "source_json" in keys else None,
         )
+        for name, exc in dropped:
+            self._warn_section(row, name, exc)
+        return model
 
     @staticmethod
     def _row_source(row: sqlite3.Row) -> str | None:
@@ -2220,26 +2242,36 @@ class AssetStore(BaseAssetStore):
         except ValueError:
             return None
 
-    def _row_sections(self, row: sqlite3.Row, keys: set[str]) -> dict[str, Any]:
-        """Decode a row's optional sections, logging (once per revision) and dropping malformed ones."""
-        raw = {}
-        for name in OPTIONAL_SECTIONS:
-            text = row[f"{name}_json"] if f"{name}_json" in keys else None
-            if text is not None and text != "null":
-                raw[name] = text
-
-        def warn(name: str, exc: BaseException) -> None:
-            key = (row["asset_id"], row["updated_at"], name)
-            if key not in self._warned:
-                self._warned.add(key)
-                logger.warning(
-                    "Ignoring malformed %s of dashboard %r (%r)", name, row["asset_id"], exc
-                )
-
+    def _row_sections(
+        self, row: sqlite3.Row, keys: set[str]
+    ) -> tuple[dict[str, Any], list[tuple[str, BaseException]]]:
+        """Decode a row's optional sections, returning them and the malformed ones left out."""
+        dropped: list[tuple[str, BaseException]] = []
         parsed = {}
-        for name, text in raw.items():
+        for name in OPTIONAL_SECTIONS:
+            column = f"{name}_json"
+            if column not in keys:
+                continue
+            text = row[column]
+            if text is None or text == "null" or text == _SECTION_DEFAULTS[name]:
+                continue
             try:
                 parsed[name] = json.loads(text)
             except MALFORMED_ERRORS as exc:
-                warn(name, exc)
-        return decode_sections(parsed, warn, fresh=True)
+                dropped.append((name, exc))
+        sections = decode_sections(
+            parsed, lambda name, exc: dropped.append((name, exc)), fresh=True
+        )
+        return sections, dropped
+
+    def _warn_section(self, row: sqlite3.Row, name: str, exc: BaseException) -> None:
+        """Log (once per revision) that a row's malformed *name* section was dropped."""
+        key = (row["asset_id"], row["updated_at"], name)
+        if key not in self._warned:
+            self._warned.add(key)
+            logger.warning(
+                "Ignoring malformed %s of dashboard %r (%s)",
+                name,
+                row["asset_id"],
+                type(exc).__name__,
+            )

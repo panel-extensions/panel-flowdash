@@ -529,7 +529,9 @@ class SQLAssetStore(BaseAssetStore):
         key = (row.asset_id, row.revision, name)
         if key not in self._warned:
             self._warned.add(key)
-            logger.warning("Ignoring malformed %s of asset %r (%r)", name, row.asset_id, exc)
+            logger.warning(
+                "Ignoring malformed %s of asset %r (%s)", name, row.asset_id, type(exc).__name__
+            )
 
     def _load_any(self, asset_id: str) -> AssetModel | None:
         found = self._select(self._assets.c.asset_id == asset_id)

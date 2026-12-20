@@ -213,7 +213,7 @@ class JSONFolderAssetStore(BaseAssetStore):
         self.path = Path(path)
         self.read_only = read_only
         self._create = create
-        self._warned: set[tuple[Path, int]] = set()
+        self._warned: set[tuple] = set()
         self._warn_lock = threading.Lock()
         self._cache: dict[Path, tuple[tuple[int, int, int], AssetModel | str]] = {}
         self._skipped: list[tuple[Path, str]] = []
@@ -666,12 +666,11 @@ class JSONFolderAssetStore(BaseAssetStore):
                 )
             return f"Skipping dashboard file {path}: it is empty; a writer may be creating it"
         data = path.read_bytes()
+        dropped: list[tuple[str, BaseException]] = []
         try:
             model = _decode_model(
                 json.loads(data.decode("utf-8")),
-                lambda name, exc: self._warn_once(
-                    path, mtime, f"Ignoring malformed {name} in dashboard file %s (%r)", exc
-                ),
+                lambda name, exc: dropped.append((name, exc)),
             )
         except MALFORMED_ERRORS as exc:
             return self._warn_once(path, mtime, "Skipping dashboard file %s: malformed (%r)", exc)
@@ -683,6 +682,16 @@ class JSONFolderAssetStore(BaseAssetStore):
                 "Skipping dashboard file %s: it holds dashboard id %r but is named for %r",
                 model.asset_id,
                 path.stem,
+            )
+        # Only a dashboard that loads reports the sections it lost, so the
+        # warning for a skipped file is the reason it was skipped.
+        for name, exc in dropped:
+            self._warn_once(
+                path,
+                mtime,
+                f"Ignoring malformed {name} in dashboard file %s (%s)",
+                type(exc).__name__,
+                section=name,
             )
         try:
             created = self._created_path(model.asset_id).read_text(encoding="utf-8")
@@ -707,13 +716,21 @@ class JSONFolderAssetStore(BaseAssetStore):
             return {}
         return data if isinstance(data, dict) else {}
 
-    def _warn_once(self, path: Path, mtime: int | None, message: str, *args: object) -> str:
+    def _warn_once(
+        self,
+        path: Path,
+        mtime: int | None,
+        message: str,
+        *args: object,
+        section: str | None = None,
+    ) -> str:
         reason = message % (path, *args)
         # A failed stat has no mtime to deduplicate by and stays silent.
+        key = (path, mtime) if section is None else (path, mtime, section)
         with self._warn_lock:
-            if mtime is None or (path, mtime) in self._warned:
+            if mtime is None or key in self._warned:
                 return reason
-            self._warned.add((path, mtime))
+            self._warned.add(key)
         log.warning(reason)
         return reason
 

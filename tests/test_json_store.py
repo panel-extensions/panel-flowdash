@@ -274,6 +274,20 @@ class TestBadFiles:
         assert all(f"{path}: malformed" in reason for path, reason in skipped.items())
         assert sorted(skipped.values()) == sorted(caplog.messages)
 
+    def test_a_skipped_file_logs_why_rather_than_a_dropped_section(self, tmp_path, caplog):
+        fields = AssetModel(asset_id="bad", user_id="u", title="T").to_dict()
+        del fields["title"]
+        fields["settings"] = [1]
+        (tmp_path / "bad.json").write_text(json.dumps(fields))
+        store = JSONFolderAssetStore(tmp_path)
+
+        with caplog.at_level(logging.WARNING, logger="panel_flowdash.json_store"):
+            for _ in range(3):
+                assert store.list_assets("u") == []
+        [(_, reason)] = store.skipped()
+        assert "KeyError('title')" in reason
+        assert caplog.messages == [reason]
+
     def test_a_file_warns_again_after_it_changes(self, tmp_path, caplog):
         store = JSONFolderAssetStore(tmp_path)
         path = tmp_path / "broken.json"
