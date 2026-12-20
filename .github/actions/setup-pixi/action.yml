@@ -1,0 +1,33 @@
+name: Set up pixi
+description: >
+  Install pixi and the given environments, retrying the install when a package
+  download fails. A conda channel occasionally fails one fetch
+  ("failed to fetch vl-convert-python-...conda"), which pixi doesn't retry and
+  which otherwise fails the whole job.
+inputs:
+  environments:
+    description: The pixi environments to install, separated by spaces.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: prefix-dev/setup-pixi@f00437f565399d418b0acc85936d12c1fb668347 # v0.10.1
+      with:
+        run-install: false
+    - name: Install the pixi environments
+      shell: bash
+      env:
+        ENVIRONMENTS: ${{ inputs.environments }}
+      run: |
+        args=()
+        for env in $ENVIRONMENTS; do args+=(-e "$env"); done
+        for attempt in 1 2 3; do
+          if pixi install "${args[@]}"; then
+            exit 0
+          fi
+          if [[ $attempt == 3 ]]; then
+            exit 1
+          fi
+          echo "::warning::pixi install failed (attempt $attempt of 3), retrying in $((attempt * 20))s"
+          sleep $((attempt * 20))
+        done
