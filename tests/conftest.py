@@ -4,6 +4,7 @@ import json
 import os
 import statistics
 import uuid
+from functools import partial
 from pathlib import Path
 
 import panel as pn
@@ -281,11 +282,44 @@ def no_model(monkeypatch):
     monkeypatch.delenv("FLOWDASH_AGENT_MODELS", raising=False)
 
 
-@pytest.fixture(name="store")
+@pytest.fixture
 def memory_store():
     from panel_flowdash import MemoryAssetStore
 
     return MemoryAssetStore()
+
+
+@pytest.fixture
+def make_store(request, tmp_path):
+    """Reopen the same data in another session. Only @all_stores tests use disk."""
+    backend = getattr(request, "param", "memory")
+    if backend == "memory":
+        memory = request.getfixturevalue("memory_store")
+        return lambda: memory
+    if backend == "sqlite":
+        from panel_flowdash.asset_store import AssetStore
+
+        def open_sqlite():
+            store = AssetStore(tmp_path / "assets.db")
+            request.addfinalizer(store.close)
+            return store
+
+        return open_sqlite
+    if backend == "json":
+        from panel_flowdash.json_store import JSONFolderAssetStore
+
+        return partial(JSONFolderAssetStore, tmp_path / "assets")
+    if backend == "sql":
+        database = request.getfixturevalue("sql_database")
+        from panel_flowdash.sql_store import SQLAssetStore
+
+        return partial(SQLAssetStore, database)
+    raise ValueError(f"Unknown test store: {backend}")
+
+
+@pytest.fixture
+def store(make_store):
+    return make_store()
 
 
 @pytest.fixture

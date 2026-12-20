@@ -21,20 +21,12 @@ from tests._helpers.roles import (
     SOURCE,
     _app,
 )
+from tests._helpers.stores import all_stores
 
 CAROL = Identity(user="carol", oauth_user="carol", groups=frozenset({"analysts"}))
 ADMIN = Identity(user="root", oauth_user="root", groups=frozenset({"admins"}))
 
 EDITORS = Permission.from_spec(allow_edit_users=["bob"], allow_edit_groups=["analysts"])
-
-
-@pytest.fixture(params=["sqlite", "memory", "json"])
-def store(request, tmp_path):
-    if request.param == "sqlite":
-        return AssetStore(tmp_path / "test.db")
-    if request.param == "json":
-        return JSONFolderAssetStore(tmp_path / "dashboards")
-    return MemoryAssetStore()
 
 
 class TestPermission:
@@ -77,6 +69,7 @@ class TestPermission:
 
 
 class TestStores:
+    @all_stores
     def test_edit_rules_persist(self, store):
         dashboard = store.create_asset("alice", "Shared")
         assert store.set_permission(dashboard.asset_id, EDITORS)
@@ -84,6 +77,7 @@ class TestStores:
         (listed,) = store.list_accessible(BOB)
         assert listed.permission == EDITORS
 
+    @all_stores
     def test_save_keeps_edit_rules(self, store):
         dashboard = store.create_asset("alice", "Shared")
         dashboard.permission = EDITORS

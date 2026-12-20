@@ -30,6 +30,7 @@ from panel_flowdash.json_store import _LOCK_FILE
 from panel_flowdash.util import page_dialog
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
 from tests._helpers.store_errors import make_app as make_app
+from tests._helpers.stores import all_stores
 
 WIDGET = next(iter(BUILTIN_COMPONENTS))
 
@@ -37,31 +38,6 @@ WIDGET = next(iter(BUILTIN_COMPONENTS))
 def _dashboard_files(folder):
     # On Windows the store locks a .flowdash.lock file in the folder.
     return [p.name for p in folder.iterdir() if p.name != _LOCK_FILE]
-
-
-@pytest.fixture(params=["memory", "sqlite", "json", "sql"])
-def make_store(request, tmp_path):
-    """Return a factory for stores sharing one backend, as separate server processes would."""
-    memory = MemoryAssetStore()
-    db = request.getfixturevalue("sql_database") if request.param == "sql" else None
-
-    def make():
-        if request.param == "memory":
-            return memory
-        if request.param == "sqlite":
-            return AssetStore(tmp_path / "dashboards.db")
-        if db is not None:
-            from panel_flowdash.sql_store import SQLAssetStore
-
-            return SQLAssetStore(db)
-        return JSONFolderAssetStore(tmp_path / "dashboards")
-
-    return make
-
-
-@pytest.fixture
-def store(make_store):
-    return make_store()
 
 
 @pytest.fixture
@@ -76,6 +52,7 @@ def _click(dialog, label):
     button.clicks += 1
 
 
+@all_stores
 class TestStoreRevisions:
     def test_create_and_save_number_revisions(self, store):
         model = store.create_asset("alice", "Sales")
@@ -287,6 +264,7 @@ def _editors(store, asset_id, n=2):
 
 
 class TestEditorSave:
+    @all_stores
     def test_stale_editor_save_raises_and_keeps_its_canvas(self, store):
         created = store.create_asset("alice", "Sales")
         first, second = _editors(store, created.asset_id)

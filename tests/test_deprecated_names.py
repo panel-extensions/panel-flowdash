@@ -16,7 +16,7 @@ from panel_flowdash.asset_store import (
     MemoryAssetStore,
 )
 from panel_flowdash.command.serve import _resolve_store
-from panel_flowdash.json_store import JSONFolderAssetStore
+from tests._helpers.stores import all_stores
 
 
 def _deprecated(match):
@@ -38,15 +38,7 @@ def test_the_model_gives_its_id_as_dashboard_id():
         assert model.dashboard_id == "d"
 
 
-@pytest.fixture(params=["memory", "sqlite", "json"])
-def store(request, tmp_path):
-    if request.param == "memory":
-        return MemoryAssetStore()
-    if request.param == "sqlite":
-        return AssetStore(tmp_path / "assets.db")
-    return JSONFolderAssetStore(tmp_path / "assets")
-
-
+@all_stores
 def test_the_seeders_can_save_and_delete_by_the_old_names(store):
     model = AssetModel(asset_id="fleet", user_id="u", title="Fleet")
     with _deprecated("save_dashboard.*save_asset"):
