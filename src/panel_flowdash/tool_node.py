@@ -28,11 +28,11 @@ project file's ``permissions.approval_rules``), tools registered with
 this dashboard" keeps the approval with the dashboard, for this tool, until
 someone revokes it. Every call, approval and denial goes to the audit log.
 
-As for a Model node, the result is stored with the dashboard and cached by
-the tool and its arguments, and the refresh policy decides what happens when
-the inputs change. A run has a time cap, and a host tool that takes a ``ctx``
-argument is given a :class:`~panel_flowdash.decisions.DecisionContext` that
-counts and audits its model calls and stops it at the node's cost cap.
+The result is stored with the dashboard. Calls with plain JSON arguments
+can also share a result across sessions. The refresh policy decides what
+happens when the inputs change. A run has a time cap, and a host tool that
+takes a ``ctx`` argument is given a :class:`~panel_flowdash.decisions.DecisionContext`
+that counts and audits its model calls and stops it at the node's cost cap.
 """
 
 from __future__ import annotations
@@ -423,14 +423,30 @@ def _fingerprint(value: t.Any) -> t.Any:
 
 
 def call_key(tool: str, args: Mapping[str, t.Any], scope: str = "") -> str:
-    """Return the key a call's result is cached and stored under: a hash of the tool and its arguments.
+    """Return the key stored with a call's result in the dashboard.
 
-    *scope* tells apart calls whose result depends on more than these, such
-    as the project whose MCP server answers them.
+    *scope* tells apart calls whose result depends on more than the tool
+    and arguments, such as the project whose MCP server answers them.
     """
     call = {"tool": tool, "args": args, **({"scope": scope} if scope else {})}
-    text = json.dumps(call, sort_keys=True, default=_fingerprint)
+    try:
+        text = json.dumps(call, sort_keys=True, default=_fingerprint)
+    except Exception:  # cleanup: ignore[blind-except] A host object's repr or frame export can raise any exception.
+        # Only fall back to identity for local calls that had no usable fingerprint.
+        text = f"local:{tool!r}:{scope!r}:{[(k, id(v)) for k, v in args.items()]}"
     return hashlib.sha256(text.encode()).hexdigest()[:32]
+
+
+def _ordered_json(value: t.Any) -> t.Any:
+    """Keep dict order observable to the tool, without confusing a dict with a list of pairs."""
+    kind = type(value)
+    if value is None or kind is str or kind is bool or kind is int or kind is float:
+        return value
+    if kind is list:
+        return [_ordered_json(item) for item in value]
+    if kind is dict and all(type(k) is str for k in value):
+        return {"items": [(k, _ordered_json(v)) for k, v in value.items()]}
+    raise TypeError("Not plain JSON data")
 
 
 def result_kind(value: t.Any, declared: str = "auto") -> str:
@@ -588,18 +604,22 @@ class ToolResult:
 _CACHE: OrderedDict[str, ToolResult] = OrderedDict()
 
 
-def cached(key: str) -> ToolResult | None:
+def cached(key: str | None) -> ToolResult | None:
     """Return the result cached under *key* in this process, None if there is none."""
+    if key is None:
+        return None
     result = _CACHE.get(key)
     if result is not None:
         _CACHE.move_to_end(key)
     return result
 
 
-def remember(result: ToolResult) -> None:
-    """Cache *result* under its key for the nodes of every session of this process."""
-    _CACHE[result.key] = result
-    _CACHE.move_to_end(result.key)
+def remember(key: str | None, result: ToolResult) -> None:
+    """Cache shareable calls separately from the key stored with the result."""
+    if key is None:
+        return
+    _CACHE[key] = result
+    _CACHE.move_to_end(key)
     while len(_CACHE) > _CACHE_SIZE:
         _CACHE.popitem(last=False)
 
@@ -675,6 +695,17 @@ class ToolService:
         own data), so one person's result is never handed to another.
         """
         return json.dumps((self.project_key, self.user))
+
+    def _cache_key(self, name: str, args: Mapping[str, t.Any]) -> str | None:
+        """Only share plain JSON calls for the same project and both caller identities."""
+        try:
+            # A missing model service gives a tool no ctx, even for an anonymous user.
+            models = [self.models.user] if self.models is not None else []
+            call = _ordered_json([name, self.project_key, self.user, models, args])
+            text = json.dumps(call, allow_nan=False, ensure_ascii=False, separators=(",", ":"))
+            return hashlib.sha256(text.encode()).hexdigest()
+        except (TypeError, ValueError, OverflowError, RuntimeError):
+            return None
 
     def asset_id(self) -> str | None:
         """Return the id of the dashboard open in the session, None if unknown."""
@@ -1272,8 +1303,7 @@ class Tool(_AutoRefresh, Viewer):
             self.can_run
             and self.service is not None
             and self.service.allowed(self.tool)
-            and self._can_reuse(self.service, self._bind()[0])
-            and (hit := cached(key)) is not None
+            and (hit := self._cached(self.service, self._bind()[0])) is not None
         ):
             self._use(hit)
         else:
@@ -1373,8 +1403,10 @@ class Tool(_AutoRefresh, Viewer):
             else:
                 self._update_view()
 
-    def _can_reuse(self, service, args):
-        return self.approval != "always" and service.approval_rule(self.tool, args) is None
+    def _cached(self, service, args):
+        if self.approval == "always" or service.approval_rule(self.tool, args) is not None:
+            return None
+        return cached(service._cache_key(self.tool, args))
 
     async def _run(self, force: bool) -> ToolResult | None:
         service = self.service
@@ -1390,7 +1422,7 @@ class Tool(_AutoRefresh, Viewer):
         if missing:
             raise ToolRefused(f"Connect {', '.join(missing)}: an argument takes it.")
         key = self._call_key(args)
-        if not force and self._can_reuse(service, args) and (hit := cached(key)) is not None:
+        if not force and (hit := self._cached(service, args)) is not None:
             self._use(hit)
             return hit
         info = self._info()
@@ -1414,6 +1446,7 @@ class Tool(_AutoRefresh, Viewer):
             ctx = service.models.decision_context(
                 self._node_name(), self.cost_cap, self.tool, who="The tool"
             )
+        cache_key = service._cache_key(self.tool, args)
         started = time.monotonic()
         try:
             value = await service.call(self.tool, args, timeout=self.timeout, ctx=ctx)
@@ -1450,7 +1483,7 @@ class Tool(_AutoRefresh, Viewer):
         )
         if self._disposed or key != self.key():
             return None
-        remember(result)
+        remember(cache_key, result)
         self._use(result)
         return result
 

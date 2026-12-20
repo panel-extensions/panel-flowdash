@@ -3,6 +3,7 @@
 import asyncio
 import getpass
 
+import numpy as np
 import pandas as pd
 import param
 import pytest
@@ -193,12 +194,107 @@ def test_register_tool_adds_a_tool_every_session_offers():
     assert ToolService().info("greet") is None
 
 
-def test_the_cache_key_follows_the_tool_and_the_tables_contents():
+def test_the_stored_key_follows_the_tool_and_the_tables_contents():
     df = pd.DataFrame({"a": [1, 2]})
     key = call_key("count", {"data": df})
     assert key == call_key("count", {"data": df.copy()})
     assert key != call_key("count", {"data": df.assign(a=[1, 3])})
     assert key != call_key("other", {"data": df})
+
+
+@pytest.mark.parametrize("kind", ["array", "series", "polars"])
+async def test_large_inputs_run_in_each_editor(kind):
+    def middle(data):
+        return int(data[1000, 0] if kind == "polars" else data[1000])
+
+    tools = {"middle": NodeTool("middle", middle, "Middle")}
+    for number in (1, 2):
+        values = np.zeros(2001, dtype=int)
+        values[1000] = number
+        if kind == "series":
+            values = pd.Series(values)
+        elif kind == "polars":
+            values = pytest.importorskip("polars").DataFrame({"n": values})
+        editor, _, node = _editor(
+            _service(tools), tool="middle", arguments={"data": "{{ value }}"}
+        )
+        tool = _tool(editor, node)
+        tool.value = values
+        assert tool.result is None
+        assert (await tool.run()).value == number
+    assert not tool_node._CACHE
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pd.DataFrame({"n": [1]}),
+        pd.Timestamp("2026-01-01"),
+        np.float64(1.0),
+        (1, 2),
+        {1: "number"},
+        [float("nan")],
+        {"nested": [float("inf")]},
+    ],
+)
+async def test_non_json_inputs_never_share_even_when_equal(value):
+    calls = []
+
+    def count(data):
+        calls.append(data)
+        return len(calls)
+
+    for expected in (1, 2):
+        service = _service({"count": NodeTool("count", count, "Count")})
+        editor, _, node = _editor(service, arguments={"data": "{{ value }}"})
+        tool = _tool(editor, node)
+        tool.value = value
+        assert (await tool.run()).value == expected
+
+
+async def test_only_identical_ordered_json_arguments_share_between_editors():
+    calls = []
+
+    def count(**kwargs):
+        calls.append(kwargs)
+        return len(calls)
+
+    async def run(arguments, expected, *, hit=False):
+        service = _service({"count": NodeTool("count", count, "Count")})
+        editor, _, node = _editor(service, arguments=arguments)
+        tool = _tool(editor, node)
+        assert tool.result == (expected if hit else None)
+        assert (await tool.run()).value == expected
+
+    nested = {"a": None, "b": [True, 1, 2.5]}
+    await run({"name": "one", "data": [nested]}, 1)
+    await run({"name": "one", "data": [nested.copy()]}, 1, hit=True)
+    await run({"data": [nested], "name": "one"}, 2)
+    await run({"name": "one", "data": [dict(reversed(nested.items()))]}, 3)
+    await run({"name": "one", "data": [[["a", None], ["b", [True, 1, 2.5]]]]}, 4)
+    await run({"name": "two", "data": [nested]}, 5)
+
+
+async def test_context_tools_share_only_for_the_exact_tool_and_model_users():
+    calls = []
+
+    def who(ctx):
+        calls.append(ctx.person)
+        return len(calls)
+
+    async def run(user, person):
+        service = _service(
+            {"who": NodeTool("who", who, "Who")}, user=user, models=ModelService(user=person)
+        )
+        editor, _, node = _editor(service, tool="who", arguments={})
+        return (await _tool(editor, node).run()).value
+
+    assert await run("alice", "A") == 1
+    assert await run("alice", "A") == 1
+    assert await run("alice", "a") == 2
+    assert await run("alice ", "a") == 3
+    assert await run("alice ", None) == 4
+    assert await run("alice ", "") == 5
 
 
 async def test_running_publishes_the_table_and_audits_the_call(calls):
@@ -229,8 +325,10 @@ async def test_a_change_of_input_marks_the_result_stale_until_it_runs_again(call
     await tool.run()
     assert not tool.stale and list(tool.table["n"]) == [2]
     editor._component_instances[source].subtype = "All"
-    # The first call's result is cached, so going back reuses it without calling.
-    assert not tool.stale and len(calls.args) == 2
+    # A DataFrame has a stored key, but going back cannot retrieve it from the shared cache.
+    assert tool.stale and len(calls.args) == 2
+    await tool.run()
+    assert not tool.stale and list(tool.table["n"]) == [2, 1] and len(calls.args) == 3
 
 
 async def test_the_result_kind_picks_the_port_the_result_goes_to(calls):
@@ -243,13 +341,24 @@ async def test_the_result_kind_picks_the_port_the_result_goes_to(calls):
 
 
 async def test_running_again_calls_the_tool_even_with_a_cached_result(calls):
-    editor, _source, node = _editor(_service(_tools(calls)))
+    def size(kinds):
+        calls.args.append(kinds)
+        return len(kinds)
+
+    editor, source, node = _editor(
+        _service(_tools(calls, size=size)), tool="size", arguments={"kinds": "{{ data.kind }}"}
+    )
     tool = _tool(editor, node)
     await tool.run()
     await tool.run()
     assert len(calls.args) == 1
+    editor._component_instances[source].subtype = "a"
+    await tool.run()
+    assert tool.result == 2
+    editor._component_instances[source].subtype = "All"
+    assert not tool.stale and tool.result == 3 and len(calls.args) == 2
     await tool.run(force=True)
-    assert len(calls.args) == 2
+    assert len(calls.args) == 3
 
 
 async def test_on_change_runs_again_once_the_inputs_settle(calls, monkeypatch):
@@ -729,13 +838,14 @@ async def test_cache_hit_requires_run_rights_and_approval(calls, policy):
     rules = [ApprovalRule("count")] if policy == "rule" else []
     service = _service(_tools(calls), rules=rules)
     config = {"approval": "always"} if policy == "always" else {}
-    editor, _, node = _editor(service, **config)
+    editor, _, node = _editor(service, arguments={"data": "{{ data.kind }}"}, **config)
     tool = _tool(editor, node)
     editor.read_only = policy == "viewer"
     tool_node.remember(
+        service._cache_key(tool.tool, tool._bind()[0]),
         ToolResult(
             tool="count", key=tool.key(), kind="text", at="2026-12-06T10:00:00", value="cached"
-        )
+        ),
     )
     tool._check()
     assert tool._result is None
@@ -770,9 +880,10 @@ async def test_cached_mcp_results_are_not_shared_between_projects():
     first = node("project-a")
     key = first.key()
     tool_node.remember(
+        first.service._cache_key(first.tool, first.arguments),
         ToolResult(
             tool="mcp_db__query", key=key, kind="text", at="2026-12-06T10:00:00", value="a's rows"
-        )
+        ),
     )
     assert node("project-a", "bob").text == ""
     second = node("project-b")
