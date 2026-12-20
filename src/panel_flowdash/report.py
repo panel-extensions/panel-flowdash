@@ -1089,6 +1089,66 @@ def _quotable(column: t.Any) -> bool:
     return isinstance(column, str) and _KEY.fullmatch(column) is not None
 
 
+@dataclass(frozen=True)
+class TableSample:
+    """The first rows of a table and the column labels placeholders can name in it."""
+
+    #: The columns a placeholder can name, in the table's order.
+    quotable: list[str]
+    #: The other column labels, as the table has them.
+    others: list[t.Any]
+    #: How many rows the table has, None when that is unknown.
+    rows: int | None
+    #: The first rows, each holding the first quotable columns by label.
+    head: list[dict[str, t.Any]]
+
+
+def sample_table(value: t.Any, *, rows: int, columns: int) -> TableSample | None:
+    """Return the first *rows* rows of a table and what placeholders can name in it, None if it is no table.
+
+    Column labels stay as the table has them: only a text name of word
+    characters and dashes is quotable, so a column labelled ``1`` is listed
+    among the others and never looked up by its text. The rows hold the
+    first *columns* quotable columns. A lazy table is asked for those
+    columns and one row more than *rows*, so its row count is known only
+    when it reports its shape or has no more rows than that.
+    """
+    from panel_flowdash.queryable import queryable_frame
+
+    if _frame(value) or _nw_frame(value):
+        labels = list(value.columns)
+        quotable = [c for c in labels if _quotable(c)]
+        shown = quotable[:columns]
+        head = []
+        for i in range(min(rows, len(value))):
+            if _frame(value):
+                row = dict(zip(value.columns, value.iloc[i], strict=False))
+                head.append({c: row[c] for c in shown})
+            else:
+                head.append({c: value[c][i] for c in shown})
+        others = [c for c in labels if not _quotable(c)]
+        return TableSample(quotable, others, len(value), head)
+    q = _queryable(value)
+    if q is None:
+        return None
+    schema = q.schema()
+    labels = list(schema)
+    quotable = [c for c in labels if _quotable(c)]
+    others = [c for c in labels if not _quotable(c)]
+    shown = quotable[:columns]
+    if not shown:
+        return TableSample(quotable, others, None, [])
+    df = queryable_frame(q, columns=shown, limit=rows + 1, schema=schema)
+    shape = getattr(value, "shape", None)
+    if isinstance(shape, tuple) and len(shape) == 2 and isinstance(shape[0], int):
+        count = shape[0]
+    else:
+        count = len(df) if len(df) <= rows else None
+    present = [c for c in shown if c in df.columns]
+    head = [{c: df[c][i] for c in present} for i in range(min(rows, len(df)))]
+    return TableSample(quotable, others, count, head)
+
+
 def _table_cells(
     value: t.Any, lazy: bool = True
 ) -> tuple[list[str], int | None, dict[str, t.Any]] | None:
@@ -1097,37 +1157,13 @@ def _table_cells(
     A lazy table is asked for two rows only, so its count is known only when
     it has fewer; with ``lazy`` false it is not queried and offers nothing.
     """
-    from panel_flowdash.queryable import queryable_frame
-
-    if _frame(value) or _nw_frame(value):
-        names = [c for c in value.columns if _quotable(c)]
-        rows = len(value)
-        if not rows:
-            return names, rows, {}
-        if _frame(value):
-            row = dict(zip(value.columns, value.iloc[0], strict=False))
-            return names, rows, {c: _cell(row[c]) for c in names}
-        return names, rows, {c: _cell(value[c][0]) for c in names}
-    q = _queryable(value)
-    if q is None:
-        return None
-    if not lazy:
+    if not lazy and not (_frame(value) or _nw_frame(value)) and _queryable(value) is not None:
         return [], None, {}
-    names = [c for c in q.schema() if _quotable(c)]
-    if not names:
-        return names, None, {}
-    df = queryable_frame(q, columns=names[:_MAX_VALUE_COLUMNS], limit=2)
-    shape = getattr(value, "shape", None)
-    if isinstance(shape, tuple) and len(shape) == 2 and isinstance(shape[0], int):
-        rows = shape[0]
-    else:
-        rows = len(df) if len(df) < 2 else None
-    first = (
-        {c: _cell(df[c][0]) for c in names[:_MAX_VALUE_COLUMNS] if c in df.columns}
-        if len(df)
-        else {}
-    )
-    return names, rows, first
+    sample = sample_table(value, rows=1, columns=_MAX_VALUE_COLUMNS)
+    if sample is None:
+        return None
+    first = {c: _cell(cell) for c, cell in sample.head[0].items()} if sample.head else {}
+    return sample.quotable, sample.rows, first
 
 
 def _choices_of(

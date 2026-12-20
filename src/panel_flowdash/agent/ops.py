@@ -3490,20 +3490,21 @@ class DashboardOps:
         the nearest node upstream with data, following the input its
         :class:`~panel_flowdash.report.PlaceholderHint` names first.
         """
-        from .report_data import data_outputs, data_upstream, example
+        from .report_data import _Data
 
         if name not in self._report_ids():
             return ""
         hint = self.node_placeholder_hint(name)
         parts = []
-        if data_outputs(self, name):
-            parts.append(f"'{name}' has data placeholders can read, e.g. '{example(self, name)}'.")
+        data = _Data(self)
+        if data.outputs(name):
+            parts.append(f"'{name}' has data placeholders can read, e.g. '{data.example(name)}'.")
         else:
-            upstream = data_upstream(self, name, hint.upstream if hint is not None else None)
+            upstream = data.upstream(name, hint.upstream if hint is not None else None)
             if upstream is not None:
                 parts.append(
                     f"'{name}' has no data of its own; it reads '{upstream}', so read that "
-                    f"instead, e.g. '{example(self, upstream)}'."
+                    f"instead, e.g. '{data.example(upstream)}'."
                 )
         if hint is not None and hint.note:
             parts.append(hint.note)

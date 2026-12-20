@@ -289,3 +289,68 @@ class TestAnchors:
 def test_the_instructions_tell_the_story_rules():
     assert "Write a report as a story" in INSTRUCTIONS
     assert '"after": "<node>"' in INSTRUCTIONS
+
+
+class TestSampling:
+    @pytest.fixture
+    def fanned(self):
+        from .test_queryable import FLEET_PD, QueryableConsumer, QueryableSource, TrackingQueryable
+
+        editor = FlowDash(
+            {"T/source": QueryableSource, "T/view": QueryableConsumer},
+            include_builtin_components=False,
+            notifications=False,
+        )
+        editor.new_dashboard("Fleet")
+        source = editor.add_component("T/source")
+        query = TrackingQueryable(FLEET_PD)
+        editor._component_instances[source].data = query
+        for _ in range(6):
+            view = editor.add_component("T/view")
+            editor.connect(source, "data", view, "data")
+        editor.end_turn()
+        query.log.clear()
+        yield DashboardOps(editor), query, source
+        editor.dispose()
+
+    def test_a_shared_source_is_read_once_per_catalogue(self, fanned):
+        ops, query, source = fanned
+        text = report_catalogue(ops)
+        assert [call for call in query.log if call[0] == "to_frame"] == [("to_frame", 4)]
+        name = ops._names()[source]
+        assert text.count(f"reads its data from {name}") == 6
+        assert f"{name}.data: a table of more than 3 rows; e.g." in text
+        assert "a table of 3 rows" not in text
+        assert "TX | 2001 | 1\n" in text and "TX | 2010 | 3" in text and "CA |" not in text
+
+    def test_a_count_is_given_only_when_it_is_known(self, fanned):
+        from .test_queryable import FLEET_PD, TrackingQueryable
+
+        ops, _, source = fanned
+        name = ops._names()[source]
+        ops.editor._component_instances[source].data = TrackingQueryable(FLEET_PD.head(2))
+        assert f"{name}.data: a table of 2 rows;" in report_catalogue(ops)
+        ops.editor._component_instances[source].data = TrackingQueryable(FLEET_PD.head(3))
+        assert f"{name}.data: a table of 3 rows;" in report_catalogue(ops)
+
+    def test_numeric_column_labels_are_listed_not_looked_up(self, ops, monkeypatch):
+        table = pd.DataFrame({1: [3, 4], 2: [4, 5], "ok": [1, 2]})
+        monkeypatch.setattr(report_data, "output_value", lambda *a: table)
+        text = report_catalogue(ops)
+        assert "a table of 2 rows; e.g. {{ q.data.ok }}" in text
+        assert "columns placeholders cannot name (rename them in the query): 1, 2" in text
+        assert "    ok\n    1\n    2" in text
+        monkeypatch.setattr(report_data, "output_value", lambda *a: table[[1, 2]])
+        assert "no column a placeholder can name" in report_catalogue(ops)
+
+    def test_a_node_without_data_is_sampled_once(self, ops, monkeypatch):
+        calls = []
+        output_value = report_data.output_value
+
+        def counted(editor, name, port, *args):
+            calls.append((name, port))
+            return output_value(editor, name, port, *args)
+
+        monkeypatch.setattr(report_data, "output_value", counted)
+        report_catalogue(ops)
+        assert len(calls) == len(set(calls))

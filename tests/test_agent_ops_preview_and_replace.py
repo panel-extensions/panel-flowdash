@@ -410,3 +410,37 @@ async def test_an_output_skipping_its_value_is_not_a_failure(component):
     await asyncio.sleep(0.05)
     assert ops.preview()["nodes"]["p"]["status"] == "ok"
     editor.dispose()
+
+
+def test_preview_reads_samples_only_while_they_fit():
+    import pandas as pd
+
+    from .test_queryable import QueryableSource, TrackingQueryable
+
+    editor = FlowDash(
+        {"T/source": QueryableSource}, include_builtin_components=False, notifications=False
+    )
+    editor.new_dashboard("Wide")
+    ops = DashboardOps(editor)
+    queries = []
+    for i in range(12):
+        query = TrackingQueryable(pd.DataFrame({f"c{j}": range(5) for j in range(100)}))
+        source = editor.add_component("T/source", instance_id=f"s{i}")
+        editor._component_instances[source].data = query
+        queries.append(query)
+    editor.end_turn()
+    for query in queries:
+        query.log.clear()
+    report = ops.preview()
+    reads = [i for i, query in enumerate(queries) if ("to_frame", 5) in query.log]
+    sampled = [name for name, node in report["nodes"].items() if isinstance(node["outputs"], dict)]
+    assert len(report["nodes"]) == 12
+    assert all(node["status"] == "ok" for node in report["nodes"].values())
+    # The newest first, and one read past the last sample that fits.
+    kept = len(sampled)
+    assert 1 < kept < 12 and sampled == [f"s{i}" for i in range(12 - kept, 12)]
+    assert reads == list(range(11 - kept, 12))
+    assert len(json.dumps(report)) < 21_000
+    columns = report["nodes"]["s11"]["outputs"]["data"]
+    assert len(columns["columns"]) == 50 and columns["columns_not_shown"] == 50
+    editor.dispose()

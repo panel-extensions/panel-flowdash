@@ -492,7 +492,7 @@ class TestReaders:
 
     async def test_report_data_lists_a_converting_output_as_its_table(self):
         from panel_flowdash.agent.report_data import data_outputs
-        from panel_flowdash.report import _node_ids
+        from panel_flowdash.report import TableSample, _node_ids
 
         editor, ops = _readers()
         ids = _node_ids(editor)
@@ -500,7 +500,8 @@ class TestReaders:
         cell = next(name for name, iid in ids.items() if iid == "c1")
         assert [port for port, _ in data_outputs(ops, query)] == ["result"]
         [(port, rows)] = data_outputs(ops, cell)
-        assert port == "rows" and isinstance(rows, pd.DataFrame)
+        assert port == "rows" and isinstance(rows, TableSample)
+        assert rows.rows == 1 and rows.head == [{"total": 35}]
 
     async def test_the_agent_reads_and_connects_a_former_form(self):
         from panel_flowdash.report import _node_ids
