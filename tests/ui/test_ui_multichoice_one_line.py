@@ -153,12 +153,24 @@ def _count_is_visible(field):
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_the_label_covers_the_outline_behind_it(page, scheme):
-    # The notch fits the label's text and not the icon before it, so the label has its own backing.
+    # The notch fits the label's text and not the icon before it, so the label has its own backing,
+    # empty (label inside the field) and with picks (label shrunk onto the outline).
     row = _serve_report(page, scheme)
-    for name in ("Clients", "Client"):
+
+    def backing(name):
         label = row.locator("label").filter(has=page.get_by_text(name, exact=True)).first
-        background = label.evaluate("el => getComputedStyle(el).backgroundColor")
-        assert background not in ("rgba(0, 0, 0, 0)", "transparent"), name
+        return label.evaluate(
+            "el => { const s = getComputedStyle(el); return [s.backgroundColor, s.paddingLeft, s.paddingRight]; }"
+        )
+
+    for name in ("Clients", "Client"):
+        field = _field(row, name)
+        for picked in (False, True):
+            if picked:
+                _pick(page, field, CLIENTS[:2])
+            background, left, right = backing(name)
+            assert background not in ("rgba(0, 0, 0, 0)", "transparent"), (name, picked)
+            assert left == right == "4px", (name, picked)
 
 
 def test_form_chips_scroll_past_two_rows(page):
