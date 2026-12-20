@@ -61,7 +61,7 @@ def _data_uri(data: bytes, mime: str) -> str:
 
 
 def _render_svg(svg: bytes) -> bytes | None:
-    """Return *svg* rendered to PNG with whichever renderer is installed, else None."""
+    """Return *svg* rendered to PNG with vl-convert (the ``export`` extra), else None."""
     try:
         import vl_convert
         from PIL import Image
@@ -73,12 +73,6 @@ def _render_svg(svg: bytes) -> bytes | None:
         if side < _SVG_RENDER_WIDTH:
             png = vl_convert.svg_to_png(text, scale=_SVG_RENDER_WIDTH / side)
         return png
-    except Exception:
-        pass
-    try:
-        import cairosvg
-
-        return cairosvg.svg2png(bytestring=svg, output_width=_SVG_RENDER_WIDTH)
     except Exception:
         return None
 

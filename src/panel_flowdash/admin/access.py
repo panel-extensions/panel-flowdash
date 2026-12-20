@@ -18,12 +18,16 @@ without either prefix, as earlier versions wrote, is a local account.
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import os
 import secrets
+import tempfile
 import threading
+import time
 import typing as t
+from pathlib import Path
 
 import param
 
@@ -35,6 +39,8 @@ TOKEN_ENV = "FLOWDASH_ADMIN_TOKEN"
 
 _TOKEN: str | None = None
 _TOKEN_LOCK = threading.Lock()
+# Made when the server process starts, so the workers it forks (``--num-procs``) share it.
+_START = f"{os.getpid()}-{time.time_ns()}"
 
 
 def admin_token() -> str:
@@ -53,9 +59,10 @@ def admin_token() -> str:
 
 def reset_admin_token() -> None:
     """Forget the admin token, so the next `admin_token` makes a new one, as a restart does."""
-    global _TOKEN, _LINK_SHOWN, _USED, _ADDING
+    global _TOKEN, _LINK_SHOWN, _USED, _ADDING, _START
     with _TOKEN_LOCK:
         _TOKEN = None
+        _START = f"{os.getpid()}-{time.time_ns()}"
         _LINK_SHOWN = False
         _USED = False
         _ADDING = False
@@ -113,18 +120,41 @@ def check_token(candidate: t.Any) -> bool:
     if not isinstance(candidate, str) or not candidate:
         return False
     token = admin_token()
-    return hmac.compare_digest(candidate.encode(), token.encode()) and not _USED
+    return (
+        hmac.compare_digest(candidate.encode(), token.encode())
+        and not _USED
+        and not _used_marker(token).exists()
+    )
+
+
+def _used_marker(token: str) -> Path:
+    # The workers of one server share FLOWDASH_ADMIN_TOKEN, so the token is marked
+    # used in a file they all see; a restart starts afresh.
+    digest = hashlib.sha256(f"{_START}\0{token}".encode()).hexdigest()[:32]
+    return Path(tempfile.gettempdir()) / f"flowdash-admin-token-{digest}.used"
 
 
 def consume_token(candidate: t.Any) -> bool:
-    """Use the admin token: True the first time *candidate* is the token, False ever after."""
+    """Use the admin token: True the first time *candidate* is the token, False ever after.
+
+    Once means once for all the workers of a server, not once for each.
+    """
     global _USED
     if not check_token(candidate):
         return False
+    marker = _used_marker(admin_token())
     with _TOKEN_LOCK:
         if _USED:
             return False
         _USED = True
+        try:
+            fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            return False
+        except OSError:
+            # Without a shared temporary directory the token stays once per worker.
+            return True
+        os.close(fd)
     return True
 
 

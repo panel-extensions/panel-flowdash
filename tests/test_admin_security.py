@@ -564,3 +564,20 @@ def test_panel_serve_basic_auth_with_a_password_is_a_shared_password(tmp_path, m
         pn.config.basic_auth = None
         pn.config.cookie_secret = None
     assert not shared_password_sign_in()
+
+
+def test_the_admin_token_claims_once_across_the_servers_workers(monkeypatch, tmp_path):
+    monkeypatch.setattr(access.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setenv(access.TOKEN_ENV, "scripted-token")
+    access.reset_admin_token()
+    try:
+        assert access.consume_token("scripted-token")
+        # Another worker forked from the same server has its own, unused, state.
+        monkeypatch.setattr(access, "_USED", False)
+        assert not access.check_token("scripted-token")
+        assert not access.consume_token("scripted-token")
+        # A restart claims afresh.
+        access.reset_admin_token()
+        assert access.consume_token("scripted-token")
+    finally:
+        access.reset_admin_token()

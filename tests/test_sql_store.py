@@ -585,7 +585,14 @@ def test_the_project_files_url_reads_the_password_from_the_environment():
 
 
 @pytest.mark.parametrize(
-    "text", ["database: [1]\n", "database:\n  host: db\n", "database:\n  url: 3\n"]
+    "text",
+    [
+        "database: [1]\n",
+        "database:\n  host: db\n",
+        "database:\n  url: 3\n",
+        'database:\n  url: sqlite:///x.db\n  prefix: "fd; DROP TABLE users; --"\n',
+        "database:\n  url: sqlite:///x.db\n  prefix: 1fd_\n",
+    ],
 )
 def test_a_malformed_database_section_is_reported(text):
     with pytest.raises(ProjectError):
