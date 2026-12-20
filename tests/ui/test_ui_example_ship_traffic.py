@@ -87,3 +87,14 @@ def test_baltimore_dashboard_and_report(page, project):
     expect(report.get_by_text("AIS positions", exact=False).first).to_be_visible(timeout=30000)
     expect(report.get_by_text("{{")).to_have_count(0)
     assert not errors
+
+
+def test_the_basemap_follows_the_tile(page, project):
+    serve(page, project, "us-waters", 1440, False)
+    basemap = page.locator(".maplibregl-map").first
+    expect(basemap.locator("canvas.maplibregl-canvas")).to_be_visible(timeout=60000)
+    # A sidebar or drawer resizes the tile without a window resize event.
+    basemap.evaluate("el => { el.style.width = '320px' }")
+    expect(basemap.locator("canvas.maplibregl-canvas")).to_have_js_property(
+        "clientWidth", 320, timeout=10000
+    )

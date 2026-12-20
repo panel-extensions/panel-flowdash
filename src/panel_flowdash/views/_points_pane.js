@@ -21,16 +21,19 @@ function camera({longitude, latitude, zoom = 0, bearing = 0, pitch = 0} = {}) {
 export async function render({model, el}) {
   const cartesian = model._spec.views?.[0]?.['@@type'] === 'OrthographicView'
   if (!webgl2Available()) {
-    // The tile's WebGL guard explains it for geographic maps.
-    if (cartesian) el.textContent = 'Cartesian maps require WebGL 2.'
+    // The tile's WebGL guard only covers browsers without any WebGL.
+    el.textContent = 'Point maps require WebGL 2.'
     return
   }
   const deck = window.deck
   let removed = false
   let plot, basemap, zoomTimer
+  // MapLibre only follows window resizes, not the tile's: a sidebar or drawer moves it.
+  const resizer = new ResizeObserver(() => basemap?.resize())
   model.on('remove', () => {
     removed = true
     clearTimeout(zoomTimer)
+    resizer.disconnect()
     plot?.finalize()
     basemap?.remove()
   })
@@ -96,6 +99,7 @@ export async function render({model, el}) {
       container: el, style, interactive: false, attributionControl: {compact: true},
       ...camera(model._initial_view_state),
     })
+    resizer.observe(el)
   }
   // The scripting DeckGL class fails on the layer's function props, so draw with
   // a plain Deck on a canvas laid over the basemap.
