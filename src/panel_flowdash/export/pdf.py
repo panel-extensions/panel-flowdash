@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import concurrent.futures
+import threading
 
 from panel_flowdash.export.build import ExportUnavailable
 from panel_flowdash.export.document import ExportDocument
@@ -14,6 +16,18 @@ UNAVAILABLE = (
     "PDF export needs WeasyPrint (pip install 'panel-flowdash[pdf]') or Playwright with "
     "Chromium (pip install playwright, then playwright install chromium)."
 )
+BUSY = "Other PDF exports are running; try again in a minute."
+TOO_SLOW = "The PDF took too long to print."
+
+#: PDF exports printed at once in this process; each lays out the whole report or runs a
+#: browser, so many at once would exhaust the server's memory.
+MAX_CONCURRENT = 2
+#: Seconds an export waits for one of those slots, and Chromium may take to start, and
+#: then to load and print the page.
+SLOT_TIMEOUT = 30
+RENDER_TIMEOUT = 60
+
+_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT)
 
 
 def _weasyprint(page: str) -> bytes:
@@ -33,22 +47,29 @@ def _weasyprint(page: str) -> bytes:
 
 
 def _chromium(page: str) -> bytes:
-    from playwright.sync_api import sync_playwright
+    from playwright.async_api import async_playwright
 
-    def run() -> bytes:
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch()
+    async def render(browser) -> bytes:
+        context = await browser.new_context(java_script_enabled=False, offline=True)
+        tab = await context.new_page()
+        await tab.set_content(page, wait_until="load")
+        return await tab.pdf(format="A4", print_background=True, prefer_css_page_size=True)
+
+    async def run() -> bytes:
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch(timeout=RENDER_TIMEOUT * 1000)
             try:
-                context = browser.new_context(java_script_enabled=False, offline=True)
-                tab = context.new_page()
-                tab.set_content(page, wait_until="load")
-                return tab.pdf(format="A4", print_background=True, prefer_css_page_size=True)
+                # Playwright gives printing no timeout, so the whole render has one; closing
+                # the browser then ends the print and frees the export's slot.
+                return await asyncio.wait_for(render(browser), RENDER_TIMEOUT)
+            except TimeoutError:
+                raise ExportUnavailable(TOO_SLOW) from None
             finally:
-                browser.close()
+                await browser.close()
 
-    # Playwright's sync API refuses to run on a thread with an event loop, as a server's has.
+    # A server's thread already runs an event loop, so the render gets a thread of its own.
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-        return pool.submit(run).result()
+        return pool.submit(asyncio.run, run()).result()
 
 
 def available_engine() -> str | None:
@@ -73,6 +94,8 @@ def write_pdf(document: ExportDocument, engine: str | None = None) -> bytes:
     if engine not in ENGINES:
         raise ExportUnavailable(UNAVAILABLE)
     page = write_html(document)
+    if not _SLOTS.acquire(timeout=SLOT_TIMEOUT):
+        raise ExportUnavailable(BUSY)
     try:
         return _weasyprint(page) if engine == "weasyprint" else _chromium(page)
     except ImportError:
@@ -81,3 +104,5 @@ def write_pdf(document: ExportDocument, engine: str | None = None) -> bytes:
         if engine == "chromium" and "Executable doesn't exist" in str(exc):
             raise ExportUnavailable(UNAVAILABLE) from None
         raise
+    finally:
+        _SLOTS.release()

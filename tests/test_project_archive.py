@@ -720,6 +720,16 @@ class TestArchiveChecks:
         with pytest.raises(ArchiveError, match=r"manifest\.json in the archive is larger"):
             read_archive(data)
 
+    def test_project_file_size_is_bounded(self, dev, monkeypatch):
+        from panel_flowdash import project_archive
+
+        project, store, _ = dev
+        data = self._replace(export_project(project, store), "flowdash.yaml", b"title: x\n" * 4)
+        assert project_archive.MAX_PROJECT_FILE_BYTES < project_archive.MAX_ENTRY_BYTES
+        monkeypatch.setattr(project_archive, "MAX_PROJECT_FILE_BYTES", 16)
+        with pytest.raises(ArchiveError, match=r"flowdash\.yaml in the archive is larger"):
+            read_archive(data)
+
     def test_only_the_listed_files_are_read_and_large_ones_refused(self, dev, monkeypatch):
         from panel_flowdash import project_archive
 

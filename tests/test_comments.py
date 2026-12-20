@@ -3,6 +3,7 @@ import threading
 
 import pytest
 
+from panel_flowdash import comments as comments_module
 from panel_flowdash.asset_store import AssetStore, MemoryAssetStore
 from panel_flowdash.audit import AuditTrail
 from panel_flowdash.auth import Identity
@@ -365,3 +366,19 @@ def test_deleting_the_last_reply_under_a_deleted_comment_drops_the_thread(store,
     olga.delete(asset.asset_id, reply.id)
     assert olga.threads(asset.asset_id) == []
     assert store.load_comments(asset.asset_id)["comments"] == []
+
+
+def test_an_asset_keeps_at_most_max_comments(store, asset, monkeypatch):
+    monkeypatch.setattr(comments_module, "MAX_COMMENTS", 3)
+    olga = service(store, OWNER)
+    first = olga.add(asset.asset_id, "one")
+    two = olga.add(asset.asset_id, "two")
+    olga.add(asset.asset_id, "three", reply_to=first.id)
+    with pytest.raises(CommentError, match="the most it can keep"):
+        olga.add(asset.asset_id, "four")
+    with pytest.raises(CommentError, match="the most it can keep"):
+        olga.add(asset.asset_id, "four", reply_to=first.id)
+    assert len(decode_comments(store.load_comments(asset.asset_id))) == 3
+    # Deleting one makes room again.
+    olga.delete(asset.asset_id, two.id)
+    olga.add(asset.asset_id, "four")

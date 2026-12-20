@@ -49,6 +49,9 @@ ANCHOR_KINDS = ("node", "group", "answer")
 #: The longest comment, in characters.
 MAX_BODY = 5000
 
+#: The most comments, replies included, one asset keeps; all of them are stored together.
+MAX_COMMENTS = 1000
+
 # ``@ana``, ``@ana.lee`` or ``@field-ops``, not the middle of ``ana@example.com``.
 _MENTION = re.compile(r"(?<![\w@])@([A-Za-z0-9_][\w.\-]*[\w]|[A-Za-z0-9_])")
 
@@ -366,6 +369,11 @@ class Comments:
             if not self._access(model, document).write:
                 raise CommentError("You may not comment on this asset.")
             comments = decode_comments(document)
+            if len(comments) >= MAX_COMMENTS:
+                raise CommentError(
+                    f"This asset has {MAX_COMMENTS:,} comments, the most it can keep; "
+                    "delete old ones to add more."
+                )
             if reply_to is not None:
                 root = self._find(comments, reply_to)
                 if root.thread is not None:
@@ -596,6 +604,7 @@ def _asset(model: AssetModel) -> dict[str, t.Any]:
 __all__ = [
     "ANCHOR_KINDS",
     "MAX_BODY",
+    "MAX_COMMENTS",
     "Comment",
     "CommentAccess",
     "CommentError",
