@@ -956,13 +956,15 @@ class DataflowGraph:
 
         The output is converted to the type the input requires. A leading
         ``as`` step names the type instead, for an input that does not say;
-        other steps work on tables, so an edge with steps carries a table.
+        other steps work on tables, so an edge with steps carries a table,
+        a Queryable where the source converts to one so the steps push down
+        into it rather than fetching every row.
         """
         source_type, target_type = self._port_types(key)
         if steps and isinstance(steps[0], As):
             target_type, steps = steps[0].type, steps[1:]
         elif steps:
-            target_type = "DataFrame"
+            target_type = "Queryable"
         chain = conversion(source_type, target_type)
         return chain or [], steps
 

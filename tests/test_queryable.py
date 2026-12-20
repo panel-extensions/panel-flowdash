@@ -783,14 +783,16 @@ class TestPortDelivery:
         assert columns_of(q) == [("state", "string"), ("mw", "number")]
         assert columns_of(q, "Queryable") == [("state", "string"), ("mw", "number")]
 
+        def run(step):
+            return to_pandas_frame(apply_transform([step], q))
+
         assert list(apply_transform([Column(column="mw")], q)) == [1.0, 3.0]
-        assert len(apply_transform([Head(n=1)], q)) == 1
-        assert list(
-            apply_transform([Filter(column="state", comparison="==", value="TX")], q)["mw"]
-        ) == [1.0]
-        assert list(apply_transform([Sort(column="mw", ascending=False)], q)["mw"]) == [3.0, 1.0]
-        grouped = apply_transform([Group(by="state", column="mw", how="sum")], q)
-        assert set(grouped["state"]) == {"TX", "OK"}
+        assert len(run(Head(n=1))) == 1
+        filtered = apply_transform([Filter(column="state", comparison="==", value="TX")], q)
+        assert isinstance(filtered, TrackingQueryable)
+        assert list(to_pandas_frame(filtered)["mw"]) == [1.0]
+        assert list(run(Sort(column="mw", ascending=False))["mw"]) == [3.0, 1.0]
+        assert set(run(Group(by="state", column="mw", how="sum"))["state"]) == {"TX", "OK"}
 
     def test_preview_and_sample_value_limit_queryable(self):
         from panel_flowdash.agent.preview import sample_value
