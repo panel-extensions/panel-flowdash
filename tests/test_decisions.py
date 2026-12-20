@@ -3,6 +3,7 @@
 import asyncio
 import getpass
 import json
+from types import SimpleNamespace
 
 import pandas as pd
 import param
@@ -975,6 +976,100 @@ def test_an_answers_key_covers_the_instructions_and_whom_it_is_for():
     )
     assert key != decisions.answer_key(question, "m", "model", "row", "Answer no.")
     assert key != decisions.answer_key(question, "m", "model", "row", scope='["bob", "d1"]')
+
+
+@pytest.mark.parametrize("per_row", [True, False])
+async def test_decisions_follow_the_configured_endpoint_but_not_its_credentials(
+    per_row, monkeypatch
+):
+    calls = []
+    entry = ModelEntry("openrouter:luna", label="Luna")
+    config = {"base_url": "https://first.example/v1", "api_key": "${FIRST_KEY}"}
+    service = ModelService(entries={entry.id: entry}, ai={"providers": {"openrouter": config}})
+    monkeypatch.setattr(service, "model", lambda _: FunctionModel(_structured(calls)))
+    editor, _, node = _editor(service, question="Plausible?", per_row=per_row)
+    model = _i(editor, node)
+    await model.regenerate()
+    first = model.decision.key
+
+    config["base_url"] = "https://second.example/v1"
+    await model.regenerate()
+    assert len(calls) == 2
+    assert model.decision.key == model.key() != first
+
+    config.update(base_url="https://first.example/v1", api_key="${ROTATED_KEY}")
+    await model.regenerate()
+    assert model.decision.key == first
+    assert len(calls) == 2
+
+
+def test_decisions_use_the_endpoint_of_a_model_supplied_in_code():
+    backend = SimpleNamespace(base_url="https://first.example/v1")
+    client = SimpleNamespace(system="openai", model_name="luna", provider=backend)
+    entry = ModelEntry("custom:luna", label="Luna", model=client)
+    service = ModelService(entries={entry.id: entry})
+    editor, _, node = _editor(service, question="Plausible?")
+    model = _i(editor, node)
+    first = model.key()
+    backend.base_url = "https://second.example/v1"
+    assert model.key() != first
+
+
+async def test_a_failed_endpoint_change_does_not_leave_the_old_decision_on_the_gate():
+    provider = Provider()
+    provider.base_url = "https://first.example/v1"
+    editor, _, node = _editor(_service(provider), question="Plausible?", per_row=True)
+    model = _i(editor, node)
+    await model.regenerate()
+    assert model.table is not None
+
+    provider.base_url = "https://second.example/v1"
+    model.row_cap = 2
+    assert await model.regenerate() is None
+    assert model.stale and model.table is None
+    assert model.decision.error
+
+
+@pytest.mark.parametrize("spec", ["openrouter:luna", {"id": "openrouter:luna"}])
+def test_decision_keys_follow_the_providers_model_instead_of_the_node_model(spec):
+    provider = Provider()
+    provider.model = spec
+    config = {"base_url": "https://first.example/v1"}
+    service = _service(provider)
+    service.ai = {"providers": {"openrouter": config}}
+    editor, _, node = _editor(service, question="Plausible?")
+    model = _i(editor, node)
+    first = model.key()
+    config["base_url"] = "https://second.example/v1"
+    assert model.key() != first
+
+
+@pytest.mark.parametrize("per_row", [True, False])
+async def test_same_label_decision_providers_do_not_share_stored_answers(per_row):
+    first, second = Provider(), Provider()
+    first.cache_identity = ("openrouter", "https://first.example/v1", "luna")
+    second.cache_identity = ("openrouter", "https://second.example/v1", "luna")
+    editor, _, node = _editor(_service(first), question="Plausible?", per_row=per_row)
+    await _i(editor, node).regenerate()
+    stored = _i(editor, node).output
+
+    other, _, other_node = _editor(
+        _service(second), question="Plausible?", per_row=per_row, output=stored
+    )
+    model = _i(other, other_node)
+    assert model.stale and model.decision is None
+    await model.regenerate()
+    assert len(second.requests) == 1
+    assert model.decision.key != stored["key"]
+
+    second.label = "Renamed"
+    url = "https://user:pass@second.example/v1/?key=abc#def"
+    second.cache_identity = ("openrouter", url, "luna")
+    assert model.key() == model.decision.key
+    second.cache_identity = ("openrouter", url, "sol")
+    assert model.key() != model.decision.key
+    second.cache_identity = ("openai", url, "luna")
+    assert model.key() != model.decision.key
 
 
 @pytest.mark.parametrize("per_row", [True, False])

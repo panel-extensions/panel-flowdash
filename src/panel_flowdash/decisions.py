@@ -31,8 +31,9 @@ import typing as t
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
+from urllib.parse import urlsplit
 
-from panel_flowdash.ai import check_cost
+from panel_flowdash.ai import check_cost, provider_config, provider_name
 
 if t.TYPE_CHECKING:
     from panel_flowdash.model_node import ModelService
@@ -300,7 +301,9 @@ class DecisionContext:
 #: second argument is also given a :class:`DecisionContext` to report its
 #: model calls through (see :func:`takes_context`). Set ``label`` on it to
 #: name it in captions, and ``calibrated = False`` if its probabilities are
-#: not calibrated.
+#: not calibrated. A provider with its own endpoint can expose
+#: ``cache_identity`` as a non-secret (provider name, base URL, model id)
+#: tuple. Use a property if the endpoint can change between calls.
 DecisionProvider = Callable[..., "Sequence[Answer | Mapping] | Awaitable[Sequence]"]
 
 
@@ -329,6 +332,66 @@ _POSITIONAL = (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_O
 def provider_label(provider: t.Any) -> str:
     """Return the name a provider is shown with."""
     return str(getattr(provider, "label", None) or "Decision model")
+
+
+def _decision_endpoint(
+    service: ModelService, model_id: str | None
+) -> tuple[str | None, str | None, str | None]:
+    provider = service.decision_provider
+    if provider is None:
+        entry = service.entries.get(model_id or "")
+        client = entry.model if entry is not None else None
+        if client is None:
+            name = provider_name(model_id or "")
+            return name, provider_config(service.ai, name).get("base_url"), model_id
+        # A supplied client bypasses the project's provider configuration.
+        if isinstance(client, str):
+            return provider_name(client), None, client
+        backend = getattr(client, "provider", None)
+        base_url = getattr(backend, "base_url", None) or getattr(client, "base_url", None)
+        return (
+            getattr(client, "system", entry.provider),
+            base_url,
+            getattr(client, "model_name", model_id),
+        )
+
+    if (identity := getattr(provider, "cache_identity", None)) is not None:
+        return identity
+    # A decision provider can name a different project model from the node's.
+    spec = getattr(provider, "model", None)
+    if isinstance(spec, Mapping):
+        model = spec.get("id")
+    elif isinstance(spec, str):
+        model = spec
+    else:
+        model = getattr(spec, "id", None) or getattr(spec, "model_name", None)
+    if not isinstance(model, str):
+        model = getattr(provider, "model_id", None)
+    name = getattr(provider, "provider", None)
+    if not isinstance(name, str):
+        name = provider_name(model or model_id or "")
+    base_url = getattr(provider, "base_url", None) or getattr(spec, "base_url", None)
+    return name, base_url or provider_config(service.ai, name).get("base_url"), model
+
+
+def decision_identity(service: ModelService, model_id: str | None) -> str:
+    """Identify the endpoint before a cache lookup, without building a client or resolving a key."""
+    name, base_url, model = _decision_endpoint(service, model_id)
+    endpoint = None
+    if base_url:
+        url = urlsplit(base_url)
+        endpoint = (url.scheme, url.netloc.rsplit("@", 1)[-1], url.path.rstrip("/"))
+    provider = service.decision_provider
+    if provider is None:
+        # The node key already covers a provider-qualified model id at its default endpoint.
+        if not endpoint and model == model_id:
+            return "model"
+        return json.dumps(("model", name, endpoint, model))
+    kind = provider if inspect.isroutine(provider) else type(provider)
+    # Keep differently labelled instances of an opaque callable separate too.
+    if model is None and endpoint is None:
+        return json.dumps((kind.__module__, kind.__qualname__, name, provider_label(provider)))
+    return json.dumps((kind.__module__, kind.__qualname__, name, endpoint, model))
 
 
 def provider_calibrated(provider: t.Any) -> bool:

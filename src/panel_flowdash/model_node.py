@@ -68,6 +68,7 @@ from panel_flowdash.decisions import (
     call_provider,
     column_clash,
     decision_columns,
+    decision_identity,
     llm_decide,
     provider_calibrated,
     provider_label,
@@ -1135,11 +1136,6 @@ class Model(_AutoRefresh, Viewer):
         service = self.service
         return service.decision_provider if service is not None else None
 
-    def _decider(self) -> str:
-        """Return what answers this node's decisions: its provider's name, or the model."""
-        provider = self._provider()
-        return provider_label(provider) if provider is not None else "model"
-
     def _prepare(self) -> _Plan | None:
         """Return the cache key, message and model of a run on the current inputs, None without inputs."""
         inputs = self._inputs()
@@ -1152,7 +1148,7 @@ class Model(_AutoRefresh, Viewer):
             message = build_message(self.prompt, inputs, self.sharing, mask)
             return _Plan(cache_key(self.mode, model_id, message), message, model_id)
         question = self._question()
-        decider = self._decider()
+        decider = decision_identity(service, model_id) if service is not None else "model"
         scope = service.decision_scope() if service is not None else ""
         if not self.per_row:
             message = build_message(self.question, inputs, self.sharing, mask)
@@ -1219,11 +1215,16 @@ class Model(_AutoRefresh, Viewer):
         if hasattr(self, "_view"):
             self._update_view()
 
-    def _check_inputs(self):
+    def _prepare_inputs(self) -> _Plan | None:
+        # An endpoint can change between runs without triggering a parameter watch.
         self._cancel_pending()
         self._prepared = prepared = self._prepare()
         if self.decision is not None and (prepared is None or self.decision.key != prepared.key):
-            self.param.update(decision=None, table=None)
+            self.param.update(decision=None, table=None, stale=self._result is not None)
+        return prepared
+
+    def _check_inputs(self):
+        prepared = self._prepare_inputs()
         self._estimate = None
         self._pending_rows = None
         if prepared is None:
@@ -1400,8 +1401,7 @@ class Model(_AutoRefresh, Viewer):
         """
         if self._calling or self._disposed:
             return None
-        self._cancel_pending()
-        prepared = self._prepare()
+        prepared = self._prepare_inputs()
         if prepared is not None:
             hit = cached(prepared.key, self._cache_scope())
             if hit is not None:
