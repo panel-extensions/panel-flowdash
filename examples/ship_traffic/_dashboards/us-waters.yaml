@@ -1,0 +1,110 @@
+flowdash: 1
+title: Every ship in US waters
+settings:
+  description: Every AIS position US receivers logged, coloured by vessel type. Draw a box or lasso on the map, or brush a chart, to see who was there.
+  tile_titles: false
+  tile_cards: true
+  header_layout: compact
+groups:
+  traffic: {label: Traffic}
+nodes:
+  ais:
+    component: Sources/ais
+    position: [0, 200]
+  positions_count:
+    component: Widgets/KPI
+    position: [400, 0]
+    config: {label: Positions, caption: AIS reports, column: vessel_id, aggregation: count, format: ',.0f', delta: none}
+  vessels_count:
+    component: Widgets/KPI
+    position: [400, 150]
+    config: {label: Vessels, caption: Distinct transmitters, column: vessel_id, aggregation: nunique, format: ',.0f', delta: none}
+  under_way:
+    component: Widgets/KPI
+    position: [400, 300]
+    config: {label: Under way, caption: Positions at 1 knot or more, column: under_way, aggregation: mean, format: .0%, delta: none}
+  map:
+    component: Views/DeckGL
+    group: traffic
+    position: [830, 0]
+    config:
+      spec:
+        initialViewState: {longitude: -96, latitude: 36.5, zoom: 3.1}
+        layers:
+          - '@@type': DatashaderLayer
+            getPosition: '@@=[lon, lat]'
+            category: vessel
+            selectionFields: [speed, date]
+  types:
+    component: Views/VegaLite
+    group: traffic
+    position: [830, 300]
+    config:
+      spec:
+        title: {text: Positions by vessel type, anchor: start}
+        params:
+          - name: pick
+            select: {type: point, fields: [vessel]}
+        mark: {type: bar, tooltip: true}
+        encoding:
+          y: {field: vessel, type: nominal, sort: -x, axis: {title: null}}
+          x: {aggregate: count, type: quantitative, title: Positions}
+          opacity:
+            condition: {param: pick, value: 1}
+            value: 0.35
+  speed:
+    component: Views/VegaLite
+    group: traffic
+    position: [1240, 0]
+    config:
+      spec:
+        title: {text: Speed of ships under way, subtitle: Knots over ground, anchor: start}
+        params:
+          - name: brush
+            select: {type: interval, encodings: [x]}
+        mark: {type: bar, tooltip: true}
+        encoding:
+          x: {field: speed, bin: {step: 1}, type: quantitative, title: Knots}
+          y: {aggregate: count, type: quantitative, title: Positions}
+  days:
+    component: Views/VegaLite
+    group: traffic
+    position: [1240, 300]
+    config:
+      spec:
+        title: {text: Positions per day, anchor: start}
+        params:
+          - name: brush
+            select: {type: interval, encodings: [x]}
+        mark: {type: bar, tooltip: true}
+        encoding:
+          x: {field: date, type: temporal, title: null, axis: {format: '%d %b'}}
+          y: {aggregate: count, type: quantitative, title: Positions}
+edges:
+  - {from: ais.positions, to: positions_count.data}
+  - {from: ais.positions, to: vessels_count.data}
+  - {from: ais.positions, to: under_way.data}
+  - {from: ais.positions, to: map.data}
+  - {from: ais.positions, to: types.data}
+  - {from: ais.positions, to: speed.data}
+  - {from: ais.positions, to: days.data}
+layout:
+  tiles:
+    - {node: positions_count, width: 33.33, height: 110}
+    - {node: vessels_count, width: 33.33, height: 110}
+    - {node: under_way, width: 33.34, height: 110}
+    - {node: map, width: 65, height: 520}
+    - {node: types, width: 35, height: 520}
+    - {node: speed, width: 50, height: 240}
+    - {node: days, width: 50, height: 240}
+    - {node: ais, visible: false}
+  reference_width: 1200
+  responsive:
+    xs:
+      - {node: positions_count, width: 50, height: 110}
+      - {node: vessels_count, width: 50, height: 110}
+      - {node: under_way, width: 100, height: 110}
+      - {node: map, width: 100, height: 380}
+      - {node: types, width: 100, height: 260}
+      - {node: speed, width: 100, height: 260}
+      - {node: days, width: 100, height: 220}
