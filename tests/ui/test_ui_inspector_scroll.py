@@ -27,7 +27,7 @@ ROWS = pd.DataFrame({"name": [f"Row {i}" for i in range(40)], "value": range(40)
     page=False,
     component=True,
     title="Tall",
-    provides=[{"key": "table", "type": "dataframe"}],
+    provides=[{"key": "table", "type": "dataframe"}, {"key": "more", "type": "dataframe"}],
 )
 class Tall(Viewer):
     """A component whose settings and data are taller than the inspector."""
@@ -47,6 +47,11 @@ class Tall(Viewer):
 
     @param.output(param.DataFrame)
     def table(self):
+        return ROWS
+
+    # One 15-row preview just fits the Data tab at 700px; two overflow it by far more than a margin.
+    @param.output(param.DataFrame)
+    def more(self):
         return ROWS
 
     def __panel__(self):
@@ -101,7 +106,7 @@ def test_a_tab_scrolls_inside_itself_under_the_header_and_tabs(page, width, wide
         _tab(page, name).click()
         expect(_tab(page, name)).to_have_attribute("aria-selected", "true")
         if name == "Data":
-            expect(sidecar.locator(".fd-data-table")).to_be_visible(timeout=TIMEOUT)
+            expect(sidecar.locator(".fd-data-table").last).to_be_visible(timeout=TIMEOUT)
         # The last thing in the tab, below the header's own fields, moves when the tab scrolls.
         block = sidecar.locator(".fd-data-table, input").last
         top = block.bounding_box()["y"]
