@@ -1219,8 +1219,13 @@ class Model(_AutoRefresh, Viewer):
         # An endpoint can change between runs without triggering a parameter watch.
         self._cancel_pending()
         self._prepared = prepared = self._prepare()
+        stale = (
+            prepared is not None and self._result is not None and self._result.key != prepared.key
+        )
         if self.decision is not None and (prepared is None or self.decision.key != prepared.key):
-            self.param.update(decision=None, table=None, stale=self._result is not None)
+            self.param.update(decision=None, table=None, stale=stale)
+        elif stale and not self.stale:
+            self.stale = True
         return prepared
 
     def _check_inputs(self):

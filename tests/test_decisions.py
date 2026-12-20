@@ -12,6 +12,7 @@ from panel.viewable import Viewer
 
 pytest.importorskip("pydantic_ai")
 
+from httpx import URL
 from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 
@@ -992,7 +993,12 @@ async def test_decisions_follow_the_configured_endpoint_but_not_its_credentials(
     await model.regenerate()
     first = model.decision.key
 
-    config["base_url"] = "https://second.example/v1"
+    config = {"base_url": "https://second.example/v1"}
+    other = ModelService(entries={entry.id: entry}, ai={"providers": {"openrouter": config}})
+    monkeypatch.setattr(other, "model", lambda _: FunctionModel(_structured(calls)))
+    editor, _, node = _editor(other, question="Plausible?", per_row=per_row, output=model.output)
+    model = _i(editor, node)
+    assert model.stale and model.decision is None
     await model.regenerate()
     assert len(calls) == 2
     assert model.decision.key == model.key() != first
@@ -1004,24 +1010,139 @@ async def test_decisions_follow_the_configured_endpoint_but_not_its_credentials(
 
 
 def test_decisions_use_the_endpoint_of_a_model_supplied_in_code():
-    backend = SimpleNamespace(base_url="https://first.example/v1")
-    client = SimpleNamespace(system="openai", model_name="luna", provider=backend)
-    entry = ModelEntry("custom:luna", label="Luna", model=client)
-    service = ModelService(entries={entry.id: entry})
-    editor, _, node = _editor(service, question="Plausible?")
+    pytest.importorskip("openai")
+    from pydantic_ai.models.openai import OpenAIChatModel
+    from pydantic_ai.providers.openai import OpenAIProvider
+
+    def key(url):
+        backend = OpenAIProvider(base_url=url, api_key="unused")
+        client = OpenAIChatModel("luna", provider=backend)
+        entry = ModelEntry("custom:luna", label="Luna", model=client)
+        service = ModelService(entries={entry.id: entry})
+        editor, _, node = _editor(service, question="Plausible?")
+        return _i(editor, node).key()
+
+    assert key("https://first.example/v1") != key("https://second.example/v1")
+
+
+def test_unqualified_model_ids_do_not_hide_the_client_system():
+    def identity(system):
+        client = SimpleNamespace(system=system, model_name="luna")
+        service = ModelService(entries={"luna": ModelEntry("luna", model=client)})
+        return decisions.decision_identity(service, "luna")
+
+    assert identity("openai") != identity("anthropic")
+
+
+@pytest.mark.parametrize("url", [None, "https://shared.example/v1"])
+def test_opaque_providers_keep_their_labels_independently_of_the_chat_endpoint(url):
+    provider = Provider()
+    provider.base_url = url
+    config = {"base_url": "http://127.0.0.1:11434"}
+    service = ModelService(decision_provider=provider, ai={"providers": {"ollama": config}})
+    provider.label = "Staging"
+    first = decisions.decision_identity(service, "ollama:llama3")
+    other = Provider()
+    other.label = "Prod"
+    other.base_url = url
+    service.decision_provider = other
+    assert decisions.decision_identity(service, "ollama:llama3") != first
+    other.label = "Staging"
+    config["base_url"] = "http://localhost:11435"
+    assert decisions.decision_identity(service, "ollama:llama3") == first
+
+
+def test_an_explicit_provider_identity_never_depends_on_its_label():
+    provider = Provider()
+    provider.cache_identity = ("typesafe", None, None)
+    service = _service(provider)
+    first = decisions.decision_identity(service, None)
+    provider.label = "Renamed"
+    assert decisions.decision_identity(service, None) == first
+
+
+@pytest.mark.parametrize("identity", ["abc", ("short",), 42])
+def test_invalid_provider_metadata_falls_back_to_the_label(identity):
+    provider = Provider()
+    service = _service(provider)
+    first = decisions.decision_identity(service, None)
+    provider.cache_identity = identity
+    provider.model_id = 42
+    assert decisions.decision_identity(service, None) == first
+
+
+def test_a_provider_model_mapping_can_supply_its_own_endpoint():
+    provider = Provider()
+    provider.model = {"id": "openai:luna", "base_url": URL("https://first.example/v1")}
+    service = _service(provider)
+    first = decisions.decision_identity(service, None)
+    provider.model["base_url"] = URL("https://second.example/v1")
+    assert decisions.decision_identity(service, None) != first
+
+
+@pytest.mark.parametrize("scheme", ["https://", ""])
+def test_decision_identity_excludes_credentials_and_normalizes_hosts(scheme):
+    config = {"base_url": f"{scheme}first.example/v1", "api_key": "private-key"}
+    service = ModelService(ai={"providers": {"openai": config}})
+    first = decisions.decision_identity(service, "openai:luna")
+    config["base_url"] = f" {scheme}user:secret@FIRST.example/v1/?key=abc#frag "
+    identity = decisions.decision_identity(service, "openai:luna")
+    for value in ("private-key", "user", "secret", "key=abc", "frag"):
+        assert value not in identity
+    assert identity == first
+
+
+def test_ollama_decisions_use_the_same_v1_path_as_the_client():
+    config = {"base_url": "http://127.0.0.1:11434"}
+    service = ModelService(ai={"providers": {"ollama": config}})
+    first = decisions.decision_identity(service, "ollama:llama3")
+    config["base_url"] += "/v1/"
+    assert decisions.decision_identity(service, "ollama:llama3") == first
+
+
+async def test_disconnecting_the_input_does_not_signal_a_stale_decision():
+    editor, source, node = _editor(_service(Provider()), question="Plausible?")
     model = _i(editor, node)
-    first = model.key()
-    backend.base_url = "https://second.example/v1"
-    assert model.key() != first
+    await model.regenerate()
+    changes = []
+    model.param.watch(lambda event: changes.append(event.new), "stale")
+    editor.disconnect(source, "rows", node, "data")
+    assert model.decision is None and not model.stale
+    assert changes == []
 
 
-async def test_a_failed_endpoint_change_does_not_leave_the_old_decision_on_the_gate():
+async def test_a_failed_endpoint_change_closes_the_gate(monkeypatch):
+    provider = Provider()
+    service = _service(provider)
+    editor, source, node = _editor(service, question="Plausible?")
+    gate, _, _ = _gated(editor, source, node)
+    model = _i(editor, node)
+    await model.regenerate()
+    assert _i(editor, gate).state == "open"
+
+    provider.base_url = "https://second.example/v1"
+    monkeypatch.setattr(service, "plan", lambda _: (None, "Unavailable"))
+    assert await model.regenerate() is None
+    assert model.stale and model.decision.error == "Unavailable"
+    assert _i(editor, gate).state == "closed"
+
+
+@pytest.mark.parametrize("published", [True, False])
+async def test_a_failed_endpoint_change_publishes_the_error_instead_of_old_rows(published):
     provider = Provider()
     provider.base_url = "https://first.example/v1"
     editor, _, node = _editor(_service(provider), question="Plausible?", per_row=True)
     model = _i(editor, node)
     await model.regenerate()
     assert model.table is not None
+    if not published:
+        stored = dict(model.output)
+        del stored["decision"]
+        editor, _, node = _editor(
+            _service(provider), question="Plausible?", per_row=True, output=stored
+        )
+        model = _i(editor, node)
+        assert model.decision is None and not model.stale
 
     provider.base_url = "https://second.example/v1"
     model.row_cap = 2
