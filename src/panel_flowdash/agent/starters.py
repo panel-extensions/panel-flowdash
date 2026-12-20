@@ -82,12 +82,12 @@ def data_tables(editor) -> list[str]:
     the person picks a table, so it is left out. Nothing is imported or
     loaded.
     """
-    from panel_flowdash import web_tables
     from panel_flowdash.ui.palette import editor_presets, palette_entry
+    from panel_flowdash.web_tables.source import WebTable
 
     titles: list[str] = []
     for component_id, entry in editor._component_entries.items():
-        if component_id == web_tables.COMPONENT or not editor._component_offered(component_id):
+        if entry.app is WebTable or not editor._component_offered(component_id):
             continue
         base = palette_entry(entry, editor._component_specs.get(component_id))
         if base.role != "source":
