@@ -219,7 +219,7 @@ class TestRenderMarkdown:
         assert '<a href="#top">up</a>' in rendered
 
     def test_values_fill_image_alt_text(self):
-        rendered = render_markdown("![{{ value.secret }}](https://example.com/a.png)", self.VALUE)
+        rendered = render_markdown("![{{ value.secret }}](/assets/a.png)", self.VALUE)
         assert 'alt="hunter2"' in rendered
 
 

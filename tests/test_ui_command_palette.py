@@ -596,7 +596,8 @@ class TestShortcuts:
         assert not editor.editable
 
     async def test_shortcuts_need_a_dashboard(self, app):
-        app._show_edit_mode()
+        # The app keeps a session without a dashboard read-only, so edit mode is entered directly.
+        app._editor.editable = True
         app._command_palette.run("shortcut:view")
         app._command_palette.run("shortcut:save")
         assert app._editor.editable

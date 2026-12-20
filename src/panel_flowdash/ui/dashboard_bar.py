@@ -223,6 +223,7 @@ _PERIODS = [
     ("Every 15 min", 900),
     ("Every hour", 3600),
 ]
+_ALLOWED_PERIODS = frozenset(period for _, period in _PERIODS)
 
 
 def format_period(seconds: float) -> str:
@@ -993,7 +994,7 @@ class DashboardBar(Viewer):
         if not editor.editable:
             if not editor.read_only:
                 rest = [_DOWNLOAD, _DOWNLOAD_YAML, _SETTINGS]
-        else:
+        elif not editor.read_only:
             rest = [_DOWNLOAD, _DOWNLOAD_YAML, _IMPORT]
             if (
                 dashboard is not None
@@ -1018,9 +1019,23 @@ class DashboardBar(Viewer):
             items.extend(section)
         return items
 
+    def _offered_actions(self) -> set[str]:
+        """Return the actions the overflow menu offers now, the only ones it runs."""
+        actions = set()
+        pending = list(self._overflow_items())
+        while pending:
+            item = pending.pop()
+            if isinstance(item, dict):
+                if "action" in item:
+                    actions.add(item["action"])
+                pending.extend(item.get("items") or [])
+        return actions
+
     def _on_overflow(self, item):
         action = item.get("action") if isinstance(item, dict) else None
-        if action is None:
+        # The page can send any action, e.g. Clear or Download for a viewer,
+        # so only those the menu offers this session are run.
+        if action is None or action not in self._offered_actions():
             return
         kind, _, value = action.partition(":")
         if kind == "mode":
@@ -1118,11 +1133,11 @@ class DashboardBar(Viewer):
         self._sync_sibling_chip()
         self.health_popover.sync()
         self._sync_lead()
-        # The hidden download button rides along with the actions, which are always rendered.
-        actions = [
-            *(self._edit_actions() if editing else self._view_actions()),
-            self.download_button,
-        ]
+        # The hidden download button rides along with the actions, which are always
+        # rendered; a viewer, who may not download, gets none.
+        actions = [*(self._edit_actions() if editing else self._view_actions())]
+        if not editor.read_only:
+            actions.append(self.download_button)
         if list(self._actions) != actions:
             self._actions[:] = actions
         self._sync_overflow()
@@ -1318,12 +1333,13 @@ class DashboardBar(Viewer):
 
     def _on_period_chosen(self, item):
         """Set the auto-refresh period for this session, without marking the dashboard changed."""
-        if not isinstance(item, dict) or "period" not in item:
+        period = item.get("period") if isinstance(item, dict) else None
+        if isinstance(period, bool) or period not in _ALLOWED_PERIODS:
             return
         editor = self.editor
         editor._loading_settings = True
         try:
-            editor.settings.refresh_period = item["period"]
+            editor.settings.refresh_period = int(period)
         finally:
             editor._loading_settings = False
 
@@ -1466,7 +1482,12 @@ class DashboardBar(Viewer):
         editor.dirty = False
 
     def download(self, extension: str = "json"):
-        """Send the canvas to the browser as a dashboard file, JSON or YAML."""
+        """Send the canvas to the browser as a dashboard file, JSON or YAML.
+
+        Refused while the editor is ``read_only``, as the menu offers it only to editors.
+        """
+        if self.editor.read_only:
+            return
         self.editor._download_format = extension
         button = self.download_button
         # Resending identical data would not change the property, so no download would start.
@@ -1475,6 +1496,8 @@ class DashboardBar(Viewer):
 
     def open_import(self):
         """Ask for a dashboard file to replace the canvas with."""
+        if self.editor.read_only:
+            return
         chooser = pn.ui.FileInput(
             label="Choose a file",
             accept=".json,.yaml,.yml",

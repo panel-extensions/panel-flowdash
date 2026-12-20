@@ -165,7 +165,8 @@ def test_search_charged_once_and_credentials_stay_with_provider(
     assert all("test-key" not in str(dict(r.headers)) for r in requests[1:])
     with pytest.raises(PermissionError):
         web.search("another")
-    assert web.search(CSV)
+    with pytest.raises(PermissionError):
+        web.search(CSV)
     assert web.ledger.month(USAGE) == (0, 1)
 
 

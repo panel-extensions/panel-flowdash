@@ -446,7 +446,9 @@ class SpecEditor(CompositeWidget):
 
     @pn.io.hold()
     def _control_changed(self, setting: SpecSetting, event):
-        if self._syncing or self.error is not None:
+        # `disabled` is the editor's own param, which the browser cannot set,
+        # unlike the controls' and the text editor's, which it can.
+        if self._syncing or self.error is not None or self.disabled:
             return
         value = event.new
         if setting.widget in ("select", "radio"):
@@ -504,6 +506,8 @@ class SpecEditor(CompositeWidget):
     def flush(self) -> bool:
         """Apply text typed and not applied yet, returning whether the text is a valid spec."""
         self._pauses += 1
+        if self.disabled:
+            return self.error is None
         text = self.editor.value_input
         if text != self._applied or self.error is not None:
             return self._apply_text(text)
@@ -674,7 +678,7 @@ class SpecEditor(CompositeWidget):
         return True
 
     def _edited(self, event):
-        if self._syncing:
+        if self._syncing or self.disabled:
             return
         self._pauses += 1
         self._apply_text(event.new or "")
@@ -685,7 +689,7 @@ class SpecEditor(CompositeWidget):
             self.unsent = unsent
 
     def _typing(self, *_events):
-        if self._syncing:
+        if self._syncing or self.disabled:
             return
         self._sync_unsent()
         if not self.unsent and self.error is not None:
@@ -701,7 +705,12 @@ class SpecEditor(CompositeWidget):
 
         async def later():
             await asyncio.sleep(APPLY_DELAY)
-            if pause == self._pauses and self.live and self.editor.value_input != self._applied:
+            if (
+                pause == self._pauses
+                and self.live
+                and not self.disabled
+                and self.editor.value_input != self._applied
+            ):
                 self._apply_text(self.editor.value_input)
 
         param.parameterized.async_executor(later)

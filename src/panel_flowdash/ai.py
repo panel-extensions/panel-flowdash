@@ -41,6 +41,7 @@ import asyncio
 import atexit
 import contextlib
 import datetime as dt
+import functools
 import hashlib
 import json
 import logging
@@ -56,6 +57,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from panel_flowdash import web_tables
+from panel_flowdash.netguard import EndpointBlocked, url_problem
 from panel_flowdash.project import ProjectError, SectionError, _retry_sharing, file_lock
 from panel_flowdash.secret_store import (
     SecretError,
@@ -156,6 +158,30 @@ PROVIDERS: dict[str, Provider] = {
 }
 
 OLLAMA_URL = "http://127.0.0.1:11434"
+
+
+def _guarded(name: str, base_url: str | None) -> bool:
+    """Whether requests to *base_url* go through :mod:`panel_flowdash.netguard`.
+
+    A provider's own servers and Ollama's usual local address are FlowDash's
+    defaults, not something a project chose.
+    """
+    if base_url is None:
+        return False
+    parts, default = urlsplit(base_url), urlsplit(OLLAMA_URL)
+    return not (
+        name == "ollama"
+        and (parts.scheme, parts.hostname, parts.port)
+        == (default.scheme, default.hostname, default.port)
+    )
+
+
+def _base_url_problem(name: str, base_url: t.Any) -> str | None:
+    if not valid_endpoint(base_url):
+        return "`base_url` is an http(s) URL."
+    if _guarded(name, base_url) and (problem := url_problem(base_url)):
+        return f"`base_url`: {problem}"
+    return None
 
 
 def _ai_key_problem(value):
@@ -260,8 +286,7 @@ def load_ai(section: Section) -> dict[str, t.Any]:
             if key == "api_key":
                 message = _ai_key_problem(item)
             elif key == "base_url":
-                ok = valid_endpoint(item)
-                message = None if ok else "`base_url` is an http(s) URL."
+                message = _base_url_problem(name, item)
             else:
                 message = f"Unknown provider setting {key!r}; known: {_known(_PROVIDER_KEYS)}."
             if message:
@@ -603,6 +628,12 @@ def provider_key(ai: Mapping[str, t.Any] | None, name: str) -> t.Any:
     return f"${{{provider.env}}}" if provider is not None and provider.env else None
 
 
+def model_base_url(name: str | None, base_url: str) -> str:
+    """Return the configured URL the model client uses, including Ollama's OpenAI path."""
+    base = base_url.rstrip("/")
+    return base if base.endswith("/v1") or name != "ollama" else f"{base}/v1"
+
+
 def model_object(entry: ModelEntry, ai: Mapping[str, t.Any] | None) -> t.Any:
     """Return the pydantic-ai model *entry* runs with when its provider's key or URL is in the file.
 
@@ -629,12 +660,27 @@ def model_object(entry: ModelEntry, ai: Mapping[str, t.Any] | None) -> t.Any:
     if "base_url" in config:
         if not valid_endpoint(config["base_url"]):
             raise SecretError("Invalid provider URL.")
-        base = config["base_url"].rstrip("/")
-        kwargs["base_url"] = base if base.endswith("/v1") or name != "ollama" else f"{base}/v1"
+        base = model_base_url(name, config["base_url"])
+        kwargs["base_url"] = base
+        if _guarded(name, base):
+            kwargs["http_client"] = _guarded_client(name, base)
     try:
         return infer_model(entry.id, provider_factory=lambda n: infer_provider_class(n)(**kwargs))
     except Exception as exc:
         raise SecretError(f"Could not make the model {entry.id}: {type(exc).__name__}.") from None
+
+
+def _guarded_client(name: str, base_url: str) -> t.Any:
+    """Return the provider's HTTP client for *base_url*, reaching only allowed addresses."""
+    if problem := url_problem(base_url):
+        raise SecretError(f"The {name} provider URL is not allowed: {problem}")
+    try:
+        import httpx2
+
+        from panel_flowdash.netguard import async_client
+    except ImportError as exc:
+        raise SecretError("The configured provider URL requires httpx2.") from exc
+    return async_client(timeout=httpx2.Timeout(600, connect=5))
 
 
 def model_fingerprint(entry: ModelEntry, ai: Mapping[str, t.Any] | None) -> str:
@@ -1110,17 +1156,39 @@ KEY_CHECKS: dict[str, KeyCheck] = {}
 Fetch = Callable[[str, Mapping[str, str]], t.Awaitable[tuple[int, str]]]
 
 
-async def _fetch(url: str, headers: Mapping[str, str]) -> tuple[int, str]:
-    from tornado.httpclient import AsyncHTTPClient, HTTPClientError
+@contextlib.asynccontextmanager
+async def _http_client(guarded: bool) -> t.AsyncIterator[t.Any]:
+    from tornado.httpclient import AsyncHTTPClient
+
+    if not guarded:
+        yield AsyncHTTPClient()
+        return
+    from tornado.simple_httpclient import SimpleAsyncHTTPClient
+
+    from panel_flowdash.netguard import tornado_resolver
+
+    # Not AsyncHTTPClient: a host may configure curl, which ignores the resolver and honors proxies.
+    client = SimpleAsyncHTTPClient(
+        force_instance=True, resolver=tornado_resolver(), max_body_size=MAX_LIST_BYTES
+    )
+    try:
+        yield client
+    finally:
+        client.close()
+
+
+async def _fetch(url: str, headers: Mapping[str, str], guarded: bool = False) -> tuple[int, str]:
+    from tornado.httpclient import HTTPClientError
 
     try:
-        response = await AsyncHTTPClient().fetch(
-            url,
-            headers=dict(headers),
-            request_timeout=15,
-            raise_error=False,
-            follow_redirects=False,
-        )
+        async with _http_client(guarded) as client:
+            response = await client.fetch(
+                url,
+                headers=dict(headers),
+                request_timeout=15,
+                raise_error=False,
+                follow_redirects=False,
+            )
     except HTTPClientError as exc:  # pragma: no cover - raise_error=False
         return exc.code, exc.message or ""
     return response.code, response.reason or ""
@@ -1152,11 +1220,15 @@ async def check_key(
     provider = PROVIDERS[name]
     if not provider.local and not key:
         return KeyCheck(False, "No key is set.")
-    if base_url is not None and not valid_endpoint(base_url):
-        return KeyCheck(False, "Invalid provider URL.")
+    if base_url is not None and (problem := _base_url_problem(name, base_url)):
+        return KeyCheck(False, problem)
     url, headers = _request(provider, key, base_url, provider.test_url)
+    if fetch is None and _guarded(name, base_url):
+        fetch = functools.partial(_fetch, guarded=True)
     try:
         status, reason = await asyncio.wait_for((fetch or _fetch)(url, headers), 20)
+    except EndpointBlocked as exc:
+        return KeyCheck(False, str(exc))
     except Exception as exc:
         message = f"{provider.label} could not be reached ({type(exc).__name__})."
         return KeyCheck(False, message)
@@ -1210,12 +1282,21 @@ _NOT_CHAT = (
 )
 
 
-async def _fetch_body(url: str, headers: Mapping[str, str]) -> tuple[int, str]:
-    from tornado.httpclient import AsyncHTTPClient
+#: A model list is a few hundred kilobytes at most.
+MAX_LIST_BYTES = 8_000_000
 
-    response = await AsyncHTTPClient().fetch(
-        url, headers=dict(headers), request_timeout=15, raise_error=False, follow_redirects=False
-    )
+
+async def _fetch_body(
+    url: str, headers: Mapping[str, str], guarded: bool = False
+) -> tuple[int, str]:
+    async with _http_client(guarded) as client:
+        response = await client.fetch(
+            url,
+            headers=dict(headers),
+            request_timeout=15,
+            raise_error=False,
+            follow_redirects=False,
+        )
     body = response.body.decode("utf-8", "replace") if response.body else ""
     return response.code, body
 
@@ -1272,15 +1353,19 @@ async def list_models(
     provider = PROVIDERS[name]
     if not provider.local and not key and name != "openrouter":
         return ModelList((), "No key is set.")
-    if base_url is not None and not valid_endpoint(base_url):
-        return ModelList((), "Invalid provider URL.")
+    if base_url is not None and (problem := _base_url_problem(name, base_url)):
+        return ModelList((), problem)
     token = hashlib.sha256(f"{key or ''}|{base_url or ''}".encode()).hexdigest()[:16]
     cached = _MODEL_LISTS.get((name, token))
     if cached is not None and time.monotonic() - cached[0] < MODEL_LIST_TTL:
         return cached[1]
     url, headers = _request(provider, key, base_url, provider.models_url or provider.test_url)
+    if fetch is None and _guarded(name, base_url):
+        fetch = functools.partial(_fetch_body, guarded=True)
     try:
         status, body = await asyncio.wait_for((fetch or _fetch_body)(url, headers), 20)
+    except EndpointBlocked as exc:
+        return ModelList((), str(exc))
     except Exception as exc:
         return ModelList((), f"{provider.label} could not be reached ({type(exc).__name__}).")
     if not 200 <= status < 300:

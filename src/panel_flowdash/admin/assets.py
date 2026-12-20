@@ -827,6 +827,20 @@ class AssetsAdmin(Viewer):
             self._app._notify("success", message)
         self.refresh()
 
+    def _not_chats(self, asset_ids: t.Sequence[str]) -> list[str]:
+        """Return *asset_ids* without the chats, which are private to their owner."""
+        store = self._store()
+        ids, chats = [], False
+        for did in asset_ids:
+            model = store._load_any(did)
+            if model is not None and model.kind == CHAT_KIND:
+                chats = True
+            else:
+                ids.append(did)
+        if chats and not ids:
+            self._show_error("Chats are private to their owner.")
+        return ids
+
     def share(self, asset_ids: t.Sequence[str], who: str, names: t.Sequence[str] = ()) -> bool:
         """Set who can view the dashboards: ``everyone``, the ``owner`` only or ``names``."""
         if not self._allowed():
@@ -870,8 +884,11 @@ class AssetsAdmin(Viewer):
             self._show_error("Name the new owner.")
             return False
         store = self._store()
+        ids = self._not_chats(asset_ids)
+        if asset_ids and not ids:
+            return False
         changed = []
-        for did in asset_ids:
+        for did in ids:
             try:
                 if store.set_owner(did, owner):
                     changed.append(did)
@@ -960,7 +977,10 @@ class AssetsAdmin(Viewer):
         store = self._store()
         files = []
         downloaded = []
-        for did in asset_ids:
+        ids = self._not_chats(asset_ids)
+        if not ids:
+            return False
+        for did in ids:
             model = store._load_any(did)
             if model is not None:
                 downloaded.append(did)
@@ -1045,6 +1065,10 @@ class AssetsAdmin(Viewer):
         locked = self.home_locked()
         if locked:
             self._show_error(f"The home page is set in code ({locked}).")
+            return False
+        model = self._store()._load_any(asset_id)
+        if model is not None and model.kind == CHAT_KIND:
+            self._show_error("A chat is private to its owner, so it cannot be the home page.")
             return False
         try:
             general = dict(current_section(self.project, "general") or {})

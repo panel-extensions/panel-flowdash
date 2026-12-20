@@ -886,7 +886,9 @@ def fill_report_text(editor: FlowDash, text: str) -> str:
     from panel_flowdash.ui.text import escape_markdown
 
     filled = _prepare(editor, text)
-    return fill_placeholders(filled.template, filled.pattern, filled.fill, escape_markdown)
+    return fill_placeholders(
+        filled.template, filled.pattern, filled.fill, escape_markdown, markdown=True
+    )
 
 
 def text_problems(editor: FlowDash | None, text: str) -> list[str]:

@@ -19,13 +19,13 @@ from panel_flowdash.admin import (
 from panel_flowdash.admin.assets import ASSETS, OLD_SECTION_NAMES
 from panel_flowdash.admin.audit import AUDIT
 from panel_flowdash.admin.feedback import FEEDBACK
-from panel_flowdash.admin.form import SettingsForm, using_app
+from panel_flowdash.admin.form import NOT_ADMIN, SettingsForm, using_app
 from panel_flowdash.admin.schedules import SCHEDULES
 from panel_flowdash.admin.sections import BUILTIN_SECTIONS
 from panel_flowdash.admin.sources import SOURCES
 from panel_flowdash.admin.transfer import TRANSFER
 from panel_flowdash.admin.wizard import SETUP_SECTION
-from panel_flowdash.project import Project, ProjectSection, sections
+from panel_flowdash.project import Problem, Project, ProjectSection, sections
 from panel_flowdash.sidebar import SECTION_NAV_CLASS
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.text import alert_pane, escape_markdown
@@ -478,6 +478,10 @@ class AdminPage(Viewer):
         view = self._views.get(name) if name else None
         if not isinstance(view, SettingsForm):
             return True
+        if not self._authorized():
+            view.show_problems([Problem(NOT_ADMIN)])
+            self._sync_actions()
+            return False
         if not view.save():
             self._sync_actions()
             return False

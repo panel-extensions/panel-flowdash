@@ -108,7 +108,6 @@ class TestDashboardBarSections:
             bar.refresh_button,
             bar.refresh_period,
             bar.fullscreen_button,
-            bar.download_button,
         ]
 
     async def test_a_phone_finds_the_view_actions_in_the_overflow_menu(self, editor):
@@ -253,12 +252,11 @@ class TestDashboardBarSections:
         bar = editor._dashboard_bar
         bar.breakpoint = "xs"
         editor.assistant = True
-        bar._on_overflow({"action": "tab:explore"})
-        assert editor.surface == "explore"
+        editor.surface = "explore"
         bar._on_overflow({"action": "assistant:open"})
         assert editor.ask and editor.surface == "workspace"
         # The drawer closes on the Explore view, so the menu offers to open it there.
-        bar._on_overflow({"action": "tab:explore"})
+        editor.surface = "explore"
         assert editor.ask and "Ask" in _labels(editor)
         assert "Close Ask" not in _labels(editor)
 

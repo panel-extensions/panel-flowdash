@@ -183,14 +183,46 @@ def fill_placeholders(
     pattern: re.Pattern,
     fill: t.Callable[[re.Match], str],
     escape: t.Callable[[str], str] = str,
+    *,
+    markdown: bool = False,
 ) -> str:
-    """Replace each match of *pattern* in *template* by ``escape(fill(match))``, within the length budget."""
+    """Replace each match of *pattern* in *template* by ``escape(fill(match))``, within the length budget.
+
+    With *markdown*, *template* is Markdown and a placeholder in a link or
+    image URL is dropped rather than filled, as :func:`markdown_with_placeholders`
+    does, so an exported document never sends upstream data to another site.
+    """
     budget = _Budget()
+    template = template or ""
+    dropped = _in_urls(template, pattern) if markdown else set()
+    index = itertools.count()
 
     def replace(match: re.Match) -> str:
+        if next(index) in dropped:
+            return ""
         return escape(budget.take(fill(match)))
 
-    return pattern.sub(replace, template or "")
+    return pattern.sub(replace, template)
+
+
+def _in_urls(template: str, pattern: re.Pattern) -> set[int]:
+    """Return the indices of the matches of *pattern* that Markdown reads as part of a URL."""
+    nonce = secrets.token_hex(4)
+    index = itertools.count()
+    marked = pattern.sub(lambda _m: f"fdph{nonce}n{next(index)}e", template)
+    marker = re.compile(f"fdph{nonce}n(\\d+)e")
+    found: set[int] = set()
+
+    def walk(tokens):
+        for token in tokens:
+            for name, attr in (token.attrs or {}).items():
+                if name not in ("alt", "title") and isinstance(attr, str):
+                    found.update(int(i) for i in marker.findall(attr))
+            if token.children:
+                walk(token.children)
+
+    walk(_MARKDOWN.parse(marked))
+    return found
 
 
 def fill_text(
@@ -198,16 +230,21 @@ def fill_text(
     tables: t.Mapping[str, t.Any],
     escape: t.Callable[[str], str] = str,
     problems: list[str] | None = None,
+    *,
+    markdown: bool = False,
 ) -> str:
     """Return *template* with its placeholders filled from the values and tables named in *tables*.
 
     Its blocks are repeated first (see :mod:`panel_flowdash.text_fill`), then
     each placeholder is replaced by its value passed through *escape*, once:
     a value is never read as a placeholder. Problems, such as a column a
-    table does not have, are added to *problems*.
+    table does not have, are added to *problems*. With *markdown*, see
+    :func:`fill_placeholders`.
     """
     filled = _prepare(template, tables, problems)
-    return fill_placeholders(filled.template, filled.pattern, filled.fill, escape)
+    return fill_placeholders(
+        filled.template, filled.pattern, filled.fill, escape, markdown=markdown
+    )
 
 
 def fill_template(
@@ -539,7 +576,7 @@ class Markdown(_FilledText, _TextTile):
         from panel_flowdash.export import Text
         from panel_flowdash.export.build import markdown_text
 
-        return Text(self._fill(self.text, markdown_text))
+        return Text(fill_text(self.text, self._tables(), markdown_text, markdown=True))
 
     def __flowdash_preview__(self) -> str:
         """Return the text of the Markdown with its placeholders filled in, without markup."""

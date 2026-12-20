@@ -357,15 +357,16 @@ def convert_value(value: Any, chain: Iterable[Converter], node: Any = None) -> A
     return value
 
 
-def table_conversion(port_type: str | None) -> list[Converter] | None:
+def table_conversion(port_type: str | None, target: str = "DataFrame") -> list[Converter] | None:
     """Return the converters reading an output of *port_type* as a table, or None if it is no table.
 
     Empty for a DataFrame, or a type registered as one, and None for an
-    untyped output, which may hold anything.
+    untyped output, which may hold anything. With ``target="Queryable"`` a
+    source that converts to a Queryable stays one rather than being fetched.
     """
     if normalize_port_type(port_type) in (None, ANY):
         return None
-    return conversion(port_type, "DataFrame")
+    return conversion(port_type, target)
 
 
 def single_number(frame: Any) -> Any:

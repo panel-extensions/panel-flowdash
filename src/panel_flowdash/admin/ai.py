@@ -383,6 +383,8 @@ class AISettings(Viewer):
 
     def write(self, ai: dict[str, t.Any], message: str = "Saved") -> bool:
         """Write *ai* as the project file's ``ai`` section; show its problems if it is rejected."""
+        if not self.editable:
+            return False
         if not self._still_admin():
             self._show_problems([Problem(NOT_ADMIN)])
             return False
@@ -1165,6 +1167,8 @@ class AISettings(Viewer):
 
     def open_key_dialog(self, name: str):
         """Open the key dialog of provider *name*."""
+        if not self.editable:
+            return
         provider = PROVIDERS[name]
         ai = self.ai()
         configured = provider_config(ai, name)
@@ -1262,7 +1266,7 @@ class AISettings(Viewer):
     async def test_typed(self) -> KeyCheck | None:
         """Test the key the dialog describes, without saving it."""
         name = self._key_provider
-        if name is None:
+        if name is None or not self.editable:
             return None
         if not self._still_admin():
             result = KeyCheck(False, NOT_ADMIN)
@@ -1293,7 +1297,7 @@ class AISettings(Viewer):
     def save_key(self) -> bool:
         """Write the dialog's key (as a reference, or encrypted) or server URL and close it."""
         name = self._key_provider
-        if name is None or not self._still_admin():
+        if name is None or not self.editable or not self._still_admin():
             return False
         provider = PROVIDERS[name]
         try:
