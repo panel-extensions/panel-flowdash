@@ -202,6 +202,48 @@ def test_the_stored_key_follows_the_tool_and_the_tables_contents():
     assert key != call_key("other", {"data": df})
 
 
+@pytest.mark.parametrize("backend", ["pandas", "polars", "pyarrow", "narwhals"])
+async def test_frame_contents_determine_staleness_in_one_node(backend):
+    module = pytest.importorskip(backend)
+
+    def frame(values):
+        data = {"n": values}
+        if backend == "narwhals":
+            return module.from_native(pd.DataFrame(data))
+        return module.table(data) if backend == "pyarrow" else module.DataFrame(data)
+
+    def rows(data):
+        return len(data)
+
+    service = _service({"rows": NodeTool("rows", rows, "Rows")})
+    editor, _, node = _editor(service, tool="rows", arguments={"data": "{{ value }}"})
+    tool = _tool(editor, node)
+    values = [0] * 2001
+    tool.value = frame(values)
+    assert (await tool.run()).value == len(values)
+    tool.value = frame(values)
+    assert not tool.stale
+    for number in (1, 2):
+        values[1000] = number
+        tool.value = frame(values)
+        assert tool.stale
+    assert not tool_node._CACHE
+
+
+async def test_a_frame_without_a_content_export_can_run_but_has_no_reusable_key():
+    pl = pytest.importorskip("polars")
+    frame = pl.DataFrame({"n": [object()]}, schema={"n": pl.Object})
+    service = _service({"rows": NodeTool("rows", lambda data: len(data), "Rows")})
+    editor, _, node = _editor(service, tool="rows", arguments={"data": "{{ value }}"})
+    tool = _tool(editor, node)
+    tool.value = frame
+    assert (await tool.run()).value == 1
+    assert not tool.stale
+    assert call_key("rows", {"data": frame}, service.scope("rows")) != tool.key()
+    tool.value = frame.clone()
+    assert tool.stale
+
+
 @pytest.mark.parametrize("kind", ["array", "series", "polars"])
 async def test_large_inputs_run_in_each_editor(kind):
     def middle(data):
@@ -842,7 +884,7 @@ async def test_cache_hit_requires_run_rights_and_approval(calls, policy):
     tool = _tool(editor, node)
     editor.read_only = policy == "viewer"
     tool_node.remember(
-        service._cache_key(tool.tool, tool._bind()[0]),
+        service.shared_key(tool.tool, tool._bind()[0]),
         ToolResult(
             tool="count", key=tool.key(), kind="text", at="2026-12-06T10:00:00", value="cached"
         ),
@@ -880,7 +922,7 @@ async def test_cached_mcp_results_are_not_shared_between_projects():
     first = node("project-a")
     key = first.key()
     tool_node.remember(
-        first.service._cache_key(first.tool, first.arguments),
+        first.service.shared_key(first.tool, first.arguments),
         ToolResult(
             tool="mcp_db__query", key=key, kind="text", at="2026-12-06T10:00:00", value="a's rows"
         ),

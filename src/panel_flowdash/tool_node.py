@@ -49,13 +49,16 @@ import logging
 import re
 import time
 import typing as t
+import uuid
 import weakref
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
+import narwhals as nw
 import panel as pn
 import param
+from narwhals.dependencies import is_polars_dataframe, is_pyarrow_table
 from panel.viewable import Viewer
 
 from panel_flowdash.model_node import (
@@ -409,6 +412,19 @@ def wired_ports(arguments: Mapping[str, t.Any]) -> dict[str, str]:
 
 
 def _fingerprint(value: t.Any) -> t.Any:
+    if isinstance(value, nw.DataFrame):
+        value = value.to_native()
+    if is_polars_dataframe(value) or is_pyarrow_table(value):
+        # IPC includes the column names and types, even for an empty table.
+        buffer = io.BytesIO()
+        if is_polars_dataframe(value):
+            value.write_ipc(buffer)
+        else:
+            import pyarrow.ipc as ipc
+
+            with ipc.new_stream(buffer, value.schema) as writer:
+                writer.write_table(value)
+        return {"frame": hashlib.sha256(buffer.getbuffer()).hexdigest()}
     if _is_frame(value):
         try:
             import pandas as pd
@@ -422,18 +438,21 @@ def _fingerprint(value: t.Any) -> t.Any:
     return repr(value)
 
 
-def call_key(tool: str, args: Mapping[str, t.Any], scope: str = "") -> str:
+def call_key(
+    tool: str, args: Mapping[str, t.Any], scope: str = "", *, input_token: str | None = None
+) -> str:
     """Return the key stored with a call's result in the dashboard.
 
     *scope* tells apart calls whose result depends on more than the tool
     and arguments, such as the project whose MCP server answers them.
+    If an argument cannot be fingerprinted, reuse the key only within
+    the input revision named by *input_token*, or not at all if omitted.
     """
     call = {"tool": tool, "args": args, **({"scope": scope} if scope else {})}
     try:
         text = json.dumps(call, sort_keys=True, default=_fingerprint)
     except Exception:  # cleanup: ignore[blind-except] A host object's repr or frame export can raise any exception.
-        # Only fall back to identity for local calls that had no usable fingerprint.
-        text = f"local:{tool!r}:{scope!r}:{[(k, id(v)) for k, v in args.items()]}"
+        text = json.dumps([tool, scope, input_token or uuid.uuid4().hex])
     return hashlib.sha256(text.encode()).hexdigest()[:32]
 
 
@@ -696,8 +715,12 @@ class ToolService:
         """
         return json.dumps((self.project_key, self.user))
 
-    def _cache_key(self, name: str, args: Mapping[str, t.Any]) -> str | None:
-        """Only share plain JSON calls for the same project and both caller identities."""
+    def shared_key(self, name: str, args: Mapping[str, t.Any]) -> str | None:
+        """Share plain JSON calls only within a project and for matching callers.
+
+        Use both user IDs even for tools without ``ctx`` so sharing never
+        depends on whether a tool declares a context parameter.
+        """
         try:
             # A missing model service gives a tool no ctx, even for an anonymous user.
             models = [self.models.user] if self.models is not None else []
@@ -1204,7 +1227,7 @@ class Tool(_AutoRefresh, Viewer):
         self._build_view()
         if self._result is not None:
             self._publish(self._result)
-        self._check()
+        self._inputs_changed()
 
     @property
     def service(self) -> ToolService | None:
@@ -1266,7 +1289,8 @@ class Tool(_AutoRefresh, Viewer):
 
     def _call_key(self, args: Mapping[str, t.Any]) -> str:
         service = self.service
-        return call_key(self.tool, args, service.scope(self.tool) if service is not None else "")
+        scope = service.scope(self.tool) if service is not None else ""
+        return call_key(self.tool, args, scope, input_token=self._input_token)
 
     def _instance_id(self) -> str | None:
         """Return the node's id in the editor, None outside one."""
@@ -1289,6 +1313,10 @@ class Tool(_AutoRefresh, Viewer):
         return node_names(self._editor()._tile_items).get(instance_id) or instance_id
 
     @param.depends("data", "context", "value", "tool", "arguments", watch=True)
+    def _inputs_changed(self):
+        self._input_token = uuid.uuid4().hex
+        self._check()
+
     def _check(self):
         """Use the result of the current call if there is one, else mark it stale and maybe run."""
         self._cancel_pending()
@@ -1406,7 +1434,7 @@ class Tool(_AutoRefresh, Viewer):
     def _cached(self, service, args):
         if self.approval == "always" or service.approval_rule(self.tool, args) is not None:
             return None
-        return cached(service._cache_key(self.tool, args))
+        return cached(service.shared_key(self.tool, args))
 
     async def _run(self, force: bool) -> ToolResult | None:
         service = self.service
@@ -1446,7 +1474,7 @@ class Tool(_AutoRefresh, Viewer):
             ctx = service.models.decision_context(
                 self._node_name(), self.cost_cap, self.tool, who="The tool"
             )
-        cache_key = service._cache_key(self.tool, args)
+        cache_key = service.shared_key(self.tool, args)
         started = time.monotonic()
         try:
             value = await service.call(self.tool, args, timeout=self.timeout, ctx=ctx)
