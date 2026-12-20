@@ -307,7 +307,7 @@ def _signature(component: dict[str, t.Any]) -> str:
     config = ", ".join(
         f"{name}={schema['default']!r}" if "default" in schema else name
         for name, schema in fields.items()
-        if not schema.get("x-flowdash-hidden")
+        if not schema.get("x-flowdash-hidden") and schema.get("x-flowdash-catalogue") is not False
     )
     line = f"- {component['component']} ({component['title']})"
     if component["control"]:
