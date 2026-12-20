@@ -32,6 +32,7 @@ from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.dialogs import make_dialog
 from panel_flowdash.ui.settings_dialog import entries_from_permission
 from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, m, page_column
+from panel_flowdash.value_text import redact_secrets
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -187,15 +188,23 @@ def send_download(
     model: AssetModel,
     restricted: t.Collection[str] = (),
     extension: str = "json",
+    *,
+    questions: bool = True,
 ):
     """Make the browser save *model* as the same file the editor's Download writes.
 
-    The items in *restricted* are written as :func:`export_model` describes.
-    *extension* is ``"json"`` or ``"yaml"``.
+    The items in *restricted* are written as :func:`export_model` describes,
+    and so are the turns' questions while *questions* is False. Credentials in
+    configs are masked. *extension* is ``"json"`` or ``"yaml"``.
     """
     hidden = [e.to_dict() for e in model.all_edges() if {e.source, e.target} & set(restricted)]
-    payload = export_text(
-        export_model(model, restricted), extension, hidden, asset_id=model.asset_id
+    payload = redact_secrets(
+        export_text(
+            export_model(model, restricted, questions=questions),
+            extension,
+            hidden,
+            asset_id=model.asset_id,
+        )
     )
     # Clearing first makes downloading the same file twice a change the browser sees.
     downloader.data = None

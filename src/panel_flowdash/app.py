@@ -5393,6 +5393,11 @@ class FlowDashApp(Viewer):
         can_admin, can_edit = (
             self._dashboard_rights(current.asset_id) if current else (False, False)
         )
+        if current is not None and not can_edit:
+            # Every way in (a link, Back, the bar's menu, a message from the page)
+            # ends here, so a viewer stays in view mode whatever asked.
+            self._show_view_mode()
+            return
         # Sharing changes who may open the dashboard, so it is an edit action.
         self._share_button.visible = can_admin and current.kind != CHAT_KIND
         self._editor.read_only = not can_edit
@@ -5630,11 +5635,15 @@ class FlowDashApp(Viewer):
         model = self._copyable_dashboard(asset_id)
         if model is None:
             return False
+        restricted = self._editor._restricted_ids(model)
         send_download(
             self._downloader,
             model,
-            restricted=self._editor._restricted_ids(model),
+            restricted=restricted,
             extension=extension,
+            # What others asked the agent is shown only to editors, and only
+            # while no node is hidden from them, as the editor's Download does.
+            questions=not restricted and self._can_edit_dashboard(model),
         )
         return True
 
