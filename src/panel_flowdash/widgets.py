@@ -18,6 +18,7 @@ from panel_flowdash.registry import register
 from panel_flowdash.selection import SelectionFilter
 from panel_flowdash.text_components import TEXT_COMPONENTS
 from panel_flowdash.tool_node import TOOL_COMPONENTS
+from panel_flowdash.transforms import format_spec_bound_problem
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
 from panel_flowdash.ui.number_widgets import format_problem, thresholds_problems
 from panel_flowdash.views import VIEW_COMPONENTS
@@ -943,7 +944,9 @@ def _css_color(color) -> str | None:
 
 
 def _format_number(value: float, spec: str) -> str:
-    if spec:
+    # A stored spec comes from a dashboard file, so one that asks for more padding or digits
+    # than a format may falls back to the default rather than allocating it.
+    if spec and isinstance(spec, str) and format_spec_bound_problem(spec) is None:
         try:
             return format(value, spec)
         except (TypeError, ValueError):

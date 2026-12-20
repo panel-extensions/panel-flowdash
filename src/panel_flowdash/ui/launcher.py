@@ -17,6 +17,7 @@ from panel.viewable import Viewer
 from panel_flowdash.asset_store import (
     CHAT_KIND,
     DASHBOARD_KIND,
+    MAX_DASHBOARD_FILE_BYTES,
     REPORT_KIND,
     AssetConflictError,
     AssetModel,
@@ -900,6 +901,7 @@ class Launcher(Viewer):
             label=label,
             icon="upload_file",
             accept=".json,.yaml,.yml,application/json",
+            max_file_size=MAX_DASHBOARD_FILE_BYTES,
             variant="outlined",
             margin=0,
             css_classes=["flowdash-import"],

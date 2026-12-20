@@ -31,7 +31,7 @@ from panel.viewable import Viewer
 from panel_flowdash.admin.access import entry_matches, has_sign_in
 from panel_flowdash.admin.ai import NOT_ADMIN, _redacted_log
 from panel_flowdash.admin.form import Group, SettingsForm, current_app, current_section, using_app
-from panel_flowdash.admin.kit import KEY_SVG, KIT_CSS, esc, toolbar
+from panel_flowdash.admin.kit import KEY_SVG, KIT_CSS, clear_text, esc, toolbar
 from panel_flowdash.admin.permissions import POLICY_GROUPS, _clean
 from panel_flowdash.admin.sections import (
     GENERAL_SETTINGS,
@@ -317,6 +317,9 @@ class WizardStep(Viewer):
         replaces it here, so nothing is made before the admin finishes.
         """
         return value
+
+    def forget(self) -> None:
+        """Drop anything secret typed into the step, when the wizard closes; nothing by default."""
 
     def view(self):
         """Return the step's page below its title."""
@@ -737,6 +740,11 @@ class AIStep(WizardStep):
         )
         self._pending_key = None
         return value
+
+    def forget(self) -> None:
+        """Drop the pasted key, from the browser too."""
+        self._pending_key = None
+        clear_text(self._key)
 
     def _resolved_key(self) -> str | None:
         if self._source.value == "stored":
@@ -1298,8 +1306,13 @@ class SetupWizard(Viewer):
         self.skipped.add(self.step)
         self.show(self.step + 1)
 
+    def _forget(self) -> None:
+        for step in self.steps:
+            step.forget()
+
     def cancel(self):
         """Leave the wizard without writing anything."""
+        self._forget()
         if self._on_close is not None:
             self._on_close(False)
 
@@ -1496,6 +1509,7 @@ class SetupWizard(Viewer):
         user = getattr(getattr(self._app, "_identity", None), "user", None) or "someone"
         logger.info("Admin: %s finished setup, writing %s.", user, ", ".join(written) or "nothing")
         self.written = written
+        self._forget()
         if self._on_close is not None:
             self._on_close(True)
         return True

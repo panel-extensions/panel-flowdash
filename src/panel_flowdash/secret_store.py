@@ -121,6 +121,54 @@ def check_scope(value: t.Any, scope: str, defaults=()) -> str | None:
     return f"Use a {prefix} variable or ask the operator to allow {variable} in {setting}."
 
 
+#: Words of a setting's name that say where a credential beside it is sent.
+_DESTINATION_WORDS = frozenset(
+    {"host", "hostname", "port", "url", "uri", "endpoint", "server", "account", "dsn"}
+    | {"security", "ssl", "sslmode", "tls"}
+)
+
+
+def is_destination(key: t.Any) -> bool:
+    """Whether setting *key* says where a credential goes, e.g. ``host``, ``base_url`` or ``port``."""
+    words = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", str(key)).lower()
+    return not _DESTINATION_WORDS.isdisjoint(re.findall(r"[a-z]+", words))
+
+
+def _destination_value(value: t.Any) -> t.Any:
+    if isinstance(value, str):
+        value = value.strip()
+        if "://" in value:
+            try:
+                parts = urlsplit(value)
+                origin = (parts.scheme.lower(), (parts.hostname or "").lower(), parts.port)
+                if origin[0] in ("http", "https"):
+                    return origin
+                # A database URL's path and query can name another host
+                # (``?host=``) or turn off encryption (``?sslmode=disable``).
+                return (*origin, parts.path, parts.query, parts.fragment)
+            except ValueError:
+                return value
+        return value.lower() or None
+    return value
+
+
+def changed_destinations(old: t.Any, new: t.Any) -> list[str]:
+    """Return the settings of *new* that send a credential somewhere else than *old* does.
+
+    Compares the settings `is_destination` names, an HTTP URL by its scheme,
+    host and port and any other URL by all but its user name and password, so a credential stored for one server is never reused for
+    another without being entered again.
+    """
+    old = old if isinstance(old, Mapping) else {}
+    new = new if isinstance(new, Mapping) else {}
+    return sorted(
+        str(key)
+        for key in set(old) | set(new)
+        if is_destination(key)
+        and _destination_value(old.get(key)) != _destination_value(new.get(key))
+    )
+
+
 def valid_endpoint(url: t.Any) -> bool:
     """Check a configured HTTP endpoint before sending a credential or delivery."""
     if (

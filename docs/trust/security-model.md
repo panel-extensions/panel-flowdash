@@ -189,7 +189,10 @@ and the environment variable names it may set in `mcp_stdio_env` or
 `FLOWDASH_MCP_STDIO_ENV` (`panel_flowdash.mcp`). Allowlisting a package
 launcher or interpreter such as `uvx` or `python` without a pinned script
 lets anyone who can edit the project file, or is an admin, run any code on
-the server. A server's `access` and `tool_access` rules limit who may use
+the server. Arguments after a prefix are free, so a server that reads files
+or databases named on its command line is better allowlisted with an entry
+ending in `$`, such as `mcp-sqlite --db /data/sales.db $`, which allows exactly
+those arguments and no more. A server's `access` and `tool_access` rules limit who may use
 it, checked before every run, and `FlowDashApp.tool_authorize` can refuse
 any tool, failing closed if it raises.
 

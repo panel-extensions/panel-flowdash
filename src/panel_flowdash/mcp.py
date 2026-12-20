@@ -498,12 +498,20 @@ def allowed_stdio_commands(
     return tuple(prefixes)
 
 
+#: Ends an allowlist entry that allows exactly its arguments and no more, e.g. ``/opt/mcp/db --read-only $``.
+EXACT_ARGV = "$"
+
+
 def check_stdio_command(
     command: str,
     allowed: Sequence[str | Sequence[str]],
     args: Sequence[str] = (),
 ) -> str | None:
-    """Return why ``(command, args)`` is not allowed under *allowed* argv prefixes, or None."""
+    """Return why ``(command, args)`` is not allowed under *allowed* argv prefixes, or None.
+
+    An entry ending in `EXACT_ARGV` allows its arguments exactly; any other
+    allows more arguments after them.
+    """
     if not isinstance(command, str) or not command.strip():
         return "A stdio server needs a command."
     prefixes: list[tuple[str, ...]] = []
@@ -524,7 +532,8 @@ def check_stdio_command(
         return f"Stdio command {cmd!r} must be an absolute path or a bare executable name."
     argv_args = tuple(args)
     for prefix in prefixes:
-        prefix_cmd, *prefix_args = prefix
+        exact = len(prefix) > 1 and prefix[-1] == EXACT_ARGV
+        prefix_cmd, *prefix_args = prefix[:-1] if exact else prefix
         if _has_path_separator(prefix_cmd):
             if not _has_path_separator(cmd):
                 continue
@@ -536,7 +545,10 @@ def check_stdio_command(
         else:
             if _has_path_separator(cmd) or cmd != prefix_cmd:
                 continue
-        if len(argv_args) >= len(prefix_args) and argv_args[: len(prefix_args)] == tuple(
+        if exact:
+            if argv_args == tuple(prefix_args):
+                return None
+        elif len(argv_args) >= len(prefix_args) and argv_args[: len(prefix_args)] == tuple(
             prefix_args
         ):
             return None

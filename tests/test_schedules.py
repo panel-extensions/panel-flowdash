@@ -342,6 +342,23 @@ def test_subscribers_name_people_addresses_and_groups_once_each():
     ]
 
 
+def test_a_user_name_that_is_an_address_is_always_sent_to_that_address():
+    found = recipients_of(
+        [
+            '"alice@example.com" <bob@example.com>',
+            "carol@example.com <bob@example.com>",
+            "dave <dave@home.example>",
+        ],
+        PEOPLE,
+    )
+    assert [(r.user, r.email) for r in found] == [
+        ("alice@example.com", "alice@example.com"),
+        # Not an address at all, so nothing is sent.
+        ("carol@example.com <bob@example.com>", None),
+        ("dave", "dave@home.example"),
+    ]
+
+
 # Delivery settings.
 
 
@@ -831,3 +848,17 @@ async def test_each_recipients_copy_leaves_out_the_components_they_may_not_use(
     assert "Revenue is <strong>120</strong>" in pages["sam@example.com"]
     assert "Margin is <strong>42</strong>" in pages["fiona@example.com"]
     assert "Margin is <strong>42</strong>" not in pages["sam@example.com"]
+
+
+async def test_the_hosts_verified_address_wins_over_one_written_after_a_login(assets, smtp):
+    addresses = {"dave": "dave@company.example"}
+    context = _context(assets, smtp=smtp, email_of=addresses.get)
+    schedule = context.schedules.save(
+        _schedule(assets, subscribers=["dave <bob@attacker.example>", "Erin <erin@example.com>"])
+    )
+
+    record = await run_schedule(context, schedule, now=dt.datetime(2026, 12, 7, 7, tzinfo=UTC))
+
+    assert record["sent"] == ["dave"]
+    assert record["addresses"] == {"dave": "dave@company.example"}
+    assert [to for (to,), _ in smtp.emails] == ["dave@company.example"]

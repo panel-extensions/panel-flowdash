@@ -13,7 +13,7 @@ import panel as pn
 import param
 from panel.viewable import Viewer
 
-from panel_flowdash.asset_store import DASHBOARD_KIND
+from panel_flowdash.asset_store import DASHBOARD_KIND, MAX_DASHBOARD_FILE_BYTES
 from panel_flowdash.ui.chips import chip, chip_sx
 from panel_flowdash.ui.compiled import AssetSheet, stylesheet
 from panel_flowdash.ui.dialogs import cancel_button, dialog_actions, primary_button
@@ -1501,6 +1501,7 @@ class DashboardBar(Viewer):
         chooser = pn.ui.FileInput(
             label="Choose a file",
             accept=".json,.yaml,.yml",
+            max_file_size=MAX_DASHBOARD_FILE_BYTES,
             icon="upload_file",
             variant="outlined",
         )
@@ -1509,12 +1510,24 @@ class DashboardBar(Viewer):
             if not event.new:
                 return
             close_dialog()
+            name = chooser.filename or "dashboard.json"
             content = event.new
+            # The size limit is the browser's alone, so an oversize file is refused before
+            # it is decoded; base64 holds three bytes in four characters.
             if isinstance(content, str):
-                content = base64.b64decode(content.split(",", 1)[-1])
-            self.editor._on_files_dropped(
-                [{"name": chooser.filename or "dashboard.json", "content": content.decode()}]
-            )
+                content = content.split(",", 1)[-1]
+                if len(content) > (MAX_DASHBOARD_FILE_BYTES + 2) // 3 * 4:
+                    content = None
+                else:
+                    content = base64.b64decode(content)
+            if content is None or len(content) > MAX_DASHBOARD_FILE_BYTES:
+                self.editor._notify(
+                    "error",
+                    f"Could not load {name}: larger than {MAX_DASHBOARD_FILE_BYTES // 1_000_000} MB.",
+                    duration=5000,
+                )
+                return
+            self.editor._on_files_dropped([{"name": name, "content": content}])
 
         chooser.param.watch(_on_file, "value")
         open_dialog(

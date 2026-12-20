@@ -34,8 +34,24 @@ import typing as t
 from dataclasses import dataclass, field
 
 from ruamel.yaml import YAML, YAMLError
-from ruamel.yaml.comments import CommentedMap, CommentedSeq
+from ruamel.yaml.comments import CommentedMap, CommentedSeq, TaggedScalar
+from ruamel.yaml.constructor import RoundTripConstructor
+from ruamel.yaml.nodes import SequenceNode
 from ruamel.yaml.scalarbool import ScalarBoolean
+
+from panel_flowdash.project import (
+    INT_LIMIT,
+    MAX_ALIASED_CHARS,
+    MAX_ALIASED_VALUES,
+    MAX_DEPTH,
+    MAX_INT_DIGITS,
+    int_digits,
+    tag_problem,
+)
+
+#: The most entries a spec's merge keys may merge, counting each merging mapping's own
+#: entries and those it merges once for every mapping it merges.
+MAX_MERGED = 500
 
 Path = tuple[str, ...]
 
@@ -468,9 +484,46 @@ def parse_spec(text: str) -> dict:
     return value
 
 
+class _Constructor(RoundTripConstructor):
+    """Builds JSON-shaped values only, and counts what merge keys merge before ruamel merges it.
+
+    ruamel compares each mapping that merges another with every mapping that
+    merged it before, so the time merges take grows with their number times
+    the size of the mappings.
+    """
+
+    merged = 0
+
+    def construct_object(self, node: t.Any, deep: bool = False) -> t.Any:
+        problem = tag_problem(node)
+        if problem:
+            mark = node.start_mark
+            raise SpecTextError(
+                f"Line {mark.line + 1}, column {mark.column + 1}: {problem}.",
+                mark.line + 1,
+                mark.column + 1,
+            )
+        return super().construct_object(node, deep=deep)
+
+    def flatten_mapping(self, node: t.Any) -> t.Any:
+        for key_node, value_node in node.value:
+            if key_node.tag != "tag:yaml.org,2002:merge":
+                continue
+            sources = value_node.value if isinstance(value_node, SequenceNode) else [value_node]
+            for source in sources:
+                if source in self.recursive_objects:
+                    raise SpecTextError("A merge key merges a mapping that holds it.")
+                size = len(source.value) if isinstance(source.value, list) else 1
+                self.merged += len(node.value) + size
+        if self.merged > MAX_MERGED:
+            raise SpecTextError(f"The spec's merge keys merge more than {MAX_MERGED} entries.")
+        return super().flatten_mapping(node)
+
+
 def _yaml() -> YAML:
     """Return a YAML 1.2 round-trip reader and writer, so `on` or `no` stay strings and comments are kept."""
     yaml = YAML()
+    yaml.Constructor = _Constructor
     yaml.indent(mapping=2, sequence=4, offset=2)
     # Long strings, e.g. Vega expressions, stay on one line.
     yaml.width = 4096
@@ -490,28 +543,79 @@ def _plain(value: t.Any) -> t.Any:
 
     A date, which YAML reads from an unquoted ``2024-01-31``, stays the
     string it was written as.
+
+    Raises
+    ------
+    SpecTextError
+        If the spec holds any other value, nests deeper than ``MAX_DEPTH``, or
+        its aliases repeat more than ``MAX_ALIASED_VALUES`` values or
+        ``MAX_ALIASED_CHARS`` characters, counting an integer by its digits.
     """
-    if isinstance(value, dict):
-        return {str(k): _plain(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_plain(v) for v in value]
-    if isinstance(value, bool) or value is None:
-        return value
-    if isinstance(value, ScalarBoolean):
-        # An anchored boolean, an int subclass.
-        return bool(value)
-    if isinstance(value, (dt.date, dt.datetime)):
-        return value.isoformat()
-    if isinstance(value, int):
-        return int(value)
-    if isinstance(value, float):
-        return float(value)
-    if isinstance(value, str):
-        return str(value)
-    if hasattr(value, "value"):
-        # A tagged scalar, e.g. `!foo bar`, keeps its value.
-        return _plain(value.value)
-    return value
+    seen: set[int] = set()
+    repeated = 0
+    chars = 0
+
+    def plain(value: t.Any, depth: int, shared: bool) -> t.Any:
+        nonlocal repeated, chars
+        if depth > MAX_DEPTH:
+            raise SpecTextError(f"The spec is nested deeper than {MAX_DEPTH} levels.")
+        if isinstance(value, TaggedScalar):
+            # Text tagged `!!str`, the one tag ruamel keeps; the constructor refuses others.
+            value = value.value
+        is_int = isinstance(value, int) and not isinstance(value, (bool, ScalarBoolean))
+        # A mapping, list, text or integer YAML read once is reached again only through an
+        # alias; one character of text or a small integer may be one Python shares, and
+        # repeats nothing large.
+        if (
+            isinstance(value, (dict, list))
+            or (isinstance(value, str) and len(value) > 1)
+            or (is_int and not -5 <= value <= 256)
+        ):
+            shared = shared or id(value) in seen
+            seen.add(id(value))
+        if shared:
+            repeated += 1
+            if isinstance(value, str):
+                chars += len(value)
+            elif is_int:
+                chars += int_digits(value)
+            if repeated > MAX_ALIASED_VALUES:
+                raise SpecTextError(
+                    f"The spec's aliases repeat more than {MAX_ALIASED_VALUES:,} values."
+                )
+            if chars > MAX_ALIASED_CHARS:
+                raise SpecTextError(
+                    f"The spec's aliases repeat more than {MAX_ALIASED_CHARS:,} characters."
+                )
+        if isinstance(value, dict):
+            result = {}
+            for k, v in value.items():
+                # A key is counted like a value, and a list or mapping key is never JSON.
+                if not isinstance(k, (str, int, float, dt.date, TaggedScalar)) and k is not None:
+                    raise SpecTextError("The spec's keys must be text.")
+                key = plain(k, depth + 1, shared)
+                result[str(key)] = plain(v, depth + 1, shared)
+            return result
+        if isinstance(value, list):
+            return [plain(v, depth + 1, shared) for v in value]
+        if isinstance(value, bool) or value is None:
+            return value
+        if isinstance(value, ScalarBoolean):
+            # An anchored boolean, an int subclass.
+            return bool(value)
+        if isinstance(value, (dt.date, dt.datetime)):
+            return value.isoformat()
+        if is_int:
+            if abs(value) >= INT_LIMIT:
+                raise SpecTextError(f"Integers may have at most {MAX_INT_DIGITS:,} digits.")
+            return int(value)
+        if isinstance(value, float):
+            return float(value)
+        if isinstance(value, str):
+            return str(value)
+        raise SpecTextError("The spec's values must be text, numbers, lists or mappings.")
+
+    return plain(value, 0, False)
 
 
 def _same(a: t.Any, b: t.Any) -> bool:
@@ -541,6 +645,17 @@ def parse_spec_yaml(text: str) -> tuple[dict, t.Any]:
         line, column = (mark.line + 1, mark.column + 1) if mark is not None else (1, 1)
         problem = getattr(exc, "problem", None) or str(exc).splitlines()[0]
         raise SpecTextError(f"Line {line}, column {column}: {problem}.", line, column) from exc
+    except RecursionError:
+        raise SpecTextError(f"The spec is nested deeper than {MAX_DEPTH} levels.") from None
+    except TypeError:
+        # ruamel cannot hash a list or mapping key that holds an alias.
+        raise SpecTextError("The spec's keys must be text.") from None
+    except SpecTextError:
+        raise
+    except (ValueError, AssertionError, KeyError, IndexError) as exc:
+        # A scalar its tag cannot read, e.g. ``!!bool maybe``, ``!!int ''`` or an integer of
+        # more than MAX_INT_DIGITS digits.
+        raise SpecTextError(f"Not valid YAML: {exc or type(exc).__name__}.") from None
     if doc is None:
         return {}, None
     if not isinstance(doc, dict):

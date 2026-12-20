@@ -23,6 +23,7 @@ set.
 from __future__ import annotations
 
 import os
+import re
 import threading
 import typing as t
 from collections.abc import Mapping
@@ -84,6 +85,11 @@ class DatabaseConfig:
     prefix: str = "flowdash_"
 
 
+# Table names are built from the prefix, so it is a plain SQL identifier.
+_PREFIX = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,31}")
+_PREFIX_PROBLEM = "`prefix` is letters, digits and underscores, starting with a letter or `_`."
+
+
 def _load(section) -> dict[str, t.Any]:
     value = section.value
     if value is None:
@@ -97,6 +103,8 @@ def _load(section) -> dict[str, t.Any]:
             raise SectionError(f"Unknown setting {key!r}; known: `url`, `prefix`.", (key,), True)
         if not isinstance(item, str) or not item:
             raise SectionError(f"`{key}` is text.", (key,))
+    if "prefix" in value and not _PREFIX.fullmatch(value["prefix"]):
+        raise SectionError(_PREFIX_PROBLEM, ("prefix",))
     return dict(value)
 
 
@@ -166,6 +174,8 @@ def database_config(
         )
         section = dict(value or {})
     prefix = section.get("prefix") or "flowdash_"
+    if not isinstance(prefix, str) or not _PREFIX.fullmatch(prefix):
+        raise ValueError(_PREFIX_PROBLEM)
     if url:
         return DatabaseConfig(project_sqlite_url(url, directory), prefix)
     if env.get(DATABASE_ENV):

@@ -23,6 +23,7 @@ import panel as pn
 import param
 from panel.widgets.base import CompositeWidget
 
+from panel_flowdash.transforms import format_spec_bound_problem
 from panel_flowdash.ui.text import escape_markdown, text_typography
 
 FORMAT_WIDGET = "format"
@@ -77,6 +78,8 @@ def format_example(spec: str) -> str:
     sample = _sample(spec)
     if not spec:
         return f"{sample:,.2f}"
+    if (problem := format_spec_bound_problem(spec)) is not None:
+        raise ValueError(problem)
     return format(sample, spec)
 
 
@@ -84,6 +87,8 @@ def format_problem(spec: t.Any) -> str | None:
     """Return why *spec* is no format for a number, in words, or None if it is one."""
     if not isinstance(spec, str):
         return "A number format is text, e.g. ',.2f' or '.1%'."
+    if (problem := format_spec_bound_problem(spec)) is not None:
+        return problem
     if _formats(spec):
         return None
     # A currency symbol before or after the format, as in d3's "$,.0f", is text the format
@@ -107,6 +112,8 @@ def _is_currency(char: str) -> bool:
 
 
 def _formats(spec: str) -> bool:
+    if format_spec_bound_problem(spec) is not None:
+        return False
     try:
         format(_sample(spec), spec)
     except (TypeError, ValueError):
