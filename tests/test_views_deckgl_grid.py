@@ -414,6 +414,34 @@ class TestDatashaderLayer:
         assert not data.highlight([box])
         assert data.mask.to_indices().tolist() == [0, 1]
 
+    @pytest.mark.parametrize("backend", ["pandas", "polars", "arrow_chunks", "arrow_dictionaries"])
+    def test_category_codes_match_pandas_categorical(self, backend):
+        import pyarrow as pa
+
+        from panel_flowdash.views._points import _category_codes
+
+        values = ["Tug", None, "Cargo", "Tanker", "Cargo", None, "Tug"]
+        if backend == "pandas":
+            native = pd.DataFrame({"v": values})
+        elif backend == "polars":
+            native = pl.DataFrame({"v": values})
+        elif backend == "arrow_chunks":
+            native = pa.table({"v": pa.chunked_array([values[:3], values[3:]])})
+        else:
+            # Chunks with their own dictionaries, one holding a value no row uses.
+            chunks = [
+                pa.DictionaryArray.from_arrays(
+                    pa.array([2, None, 0], pa.int32()), pa.array(["Cargo", "Unused", "Tug"])
+                ),
+                pa.array(values[3:]).dictionary_encode(),
+            ]
+            native = pa.table({"v": pa.chunked_array(chunks)})
+        labels, codes = _category_codes(nw.from_native(native)["v"])
+        expected = pd.Categorical(values)
+        assert labels.tolist() == expected.categories.tolist() == ["Cargo", "Tanker", "Tug"]
+        assert codes.dtype == np.int32
+        assert codes.tolist() == expected.codes.tolist()
+
     @pytest.mark.parametrize("mode", ["resident", "server"])
     def test_intersect_cached_masks_without_refetching(self, monkeypatch, point_spec, mode):
         import datashader_rs as ds

@@ -86,6 +86,38 @@ def _coordinate_dtype(dtype):
     return np.float32 if dtype == np.float32 else np.float64
 
 
+def _category_codes(series):
+    """Return sorted labels and int32 codes, -1 where missing, as `pd.Categorical` would.
+
+    Arrow encodes strings without a Python object per row, which matters at 100M+ points.
+    """
+    try:
+        import pyarrow as pa
+        import pyarrow.compute as pc
+
+        native = series.to_arrow()
+    except (ImportError, NotImplementedError):
+        values = pd.Categorical(series.to_numpy())
+        return values.categories, values.codes.astype(np.int32)
+    if not pa.types.is_dictionary(native.type):
+        native = pc.dictionary_encode(native)
+    chunks = (
+        native.unify_dictionaries().chunks if isinstance(native, pa.ChunkedArray) else [native]
+    )
+    if not chunks:
+        return pd.Index([]), np.empty(0, np.int32)
+    indices = np.concatenate(
+        [c.indices.cast(pa.int32()).fill_null(-1).to_numpy(zero_copy_only=False) for c in chunks]
+    )
+    dictionary = pd.Index(chunks[0].dictionary.to_pylist())
+    used = np.flatnonzero(np.bincount(indices[indices >= 0], minlength=len(dictionary)))
+    order = used[dictionary[used].argsort()]
+    # The extra last entry maps the -1 of a missing value to -1.
+    remap = np.full(len(dictionary) + 1, -1, np.int32)
+    remap[order] = np.arange(len(order), dtype=np.int32)
+    return dictionary[order], np.ascontiguousarray(remap[indices])
+
+
 def _cartesian_state(x, y):
     valid = np.isfinite(x) & np.isfinite(y)
     if not valid.any():
@@ -154,19 +186,24 @@ class PointData:
         self.mask = None
         self.categories = []
         for name in frame.columns:
+            kind = schema[name].kind
+            if name == self.category or (
+                name not in position and kind not in ("integer", "number", "date", "datetime")
+            ):
+                self.labels[name], col = _category_codes(frame[name])
+                self.columns[name] = col
+                continue
             col = frame[name].to_numpy()
             if name in position:
                 # Float32 sources stay float32: the index and the aggregation accept both.
                 col = np.ascontiguousarray(col, dtype=_coordinate_dtype(col.dtype))
-            elif name != self.category and schema[name].kind in ("date", "datetime"):
+            elif kind in ("date", "datetime"):
                 self.temporal.add(name)
                 if col.dtype.kind != "M":
                     col = pd.to_datetime(col).to_numpy()
                 col = col.astype("datetime64[ns]", copy=False).view(np.int64)
-            elif name == self.category or col.dtype.kind not in "iuf":
-                values = pd.Categorical(col)
-                self.labels[name] = values.categories
-                col = values.codes.astype(np.int32)
+            elif col.dtype.kind not in "iuf":
+                self.labels[name], col = _category_codes(frame[name])
             self.columns[name] = np.ascontiguousarray(col)
         lon, lat = (self.columns[f] for f in position)
         self.index = ds.SpatialIndex(lon, lat)
