@@ -180,13 +180,16 @@ class PointData:
         if missing := set(position) - set(frame.columns):
             raise ValueError(f"Missing point coordinates: {', '.join(sorted(missing))}.")
         self.schema_columns = set(frame.columns) if schema_columns is None else schema_columns
-        self.queryable = NarwhalsQueryable(frame)
-        schema = self.queryable.schema()
+        schema = NarwhalsQueryable(frame).schema()
+        # Predicates only need the schema, inferred from the values above; an empty slice
+        # doesn't keep the rows alive.
+        self.queryable = NarwhalsQueryable(frame.head(0))
+        self.queryable._schema_cache = schema
         self.position = position
         self.cartesian = layer.get("coordinates") == "cartesian"
         self.key = layer.get("key")
         self.category = layer.get("category")
-        self.frame = frame
+        self.length = len(frame)
         self.columns = {}
         self.labels = {}
         self.temporal = set()
@@ -214,6 +217,9 @@ class PointData:
                 self.labels[name], col = _category_codes(frame[name])
             self.columns[name] = np.ascontiguousarray(col)
         lon, lat = (self.columns[f] for f in position)
+        # The resident columns replace the collected frame, which would double the memory.
+        # This view of one of them only gives the view's summary its row count.
+        self.frame = nw.from_native(pd.DataFrame({position[0]: lon}, copy=False), eager_only=True)
         self.index = ds.SpatialIndex(lon, lat)
         self.attributes = {"x": lon, "y": lat}
         categories = {}
@@ -258,7 +264,7 @@ class PointData:
                 elif hasattr(ds.AggregationService, "select_predicates"):
                     # Releases with predicate support can match SQL ST_Contains on edges.
                     words = self.index.select_polygon(shape.rings, strict=True)
-                    tests.append({"rows": ds.Selection.from_words(len(self.frame), words)})
+                    tests.append({"rows": ds.Selection.from_words(self.length, words)})
                 else:
                     tests.append({"polygon": shape.rings})
             elif p.op == "range":
@@ -381,7 +387,7 @@ class PointData:
             rows = self.index.nearest(lon, lat, 1)
             if not len(rows):
                 return Selection(source=source)
-            value = _unwrap_scalar(self.frame[self.key][int(rows[0])])
+            (value,) = self.key_values(rows[:1])
             if value is None or (isinstance(value, float) and not math.isfinite(value)):
                 return Selection(source=source)
             return Selection((Predicate(self.key, "in", (value,)),), source)
@@ -399,6 +405,16 @@ class PointData:
             y,
             source=source,
         )
+
+    def key_values(self, rows):
+        """Return the key column's values in *rows* from the resident columns."""
+        codes = self.columns[self.key][np.asarray(rows, dtype=np.int64)]
+        if self.key in self.labels:
+            labels = self.labels[self.key]
+            return [None if code < 0 else _unwrap_scalar(labels[code]) for code in codes]
+        if self.key in self.temporal:
+            codes = codes.view("datetime64[ns]")
+        return [_unwrap_scalar(value) for value in codes]
 
     def geometry(self, msg, source):
         x, y = self.position
@@ -619,8 +635,8 @@ class PointMap:
             if self.projected and not selection.empty:
                 # Peers have the row key but usually not the projected coordinates.
                 rows = self.data._select(selection.predicates).to_indices()
-                values = self.data.frame[self.data.key].to_numpy()[rows]
-                predicate = Predicate(self.data.key, "in", tuple(map(_unwrap_scalar, values)))
+                values = self.data.key_values(rows)
+                predicate = Predicate(self.data.key, "in", tuple(values))
                 selection = Selection((predicate,), selection.source)
             self._publish(selection)
         elif kind == "aggregate" and self.data.server:

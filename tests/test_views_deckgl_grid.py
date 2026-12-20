@@ -462,6 +462,28 @@ class TestDatashaderLayer:
         # Arrow drops the ENUM's order when DuckDB collects it; the lazy schema still has it.
         assert view._points.data.categories == ["Tug", "Tanker"]
 
+    def test_point_data_releases_the_collected_frame(self):
+        import gc
+        import weakref
+
+        import pyarrow as pa
+
+        from panel_flowdash.views._points import PointData
+
+        df = _geo_points_df().assign(day=pd.to_datetime(["2025-01-01"] * 4).date)
+        table = pa.Table.from_pandas(df, preserve_index=False)
+        alive = weakref.ref(table)
+        data = PointData(nw.from_native(table), ("lon", "lat"), {"key": "state"})
+        del table
+        gc.collect()
+        assert alive() is None
+        assert len(data.frame) == data.length == 4
+        assert data.key_values([2, 0]) == ["CA", "TX"]
+        assert data.click(-118.2, 34.1, 4, "map").predicates[0].values == ("CA",)
+        day = Selection((Predicate("day", "range", (None, pd.Timestamp("2025-01-02"))),), "days")
+        assert not data.highlight([day])
+        assert data.mask.to_indices().tolist() == [0, 1, 2, 3]
+
     @pytest.mark.parametrize("mode", ["resident", "server"])
     def test_intersect_cached_masks_without_refetching(self, monkeypatch, point_spec, mode):
         import datashader_rs as ds
