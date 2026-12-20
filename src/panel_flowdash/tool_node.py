@@ -54,11 +54,15 @@ import weakref
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from decimal import Decimal
+from enum import Enum
+from pathlib import PosixPath, PurePosixPath, PureWindowsPath, WindowsPath
 
 import narwhals as nw
+import numpy as np
 import panel as pn
 import param
-from narwhals.dependencies import is_polars_dataframe, is_pyarrow_table
+from narwhals.dependencies import is_pandas_dataframe, is_polars_dataframe, is_pyarrow_table
 from panel.viewable import Viewer
 
 from panel_flowdash.model_node import (
@@ -412,6 +416,8 @@ def wired_ports(arguments: Mapping[str, t.Any]) -> dict[str, str]:
 
 
 def _fingerprint(value: t.Any) -> t.Any:
+    if isinstance(value, nw.LazyFrame):
+        raise TypeError("A lazy plan does not identify its data")
     if isinstance(value, nw.DataFrame):
         value = value.to_native()
     if is_polars_dataframe(value) or is_pyarrow_table(value):
@@ -423,19 +429,30 @@ def _fingerprint(value: t.Any) -> t.Any:
             import pyarrow.ipc as ipc
 
             with ipc.new_stream(buffer, value.schema) as writer:
-                writer.write_table(value)
+                writer.write_table(value.combine_chunks())
         return {"frame": hashlib.sha256(buffer.getbuffer()).hexdigest()}
-    if _is_frame(value):
-        try:
-            import pandas as pd
+    if is_pandas_dataframe(value):
+        import pandas as pd
 
-            digest = hashlib.sha256(
-                pd.util.hash_pandas_object(value, index=True).values.tobytes()
-            ).hexdigest()
-        except Exception:
-            digest = hashlib.sha256(value.to_csv().encode()).hexdigest()
+        rows = pd.util.hash_pandas_object(value, index=True)
+        digest = hashlib.sha256(rows.values.tobytes()).hexdigest()
         return {"frame": digest, "columns": [str(c) for c in value.columns]}
-    return repr(value)
+
+    # Other reprs can omit data or identify an object by a reusable address.
+    kind = type(value)
+    if kind in (dt.date, dt.datetime, dt.time, dt.timedelta, Decimal, uuid.UUID, bytes, complex):
+        return repr(value)
+    if kind in (PurePosixPath, PureWindowsPath, PosixPath, WindowsPath):
+        return repr(value)
+    if isinstance(value, Enum) and kind.__repr__ is Enum.__repr__:
+        return repr(value)
+    if (
+        isinstance(value, np.generic)
+        and kind is value.dtype.type
+        and not isinstance(value, np.void)
+    ):
+        return repr(value)
+    raise TypeError("No stable fingerprint for this tool input")
 
 
 def call_key(
@@ -451,7 +468,7 @@ def call_key(
     call = {"tool": tool, "args": args, **({"scope": scope} if scope else {})}
     try:
         text = json.dumps(call, sort_keys=True, default=_fingerprint)
-    except Exception:  # cleanup: ignore[blind-except] A host object's repr or frame export can raise any exception.
+    except Exception:  # cleanup: ignore[blind-except] Frame export errors vary by backend.
         text = json.dumps([tool, scope, input_token or uuid.uuid4().hex])
     return hashlib.sha256(text.encode()).hexdigest()[:32]
 

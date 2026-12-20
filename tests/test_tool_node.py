@@ -202,6 +202,13 @@ def test_the_stored_key_follows_the_tool_and_the_tables_contents():
     assert key != call_key("other", {"data": df})
 
 
+def test_arrow_chunk_boundaries_do_not_change_the_stored_key():
+    pa = pytest.importorskip("pyarrow")
+    rows = pa.table({"n": [1, 2]})
+    chunks = pa.concat_tables([rows.slice(0, 1), rows.slice(1)])
+    assert call_key("rows", {"data": rows}) == call_key("rows", {"data": chunks})
+
+
 @pytest.mark.parametrize("backend", ["pandas", "polars", "pyarrow", "narwhals"])
 async def test_frame_contents_determine_staleness_in_one_node(backend):
     module = pytest.importorskip(backend)
@@ -242,6 +249,49 @@ async def test_a_frame_without_a_content_export_can_run_but_has_no_reusable_key(
     assert call_key("rows", {"data": frame}, service.scope("rows")) != tool.key()
     tool.value = frame.clone()
     assert tool.stale
+
+
+@pytest.mark.filterwarnings("default:.*LazyFrame")
+@pytest.mark.parametrize("kind", ["object", "polars", "narwhals"])
+def test_an_address_in_repr_cannot_outlive_the_input_revision(kind):
+    """Treat schema warnings as warnings: an exception would itself force a new key."""
+    value = object()
+    if kind != "object":
+        value = pytest.importorskip("polars").DataFrame({"n": [1]}).lazy()
+        if kind == "narwhals":
+            value = pytest.importorskip("narwhals").from_native(value)
+    args = {"data": value}
+    assert call_key("rows", args, input_token="a") != call_key("rows", args, input_token="b")
+
+
+@pytest.mark.parametrize("kind", ["object", "array", "pandas", "polars"])
+async def test_identical_repr_does_not_keep_an_old_result_fresh(kind):
+    class Reading:
+        def __init__(self, number):
+            self.number = number
+
+        def __repr__(self):
+            return "Reading(...)"
+
+    def value(number):
+        if kind == "object":
+            return Reading(number)
+        values = np.zeros(2001, dtype=int)
+        values[1000] = number
+        return values if kind == "array" else pytest.importorskip(kind).Series(values)
+
+    def read(data):
+        return data.number if kind == "object" else int(data[1000])
+
+    service = _service({"read": NodeTool("read", read, "Read")})
+    editor, _, node = _editor(service, tool="read", arguments={"data": "{{ value }}"})
+    tool = _tool(editor, node)
+    tool.value = value(1)
+    assert (await tool.run()).value == 1
+    assert not tool.stale
+    tool.value = value(2)
+    assert tool.stale
+    assert (await tool.run()).value == 2
 
 
 @pytest.mark.parametrize("kind", ["array", "series", "polars"])
