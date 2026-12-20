@@ -972,3 +972,147 @@ async def test_a_shared_mcp_servers_tools_are_listed_once_for_everyone():
     bob = ToolService(tools={}, mcp_servers=lambda: [config], connect=_not_connected, user="bob")
     await alice.discover()
     assert set(await bob.discover()) == {"mcp_github__create_issue"}
+
+
+async def test_a_standing_approval_lapses_once_an_input_is_rewired(calls):
+    editor, source, node = _editor(_service(_tools(calls, approval=True), []))
+    tool = _tool(editor, node)
+    await _approve_standing(tool)
+    await tool.run(force=True)
+    assert len(calls.args) == 2
+
+    other = editor.add_component("Demo/genes", position=(0, 200))
+    editor.disconnect(source, "rows", node, "data")
+    editor.connect(other, "rows", node, "data")
+    assert not tool._standing_for("count") and not tool._revoke_button.visible
+    run = asyncio.ensure_future(tool.run(force=True))
+    await _until(lambda: tool.waiting)
+    tool._drop_approval()
+    assert await run is None and len(calls.args) == 2
+
+    # Wired back as approved, it runs without asking again.
+    editor.disconnect(other, "rows", node, "data")
+    editor.connect(source, "rows", node, "data")
+    await tool.run(force=True)
+    assert len(calls.args) == 3 and not tool.waiting
+
+
+async def test_a_standing_approval_lapses_once_the_node_runs_by_itself(calls):
+    editor, _source, node = _editor(_service(_tools(calls, approval=True), []))
+    tool = _tool(editor, node)
+    await _approve_standing(tool)
+    tool.refresh = "when_shown"
+    run = asyncio.ensure_future(tool.run(force=True))
+    await _until(lambda: tool.waiting)
+    tool._drop_approval()
+    assert await run is None and len(calls.args) == 1
+
+
+async def test_a_standing_approval_from_before_it_covered_the_call_asks_again(calls):
+    trail, audited = AuditTrail(), []
+    service = _service(_tools(calls, approval=True), audited, trail=trail)
+    editor, _source, node = _editor(service)
+    tool = _tool(editor, node)
+    entry = service.audit(
+        "approval",
+        source="tool_node",
+        node=tool._node_name(),
+        tool="count",
+        decision="approved",
+        decided_by=ME,
+        standing=True,
+    )
+    tool.standing = {"tool": "count", "by": ME, "at": entry["time"]}
+    assert not tool._revoke_button.visible
+    run = asyncio.ensure_future(tool.run())
+    await _until(lambda: tool.waiting)
+    tool._drop_approval()
+    assert await run is None and not calls.args
+
+
+async def test_no_one_signed_in_gets_no_standing_approval(calls):
+    trail, audited = AuditTrail(), []
+    service = _service(_tools(calls, approval=True), audited, trail=trail, user=None)
+    editor, _source, node = _editor(service)
+    tool = _tool(editor, node)
+    run = asyncio.ensure_future(tool.run())
+    await _until(lambda: tool.waiting and tool._card is not None)
+    assert tool._standing_button is None
+    tool._card.request._flowdash_standing = True
+    tool._card.approve()
+    await run
+    assert tool.standing is None and not audited[0].get("standing")
+
+    # Nor does a grant recorded for no one count for the next anonymous session.
+    entry = service.audit(
+        "approval",
+        source="tool_node",
+        node=tool._node_name(),
+        tool="count",
+        decision="approved",
+        decided_by=None,
+        standing=True,
+        config=tool._call_config(),
+    )
+    tool.standing = {"tool": "count", "by": None, "at": entry["time"], "config": entry["config"]}
+    assert tool._standing_grant(service) is None
+
+
+async def test_revoking_is_offered_only_to_the_person_whose_approval_it_is(calls):
+    trail = AuditTrail()
+    editor, _source, node = _editor(_service(_tools(calls, approval=True), [], trail=trail))
+    tool = _tool(editor, node)
+    await _approve_standing(tool)
+    assert tool._revoke_button.visible
+    editor.context[CONTEXT_KEY] = _service(
+        _tools(calls, approval=True), [], trail=trail, user="bob"
+    )
+    tool._update_view()
+    assert not tool._revoke_button.visible
+
+
+async def test_an_oauth_servers_tools_are_not_listed_for_no_one():
+    from panel_flowdash.mcp import MCPServerConfig, OAuthConfig
+
+    config = MCPServerConfig(
+        name="github", transport="http", url="https://mcp.invalid/mcp", auth=OAuthConfig()
+    )
+    connected = []
+
+    def connect(c):
+        connected.append(c.name)
+        return _Connection()
+
+    first = ToolService(tools={}, mcp_servers=lambda: [config], connect=connect, user=None)
+    second = ToolService(tools={}, mcp_servers=lambda: [config], connect=connect, user="")
+    assert await first.discover() == {} and await second.discover() == {}
+    assert connected == [] and not tool_node._MCP_TOOLS
+
+
+def test_clearing_a_servers_check_forgets_its_listed_tools():
+    from panel_flowdash.mcp import clear_mcp_check
+
+    infos = {"mcp_gh__create_issue": tool_node.ToolInfo("mcp_gh__create_issue", "gh")}
+    for user in ("alice", "carol"):
+        tool_node._MCP_TOOLS[("", "gh", user)] = dict(infos)
+    tool_node._MCP_TOOLS[("elsewhere", "gh", "alice")] = dict(infos)
+
+    clear_mcp_check("gh", user="alice")
+    assert set(tool_node._MCP_TOOLS) == {("", "gh", "carol"), ("elsewhere", "gh", "alice")}
+    clear_mcp_check("gh")
+    assert set(tool_node._MCP_TOOLS) == {("elsewhere", "gh", "alice")}
+
+
+async def test_a_failed_listing_logs_no_credentials(caplog):
+    from panel_flowdash.mcp import MCPServerConfig
+
+    config = MCPServerConfig(name="github", transport="http", url="https://mcp.invalid/mcp")
+    secret = "ghp_" + "a1B2c3D4e5" * 4
+
+    def connect(c):
+        raise RuntimeError(f"401 for Authorization: Bearer {secret}")
+
+    service = ToolService(tools={}, mcp_servers=lambda: [config], connect=connect)
+    with caplog.at_level("WARNING", logger=tool_node.logger.name):
+        assert await service.discover() == {}
+    assert "github" in caplog.text and secret not in caplog.text

@@ -264,6 +264,17 @@ class ToolInfo:
 _MCP_TOOLS: dict[tuple[str, str, str], dict[str, ToolInfo]] = {}
 
 
+def clear_mcp_tools(server_name: str, project_key: str = "", user: str | None = None) -> None:
+    """Forget the tools listed from *server_name* in the project, so they are listed again.
+
+    With *user*, only that person's listing of an OAuth server goes;
+    without, every listing of the server does.
+    """
+    for key in list(_MCP_TOOLS):
+        if key[:2] == (project_key, server_name) and (user is None or key[2] == user):
+            _MCP_TOOLS.pop(key, None)
+
+
 def _mcp_infos(config: MCPServerConfig, tools: Sequence[t.Any]) -> dict[str, ToolInfo]:
     from panel_flowdash.mcp import is_valid_mcp_tool_name, mcp_tool_name
 
@@ -697,9 +708,19 @@ class ToolService:
             logger.exception("Authorizing MCP server %r failed; denying it", config.name)
             return False
 
-    def _listing(self, config: MCPServerConfig) -> tuple[str, str, str]:
-        """Return the key of *config*'s tools in :data:`_MCP_TOOLS`."""
-        return (self.project_key, config.name, (self.user or "") if config.is_oauth else "")
+    def _listing(self, config: MCPServerConfig) -> tuple[str, str, str] | None:
+        """Return the key of *config*'s tools in :data:`_MCP_TOOLS`.
+
+        None for an OAuth server when no one is signed in: its tools are
+        those of a person's own account, so they are neither listed nor kept.
+        """
+        if not config.is_oauth:
+            return (self.project_key, config.name, "")
+        return (self.project_key, config.name, self.user) if self.user else None
+
+    def _listed(self, config: MCPServerConfig | None) -> Mapping[str, ToolInfo]:
+        key = self._listing(config) if config is not None else None
+        return _MCP_TOOLS.get(key, {}) if key is not None else {}
 
     def allowed(self, name: str) -> bool:
         """Whether this person may call the tool *name*."""
@@ -725,7 +746,7 @@ class ToolService:
             for name, tool in self._host().items()
         }
         for config in self._servers().values():
-            tools.update(_MCP_TOOLS.get(self._listing(config), {}))
+            tools.update(self._listed(config))
         return {name: info for name, info in tools.items() if self.allowed(name)}
 
     def info(self, name: str) -> ToolInfo | None:
@@ -745,8 +766,7 @@ class ToolService:
 
             parsed = parse_mcp_tool_name(name)
             config = self._servers().get(parsed[0]) if parsed else None
-            listed = _MCP_TOOLS.get(self._listing(config), {}) if config is not None else {}
-            info = listed.get(name)
+            info = self._listed(config).get(name)
         return info if info is not None and self.allowed(name) else None
 
     async def discover(self, timeout: float | None = None) -> dict[str, ToolInfo]:
@@ -754,12 +774,19 @@ class ToolService:
 
         A server that cannot be reached is skipped, and asked again next time.
         """
-        servers = [c for c in self._servers().values() if self._listing(c) not in _MCP_TOOLS]
+        servers = [
+            c
+            for c in self._servers().values()
+            if (key := self._listing(c)) is not None and key not in _MCP_TOOLS
+        ]
         if servers and self.connect is not None:
             await asyncio.gather(*(self._list(c, timeout) for c in servers))
         return self.offered()
 
     async def _list(self, config: MCPServerConfig, timeout: float | None) -> None:
+        key = self._listing(config)
+        if key is None:
+            return
         try:
             connection = self.connect(config)
             async with connection:
@@ -773,7 +800,7 @@ class ToolService:
                 "Could not list the tools of MCP server %r: %s", config.name, error_text(exc)
             )
             return
-        _MCP_TOOLS[self._listing(config)] = _mcp_infos(config, tools)
+        _MCP_TOOLS[key] = _mcp_infos(config, tools)
 
     def approval_rule(self, name: str, args: Mapping[str, t.Any]) -> t.Any:
         """Return the rule that makes a call to *name* with *args* need approval, None if none does."""
@@ -972,6 +999,9 @@ async def _tool_choices(config: Mapping[str, t.Any], inputs: Mapping[str, t.Any]
 _APPROVAL_LABELS = {"approve": "Approve and run", "approved": "Approved"}
 _ids = itertools.count()
 
+#: The node's input ports.
+_INPUTS = ("data", "context", "value")
+
 
 @register(
     page=False,
@@ -1103,7 +1133,10 @@ class Tool(_AutoRefresh, Viewer):
         default=None,
         allow_None=True,
         precedence=-1,
-        doc="An approval of every call of the tool on this dashboard: the tool, who and when.",
+        doc=(
+            "A person's approval of every call of the tool on this dashboard, for themselves "
+            "alone: the tool, who, when and a hash of the call it covers."
+        ),
         metadata={"flowdash": {"two_way": True, "agent": False}},
     )
 
@@ -1204,18 +1237,25 @@ class Tool(_AutoRefresh, Viewer):
         service = self.service
         return call_key(self.tool, args, service.scope(self.tool) if service is not None else "")
 
-    def _node_name(self) -> str | None:
+    def _instance_id(self) -> str | None:
+        """Return the node's id in the editor, None outside one."""
         editor = self._editor() if self._editor is not None else None
         if editor is None:
             return None
         for instance_id, instance in getattr(editor, "_component_instances", {}).items():
             if instance is self:
-                try:
-                    from panel_flowdash.agent.yaml_format import node_names
-                except ImportError:
-                    return instance_id
-                return node_names(editor._tile_items).get(instance_id) or instance_id
+                return instance_id
         return None
+
+    def _node_name(self) -> str | None:
+        instance_id = self._instance_id()
+        if instance_id is None:
+            return None
+        try:
+            from panel_flowdash.agent.yaml_format import node_names
+        except ImportError:
+            return instance_id
+        return node_names(self._editor()._tile_items).get(instance_id) or instance_id
 
     @param.depends("data", "context", "value", "tool", "arguments", watch=True)
     def _check(self):
@@ -1419,18 +1459,56 @@ class Tool(_AutoRefresh, Viewer):
     # ----------------------------------------------------------------------
 
     def _standing_for(self, tool: str) -> bool:
+        """Whether the node holds a standing approval of *tool* that still covers its call."""
         standing = self.standing or {}
-        return bool(standing) and standing.get("tool") == tool
+        return (
+            bool(standing)
+            and standing.get("tool") == tool
+            and standing.get("config") == self._call_config()
+        )
+
+    def _wiring(self) -> list[tuple[t.Any, ...]] | None:
+        """Return where the node's inputs come from: its incoming edges and literal inputs.
+
+        None when the node is not in an editor, so nothing can be said of them.
+        """
+        instance_id = self._instance_id()
+        if instance_id is None:
+            return None
+        edges = sorted(
+            (
+                (e["target_port"], e["source"], e["source_port"], e["transform"])
+                for e in self._editor()._dataflow_graph.edges
+                if e["target"] == instance_id
+            ),
+            key=lambda edge: json.dumps(edge, sort_keys=True, default=str),
+        )
+        wired = {edge[0] for edge in edges}
+        literal = [
+            (port, "literal", getattr(self, port))
+            for port in _INPUTS
+            if port not in wired and getattr(self, port) is not None
+        ]
+        return [*edges, *literal]
 
     def _call_config(self) -> str:
-        """Return a hash of what the node calls: the tool and its arguments as configured.
+        """Return a hash of what the node calls and when.
 
-        The arguments are hashed as written, placeholders and all, so a
-        standing approval covers the inputs they take but lapses once
-        someone edits the call.
+        It covers the tool, its arguments as written (placeholders and all),
+        the refresh mode and where each input comes from, so a standing
+        approval covers the values flowing in along the approved wiring but
+        lapses once someone edits the call, rewires an input or lets it run
+        by itself.
         """
         spec = json.dumps(
-            {"tool": self.tool, "arguments": self.arguments}, sort_keys=True, default=str
+            {
+                "tool": self.tool,
+                "arguments": self.arguments or {},
+                "refresh": self.refresh,
+                "wiring": self._wiring(),
+            },
+            sort_keys=True,
+            default=str,
         )
         return hashlib.sha256(spec.encode()).hexdigest()[:32]
 
@@ -1445,9 +1523,9 @@ class Tool(_AutoRefresh, Viewer):
         for another, who may be connected to it with their own account.
         """
         standing = self.standing or {}
-        if not self._standing_for(self.tool) or service.history is None:
+        if not service.user or not self._standing_for(self.tool) or service.history is None:
             return None
-        if standing.get("by") != service.user or standing.get("config") != self._call_config():
+        if standing.get("by") != service.user:
             return None
         name, asset = self._node_name(), service.asset_id()
         if name is None or asset is None:
@@ -1489,7 +1567,11 @@ class Tool(_AutoRefresh, Viewer):
             return args
         # A rule naming who may approve asks them every time: a standing
         # approval, which any editor can write into the spec, does not count.
-        standing_ok = self.approval != "always" and (rule is None or rule.approvers is None)
+        standing_ok = (
+            bool(service.user)
+            and self.approval != "always"
+            and (rule is None or rule.approvers is None)
+        )
         if standing_ok and (grant := self._standing_grant(service)) is not None:
             self._audit(
                 "approval",
@@ -1787,14 +1869,13 @@ class Tool(_AutoRefresh, Viewer):
             if entry.get("kind") == "approval":
                 decision = entry.get("decision", "")
                 who = entry.get("decided_by") or entry.get("person") or "someone"
-                standing = (
-                    " for this dashboard"
-                    if entry.get("standing") or entry.get("by_standing")
-                    else ""
-                )
+                standing = entry.get("standing") or entry.get("by_standing")
                 reason = f": {entry['reason']}" if entry.get("reason") else ""
                 cls = ' class="fd-denied"' if decision == "denied" else ""
-                text = f"{when} {decision.capitalize()}{standing} by {who}{reason}"
+                if standing and decision == "approved":
+                    text = f"{when} Approved for {who} on this dashboard{reason}"
+                else:
+                    text = f"{when} {decision.capitalize()} by {who}{reason}"
             else:
                 status = entry.get("status", "")
                 cls = ' class="fd-denied"' if status in ("failed", "denied") else ""
@@ -1831,7 +1912,11 @@ class Tool(_AutoRefresh, Viewer):
             label="Run" if result is None else "Run again",
             disabled=self.running or self.waiting,
         )
-        self._revoke_button.visible = can_run and self._standing_for(self.tool)
+        self._revoke_button.visible = (
+            can_run
+            and self._standing_for(self.tool)
+            and (self.standing or {}).get("by") == self._who()
+        )
         self._progress.visible = self.running
         classes = "fd-tool-note fd-tool-error" if self.message else "fd-tool-note"
         self._note.object = (

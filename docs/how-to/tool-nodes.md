@@ -93,9 +93,12 @@ node, until someone clicks **Revoke approval** on the node (a node set to
 **Every run** or an approval rule naming `approvers` still asks each time, and
 offers no standing approval). The approval is yours alone: anyone else who
 runs the node is asked, since the tool runs with their account and
-credentials. It also lapses once someone changes the node's tool or
-arguments; new values reaching the arguments from the node's inputs do not
-change them. The dashboard keeps the approval, but it counts only while the
+credentials. Only a signed-in person can give one. It also lapses once
+someone changes the node's tool, arguments or **Refresh**, or connects one of
+its inputs to another node (or the same node through other steps); new
+values arriving along the approved connections do not change it, so approve
+for the dashboard only when you trust the nodes upstream and the people who
+edit them. The dashboard keeps the approval, but it counts only while the
 audit log holds the matching approval of that call on that node of that
 dashboard, not revoked since: one written into the spec by hand or by the
 agent, or copied to another dashboard, asks again. If an approval rule names

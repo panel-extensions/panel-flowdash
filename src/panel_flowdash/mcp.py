@@ -768,16 +768,22 @@ def clear_mcp_check(
 ) -> None:
     """Remove the cached :class:`MCPServerCheck` for *server_name* in *project*.
 
-    Without *user*, every user's check of the server goes too.
+    Without *user*, every user's check of the server goes too. The tools
+    Tool nodes listed from the server are forgotten alike.
     """
     key = mcp_check_key(
         server_name, project=project, directory=directory, project_key=project_key, user=user
     )
     if user is not None:
         MCP_CHECKS.pop(key, None)
+    else:
+        for cached in [k for k in MCP_CHECKS if k[:2] == key]:
+            MCP_CHECKS.pop(cached, None)
+    try:
+        from panel_flowdash.tool_node import clear_mcp_tools
+    except ImportError:
         return
-    for cached in [k for k in MCP_CHECKS if k[:2] == key]:
-        MCP_CHECKS.pop(cached, None)
+    clear_mcp_tools(server_name, project_key=key[0], user=user)
 
 
 @dataclass(frozen=True)
