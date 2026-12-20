@@ -505,6 +505,16 @@ class TestDatashaderLayer:
         assert "memory cap" in view._error
         assert limits == []
 
+    def test_host_raises_the_memory_cap(self, monkeypatch, point_spec):
+        from panel_flowdash.views import _points
+
+        monkeypatch.setattr(_points, "_COLUMN_BYTES", 50)
+        assert "memory cap" in DeckGL(data=_geo_points_df(), spec=point_spec)._error
+        monkeypatch.setenv("FLOWDASH_DATASHADER_MAX_BYTES", "1e3")
+        assert not DeckGL(data=_geo_points_df(), spec=point_spec)._error
+        monkeypatch.setenv("FLOWDASH_DATASHADER_MAX_BYTES", "lots")
+        assert "number of bytes" in DeckGL(data=_geo_points_df(), spec=point_spec)._error
+
     @pytest.mark.parametrize("mode", ["resident", "server"])
     def test_intersect_cached_masks_without_refetching(self, monkeypatch, point_spec, mode):
         import datashader_rs as ds

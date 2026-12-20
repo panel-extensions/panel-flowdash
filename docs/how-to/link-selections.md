@@ -80,7 +80,10 @@ map's selection but leaves a speed brush on another chart in effect.
 
 List other brush columns in `selectionFields` so they load with the map even
 if the other charts haven't loaded yet. The server keeps those columns and
-the spatial index. By default the browser aggregates up to 16 MiB of point
+the spatial index, at most 4 GiB of them per map: 4 bytes a row for float32
+coordinates, 32-bit numbers and categories, 8 for other numbers and dates.
+To serve more, for example a month of ship positions, set
+`FLOWDASH_DATASHADER_MAX_BYTES` to the number of bytes a map may hold. By default the browser aggregates up to 16 MiB of point
 coordinates and category codes. Above that limit, or with `mode: server`,
 only pixel aggregates travel to the browser. The map always dims the full
 view behind the intersection, even when **Filter instead of highlight** is on.

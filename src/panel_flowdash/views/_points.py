@@ -35,6 +35,17 @@ except ModuleNotFoundError as exc:
 # Leave room for the rest of the document in Panel's initial WebSocket message.
 _CLIENT_BYTES = 16 << 20
 _COLUMN_BYTES = 4 << 30
+
+
+def _column_budget():
+    """Return the column cap, which the host may raise, e.g. for a month of AIS positions."""
+    value = os.environ.get("FLOWDASH_DATASHADER_MAX_BYTES", "")
+    try:
+        return int(float(value)) if value.strip() else _COLUMN_BYTES
+    except ValueError:
+        raise ValueError("FLOWDASH_DATASHADER_MAX_BYTES must be a number of bytes.") from None
+
+
 _COLORS = (
     "#38bdf8",
     "#fb923c",
@@ -519,7 +530,8 @@ class PointMap:
                 "UInt32",
             )
             row_bytes += 4 if narrow else 8
-        limit = _COLUMN_BYTES // row_bytes
+        budget = _column_budget()
+        limit = budget // row_bytes
         over = ValueError(
             "Point columns exceed the memory cap. Filter the source or project fewer columns."
         )
@@ -531,7 +543,7 @@ class PointMap:
                 raise over
             fetch = None
         frame = queryable_frame(queryable, columns=columns, limit=fetch)
-        if len(frame) > limit or frame.estimated_size() > _COLUMN_BYTES:
+        if len(frame) > limit or frame.estimated_size() > budget:
             raise over
         self.view = view
         # Collecting a lazy Enum, e.g. a DuckDB ENUM, to Arrow loses its declared order.
