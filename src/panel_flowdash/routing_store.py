@@ -175,7 +175,10 @@ register_section(
 
 
 def project_store(
-    project: Project | None, database: DatabaseConfig | None = None
+    project: Project | None,
+    database: DatabaseConfig | None = None,
+    *,
+    project_dir: str | os.PathLike | None = None,
 ) -> RoutingAssetStore | None:
     """Share one router per process, resolved store configuration and routing order."""
     if project is None:
@@ -184,15 +187,21 @@ def project_store(
     rules = project.get("store_routing")
     if specs is None:
         return None
-    directory = (project.directory or Path.cwd()).resolve()
-    database = database or database_config(project=project)
+    base = project.directory or project_dir
+    directory = Path(base).resolve() if base is not None else Path.cwd()
+    database = database or database_config(project=project, project_dir=base)
     resolved = []
     paths = set()
     for name, spec in specs.items():
         try:
             if spec["type"] == "object":
                 path = expand_env(spec["url"]).rstrip("/")
-                location = _file_path(path) if path.startswith("file://") else path
+                location = path
+                if path.startswith("file://"):
+                    local = _file_path(path)
+                    location = (directory / local).resolve()
+                    if base is not None and not local.is_absolute():
+                        path = location.as_uri()
             else:
                 raw = expand_env(spec["path"])
                 if not raw.strip():
@@ -234,7 +243,7 @@ def project_store(
             except (ImportError, ValueError, OSError, sqlite3.Error) as exc:
                 raise ValueError(f"Cannot open store {name!r}: {exc}") from exc
         router = RoutingAssetStore(stores, rules, schedule_stores=schedules)
-        if project.directory is not None:
+        if base is not None:
             router.schedules.migrate(directory)
         _routers[key] = router
         return router

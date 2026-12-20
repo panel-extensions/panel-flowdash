@@ -1585,10 +1585,8 @@ class FlowDashApp(Viewer):
         registry = self._with_libraries(
             registry, self.component_libraries, self.include_builtin_components
         )
-        if self.project is not None and not isinstance(self.project, Project):
-            self.project = load_project(
-                self.project, self._project_context(registry, self.project_dir)
-            )
+        if self.project is not None:
+            self.project = self._load_project(self.project, registry, self.project_dir)
         self._registry = registry
         self._apply_project_settings()
         self._configure_stores()
@@ -1918,10 +1916,10 @@ class FlowDashApp(Viewer):
                 project = self._settings_project()
             except (ProjectError, OSError) as exc:
                 logger.warning("Not reading the project file's database: %s", exc)
-        config = database_config(self.database_url, project)
+        config = database_config(self.database_url, project, project_dir=self.project_dir)
         self._database = stores(config) if config is not None else None
         if self.store is None:
-            self.store = project_store(project, config)
+            self.store = project_store(project, config, project_dir=self.project_dir)
             if self.store is None and self._database is not None:
                 self.store = self._database[0]
         elif isinstance(self.store, RoutingAssetStore):
@@ -2735,7 +2733,7 @@ class FlowDashApp(Viewer):
         from panel_flowdash.oauth import OAuthError, oauth_manager_for
 
         project = self._settings_project()
-        db_cfg = database_config(self.database_url, project)
+        db_cfg = database_config(self.database_url, project, project_dir=self.project_dir)
         directory = project.directory if project.path else self.project_dir
         try:
             if db_cfg is not None:
@@ -6849,6 +6847,17 @@ class FlowDashApp(Viewer):
         }
 
     @classmethod
+    def _load_project(cls, project, registry, project_dir) -> Project:
+        if isinstance(project, Project):
+            if project_dir is None or not project.path or pathlib.Path(project.path).is_absolute():
+                return project
+            path = pathlib.Path(project_dir).resolve() / project.path
+            return dataclasses.replace(project, path=str(path))
+        if project_dir is not None:
+            project = pathlib.Path(project_dir).resolve() / project
+        return load_project(project, cls._project_context(registry, project_dir))
+
+    @classmethod
     def build_routes(
         cls,
         project_dir: str | pathlib.Path | None = None,
@@ -6892,20 +6901,17 @@ class FlowDashApp(Viewer):
         )
         # Loaded once, after the libraries had their chance to register sections.
         project = params.get("project")
-        if project is not None and not isinstance(project, Project):
-            params["project"] = load_project(project, cls._project_context(registry, project_dir))
+        if project is not None:
+            project = cls._load_project(project, registry, project_dir)
+            params["project"] = project
 
         if project_dir is not None and pathlib.Path(project_dir).is_dir():
             # The admin view writes the project file there when there is none yet.
             params.setdefault("project_dir", project_dir)
 
-        if (
-            params.get("store") is None
-            and params.get("project") is not None
-            and "stores" in params["project"]
-        ):
-            config = database_config(params.get("database_url"), params["project"])
-            params["store"] = project_store(params["project"], config)
+        if params.get("store") is None and project is not None and "stores" in project:
+            config = database_config(params.get("database_url"), project, project_dir=project_dir)
+            params["store"] = project_store(project, config, project_dir=project_dir)
 
         configured_sections = params.get("sections")
         if callable(configured_sections):
@@ -6972,9 +6978,12 @@ class FlowDashApp(Viewer):
         """
         fixed = params.get("project") if isinstance(params.get("project"), Project) else None
         base = params.get("project_dir", project_dir)
-        path = (
-            pathlib.Path(base) if base is not None else _working_settings_dir()
-        ).resolve() / PROJECT_FILE
+        if fixed is None:
+            root = pathlib.Path(base) if base is not None else _working_settings_dir()
+            file_dir = root.resolve()
+            path = file_dir / PROJECT_FILE
+        else:
+            file_dir = fixed.directory or (pathlib.Path(base) if base is not None else None)
 
         def current_project(strict: bool = False) -> Project | None:
             # The same file the admin view writes (`_settings_project`), read
@@ -7001,14 +7010,6 @@ class FlowDashApp(Viewer):
                 return load_project(path, {}, lazy=True)
             return _unloaded_project(path, {})
 
-        if fixed is not None:
-            file_dir = (
-                pathlib.Path(fixed.path).parent
-                if fixed.path
-                else (pathlib.Path(base) if base is not None else None)
-            )
-        else:
-            file_dir = path.parent
         database_url = params.get("database_url") or None
         code_auth = params.get("auth_config") or AuthConfig()
         in_code = auth_code_fields(
@@ -7069,7 +7070,7 @@ class FlowDashApp(Viewer):
             if params.get("audit_sink") is not None:
                 return trail_for(None, params["audit_sink"])
             project = current_project()
-            config = database_config(database_url, project)
+            config = database_config(database_url, project, project_dir=file_dir)
             if config is not None:
                 return stores(config)[2]
             if fixed is None and base is None and not path.is_file():
@@ -7138,7 +7139,7 @@ class FlowDashApp(Viewer):
 
         resolved_dir = pathlib.Path(project_dir).resolve()
         resolved_file = (
-            pathlib.Path(project_file).resolve()
+            (resolved_dir / project_file).resolve()
             if project_file is not None
             else resolved_dir / PROJECT_FILE
         )

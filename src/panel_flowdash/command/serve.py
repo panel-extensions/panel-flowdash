@@ -28,7 +28,13 @@ from panel_flowdash.asset_store import (
 )
 from panel_flowdash.auth import AuthConfig, make_authorize_callback, wrap_auth_provider
 from panel_flowdash.component_library import ComponentLibraryError
-from panel_flowdash.database import DATABASE_ENV, DatabaseConfig, database_config, stores
+from panel_flowdash.database import (
+    DATABASE_ENV,
+    DatabaseConfig,
+    database_config,
+    project_sqlite_url,
+    stores,
+)
 from panel_flowdash.project import PROJECT_FILE, Project, ProjectError, find_project, load_project
 from panel_flowdash.registry import PackageResolutionError, build_registry
 from panel_flowdash.routing import claim_components_endpoints, trailing_slash_redirect
@@ -264,6 +270,8 @@ def _project_options(init_mod, project_dir: Path) -> dict:
             raise SystemExit(1) from None
         if name == "editor_options" and value.get("mode") == "split":
             value = {"split": True, **value, "mode": "dashboard"}
+        if name == "database_url":
+            value = project_sqlite_url(value, project_dir)
         options[name] = value
     return options
 
@@ -444,6 +452,7 @@ class Serve(_PanelServe):
         package = args.package
         if package is None:
             sys.path.insert(0, str(project_dir))
+        # Project code may rely on this working directory, but FlowDash must not.
         os.chdir(str(project_dir))
 
         try:
