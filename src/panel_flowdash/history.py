@@ -770,7 +770,7 @@ class EditHistory:
         be written at once.
         """
         from panel_flowdash.agent.yaml_format import dashboard_to_dict, editor_restricted_edges
-        from panel_flowdash.editor import FlowDash
+        from panel_flowdash.editor import _STANDARD_EXPORT_DASHBOARD
 
         editor = self.editor
         model = editor.to_model()
@@ -779,7 +779,7 @@ class EditHistory:
         if (
             type(exporter) is types.MethodType
             and exporter.__self__ is editor
-            and exporter.__func__ is FlowDash.export_dashboard
+            and exporter.__func__ is _STANDARD_EXPORT_DASHBOARD
         ):
             exported = editor._export_model(model)
         else:

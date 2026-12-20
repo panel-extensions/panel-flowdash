@@ -12541,3 +12541,8 @@ class FlowDash(Viewer):
         """Render the editor."""
         self._sync_dialogs()
         return self._fullscreen
+
+
+# History compares the bound exporter's function against this, so a policy
+# installed by replacing the class attribute is still asked.
+_STANDARD_EXPORT_DASHBOARD = FlowDash.export_dashboard

@@ -1,5 +1,6 @@
 """The edit history: a version per edit, coalescing, undo and redo, storage, retention and rights."""
 
+import functools
 import itertools
 import json
 import sqlite3
@@ -1038,7 +1039,37 @@ class _ProxyNoteHidingFlowDash(FlowDash):
         self.export_dashboard = _ForwardingExporter(self.export_dashboard, self)
 
 
-_EXPORTERS = [_NoteHidingFlowDash, _InstanceNoteHidingFlowDash, _ProxyNoteHidingFlowDash]
+class _BaseWrappedFlowDash(FlowDash):
+    """An editor whose policy is a wrapper installed on the base class's attribute."""
+
+    refuse = False
+
+    @classmethod
+    def install(cls, monkeypatch):
+        original = FlowDash.export_dashboard
+
+        @functools.wraps(original)
+        def omit(self, *, questions=True):
+            if self.refuse:
+                raise PermissionError("export refused")
+            return _hide_note(original(self, questions=questions))
+
+        monkeypatch.setattr(FlowDash, "export_dashboard", omit)
+
+
+_EXPORTERS = [
+    _NoteHidingFlowDash,
+    _InstanceNoteHidingFlowDash,
+    _ProxyNoteHidingFlowDash,
+    _BaseWrappedFlowDash,
+]
+
+
+@pytest.fixture(autouse=True)
+def _wrap_base_exporter(request, monkeypatch):
+    callspec = getattr(request.node, "callspec", None)
+    if callspec is not None and callspec.params.get("cls") is _BaseWrappedFlowDash:
+        _BaseWrappedFlowDash.install(monkeypatch)
 
 
 def _note_hiding_editor(cls, store, coalesce):
