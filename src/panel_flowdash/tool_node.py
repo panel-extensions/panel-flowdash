@@ -259,8 +259,9 @@ class ToolInfo:
     server: str | None = None
 
 
-#: The tools of each MCP server as last listed, by project scope and server name.
-_MCP_TOOLS: dict[tuple[str, str], dict[str, ToolInfo]] = {}
+#: The tools of each MCP server as last listed, by project scope, server name and,
+#: for a server each person connects to with their own account (OAuth), the person.
+_MCP_TOOLS: dict[tuple[str, str, str], dict[str, ToolInfo]] = {}
 
 
 def _mcp_infos(config: MCPServerConfig, tools: Sequence[t.Any]) -> dict[str, ToolInfo]:
@@ -612,6 +613,10 @@ class ToolService:
     connect
         Returns a new, not yet entered connection to an MCP server (a
         pydantic-ai ``MCPToolset``), with the app's stdio and secret policies.
+    server_allowed
+        Called with an MCP server's config; False keeps the server from this
+        person: it is neither connected to nor listed. None allows every
+        server.
     authorize
         Called with a tool's name; False keeps the tool from this person,
         e.g. the MCP server's or tool's access rules and the app's
@@ -635,13 +640,14 @@ class ToolService:
         Returns the id of the dashboard open in the session, as the audit
         log names it.
     project_key
-        Scopes the tools listed from MCP servers, and their cached results,
-        to the project.
+        Scopes the tools listed from MCP servers, and the cached results, to
+        the project.
     """
 
     tools: Mapping[str, NodeTool] | None = None
     mcp_servers: Callable[[], Sequence[MCPServerConfig]] | None = None
     connect: Callable[[MCPServerConfig], t.Any] | None = None
+    server_allowed: Callable[[MCPServerConfig], bool] | None = None
     authorize: Callable[[str], bool] | None = None
     approval_rules: Callable[[], Sequence[t.Any]] | None = None
     models: ModelService | None = None
@@ -652,10 +658,12 @@ class ToolService:
     project_key: str = ""
 
     def scope(self, name: str) -> str:
-        """Return what the result of a call to the tool *name* depends on beyond its arguments."""
-        from panel_flowdash.mcp import is_mcp_tool
+        """Return what the result of a call to the tool *name* depends on beyond its arguments.
 
-        return json.dumps((self.project_key, self.user)) if is_mcp_tool(name) else ""
+        A tool may answer each person differently (their own account, their
+        own data), so one person's result is never handed to another.
+        """
+        return json.dumps((self.project_key, self.user))
 
     def asset_id(self) -> str | None:
         """Return the id of the dashboard open in the session, None if unknown."""
@@ -678,7 +686,20 @@ class ToolService:
         except Exception:
             logger.exception("Could not read the MCP servers for Tool nodes")
             return {}
-        return {c.name: c for c in configs if c.offered("nodes")}
+        return {c.name: c for c in configs if c.offered("nodes") and self._server_allowed(c)}
+
+    def _server_allowed(self, config: MCPServerConfig) -> bool:
+        if self.server_allowed is None:
+            return True
+        try:
+            return bool(self.server_allowed(config))
+        except Exception:
+            logger.exception("Authorizing MCP server %r failed; denying it", config.name)
+            return False
+
+    def _listing(self, config: MCPServerConfig) -> tuple[str, str, str]:
+        """Return the key of *config*'s tools in :data:`_MCP_TOOLS`."""
+        return (self.project_key, config.name, (self.user or "") if config.is_oauth else "")
 
     def allowed(self, name: str) -> bool:
         """Whether this person may call the tool *name*."""
@@ -703,8 +724,8 @@ class ToolService:
             )
             for name, tool in self._host().items()
         }
-        for server in self._servers():
-            tools.update(_MCP_TOOLS.get((self.project_key, server), {}))
+        for config in self._servers().values():
+            tools.update(_MCP_TOOLS.get(self._listing(config), {}))
         return {name: info for name, info in tools.items() if self.allowed(name)}
 
     def info(self, name: str) -> ToolInfo | None:
@@ -723,7 +744,8 @@ class ToolService:
             from panel_flowdash.mcp import parse_mcp_tool_name
 
             parsed = parse_mcp_tool_name(name)
-            listed = _MCP_TOOLS.get((self.project_key, parsed[0]), {}) if parsed else {}
+            config = self._servers().get(parsed[0]) if parsed else None
+            listed = _MCP_TOOLS.get(self._listing(config), {}) if config is not None else {}
             info = listed.get(name)
         return info if info is not None and self.allowed(name) else None
 
@@ -732,9 +754,7 @@ class ToolService:
 
         A server that cannot be reached is skipped, and asked again next time.
         """
-        servers = [
-            c for name, c in self._servers().items() if (self.project_key, name) not in _MCP_TOOLS
-        ]
+        servers = [c for c in self._servers().values() if self._listing(c) not in _MCP_TOOLS]
         if servers and self.connect is not None:
             await asyncio.gather(*(self._list(c, timeout) for c in servers))
         return self.offered()
@@ -747,9 +767,13 @@ class ToolService:
                     connection.list_tools(), timeout=timeout or config.timeout
                 )
         except Exception as exc:
-            logger.warning("Could not list the tools of MCP server %r: %s", config.name, exc)
+            from panel_flowdash.value_text import error_text
+
+            logger.warning(
+                "Could not list the tools of MCP server %r: %s", config.name, error_text(exc)
+            )
             return
-        _MCP_TOOLS[(self.project_key, config.name)] = _mcp_infos(config, tools)
+        _MCP_TOOLS[self._listing(config)] = _mcp_infos(config, tools)
 
     def approval_rule(self, name: str, args: Mapping[str, t.Any]) -> t.Any:
         """Return the rule that makes a call to *name* with *args* need approval, None if none does."""
@@ -880,22 +904,22 @@ def app_tool_service(app: t.Any, models: ModelService | None = None) -> ToolServ
             oauth_manager=oauth_manager,
         )
 
+    def is_admin() -> bool:
+        # Admin status is read fresh, so a demoted admin loses what it allowed at once.
+        if hasattr(app, "_authorize_admin"):
+            return app._authorize_admin(fresh=True)
+        return bool(getattr(app, "is_admin", False))
+
+    def server_allowed(config) -> bool:
+        return mcp_server_authorized(config, app._identity, is_admin=is_admin())
+
     def authorize(name: str) -> bool:
         parsed = parse_mcp_tool_name(name)
         if parsed is not None:
             config = {c.name: c for c in servers()}.get(parsed[0])
             if config is None:
                 return False
-            # Admin status is read fresh, so a demoted admin loses what it allowed at once.
-            is_admin = (
-                app._authorize_admin(fresh=True)
-                if hasattr(app, "_authorize_admin")
-                else bool(getattr(app, "is_admin", False))
-            )
-            identity = app._identity
-            if not mcp_server_authorized(config, identity, is_admin=is_admin):
-                return False
-            if not mcp_tool_authorized(config, parsed[1], identity, is_admin=is_admin):
+            if not mcp_tool_authorized(config, parsed[1], app._identity, is_admin=is_admin()):
                 return False
         return app._tool_authorized(name)
 
@@ -913,6 +937,7 @@ def app_tool_service(app: t.Any, models: ModelService | None = None) -> ToolServ
     return ToolService(
         mcp_servers=servers,
         connect=connect,
+        server_allowed=server_allowed,
         authorize=authorize,
         approval_rules=rules,
         models=models,
@@ -1397,16 +1422,32 @@ class Tool(_AutoRefresh, Viewer):
         standing = self.standing or {}
         return bool(standing) and standing.get("tool") == tool
 
+    def _call_config(self) -> str:
+        """Return a hash of what the node calls: the tool and its arguments as configured.
+
+        The arguments are hashed as written, placeholders and all, so a
+        standing approval covers the inputs they take but lapses once
+        someone edits the call.
+        """
+        spec = json.dumps(
+            {"tool": self.tool, "arguments": self.arguments}, sort_keys=True, default=str
+        )
+        return hashlib.sha256(spec.encode()).hexdigest()[:32]
+
     def _standing_grant(self, service: ToolService) -> Mapping[str, t.Any] | None:
         """Return the audit entry that granted the node's standing approval, None if there is none.
 
         The spec's ``standing`` only says which grant to look for: anyone who
         writes the spec could forge it, so a grant counts only when the audit
-        log records a person approving this tool on this node of this
-        dashboard at that time, not revoked since.
+        log records the person calling now approving this call (the tool
+        with these arguments) on this node of this dashboard at that time,
+        not revoked since. One person's standing approval never runs a tool
+        for another, who may be connected to it with their own account.
         """
         standing = self.standing or {}
         if not self._standing_for(self.tool) or service.history is None:
+            return None
+        if standing.get("by") != service.user or standing.get("config") != self._call_config():
             return None
         name, asset = self._node_name(), service.asset_id()
         if name is None or asset is None:
@@ -1431,7 +1472,8 @@ class Tool(_AutoRefresh, Viewer):
                 decision == "approved"
                 and entry.get("standing") is True
                 and entry.get("time") == standing.get("at")
-                and entry.get("decided_by") == standing.get("by")
+                and entry.get("decided_by") == service.user
+                and entry.get("config") == standing.get("config")
             ):
                 grant = entry
             elif decision == "revoked" and grant is not None:
@@ -1445,8 +1487,8 @@ class Tool(_AutoRefresh, Viewer):
         rule = service.approval_rule(self.tool, args)
         if rule is None and self.approval != "always":
             return args
-        # A rule naming who may approve asks them every time: the dashboard's
-        # standing approval, which any editor can write into its spec, does not count.
+        # A rule naming who may approve asks them every time: a standing
+        # approval, which any editor can write into the spec, does not count.
         standing_ok = self.approval != "always" and (rule is None or rule.approvers is None)
         if standing_ok and (grant := self._standing_grant(service)) is not None:
             self._audit(
@@ -1465,6 +1507,7 @@ class Tool(_AutoRefresh, Viewer):
         call_id = f"tool-node-{next(_ids)}"
         info = self._info()
         shown_args = shown_arguments(args)
+        config = self._call_config()
         user = service.user
 
         def check(request, who, final, approved):
@@ -1506,7 +1549,7 @@ class Tool(_AutoRefresh, Viewer):
             if self._approval is not None and self._approval[2] is future:
                 self._approval = None
             self._hide_approval()
-        standing = getattr(request, "_flowdash_standing", False)
+        standing = standing_ok and getattr(request, "_flowdash_standing", False)
         entry = self._audit(
             "approval",
             tool=self.tool,
@@ -1514,6 +1557,7 @@ class Tool(_AutoRefresh, Viewer):
             decided_by=request.user,
             reason=request.reason,
             standing=standing or None,
+            config=config if standing else None,
             args=shown_args,
         )
         if status != "approved":
@@ -1528,7 +1572,12 @@ class Tool(_AutoRefresh, Viewer):
             why = f": {request.reason}" if request.reason else "."
             raise ToolRefused(f"Denied{who}{why}")
         if standing and entry is not None:
-            self.standing = {"tool": self.tool, "by": request.user, "at": entry.get("time")}
+            self.standing = {
+                "tool": self.tool,
+                "by": request.user,
+                "at": entry.get("time"),
+                "config": config,
+            }
         return args
 
     def _drop_approval(self):
@@ -1550,13 +1599,17 @@ class Tool(_AutoRefresh, Viewer):
             require_reason="deny",
         )
         card._edit_toggle.visible = False
+        self._card, self._standing_button = card, None
+        self._approval_holder[:] = [card]
+        self._approval_holder.visible = True
+        if not standing_ok:
+            return
         standing = pn.ui.Button(
-            label="Approve for this dashboard",
+            label="Approve for me on this dashboard",
             variant="text",
             size="small",
             margin=(0, 4),
             disabled=not card.permitted,
-            visible=standing_ok,
         )
 
         def approve_standing(_event):
@@ -1564,9 +1617,8 @@ class Tool(_AutoRefresh, Viewer):
             card.approve()
 
         standing.on_click(approve_standing)
-        self._card, self._standing_button = card, standing
-        self._approval_holder[:] = [card, standing]
-        self._approval_holder.visible = True
+        self._standing_button = standing
+        self._approval_holder.append(standing)
 
     def _hide_approval(self):
         self._card = self._standing_button = None

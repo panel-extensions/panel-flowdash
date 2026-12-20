@@ -460,9 +460,32 @@ def row_text(row: Mapping[str, t.Any]) -> str:
     return json.dumps(dict(row), default=str, ensure_ascii=False)
 
 
-def answer_key(question: Question, model: str | None, provider: str, text: str) -> str:
-    """Return the key an answer about *text* is cached under: the item, question, model and provider."""
-    parts = {"q": question.to_data(), "model": model, "provider": provider, "item": text}
+def answer_key(
+    question: Question,
+    model: str | None,
+    provider: str,
+    text: str,
+    instructions: str = DEFAULT_INSTRUCTIONS,
+    scope: str = "",
+) -> str:
+    """Return the key an answer about *text* is cached under.
+
+    It covers the item, question, model, provider and instructions, and
+    *scope*: whom the answer is for, when the provider is told (see
+    :func:`takes_context`) and so may answer each person or dashboard
+    differently.
+    """
+    parts: dict[str, t.Any] = {
+        "q": question.to_data(),
+        "model": model,
+        "provider": provider,
+        "item": text,
+    }
+    # Left out at their defaults, so the keys of answers stored with dashboards stay valid.
+    if instructions != DEFAULT_INSTRUCTIONS:
+        parts["instructions"] = instructions
+    if scope:
+        parts["scope"] = scope
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:32]
 
 

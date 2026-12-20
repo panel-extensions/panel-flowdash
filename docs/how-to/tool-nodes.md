@@ -87,15 +87,20 @@ A call waits for approval when any of these ask for it:
 
 While it waits, the node shows the approval card with the tool and its
 arguments. **Approve and run** runs this call; **Deny** asks for a reason and
-cancels it, and the node shows who denied it and why. **Approve for this
-dashboard** runs it and approves every later call of this tool on this
-dashboard, until someone clicks **Revoke approval** on the node (a node set to
-**Every run** still asks each time). The dashboard keeps the approval, but it
-counts only while the audit log holds the matching approval of that tool on
-that node of that dashboard, not revoked since: one written into the spec by
-hand or by the agent, or copied to another dashboard, asks again. If an
-approval rule names `approvers`,
-only they can decide; others see the card with its buttons disabled. Only
+cancels it, and the node shows who denied it and why. **Approve for me on
+this dashboard** runs it and approves your later calls of this tool on this
+node, until someone clicks **Revoke approval** on the node (a node set to
+**Every run** or an approval rule naming `approvers` still asks each time, and
+offers no standing approval). The approval is yours alone: anyone else who
+runs the node is asked, since the tool runs with their account and
+credentials. It also lapses once someone changes the node's tool or
+arguments; new values reaching the arguments from the node's inputs do not
+change them. The dashboard keeps the approval, but it counts only while the
+audit log holds the matching approval of that call on that node of that
+dashboard, not revoked since: one written into the spec by hand or by the
+agent, or copied to another dashboard, asks again. If an approval rule names
+`approvers`, only they can decide; others see the card with its buttons
+disabled. Only
 people who may edit the dashboard run Tool nodes: viewers see the stored
 result.
 
@@ -114,8 +119,9 @@ picked as **Figure** is shown as text, never as markup. **Result** in the
 settings picks the kind when the tool's own answer isn't what you want, e.g.
 to read a list of records as a table.
 
-As for a Model node, the result is cached by the tool and its arguments (an
-MCP tool's also by the project) and
+As for a Model node, the result is cached by the tool and its arguments, and
+by the project and the person who called it, so one person's result is never
+reused for another. It is also
 stored with the dashboard (a table up to 500 rows and text up to 20,000
 characters; a larger result is kept for the session only). When an input
 changes, **Refresh** decides what happens: **Manual** keeps the result,

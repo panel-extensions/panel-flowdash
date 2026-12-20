@@ -73,6 +73,7 @@ from panel_flowdash.decisions import (
     provider_label,
     remember_answer,
     row_text,
+    takes_context,
 )
 from panel_flowdash.registry import register
 from panel_flowdash.text_components import MultilineText
@@ -536,6 +537,22 @@ class ModelService:
     decision_provider: t.Any = None
     audit: Callable[..., t.Any] | None = None
     asset: Callable[[], Mapping[str, t.Any] | None] | None = None
+
+    def decision_scope(self) -> str:
+        """Return whom a decision is for, when the provider is told and may answer each differently.
+
+        Empty for the node's model and for a provider not given a
+        :class:`~panel_flowdash.decisions.DecisionContext`, whose answers
+        depend on the question and item alone.
+        """
+        if self.decision_provider is None or not takes_context(self.decision_provider):
+            return ""
+        try:
+            asset = self.asset() if self.asset is not None else None
+        except Exception:
+            logger.exception("Could not read the dashboard open in the session")
+            asset = None
+        return json.dumps((self.user, (asset or {}).get("id")))
 
     def offered(self) -> list[ModelEntry]:
         """Return the models offered to this person."""
@@ -1110,9 +1127,13 @@ class Model(_AutoRefresh, Viewer):
             return _Plan(cache_key(self.mode, model_id, message), message, model_id)
         question = self._question()
         decider = self._decider()
+        scope = service.decision_scope() if service is not None else ""
         if not self.per_row:
             message = build_message(self.question, inputs, self.sharing, mask)
-            spec = json.dumps({"q": question.to_data(), "by": decider})
+            spec = {"q": question.to_data(), "by": decider}
+            if scope:
+                spec["scope"] = scope
+            spec = json.dumps(spec)
             return _Plan(cache_key("decide", model_id, spec + "\n" + message), message, model_id)
         frame = inputs.get("data")
         if not _is_frame(frame):
@@ -1122,7 +1143,10 @@ class Model(_AutoRefresh, Viewer):
         )
         records = shared.to_dict("records")
         items = [row_text(r) for r in records]
-        row_keys = tuple(answer_key(question, model_id, decider, text) for text in items)
+        row_keys = tuple(
+            answer_key(question, model_id, decider, text, INSTRUCTIONS["decide"], scope)
+            for text in items
+        )
         key = hashlib.sha256("".join(row_keys).encode()).hexdigest()[:32]
         return _Plan(
             key, "\n".join(items), model_id, frame, tuple(records), tuple(items), row_keys

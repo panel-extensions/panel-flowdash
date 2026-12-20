@@ -166,3 +166,46 @@ class TestOAuthFastMCPIntegration:
             assert (toolset.needs_oauth, toolset.oauth_reason) == (True, "not_connected")
         finally:
             fake.stop()
+
+
+class TestOAuthChecksPerUser:
+    @staticmethod
+    def _config() -> MCPServerConfig:
+        from tests.test_agent_mcp import _CustomToolset
+
+        return MCPServerConfig(
+            name="pages",
+            transport="http",
+            toolset=_CustomToolset(["list_pages"]),
+            auth=OAuthConfig(client_id_url=CLIENT_ID),
+        )
+
+    async def test_an_oauth_servers_listed_tools_are_kept_for_its_user_alone(self):
+        from panel_flowdash.mcp import check_mcp_server, clear_mcp_check
+
+        config = self._config()
+        tools = build_mcp_toolset(config, identity=Identity(user="alice"))
+        async with tools:
+            assert set(await tools.get_tools(None)) == {"mcp_pages__list_pages"}
+        assert get_mcp_check("pages", user="alice").ok
+        assert get_mcp_check("pages") is None and get_mcp_check("pages", user="bob") is None
+
+        await check_mcp_server(config, identity=Identity(user="carol"))
+        assert get_mcp_check("pages", user="carol").ok and get_mcp_check("pages") is None
+        await check_mcp_server(config)
+        assert get_mcp_check("pages") is None
+
+        clear_mcp_check("pages")
+        assert not MCP_CHECKS
+
+    async def test_the_settings_show_each_person_their_own_check(self):
+        from panel_flowdash.admin.mcp import MCPSettings
+        from panel_flowdash.project import Project
+
+        config, project = self._config(), Project()
+        tools = build_mcp_toolset(config, identity=Identity(user="alice"), project=project)
+        async with tools:
+            await tools.get_tools(None)
+        alice = MCPSettings(project, identity=Identity(user="alice"))
+        bob = MCPSettings(project, identity=Identity(user="bob"))
+        assert alice._check(config).ok and bob._check(config) is None

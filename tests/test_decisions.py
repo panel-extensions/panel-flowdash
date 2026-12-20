@@ -965,3 +965,35 @@ def test_the_gate_nodes_are_builtin_components():
 
 def test_export_context_is_importable():
     assert ExportContext().format is None
+
+
+def test_an_answers_key_covers_the_instructions_and_whom_it_is_for():
+    question = Question("noul", "Plausible?")
+    key = decisions.answer_key(question, "m", "model", "row")
+    assert key == decisions.answer_key(
+        question, "m", "model", "row", decisions.DEFAULT_INSTRUCTIONS, ""
+    )
+    assert key != decisions.answer_key(question, "m", "model", "row", "Answer no.")
+    assert key != decisions.answer_key(question, "m", "model", "row", scope='["bob", "d1"]')
+
+
+@pytest.mark.parametrize("per_row", [True, False])
+async def test_a_providers_answers_for_one_person_are_not_reused_for_another(per_row):
+    provider = Recording()
+    for user in (ME, "bob"):
+        service = _service(provider)
+        service.user = user
+        service.asset = lambda: {"id": "d1", "title": "Targets", "kind": "dashboard"}
+        editor, _source, node = _editor(service, question="Plausible?", per_row=per_row)
+        await _i(editor, node).regenerate()
+    assert [c.person for c in provider.contexts] == [ME, "bob"]
+
+
+async def test_a_providers_answers_not_told_whom_they_are_for_are_reused():
+    provider = Provider()
+    for user in (ME, "bob"):
+        service = _service(provider)
+        service.user = user
+        editor, _source, node = _editor(service, question="Plausible?", per_row=True)
+        await _i(editor, node).regenerate()
+    assert len(provider.requests) == 1

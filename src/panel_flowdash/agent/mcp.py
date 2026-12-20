@@ -35,6 +35,7 @@ from panel_flowdash.mcp import (
     MCPToolInfo,
     check_stdio_command,
     check_stdio_env,
+    check_user,
     is_valid_mcp_tool_name,
     mcp_server_authorized,
     mcp_tool_authorized,
@@ -264,13 +265,17 @@ class ResilientMCPToolset(AbstractToolset[t.Any]):
         record_check: bool = True,
         project_key: str = "",
         oauth_reason: str | None = None,
+        check_user: str | None = None,
     ):
         self.config = config
         self._wrapped = wrapped
         self._init_error = init_error
         self._authorize = authorize
-        self._record_check = record_check
+        # An OAuth server's tools are those its user's account sees: kept per
+        # user, and not at all for a toolset without one.
+        self._record_check = record_check and (not config.is_oauth or check_user is not None)
         self._project_key = project_key
+        self._check_user = check_user
         self._entered = False
         self._unavailable: str | None = init_error
         #: Why the user has to connect this OAuth server (``not_connected``, ``revoked``, ...).
@@ -307,6 +312,7 @@ class ResilientMCPToolset(AbstractToolset[t.Any]):
                 self.config.name,
                 MCPServerCheck(False, message),
                 project_key=self._project_key,
+                user=self._check_user,
             )
 
     def _note_error(self, exc: Exception) -> None:
@@ -384,6 +390,7 @@ class ResilientMCPToolset(AbstractToolset[t.Any]):
                 self.config.name,
                 MCPServerCheck(True, _check_message(len(infos), skipped), tools=infos),
                 project_key=self._project_key,
+                user=self._check_user,
             )
 
         result: dict[str, ToolsetTool[t.Any]] = {}
@@ -454,6 +461,7 @@ def build_mcp_toolset(
 ) -> ResilientMCPToolset:
     """Build a :class:`ResilientMCPToolset` for *config* with auth, secrets and stdio policy."""
     scope = project_key if project_key is not None else project_check_key(project, directory)
+    user = check_user(config, identity)
 
     def authorize(prefixed_name: str) -> bool:
         raw_tool = prefixed_name.removeprefix(f"mcp_{config.name}__")
@@ -485,6 +493,7 @@ def build_mcp_toolset(
             authorize=authorize,
             record_check=record_check,
             project_key=scope,
+            check_user=user,
             oauth_reason=getattr(exc, "reason", "blocked"),
         )
     except (ImportError, SecretError, PermissionError, FileNotFoundError, ValueError) as exc:
@@ -495,6 +504,7 @@ def build_mcp_toolset(
             authorize=authorize,
             record_check=record_check,
             project_key=scope,
+            check_user=user,
         )
     except Exception as exc:
         return ResilientMCPToolset(
@@ -504,6 +514,7 @@ def build_mcp_toolset(
             authorize=authorize,
             record_check=record_check,
             project_key=scope,
+            check_user=user,
         )
 
     return ResilientMCPToolset(
@@ -512,6 +523,7 @@ def build_mcp_toolset(
         authorize=authorize,
         record_check=record_check,
         project_key=scope,
+        check_user=user,
     )
 
 
