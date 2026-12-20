@@ -93,8 +93,10 @@ _UPPER = {
 _SEPARATORS = re.compile(r"[_\s]+")
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?)?")
 
-#: Vega-Lite aggregates whose bars do not add up to one ``OTHER`` bar, as Narwhals draws them.
-_NON_ADDITIVE: dict[str, Callable[[str], nw.Expr]] = {
+#: Vega-Lite aggregate ops as Narwhals draws them, for bar values and the sorts that rank them.
+_OPS: dict[str, Callable[[str], nw.Expr]] = {
+    "sum": lambda f: nw.col(f).sum(),
+    "count": lambda f: nw.len(),
     "mean": lambda f: nw.col(f).mean(),
     "average": lambda f: nw.col(f).mean(),
     "median": lambda f: nw.col(f).median(),
@@ -105,7 +107,10 @@ _NON_ADDITIVE: dict[str, Callable[[str], nw.Expr]] = {
     "valid": lambda f: nw.col(f).count(),
     "distinct": lambda f: nw.col(f).n_unique(),
 }
-_UNCAST = ("valid", "distinct")
+#: Aggregates whose bars do not add up to one ``OTHER`` bar.
+_NON_ADDITIVE = frozenset(_OPS) - {"sum", "count"}
+#: Ops Vega-Lite applies to values of any type; the others need numbers.
+_ANY_VALUES = frozenset({"count", "valid", "distinct"})
 
 ChartDesignHook = Callable[
     [dict[str, t.Any], nw.DataFrame[t.Any]], tuple[dict[str, t.Any], nw.DataFrame[t.Any]]
@@ -567,9 +572,19 @@ def _dates(spec: dict[str, t.Any], frame: nw.DataFrame[t.Any]) -> None:
                 channel["type"] = "temporal"
 
 
-def _bars(
-    spec: dict[str, t.Any], frame: nw.DataFrame[t.Any]
-) -> tuple[str, dict[str, t.Any], dict[str, t.Any]] | None:
+class _Bars(t.NamedTuple):
+    field: str
+    category: dict[str, t.Any]
+    measure: dict[str, t.Any]
+    #: The channel the measure is on, ``"x"`` or ``"y"``.
+    channel: str
+
+
+def _is_number(series: nw.Series[t.Any] | None) -> bool:
+    return series is not None and (series.dtype.is_numeric() or series.dtype == nw.Boolean)
+
+
+def _bars(spec: dict[str, t.Any], frame: nw.DataFrame[t.Any]) -> _Bars | None:
     views = _views(spec)
     if (
         len(views) != 1
@@ -586,16 +601,18 @@ def _bars(
         if view is not spec
         else (view.get("encoding") or {})
     )
-    x, y = encoding.get("x"), encoding.get("y")
-    for category, measure in ((x, y), (y, x)):
+    for name, other in (("x", "y"), ("y", "x")):
+        category, measure = encoding.get(name), encoding.get(other)
         field = _field(category)
         if not (
             isinstance(measure, dict) and measure.get("type") == "quantitative"
         ) or not _is_category(category, _series(frame, field)):
             continue
         aggregate = measure.get("aggregate")
-        if aggregate not in (None, "sum", "count", *_NON_ADDITIVE) or (
-            aggregate != "count" and _series(frame, _field(measure)) is None
+        values = _series(frame, _field(measure))
+        if aggregate not in (None, *_OPS) or (
+            aggregate != "count"
+            and (values is None or (aggregate not in _ANY_VALUES and not _is_number(values)))
         ):
             return None
         fields = {_field(ch) for ch in encoding.values() if isinstance(ch, dict)} - {None}
@@ -606,20 +623,16 @@ def _bars(
         ):
             return None
         assert field is not None and isinstance(category, dict)
-        return field, category, measure
+        return _Bars(field, category, measure, other)
     return None
-
-
-def _sorts_by_measure(sort: t.Any, measure: str) -> bool:
-    return (isinstance(sort, str) and sort.lstrip("-") in ("x", "y")) or (
-        isinstance(sort, dict) and sort.get("field") in (None, measure)
-    )
 
 
 def _ordered(sort: t.Any, totals: dict[t.Any, float], measure: str) -> list[t.Any]:
     names = list(totals)
     order = sort.get("order") if isinstance(sort, dict) else None
-    if _sorts_by_measure(sort, measure):
+    if (isinstance(sort, str) and sort.lstrip("-") in ("x", "y")) or (
+        isinstance(sort, dict) and sort.get("field") in (None, measure)
+    ):
         descending = (isinstance(sort, str) and sort.startswith("-")) or order == "descending"
         return sorted(names, key=lambda k: totals[k], reverse=descending)
     if isinstance(sort, list):
@@ -630,17 +643,123 @@ def _ordered(sort: t.Any, totals: dict[t.Any, float], measure: str) -> list[t.An
     return sorted(names, key=str)
 
 
-def _folds(measure: dict[str, t.Any]) -> bool:
-    return measure.get("aggregate") not in _NON_ADDITIVE
+def _unused(columns: t.Iterable[str], *names: str) -> list[str]:
+    taken = set(columns)
+    out = []
+    for name in names:
+        while name in taken:
+            name += "_"
+        taken.add(name)
+        out.append(name)
+    return out
 
 
-def _keeps_sort_order(sort: t.Any, measure: str) -> bool:
-    return isinstance(sort, list) or _sorts_by_measure(sort, measure)
-
-
-def _total(value: t.Any) -> float:
+def _defined(value: t.Any) -> bool:
     value = _unwrap_scalar(value)
-    return 0.0 if value is None or value != value else float(value)
+    return value is not None and value == value
+
+
+class _Cut(t.NamedTuple):
+    """The bars a measure that does not add up draws, and the first ones to keep."""
+
+    drawn: int
+    #: The categories to keep, or None when the chart's sort cannot be reproduced.
+    kept: list[str | None] | None
+    #: Whether *kept* follows the chart's sort, rather than the bars furthest from zero.
+    ordered: bool
+
+
+_UNSUPPORTED: t.Final = ("", None, False)
+
+
+def _measure_sort(sort: t.Any, bars: _Bars) -> tuple[str, str | None, bool] | None:
+    """
+    Return ``(op, field, descending)`` when *sort* ranks the bars by an aggregate.
+
+    None means the bars are ordered by name or as the data lists them, and
+    ``_UNSUPPORTED`` that the ranking cannot be reproduced.
+    """
+    own = (bars.measure["aggregate"], _field(bars.measure))
+    if isinstance(sort, str) and sort.lstrip("-") in ("x", "y"):
+        return (*own, sort.startswith("-")) if sort.lstrip("-") == bars.channel else None
+    if not isinstance(sort, dict):
+        return None
+    descending = sort.get("order") == "descending"
+    if "encoding" in sort:
+        return (*own, descending) if sort["encoding"] == bars.channel else _UNSUPPORTED
+    op, field = sort.get("op"), sort.get("field")
+    if op == "count":
+        return "count", None, descending
+    if field is None or field == bars.field:
+        return None
+    # Vega-Lite ranks by the minimum when a sort names a field but no op.
+    op = op or "min"
+    return (op, field, descending) if op in _OPS else _UNSUPPORTED
+
+
+def _cut(frame: nw.DataFrame[t.Any], bars: _Bars, limit: int) -> _Cut:
+    """
+    Find the bars a measure that does not add up draws, and the first *limit* of them.
+
+    These are the first in the chart's sort when it ranks them by an aggregate or lists
+    them, otherwise those furthest from zero. A group whose value is undefined (the mean
+    of only nulls, the deviation of one value) draws no bar, so it is neither counted
+    nor kept.
+    """
+    field, category, measure, _ = bars
+    aggregate, measure_field = measure["aggregate"], _field(measure)
+    assert measure_field is not None
+    sort = category.get("sort")
+    ranked = None if isinstance(sort, list) else _measure_sort(sort, bars)
+    ops = {(aggregate, measure_field)}
+    if ranked and ranked is not _UNSUPPORTED:
+        if ranked[0] != "count" and (
+            _series(frame, ranked[1]) is None
+            or (ranked[0] not in _ANY_VALUES and not _is_number(_series(frame, ranked[1])))
+        ):
+            ranked = _UNSUPPORTED
+        else:
+            ops.add(ranked[:2])
+    numeric = {f for op, f in ops if op not in _ANY_VALUES and f is not None}
+    columns = list(dict.fromkeys([field, measure_field, *(f for _, f in ops if f is not None)]))
+    frame = (
+        frame.select(columns).with_columns(nw.col(*numeric).cast(nw.Float64))
+        if numeric
+        else frame.select(columns)
+    )
+    if frame.implementation is nw.Implementation.PYARROW and "median" in {op for op, _ in ops}:
+        # PyArrow's median is approximate, Vega-Lite's is exact.
+        frame = nw.from_native(frame.to_pandas(), eager_only=True)
+    index, first, shown, rank = _unused(frame.columns, "__index", "__first", "__shown", "__rank")
+    aggs = [nw.col(index).min().alias(first), _OPS[aggregate](measure_field).alias(shown)]
+    if ranked and ranked is not _UNSUPPORTED:
+        aggs.append(_OPS[ranked[0]](ranked[1] or measure_field).alias(rank))
+    grouped = frame.with_row_index(index).group_by(field).agg(*aggs).sort(first)
+    groups = [
+        row
+        for row in grouped.select(field, shown, *([rank] if len(aggs) == 3 else [])).iter_rows()
+        if _defined(row[1])
+    ]
+    keys = [_unwrap_scalar(row[0]) for row in groups]
+    keys = [key if _defined(key) else None for key in keys]
+    ordered = isinstance(sort, list) or bool(ranked)
+    if (
+        ranked is _UNSUPPORTED
+        or not all(key is None or isinstance(key, str) for key in keys)
+        or (ranked and not all(_defined(row[2]) for row in groups))
+    ):
+        return _Cut(len(groups), None, ordered)
+    pairs = list(zip(keys, groups, strict=True))
+    if isinstance(sort, list):
+        names = dict.fromkeys(name for name in sort if isinstance(name, str))
+        listed = {name: i for i, name in enumerate(names)}
+        # Python's sort is stable: unlisted bars stay in data order, as in Vega-Lite.
+        pairs.sort(key=lambda pair: listed.get(pair[0], len(listed)))  # type: ignore[arg-type]
+    elif ranked:
+        pairs.sort(key=lambda pair: float(_unwrap_scalar(pair[1][2])), reverse=ranked[2])
+    else:
+        pairs.sort(key=lambda pair: abs(float(_unwrap_scalar(pair[1][1]))), reverse=True)
+    return _Cut(len(groups), [key for key, _ in pairs[:limit]], ordered)
 
 
 def _not_shown(count: int) -> str:
@@ -666,43 +785,9 @@ def _captioned(spec: dict[str, t.Any], caption: str) -> None:
     spec["title"] = title
 
 
-def _first_bars(
-    spec: dict[str, t.Any],
-    frame: nw.DataFrame[t.Any],
-    bars: tuple[str, dict[str, t.Any], dict[str, t.Any]],
-    limit: int,
-) -> tuple[dict[str, t.Any], nw.DataFrame[t.Any]]:
-    """
-    Keep the first *limit* bars of a measure that does not add up.
-
-    These are the first in a sort on the measure or an explicit order, otherwise those
-    furthest from zero.
-    """
-    field, category, measure = bars
-    aggregate = measure["aggregate"]
-    measure_field = _field(measure)
-    assert measure_field is not None
-    present = frame.filter(~nw.col(field).is_null())
-    if aggregate not in _UNCAST:
-        present = present.with_columns(nw.col(measure_field).cast(nw.Float64))
-    grouped = present.group_by(field).agg(_NON_ADDITIVE[aggregate](measure_field).alias("__total"))
-    totals = {
-        _unwrap_scalar(key): _total(value)
-        for key, value in sorted(
-            zip(grouped[field].to_list(), grouped["__total"].to_list(), strict=True),
-            key=lambda pair: str(_unwrap_scalar(pair[0])),
-        )
-    }
-    sort = category.get("sort")
-    if _keeps_sort_order(sort, measure_field):
-        kept = _ordered(sort, totals, measure_field)[:limit]
-    else:
-        kept = sorted(totals, key=lambda name: abs(totals[name]), reverse=True)[:limit]
-    spec = copy.deepcopy(spec)
-    _captioned(spec, _not_shown(len(totals) - len(kept)))
-    column = nw.col(field)
-    out = frame.filter(column.is_null() | column.cast(nw.String).is_in([str(k) for k in kept]))
-    return spec, out
+def _null_bar(series: nw.Series[t.Any], measure: dict[str, t.Any]) -> bool:
+    """Whether the folded chart still draws a bar for null categories: an aggregate keeps them."""
+    return series.null_count() > 0 and measure.get("aggregate") is not None
 
 
 def top_categories(
@@ -713,10 +798,12 @@ def top_categories(
     """
     Draw at most *limit* bars of a bar chart of one category and one measure.
 
-    A sum or count keeps the ``limit - 1`` largest bars and folds the rest into one
-    ``OTHER`` bar. A measure that does not add up, e.g. a mean, keeps the first *limit*
-    bars and says under the title how many more are not shown. Any other chart, or one
-    with few enough categories, comes back unchanged.
+    A sum or count keeps the largest bars and folds the rest into one ``OTHER`` bar.
+    A measure that does not add up, e.g. a mean, keeps the first *limit* bars with a
+    Vega-Lite filter, so the rows keep the positions linked selections index, and says
+    under the title how many more are not shown. A null category counts as a bar. Any
+    other chart, one with few enough categories, or one whose sort cannot be
+    reproduced, comes back unchanged.
     """
     frame = _as_nw_frame(rows)
     if frame is None:
@@ -725,31 +812,37 @@ def top_categories(
     bars = _bars(spec, frame)
     if bars is None:
         return spec, rows
-    field, category, measure = bars
+    field, category, measure, _ = bars
     series = frame[field]
     distinct = series.drop_nulls().n_unique()
-    if distinct <= limit:
+    if distinct + (series.null_count() > 0) <= limit:
         return spec, rows
-    if not _folds(measure):
-        spec, out = _first_bars(spec, frame, bars, limit)
-        return spec, out if was_nw else out.to_native()
+    if measure.get("aggregate") in _NON_ADDITIVE:
+        cut = _cut(frame, bars, limit)
+        if cut.kept is None or len(cut.kept) == cut.drawn:
+            return spec, rows
+        spec = copy.deepcopy(spec)
+        spec["transform"] = [{"filter": {"field": field, "oneOf": cut.kept}}]
+        _captioned(spec, _not_shown(cut.drawn - len(cut.kept)))
+        return spec, rows
     measure_field = _field(measure)
+    (total,) = _unused(frame.columns, "__total")
     if measure.get("aggregate") == "count":
-        grouped = (
-            frame.filter(~nw.col(field).is_null()).group_by(field).agg(nw.len().alias("__total"))
-        )
+        grouped = frame.filter(~nw.col(field).is_null()).group_by(field).agg(nw.len().alias(total))
     else:
         assert measure_field is not None
         grouped = (
             frame.filter(~nw.col(field).is_null())
-            .with_columns(nw.col(measure_field).cast(nw.Float64).alias("__total"))
+            .with_columns(nw.col(measure_field).cast(nw.Float64).alias(total))
             .group_by(field)
-            .agg(nw.col("__total").sum())
+            .agg(nw.col(total).sum())
         )
     keys = [_unwrap_scalar(v) for v in grouped[field].to_list()]
-    vals = [float(_unwrap_scalar(v) or 0.0) for v in grouped["__total"].to_list()]
+    vals = [float(_unwrap_scalar(v) or 0.0) for v in grouped[total].to_list()]
     totals = dict(zip(keys, vals, strict=True))
-    kept_list = sorted(keys, key=lambda k: totals[k], reverse=True)[: limit - 1]
+    kept_list = sorted(keys, key=lambda k: totals[k], reverse=True)[
+        : limit - 1 - _null_bar(series, measure)
+    ]
     kept = set(kept_list)
     label = OTHER if OTHER not in kept else f"{OTHER} ({len(totals) - len(kept)})"
 
@@ -795,8 +888,12 @@ def bars_drawn(spec: dict[str, t.Any], rows: t.Any) -> int | None:
     frame = _as_nw_frame(rows)
     if not isinstance(spec, dict) or frame is None or (bars := _bars(spec, frame)) is None:
         return None
+    if bars.measure.get("aggregate") in _NON_ADDITIVE:
+        cut = _cut(frame, bars, TOP_CATEGORIES)
+        return cut.drawn if cut.kept is None else len(cut.kept)
     _, reduced = top_categories(spec, frame)
-    return int(reduced[bars[0]].drop_nulls().n_unique())
+    column = reduced[bars.field]
+    return int(column.drop_nulls().n_unique()) + (column.null_count() > 0)
 
 
 def drawn(spec: dict[str, t.Any], rows: t.Any) -> tuple[dict[str, t.Any], t.Any]:
@@ -819,6 +916,43 @@ def drawn(spec: dict[str, t.Any], rows: t.Any) -> tuple[dict[str, t.Any], t.Any]
             spec, frame = hook(spec, frame)
         return spec, frame if was_nw else frame.to_native()
     return spec, rows
+
+
+def _too_many_bars(field: str, count: int) -> str:
+    return (
+        f"{field!r} has {count} values, more bars than can be read; rank and limit "
+        f"to at most {TOP_CATEGORIES}."
+    )
+
+
+def _bar_notes(frame: nw.DataFrame[t.Any], bars: _Bars, count: int) -> list[str]:
+    """Say how ``top_categories`` limits the bars of *bars*, counting a null category as a bar."""
+    field, _, measure, _ = bars
+    series = frame[field]
+    if count + (series.null_count() > 0) <= TOP_CATEGORIES:
+        return []
+    if measure.get("aggregate") in _NON_ADDITIVE:
+        cut = _cut(frame, bars, TOP_CATEGORIES)
+        if cut.drawn <= TOP_CATEGORIES:
+            return []
+        if cut.kept is None:
+            return [_too_many_bars(field, cut.drawn)]
+        kept = (
+            f"first {TOP_CATEGORIES} in its sort order"
+            if cut.ordered
+            else f"{TOP_CATEGORIES} furthest from zero"
+        )
+        return [
+            f"{field!r} has {cut.drawn} values, so the chart draws the {kept} and says "
+            f"'{_not_shown(cut.drawn - TOP_CATEGORIES)}': its values don't add up to one "
+            f"'{OTHER}' bar. To show another cut, rank and limit to the bars you want "
+            "and say so in the title, or draw points (a dot plot)."
+        ]
+    largest = TOP_CATEGORIES - 1 - _null_bar(series, measure)
+    return [
+        f"{field!r} has {count} values, so the chart draws the {largest} largest and one "
+        f"'{OTHER}' bar summing the other {count - largest}."
+    ]
 
 
 def chart_notes(spec: dict[str, t.Any], rows: t.Any) -> list[str]:
@@ -852,29 +986,10 @@ def chart_notes(spec: dict[str, t.Any], rows: t.Any) -> list[str]:
                     f"{field!r} has {count} values, too many colours to tell apart; colour only the "
                     f"few largest, e.g. rank them and group the rest as '{OTHER}', or drop the colour."
                 )
+            elif name in ("x", "y") and mark == "bar" and bars is not None and bars.field == field:
+                notes.extend(_bar_notes(frame, bars, count))
             elif name in ("x", "y") and mark == "bar" and count > TOP_CATEGORIES:
-                if bars is not None and bars[0] == field and not _folds(bars[2]):
-                    kept = (
-                        f"first {TOP_CATEGORIES} in its sort order"
-                        if _keeps_sort_order(bars[1].get("sort"), _field(bars[2]) or "")
-                        else f"{TOP_CATEGORIES} furthest from zero"
-                    )
-                    notes.append(
-                        f"{field!r} has {count} values, so the chart draws the {kept} and says "
-                        f"'{_not_shown(count - TOP_CATEGORIES)}': its values don't add up to one "
-                        f"'{OTHER}' bar. To show another cut, rank and limit to the bars you want "
-                        "and say so in the title, or draw points (a dot plot)."
-                    )
-                elif bars is not None and bars[0] == field:
-                    notes.append(
-                        f"{field!r} has {count} values, so the chart draws the {TOP_CATEGORIES - 1} "
-                        f"largest and one '{OTHER}' bar summing the other {count - TOP_CATEGORIES + 1}."
-                    )
-                else:
-                    notes.append(
-                        f"{field!r} has {count} values, more bars than can be read; rank and limit "
-                        f"to at most {TOP_CATEGORIES}."
-                    )
+                notes.append(_too_many_bars(field, count))
     return list(dict.fromkeys(notes))
 
 
