@@ -36,12 +36,14 @@ narwhals = ">=2.0"
 shapely = ">=2.0"
 numpy = "*"
 pandas = ">=1.5"
-param = ">=2.5.0"
+param = ">=2.6"
 pyyaml = "*"
 "ruamel.yaml" = ">=0.18"
 
 [dependencies]
 panel_flowdash = { path = "." }
+# Remove this override when Param 2.6 ships.
+param = { git = "https://github.com/holoviz/param.git", rev = "7c2a7ee80381ad312ed4b6454e5b74f9d626883e" }
 # The compile task; the same pin as in [package.host-dependencies].
 esbuild = "==0.28.1"
 nodejs = "*"
@@ -78,6 +80,7 @@ lxml = ">=5"
 openpyxl = ">=3.1.5"
 defusedxml = "*"
 pytest = ">=6"
+pytest-timeout = "*"
 # tests/test_build.py runs the build hook.
 hatchling = "*"
 pytest-cov = "*"

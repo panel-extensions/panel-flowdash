@@ -39,45 +39,8 @@ _PORT_REF = r"^[A-Za-z_][A-Za-z0-9_-]*(\.[^.]+)?$"
 _EXTENSIONS = {"^x-": {}}
 
 
-_JSON_TYPES = {"array", "boolean", "integer", "null", "number", "object", "string"}
-
-
-def _clean(schema: t.Any) -> t.Any:
-    """Drop the parts of a schema param writes that are not JSON Schema, e.g. ``type: parameter``."""
-    if isinstance(schema, list):
-        return [_clean(s) for s in schema]
-    if not isinstance(schema, dict):
-        return schema
-    cleaned = {}
-    for key, value in schema.items():
-        if key == "type" and isinstance(value, str) and value not in _JSON_TYPES:
-            continue
-        cleaned[key] = _clean(value)
-    for key in ("anyOf", "oneOf"):
-        if key in cleaned:
-            options = [s for s in cleaned[key] if s]
-            if len(options) < len(cleaned[key]):
-                # An option that accepts anything makes the whole choice accept anything.
-                del cleaned[key]
-    return cleaned
-
-
 def _parameter_schema(p: param.Parameter) -> dict[str, t.Any]:
-    """Return the JSON Schema of one Parameter's values, or an empty schema if param has none."""
-    try:
-        schema = _clean(copy.deepcopy(p.schema()))
-    except Exception:
-        schema = {}
-    # param writes an anyOf of duplicate types for a Selector; the enum says it all.
-    if "enum" in schema:
-        schema.pop("anyOf", None)
-    if p.doc:
-        schema["description"] = " ".join(p.doc.split())
-    if p.label:
-        schema["title"] = p.label
-    default = p.default
-    if default is None or isinstance(default, (str, int, float, bool, list, dict)):
-        schema["default"] = copy.deepcopy(default)
+    schema = p.schema()
     schema["x-flowdash-type"] = type(p).__name__
     if (p.metadata or {}).get("flowdash", {}).get("agent") is False:
         schema["x-flowdash-hidden"] = True
@@ -88,7 +51,7 @@ def _class_properties(cls: type[param.Parameterized]) -> dict[str, dict[str, t.A
     return {
         name: _parameter_schema(p)
         for name, p in cls.param.objects("existing").items()
-        if name != "name"
+        if name != "name" and p.serializable
     }
 
 

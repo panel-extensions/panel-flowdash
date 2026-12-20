@@ -3,13 +3,14 @@
 import asyncio
 import gc
 import weakref
+from datetime import date
 
 import param
 import pytest
 import yaml
 
-from panel_flowdash import FlowDash, MemoryAssetStore, register
-from panel_flowdash.agent import DashboardOps, OperationError
+from panel_flowdash import DashboardSettings, FlowDash, MemoryAssetStore, register
+from panel_flowdash.agent import DashboardOps, OperationError, validate_dashboard
 from panel_flowdash.asset_store import AssetEdge, AssetItem
 
 
@@ -148,6 +149,101 @@ class TestEditing:
         doc = yaml.safe_load(ops.get_dashboard())
         assert list(doc["nodes"]) == [target, scaled]
         assert doc["edges"] == [{"from": f"{target}.doubled", "to": f"{scaled}.value"}]
+
+    def test_invalid_settings_are_reported_together_without_applying_any(self, ops):
+        patch = {
+            "description": "Changed",
+            "refresh_period": -1,
+            "controls_position": "right",
+            "header_layout": "wide",
+        }
+        with pytest.raises(OperationError) as error:
+            ops.set_settings(patch)
+        for name in ("refresh_period", "controls_position", "header_layout"):
+            assert f"settings.{name}:" in str(error.value)
+        assert ops.editor.settings.description == ""
+        assert not ops.editor.dirty
+
+    def test_agent_edits_validate_app_defined_settings(self):
+        class Upper(param.String):
+            def _validate_value(self, value, allow_None):
+                super()._validate_value(value, allow_None)
+                if value != value.upper():
+                    raise ValueError("Use uppercase.")
+
+        class Settings(DashboardSettings):
+            code = Upper(default="ABC")
+
+        editor = _editor(settings_class=Settings)
+        editor.new_dashboard("Mine")
+        ops = DashboardOps(editor)
+        with pytest.raises(OperationError) as error:
+            ops.set_settings({"code": "wrong", "header_layout": "wide"})
+        assert "settings.code: Use uppercase." in str(error.value)
+        assert "settings.header_layout:" in str(error.value)
+        assert ops.set_settings({"code": "XYZ"})["code"] == "XYZ"
+        editor.dispose()
+
+    def test_invalid_config_reports_unknown_and_invalid_fields(self, ops):
+        node = ops.add_node("T/scaled", {"factor": 2})
+        with pytest.raises(OperationError) as error:
+            ops.set_config(node, {"fctor": 10, "factor": 99})
+        assert "Did you mean 'factor'" in str(error.value)
+        assert "Config 'factor'" in str(error.value)
+        assert ops.node_config(node) == {"factor": 2}
+
+    def test_config_uses_wire_values_and_keeps_secrets_out_of_the_dashboard(self):
+        class Params(param.Parameterized):
+            dates = param.DateRange(default=None)
+            labels = param.List(item_type=str)
+            credential = param.String(secret=True)
+            scratch = param.Dict(default={}, serializable=False)
+
+        @register(page=False, component=True, config_schema=Params)
+        def example(config):
+            return "example"
+
+        editor = FlowDash(
+            {"T/example": example}, notifications=False, include_builtin_components=False
+        )
+        editor.new_dashboard("Mine")
+        ops = DashboardOps(editor)
+        dates = ["2025-01-01", "2025-01-02"]
+        node = ops.add_node("T/example", {"dates": dates, "credential": "private"})
+        state = editor.graph.get_config_state(editor.to_model().items[0].instance_id)
+        assert state.dates == (date(2025, 1, 1), date(2025, 1, 2))
+        assert state.credential == "private"
+        assert state.scratch == {}
+        state.scratch = {"live": True}
+        assert ops.node_config(node) == {"dates": dates, "credential": "***"}
+        assert "private" not in ops.get_dashboard()
+        bad = {"labels": ["ok", 1, 2], "dates": dates[::-1], "credential": "changed"}
+        doc = yaml.safe_load(ops.get_dashboard())
+        doc["nodes"][node]["config"] = bad
+        issues = validate_dashboard(doc, editor.component_specs)
+        assert {issue.path for issue in issues} == {
+            f"nodes.{node}.config.{key}" for key in ("labels[1]", "labels[2]", "dates")
+        }
+        with pytest.raises(OperationError, match=r"labels\[1\]"):
+            ops.set_config(node, bad)
+        assert state.credential == "private"
+        assert ops.set_config(node, {"credential": "next"})["credential"] == "***"
+        assert state.credential == "next"
+
+        def reject(*events):
+            raise ValueError("Invalid combination")
+
+        state.param.watch(reject, "labels")
+        with pytest.raises(OperationError):
+            ops.set_config(node, {"labels": ["new"], "credential": "discard"})
+        assert state.labels == [] and state.credential == "next"
+        assert ops.node_config(node) == {"dates": dates, "credential": "***"}
+        model = editor.to_model()
+        model.items[0].config["scratch"] = {"old": True}
+        editor.load_model(model)
+        assert editor.graph.get_config_state(model.items[0].instance_id).scratch == {}
+        assert "scratch" not in editor.to_model().items[0].config
+        editor.dispose()
 
     def test_names_stay_with_their_node(self, ops):
         first = ops.add_node("T/number")

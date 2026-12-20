@@ -25,6 +25,7 @@ import yaml
 
 from panel_flowdash import auto_layout, web_tables
 from panel_flowdash.asset_store import DASHBOARD_KIND, AssetModel, AssetStoreError
+from panel_flowdash.component_spec import parameter_patch
 from panel_flowdash.config_check import (
     CHECK_TIMEOUT,
     CheckResult,
@@ -78,7 +79,7 @@ from panel_flowdash.ui.roles import component_role
 from .extensions import placement_refusal, running_tool
 from .preview import node_health, output_failures, preview_editor
 from .schema import component_schema
-from .validation import Issue, _check_value, _suggest, validate_dashboard
+from .validation import Issue, _check_values, _field_errors, _suggest, validate_dashboard
 from .yaml_format import (
     RESTRICTED_COMPONENT,
     DashboardYAMLError,
@@ -2132,20 +2133,26 @@ class DashboardOps:
             spec.config_state_class.param.objects("existing") if spec.config_state_class else {}
         )
         resolved = {}
+        problems = []
         for key, value in config.items():
             name = spec.resolve_name(key)
             if name not in fields:
-                raise OperationError(
+                problems.append(
                     f"'{spec.title}' has no config field '{key}'."
                     + (_suggest(key, fields) if fields else " It takes no config.")
                 )
+                continue
             if name in params and _kept_from_agent(params[name]):
-                raise OperationError(
+                problems.append(
                     f"Config '{key}' of '{spec.title}' is set by the app, not through edits."
                 )
-            if name in params and (reason := _check_value(params[name], value)):
-                raise OperationError(f"Config '{key}': {reason}")
+                continue
             resolved[name] = value
+        known = {k: v for k, v in resolved.items() if k in params}
+        for issue in _check_values(spec.config_state_class, known):
+            problems.append(f"Config '{issue.path}': {issue.message}")
+        if problems:
+            raise OperationError("\n".join(problems))
         return resolved
 
     def set_config(
@@ -2218,7 +2225,13 @@ class DashboardOps:
         checked: CheckResult,
         inputs: dict[str, t.Any] | None = None,
     ) -> dict[str, t.Any]:
-        self.editor._apply_config_patch(instance_id, patch, inputs)
+        try:
+            self.editor._apply_config_patch(instance_id, patch, inputs, atomic=True)
+        except param.ValidationError as exc:
+            state = self.editor.graph.get_config_state(instance_id)
+            raise OperationError(
+                "\n".join(str(i) if i.path else i.message for i in _field_errors(state, exc))
+            ) from None
         self.last_check = checked
         return copy.deepcopy(self._item(instance_id).get("config", {}))
 
@@ -2915,15 +2928,20 @@ class DashboardOps:
         """Change some dashboard settings and return them all."""
         self._require_edit()
         editor = self.editor
-        params = editor.settings.param.objects("existing")
-        for key, value in settings.items():
-            if key not in editor._settings_names:
-                raise OperationError(
-                    f"No setting '{key}'." + _suggest(key, editor._settings_names)
-                )
-            if reason := _check_value(params[key], value):
-                raise OperationError(f"Setting '{key}': {reason}")
-        editor.settings.param.update(**settings)
+        allowed = set(editor._settings_names).intersection(settings)
+        try:
+            parameter_patch(editor.settings, settings, apply=True, subset=allowed)
+        except param.ValidationError as exc:
+            problems = []
+            for issue in _field_errors(editor.settings, exc):
+                if issue.path in settings and issue.path not in allowed:
+                    problems.append(
+                        f"No setting '{issue.path}'."
+                        + _suggest(issue.path, editor._settings_names)
+                    )
+                else:
+                    problems.append(f"settings.{issue}" if issue.path else issue.message)
+            raise OperationError("\n".join(problems)) from None
         return editor._settings_values()
 
     # ------------------------------------------------------------------
@@ -2955,9 +2973,8 @@ class DashboardOps:
                 "its contents but not its title."
             )
         if description is not None:
-            params = self.editor.settings.param.objects("existing")
-            if reason := _check_value(params["description"], description):
-                raise OperationError(f"description: {reason}")
+            if issues := _check_values(self.editor.settings, {"description": description}):
+                raise OperationError(str(issues[0]))
         self._require_edit()
         if renamed:
             self.editor.set_title(title)

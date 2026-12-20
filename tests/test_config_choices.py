@@ -592,6 +592,39 @@ class TestSchemaTypes:
         assert type(cls.param.n) is param.Parameter
         assert cls().n == "many"
 
+    def test_agent_schema_round_trips_parameter_constraints(self):
+        class Params(param.Parameterized):
+            span = param.Range(default=(1, 3), bounds=(0, 10))
+            dates = param.DateRange(default=None, allow_None=True)
+            alpha = param.Magnitude(default=0.5)
+            mode = param.Selector(default="a", objects=["a", "b"], allow_None=True)
+            label = param.String(default="X", regex="^[A-Z]+$")
+            count = param.Integer(default=1, bounds=(0, None), inclusive_bounds=(False, True))
+            labels = param.List(default=[], item_type=str, bounds=(0, 2))
+            output = param.String(default="done", readonly=True)
+            credential = param.String(default="private", secret=True)
+            cache = param.Dict(serializable=False)
+
+        spec, _ = self._state(Params)
+        schema = config_schema(spec)
+        props = schema["properties"]
+        assert "cache" not in props
+        assert "private" not in json.dumps(schema)
+        assert props["credential"]["writeOnly"] and "default" not in props["credential"]
+        assert props["span"]["items"]["maximum"] == 10
+        assert props["span"]["default"] == [1, 3]
+        _, cls = self._state(schema)
+        p = cls.param
+        assert isinstance(p.span, param.Range) and p.span.bounds == (0, 10)
+        assert isinstance(p.dates, param.DateRange) and p.dates.allow_None
+        assert p.alpha.bounds == (0, 1)
+        assert p.mode.objects == ["a", "b"] and p.mode.allow_None
+        assert p.label.regex == "^[A-Z]+$"
+        assert p.count.inclusive_bounds == (False, True)
+        assert p.labels.bounds == (0, 2) and p.labels.item_type is str
+        assert p.output.readonly and p.credential.secret
+        assert cls().span == (1, 3)
+
     def test_json_schema_declares_choices(self):
         spec, _ = self._state(
             {
@@ -634,6 +667,13 @@ class TestSchemaTypes:
         assert isinstance(p.kinds, param.ListSelector) and p.kinds.objects == ["a", "b"]
         assert isinstance(p.tags, param.List) and p.tags.item_type is str
         assert next(f for f in spec.config if f.name == "column").choices == {"choices": "columns"}
+
+    def test_tool_schema_keeps_a_union_of_literal_choices(self):
+        _, cls = self._state(
+            {"mode": {"anyOf": [{"const": "a"}, {"const": "b"}, {"type": "null"}]}}
+        )
+        assert cls.param.mode.objects == ["a", "b"]
+        assert cls.param.mode.allow_None
 
     def test_json_schema_enums_with_null_and_arrays_of_enums(self):
         _, cls = self._state(

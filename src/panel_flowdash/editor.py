@@ -72,6 +72,8 @@ from panel_flowdash.component_spec import (
     config_value,
     declared_outputs,
     is_view_class,
+    parameter_patch,
+    validate_native,
 )
 from panel_flowdash.config_choices import spec_fields
 from panel_flowdash.dataflow_engine import (
@@ -1167,6 +1169,33 @@ class _Outlet(param.Parameterized):
     value = param.Parameter(allow_refs=True)
 
 
+def _restore_config_value(state, key: str, value: t.Any) -> None:
+    p = state.param[key]
+    if not p.serializable:
+        return
+    if p.secret:
+        parameter_patch(state, {key: value}, apply=True)
+    else:
+        setattr(state, key, config_value(p, value))
+
+
+def _public_config(state, config: dict) -> dict:
+    """Keep the stored patch sparse and preserve unknown fields, but never copy a secret."""
+    if state is None:
+        return config
+    params = state.param.objects("existing")
+    protected = {
+        key
+        for key in config
+        if key in params and (params[key].secret or not params[key].serializable)
+    }
+    if not protected:
+        return config
+    public = {key: value for key, value in config.items() if key not in protected}
+    public.update(state.param.to_dict(subset=protected, safe=False))
+    return public
+
+
 def _config_snapshot(config: t.Mapping[str, t.Any] | None) -> t.Any:
     """Return a copy of a node's config to tell a later change by, or a value never equal to another if it cannot be copied."""
     try:
@@ -1428,7 +1457,7 @@ class FlowDash(Viewer):
         AssetModel or, when a store is configured, a dashboard id or title.""",
     )
 
-    _pending_edits = param.Dict(default={})
+    _pending_edits = param.Dict(default={}, serializable=False)
     _draft_generation = 0
 
     code_drafts = param.Boolean(
@@ -1682,6 +1711,7 @@ class FlowDash(Viewer):
     )
 
     agent_state = param.ClassSelector(
+        serializable=False,
         class_=RunState,
         default=None,
         allow_None=True,
@@ -1702,6 +1732,7 @@ class FlowDash(Viewer):
     )
 
     running_pending = param.List(
+        serializable=False,
         default=[],
         item_type=str,
         doc="""
@@ -2062,7 +2093,11 @@ class FlowDash(Viewer):
         # Set while the canvas is loaded as part of an edit or an undo, which opens no new history.
         self._history_quiet = False
 
-        self._settings_names = [name for name in self.settings.param if name != "name"]
+        self._settings_names = [
+            name
+            for name, p in self.settings.param.objects("existing").items()
+            if name != "name" and p.serializable
+        ]
         self._loading_settings = False
         self._refresh_timer = None
         self._refresh_ms = 0
@@ -4391,16 +4426,22 @@ class FlowDash(Viewer):
     # Config state
     # ------------------------------------------------------------------
 
-    def _apply_config_patch(self, node_id, patch, inputs=None):
+    def _apply_config_patch(self, node_id, patch, inputs=None, *, atomic=False):
         """Apply an editor patch to a node's config state, and *inputs* literals, as one edit.
 
-        The *inputs* are checked first, so a refused one changes nothing.
-        Nothing changes while :attr:`read_only`.
+        With *atomic*, the caller has already checked the inputs. Otherwise
+        check them first. Nothing changes while :attr:`read_only`.
         """
         if self.read_only:
             return
+        # The agent has checked the literals already. Commit its config before
+        # applying them so a watcher rejecting the patch leaves both unchanged.
+        applied = {}
+        if atomic and patch:
+            applied = self._set_config_state(node_id, patch, atomic=True)
         changed = self._set_input_values(node_id, inputs) if inputs else {}
-        applied = self._set_config_state(node_id, patch) if patch else {}
+        if patch and not atomic:
+            applied = self._set_config_state(node_id, patch)
         if not applied and not changed:
             return
         name = self.node_name(node_id)
@@ -4418,19 +4459,43 @@ class FlowDash(Viewer):
             },
         )
 
-    def _set_config_state(self, node_id, patch) -> dict:
+    def _set_config_state(self, node_id, patch, *, atomic=False) -> dict:
         """Apply a patch to a node's config state and item, and return what was applied."""
         config_state = self._dataflow_graph.get_config_state(node_id)
+        if atomic and config_state is not None:
+            parameter_patch(config_state, patch, apply=True)
+            for key in patch:
+                self._rejected_config.get(node_id, {}).pop(key, None)
+            applied = patch
+        else:
+            applied = self._apply_config_fields(node_id, config_state, patch)
+        if applied:
+            for item in self._tile_items:
+                if item["instance_id"] == node_id:
+                    item.setdefault("config", {}).update(_public_config(config_state, applied))
+                    break
+        return applied
+
+    def _apply_config_fields(self, node_id, config_state, patch):
+        """Keep valid fields when restoring a possibly outdated dashboard."""
         applied = {}
         values = {}
         for key, value in patch.items():
             if config_state is not None and hasattr(config_state.param, key):
+                p = config_state.param[key]
+                if not p.serializable or (p.secret and value == "***"):
+                    continue
                 rejected = self._rejected_config.get(node_id, {}).pop(key, _MISSING)
                 try:
-                    converted = config_value(config_state.param[key], value)
-                    config_state.param[key]._validate(converted)
+                    converted = config_value(p, value)
+                    validate_native(p, converted)
                 except Exception as exc:
-                    logger.warning("Config '%s' rejected on %s: %s", key, node_id, exc)
+                    logger.warning(
+                        "Config '%s' rejected on %s: %s",
+                        key,
+                        node_id,
+                        "Invalid secret value." if p.secret else exc,
+                    )
                     if rejected is not _MISSING:
                         self._rejected_config[node_id][key] = rejected
                     continue
@@ -4445,13 +4510,9 @@ class FlowDash(Viewer):
                     try:
                         setattr(config_state, key, value)
                     except Exception as exc:
-                        logger.warning("Config '%s' rejected on %s: %s", key, node_id, exc)
+                        reason = "Invalid secret value." if config_state.param[key].secret else exc
+                        logger.warning("Config '%s' rejected on %s: %s", key, node_id, reason)
                         applied.pop(key, None)
-        if applied:
-            for item in self._tile_items:
-                if item["instance_id"] == node_id:
-                    item.setdefault("config", {}).update(applied)
-                    break
         return applied
 
     def _seed_config_state(self, instance_id, config):
@@ -4462,11 +4523,15 @@ class FlowDash(Viewer):
         for key, value in (config or {}).items():
             if hasattr(config_state.param, key):
                 try:
-                    setattr(config_state, key, config_value(config_state.param[key], value))
+                    _restore_config_value(config_state, key, value)
                 except Exception as exc:
                     logger.warning("Saved config '%s' rejected on %s: %s", key, instance_id, exc)
                     self._rejected_config.setdefault(instance_id, {})[key] = value
-        return {name: getattr(config_state, name) for name in config_state.param if name != "name"}
+        return {
+            name: getattr(config_state, name)
+            for name, p in config_state.param.objects("existing").items()
+            if name != "name" and p.serializable and not p.secret
+        }
 
     def _bind_config_to_viewer(self, node_id, instance, config_state, wiring):
         """Sync config-state params onto a Viewer instance, live.
@@ -4477,7 +4542,11 @@ class FlowDash(Viewer):
         """
         names = []
         for name in config_state.param:
-            if name == "name" or not hasattr(instance.param, name):
+            if (
+                name == "name"
+                or not config_state.param[name].serializable
+                or not hasattr(instance.param, name)
+            ):
                 continue
             try:
                 setattr(instance, name, getattr(config_state, name))
@@ -7085,7 +7154,9 @@ class FlowDash(Viewer):
     # ------------------------------------------------------------------
 
     def _settings_values(self) -> dict[str, t.Any]:
-        return {name: getattr(self.settings, name) for name in self._settings_names}
+        # App-defined settings can use custom descriptors. Only export trusted
+        # live values here; never disable safe loading for stored values.
+        return self.settings.param.to_dict(subset=self._settings_names, safe=False)
 
     def _stored_settings(self, stored: dict[str, t.Any], quiet: bool = False) -> DashboardSettings:
         """Return a dashboard's stored settings, with defaults for the rest and for invalid values."""
@@ -7098,10 +7169,14 @@ class FlowDash(Viewer):
                     logger.debug("Ignoring unknown dashboard setting '%s'", name)
                 continue
             try:
-                setattr(fresh, name, value)
+                parameter_patch(fresh, {name: value}, apply=True)
             except (TypeError, ValueError) as exc:
                 if not quiet:
-                    logger.warning("Saved setting '%s' rejected: %s", name, exc)
+                    logger.warning(
+                        "Saved setting '%s' rejected: %s",
+                        name,
+                        "Invalid secret value." if fresh.param[name].secret else exc,
+                    )
         return fresh
 
     def _apply_settings(self, stored: dict[str, t.Any]):
@@ -9141,10 +9216,10 @@ class FlowDash(Viewer):
         # new node, is the node's config, so it is saved with the dashboard.
         written: dict[str, t.Any] = {}
         config_watcher = None
-        if config_state is not None:
+        if config_state is not None and spec.config:
             config_watcher = config_state.param.watch(
                 lambda *events: written.update({e.name: e.new for e in events}),
-                [name for name in config_state.param if name != "name"],
+                [field.name for field in spec.config],
             )
         try:
             view = self._instantiate_for_node(entry, node_state, config_state)
@@ -9162,7 +9237,7 @@ class FlowDash(Viewer):
             _INSTANTIATING.reset(token)
         if written:
             config = {**config, **written}
-            config_data.update(written)
+            config_data.update(_public_config(config_state, written))
         self._track_subscriptions(instance_id, before)
         # The component is instantiated even while blocked, so it can subscribe
         # and publish outputs; only what the tile displays is gated.
@@ -9221,7 +9296,7 @@ class FlowDash(Viewer):
         tile_item: dict[str, t.Any] = {
             "instance_id": instance_id,
             "component_id": component_id,
-            "config": dict(config),
+            "config": _public_config(config_state, dict(config)),
             "description": normalize_description(description),
             "output_schema": decode_output_schema(output_schema),
             "uid": uid or new_node_uid(),
@@ -10249,7 +10324,7 @@ class FlowDash(Viewer):
         # settings an application with a richer `settings_class` stored.
         stored = current.settings if current else {}
         model.settings = {
-            **{k: v for k, v in stored.items() if k not in self._settings_names},
+            **{k: v for k, v in stored.items() if k not in self.settings.param},
             **self._settings_values(),
         }
         cards = {
@@ -11585,12 +11660,12 @@ class FlowDash(Viewer):
             if config_state is not None and hasattr(config_state.param, key):
                 rejected = self._rejected_config.get(instance_id, {}).pop(key, _MISSING)
                 try:
-                    setattr(config_state, key, config_value(config_state.param[key], value))
+                    _restore_config_value(config_state, key, value)
                 except Exception as exc:
                     logger.warning("Config '%s' rejected on %s: %s", key, instance_id, exc)
                     if rejected is not _MISSING:
                         self._rejected_config[instance_id][key] = rejected
-        item["config"] = copy.deepcopy(target)
+        item["config"] = _public_config(config_state, copy.deepcopy(target))
 
     def _set_inputs(self, instance_id: str, inputs: dict[str, t.Any]):
         """Give a placed node exactly *inputs* as the literal values of its inputs.

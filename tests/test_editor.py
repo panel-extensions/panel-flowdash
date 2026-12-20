@@ -4223,6 +4223,22 @@ class TestDashboardSettings:
         first.settings.refresh_period = 7
         assert second.settings.refresh_period == 0
 
+    async def test_saved_settings_redact_credentials_and_skip_runtime_state(self):
+        class Settings(DashboardSettings):
+            credential = param.String(default="private", secret=True)
+            cache = param.Dict(default={}, serializable=False)
+            span = param.Range(default=(0, 1))
+
+        editor = FlowDash(COMPONENTS, notifications=False, settings_class=Settings)
+        editor.load_model(_dashboard({"cache": {"old": 1}, "span": [1, 3], "credential": "***"}))
+        assert editor.settings.credential == "private"
+        assert editor.settings.cache == {}
+        assert editor.settings.span == (1, 3)
+        saved = editor.save().settings
+        assert saved["credential"] == "***"
+        assert saved["span"] == [1, 3]
+        assert "cache" not in saved
+
     async def test_loading_applies_stored_values(self):
         editor = FlowDash(COMPONENTS, notifications=False, settings_class=BrandSettings)
         editor.load_model(_dashboard({"refresh_period": 15, "accent": "red", "density": 2}))
