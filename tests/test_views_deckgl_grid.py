@@ -381,6 +381,40 @@ class TestDatashaderLayer:
         assert len(view._last_frame) == 4
 
     @pytest.mark.parametrize("mode", ["resident", "server"])
+    def test_float32_coordinates_stay_float32_on_the_server(self, monkeypatch, point_spec, mode):
+        from panel_flowdash.views import _points
+
+        frame = _geo_points_df()[["lon", "lat", "state"]].astype(
+            {"lon": "float32", "lat": "float32", "state": "category"}
+        )
+        point_spec["layers"][0].update(mode=mode)
+        point_spec["layers"][0].pop("key")
+        point_spec["layers"][0]["selectionFields"] = []
+        # Four rows of float32 coordinates and category codes fit; float64 coordinates would not.
+        monkeypatch.setattr(_points, "_COLUMN_BYTES", 64)
+        view = DeckGL(data=pl.from_pandas(frame), spec=point_spec)
+        assert not view._error
+        data = view._points.data
+        assert data.columns["lon"].dtype == data.columns["lat"].dtype == np.float32
+        if mode == "server":
+            assert data.service.x.dtype == np.float32
+            x, y = _points._mercator(frame.lon.to_numpy(), frame.lat.to_numpy(), chunk=3)
+            np.testing.assert_allclose(
+                np.stack([x, y]),
+                np.stack(
+                    _points._mercator(frame.lon.to_numpy("float64"), frame.lat.to_numpy("float64"))
+                ),
+                rtol=1e-6,
+            )
+        else:
+            assert data.attributes["x"].dtype == np.float64
+        box = Selection(
+            (Predicate("lon", "range", (-98, -96)), Predicate("lat", "range", (30, 33))), "b"
+        )
+        assert not data.highlight([box])
+        assert data.mask.to_indices().tolist() == [0, 1]
+
+    @pytest.mark.parametrize("mode", ["resident", "server"])
     def test_intersect_cached_masks_without_refetching(self, monkeypatch, point_spec, mode):
         import datashader_rs as ds
 

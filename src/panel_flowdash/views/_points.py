@@ -69,12 +69,21 @@ def _layer_module(bundle: str) -> str:
     return _module_url(adapter.replace("datashader-js/deckgl", url).encode())
 
 
-def _mercator(lon, lat):
+def _mercator(lon, lat, chunk=1 << 22):
+    """Project in float64 a chunk at a time, keeping float32 inputs float32 without a full float64 copy."""
     radius = 6378137.0
-    return (
-        np.radians(lon) * radius,
-        np.log(np.tan(np.radians(90 + np.clip(lat, -85.051129, 85.051129)) / 2)) * radius,
-    )
+    dtype = np.result_type(lon, lat, np.float32)
+    x, y = np.empty(len(lon), dtype), np.empty(len(lat), dtype)
+    for start in range(0, len(lon), chunk):
+        rows = slice(start, start + chunk)
+        x[rows] = np.radians(lon[rows], dtype=np.float64) * radius
+        clipped = np.clip(lat[rows].astype(np.float64), -85.051129, 85.051129)
+        y[rows] = np.log(np.tan(np.radians(90 + clipped) / 2)) * radius
+    return x, y
+
+
+def _coordinate_dtype(dtype):
+    return np.float32 if dtype == np.float32 else np.float64
 
 
 def _cartesian_state(x, y):
@@ -147,7 +156,8 @@ class PointData:
         for name in frame.columns:
             col = frame[name].to_numpy()
             if name in position:
-                col = np.ascontiguousarray(col, dtype=np.float64)
+                # Float32 sources stay float32: the index and the aggregation accept both.
+                col = np.ascontiguousarray(col, dtype=_coordinate_dtype(col.dtype))
             elif name != self.category and schema[name].kind in ("date", "datetime"):
                 self.temporal.add(name)
                 if col.dtype.kind != "M":
@@ -169,13 +179,18 @@ class PointData:
             codes = self.columns[self.category]
             self.attributes["cat"] = codes
             categories["cat"] = pd.Categorical.from_codes(codes, categories=self.categories)
-        size = sum(col.nbytes for col in self.attributes.values())
+        # The browser layer reads float64 coordinates.
+        size = sum(col.nbytes for col in self.attributes.values()) + 4 * len(frame) * sum(
+            col.dtype == np.float32 for col in (lon, lat)
+        )
         mode = layer.get("mode", "auto")
         if mode == "resident" and size > _CLIENT_BYTES:
             raise ValueError("Points exceed the browser memory cap. Use auto or server mode.")
         self.server = mode == "server" or size > _CLIENT_BYTES
         self.service = None
-        if self.server:
+        if not self.server:
+            self.attributes.update(x=lon.astype(np.float64), y=lat.astype(np.float64))
+        else:
             coords = (lon, lat) if self.cartesian else _mercator(lon, lat)
             self.service = ds.AggregationService(*coords, categories)
 
@@ -420,11 +435,15 @@ class PointMap:
         columns = [c for c in schema if c in fields]
         if not columns:
             raise ValueError("DatashaderLayer needs longitude and latitude columns.")
-        # Coordinates become float64; category codes and narrow measures need less room.
-        row_bytes = 8 * len(position)
-        for name in set(columns) - set(position):
+        # Category codes and 32-bit numbers, including float32 coordinates, need 4 bytes a row.
+        row_bytes = 0
+        for name in columns:
             meta = schema[name]
-            narrow = meta.kind == "categorical" or meta.dtype in ("Float32", "Int32", "UInt32")
+            narrow = (meta.kind == "categorical" and name not in position) or meta.dtype in (
+                "Float32",
+                "Int32",
+                "UInt32",
+            )
             row_bytes += 4 if narrow else 8
         limit = _COLUMN_BYTES // row_bytes
         frame = queryable_frame(queryable, columns=columns, limit=limit + 1)
