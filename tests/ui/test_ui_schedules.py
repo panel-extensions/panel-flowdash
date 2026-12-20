@@ -6,9 +6,8 @@ from panel.tests.util import wait_until
 from panel_flowdash import MemoryAssetStore
 from panel_flowdash.schedules import schedules_for
 from tests._helpers.ui.admin import _serve
-from tests._helpers.ui.answer_card import _shot
 
-from .util import DASHBOARD_LOAD_TIMEOUT
+from .util import DASHBOARD_LOAD_TIMEOUT, _shot
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect

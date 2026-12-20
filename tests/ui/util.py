@@ -1,11 +1,13 @@
 """Helpers shared by the UI tests."""
 
 import json
+import os
 import re
 import time
 import uuid
 import warnings
 from contextlib import contextmanager
+from pathlib import Path
 from types import FunctionType, MethodType
 from urllib.parse import urlsplit
 
@@ -37,6 +39,16 @@ DASHBOARD_LOAD_TIMEOUT = 20000
 # over 20 s on a Windows runner, most of it in the first tool call of a test
 # worker, so waits for a run to end get this much.
 AGENT_RUN_TIMEOUT = 60000
+
+#: Set to a directory to keep a screenshot of each screen the tests reach.
+SHOTS = os.environ.get("FD_ANSWER_CARD_SHOTS")
+
+
+def _shot(page, name):
+    if SHOTS:
+        Path(SHOTS).mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=str(Path(SHOTS) / f"{name}.png"))
+
 
 # The number of inert elements on the page, across shadow roots.
 INERT_COUNT = """() => {

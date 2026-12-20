@@ -1,6 +1,3 @@
-import os
-from pathlib import Path
-
 import pytest
 
 pytest.importorskip("pydantic_ai")
@@ -17,16 +14,6 @@ from tests.answer_components import CHART_CALLS, COMPONENTS, by_question
 from tests.ui.util import AGENT_RUN_TIMEOUT, DASHBOARD_LOAD_TIMEOUT, serve_component
 
 expect = pytest.importorskip("playwright.sync_api").expect
-
-
-#: Set to a directory to keep a screenshot of each screen the tests reach.
-SHOTS = os.environ.get("FD_ANSWER_CARD_SHOTS")
-
-
-def _shot(page, name):
-    if SHOTS:
-        Path(SHOTS).mkdir(parents=True, exist_ok=True)
-        page.screenshot(path=str(Path(SHOTS) / f"{name}.png"))
 
 
 def _agent(calls=CHART_CALLS):
