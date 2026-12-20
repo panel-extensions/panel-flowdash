@@ -1,8 +1,10 @@
 """Tool nodes: binding arguments to inputs, approval per run, the audit log, caps and the cache."""
 
 import asyncio
+import datetime as dt
 import getpass
 
+import numpy as np
 import pandas as pd
 import param
 import pytest
@@ -19,6 +21,7 @@ from panel_flowdash.editor import FlowDash
 from panel_flowdash.model_node import ModelService
 from panel_flowdash.tool_node import (
     CONTEXT_KEY,
+    LOCAL_KEY,
     NodeTool,
     Tool,
     ToolResult,
@@ -199,6 +202,103 @@ def test_the_cache_key_follows_the_tool_and_the_tables_contents():
     assert key == call_key("count", {"data": df.copy()})
     assert key != call_key("count", {"data": df.assign(a=[1, 3])})
     assert key != call_key("other", {"data": df})
+
+
+def _differ_in_one_value(make):
+    values = list(range(5000))
+    changed = values.copy()
+    changed[2500] = -1
+    return make(values), make(changed)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [np.array, pd.Series, lambda v: pd.Series(v, name="n").astype(float)],
+    ids=["array", "series", "float-series"],
+)
+def test_the_cache_key_follows_every_value_of_an_array_or_series(make):
+    first, second = _differ_in_one_value(make)
+    assert call_key("t", {"x": first}) != call_key("t", {"x": second})
+    assert call_key("t", {"x": first}) == call_key("t", {"x": make(list(range(5000)))})
+    assert not call_key("t", {"x": first}).startswith(LOCAL_KEY)
+
+
+@pytest.mark.parametrize("kind", ["polars-frame", "polars-series", "arrow-table"])
+def test_polars_and_arrow_inputs_are_keyed_by_their_contents(kind):
+    if kind.startswith("polars"):
+        pl = pytest.importorskip("polars")
+        make = {"polars-frame": lambda v: pl.DataFrame({"a": v}), "polars-series": pl.Series}[kind]
+    else:
+        pa = pytest.importorskip("pyarrow")
+        make = lambda v: pa.table({"a": v})
+    first, second = _differ_in_one_value(make)
+    key = call_key("t", {"data": first})
+    assert not key.startswith(LOCAL_KEY)
+    assert key != call_key("t", {"data": second})
+    assert key == call_key("t", {"data": make(list(range(5000)))})
+
+
+def test_values_of_different_types_get_different_keys():
+    keys = {
+        call_key("t", {"x": value})
+        for value in (1, "1", 1.0, True, np.int64(1), dt.date(2020, 1, 1), "2020-01-01")
+    }
+    assert len(keys) == 7
+    assert call_key("t", {"x": {1: "a"}}) != call_key("t", {"x": {"1": "a"}})
+
+
+def test_lazy_queryables_and_unknown_objects_are_never_shared_through_the_cache():
+    pl = pytest.importorskip("polars")
+    from panel_flowdash.queryable import NarwhalsQueryable
+
+    lazy = NarwhalsQueryable(pl.DataFrame({"a": [1, 2]}).lazy())
+    other = NarwhalsQueryable(pl.DataFrame({"a": [1, 2]}).lazy())
+    key = call_key("t", {"data": lazy})
+    assert key.startswith(LOCAL_KEY) and key == call_key("t", {"data": lazy})
+    assert key != call_key("t", {"data": other})
+    eager = call_key("t", {"data": NarwhalsQueryable(pl.DataFrame({"a": [1, 2]}))})
+    assert not eager.startswith(LOCAL_KEY)
+    assert eager == call_key("t", {"data": NarwhalsQueryable(pl.DataFrame({"a": [1, 2]}))})
+
+    thing = object()
+    assert call_key("t", {"x": thing}).startswith(LOCAL_KEY)
+    assert call_key("t", {"x": thing}) != call_key("t", {"x": object()})
+
+    tool_node.remember(ToolResult(tool="t", key=key, kind="text", at="", value="rows"))
+    assert tool_node.cached(key) is None
+
+
+async def test_a_tool_taking_ctx_never_reuses_another_persons_result(calls):
+    def summarize(data: pd.DataFrame, ctx) -> str:
+        calls.args.append(ctx)
+        return f"summary {len(calls.args)}"
+
+    def node(user):
+        service = ToolService(tools=_tools(calls, summarize=summarize), user=user)
+        editor, _source, node = _editor(service, tool="summarize")
+        return _tool(editor, node)
+
+    alice = node("alice")
+    await alice.run()
+    assert alice.text == "summary 1"
+    bob = node("bob")
+    assert bob.key() != alice.key() and bob.text == ""
+    await bob.run()
+    assert bob.text == "summary 2"
+    assert node("alice").text == "summary 1" and len(calls.args) == 2
+
+
+def test_a_tool_registered_per_user_is_scoped_to_the_user():
+    def rows(n: int) -> int:
+        return n
+
+    try:
+        register_tool(rows, per_user=True)
+        assert ToolService(user="a").scope("rows") != ToolService(user="b").scope("rows")
+        register_tool(rows)
+        assert ToolService(user="a").scope("rows") == ToolService(user="b").scope("rows") == ""
+    finally:
+        tool_node.unregister_tool("rows")
 
 
 async def test_running_publishes_the_table_and_audits_the_call(calls):

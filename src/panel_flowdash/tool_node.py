@@ -115,6 +115,7 @@ class NodeTool:
     schema: Mapping[str, t.Any] = field(default_factory=dict)
     result: str = "auto"
     approval: bool = False
+    per_user: bool = False
 
     @property
     def takes_context(self) -> bool:
@@ -180,6 +181,7 @@ def register_tool(
     schema: Mapping[str, t.Any] | None = None,
     result: str = "auto",
     approval: bool = False,
+    per_user: bool = False,
 ):
     """Register a Python function as a tool Tool nodes can call, in every session of this process.
 
@@ -209,6 +211,9 @@ def register_tool(
     approval
         Whether every call needs a person's approval, e.g. for a tool with
         side effects.
+    per_user
+        Whether its result depends on who calls it, so a cached result is
+        never reused for someone else. A tool taking ``ctx`` always is.
     """
 
     def add(fn: Callable) -> Callable:
@@ -225,6 +230,7 @@ def register_tool(
             schema=dict(schema) if schema is not None else function_schema(fn),
             result=result,
             approval=approval,
+            per_user=per_user,
         )
         return fn
 
@@ -396,29 +402,186 @@ def wired_ports(arguments: Mapping[str, t.Any]) -> dict[str, str]:
     return wired
 
 
-def _fingerprint(value: t.Any) -> t.Any:
-    if _is_frame(value):
-        try:
-            import pandas as pd
+#: Keys of calls whose arguments can only be told apart by identity start with this,
+#: and are never shared through the process cache.
+LOCAL_KEY = "local-"
 
-            digest = hashlib.sha256(
-                pd.util.hash_pandas_object(value, index=True).values.tobytes()
-            ).hexdigest()
+_IDENTITIES: dict[int, tuple[t.Any, int]] = {}
+_IDENTITY_COUNTER = itertools.count(1)
+
+
+def _identity(value: t.Any) -> list[t.Any]:
+    """Return a token for *value* that no other object gets while *value* is alive."""
+    address = id(value)
+    entry = _IDENTITIES.get(address)
+    if entry is not None and entry[0]() is value:
+        return ["object", entry[1]]
+    try:
+        ref = weakref.ref(value, lambda _, address=address: _IDENTITIES.pop(address, None))
+    except TypeError:
+        return ["object", "id", address]
+    number = next(_IDENTITY_COUNTER)
+    _IDENTITIES[address] = (ref, number)
+    return ["object", number]
+
+
+def _digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _type_name(value: t.Any) -> str:
+    return f"{type(value).__module__}.{type(value).__qualname__}"
+
+
+def _arrow_digest(table: t.Any) -> str:
+    import pyarrow as pa
+
+    sink = pa.BufferOutputStream()
+    table = table.combine_chunks()
+    with pa.ipc.new_stream(sink, table.schema) as writer:
+        writer.write_table(table)
+    return _digest(sink.getvalue().to_pybytes())
+
+
+class _Fingerprint:
+    """Turns call arguments into JSON whose hash tells calls apart, noting what only identity tells apart."""
+
+    def __init__(self) -> None:
+        self.shared = True
+
+    def local(self, value: t.Any) -> list[t.Any]:
+        self.shared = False
+        return _identity(value)
+
+    def __call__(self, value: t.Any) -> t.Any:
+        if value is None or isinstance(value, (bool, int, float, str)):
+            return value
+        if isinstance(value, Mapping):
+            if all(isinstance(k, str) for k in value):
+                return {k: self(v) for k, v in value.items()}
+            items = [[self(k), self(v)] for k, v in value.items()]
+            return {"mapping": sorted(items, key=lambda kv: json.dumps(kv[0], sort_keys=True))}
+        if isinstance(value, (list, tuple)):
+            return [self(v) for v in value]
+        if isinstance(value, (set, frozenset)):
+            return {
+                "set": sorted(
+                    (self(v) for v in value), key=lambda v: json.dumps(v, sort_keys=True)
+                )
+            }
+        if isinstance(value, (bytes, bytearray, memoryview)):
+            return {"bytes": _digest(bytes(value))}
+        for kind, convert in _SIMPLE:
+            if isinstance(value, kind):
+                return {"type": _type_name(value), "value": convert(value, self)}
+        try:
+            return self._data(value)
         except Exception:
-            digest = hashlib.sha256(value.to_csv().encode()).hexdigest()
-        return {"frame": digest, "columns": [str(c) for c in value.columns]}
-    return repr(value)
+            logger.debug("Could not fingerprint a %s", _type_name(value), exc_info=True)
+            return self.local(value)
+
+    def _data(self, value: t.Any) -> t.Any:
+        import numpy as np
+        import pandas as pd
+
+        if isinstance(value, pd.DataFrame):
+            try:
+                digest = _digest(pd.util.hash_pandas_object(value, index=True).values.tobytes())
+            except Exception:
+                # Unhashable cells (lists, dicts) are hashed through their full text.
+                digest = _digest(value.to_csv().encode())
+            return {"frame": digest, "columns": [str(c) for c in value.columns]}
+        if isinstance(value, pd.Series):
+            try:
+                digest = _digest(pd.util.hash_pandas_object(value, index=True).values.tobytes())
+            except Exception:
+                digest = _digest(value.to_csv().encode())
+            return {"series": digest, "name": self(value.name), "dtype": str(value.dtype)}
+        if isinstance(value, np.ndarray):
+            if value.dtype.hasobject:
+                data = self(value.tolist())
+            else:
+                data = _digest(np.ascontiguousarray(value).tobytes())
+            return {"array": data, "dtype": str(value.dtype), "shape": list(value.shape)}
+        if isinstance(value, np.generic):
+            return {"type": _type_name(value), "value": self(value.item())}
+        from panel_flowdash.queryable import NarwhalsQueryable
+
+        if isinstance(value, NarwhalsQueryable):
+            if value.is_lazy:
+                return {"queryable": self.local(value), "query": _query_text(value.to_native())}
+            return {"queryable": self(value.to_native())}
+        if hasattr(value, "apply_filters") and hasattr(value, "to_frame"):
+            return {"queryable": self.local(value), "type": _type_name(value)}
+        import narwhals as nw
+
+        frame = nw.from_native(value, eager_only=True, pass_through=True)
+        if isinstance(frame, nw.DataFrame):
+            return {
+                "type": _type_name(value),
+                "table": _arrow_digest(frame.to_arrow()),
+                "columns": list(frame.columns),
+            }
+        series = nw.from_native(value, series_only=True, pass_through=True)
+        if isinstance(series, nw.Series):
+            import pyarrow as pa
+
+            column = series.to_arrow()
+            return {
+                "type": _type_name(value),
+                "series": _arrow_digest(pa.table({"values": column})),
+                "name": self(series.name),
+            }
+        return self.local(value)
+
+
+def _query_text(native: t.Any) -> str | None:
+    """Return the query a lazy frame runs, when it can tell without running it."""
+    for read in (
+        lambda: native.sql_query(),
+        lambda: native.explain(optimized=False),
+        lambda: native.compile(),
+    ):
+        try:
+            return str(read())
+        except Exception:
+            continue
+    return None
+
+
+def _simple_types() -> list[
+    tuple[type | tuple[type, ...], Callable[[t.Any, _Fingerprint], t.Any]]
+]:
+    import decimal
+    import enum
+    import pathlib
+    import uuid
+
+    return [
+        (enum.Enum, lambda v, fp: fp(v.value)),
+        ((dt.datetime, dt.date, dt.time), lambda v, fp: v.isoformat()),
+        (dt.timedelta, lambda v, fp: [v.days, v.seconds, v.microseconds]),
+        ((decimal.Decimal, uuid.UUID, pathlib.PurePath), lambda v, fp: str(v)),
+    ]
+
+
+_SIMPLE = _simple_types()
 
 
 def call_key(tool: str, args: Mapping[str, t.Any], scope: str = "") -> str:
     """Return the key a call's result is cached and stored under: a hash of the tool and its arguments.
 
+    Tables, series and arrays count by their contents. An argument only its
+    identity tells apart (a lazy query, an object of an unknown type) makes a
+    key starting with :data:`LOCAL_KEY`, which the process cache never shares.
     *scope* tells apart calls whose result depends on more than these, such
-    as the project whose MCP server answers them.
+    as the project whose MCP server answers them or who calls.
     """
-    call = {"tool": tool, "args": args, **({"scope": scope} if scope else {})}
-    text = json.dumps(call, sort_keys=True, default=_fingerprint)
-    return hashlib.sha256(text.encode()).hexdigest()[:32]
+    fingerprint = _Fingerprint()
+    call = {"tool": tool, "args": fingerprint(dict(args)), **({"scope": scope} if scope else {})}
+    text = json.dumps(call, sort_keys=True)
+    digest = hashlib.sha256(text.encode()).hexdigest()[:32]
+    return digest if fingerprint.shared else LOCAL_KEY + digest
 
 
 def result_kind(value: t.Any, declared: str = "auto") -> str:
@@ -578,6 +741,8 @@ _CACHE: OrderedDict[str, ToolResult] = OrderedDict()
 
 def cached(key: str) -> ToolResult | None:
     """Return the result cached under *key* in this process, None if there is none."""
+    if key.startswith(LOCAL_KEY):
+        return None
     result = _CACHE.get(key)
     if result is not None:
         _CACHE.move_to_end(key)
@@ -586,6 +751,8 @@ def cached(key: str) -> ToolResult | None:
 
 def remember(result: ToolResult) -> None:
     """Cache *result* under its key for the nodes of every session of this process."""
+    if result.key.startswith(LOCAL_KEY):
+        return
     _CACHE[result.key] = result
     _CACHE.move_to_end(result.key)
     while len(_CACHE) > _CACHE_SIZE:
@@ -655,7 +822,11 @@ class ToolService:
         """Return what the result of a call to the tool *name* depends on beyond its arguments."""
         from panel_flowdash.mcp import is_mcp_tool
 
-        return json.dumps((self.project_key, self.user)) if is_mcp_tool(name) else ""
+        tool = self._host().get(name)
+        per_user = is_mcp_tool(name) or (
+            tool is not None and (tool.per_user or tool.takes_context)
+        )
+        return json.dumps((self.project_key, self.user)) if per_user else ""
 
     def asset_id(self) -> str | None:
         """Return the id of the dashboard open in the session, None if unknown."""
