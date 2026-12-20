@@ -467,6 +467,11 @@ A config param that holds state the component keeps rather than a setting, like 
 gate's stored review verdicts, can declare `metadata={"flowdash": {"agent": False}}`
 to be left out of the agent's component catalogue.
 
+A setting the agent rarely needs, like a widget's canvas width, can declare
+`metadata={"flowdash": {"catalogue": False}}` to keep the catalogue short. It is
+left out of the catalogue's one-line summary only: `list_components` still
+describes it and the agent may still set it.
+
 **Function components.** Declare an `instance_config` parameter to receive the
 node's config-state object (a `param.Parameterized` instance). The existing
 `config` argument still carries the shared session state, so the two are

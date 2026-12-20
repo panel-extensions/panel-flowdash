@@ -20,6 +20,7 @@ from panel_flowdash.ui.tile_layout import TILE_GUTTER
 
 from .util import (
     PatchRecorder,
+    choose_dataflow,
     goto_served,
     past_right_edge,
     serve_module_app,
@@ -675,7 +676,7 @@ def _covering(boxes):
 def test_the_headline_group_has_one_frame_and_its_cards_and_labels_stay_apart(page, serve_example):
     page.set_viewport_size({"width": 1600, "height": 1000})
     serve_example("energy-overview", edit=True)
-    page.get_by_role("button", name="Dataflow").first.click(timeout=LOAD_TIMEOUT)
+    choose_dataflow(page, timeout=LOAD_TIMEOUT)
     frame = page.locator(".react-flow__node[data-id='group:headline']")
     expect(frame).to_be_visible(timeout=LOAD_TIMEOUT)
     # The KPIs' cards grow once their values arrive, which moves the cards below them.

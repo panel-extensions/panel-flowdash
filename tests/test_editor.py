@@ -66,6 +66,9 @@ BUILTIN_TRANSFORMS = [
     for cid, cls in BUILTIN_COMPONENTS.items()
     if "transform" in cls.__panel_app_metadata__.tags
 ]
+BUILTIN_SOURCES = [
+    cid for cid, cls in BUILTIN_COMPONENTS.items() if "source" in cls.__panel_app_metadata__.tags
+]
 INPUT_WIDGETS = [
     cid for cid, cls in BUILTIN_COMPONENTS.items() if issubclass(cls, _WidgetComponent)
 ]
@@ -3655,7 +3658,10 @@ class TestPalette:
         groups = {g["label"]: g for g in editor._palette.items}
         assert list(groups) == ["Data sources", "Transforms", "Views", "Widgets"]
         assert all(g["draggable"] is False for g in groups.values())
-        assert [i["component_id"] for i in groups["Data sources"]["items"]] == [SELECTOR]
+        assert [i["component_id"] for i in groups["Data sources"]["items"]] == [
+            SELECTOR,
+            *BUILTIN_SOURCES,
+        ]
         assert [i["component_id"] for i in groups["Transforms"]["items"]] == [
             SHOUTER,
             *BUILTIN_TRANSFORMS,
