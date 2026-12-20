@@ -1,6 +1,7 @@
 """The YAML reader's limits, value rules, stable names and restricted connections."""
 
 import json
+import re
 
 import param
 import pytest
@@ -8,7 +9,9 @@ import yaml
 
 from panel_flowdash import FlowDash, MemoryAssetStore, register
 from panel_flowdash.agent import (
+    DashboardOps,
     DashboardYAMLError,
+    OperationError,
     dashboard_from_yaml,
     dashboard_schema,
     dashboard_to_yaml,
@@ -104,6 +107,28 @@ class TestParser:
             {"title": "t", "items": [], "settings": {"x": shared, "y": shared}, "edges": []}
         )
         assert "&" not in doc and "*" not in doc
+
+
+@pytest.mark.parametrize("key", ["nodes", "edges", "groups", "parameters", "layout", "report"])
+@pytest.mark.parametrize("value", ["[a]", "abc", "[{x: 1}]", "1"])
+async def test_containers_of_the_wrong_kind_are_reported_by_every_check(key, value):
+    editor = _editor()
+    editor.new_dashboard("Shapes")
+    ops = DashboardOps(editor)
+    ops.add_node("T/number", name="n")
+    doc = yaml.safe_load(ops.get_dashboard())
+    doc[key] = yaml.safe_load(value)
+    text = yaml.safe_dump(doc, sort_keys=False)
+    for issues in (
+        validate_dashboard(text, editor.component_specs),
+        ops.validate(text),
+        await ops.validate_async(text),
+    ):
+        assert [i.severity for i in issues] == ["error"]
+        assert re.split(r"[.\[]", issues[0].path)[0] == key
+    with pytest.raises(OperationError, match="The dashboard has errors"):
+        ops.replace_yaml(text, revision=ops.revision())
+    editor.dispose()
 
 
 class TestVersions:

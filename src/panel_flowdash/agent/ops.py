@@ -80,7 +80,7 @@ from .extensions import placement_refusal, running_tool
 from .preview import node_health, output_failures, preview_editor
 from .schema import component_schema
 from .snapshot import DashboardSnapshot, listed_nodes
-from .validation import Issue, _check_value, _suggest, validate_dashboard
+from .validation import Issue, _check_value, _suggest, check_semantics, check_structure
 from .yaml_format import (
     RESTRICTED_COMPONENT,
     DashboardYAMLError,
@@ -186,28 +186,24 @@ def _check_column(column: t.Any):
         )
 
 
-def _incoming(edges: t.Any, name: str) -> list[str]:
-    """Return the edges into node *name* of a dashboard document, in a comparable form."""
-    if not isinstance(edges, list):
-        return []
-    return sorted(
-        json.dumps(edge, sort_keys=True, default=str)
-        for edge in edges
-        if isinstance(edge, dict) and str(edge.get("to", "")).split(".", 1)[0] == name
-    )
+def _incoming(edges: t.Any) -> dict[str, tuple[list[str], set[str]]]:
+    """Group the edges of a dashboard document by the node they feed.
 
-
-def _incoming_ports(edges: t.Any, name: str) -> set[str]:
-    """Return the input ports of node *name* that edges of a dashboard document connect."""
-    if not isinstance(edges, list):
-        return set()
-    return {
-        str(edge["to"]).split(".", 1)[1]
-        for edge in edges
-        if isinstance(edge, dict)
-        and "." in str(edge.get("to", ""))
-        and str(edge["to"]).split(".", 1)[0] == name
-    }
+    Each node gets its incoming edges in a comparable form and the input
+    ports they connect.
+    """
+    groups: dict[str, tuple[list[str], set[str]]] = {}
+    for edge in edges if isinstance(edges, list) else ():
+        if not isinstance(edge, dict):
+            continue
+        target, dot, port = str(edge.get("to", "")).partition(".")
+        found, ports = groups.setdefault(target, ([], set()))
+        found.append(json.dumps(edge, sort_keys=True, default=str))
+        if dot:
+            ports.add(port)
+    for found, _ in groups.values():
+        found.sort()
+    return groups
 
 
 def _unwired_inputs(spec, literals: dict[str, t.Any], wired: set[str]) -> dict[str, t.Any]:
@@ -1433,29 +1429,75 @@ class DashboardOps:
 
         *canvas* is the editor's canvas when the caller already read it.
         """
+        issues, planned = self._validation_plan(text, standalone, checks, canvas)
+        for path, spec, config, inputs, stored in planned:
+            problems = run_check_sync(
+                spec, config, inputs, editor=self.editor, timeout=self.check_timeout, stored=stored
+            )
+            issues += _check_issues(path, problems)
+        return issues
+
+    async def validate_async(
+        self, text: str | dict | None = None, *, standalone: bool = False, checks: bool = True
+    ) -> list[Issue]:
+        """Like :meth:`validate`, awaiting the config checks one at a time, in the order of the nodes.
+
+        The checks run as :func:`~panel_flowdash.config_check.run_check`
+        runs them, so the event loop keeps serving other work meanwhile.
+        """
+        issues, planned = self._validation_plan(text, standalone, checks)
+        for path, spec, config, inputs, stored in planned:
+            problems = await run_check(
+                spec, config, inputs, editor=self.editor, timeout=self.check_timeout, stored=stored
+            )
+            issues += _check_issues(path, problems)
+        return issues
+
+    def _validation_plan(
+        self,
+        text: str | dict | None,
+        standalone: bool,
+        checks: bool,
+        canvas: DashboardSnapshot | None = None,
+        *,
+        prepared: bool = False,
+    ) -> tuple[list[Issue], list[tuple[str, t.Any, dict, dict, dict | None]]]:
+        """Return the problems the document has and the config checks still to run on it.
+
+        Everything here reads the canvas once and runs on the caller's
+        thread; only the checks the plan lists call component code. A
+        document whose structure is invalid gets only that problem, since
+        the other checks read it as mappings. *prepared* says *text* is a
+        document :meth:`_document` already returned.
+        """
         if text is None:
             self._require_open_dashboard()
         standalone = standalone or not self.has_open_dashboard
         editor = self.editor
         entries = editor._component_entries
         canvas = canvas or self._read()
-        restricted_nodes, restricted_edges = (
-            (None, None) if standalone else (canvas.restricted, canvas.restricted_edges())
-        )
         try:
-            doc = canvas.document if text is None else self._document(text, canvas)
+            if text is None:
+                doc = canvas.document
+            elif prepared and isinstance(text, dict):
+                doc = text
+            else:
+                doc = self._document(text, canvas)
         except OperationError as exc:
             path, _, message = str(exc).partition(": ")
-            return [Issue(path, message)]
-        issues = validate_dashboard(
+            return [Issue(path, message)], []
+        doc, issues = check_structure(doc)
+        if issues:
+            return issues, []
+        issues = check_semantics(
             doc,
             self._authorized_specs(),
             settings_class=editor.settings_class,
             aliases=editor._component_aliases(),
             controls=[cid for cid, e in entries.items() if e.metadata.sidebar],
             singletons=[cid for cid, e in entries.items() if e.metadata.singleton],
-            restricted_nodes=restricted_nodes,
-            restricted_edges=restricted_edges,
+            restricted_nodes=None if standalone else canvas.restricted,
+            restricted_edges=None if standalone else canvas.restricted_edges(),
         )
         # A node already on the canvas whose component is not offered (any more)
         # is kept as is, like on import, so it does not stop the YAML loading.
@@ -1472,15 +1514,8 @@ class DashboardOps:
             for i in issues
         ]
         issues += self._refused_nodes(doc, standalone, canvas)
-        if checks:
-            for path, spec, config, inputs, stored in self._doc_checks(
-                doc, issues, standalone, canvas
-            ):
-                problems = run_check_sync(
-                    spec, config, inputs, editor=editor, timeout=self.check_timeout, stored=stored
-                )
-                issues += _check_issues(path, problems)
-        return issues
+        planned = self._doc_checks(doc, issues, standalone, canvas) if checks else []
+        return issues, planned
 
     def _refused_nodes(
         self, doc: dict, standalone: bool, canvas: DashboardSnapshot
@@ -1527,7 +1562,8 @@ class DashboardOps:
         """
         editor = self.editor
         specs = self._authorized_specs()
-        canvas_edges = [] if standalone else (canvas.document.get("edges") or [])
+        incoming = _incoming(doc.get("edges"))
+        canvas_incoming = {} if standalone else _incoming(canvas.document.get("edges"))
         failing = {".".join(i.path.split(".")[:2]) for i in issues if i.severity == "error"}
         ids = {} if standalone else canvas.ids
         live = {i["instance_id"]: i for i in editor._tile_items}
@@ -1548,12 +1584,13 @@ class DashboardOps:
             if same:
                 stored = node_config(editor, item["instance_id"], spec)
             literals = node.get("inputs") if isinstance(node.get("inputs"), dict) else {}
-            if same and _incoming(doc.get("edges"), name) == _incoming(canvas_edges, name):
+            edges, wired = incoming.get(name, ([], set()))
+            if same and edges == canvas_incoming.get(name, ([], set()))[0]:
                 current = editor._dataflow_graph.literals(item["instance_id"])
                 changes = {**dict.fromkeys(current), **literals}
                 inputs = planned_inputs(editor, item["instance_id"], spec, changes)
             else:
-                inputs = _unwired_inputs(spec, literals, _incoming_ports(doc.get("edges"), name))
+                inputs = _unwired_inputs(spec, literals, wired)
             config = effective_config(spec, node.get("config"))
             checks.append((f"nodes.{name}.config", spec, config, inputs, stored))
         return checks
@@ -1825,7 +1862,7 @@ class DashboardOps:
         standalone: bool = False,
         canvas: DashboardSnapshot | None = None,
     ):
-        issues = self.validate(doc, standalone=standalone, checks=False, canvas=canvas)
+        issues, _ = self._validation_plan(doc, standalone, False, canvas, prepared=True)
         errors = [i for i in issues if i.severity == "error"]
         if errors:
             raise OperationError(

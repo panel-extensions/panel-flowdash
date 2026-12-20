@@ -854,13 +854,15 @@ async def open_dashboard(ctx: RunContext[FlowDashDeps], dashboard_id: str) -> st
     return get_dashboard(ctx) if web_tables.COMPONENT in text else text
 
 
-def validate_dashboard(ctx: RunContext[FlowDashDeps], dashboard_yaml: str | None = None) -> str:
+async def validate_dashboard(
+    ctx: RunContext[FlowDashDeps], dashboard_yaml: str | None = None
+) -> str:
     """Check dashboard YAML, or the open dashboard, and list its problems.
 
     Args:
         dashboard_yaml: A whole dashboard in the YAML format.
     """
-    issues = ctx.deps.ops.validate(dashboard_yaml)
+    issues = await ctx.deps.ops.validate_async(dashboard_yaml)
     return "\n".join(f"{i.severity}: {i}" for i in issues) or "No problems found."
 
 

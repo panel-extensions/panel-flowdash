@@ -752,6 +752,59 @@ class TestAgentTools:
         assert "The config checks of these nodes failed; fix their config:" in output
         assert "nodes.q.config: Only SELECT statements are allowed." in output
 
+    async def test_validating_keeps_the_event_loop_responsive(self, editor):
+        pytest.importorskip("pydantic_ai")
+        from .test_agent_tools import _runner
+
+        ops = DashboardOps(editor)
+        for name in ("a", "b", "c"):
+            ops.add_node(QUERY, {"sql": "SELECT 1"}, name=name)
+        draft = ops.get_dashboard().replace("SELECT 1", "SELECT PAUSE")
+        CALLS.clear()
+        loop = asyncio.get_running_loop()
+        started = time.perf_counter()
+        ticked = loop.create_future()
+        loop.call_later(0.01, lambda: ticked.set_result(time.perf_counter() - started))
+        output = await _runner(ops, ("validate_dashboard", {"dashboard_yaml": draft})).run("Go")
+        assert "No problems found." in output
+        assert [c[0]["sql"] for c in CALLS] == ["SELECT PAUSE"] * 3
+        # Three checks of 0.3 seconds ran; the timer did not wait for them.
+        assert await ticked < 0.25
+
+    async def test_validate_async_runs_the_checks_in_node_order(self, ops):
+        for name, component in (("first", QUERY), ("second", ASYNC), ("third", QUERY)):
+            ops.add_node(component, name=name)
+        ops.add_node(ASYNC, name="fourth")
+        ops.set_config("first", {"sql": "SELECT DROP"}, check=False)
+        ops.set_config("second", {"sql": "SELECT 2"})
+        ops.set_config("third", {"sql": "SELECT 3"})
+        ops.set_config("fourth", {"sql": "BROKEN"}, check=False)
+        CALLS.clear()
+        issues = await ops.validate_async()
+        assert [c[0]["sql"] for c in CALLS] == ["SELECT DROP", "SELECT 2", "SELECT 3", "BROKEN"]
+        assert (
+            _errors(issues)
+            == _errors(ops.validate())
+            == [
+                ("nodes.first.config", "Only SELECT statements are allowed."),
+                ("nodes.fourth.config", "syntax error near 'BROKEN'"),
+            ]
+        )
+
+    @pytest.mark.parametrize("nodes", ["[a]", "abc", "[{component: T/query}]", "{q: [x]}"])
+    async def test_nodes_that_are_no_mapping_are_reported_not_raised(self, ops, nodes):
+        ops.add_node(QUERY, name="q")
+        text = ops.get_dashboard().split("nodes:")[0] + f"nodes: {nodes}\n"
+        CALLS.clear()
+        for issues in (ops.validate(text), await ops.validate_async(text)):
+            assert len(issues) == 1 and issues[0].severity == "error"
+            assert issues[0].path.startswith("nodes") and "must be a mapping" in issues[0].message
+        with pytest.raises(OperationError, match="must be a mapping"):
+            ops.replace_yaml(text)
+        with pytest.raises(OperationError, match="must be a mapping"):
+            ops.preview(text)
+        assert CALLS == []
+
 
 async def _check_started(sql, timeout=10):
     """Wait until a check of *sql* is running, however long the caller took to start it."""
