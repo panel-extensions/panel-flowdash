@@ -468,18 +468,18 @@ class PointData:
         return Selection((Predicate(x, "within", (shape,), y=y),), source)
 
 
-class _CartesianPane(DeckGL):
+class _PointPane(DeckGL):
     """Use the deck.gl runtime FlowDash already loaded for ordinary maps."""
 
     def _get_properties(self, doc):
         props = super()._get_properties(doc)
-        source = Path(__file__).with_name("_cartesian.js").read_text(encoding="utf-8")
+        source = Path(__file__).with_name("_points_pane.js").read_text(encoding="utf-8")
         props.update(esm=source, bundle=None, css_bundle=None, importmap={})
         return props
 
 
 # Keep panel-deckgl's typed binary sources instead of Panel's auto-generated model.
-_CartesianPane._data_model = DeckGL._data_model
+_PointPane._data_model = DeckGL._data_model
 
 
 class PointMap:
@@ -597,10 +597,9 @@ class PointMap:
         }
         if not self.data.server:
             rendered["data"] = {"length": len(frame), "attributes": self.data.attributes}
-        pane = _CartesianPane if self.data.cartesian else DeckGL
-        if self.data.cartesian and view.editor is None:
+        if view.editor is None:
             pn.extension("deckgl")
-        self.pane = pane(
+        self.pane = _PointPane(
             {
                 **spec,
                 "layers": [rendered],
