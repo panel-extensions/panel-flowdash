@@ -518,7 +518,9 @@ def recipients_of(
     """Return who *subscribers* name: people, and the people seen in each ``group:``, once each.
 
     A person's address is their user name when it is one, or the address
-    after it in ``Name <address>``.
+    after it in ``Name <address>``. A user name that is an address is
+    always sent to that address: ``alice@example.com <bob@example.com>``
+    is Alice, and her report goes to her, never to Bob.
     """
     found: dict[str, Recipient] = {}
 
@@ -531,7 +533,8 @@ def recipients_of(
             named.add(user)
         if user not in found:
             groups = frozenset() if group is None else frozenset([group])
-            found[user] = Recipient(user, email or (user if "@" in user else None), groups)
+            own = user if "@" in user and parseaddr(user)[1] == user else None
+            found[user] = Recipient(user, email or own, groups)
         elif user in named:
             found[user] = replace(found[user], groups=frozenset())
         else:
@@ -548,7 +551,8 @@ def recipients_of(
             continue
         name, address = parseaddr(entry)
         if address and "<" in entry:
-            add(name.strip() or address, address)
+            name = name.strip()
+            add(name or address, None if "@" in name else address)
         else:
             add(entry)
     return list(found.values())

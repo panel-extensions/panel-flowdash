@@ -310,3 +310,49 @@ def test_starting_schedules_is_off_without_schedule_reports(tmp_path):
         )
         is None
     )
+
+
+def test_another_admin_who_changes_what_a_schedule_sends_becomes_its_owner(tmp_path):
+    app = _app(tmp_path, [])
+    section = _section(app)
+    schedule = section.save(
+        Schedule(asset_id=app.asset_id, owner="alice", channel="capture", subscribers=["x"]),
+        new=True,
+    )
+    assert schedule.owner == "alice"
+
+    # A change to when it runs leaves it Alice's.
+    section.dialog.open(section._store().get(schedule.id))
+    section.dialog._time.value = "09:00"
+    assert section.dialog.save().owner == "alice"
+
+    # A change to whom it goes, or what it sends, makes it the admin's.
+    section.dialog.open(section._store().get(schedule.id))
+    section.dialog._subscribers.value = "x, someone@example.com"
+    saved = section.dialog.save()
+    assert saved.owner == app._identity.user != "alice"
+
+    # Nor can a caller name another owner for an existing schedule.
+    changed = Schedule.from_dict({**saved.to_dict(), "owner": "alice"})
+    assert section.save(changed).owner == app._identity.user
+
+
+def test_an_admin_schedules_only_reports_they_may_open(tmp_path):
+    app = _app(tmp_path, [])
+    app.store.set_permission(app.asset_id, Permission.from_spec(deny_users=[app._identity.user]))
+    section = _section(app)
+    assert section.report_options() == {}
+    with pytest.raises(PermissionError, match="You may not open"):
+        section.save(Schedule(asset_id=app.asset_id, owner="alice", channel="capture"), new=True)
+
+
+async def test_send_now_needs_an_admin_who_may_open_the_report(tmp_path):
+    posts = []
+    app = _app(tmp_path, posts)
+    section = _section(app)
+    schedule = section.save(
+        Schedule(asset_id=app.asset_id, owner=app._identity.user, channel="capture"), new=True
+    )
+    app.store.set_permission(app.asset_id, Permission.from_spec(deny_users=[app._identity.user]))
+    assert await section.send_now(schedule.id) is None
+    assert posts == [] and "may not open" in section._alert.object

@@ -342,6 +342,23 @@ def test_subscribers_name_people_addresses_and_groups_once_each():
     ]
 
 
+def test_a_user_name_that_is_an_address_is_always_sent_to_that_address():
+    found = recipients_of(
+        [
+            '"alice@example.com" <bob@example.com>',
+            "carol@example.com <bob@example.com>",
+            "dave <dave@home.example>",
+        ],
+        PEOPLE,
+    )
+    assert [(r.user, r.email) for r in found] == [
+        ("alice@example.com", "alice@example.com"),
+        # Not an address at all, so nothing is sent.
+        ("carol@example.com <bob@example.com>", None),
+        ("dave", "dave@home.example"),
+    ]
+
+
 # Delivery settings.
 
 

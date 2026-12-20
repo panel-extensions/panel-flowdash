@@ -679,7 +679,13 @@ class SchedulesAdmin(Viewer):
         store = self._app.store if self._app is not None else None
         if store is None:
             return {}
-        models = [m for kind in (REPORT_KIND, DASHBOARD_KIND) for m in store.all_assets(kind)]
+        identity, allow = self._app._identity, self._app._default_allow()
+        models = [
+            m
+            for kind in (REPORT_KIND, DASHBOARD_KIND)
+            for m in store.all_assets(kind)
+            if may_view(m, identity, default_allow=allow)
+        ]
         self._titles = {m.asset_id: m.title for m in models}
         options: dict[str, str] = {}
         for model in sorted(models, key=lambda m: m.title.lower()):
@@ -789,21 +795,34 @@ class SchedulesAdmin(Viewer):
         ------
         PermissionError
             If the section is read-only, the session is no longer an admin, or the
-            owner may not open the report.
+            admin or the owner may not open the report.
         ScheduleError
             If its settings are not valid.
+
+        A schedule runs as its owner. When an admin other than the owner changes
+        what it sends or to whom, it becomes theirs, so nobody sends a report
+        with another person's rights to a place of their choosing.
         """
         if not self.editable or not self._allowed():
             raise PermissionError(NOT_ADMIN)
         model = self._app.store._load_any(schedule.asset_id)
         if model is None:
             raise ScheduleError("The report is gone.")
-        owner = identity_of(schedule.owner, self._app._usage_ledger().people())
-        if not may_view(model, owner, default_allow=self._app._default_allow()):
-            raise PermissionError(f"{schedule.owner} may not open this report.")
-        schedule.title = model.title
+        allow = self._app._default_allow()
+        if not may_view(model, self._app._identity, default_allow=allow):
+            raise PermissionError("You may not open this report.")
         store = self._store()
         current = None if new else store.get(schedule.id)
+        if current is not None:
+            retargeted = any(
+                getattr(current, name) != getattr(schedule, name)
+                for name in ("asset_id", "channel", "subscribers", "alert", "attach")
+            )
+            schedule.owner = self.user if retargeted and self.user else current.owner
+        owner = identity_of(schedule.owner, self._app._usage_ledger().people())
+        if not may_view(model, owner, default_allow=allow):
+            raise PermissionError(f"{schedule.owner} may not open this report.")
+        schedule.title = model.title
         if current is not None:
             # Another admin may have paused or resumed it since this one loaded it.
             schedule.enabled = current.enabled
@@ -852,6 +871,12 @@ class SchedulesAdmin(Viewer):
             return None
         if not self.editable or not self._allowed():
             self._alert.param.update(object=NOT_ADMIN, visible=True)
+            return None
+        model = self._app.store._load_any(schedule.asset_id)
+        if model is not None and not may_view(
+            model, self._app._identity, default_allow=self._app._default_allow()
+        ):
+            self._alert.param.update(object="You may not open this report.", visible=True)
             return None
         self._sending.add(schedule_id)
         self._table.object = [self._row(s) for s in self._schedules]
