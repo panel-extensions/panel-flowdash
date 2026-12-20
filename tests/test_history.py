@@ -344,20 +344,168 @@ def _count_yaml_dumps(monkeypatch):
     return dumps
 
 
-def test_a_burst_writes_the_dashboard_yaml_once_more_when_it_ends(clocked, monkeypatch):
+def _count_models(monkeypatch, editor):
+    taken = []
+    to_model = type(editor).to_model
+
+    def counted(self, *args, **kwargs):
+        taken.append(1)
+        return to_model(self, *args, **kwargs)
+
+    monkeypatch.setattr(type(editor), "to_model", counted)
+    return taken
+
+
+def test_a_burst_writes_the_dashboard_yaml_once_when_it_ends(clocked, monkeypatch):
     editor, clock = clocked
     dumps = _count_yaml_dumps(monkeypatch)
+    models = _count_models(monkeypatch, editor)
     for factor in range(2, 8):
         editor._apply_config_patch("a", {"factor": factor})
         clock.now += 1
-    assert len(dumps) == 1
+    assert dumps == [] and len(models) == 6
     editor.edit_history.flush()
-    assert len(dumps) == 2
+    assert len(dumps) == 1
     version = _last(editor)
     assert version.metadata["edits"] == 6
     assert version.metadata["changed_nodes"]["changed"] == ["a"]
     assert yaml.safe_load(version.value)["nodes"]["a"]["config"] == {"factor": 7}
     assert version.metadata["revision"] == editor.edit_history.snapshot()[1]
+
+
+def test_a_burst_back_to_its_base_writes_no_yaml_and_makes_no_version(clocked, monkeypatch):
+    editor, clock = clocked
+    editor._apply_config_patch("a", {"factor": 2})
+    editor.edit_history.flush()
+    count = len(editor.edit_history.versions)
+    dumps = _count_yaml_dumps(monkeypatch)
+    editor._apply_config_patch("a", {"factor": 3})
+    clock.now += 1
+    editor._apply_config_patch("a", {"factor": 2})
+    editor.edit_history.flush()
+    assert dumps == []
+    assert len(editor.edit_history.versions) == count
+
+
+def test_reading_the_canvas_in_a_burst_moves_the_head_to_it(clocked):
+    editor, clock = clocked
+    history = editor.edit_history
+    editor._apply_config_patch("a", {"factor": 2})
+    clock.now += 1
+    editor._apply_config_patch("a", {"factor": 3})
+    _, revision = history.snapshot()
+    assert history._head == revision == history._pending.revision
+    assert yaml.safe_load(history._pending.value)["nodes"]["a"]["config"] == {"factor": 3}
+
+
+@pytest.mark.parametrize("burst", [[3, 2], [3], [3, 4]])
+def test_the_undo_preview_is_what_undo_applies(clocked, burst):
+    from panel_flowdash.history import _value_revision
+
+    editor, clock = clocked
+    history = editor.edit_history
+    editor._apply_config_patch("a", {"factor": 2})
+    history.flush()
+    for factor in burst:
+        clock.now += 1
+        editor._apply_config_patch("a", {"factor": factor})
+    preview = history.step_value("undo")
+    assert editor.undo()
+    assert _value_revision(preview) == history.snapshot()[1]
+    preview = history.step_value("redo")
+    assert editor.redo()
+    assert _value_revision(preview) == history.snapshot()[1]
+
+
+def _bound_editor():
+    import param
+
+    from panel_flowdash.settings import DashboardSettings
+
+    class Settings(DashboardSettings):
+        bound = param.Number(default=0.0)
+
+    editor = _editor(MemoryAssetStore(), history_coalesce=BURST_SECONDS, settings_class=Settings)
+    clock = Clock()
+    editor._history._clock = clock
+    editor.new_dashboard("Mine")
+    return editor, clock
+
+
+def test_a_value_the_yaml_cannot_hold_is_refused_at_its_edit_and_the_history_recovers():
+    np = pytest.importorskip("numpy")
+    editor, clock = _bound_editor()
+    try:
+        history = editor.edit_history
+        editor.settings.bound = 1.0
+        clock.now += 1
+        with pytest.raises(yaml.representer.RepresenterError):
+            editor.settings.bound = np.float64(2.0)
+        assert history._pending.metadata["edits"] == 1
+        clock.now += BURST_SECONDS + 1
+        history.flush()
+        assert yaml.safe_load(_last(editor).value)["settings"]["bound"] == 1.0
+        editor.settings.bound = 3.0
+        clock.now += BURST_SECONDS + 1
+        history.flush()
+        assert yaml.safe_load(_last(editor).value)["settings"]["bound"] == 3.0
+        assert editor.undo() and editor.settings.bound == 1.0
+    finally:
+        editor.dispose()
+
+
+def test_a_burst_whose_yaml_fails_late_is_dropped_rather_than_retried(clocked, monkeypatch):
+    from panel_flowdash.agent import yaml_format
+
+    editor, _ = clocked
+    history = editor.edit_history
+    count = len(history.versions)
+    editor._apply_config_patch("a", {"factor": 2})
+    dump = yaml_format.dump_dashboard
+    monkeypatch.setattr(yaml_format, "dump_dashboard", lambda data: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        history.flush()
+    assert history._pending is None
+    monkeypatch.setattr(yaml_format, "dump_dashboard", dump)
+    editor._apply_config_patch("a", {"factor": 3})
+    history.flush()
+    assert len(history.versions) == count + 1
+    assert yaml.safe_load(_last(editor).value)["nodes"]["a"]["config"] == {"factor": 3}
+    assert editor.undo() and editor._tile_items[0]["config"].get("factor", 1) == 1
+
+
+@pytest.mark.parametrize("kind", ["list", "dict"])
+def test_changing_a_mutable_setting_in_place_is_a_settings_change(kind):
+    import param
+
+    from panel_flowdash.settings import DashboardSettings
+
+    class Settings(DashboardSettings):
+        groups = param.List(default=[])
+        styles = param.Dict(default={})
+
+    editor = _editor(MemoryAssetStore(), settings_class=Settings)
+    try:
+        editor.new_dashboard("Mine")
+        editor.add_component("T/number", instance_id="n")
+        before = editor.edit_history._models[editor.edit_history._head]
+        if kind == "list":
+            editor.settings.groups.append("new")
+            editor.settings.param.trigger("groups")
+        else:
+            editor.settings.styles["color"] = "red"
+            editor.settings.param.trigger("styles")
+        assert before.settings["groups"] == [] and before.settings["styles"] == {}
+        assert _last(editor).metadata["settings_changed"]
+    finally:
+        editor.dispose()
+
+
+def test_a_model_of_the_canvas_keeps_no_part_of_the_stored_settings(editor):
+    editor.dashboard.settings["extra"] = {"tags": ["a"]}
+    model = editor.to_model()
+    editor.dashboard.settings["extra"]["tags"].append("b")
+    assert model.settings["extra"] == {"tags": ["a"]}
 
 
 def test_taking_an_unchanged_canvas_again_writes_no_yaml(clocked, monkeypatch):
@@ -400,13 +548,15 @@ def test_the_edit_that_ends_a_burst_is_not_part_of_its_version(clocked, cause):
 def test_the_history_keeps_a_few_models_besides_the_pinned_ones(editor):
     from panel_flowdash.history import MODEL_CACHE
 
-    for i in range(MODEL_CACHE + 20):
-        editor.add_component("T/number", instance_id=f"n{i}")
     history = editor._history
-    assert len(history._models) <= len(history._pinned_revisions()) + MODEL_CACHE
-    assert history._head in history._models
+    for i in range(MODEL_CACHE + 3):
+        editor.add_component("T/number", instance_id=f"n{i}")
+        pinned = history._pinned_revisions()
+        revisions = [v.metadata["revision"] for v in history.versions]
+        spare = [rev for rev in revisions if rev not in pinned]
+        assert set(history._models) == pinned | set(spare[-MODEL_CACHE:]), i
     assert editor.undo() and editor.undo()
-    assert set(_names(editor)) == {f"n{i}" for i in range(MODEL_CACHE + 18)}
+    assert set(_names(editor)) == {f"n{i}" for i in range(MODEL_CACHE + 1)}
 
 
 def test_undo_and_redo_step_through_a_persons_edits(editor):
@@ -507,14 +657,14 @@ def test_a_batch_takes_the_canvas_once_and_reports_its_own_failure(editor, monke
     history = editor.edit_history
     state = history.state
     state.apply(RunStarted(run_id="run-1", agent_name="assistant", input="Add two"))
-    snapshot = EditHistory.snapshot
+    capture = EditHistory._capture
     taken = []
 
     def counted(self):
         taken.append(self)
-        return snapshot(self)
+        return capture(self)
 
-    monkeypatch.setattr(EditHistory, "snapshot", counted)
+    monkeypatch.setattr(EditHistory, "_capture", counted)
     with history.batched(), agent_edits("run-1"):
         editor.add_component("T/number", instance_id="a1")
         editor.add_component("T/doubler", instance_id="a2")
