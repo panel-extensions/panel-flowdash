@@ -22,14 +22,15 @@ through the same checks as :meth:`~panel_flowdash.editor.FlowDash.undo`.
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import logging
+import pickle
 import re
 import time
 import typing as t
 import uuid
 import weakref
+from collections import OrderedDict
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import partial
@@ -97,6 +98,14 @@ _RECORD_OVERHEAD = 512
 #: version it saved and the dashboard's revision in the store.
 SAVED_RECORD = "FLOWDASH_SAVED"
 
+# How many models of versions the history keeps besides the pinned ones (head, saved, a
+# burst's base), to diff the next version against; a miss parses the version's YAML.
+MODEL_CACHE = 8
+
+# How many snapshots are remembered by the dashboard's content, so taking a canvas
+# that did not change writes no YAML.
+SNAPSHOT_MEMO = 4
+
 _REVISION_LINE = re.compile(r"# revision: (?P<token>[0-9a-f]+)\n")
 _COMPONENT_LINE = re.compile(r"^\s+component: (.+)$", re.MULTILINE)
 
@@ -137,6 +146,9 @@ class _Pending:
     counted: list[dict[str, t.Any]] = field(default_factory=list)
     model: AssetModel | None = None
     before_model: AssetModel | None = None
+    # The canvas after the latest edit as frozen ``dashboard_to_dict`` output,
+    # whose YAML is written only at flush; ``value`` and ``revision`` are older then.
+    frozen: bytes | None = None
 
     def extend(
         self,
@@ -148,11 +160,16 @@ class _Pending:
         now: float,
         model: AssetModel | None = None,
     ):
-        self.value, self.revision, self.last = value, revision, now
+        self.value, self.revision, self.frozen = value, revision, None
         if model is not None:
             self.model = model
+        self.metadata["revision"] = revision
+        self.note(op, args, label, now)
+
+    def note(self, op: str, args: dict[str, t.Any], label: str | None, now: float):
+        """Count an edit of the gesture, without taking the canvas."""
+        self.last = now
         metadata = self.metadata
-        metadata["revision"] = revision
         metadata["edits"] = metadata.get("edits", 1) + 1
         ops = metadata.setdefault("ops", [])
         if len(ops) < MAX_BATCH_OPS:
@@ -505,6 +522,7 @@ class EditHistory:
         self._dashboard_id: str | None = None
         self._baseline: tuple[str, str] | None = None
         self._models: dict[str, AssetModel] = {}
+        self._snapshots: OrderedDict[bytes, tuple[str, str]] = OrderedDict()
         self._head: str | None = None
         self._saved: str | None = None
         self._opened_revision: int | None = None
@@ -653,18 +671,32 @@ class EditHistory:
 
         The text starts with the ``# revision:`` line ``DashboardOps.get_dashboard`` writes.
         """
-        from panel_flowdash.agent.yaml_format import dashboard_to_yaml
+        return self._snapshot_of(self._frozen())
 
-        text = dashboard_to_yaml(self.editor)
+    def _frozen(self) -> bytes:
+        """Return the dashboard as frozen ``dashboard_to_dict`` output, equal only when its YAML is."""
+        from panel_flowdash.agent.yaml_format import dashboard_to_dict
+
+        return pickle.dumps(dashboard_to_dict(self.editor), protocol=pickle.HIGHEST_PROTOCOL)
+
+    def _snapshot_of(self, frozen: bytes) -> tuple[str, str]:
+        """Return the snapshot of the *frozen* dashboard, writing its YAML only if it is new."""
+        from panel_flowdash.agent.yaml_format import dump_dashboard
+
+        if (known := self._snapshots.get(frozen)) is not None:
+            self._snapshots.move_to_end(frozen)
+            return known
+        text = dump_dashboard(pickle.loads(frozen))
         revision = revision_of(text)
-        return f"# revision: {revision}\n{text}", revision
+        snapshot = self._snapshots[frozen] = f"# revision: {revision}\n{text}", revision
+        if len(self._snapshots) > SNAPSHOT_MEMO:
+            self._snapshots.popitem(last=False)
+        return snapshot
 
     def _capture(self) -> tuple[str, str, AssetModel]:
         value, revision = self.snapshot()
-        return value, revision, copy.deepcopy(self.editor.to_model())
-
-    def _model_cache_limit(self) -> int:
-        return max(self.editor.history_limit or 64, 64)
+        # `to_model` copies what it takes from the canvas, so the model is the history's own.
+        return value, revision, self.editor.to_model()
 
     def _pinned_revisions(self) -> set[str]:
         pinned: set[str] = set()
@@ -685,36 +717,16 @@ class EditHistory:
     def _cache_model(self, revision: str, model: AssetModel) -> None:
         self._models.pop(revision, None)
         self._models[revision] = model
-        limit = self._model_cache_limit()
-        if len(self._models) <= limit:
-            return
-        pinned = self._pinned_revisions()
-        for key in list(self._models):
-            if len(self._models) <= limit:
-                break
-            if key not in pinned:
-                del self._models[key]
+        self._prune_models()
 
     def _prune_models(self) -> None:
-        if not self._models:
+        """Keep the pinned models and the :data:`MODEL_CACHE` others used last."""
+        if len(self._models) <= MODEL_CACHE:
             return
-        keep = self._pinned_revisions()
-        if (artifact := self.artifact) is not None:
-            for version in artifact.versions:
-                if not getattr(version, "dropped", False):
-                    if (rev := _value_revision(version.value)) is not None:
-                        keep.add(rev)
-        for key in list(self._models):
-            if key not in keep:
-                del self._models[key]
-        limit = self._model_cache_limit()
-        if len(self._models) > limit:
-            pinned = self._pinned_revisions()
-            for key in list(self._models):
-                if len(self._models) <= limit:
-                    break
-                if key not in pinned:
-                    del self._models[key]
+        pinned = self._pinned_revisions()
+        spare = [key for key in self._models if key not in pinned]
+        for key in spare[: len(spare) - MODEL_CACHE]:
+            del self._models[key]
 
     def _before_model(
         self,
@@ -802,7 +814,7 @@ class EditHistory:
             # Saving can rename the dashboard, which its YAML holds.
             value, revision = self.snapshot()
             if revision != self._head:
-                model = copy.deepcopy(self.editor.to_model())
+                model = self.editor.to_model()
                 before_model = self._before_model(self._head, model)
                 self._publish(
                     value,
@@ -900,11 +912,9 @@ class EditHistory:
             self._record_request(agent.run, op, args, label, turn)
             return
         self._close_requests()
-        value, revision = self.snapshot()
-        actor = "user" if agent is None else "agent"
-        run_id = current_run_id() if agent is None else agent.run
-        tool_call_id = None if agent is None else current_tool_call_id()
-        user = self._user() if agent is None else None
+        actor = "user"
+        run_id = current_run_id()
+        user = self._user()
         turn_id = turn.id if turn is not None else None
         key = (actor, user, run_id, turn_id)
         now = self._clock()
@@ -915,21 +925,18 @@ class EditHistory:
             and pending.key == key
             and (self._grouping or now - pending.last <= window)
         ):
-            model = (
-                pending.model
-                if revision == pending.revision and pending.model is not None
-                else copy.deepcopy(self.editor.to_model())
-            )
-            pending.extend(value, revision, op, args, label, now, model=model)
-            self._head = revision
-            self._cache_model(revision, model)
+            # Only the burst's last canvas becomes its version, so its YAML is written at
+            # flush. The canvas is frozen now, as the next edit may not belong to the burst.
+            pending.note(op, args, label, now)
+            pending.model, pending.frozen = self.editor.to_model(), self._frozen()
             if not self._grouping:
                 self._schedule()
             return
+        value, revision = self.snapshot()
         self.flush()
         if revision == self._head:
             return
-        model = copy.deepcopy(self.editor.to_model())
+        model = self.editor.to_model()
         self._ensure_base()
         before_model = self._before_model(self._head, model)
         current = self.editor.dashboard
@@ -953,7 +960,7 @@ class EditHistory:
             actor=actor,
             user=user,
             run_id=run_id,
-            tool_call_id=tool_call_id,
+            tool_call_id=None,
             last=now,
             labels=[label] if label else [],
             counted=[{"op": op, "args": dict(args)}] if label else [],
@@ -1022,7 +1029,7 @@ class EditHistory:
         model = (
             request.model
             if revision == request.revision and request.model is not None
-            else copy.deepcopy(self.editor.to_model())
+            else self.editor.to_model()
         )
         request.value, request.revision, request.model = value, revision, model
         request.stale = False
@@ -1085,7 +1092,7 @@ class EditHistory:
                 {},
                 None,
                 self._clock(),
-                model=copy.deepcopy(self.editor.to_model()),
+                model=self.editor.to_model(),
             )
             self._head = revision
         else:
@@ -1345,6 +1352,7 @@ class EditHistory:
 
     def flush(self):
         """Publish the edit in progress, if any, as a version."""
+        self._refresh_pending()
         pending, self._pending = self._pending, None
         if pending is None:
             return
@@ -1366,6 +1374,18 @@ class EditHistory:
         )
         self._bound()
         self._prune_models()
+
+    def _refresh_pending(self):
+        """Write the YAML of the burst's latest canvas, frozen at its last edit."""
+        pending = self._pending
+        if pending is None or pending.frozen is None:
+            return
+        pending.value, pending.revision = self._snapshot_of(pending.frozen)
+        pending.frozen = None
+        pending.metadata["revision"] = pending.revision
+        self._head = pending.revision
+        if pending.model is not None:
+            self._cache_model(pending.revision, pending.model)
 
     def _bound(self):
         """Keep the values of at most about ``history_limit`` versions of the open dashboard in memory.

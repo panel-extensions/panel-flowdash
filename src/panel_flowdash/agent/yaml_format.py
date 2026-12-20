@@ -495,8 +495,15 @@ def dashboard_to_yaml(
         node's ``uid`` is omitted if it equals the deterministic default for
         ``(asset_id, instance_id)``.
     """
+    return dump_dashboard(
+        dashboard_to_dict(source, restricted_edges, questions=questions, asset_id=asset_id)
+    )
+
+
+def dump_dashboard(data: dict[str, t.Any]) -> str:
+    """Write the dict :func:`dashboard_to_dict` returns as the YAML :func:`dashboard_to_yaml` writes."""
     return yaml.dump(
-        dashboard_to_dict(source, restricted_edges, questions=questions, asset_id=asset_id),
+        data,
         Dumper=_Dumper,
         sort_keys=False,
         allow_unicode=True,

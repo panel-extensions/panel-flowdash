@@ -332,6 +332,83 @@ def test_batching_can_be_turned_off(clocked):
     assert _ops(editor)[-2:] == ["set_config", "set_config"]
 
 
+def _count_yaml_dumps(monkeypatch):
+    dumps = []
+    dump = yaml.dump
+
+    def counted(*args, **kwargs):
+        dumps.append(1)
+        return dump(*args, **kwargs)
+
+    monkeypatch.setattr(yaml, "dump", counted)
+    return dumps
+
+
+def test_a_burst_writes_the_dashboard_yaml_once_more_when_it_ends(clocked, monkeypatch):
+    editor, clock = clocked
+    dumps = _count_yaml_dumps(monkeypatch)
+    for factor in range(2, 8):
+        editor._apply_config_patch("a", {"factor": factor})
+        clock.now += 1
+    assert len(dumps) == 1
+    editor.edit_history.flush()
+    assert len(dumps) == 2
+    version = _last(editor)
+    assert version.metadata["edits"] == 6
+    assert version.metadata["changed_nodes"]["changed"] == ["a"]
+    assert yaml.safe_load(version.value)["nodes"]["a"]["config"] == {"factor": 7}
+    assert version.metadata["revision"] == editor.edit_history.snapshot()[1]
+
+
+def test_taking_an_unchanged_canvas_again_writes_no_yaml(clocked, monkeypatch):
+    editor, _ = clocked
+    dumps = _count_yaml_dumps(monkeypatch)
+    editor._history._snapshots.clear()
+    first = editor.edit_history.snapshot()
+    assert editor.edit_history.snapshot() == first and len(dumps) == 1
+
+
+@pytest.mark.parametrize("cause", ["pause", "agent", "save"])
+def test_the_edit_that_ends_a_burst_is_not_part_of_its_version(clocked, cause):
+    editor, clock = clocked
+    editor._apply_config_patch("a", {"factor": 2})
+    clock.now += 1
+    editor._apply_config_patch("a", {"factor": 3})
+    if cause == "pause":
+        clock.now += BURST_SECONDS + 1
+        editor._apply_config_patch("b", {"factor": 4})
+    elif cause == "agent":
+        with agent_edits("run-x"):
+            editor._apply_config_patch("b", {"factor": 4})
+        editor.end_agent_turns()
+    else:
+        editor._apply_config_patch("b", {"factor": 4})
+        editor.save()
+    editor.edit_history.flush()
+    burst = next(v for v in editor.edit_history.versions if v.metadata["op"] == "set_config")
+    nodes = yaml.safe_load(burst.value)["nodes"]
+    if cause == "save":
+        assert burst.metadata["edits"] == 3 and nodes["b"]["config"] == {"factor": 4}
+    else:
+        assert burst.metadata["edits"] == 2
+        assert nodes["a"]["config"] == {"factor": 3} and "config" not in nodes["b"]
+        last = _last(editor)
+        assert last.metadata["base"] == burst.metadata["revision"]
+        assert yaml.safe_load(last.value)["nodes"]["b"]["config"] == {"factor": 4}
+
+
+def test_the_history_keeps_a_few_models_besides_the_pinned_ones(editor):
+    from panel_flowdash.history import MODEL_CACHE
+
+    for i in range(MODEL_CACHE + 20):
+        editor.add_component("T/number", instance_id=f"n{i}")
+    history = editor._history
+    assert len(history._models) <= len(history._pinned_revisions()) + MODEL_CACHE
+    assert history._head in history._models
+    assert editor.undo() and editor.undo()
+    assert set(_names(editor)) == {f"n{i}" for i in range(MODEL_CACHE + 18)}
+
+
 def test_undo_and_redo_step_through_a_persons_edits(editor):
     base, double = _two_nodes(editor)
     editor.connect(base, "value", double, "value")
