@@ -107,7 +107,8 @@ _NON_ADDITIVE: dict[str, int] = {
     "valid": 0,
     "distinct": 0,
 }
-#: Ops a sort may rank capped bars by; Vega computes them in the cap's transforms too.
+#: Ops a sort may rank capped bars by; Vega computes them in the cap's transforms too. The
+#: bootstrapped ``ci0`` and ``ci1`` are left out: the cap and the axis would draw different samples.
 _SORT_OPS = frozenset(
     {
         *_NON_ADDITIVE,
@@ -120,8 +121,6 @@ _SORT_OPS = frozenset(
         "stderr",
         "q1",
         "q3",
-        "ci0",
-        "ci1",
     }
 )
 #: Keys of the spec, mark and channels a capped bar chart may use; anything else is left alone.
@@ -715,7 +714,8 @@ def _supported_sort(category: dict[str, t.Any], channel: str, frame: nw.DataFram
         return False
     if set(sort) <= {"encoding", "order"}:
         return sort.get("encoding") == channel
-    if not set(sort) <= {"field", "op", "order"} or sort.get("op") not in _SORT_OPS:
+    op = sort.get("op")
+    if not set(sort) <= {"field", "op", "order"} or not (isinstance(op, str) and op in _SORT_OPS):
         return False
     if "field" not in sort:
         return sort["op"] == "count"
@@ -752,9 +752,11 @@ def capped_bars(spec: t.Any, frame: nw.DataFrame[t.Any]) -> _Capped | None:
             continue
         assert isinstance(category, dict) and isinstance(measure, dict)
         field, values = _field(category), _field(measure)
+        aggregate = measure.get("aggregate")
+        # An object aggregate such as ``{"argmax": ...}`` is not a non-additive op.
         if (
             measure.get("type") != "quantitative"
-            or measure.get("aggregate") not in _NON_ADDITIVE
+            or not (isinstance(aggregate, str) and aggregate in _NON_ADDITIVE)
             or not _is_category(category, _series(frame, field))
             or not _is_numeric_series(_series(frame, values))
         ):
@@ -809,16 +811,6 @@ def _bar_count(frame: nw.DataFrame[t.Any], bars: _Capped) -> int:
         frame.select(nw.col(field), values.alias(valid)).group_by(field).agg(nw.col(valid).count())
     )
     return len(counts.filter(nw.col(valid) >= need))
-
-
-def cap_steps(transforms: t.Any) -> int:
-    """Return how many of the leading *transforms* ``top_categories`` added to cap the bars."""
-    count = 0
-    for step in transforms if isinstance(transforms, list) else ():
-        if not (isinstance(step, dict) and CAP_PREFIX in json.dumps(step, default=str)):
-            break
-        count += 1
-    return count
 
 
 def _sort_key(bars: _Capped, key: str) -> tuple[list[dict[str, t.Any]], list[dict[str, t.Any]]]:
@@ -889,26 +881,23 @@ def _uncaptioned(spec: dict[str, t.Any]) -> None:
         del spec["title"]
 
 
-def live_caption(spec: dict[str, t.Any]) -> None:
+class BarCap(t.NamedTuple):
+    """How ``top_categories`` capped a bar chart: what a view needs to count the bars live."""
+
+    #: The transforms it put first in the spec.
+    transforms: list[dict[str, t.Any]]
+    #: The field they set to how many bars the cap leaves out.
+    hidden: str
+
+
+def live_caption(spec: dict[str, t.Any], cap: BarCap) -> None:
     """
-    Count the bars a cap leaves out in Vega-Lite, after the filters a dashboard puts before it.
+    Count the bars *cap* leaves out in Vega-Lite, after the filters a dashboard puts before it.
 
     ``top_categories`` captions the bars the rows leave out, which a peer filter changes in
     the browser, so this swaps that caption for a text layer that counts them as drawn.
     """
-    hidden = next(
-        (
-            step["as"]
-            for step in spec.get("transform") or []
-            if isinstance(step, dict)
-            and isinstance(step.get("as"), str)
-            and step["as"].startswith(f"{CAP_PREFIX}_hidden")
-            and "calculate" in step
-        ),
-        None,
-    )
-    if hidden is None or "title" not in spec:
-        return
+    hidden = cap.hidden
     _uncaptioned(spec)
     shared = spec.pop("encoding", {})
     if "layer" not in spec:
@@ -938,8 +927,8 @@ def live_caption(spec: dict[str, t.Any]) -> None:
 
 def _capped(
     spec: dict[str, t.Any], bars: _Capped, columns: list[str], limit: int
-) -> dict[str, t.Any]:
-    """Return *spec* drawing only the first *limit* bars in its sort."""
+) -> tuple[dict[str, t.Any], BarCap]:
+    """Return *spec* drawing only the first *limit* bars in its sort, and how it is capped."""
     names = ("row", "first", "value", "key", "rank", "bars", "hidden")
     row, first, value, key, rank, count, hidden = _unused(
         columns, *(f"{CAP_PREFIX}_{name}" for name in names)
@@ -965,7 +954,7 @@ def _capped(
         {"calculate": f"max(datum.{count} - {limit}, 0)", "as": hidden},
         {"filter": f"datum.{rank} <= {limit}"},
     ]
-    return spec
+    return spec, BarCap(copy.deepcopy(spec["transform"]), hidden)
 
 
 def top_categories(
@@ -973,33 +962,44 @@ def top_categories(
     rows: t.Any,
     limit: int = TOP_CATEGORIES,
 ) -> tuple[dict[str, t.Any], t.Any]:
+    """Bucket a bar chart with more than *limit* categories; see ``capped_top_categories``."""
+    spec, rows, _ = capped_top_categories(spec, rows, limit)
+    return spec, rows
+
+
+def capped_top_categories(
+    spec: dict[str, t.Any],
+    rows: t.Any,
+    limit: int = TOP_CATEGORIES,
+) -> tuple[dict[str, t.Any], t.Any, BarCap | None]:
     """
     Draw at most *limit* bars of a bar chart of one category and one measure.
 
     A sum or count keeps the ``limit - 1`` largest bars and one ``OTHER`` bar summing the
     rest. A :func:`capped_bars` chart of a measure that does not add up keeps the first *limit*
     bars in its sort, in Vega-Lite transforms that run after a dashboard's peer filters, and
-    says under the title how many more are not shown; its rows come back unchanged.
+    says under the title how many more are not shown; its rows come back unchanged with the
+    :class:`BarCap` it applied, the only cap a view may treat as its own.
     """
     frame = _as_nw_frame(rows)
     if frame is None:
-        return spec, rows
+        return spec, rows, None
     if (capped := capped_bars(spec, frame)) is not None:
         count = _bar_count(frame, capped)
         if count <= limit:
-            return spec, rows
-        spec = _capped(spec, capped, frame.columns, limit)
+            return spec, rows, None
+        spec, cap = _capped(spec, capped, frame.columns, limit)
         _captioned(spec, _not_shown(count - limit))
-        return spec, rows
+        return spec, rows, cap
     was_nw = isinstance(rows, nw.DataFrame)
     bars = _bars(spec, frame)
     if bars is None:
-        return spec, rows
+        return spec, rows, None
     field, category, measure = bars
     series = frame[field]
     distinct = series.drop_nulls().n_unique()
     if distinct <= limit:
-        return spec, rows
+        return spec, rows, None
     measure_field = _field(measure)
     if measure.get("aggregate") == "count":
         grouped = (
@@ -1052,7 +1052,7 @@ def top_categories(
                 and channel.get("type") in ("nominal", "ordinal")
             ):
                 channel["sort"] = [*order, label]
-    return spec, out if was_nw else out.to_native()
+    return spec, out if was_nw else out.to_native(), None
 
 
 def bars_drawn(spec: dict[str, t.Any], rows: t.Any) -> int | None:
@@ -1068,12 +1068,21 @@ def bars_drawn(spec: dict[str, t.Any], rows: t.Any) -> int | None:
 
 def drawn(spec: dict[str, t.Any], rows: t.Any) -> tuple[dict[str, t.Any], t.Any]:
     """Return ``(spec, rows)`` with render-time design defaults applied without mutating *spec*."""
+    spec, rows, _ = capped_drawn(spec, rows)
+    return spec, rows
+
+
+def capped_drawn(
+    spec: dict[str, t.Any], rows: t.Any
+) -> tuple[dict[str, t.Any], t.Any, BarCap | None]:
+    """Return what :func:`drawn` does and the :class:`BarCap` of a capped bar chart, else None."""
     if not isinstance(spec, dict):
-        return spec, rows
+        return spec, rows, None
     was_nw = isinstance(rows, nw.DataFrame)
     frame = _as_nw_frame(rows)
+    cap = None
     if frame is not None:
-        spec, frame = top_categories(spec, frame)
+        spec, frame, cap = capped_top_categories(spec, frame)
     spec = copy.deepcopy(spec)
     for view in _views(spec):
         _with_tooltip(view, spec)
@@ -1084,8 +1093,11 @@ def drawn(spec: dict[str, t.Any], rows: t.Any) -> tuple[dict[str, t.Any], t.Any]
         _number_format(spec, frame)
         for hook in _DESIGN_HOOKS:
             spec, frame = hook(spec, frame)
-        return spec, frame if was_nw else frame.to_native()
-    return spec, rows
+        if cap is not None and spec.get("transform", [])[: len(cap.transforms)] != cap.transforms:
+            # A hook moved the cap's transforms, so the view can't count its bars live.
+            cap = None
+        return spec, frame if was_nw else frame.to_native(), cap
+    return spec, rows, None
 
 
 def chart_notes(spec: dict[str, t.Any], rows: t.Any) -> list[str]:
@@ -1149,8 +1161,10 @@ __all__ = [
     "OTHER",
     "TOP_CATEGORIES",
     "YEARS",
+    "BarCap",
     "bars_drawn",
     "capped_bars",
+    "capped_drawn",
     "chart_notes",
     "derived_title",
     "drawn",

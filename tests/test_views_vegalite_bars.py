@@ -610,6 +610,18 @@ class TestLiveCaption:
             assert self.captions(view) == ["2 more not shown"]
 
 
+def yearly_states(frame):
+    """22 states with a rate a year, so a cap would apply to any non-additive aggregate."""
+    names = ["CA", "CA", "NY", *(f"S{i:02d}" for i in range(22))]
+    return frame(
+        {
+            "state": names,
+            "rate": [1.0, 4.0, 5.0, *(float(i) for i in range(22))],
+            "year": [2000, 2001, 2001, *([2001] * 22)],
+        }
+    )
+
+
 def with_encoding(spec, **channels):
     return {**spec, "encoding": {**spec["encoding"], **channels}}
 
@@ -672,6 +684,12 @@ UNSUPPORTED = {
     "quartile": (states, mean_bar("q1")),
     "line": (states, mean_bar() | {"mark": "line"}),
     "unknown-key": (states, mean_bar() | {"resolve": {"scale": {"x": "independent"}}}),
+    "argmax": (yearly_states, mean_bar({"argmax": "year"})),
+    "argmin": (yearly_states, mean_bar({"argmin": "year"})),
+    "object-sort-op": (states, mean_bar(sort={"op": {"argmax": "rate"}, "field": "rate"})),
+    # Vega bootstraps a confidence interval anew for the cap and for the axis.
+    "ci0-sort": (states, mean_bar(sort={"op": "ci0", "field": "rate"})),
+    "ci1-sort": (states, mean_bar(sort={"op": "ci1", "field": "rate", "order": "descending"})),
 }
 
 
@@ -737,3 +755,44 @@ def test_an_unsupported_view_renders_as_without_the_cap(monkeypatch, row_limit, 
     capped = objects()
     uncapped(monkeypatch)
     assert capped == objects()
+
+
+@pytest.mark.parametrize("op", ["argmax", "argmin"])
+def test_an_object_aggregate_draws_its_bars(frame, op):
+    rows = frame(
+        {"state": ["CA", "CA", "NY"], "rate": [1.0, 4.0, 5.0], "year": [2000, 2001, 2001]}
+    )
+    spec = mean_bar({op: "year"})
+    drawn, kept = drawn_chart(spec, rows)
+    assert "transform" not in drawn and "title" not in drawn
+    assert records(kept) == records(rows)
+    assert chart_notes(spec, rows) == []
+    assert bars_drawn(spec, rows) is None
+    chart = {**drawn, "data": {"values": records(rows)}}
+    scene = vl.vegalite_to_scenegraph(chart)["scenegraph"]
+    (marks,) = [
+        g["items"]
+        for g in scene["items"][0]["items"]
+        if g["role"] == "mark" and g["marktype"] == "rect"
+    ]
+    values = {"argmax": ["4", "5"], "argmin": ["1", "5"]}[op]
+    assert [m["description"].rsplit(": ", 1)[-1] for m in marks] == values
+
+
+@pytest.mark.parametrize("title", ["Rates", {"text": "Rates"}])
+def test_a_user_transform_with_the_cap_field_name_renders_untouched(title):
+    """A transform naming a field like the cap's is the user's, and draws no caption."""
+    rows = pd.DataFrame({"state": ["CA", "NY", "TX"], "rate": [0.0, 1.0, 2.0]})
+    user = [{"calculate": "datum.rate + 1", "as": f"{CAP_PREFIX}_hidden_total"}]
+    spec = mean_bar(sort="-y") | {"transform": user, "title": title}
+    view = VegaLite(data=rows, spec=spec, filter_selections=True)
+    peer = Selection((Predicate("state", "in", ["CA", "NY"]),), source="map")
+    for selections in ([], [peer], []):
+        view.__flowdash_apply_selections__(selections)
+        assert view._error == ""
+        drawn = view._pane.object
+        assert drawn["title"] == title
+        assert user[0] in drawn["transform"]
+        marks = [layer["mark"] for layer in drawn.get("layer", [drawn])]
+        assert all(mark["type"] == "bar" for mark in marks)
+        assert "more not shown" not in str(drawn)

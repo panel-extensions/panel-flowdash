@@ -40,9 +40,9 @@ from panel_flowdash.views.base import (
 from panel_flowdash.views.chart_design import (
     TOP_CATEGORIES,
     YEARS,
-    cap_steps,
+    BarCap,
+    capped_drawn,
     derived_title,
-    drawn as drawn_chart,
     field_column,
     label_channels,
     live_caption,
@@ -53,7 +53,7 @@ VEGALITE_ID = "Views/VegaLite"
 _BRUSHES = "__flowdash_brushes"
 _SHAPES = "__flowdash_shapes"
 _FILTERS = "__flowdash_filters"
-#: The parts of a capped bar chart ``drawn_chart`` derives from the rows.
+#: The parts of a capped bar chart ``capped_drawn`` derives from the rows.
 _CAP_DEPENDENT = ("transform", "title", "encoding", "mark", "layer")
 
 COLOR_SCHEMES = [
@@ -1110,12 +1110,12 @@ def _filter_spec(spec):
     ]
 
 
-def _highlight_spec(spec, columns) -> str | None:
+def _highlight_spec(spec, columns, cap: BarCap | None = None) -> str | None:
     aggregate = _aggregates(spec)
     encoding = spec.setdefault("encoding", {})
     transforms = spec.get("transform", [])
     # Cap the bars before the layers split the rows, so both rank the same bars.
-    capped = cap_steps(transforms)
+    capped = len(cap.transforms) if cap is not None else 0
     shared, transforms = transforms[:capped], transforms[capped:]
     if aggregate and (layer_sort := _layer_sort(encoding)):
         group, measure, sort = layer_sort
@@ -1335,6 +1335,9 @@ class VegaLite(ChartView):
         self._pane: _LinkedVega | None = None
         self._bins: Bins | None = None
         self._export_spec: dict[str, t.Any] | None = None
+        # The bar cap of the latest render and of the pane, which a requery may add or drop.
+        self._drawn_cap: BarCap | None = None
+        self._pane_cap: BarCap | None = None
         super().__init__(**params)
 
     check_spec = staticmethod(check_vegalite)
@@ -1432,7 +1435,8 @@ class VegaLite(ChartView):
             encoded, _ = self._render_spec(self._last_spec, self._last_frame, for_export=True)
             records = encoded["data"]["values"]
             current = self._pane.object
-            if cap_steps(encoded.get("transform")) or cap_steps(current.get("transform")):
+            capped, self._pane_cap = self._pane_cap, self._drawn_cap
+            if capped is not None or self._drawn_cap is not None:
                 # Which bars a capped chart keeps and its caption depend on the rows.
                 refreshed = {k: v for k, v in current.items() if k not in _CAP_DEPENDENT}
                 refreshed.update((k, encoded[k]) for k in _CAP_DEPENDENT if k in encoded)
@@ -1469,7 +1473,8 @@ class VegaLite(ChartView):
         *,
         for_export: bool = False,
     ) -> tuple[dict[str, t.Any], str | None]:
-        drawn_spec, drawn_frame = drawn_chart(spec, frame)
+        drawn_spec, drawn_frame, cap = capped_drawn(spec, frame)
+        self._drawn_cap = cap
         label_channels(drawn_spec, self._labels_for(drawn_frame.columns))
         full_spec = themed_spec(responsive_spec(drawn_spec), self._color_scheme())
         if "$schema" not in full_spec:
@@ -1483,10 +1488,11 @@ class VegaLite(ChartView):
                     "This aggregation cannot be pushed down and exceeds the row limit."
                 )
             if not self.highlight_fallback:
-                self.highlight_fallback = _highlight_spec(full_spec, drawn_frame.columns)
+                self.highlight_fallback = _highlight_spec(full_spec, drawn_frame.columns, cap)
             if not (self._truncated and self.highlight_fallback):
                 _filter_spec(full_spec)
-                live_caption(full_spec)
+                if cap is not None:
+                    live_caption(full_spec, cap)
         if is_geodataframe(native):
             features = geometry_to_geojson(native, clockwise=True)["features"]
             encoded = {**full_spec, "data": {"values": features}}
@@ -1508,6 +1514,7 @@ class VegaLite(ChartView):
         queryable: Queryable,
     ) -> pn.pane.Vega:
         encoded, pane_theme = self._render_spec(spec, frame, for_export=False)
+        self._pane_cap = self._drawn_cap
         self._export_spec = encoded
         restored = _restore_brush(encoded, self._pane)
         pane = _LinkedVega(
