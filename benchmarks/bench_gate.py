@@ -8,6 +8,13 @@ runner, so they gate leniently: the median must rise by more than
 repeats (slowest minus fastest), and never by less than an absolute floor. Metrics a
 case marks ``noisy`` and the RSS growth of a run are reported, marked when
 beyond their limit, but never gate.
+
+A shared CI runner can be uniformly slower than the one that measured main:
+every case of a run then takes 30-60% longer. So when the candidate's typical
+case is slower than main's, each timing is compared with main's scaled by that
+factor (see :func:`runner_factor`), which leaves the gate to catch the cases that
+slowed down more than the rest. A change that slows every case alike changes
+the work the counters count.
 """
 
 from __future__ import annotations
@@ -33,6 +40,8 @@ COUNTER_SLACK = 2
 EXACT_COUNTERS = frozenset({"tool_errors"})
 TIMING_LIMIT = 0.40
 TIMING_FLOOR_MS = 5.0
+# Fewer comparable timings than this and the runner's speed isn't estimated.
+RUNNER_MIN_CASES = 4
 MEMORY_LIMIT = 0.40
 MEMORY_FLOOR_MB = 1.0
 # How much a run grows the process RSS moves with the allocator and the
@@ -130,9 +139,41 @@ def _spread(entry: dict[str, t.Any]) -> float:
     return float(entry.get("iqr_ms") or 0.0)
 
 
+def _compared(
+    base_data: dict[str, t.Any], cand_data: dict[str, t.Any]
+) -> t.Iterator[tuple[dict[str, t.Any], dict[str, t.Any]]]:
+    """Yield the baseline and candidate entries of each scenario both runs measured."""
+    base_map = {b["name"]: b for b in base_data.get("benchmarks", [])}
+    for c in cand_data.get("benchmarks", []):
+        b = base_map.get(c["name"])
+        if b is not None and not c.get("skipped") and not b.get("skipped"):
+            yield b, c
+
+
+def runner_factor(base_data: dict[str, t.Any], cand_data: dict[str, t.Any]) -> float:
+    """Return how much slower the candidate's runner is than the baseline's, at least 1.
+
+    The median over the cases of the candidate's median time over main's, so
+    one case that regressed doesn't move it. A faster runner isn't scaled down:
+    a case bound by the browser or by sleeps barely speeds up with it, and would
+    then read as a regression.
+    """
+    ratios = sorted(
+        float(c["median_ms"]) / float(b["median_ms"])
+        for b, c in _compared(base_data, cand_data)
+        if b.get("median_ms") and c.get("median_ms") and "median_ms" not in (c.get("noisy") or ())
+    )
+    if len(ratios) < RUNNER_MIN_CASES:
+        return 1.0
+    mid = len(ratios) // 2
+    median = ratios[mid] if len(ratios) % 2 else (ratios[mid - 1] + ratios[mid]) / 2
+    return max(1.0, median)
+
+
 def evaluate(base_data: dict[str, t.Any], cand_data: dict[str, t.Any]) -> list[Check]:
     """Return the checks of every scenario both runs measured, in the candidate's order."""
     base_map = {b["name"]: b for b in base_data.get("benchmarks", [])}
+    factor = runner_factor(base_data, cand_data)
     checks: list[Check] = []
     for c in cand_data.get("benchmarks", []):
         name = c["name"]
@@ -151,18 +192,20 @@ def evaluate(base_data: dict[str, t.Any], cand_data: dict[str, t.Any]) -> list[C
         for key in dict.fromkeys([*b_gated, *c_gated]):
             checks.append(_counter_check(name, key, b_gated.get(key), c_gated.get(key)))
         timing_noise = max(_spread(b), _spread(c), TIMING_FLOOR_MS)
-        checks.append(
-            _lenient_check(
-                name,
-                "median_ms",
-                "timing",
-                b.get("median_ms"),
-                c.get("median_ms"),
-                ratio=TIMING_LIMIT,
-                noise=timing_noise,
-                noisy="median_ms" in noisy,
-            )
+        timing = _lenient_check(
+            name,
+            "median_ms",
+            "timing",
+            None if b.get("median_ms") is None else float(b["median_ms"]) * factor,
+            c.get("median_ms"),
+            ratio=TIMING_LIMIT,
+            noise=timing_noise,
+            noisy="median_ms" in noisy,
         )
+        timing.base = b.get("median_ms")
+        if factor > 1:
+            timing.limit += f" on a {factor:.2f}x slower runner"
+        checks.append(timing)
         if "py_peak_mb" in b or "py_peak_mb" in c:
             checks.append(
                 _lenient_check(
@@ -249,6 +292,7 @@ def to_markdown(
     *,
     acknowledged: bool = False,
     notes: t.Sequence[str] = (),
+    runner: float = 1.0,
 ) -> str:
     """Render the checks as a job summary: the verdict, the regressions, then every scenario."""
     failed = regressions(checks)
@@ -267,6 +311,11 @@ def to_markdown(
         f"above +{COUNTER_LIMIT:.0%}; timings and the Python heap peak above "
         f"+{TIMING_LIMIT:.0%} beyond noise."
     )
+    if runner > 1:
+        lines[-1] += (
+            f" This runner took {runner:.2f}x main's time on the median case, so timings are "
+            "compared with main's scaled by that much."
+        )
     if notes:
         lines += ["", "Not compared:"]
         lines += [f"- {note}" for note in notes]
