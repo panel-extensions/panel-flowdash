@@ -25,6 +25,7 @@ import yaml
 
 from panel_flowdash import auto_layout, web_tables
 from panel_flowdash.asset_store import DASHBOARD_KIND, AssetModel, AssetStoreError
+from panel_flowdash.component_spec import ComponentSpec
 from panel_flowdash.config_check import (
     CHECK_TIMEOUT,
     CheckResult,
@@ -723,6 +724,31 @@ class DashboardOps:
             if editor._component_authorized(cid)
         }
 
+    def _placeable_specs(
+        self, query: str = "", components: t.Collection[str] | None = None
+    ) -> list[ComponentSpec]:
+        editor = self.editor
+        placed = editor._placed_singletons()
+        words = query.lower().split()
+        matches = []
+        for cid, spec in editor.component_specs.items():
+            if components and cid not in components:
+                continue
+            if cid in placed or not editor._component_offered(cid):
+                continue
+            if words:
+                text = " ".join(
+                    [cid, spec.title, spec.description or "", spec.summary or "", *spec.tags]
+                ).lower()
+                if not all(word in text for word in words):
+                    continue
+            matches.append(spec)
+        return matches
+
+    def _component_schema(self, spec: ComponentSpec) -> dict[str, t.Any]:
+        entry = self.editor._component_entries[spec.component_id]
+        return component_schema(spec, control=entry.metadata.sidebar)
+
     def list_components(self, query: str = "") -> list[dict[str, t.Any]]:
         """List the components the user may place, with their ports and config fields.
 
@@ -737,18 +763,7 @@ class DashboardOps:
         list of dict
             One :func:`~panel_flowdash.agent.component_schema` per component.
         """
-        words = query.lower().split()
-        entries = self.editor._component_entries
-        listed = []
-        for cid, spec in self._authorized_specs().items():
-            if self.editor._placement_refusal(cid) is not None:
-                continue
-            text = " ".join(
-                [cid, spec.title, spec.description or "", spec.summary or "", *spec.tags]
-            ).lower()
-            if all(word in text for word in words):
-                listed.append(component_schema(spec, control=entries[cid].metadata.sidebar))
-        return listed
+        return [self._component_schema(spec) for spec in self._placeable_specs(query)]
 
     def list_dashboards(self) -> list[dict[str, t.Any]]:
         """List the stored dashboards the user may open, most recently changed first.

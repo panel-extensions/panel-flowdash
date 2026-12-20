@@ -1,5 +1,9 @@
 """An agent can be given a subset of the dashboard tools, its own instructions only, and a shorter catalogue."""
 
+import json
+from types import SimpleNamespace
+from unittest.mock import patch
+
 import pytest
 
 pytest.importorskip("pydantic_ai")
@@ -8,7 +12,7 @@ from panel_agents.adapters.pydantic_ai import AgentRunner
 from pydantic_ai.messages import ModelResponse, TextPart
 from pydantic_ai.models.function import FunctionModel
 
-from panel_flowdash import MemoryAssetStore
+from panel_flowdash import MemoryAssetStore, register
 from panel_flowdash.agent import DashboardOps, FlowDashDeps
 from panel_flowdash.agent.assistant import (
     _FILTERS,
@@ -17,13 +21,21 @@ from panel_flowdash.agent.assistant import (
     _TITLE,
     INSTRUCTIONS,
     SAFETY,
+    catalogue,
     create_agent,
 )
 from panel_flowdash.agent.live import LiveDashboardOps
-from panel_flowdash.agent.tools import REPORT_TOOLS, TOOLS, approval_policy, dashboard_toolset
+from panel_flowdash.agent.schema import component_schema
+from panel_flowdash.agent.tools import (
+    REPORT_TOOLS,
+    TOOLS,
+    approval_policy,
+    dashboard_toolset,
+    list_components,
+)
 from panel_flowdash.editor import FlowDash
 
-from .test_agent_ops import _editor
+from .test_agent_ops import _editor, number
 from .test_agent_tools import _app, _resolve, ops, scripted, store  # noqa: F401
 
 
@@ -116,13 +128,83 @@ async def test_own_instructions_keep_the_revision_rule_only_with_replace_dashboa
 
 async def test_compact_catalogue_points_to_list_components_only_when_offered():
     offered = await _request(catalogue="compact", default_instructions=False)
-    assert "call list_components with their ids or a query" in offered["instructions"]
+    assert "call list_components with their ids for ports and config" in offered["instructions"]
     assert "out(" not in offered["instructions"]
     without = await _request(
         catalogue="compact", default_instructions=False, tools=["get_dashboard"]
     )
     assert "Components you may place:\n" in without["instructions"]
     assert "list_components" not in without["instructions"]
+
+
+def test_compact_catalogue_and_lookups_only_build_requested_schemas(ops):  # noqa: F811
+    ctx = SimpleNamespace(deps=FlowDashDeps(ops))
+    with patch("panel_flowdash.agent.ops.component_schema", wraps=component_schema) as build:
+        assert "T/scaled (Scaled)" in catalogue(ops, compact=True)
+        build.assert_not_called()
+        result = list_components(ctx, components=["T/scaled", "T/scaled", "T/secret", "T/missing"])
+        data, note = result.split("\n")
+        assert note == "No component T/missing, T/secret you may place."
+        (scaled,) = json.loads(data)
+        assert scaled["config"]["properties"]["factor"]["maximum"] == 10
+        assert build.call_count == 1
+        assert list_components(ctx, "fixed", ["T/scaled"]).startswith("[]")
+        assert json.loads(list_components(ctx, "fixed NUMBER"))[0]["component"] == "T/number"
+        assert build.call_count == 2
+
+
+@pytest.mark.parametrize("query", ["", "fixed"])
+def test_broad_lookup_pages_through_placeable_ids_without_building_schemas(query):
+    components = {f"T/{i}": number for i in range(75)}
+    editor = FlowDash(components, include_builtin_components=False, notifications=False)
+    editor.refuse_placement = lambda cid: "Disabled" if cid == "T/0" else None
+    try:
+        ctx = SimpleNamespace(deps=FlowDashDeps(DashboardOps(editor)))
+        with patch("panel_flowdash.agent.ops.component_schema", wraps=component_schema) as build:
+            page = json.loads(list_components(ctx, query))
+            assert "list_components(components=" in page["lookup"]
+            assert page["remaining"] > 0
+            ids = page["components"]
+            while page["remaining"]:
+                assert page["remaining"] == 74 - len(ids)
+                assert page["next_offset"] == len(ids)
+                page = json.loads(list_components(ctx, query, offset=page["next_offset"]))
+                assert page["components"]
+                ids.extend(page["components"])
+            assert sorted(ids) == sorted(set(components) - {"T/0"})
+            build.assert_not_called()
+    finally:
+        editor.dispose()
+
+
+def test_discovery_tracks_access_and_placed_singletons():
+    @register(page=False, component=True, title="Header", singleton=True)
+    def header(config):
+        return "Header"
+
+    editor = FlowDash({"T/header": header}, include_builtin_components=False, notifications=False)
+    try:
+        editor.new_dashboard("Mine")
+        target = DashboardOps(editor)
+        ctx = SimpleNamespace(deps=FlowDashDeps(target))
+
+        def available(expected):
+            assert ("T/header" in catalogue(target, compact=True)) is expected
+            assert bool(target.list_components()) is expected
+            assert bool(json.loads(list_components(ctx))["components"]) is expected
+            result = list_components(ctx, components=["T/header"])
+            assert ('"config"' in result) is expected
+
+        available(True)
+        editor.authorize_component = lambda entry: False
+        available(False)
+        editor.authorize_component = None
+        name = target.add_node("T/header")
+        available(False)
+        target.remove_node(name)
+        available(True)
+    finally:
+        editor.dispose()
 
 
 async def test_agent_without_catalogue():
