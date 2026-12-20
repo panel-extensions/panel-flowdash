@@ -12,6 +12,7 @@ default window present, the script also rewrites the small tables committed with
 import argparse
 import shutil
 import sys
+import urllib.error
 import urllib.request
 from datetime import date, timedelta
 from pathlib import Path
@@ -80,7 +81,13 @@ def vessel_id(mmsi):
 def points(geometry):
     """Read longitude and latitude from little-endian WKB points without a geometry library."""
     geometry = geometry.combine_chunks()
-    offsets = np.frombuffer(geometry.buffers()[1], dtype=np.int32)[
+    if pa.types.is_binary(geometry.type):
+        offset_type = np.int32
+    elif pa.types.is_large_binary(geometry.type):
+        offset_type = np.int64
+    else:
+        raise ValueError(f"Expected WKB geometry, got {geometry.type}.")
+    offsets = np.frombuffer(geometry.buffers()[1], dtype=offset_type)[
         geometry.offset : geometry.offset + len(geometry) + 1
     ]
     if not (np.diff(offsets) == 21).all():
@@ -108,18 +115,21 @@ def reduce_day(source):
         & (np.abs(lon) <= 180)
         & ~((lon == 0) & (lat == 0))
     )
-    time = table.column("base_date_time").to_pandas().astype("datetime64[s]")
+    # Filter before casting: a missing MMSI has no unsigned pseudonym.
+    time = table.column("base_date_time").to_pandas().astype("datetime64[s]").to_numpy()[keep]
+    sog = sog.to_numpy()[keep]
+    types = table.column("vessel_type").to_numpy(zero_copy_only=False)[keep]
     frame = pd.DataFrame(
         {
-            "lon": lon.astype("float32"),
-            "lat": lat.astype("float32"),
+            "lon": lon[keep].astype("float32"),
+            "lat": lat[keep].astype("float32"),
             "time": time,
             # 102.3 knots means "not available".
-            "sog": sog.where(sog < 102.2).round(1),
-            "vessel": vessel_group(table.column("vessel_type").to_numpy(zero_copy_only=False)),
-            "vessel_id": vessel_id(mmsi),
+            "sog": np.where(sog < 102.2, sog, np.nan).astype("float32").round(1),
+            "vessel": vessel_group(types),
+            "vessel_id": vessel_id(mmsi[keep]),
         }
-    )[keep]
+    )
     frame["date"] = frame.time.dt.normalize().astype("datetime64[s]")
     # Coarse spatial cells first lets DuckDB skip row groups outside a brushed region.
     cell = np.floor(frame.lon).astype(int) * 1000 + np.floor(frame.lat).astype(int)
@@ -142,14 +152,31 @@ def write(frame, path, row_group_size=1 << 20):
 
 
 def download(url, target):
-    """Resume a partial download with an HTTP range request."""
+    """Resume a partial download with an HTTP range request, keeping only complete files."""
     part = target.with_suffix(".part")
     have = part.stat().st_size if part.exists() else 0
     request = urllib.request.Request(url, headers={"Range": f"bytes={have}-"} if have else {})
-    with urllib.request.urlopen(request, timeout=120) as response:
-        mode = "ab" if have and response.status == 206 else "wb"
-        with part.open(mode) as out:
+    try:
+        response = urllib.request.urlopen(request, timeout=120)
+    except urllib.error.HTTPError as error:
+        if error.code != 416 or not have:
+            raise
+        error.close()
+        # The range starts at the end: the part is complete if it matches the file's size.
+        total = error.headers.get("Content-Range", "").rpartition("/")[2]
+        if total.isdigit() and int(total) == have:
+            part.replace(target)
+            return
+        part.unlink()
+        return download(url, target)
+    with response:
+        resumed = bool(have) and response.status == 206
+        length = response.headers.get("Content-Length")
+        with part.open("ab" if resumed else "wb") as out:
             shutil.copyfileobj(response, out, 1 << 20)
+    expected = int(length) + (have if resumed else 0) if length else None
+    if expected is not None and part.stat().st_size != expected:
+        raise OSError(f"{url} ended early; run the script again to resume.")
     part.replace(target)
 
 
@@ -167,6 +194,19 @@ def fetch(days, keep_raw=False):
         write(reduce_day(raw), target)
         if not keep_raw:
             raw.unlink()
+
+
+_CALL_COLUMNS = [
+    "port",
+    "vessel",
+    "vessel_id",
+    "date",
+    "arrival",
+    "departure",
+    "hours",
+    "stopped",
+    "period",
+]
 
 
 def visits(positions, ports):
@@ -192,24 +232,15 @@ def visits(positions, ports):
         )
         stay["port"] = port.port
         stays.append(stay)
+    if not stays:
+        return pd.DataFrame(columns=_CALL_COLUMNS)
     stays = pd.concat(stays, ignore_index=True)
     stays["hours"] = ((stays.departure - stays.arrival).dt.total_seconds() / 3600).round(2)
     stays = stays[stays.hours >= CALL_HOURS]
     stays["date"] = stays.arrival.dt.normalize()
     stays["period"] = np.where(stays.arrival < pd.Timestamp(COLLAPSE), "Before", "After")
     stays["stopped"] = (stays.stopped * 100).round(1)
-    columns = [
-        "port",
-        "vessel",
-        "vessel_id",
-        "date",
-        "arrival",
-        "departure",
-        "hours",
-        "stopped",
-        "period",
-    ]
-    return stays[columns].sort_values(["port", "arrival"]).reset_index(drop=True)
+    return stays[_CALL_COLUMNS].sort_values(["port", "arrival"]).reset_index(drop=True)
 
 
 def daily(positions, ports):

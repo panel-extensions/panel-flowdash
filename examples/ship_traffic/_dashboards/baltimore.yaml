@@ -46,7 +46,7 @@ nodes:
     position: [830, 320]
     config:
       spec:
-        title: {text: Positions in the harbour, subtitle: Every 10 minutes per ship, anchor: start}
+        title: {text: Positions in the harbour, subtitle: AIS reports inside the harbour window, anchor: start}
         params:
           - name: brush
             select: {type: interval, encodings: [x]}

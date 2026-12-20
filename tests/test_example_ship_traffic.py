@@ -1,5 +1,6 @@
 """The committed AIS sample, the derived tables and the dashboards served from them."""
 
+import io
 import runpy
 import sys
 from pathlib import Path
@@ -28,9 +29,10 @@ def fetch():
 
 @pytest.fixture
 def project(monkeypatch, tmp_path):
+    pytest.importorskip("datashader_rs")
+    pytest.importorskip("panel_deckgl")
     from panel_flowdash.views import _points
 
-    pytest.importorskip("datashader_rs")
     monkeypatch.setattr(_points, "_layer_module", lambda _: "data:text/javascript,")
     monkeypatch.setenv("SHIP_TRAFFIC_DB", str(tmp_path / "assets.db"))
     # Without downloaded days the source reads the committed sample.
@@ -88,24 +90,25 @@ def test_vessel_groups_and_pseudonyms(fetch):
     assert 367513050 not in ids
 
 
-def test_reduce_day_reads_wkb_points_and_drops_invalid_rows(fetch, tmp_path):
+@pytest.mark.parametrize("wkb_type", [pa.binary(), pa.large_binary()])
+def test_reduce_day_reads_wkb_points_and_drops_invalid_rows(fetch, tmp_path, wkb_type):
     import pyarrow.parquet as pq
     import shapely
 
-    lon = [-76.5, 0.0, -74.0, -118.2]
-    lat = [39.2, 0.0, 40.6, 91.0]
+    lon = [-76.5, 0.0, -74.0, -118.2, -75.0]
+    lat = [39.2, 0.0, 40.6, 91.0, 38.0]
     table = pa.table(
         {
-            "mmsi": pa.array([367513050, 338322293, 12345, 366999999], pa.int32()),
-            "base_date_time": pa.array(pd.to_datetime(["2024-03-26 01:28:00"] * 4)),
-            "sog": pa.array([12.5, 0.0, 3.0, 102.3], pa.float32()),
-            "vessel_type": pa.array([70, 37, 52, None], pa.int32()),
-            "geometry": shapely.to_wkb(shapely.points(lon, lat)),
+            "mmsi": pa.array([367513050, 338322293, 12345, 366999999, None], pa.int32()),
+            "base_date_time": pa.array(pd.to_datetime(["2024-03-26 01:28:00"] * 5)),
+            "sog": pa.array([12.5, 0.0, 3.0, 102.3, 1.0], pa.float32()),
+            "vessel_type": pa.array([70, 37, 52, None, 70], pa.int32()),
+            "geometry": pa.array(shapely.to_wkb(shapely.points(lon, lat)), wkb_type),
         }
     )
     pq.write_table(table, tmp_path / "day.parquet")
     day = fetch["reduce_day"](tmp_path / "day.parquet")
-    # (0, 0), a short MMSI and latitude 91 are dropped.
+    # (0, 0), a short or missing MMSI and latitude 91 are dropped.
     assert len(day) == 1
     row = day.iloc[0]
     assert (row.lon, row.lat) == pytest.approx((-76.5, 39.2))
@@ -136,6 +139,64 @@ def test_visits_split_on_gaps_and_drop_short_stays(fetch):
     assert stays.hours.tolist() == [3.0]
     assert stays.stopped.tolist() == [100.0]
     assert stays.period.tolist() == ["Before"]
+
+
+def test_visits_without_any_port_call(fetch):
+    ports = pd.DataFrame(
+        [{"port": "Baltimore", "west": -77.0, "south": 39.0, "east": -76.0, "north": 40.0}]
+    )
+    positions = pd.DataFrame(
+        {"lon": [-74.0], "lat": [40.6], "time": pd.to_datetime(["2024-03-25"]), "sog": [0.0]}
+    ).assign(vessel=pd.Categorical(["Cargo"], dtype=fetch["VESSEL"]), vessel_id=7)
+    stays = fetch["visits"](positions, ports)
+    assert stays.empty and "hours" in stays.columns
+
+
+class _Response(io.BytesIO):
+    def __init__(self, body, status=200, length=None):
+        super().__init__(body)
+        self.status = status
+        self.headers = {"Content-Length": str(len(body) if length is None else length)}
+
+
+def test_download_resumes_and_keeps_only_complete_files(fetch, tmp_path, monkeypatch):
+    import urllib.error
+    from email.message import Message
+
+    download = fetch["download"]
+    target = tmp_path / "day.parquet"
+    part = target.with_suffix(".part")
+    replies = []
+    monkeypatch.setattr(fetch["urllib"].request, "urlopen", lambda r, timeout: replies.pop(0)(r))
+
+    # A connection that drops mid-stream leaves the part for the next run.
+    replies.append(lambda r: _Response(b"abc", length=6))
+    with pytest.raises(OSError, match="ended early"):
+        download("https://example.org/day", target)
+    assert part.read_bytes() == b"abc" and not target.exists()
+
+    requested = []
+    replies.append(lambda r: requested.append(r.headers["Range"]) or _Response(b"def", status=206))
+    download("https://example.org/day", target)
+    assert requested == ["bytes=3-"] and target.read_bytes() == b"abcdef"
+
+    def unsatisfiable(total):
+        def reply(r):
+            headers = Message()
+            headers["Content-Range"] = f"bytes */{total}"
+            raise urllib.error.HTTPError(r.full_url, 416, "Range Not Satisfiable", headers, None)
+
+        return reply
+
+    # A part that already holds the whole file is kept; a stale one is downloaded again.
+    part.write_bytes(b"abcdef")
+    replies.append(unsatisfiable(6))
+    download("https://example.org/day", target)
+    assert target.read_bytes() == b"abcdef" and not part.exists()
+    part.write_bytes(b"stale part")
+    replies.extend([unsatisfiable(6), lambda r: _Response(b"fresh!")])
+    download("https://example.org/day", target)
+    assert target.read_bytes() == b"fresh!" and not replies
 
 
 def test_committed_tables():
@@ -225,3 +286,47 @@ def test_above_bridge_counts_commercial_reports_after_the_collapse(project):
         }
     )
     assert ais.above_bridge(harbour) == pytest.approx(2 / 3)
+
+
+def test_sources_read_downloaded_days_and_paths_with_quotes(project, tmp_path, monkeypatch):
+    import duckdb
+    from Sources import ais
+
+    sample = tmp_path / "it's the sample"
+    sample.mkdir()
+    for name in ("positions.parquet", "baltimore.parquet"):
+        (sample / name).write_bytes((DATA / name).read_bytes())
+    monkeypatch.setattr(ais, "DATA", sample)
+    monkeypatch.setattr(ais, "FULL", tmp_path / "it's empty")
+    positions, harbour, full = ais.relations(duckdb.connect())
+    assert not full
+    assert positions.count("*").fetchall()[0][0] == len(
+        pd.read_parquet(DATA / "positions.parquet")
+    )
+    assert harbour.count("*").fetchall()[0][0] == len(pd.read_parquet(DATA / "baltimore.parquet"))
+
+    days = tmp_path / "it's downloaded"
+    days.mkdir()
+    frame = pd.DataFrame(
+        {
+            "lon": np.array([-76.5, -76.4, -74.0], np.float32),
+            "lat": np.array([39.2, 39.25, 40.6], np.float32),
+            "date": pd.to_datetime(["2024-03-25", "2024-03-26", "2024-03-26"]).date,
+            "vessel": ["Cargo", "Tanker", "Tug and tow"],
+            "vessel_id": np.array([1, 2, 3], np.int32),
+            "sog": np.array([0.5, 12.0, 4.0], np.float32),
+        }
+    )
+    frame.iloc[:1].to_parquet(days / "positions-2024-03-25.parquet")
+    frame.iloc[1:].to_parquet(days / "positions-2024-03-26.parquet")
+    monkeypatch.setattr(ais, "FULL", days)
+    positions, harbour, full = ais.relations(duckdb.connect())
+    assert full
+    rows = positions.order("vessel_id").fetchdf()
+    assert rows.vessel_id.tolist() == [1, 2, 3]
+    assert rows.speed.isna().tolist() == [True, False, False]
+    assert rows.under_way.tolist() == [0, 1, 1]
+    # Only the two Baltimore reports fall in the harbour window, split by the collapse.
+    harbour = harbour.order("vessel_id").fetchdf()
+    assert harbour.vessel_id.tolist() == [1, 2]
+    assert harbour.period.tolist() == ["Before", "After"]

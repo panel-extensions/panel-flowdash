@@ -37,24 +37,26 @@ def position_files():
 def relations(connection):
     files = [str(path) for path in position_files()]
     full = files[0] != str(DATA / "positions.parquet")
-    # Keep the source order: it groups points into one-degree cells, so a brushed region
-    # reads only the row groups it touches.
-    positions = connection.sql(f"SELECT {_COLUMNS} FROM read_parquet({files!r})")
+    # Views keep file paths out of the SQL text. Keep the source order: it groups points
+    # into one-degree cells, so a brushed region reads only the row groups it touches.
+    connection.read_parquet(files).to_view("ais_positions")
+    positions = connection.sql(f"SELECT {_COLUMNS} FROM ais_positions")
     if full:
         box = BALTIMORE
         harbour = connection.sql(
             f"""SELECT lon, lat, date, {VESSEL}, vessel_id, sog,
                 (CASE WHEN date < DATE '{COLLAPSE.date()}' THEN 'Before' ELSE 'After' END)
                     ::ENUM('Before', 'After') AS period
-                FROM read_parquet({files!r})
+                FROM ais_positions
                 WHERE lon BETWEEN {box["west"]} AND {box["east"]}
                 AND lat BETWEEN {box["south"]} AND {box["north"]}"""
         )
     else:
+        connection.read_parquet(str(DATA / "baltimore.parquet")).to_view("ais_harbour")
         harbour = connection.sql(
             f"""SELECT lon, lat, date, {VESSEL}, vessel_id, sog,
                 period::ENUM('Before', 'After') AS period
-                FROM read_parquet('{DATA / "baltimore.parquet"}')"""
+                FROM ais_harbour"""
         )
     return positions, harbour, full
 

@@ -8,7 +8,7 @@ import panel as pn
 from panel_flowdash import AssetModel, AssetStore, resolve_identity
 from panel_flowdash.agent import dashboard_from_yaml
 
-pn.extension("vega", "tabulator")
+pn.extension("vega", "tabulator", "deckgl")
 
 PROJECT = Path(__file__).parent
 store = AssetStore(os.environ.get("SHIP_TRAFFIC_DB") or PROJECT / "assets.db")
