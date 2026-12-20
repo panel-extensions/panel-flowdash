@@ -17,7 +17,7 @@ from panel_flowdash.ui.inspector import _table_preview
 from panel_flowdash.ui.node_preview import PREVIEW_KIND_KEY
 from panel_flowdash.ui.status_bar import select_on_canvas
 from panel_flowdash.ui.text import escape_markdown
-from tests.test_ui_inspector import ROWS, TABLE, TABLE_COMPONENTS, _texts
+from tests._helpers.tables import ROWS, TABLE, TABLE_COMPONENTS, _texts
 
 FRAME = pd.DataFrame({"case_id": range(40), "state": ["AK", "CA"] * 20})
 

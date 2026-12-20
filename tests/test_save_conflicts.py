@@ -29,7 +29,7 @@ from panel_flowdash.editor import FlowDash
 from panel_flowdash.json_store import _LOCK_FILE
 from panel_flowdash.util import page_dialog
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
-from tests.test_store_errors import location, make_app  # noqa: F401
+from tests._helpers.store_errors import make_app as make_app
 
 WIDGET = next(iter(BUILTIN_COMPONENTS))
 
@@ -463,8 +463,8 @@ class TestConflictDialog:
 class TestAppConflict:
     async def test_save_as_copy_follows_the_new_dashboard(
         self,
-        make_app,  # noqa: F811
-        location,  # noqa: F811
+        make_app,
+        location,
         doc,
         monkeypatch,
     ):
@@ -489,7 +489,7 @@ class TestAppConflict:
         labels = [item["label"] for item in app._menu_list.items[-1]["items"]]
         assert "Sales (copy)" in labels
 
-    async def test_plain_save_keeps_the_location(self, make_app, location):  # noqa: F811
+    async def test_plain_save_keeps_the_location(self, make_app, location):
         store = MemoryAssetStore()
         app = await make_app(store)
         model = store.create_asset(app._user_id, "Sales")

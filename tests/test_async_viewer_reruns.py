@@ -11,7 +11,7 @@ from panel.io.state import set_curdoc
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.util import _SteppedParamMethod
-from tests.test_async_viewer_subscriptions import COMPONENTS, FIRED, MARKERS, _subscribe
+from tests._helpers.async_viewer_subscriptions import COMPONENTS, FIRED, MARKERS, _subscribe
 
 GATE: dict[str, asyncio.Event] = {}
 

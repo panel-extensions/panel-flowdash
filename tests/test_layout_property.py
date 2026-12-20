@@ -28,10 +28,10 @@ from panel_flowdash.agent import DashboardOps
 from panel_flowdash.agent.ops import _tile_text
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.text_components import TEXT_COMPONENTS
+from tests._helpers.editor_auto_layout import EXTRA
+from tests._helpers.editors import COMPONENTS
 
 from ._seeds import seeds
-from .test_agent_ops import COMPONENTS
-from .test_editor_auto_layout import EXTRA
 
 os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 

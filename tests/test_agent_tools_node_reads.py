@@ -11,10 +11,9 @@ from pydantic_ai import Agent, FunctionToolset, RunContext
 from panel_flowdash import FlowDash
 from panel_flowdash.agent import DashboardOps, FlowDashDeps
 from panel_flowdash.agent.tools import _guarded
-
-from .test_agent_ops_node_reads import frame, needs
-from .test_agent_tools import COMPONENTS, scripted
-from .test_editor import FAILING_COMPONENTS
+from tests._helpers.agent import scripted
+from tests._helpers.components import FAILING_COMPONENTS
+from tests._helpers.editors import COMPONENTS, frame, needs
 
 
 def read_output(ctx: RunContext[FlowDashDeps], ref: str) -> str:

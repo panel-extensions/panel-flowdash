@@ -5,7 +5,6 @@ import json
 import pytest
 from panel_splitjs import HSplit
 
-from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.command_palette import SHORTCUTS
 from panel_flowdash.ui.split_view import (
     DEFAULT_SIZES,
@@ -16,16 +15,15 @@ from panel_flowdash.ui.split_view import (
     valid_sizes,
 )
 from panel_flowdash.ui.status_bar import select_on_canvas
-from tests.test_ui_command_palette import (
+from tests._helpers.command_palette import (
     _open,
-    app,  # noqa: F401
+    app as app,
 )
-from tests.test_ui_layout_tab import CHART, FILTER, MAP, ChartView, MapView, StateFilter
-
-
-@pytest.fixture
-def editor():
-    return FlowDash({MAP: MapView, CHART: ChartView, FILTER: StateFilter}, notifications=False)
+from tests._helpers.layout import (
+    CHART,
+    MAP,
+    filtered_editor as filtered_editor,
+)
 
 
 def _selected_tile(editor):
@@ -688,7 +686,7 @@ class TestCommandPalette:
             "keys": ["S"],
         } in (SHORTCUTS)
 
-    async def test_action_toggles_the_split(self, app):  # noqa: F811
+    async def test_action_toggles_the_split(self, app):
         _open(app, edit=True)
         controller = app._command_palette
         item = next(i for i in controller.items() if i["id"] == "action:split")
@@ -700,19 +698,19 @@ class TestCommandPalette:
         controller.run("action:split")
         assert (app._editor.mode, app._editor.split) == ("dashboard", False)
 
-    async def test_shortcut_does_nothing_in_view_mode(self, app):  # noqa: F811
+    async def test_shortcut_does_nothing_in_view_mode(self, app):
         _open(app)
         app._command_palette.run("shortcut:split")
         assert (app._editor.mode, app._editor.split) == ("wiring", False)
 
-    async def test_show_in_editor_keeps_the_split(self, app):  # noqa: F811
+    async def test_show_in_editor_keeps_the_split(self, app):
         _open(app)
         app._editor.param.update(mode="dashboard", split=True)
         app._show_in_editor("anything")
         assert (app._editor.mode, app._editor.split) == ("dashboard", True)
         assert app._editor.editable
 
-    async def test_show_in_editor_on_phone_switches_to_wiring_even_with_split(self, app):  # noqa: F811
+    async def test_show_in_editor_on_phone_switches_to_wiring_even_with_split(self, app):
         _open(app)
         app._editor.param.update(mode="dashboard", split=True)
         app._editor._on_phone_changed(True)

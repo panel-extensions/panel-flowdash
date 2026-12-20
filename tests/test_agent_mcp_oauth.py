@@ -25,7 +25,7 @@ from panel_flowdash.agent.mcp import build_mcp_toolset, build_mcp_toolsets
 from panel_flowdash.auth import Identity
 from panel_flowdash.mcp import MCP_CHECKS, MCPServerConfig, OAuthConfig, get_mcp_check
 from panel_flowdash.oauth import oauth_manager_for
-from tests.test_mcp_oauth import (  # noqa: F401
+from tests._helpers.mcp_oauth import (  # noqa: F401
     CLIENT_ID,
     FakeAuthorizationServer,
     LocalFakeOAuthServer,
@@ -173,7 +173,7 @@ class TestOAuthFastMCPIntegration:
 class TestOAuthChecksPerUser:
     @staticmethod
     def _config() -> MCPServerConfig:
-        from tests.test_agent_mcp import _CustomToolset
+        from tests._helpers.agent_mcp import _CustomToolset
 
         return MCPServerConfig(
             name="pages",

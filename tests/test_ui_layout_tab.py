@@ -1,12 +1,8 @@
 """Tests for the Layout tab: the layout panel, the tile handles and the status bar."""
 
 import panel as pn
-import param
 import pytest
-from panel.viewable import Viewer
 
-from panel_flowdash import register
-from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui import inspector
 from panel_flowdash.ui.status_bar import select_on_canvas
 from panel_flowdash.ui.tile_layout import (
@@ -18,42 +14,12 @@ from panel_flowdash.ui.tile_layout import (
     to_width,
     update_tile,
 )
-
-
-@register(
-    page=False, component=True, title="Map", min_size={"height": 200}, max_size={"height": 600}
+from tests._helpers.layout import (
+    CHART,
+    FILTER,
+    MAP,
+    filtered_editor as filtered_editor,
 )
-class MapView(Viewer):
-    """A view with height bounds."""
-
-    def __panel__(self):
-        return pn.pane.Markdown("map")
-
-
-@register(page=False, component=True, title="Chart")
-class ChartView(Viewer):
-    """A plain view."""
-
-    def __panel__(self):
-        return pn.pane.Markdown("chart")
-
-
-@register(page=False, component=True, sidebar=True, title="State Filter")
-class StateFilter(Viewer):
-    """A widget shown beside the dashboard rather than as a tile."""
-
-    state = param.String(default="TX")
-
-    def __panel__(self):
-        return pn.widgets.TextInput.from_param(self.param.state)
-
-
-MAP, CHART, FILTER = "Demo/map", "Demo/chart", "Demo/filter"
-
-
-@pytest.fixture
-def editor():
-    return FlowDash({MAP: MapView, CHART: ChartView, FILTER: StateFilter}, notifications=False)
 
 
 def _place(editor, *component_ids) -> list[str]:

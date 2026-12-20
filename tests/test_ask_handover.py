@@ -10,23 +10,10 @@ from pydantic_ai import Agent
 from pydantic_ai.messages import ModelRequest, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 
-from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.highlight import TILE_CLASSES
 from panel_flowdash.ui._material import Reveal
-
-from .test_exploration import _agent, _exploring, _open as _seeded
-from .test_explore_runner import _adding, _gated, _open, _until
-
-
-@pytest.fixture(autouse=True)
-def no_model(monkeypatch):
-    monkeypatch.delenv("FLOWDASH_AGENT_MODEL", raising=False)
-    monkeypatch.delenv("FLOWDASH_AGENT_MODELS", raising=False)
-
-
-@pytest.fixture
-def store():
-    return MemoryAssetStore()
+from tests._helpers.exploration import _agent, _exploring, _open as _seeded
+from tests._helpers.explore_runner import _adding, _gated, _open, _until
 
 
 def _nodes(editor):

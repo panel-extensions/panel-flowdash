@@ -12,8 +12,7 @@ import pytest
 
 from panel_flowdash.projection import EmbedAndProject, _vectors
 from panel_flowdash.queryable import Predicate
-
-from .test_views_vegalite import SpyQueryable
+from tests._helpers.views import SpyQueryable
 
 FRAME = pd.DataFrame({"category": list("ABCA"), "price": [5.0, 15.0, 25.0, 35.0]})
 

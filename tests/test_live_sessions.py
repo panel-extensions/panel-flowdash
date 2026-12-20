@@ -24,29 +24,11 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import AuthConfig
 from panel_flowdash.project import PROJECT_FILE
 from panel_flowdash.routing import navigate
+from tests._helpers.fakes import sign_in as sign_in
 
 ADMIN = "admin@example.com"
 KIM = "kim@example.com"
 INVITED = f"users:\n  access: invited\ngeneral:\n  admins: [auth:{ADMIN}]\n"
-
-
-@pytest.fixture
-def sign_in(monkeypatch):
-    """Sign in with Google: ``sign_in(email, **claims)`` returns the account's user info."""
-    monkeypatch.setattr(pn.config, "oauth_provider", "google")
-    monkeypatch.setattr(pn.config, "authorize_callback", None)
-    users._REFUSED.clear()
-    state: dict = {}
-    monkeypatch.setattr(type(pn.state), "user", property(lambda s: state.get("user")))
-    monkeypatch.setattr(type(pn.state), "user_info", property(lambda s: state.get("info")))
-
-    def signed_in(email, **claims):
-        state["user"] = email
-        state["info"] = {"email": email, "email_verified": True, **claims}
-        return state["info"]
-
-    yield signed_in
-    users._REFUSED.clear()
 
 
 @pytest.fixture

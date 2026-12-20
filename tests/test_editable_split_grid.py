@@ -1,15 +1,8 @@
 """Tests for the tile grid in Split, which shares the Layout tab's edit band."""
 
-import pytest
-
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.status_bar import select_on_canvas
-from tests.test_ui_layout_tab import CHART, MAP, ChartView, MapView
-
-
-@pytest.fixture
-def editor():
-    return FlowDash({MAP: MapView, CHART: ChartView}, notifications=False)
+from tests._helpers.layout import MAP, MapView, editor as editor
 
 
 def _band(editor):

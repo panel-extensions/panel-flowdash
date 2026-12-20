@@ -1,19 +1,16 @@
 """Tool nodes: binding arguments to inputs, approval per run, the audit log, caps and the cache."""
 
 import asyncio
-import getpass
 
 import numpy as np
 import pandas as pd
-import param
 import pytest
-from panel.viewable import Viewer
 
 pytest.importorskip("panel_agents")
 
 from panel_agents import ApprovalRule
 
-from panel_flowdash import register, tool_node
+from panel_flowdash import tool_node
 from panel_flowdash.ai import ModelEntry, UsageLedger
 from panel_flowdash.audit import AuditTrail
 from panel_flowdash.editor import FlowDash
@@ -29,37 +26,7 @@ from panel_flowdash.tool_node import (
     function_schema,
     register_tool,
 )
-
-ME = getpass.getuser()
-TOOL = "Tools/Tool"
-
-
-@register(
-    page=False, component=True, title="Genes", provides=[{"key": "rows", "type": "DataFrame"}]
-)
-class Genes(Viewer):
-    """Publishes a few genes, all of them or one subtype's."""
-
-    subtype = param.String(default="All")
-
-    @param.output(param.DataFrame)
-    @param.depends("subtype")
-    def rows(self):
-        df = pd.DataFrame({"gene": ["EGFR", "KRAS", "MET"], "kind": ["a", "b", "a"]})
-        return df if self.subtype == "All" else df[df.kind == self.subtype]
-
-    def __panel__(self):
-        return "genes"
-
-
-class Calls:
-    def __init__(self):
-        self.args = []
-
-    def count(self, data: pd.DataFrame, label: str = "n") -> pd.DataFrame:
-        """Count the rows of each kind."""
-        self.args.append({"data": data, "label": label})
-        return data.groupby("kind").size().rename(label).reset_index()
+from tests._helpers.tool_node import ME, TOOL, Calls, Genes, _service, _tools
 
 
 @pytest.fixture(autouse=True)
@@ -74,42 +41,6 @@ def clear_cache():
 @pytest.fixture
 def calls():
     return Calls()
-
-
-def _tools(calls, approval=False, **extra):
-    tools = {
-        "count": NodeTool(
-            "count",
-            calls.count,
-            "Count rows",
-            "Count the rows of each kind.",
-            function_schema(calls.count),
-            result="table",
-            approval=approval,
-        )
-    }
-    for name, func in extra.items():
-        tools[name] = NodeTool(name, func, name, "", function_schema(func))
-    return tools
-
-
-def _service(tools, audited=None, rules=(), asset="dash", trail=None, user=ME, **params):
-    trail = trail if trail is not None else AuditTrail()
-
-    def audit(kind, **fields):
-        entry = trail.record(kind, person=ME, asset={"id": asset}, **fields)
-        audited.append(entry)
-        return entry
-
-    return ToolService(
-        tools=tools,
-        approval_rules=lambda: list(rules),
-        user=user,
-        audit=audit if audited is not None else None,
-        history=trail.entries if audited is not None else None,
-        asset=lambda: asset,
-        **params,
-    )
 
 
 def _editor(service, **config):
@@ -776,8 +707,7 @@ def _mcp_app(store, monkeypatch, **mcp):
     fastmcp = pytest.importorskip("fastmcp")
     pytest.importorskip("pydantic_ai")
     from panel_flowdash.mcp import MCPServerConfig
-
-    from .test_agent_tools import _app
+    from tests._helpers.agent import _app
 
     posted = []
     server = fastmcp.FastMCP("slack")

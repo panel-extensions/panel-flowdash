@@ -371,7 +371,8 @@ class TestMarkup:
 
 @pytest.fixture
 def make_app(tmp_path):
-    from tests.test_navigation import FakeLocation, _create_project
+    from tests._helpers.fakes import FakeLocation
+    from tests._helpers.projects import _create_project
 
     _create_project(tmp_path)
     sys.path.insert(0, str(tmp_path))
@@ -435,7 +436,7 @@ class TestApp:
         assert not app._dialog_breaks.visible
 
     async def test_deleting_in_admin_assets_lists_what_else_uses_them(self, tmp_path):
-        from tests.test_admin_components_dashboards import _app, _section
+        from tests._helpers.admin import _app, _section
 
         app = _app(tmp_path, store=_project())
         view = _section(app, "assets")

@@ -23,8 +23,7 @@ from panel_agents import ApprovalPolicy, ApprovalRule, events as agent_events
 from pydantic_ai import Agent, ModelMessage, ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.exceptions import ApprovalRequired, CallDeferred, ModelRetry
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
-from pydantic_ai.tools import ToolDefinition
-from pydantic_ai.toolsets.abstract import AbstractToolset, ToolsetTool
+from pydantic_ai.toolsets.abstract import AbstractToolset
 
 from panel_flowdash.agent.mcp import (
     ResilientMCPToolset,
@@ -47,6 +46,7 @@ from panel_flowdash.mcp import (
 )
 from panel_flowdash.project import PROJECT_FILE, load_project
 from panel_flowdash.secret_store import KEY_ENV, encrypt_secret, fernet_key
+from tests._helpers.agent_mcp import _CustomToolset
 
 ME = getpass.getuser()
 
@@ -111,40 +111,6 @@ class _FailingToolset(AbstractToolset):
 
     async def call_tool(self, name, tool_args, ctx, tool):
         raise RuntimeError("call_tool exploded")
-
-
-class _CustomToolset(AbstractToolset):
-    """In-memory toolset for testing tool name filtering and control-flow exceptions."""
-
-    def __init__(self, names: list[str], exc: BaseException | None = None):
-        self._names = names
-        self._exc = exc
-
-    @property
-    def id(self) -> str | None:
-        return "custom"
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *args):
-        return None
-
-    async def get_tools(self, ctx):
-        return {
-            name: ToolsetTool(
-                toolset=self,
-                tool_def=ToolDefinition(name=name, description=f"desc:{name}"),
-                max_retries=1,
-                args_validator=None,  # type: ignore[arg-type]
-            )
-            for name in self._names
-        }
-
-    async def call_tool(self, name, tool_args, ctx, tool):
-        if self._exc is not None:
-            raise self._exc
-        return f"ok:{name}"
 
 
 def _free_port() -> int:

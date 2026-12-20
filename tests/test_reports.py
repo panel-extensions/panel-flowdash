@@ -44,8 +44,9 @@ from panel_flowdash.ui.create_copy_dialog import build_create_copy_dialog
 from panel_flowdash.ui.launcher import Launcher, parse_dashboard_file
 from panel_flowdash.ui.report_view import ReportView
 from panel_flowdash.ui.reports import REPORTS_SECTION_ID
-from tests.test_asset_store import _PRE_SETTINGS_SCHEMA
-from tests.test_navigation import FakeLocation, _create_project
+from tests._helpers.fakes import FakeLocation
+from tests._helpers.projects import _create_project
+from tests._helpers.schemas import _PRE_SETTINGS_SCHEMA
 
 SELECTOR = "Analytics/selector"
 CHART = "Analytics/chart"

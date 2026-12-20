@@ -4,8 +4,9 @@ import panel as pn
 
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
-from tests.test_dashboard_fullscreen import _open, app  # noqa: F401
-from tests.test_editor import COMPONENTS, SELECTOR
+from tests._helpers.command_palette import app as app
+from tests._helpers.components import COMPONENTS, SELECTOR
+from tests._helpers.fullscreen import _open
 
 
 @register(page=False, component=True, sidebar=True, title="Side")
@@ -51,7 +52,7 @@ class TestWithoutControlsBar:
         editor.fullscreen = False
         assert editor._view_controls.controls == []
 
-    async def test_app_moves_the_controls_out_of_its_sidebar_while_presenting(self, app):  # noqa: F811
+    async def test_app_moves_the_controls_out_of_its_sidebar_while_presenting(self, app):
         _open(app)
         editor = app._editor
         sidebar = [pn.pane.Markdown("control")]
@@ -66,16 +67,16 @@ class TestWithoutControlsBar:
 
 
 class TestKioskQuery:
-    async def test_kiosk_link_keeps_the_other_parameters(self, app):  # noqa: F811
+    async def test_kiosk_link_keeps_the_other_parameters(self, app):
         _open(app, "?theme=dark&kiosk=1&lang=de")
         assert app._editor.fullscreen
         assert pn.state.location.search == "?theme=dark&kiosk=1&lang=de"
 
-    async def test_leaving_kiosk_drops_only_the_kiosk_parameter(self, app):  # noqa: F811
+    async def test_leaving_kiosk_drops_only_the_kiosk_parameter(self, app):
         _open(app, "?theme=dark&kiosk=1")
         app._editor._fullscreen.active = False
         assert pn.state.location.search == "?theme=dark"
 
-    async def test_a_kiosk_value_other_than_1_is_not_kiosk(self, app):  # noqa: F811
+    async def test_a_kiosk_value_other_than_1_is_not_kiosk(self, app):
         _open(app, "?kiosk=10")
         assert not app._editor.fullscreen

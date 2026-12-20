@@ -12,9 +12,9 @@ from pydantic_ai import Agent
 
 from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
 from panel_flowdash.auth import resolve_identity
+from tests._helpers.agent import scripted
+from tests._helpers.ui.shell import _serve_app, _store_with
 
-from ..test_agent_tools import scripted
-from .test_ui_shell import _serve_app, _store_with
 from .util import AGENT_RUN_TIMEOUT, open_assistant
 
 pytest.importorskip("playwright")

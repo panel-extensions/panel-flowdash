@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from panel_flowdash import FlowDash, MemoryAssetStore, register
+from panel_flowdash import FlowDash, MemoryAssetStore
 from panel_flowdash.agent import (
     FORMAT_VERSION,
     DashboardYAMLError,
@@ -23,6 +23,7 @@ from panel_flowdash.agent.yaml_format import has_own_name, node_names
 from panel_flowdash.asset_store import MODEL_VERSION, AssetEdge, AssetItem
 from panel_flowdash.editor import RESTRICTED_COMPONENT_ID
 from panel_flowdash.port_types import port_types_compatible
+from tests._helpers.yaml_components import _editor, _errors
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
 WIND = EXAMPLES / "wind_energy"
@@ -61,10 +62,6 @@ def _catalog(editor):
         "controls": [cid for cid, e in entries.items() if e.metadata.sidebar],
         "singletons": [cid for cid, e in entries.items() if e.metadata.singleton],
     }
-
-
-def _errors(issues):
-    return [str(i) for i in issues if i.severity == "error"]
 
 
 @pytest.mark.parametrize("seed", SEEDS, ids=lambda p: p.stem)
@@ -139,41 +136,6 @@ def test_every_example_project_round_trips(project, monkeypatch):
         for name in list(sys.modules):
             if name.split(".")[0] in SECTIONS:
                 del sys.modules[name]
-
-
-@register(page=False, component=True, title="Number", provides=[{"key": "value", "type": "int"}])
-def number(config):
-    return "number"
-
-
-@register(
-    page=False,
-    component=True,
-    title="Label",
-    provides=[{"key": "text", "type": "str"}],
-    requires=[{"key": "value", "type": "int", "required": True}],
-)
-def label(config):
-    return "label"
-
-
-@register(page=False, component=True, title="Restricted", provides=[{"key": "out"}])
-def restricted(config):
-    return "restricted"
-
-
-COMPONENTS = {"T/number": number, "T/label": label, "T/restricted": restricted}
-
-
-def _editor(allowed=True, **params):
-    return FlowDash(
-        components=COMPONENTS,
-        include_builtin_components=False,
-        notifications=False,
-        user="alice",
-        authorize_component=lambda entry: allowed or entry.app_id != "T/restricted",
-        **params,
-    )
 
 
 class TestNames:

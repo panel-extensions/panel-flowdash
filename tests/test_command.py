@@ -18,31 +18,13 @@ from panel_flowdash.editor import FlowDash
 from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.registry import RegistryEntry
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
+from tests._helpers.projects import _create_project as create_project
 
 
 def _create_project(tmp_path: Path):
     """Create a minimal project structure with components."""
+    create_project(tmp_path)
     section = tmp_path / "Analytics"
-    section.mkdir()
-    (section / "__init__.py").write_text("")
-    (section / "selector.py").write_text(
-        "from panel_flowdash import register\n\n"
-        "@register(page=False, component=True, provides=['company'])\n"
-        "def app(config):\n"
-        "    return 'selector'\n"
-    )
-    (section / "chart.py").write_text(
-        "from panel_flowdash import register\n\n"
-        "@register(page=False, component=True, requires=['company'])\n"
-        "def app(config):\n"
-        "    return 'chart'\n"
-    )
-    (section / "page.py").write_text(
-        "from panel_flowdash import register\n\n"
-        "@register(page=True, title='Overview')\n"
-        "def app():\n"
-        "    return 'page content'\n"
-    )
     (section / "restricted.py").write_text(
         "from panel_flowdash import register\n\n"
         "@register(page=True, title='Restricted', allow_groups=['finance'],"

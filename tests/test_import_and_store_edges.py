@@ -5,18 +5,18 @@ import pytest
 from panel_flowdash import MemoryAssetStore
 from panel_flowdash.asset_store import AssetItem, AssetModel
 from panel_flowdash.auth import Permission
-from tests.test_import_restricted_components import (  # noqa: F401
+from tests._helpers.import_restricted_components import (
     SECRET,
     _edges,
     _items,
     _loaded,
-    store,
+    store as store,
 )
-from tests.test_roles_enforcement import BOB, _app, location  # noqa: F401
+from tests._helpers.roles import BOB, _app
 
 
 class TestDuplicateIds:
-    def test_a_repeated_id_cannot_unplace_a_restored_restricted_item(self, store):  # noqa: F811
+    def test_a_repeated_id_cannot_unplace_a_restored_restricted_item(self, store):
         editor, did = _loaded(store)
         editor.import_dashboard(
             {
@@ -33,7 +33,7 @@ class TestDuplicateIds:
         assert _items(saved) == [("r1", "T/restricted", SECRET), ("o1", "T/open", {})]
         assert _edges(saved) == [("r1", "o1")]
 
-    def test_only_the_first_of_repeated_ids_is_imported(self, store):  # noqa: F811
+    def test_only_the_first_of_repeated_ids_is_imported(self, store):
         editor, _ = _loaded(store, allowed=True)
         editor.import_dashboard(
             {
@@ -48,14 +48,14 @@ class TestDuplicateIds:
 
 
 class TestUnknownComponents:
-    def test_imports_keep_unknown_components_by_default(self, store):  # noqa: F811
+    def test_imports_keep_unknown_components_by_default(self, store):
         editor, _ = _loaded(store, allowed=True)
         editor.import_dashboard(
             {"items": [{"instance_id": "x1", "component_id": "Other/secret"}], "edges": []}
         )
         assert _items(editor.to_model()) == [("x1", "Other/secret", {})]
 
-    def test_a_new_item_of_an_unknown_component_is_left_out(self, store):  # noqa: F811
+    def test_a_new_item_of_an_unknown_component_is_left_out(self, store):
         editor, _ = _loaded(store, allowed=True)
         editor.import_unknown_components = False
         editor.import_dashboard(
@@ -73,7 +73,7 @@ class TestUnknownComponents:
         assert _items(model) == [("o2", "T/open", {})]
         assert model.edges == []
 
-    def test_a_stored_item_of_an_unknown_component_keeps_its_stored_config(self, store):  # noqa: F811
+    def test_a_stored_item_of_an_unknown_component_keeps_its_stored_config(self, store):
         model = store._all_assets()[0]
         model = store._load_any(model.asset_id)
         model.items[0].component_id = "Other/secret"
@@ -110,7 +110,7 @@ class TestCallerChosenIds:
         assert not seeded.guessable_id(created.asset_id)
         assert seeded.guessable_id("wind-data-quality")
 
-    async def test_denied_page_does_not_name_the_owner_of_a_chosen_id(self, seeded, location):  # noqa: F811
+    async def test_denied_page_does_not_name_the_owner_of_a_chosen_id(self, seeded, location):
         app = _app(seeded, BOB)
         denied = app._missing_dashboard_view("wind-data-quality")
         missing = app._missing_dashboard_view("no-such-dashboard")
@@ -119,7 +119,7 @@ class TestCallerChosenIds:
 
 
 class TestRepeatedIdsOnLoad:
-    def _load(self, store, items):  # noqa: F811
+    def _load(self, store, items):
         model = store._load_any(store._all_assets()[0].asset_id)
         model.items = [AssetItem(**item) for item in items]
         model.edges = []
@@ -133,7 +133,7 @@ class TestRepeatedIdsOnLoad:
     def _nodes(self, editor):
         return [node["id"] for node in editor._flow.nodes]
 
-    def test_a_valid_and_a_missing_item_under_one_id_load_once(self, store, caplog):  # noqa: F811
+    def test_a_valid_and_a_missing_item_under_one_id_load_once(self, store, caplog):
         editor, did = self._load(
             store,
             [
@@ -147,7 +147,7 @@ class TestRepeatedIdsOnLoad:
         editor.save()
         assert _items(store._load_any(did)) == [("a", "T/open", {})]
 
-    def test_two_missing_items_under_one_id_give_one_placeholder(self, store):  # noqa: F811
+    def test_two_missing_items_under_one_id_give_one_placeholder(self, store):
         editor, did = self._load(
             store,
             [

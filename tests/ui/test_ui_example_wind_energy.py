@@ -4,7 +4,6 @@ import importlib.util
 import os
 import re
 import sys
-from pathlib import Path
 
 import panel as pn
 import pytest
@@ -15,6 +14,7 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.auto_layout import TILE_GUTTER
 from panel_flowdash.registry import build_registry
+from tests._helpers.ui.wind_energy import EXAMPLE, EXAMPLE_LOAD_TIMEOUT
 
 from .util import (
     goto_served,
@@ -27,13 +27,9 @@ from .util import (
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
-EXAMPLE = Path(__file__).parents[2] / "examples" / "wind_energy"
+
 SECTIONS = {"Sources", "Controls", "Transforms", "Views", "Explore"}
 
-# The example's dashboards draw maps and charts of 72,000 turbines. The server
-# has them ready in a second or two, but the browser takes over 20 s to render
-# them on a busy Windows runner.
-EXAMPLE_LOAD_TIMEOUT = 45000
 
 pytestmark = [
     pytest.mark.ui,

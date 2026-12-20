@@ -2,11 +2,14 @@
 
 import pytest
 
-from tests.test_ui_view_header import _open_with_picker, make_app  # noqa: F401
+from tests._helpers.view_header import (
+    _open_with_picker,
+    make_app as make_app,
+)
 
 
 @pytest.mark.parametrize("was_open", [True, False])
-async def test_leaving_full_screen_restores_the_page_sidebar(make_app, was_open):  # noqa: F811
+async def test_leaving_full_screen_restores_the_page_sidebar(make_app, was_open):
     app = await make_app(editor_options={"controls_bar": False})
     _open_with_picker(app)
     views = list(app._editor.sidebar)
@@ -22,7 +25,7 @@ async def test_leaving_full_screen_restores_the_page_sidebar(make_app, was_open)
     assert app._page.sidebar_open is was_open
 
 
-async def test_new_sidebar_views_keep_a_collapsed_sidebar_collapsed(make_app):  # noqa: F811
+async def test_new_sidebar_views_keep_a_collapsed_sidebar_collapsed(make_app):
     app = await make_app(editor_options={"controls_bar": False})
     _open_with_picker(app)
     app._page.sidebar_open = False

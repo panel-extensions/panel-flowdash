@@ -10,7 +10,7 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import AssetEdge
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
-from tests.test_editor import CHART, COMPONENTS, SHOUTER
+from tests._helpers.components import CHART, COMPONENTS, SHOUTER
 
 from .util import DASHBOARD_LOAD_TIMEOUT
 

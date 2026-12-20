@@ -12,7 +12,6 @@ from panel.tests.util import wait_until
 pytest.importorskip("pydantic_ai")
 
 from pydantic_ai import Agent
-from pydantic_ai.models.function import FunctionModel
 
 from panel_flowdash import DataAction, DataChip, MemoryAssetStore, register
 from panel_flowdash.agent.assistant import create_explore_agent
@@ -25,6 +24,7 @@ from panel_flowdash.component_library import normalize_components
 from panel_flowdash.home import chat_scope
 from panel_flowdash.ui.chat_page import READING_WIDTH
 from panel_flowdash.ui.tokens import GUTTER
+from tests._helpers.ui.shell import _model
 
 from .util import (
     DASHBOARD_LOAD_TIMEOUT,
@@ -48,13 +48,6 @@ def note(config):
 COMPONENTS = {"Test/note": note}
 
 CHIPS = [DataChip("duckdb:turbines", "turbines", "Wind"), DataChip("csv:prices", "prices")]
-
-
-def _model():
-    async def stream(messages, info):
-        yield "There are 12 turbines."
-
-    return FunctionModel(stream_function=stream, model_name="answering")
 
 
 def _suggest(chips):

@@ -50,6 +50,7 @@ from panel_flowdash.project import PROJECT_FILE, Project, ProjectError, load_pro
 from panel_flowdash.project_archive import apply_import, export_project, plan_import, strip_secrets
 from panel_flowdash.registry import PanelAppMetadata, RegistryEntry
 from panel_flowdash.secret_store import KEY_ENV, encrypt_secret, fernet_key
+from tests._helpers.fakes import http_request as _http_request
 
 
 @pytest.fixture(autouse=True)
@@ -83,23 +84,6 @@ def _page_entry(app_id: str, *, allow_groups=()):
         page_path=f"/{app_id}",
         module_name=app_id.replace("/", "."),
         metadata=PanelAppMetadata(page=True, component=False, allow_groups=list(allow_groups)),
-    )
-
-
-def _http_request(peer: str | None, headers=None, family=socket.AF_INET):
-    context = SimpleNamespace(
-        address=(peer, 50000) if peer else "/tmp/flowdash.sock",
-        address_family=family if peer else getattr(socket, "AF_UNIX", -1),
-    )
-    return SimpleNamespace(
-        arguments={},
-        cookies={},
-        headers=dict(headers or {}),
-        connection=SimpleNamespace(context=context),
-        protocol="http",
-        host="127.0.0.1:5006",
-        path="/",
-        uri="/",
     )
 
 

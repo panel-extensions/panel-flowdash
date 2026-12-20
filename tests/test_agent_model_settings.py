@@ -9,9 +9,12 @@ from pydantic_ai.models.function import FunctionModel
 
 from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.assistant import create_agent
-
-from .test_agent_tools import _app
-from .test_serve_config import _serve, _write_init, project  # noqa: F401
+from tests._helpers.agent import _app
+from tests._helpers.projects import (
+    _serve,
+    _write_init,
+    project as project,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -66,6 +69,6 @@ async def test_agent_model_settings_apply_to_a_projects_own_agent(monkeypatch):
     assert seen[0]["temperature"] == 0.5
 
 
-def test_agent_model_settings_can_be_set_in_the_project(project, monkeypatch):  # noqa: F811
+def test_agent_model_settings_can_be_set_in_the_project(project, monkeypatch):
     _write_init(project, 'agent_model_settings = {"temperature": 0}\n')
     assert _serve(project, monkeypatch)["routes"]["agent_model_settings"] == {"temperature": 0}

@@ -10,10 +10,10 @@ expect = pytest.importorskip("playwright.sync_api").expect
 from pydantic_ai import Agent
 
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
+from tests._helpers.agent import scripted
+from tests._helpers.ui.editor_split_mode import _editor
+from tests._helpers.ui.shell import _serve_app, _store_with
 
-from ..test_agent_tools import scripted
-from .test_ui_editor_split_mode import _editor
-from .test_ui_shell import _serve_app, _store_with
 from .util import open_assistant, serve_component
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]

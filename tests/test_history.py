@@ -31,9 +31,9 @@ from panel_flowdash.history import (
 )
 from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.turns import agent_edits
+from tests._helpers.editors import _editor as _agent_ops_editor
 
 from ._seeds import seeds
-from .test_agent_ops import _editor as _agent_ops_editor
 
 
 def _editor(store=None, **params):

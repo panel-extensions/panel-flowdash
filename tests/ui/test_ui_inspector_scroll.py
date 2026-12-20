@@ -9,8 +9,8 @@ from panel_agents import RunState, events as ev
 
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
-from tests.test_code_panel import make_editor
-from tests.ui.test_ui_report import DOC as REPORT_DOC, REPORT as REPORT_BLOCK
+from tests._helpers.code_panel import make_editor
+from tests._helpers.ui.report import DOC as REPORT_DOC, REPORT as REPORT_BLOCK
 from tests.ui.util import in_session, serve_component, stable_boxes
 
 pytest.importorskip("playwright")

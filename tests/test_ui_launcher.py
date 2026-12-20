@@ -5,7 +5,6 @@ import sys
 from datetime import UTC, datetime, timedelta
 
 import panel as pn
-import param
 import pytest
 
 from panel_flowdash import register
@@ -40,13 +39,9 @@ from panel_flowdash.ui.launcher import (
     thumbnail_tiles,
     unique_title,
 )
+from tests._helpers.fakes import FakeLocation
 
 NOW = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
-
-
-class FakeLocation(param.Parameterized):
-    pathname = param.String(default="/")
-    search = param.String(default="")
 
 
 def _create_project(tmp_path):

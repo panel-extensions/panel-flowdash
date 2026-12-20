@@ -31,9 +31,10 @@ from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.ui.chat_page import READING_WIDTH
 from panel_flowdash.ui.chats import CHATS_SECTION_ID
 from panel_flowdash.ui.launcher import Launcher, parse_dashboard_file
-from tests.test_admin_components_dashboards import ME, _app, _section, sections  # noqa: F401
-from tests.test_asset_store import _PRE_SETTINGS_SCHEMA
-from tests.test_navigation import FakeLocation, _create_project
+from tests._helpers.admin import _app, _section
+from tests._helpers.fakes import FakeLocation
+from tests._helpers.projects import _create_project
+from tests._helpers.schemas import _PRE_SETTINGS_SCHEMA
 
 
 def _identity(user, *, groups=()):
@@ -379,7 +380,7 @@ class TestApp:
 
 
 class TestAdmin:
-    def test_dashboards_admin_hides_chats_until_asked(self, sections, tmp_path):  # noqa: F811
+    def test_dashboards_admin_hides_chats_until_asked(self, sections, tmp_path):
         store = MemoryAssetStore()
         dash = store.create_asset("ana", "Fleet")
         chat = store.create_asset("ana", "Q", kind=CHAT_KIND)
@@ -392,7 +393,7 @@ class TestAdmin:
         assert view._menu_items(row) == []
         assert view.duplicate(chat.asset_id) is None
 
-    def test_bulk_sharing_skips_chats(self, sections, tmp_path):  # noqa: F811
+    def test_bulk_sharing_skips_chats(self, sections, tmp_path):
         store = MemoryAssetStore()
         chat = store.create_asset("ana", "Q", kind=CHAT_KIND)
         app = _app(tmp_path, store=store)

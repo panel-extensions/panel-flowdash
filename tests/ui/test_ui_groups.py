@@ -9,7 +9,7 @@ from panel.tests.util import wait_until
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.groups import group_node_id
-from tests.test_ui_inspector import ROWS, TABLE, TABLE_COMPONENTS
+from tests._helpers.tables import ROWS, TABLE, TABLE_COMPONENTS
 from tests.ui.util import serve_component, stable_box
 
 pytest.importorskip("playwright")

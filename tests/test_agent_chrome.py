@@ -14,8 +14,7 @@ from panel_flowdash.agent.assistant import create_agent, create_explore_agent
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND
 from panel_flowdash.ui.chat_steps import AnswerChat
-
-from .test_agent_tools import _app, scripted
+from tests._helpers.agent import _app, scripted
 
 
 @pytest.fixture

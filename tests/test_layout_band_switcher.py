@@ -15,12 +15,7 @@ from panel_flowdash.ui.tile_bands import (
     band_summary,
     base_band,
 )
-from tests.test_ui_layout_tab import CHART, MAP, ChartView, MapView
-
-
-@pytest.fixture
-def editor():
-    return FlowDash({MAP: MapView, CHART: ChartView}, notifications=False)
+from tests._helpers.layout import CHART, MAP, MapView, editor as editor
 
 
 def _layout_tab(editor):

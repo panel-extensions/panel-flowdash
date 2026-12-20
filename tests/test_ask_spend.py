@@ -248,7 +248,7 @@ async def test_the_audit_log_and_the_ledger_count_the_same_explore_calls(tmp_pat
 
 
 async def test_an_explore_agent_from_the_host_s_factory_is_capped(tmp_path, monkeypatch):
-    from tests.test_agent_factory import Factory
+    from tests._helpers.agent import Factory
 
     factory = Factory(create_explore_agent)
     ai = "ai:\n  models:\n    - id: test:main\n      monthly_limit: 1\n"

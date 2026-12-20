@@ -32,8 +32,7 @@ from panel_flowdash.agent.steps import (
     unresolved_failures,
 )
 from panel_flowdash.agent.tools import FlowDashDeps
-
-from .test_agent_tools import ops, store  # noqa: F401
+from tests._helpers.agent import ops as ops
 
 
 def test_a_refusal_is_read_from_its_prefix():
@@ -280,7 +279,7 @@ def test_the_failure_instructions_name_the_steps():
     assert len(text.splitlines()) == 2
 
 
-async def test_the_agent_is_told_of_steps_that_were_refused_or_failed(ops):  # noqa: F811
+async def test_the_agent_is_told_of_steps_that_were_refused_or_failed(ops):
     seen = []
 
     def model(messages, info):

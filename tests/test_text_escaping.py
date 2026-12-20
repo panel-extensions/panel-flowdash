@@ -24,18 +24,10 @@ from panel_flowdash.ui.text import code_block, escape_markdown, text_alert, text
 from panel_flowdash.ui.tile_layout import OffGrid
 from panel_flowdash.ui.waiting import WaitingPlaceholder
 from panel_flowdash.util import notify
+from tests._helpers.escaping import _inner_html
 
 PAYLOAD = "Q3 <img src=x onerror=\"document.title='pwned'\"> *draft*"
 ENTITY_PAYLOAD = "&lt;img src=x onerror=alert(1)&gt;"
-
-
-def _inner_html(pane) -> str:
-    """The HTML the browser inserts for *pane*, after the one decode its model applies."""
-    if isinstance(pane, pn.ui.Alert):
-        sent = pane._process_param_change({"object": pane.object})["object"]
-    else:
-        sent = pane._transform_object(pane.object)["object"]
-    return html.unescape(sent)
 
 
 def _panes(viewable):

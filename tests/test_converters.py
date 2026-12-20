@@ -6,7 +6,6 @@ import pytest
 from panel.viewable import Viewer
 
 from panel_flowdash import (
-    ComponentSpec,
     DataflowGraph,
     InputPort,
     OutputPort,
@@ -19,6 +18,7 @@ from panel_flowdash.asset_store import AssetEdge, AssetItem, AssetModel, MemoryA
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.port_types import _CONVERTERS, conversion_targets, single_number
 from panel_flowdash.transforms import parse_transform, summarize_transform
+from tests._helpers.components import make_spec
 
 
 class Lazy:
@@ -71,19 +71,6 @@ register_converter("test.Plan", "test.Rows", lambda plan: plan)
 register_converter("test.Plan", "test.Staged", lambda plan: plan)
 register_converter("test.Rows", "DataFrame", lambda rows: rows)
 register_converter("test.Staged", "Queryable", lambda staged: staged)
-
-
-def make_spec(component_id, inputs=None, outputs=None):
-    return ComponentSpec(
-        component_id=component_id,
-        title=component_id,
-        description=None,
-        icon=None,
-        tags=[],
-        outputs=outputs or [],
-        inputs=inputs or [],
-        default_size=None,
-    )
 
 
 def _graph(target_type, instance=None):

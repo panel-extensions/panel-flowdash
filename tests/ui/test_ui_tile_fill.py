@@ -8,6 +8,7 @@ from panel.viewable import Viewer
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.tile_layout import update_tile
+from tests._helpers.ui.tile_fill import CHART, FIXED, SPEC, ContainerChart
 
 from .util import serve_component
 
@@ -15,30 +16,12 @@ pytest.importorskip("playwright")
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
-SPEC = {
-    "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
-    "data": {"values": [{"x": "A", "y": 3}, {"x": "B", "y": 5}, {"x": "C", "y": 2}]},
-    "mark": "bar",
-    "encoding": {
-        "x": {"field": "x", "type": "nominal"},
-        "y": {"field": "y", "type": "quantitative"},
-    },
-}
-
-
-@register(component=True, page=False, title="Container chart")
-class ContainerChart(Viewer):
-    def __panel__(self):
-        return pn.pane.Vega({**SPEC, "width": "container", "height": "container"})
-
 
 @register(component=True, page=False, title="Fixed chart")
 class FixedChart(Viewer):
     def __panel__(self):
         return pn.pane.Vega({**SPEC, "width": 200, "height": 150})
 
-
-CHART, FIXED = "Demo/container_chart", "Demo/fixed_chart"
 
 # The space a tile keeps around its view: the body's margins, the header
 # above it and Vega's padding and axes inside the chart.

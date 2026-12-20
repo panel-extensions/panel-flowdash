@@ -3,8 +3,11 @@
 import pytest
 
 from panel_flowdash.ui.input_rows import InputRows, IssueList
-
-from .test_input_literals import _inspect, _placed, editor  # noqa: F401
+from tests._helpers.input_literals import (
+    _inspect,
+    _placed,
+    editor as editor,
+)
 
 WIRED = {"name": "a", "label": "A", "wired": True, "origin": "", "summary": "", "ignored": None}
 FREE = {"name": "b", "label": "B", "wired": False, "optional": True, "editor": 0, "set": False}
@@ -108,7 +111,7 @@ def test_the_bundle_leaves_react_and_material_ui_out(cls):
 
 
 class TestInspectorRows:
-    async def test_the_rows_hold_the_wiring_and_the_value_fields(self, editor):  # noqa: F811
+    async def test_the_rows_hold_the_wiring_and_the_value_fields(self, editor):
         num, show = _placed(editor)
         editor.connect(num, "value", show, "value")
         inspector = await _inspect(editor, show)
@@ -121,7 +124,7 @@ class TestInspectorRows:
         assert edited == list(range(len(inspector._inputs.editors))) and edited
         assert inspector._inputs.connected == f"1 of {len(rows)} connected"
 
-    async def test_a_row_selects_its_connection_or_its_source(self, editor):  # noqa: F811
+    async def test_a_row_selects_its_connection_or_its_source(self, editor):
         num, show = _placed(editor)
         editor.connect(num, "value", show, "value")
         inspector = await _inspect(editor, show)
@@ -134,7 +137,7 @@ class TestInspectorRows:
         inspector._inputs._handle_msg({"type": "source", "name": "value"})
         assert inspector._shown == ("node", num)
 
-    async def test_a_forged_row_does_not_disconnect_an_input(self, editor):  # noqa: F811
+    async def test_a_forged_row_does_not_disconnect_an_input(self, editor):
         num, show = _placed(editor)
         editor.connect(num, "value", show, "value")
         inspector = await _inspect(editor, show)
@@ -145,7 +148,7 @@ class TestInspectorRows:
 
         assert len(editor._edge_id_map) == 1
 
-    async def test_clearing_a_value_updates_its_row(self, editor):  # noqa: F811
+    async def test_clearing_a_value_updates_its_row(self, editor):
         _, show = _placed(editor)
         inspector = await _inspect(editor, show)
         inspector._literal_editors["value"]._holder.value = 30
@@ -158,7 +161,7 @@ class TestInspectorRows:
         row = next(r for r in inspector._inputs.rows if r["name"] == "value")
         assert not row["set"] and not row["caption"].startswith("Set here")
 
-    async def test_a_field_stays_while_another_input_is_wired(self, editor):  # noqa: F811
+    async def test_a_field_stays_while_another_input_is_wired(self, editor):
         num, show = _placed(editor)
         inspector = await _inspect(editor, show)
         fields = dict(inspector._literal_editors)

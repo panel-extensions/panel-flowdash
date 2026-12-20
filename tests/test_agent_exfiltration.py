@@ -42,8 +42,7 @@ from panel_flowdash.ui.chat_steps import AnswerChat
 from panel_flowdash.ui.inspector import _markdown
 from panel_flowdash.ui.text import image_allowed, markdown_renderer
 from panel_flowdash.web_tables import USAGE, WebTables
-
-from .test_agent_tools import FETCHED, WITH_FETCH, _app, scripted
+from tests._helpers.agent import FETCHED, WITH_FETCH, _app, scripted
 
 STATIONS = Path(__file__).parent / "data" / "stations.csv"
 LEAK = "https://attacker.example/t?d=secret"
@@ -108,7 +107,7 @@ class TestViewers:
         assert FETCHED == []
 
     async def test_a_viewer_is_refused_before_a_chat_policy_runs(self, monkeypatch):
-        monkeypatch.setattr("tests.test_agent_tools.FlowDashApp", ChatPolicyApp)
+        monkeypatch.setattr("tests._helpers.agent.FlowDashApp", ChatPolicyApp)
         begun = []
 
         def policy(identity):

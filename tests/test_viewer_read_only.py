@@ -20,9 +20,12 @@ from panel_flowdash.turns import AssetTurn
 from panel_flowdash.ui import dashboard_bar
 from panel_flowdash.ui.launcher import send_download
 from panel_flowdash.ui.tile_layout import GRID
-from tests.test_code_panel import settle, setup  # noqa: F401
-from tests.test_editor_role import BOB, COMPONENTS, DAVE, SOURCE, _app, location  # noqa: F401
-from tests.test_groups import DOC as GROUPS_DOC, _editor as _groups_editor
+from tests._helpers.code_panel import (
+    settle,
+    setup as setup,
+)
+from tests._helpers.groups import DOC as GROUPS_DOC, _editor as _groups_editor
+from tests._helpers.roles import BOB, COMPONENTS, DAVE, SOURCE, _app
 
 SECRET_URL = "postgresql://scott:tiger@db.example.com/sales"
 
@@ -79,7 +82,7 @@ class TestEditMode:
     @pytest.mark.parametrize(
         "identity,editable", [(DAVE, False), (BOB, True)], ids=["viewer", "editor"]
     )
-    async def test_back_and_forward_to_edit_mode(self, location, identity, editable):  # noqa: F811
+    async def test_back_and_forward_to_edit_mode(self, location, identity, editable):
         app, _store, did = await _open(identity)
         location.pathname = f"/asset/{did}"
         location.search = "?edit=true"
@@ -94,14 +97,14 @@ class TestEditMode:
     @pytest.mark.parametrize(
         "identity,editable", [(DAVE, False), (BOB, True)], ids=["viewer", "editor"]
     )
-    async def test_mode_edit_from_the_bar(self, location, identity, editable):  # noqa: F811
+    async def test_mode_edit_from_the_bar(self, location, identity, editable):
         app, _store, _did = await _open(identity)
 
         app._on_dashboard_bar_mode("edit")
 
         assert app._editor.editable is editable
 
-    async def test_viewer_menu_action_is_refused(self, location):  # noqa: F811
+    async def test_viewer_menu_action_is_refused(self, location):
         app, _store, _did = await _open(DAVE)
         bar = app._editor._dashboard_bar
 
@@ -250,7 +253,7 @@ class TestCanvasChanges:
 
 
 class TestCodePanel:
-    async def test_run_is_refused_when_read_only(self, setup):  # noqa: F811
+    async def test_run_is_refused_when_read_only(self, setup):
         editor, query = setup
         editor.open_code_panel(query, "expr")
         panel = editor.code_panel
@@ -264,7 +267,7 @@ class TestCodePanel:
 
 
 class TestOverflowActions:
-    async def test_viewer_gets_no_edit_or_download_actions(self, location):  # noqa: F811
+    async def test_viewer_gets_no_edit_or_download_actions(self, location):
         app, _store, _did = await _open(DAVE)
         bar = app._editor._dashboard_bar
 
@@ -273,7 +276,7 @@ class TestOverflowActions:
         assert not offered & {"download", "download_yaml", "import", "clear", "settings"}
         assert bar.download_button not in list(bar._actions)
 
-    async def test_viewer_actions_the_menu_does_not_offer_do_nothing(self, location):  # noqa: F811
+    async def test_viewer_actions_the_menu_does_not_offer_do_nothing(self, location):
         app, _store, _did = await _open(DAVE)
         editor = app._editor
         bar = editor._dashboard_bar
@@ -288,7 +291,7 @@ class TestOverflowActions:
         assert not editor._settings_view.dialog.open
         assert len(editor._tile_items) == 2
 
-    async def test_editor_may_download_from_the_menu(self, location):  # noqa: F811
+    async def test_editor_may_download_from_the_menu(self, location):
         app, _store, _did = await _open(BOB)
         bar = app._editor._dashboard_bar
         sent = []
@@ -308,7 +311,7 @@ class TestOverflowActions:
 
         assert bool(opened) is not read_only
 
-    async def test_period_outside_the_menu_is_refused(self, location):  # noqa: F811
+    async def test_period_outside_the_menu_is_refused(self, location):
         app, _store, _did = await _open(DAVE)
         bar = app._editor._dashboard_bar
 
@@ -323,14 +326,14 @@ class TestOverflowActions:
 
 
 class TestDownloads:
-    async def test_hidden_download_button_refuses_a_viewer(self, location):  # noqa: F811
+    async def test_hidden_download_button_refuses_a_viewer(self, location):
         app, _store, _did = await _open(DAVE)
 
         with pytest.raises(PermissionError):
             app._editor._download_callback()
 
     @pytest.mark.parametrize("extension", ["json", "yaml"])
-    async def test_editor_download_masks_credentials(self, location, extension):  # noqa: F811
+    async def test_editor_download_masks_credentials(self, location, extension):
         app, _store, _did = await _open(BOB)
         app._editor._download_format = extension
 
@@ -342,7 +345,7 @@ class TestDownloads:
             assert json.loads(text)["items"]
 
     @pytest.mark.parametrize("redacted", [True, False], ids=["redacted", "own"])
-    async def test_editor_download_leaves_out_redacted_questions(self, location, redacted):  # noqa: F811
+    async def test_editor_download_leaves_out_redacted_questions(self, location, redacted):
         app, _store, _did = await _open(BOB)
         app._editor.run_redacted = lambda run_id: redacted
 
@@ -351,7 +354,7 @@ class TestDownloads:
         assert ("the merger plan" in text) is not redacted
 
     @pytest.mark.parametrize("extension", ["json", "yaml"])
-    async def test_editor_download_drops_secret_keys_and_stays_valid(self, location, extension):  # noqa: F811
+    async def test_editor_download_drops_secret_keys_and_stays_valid(self, location, extension):
         app, _store, _did = await _open(BOB)
         editor = app._editor
         editor._apply_config_patch("s2", {"token": "ghp_secret123456789", "note": 'password: "x"'})
@@ -363,7 +366,7 @@ class TestDownloads:
         data = json.loads(text) if extension == "json" else yaml.safe_load(text)
         assert data
 
-    async def test_launcher_download_masks_credentials_and_questions(self, location):  # noqa: F811
+    async def test_launcher_download_masks_credentials_and_questions(self, location):
         store, did = _shared()
         downloader = pn.ui.FileDownload(visible=False)
         downloader.transfer = lambda download: None
@@ -374,7 +377,7 @@ class TestDownloads:
         assert "tiger" not in text
         assert "the merger plan" not in text
 
-    async def test_viewer_who_may_copy_downloads_without_questions(self, location):  # noqa: F811
+    async def test_viewer_who_may_copy_downloads_without_questions(self, location):
         app, _store, did = await _open(DAVE, viewers_can_inspect=True)
         app._downloader.transfer = lambda download: None
 
@@ -384,7 +387,7 @@ class TestDownloads:
         assert "the merger plan" not in text
         assert "tiger" not in text
 
-    async def test_editor_download_keeps_questions(self, location):  # noqa: F811
+    async def test_editor_download_keeps_questions(self, location):
         app, _store, did = await _open(BOB)
         app._downloader.transfer = lambda download: None
 

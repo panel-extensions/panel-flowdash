@@ -2,7 +2,6 @@
 
 import asyncio
 import inspect
-import json
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -11,18 +10,14 @@ import pytest
 
 pytest.importorskip("pydantic_ai")
 
-from pydantic_ai import Agent, RunContext
-from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+from pydantic_ai import Agent
+from pydantic_ai.models.function import FunctionModel
 
 from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.chat_policy import (
     PUBLIC,
-    ChatPolicy,
     ChatPolicyApp,
-    ChatRun,
     PrivateAnswer,
-    PrivateRun,
-    ProtectedTurns,
     ResolvedTurn,
 )
 from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND, AssetStore, Permission
@@ -33,59 +28,15 @@ from panel_flowdash.home import DataChip, chat_scope
 from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.turns import AssetTurn, strip_questions
 from panel_flowdash.ui.launcher import chat_answers, chat_question, chat_thumbnail, copy_dashboard
+from tests._helpers.agent import _app
+from tests._helpers.chat_policy import CANARY, Host, Vault
+from tests._helpers.chat_to_dashboard import _agent
 
-from .test_agent_tools import _app, _results
-from .test_chat_to_dashboard import _agent
-
-CANARY = "private-canary-0ef41"
 CHIP = DataChip("selected", f"Scope {CANARY}")
 
 
-class Host:
-    def __init__(self):
-        self.calls = []
-        self.started = []
-        self.finished = []
-        self.cleaned = []
-        self.done = asyncio.Event()
-        self.public = []
-        self.agent = Agent(deps_type=ChatRun)
-
-        @self.agent.tool
-        async def lookup(ctx: RunContext[ChatRun], query: str) -> str:
-            self.calls.append((ctx.deps, query))
-            return f"Evidence {CANARY}"
-
-    async def stream(self, messages, info):
-        if "public question" in str(messages[-1]):
-            self.public.append(messages.copy())
-            yield "public answer"
-        elif not _results(messages):
-            yield {0: DeltaToolCall(name="lookup", json_args=json.dumps({"query": CANARY}))}
-        else:
-            yield f"Draft {CANARY}"
-            yield f" and final {CANARY}"
-
-    def begin(self, run):
-        self.started.append(run)
-        if run.question == "public question":
-            return PUBLIC
-        return PrivateRun(self.agent, progress="Checking the sources")
-
-    def final(self, run, text):
-        self.finished.append((run, text))
-        return PrivateAnswer(f"Verified {CANARY}", pn.ui.Chip(label="Checked"))
-
-    def cleanup(self, run):
-        self.cleaned.append(run)
-        self.done.set()
-
-    def policy(self, identity):
-        return ChatPolicy(self.begin, self.final, self.cleanup)
-
-
 def _open(monkeypatch, store, host, asset_id=None, **params):
-    monkeypatch.setattr("tests.test_agent_tools.FlowDashApp", ChatPolicyApp)
+    monkeypatch.setattr("tests._helpers.agent.FlowDashApp", ChatPolicyApp)
     agent = Agent(FunctionModel(stream_function=host.stream))
     app = _app(
         store,
@@ -473,7 +424,7 @@ async def test_coroutine_returned_by_begin_is_closed_and_refused(monkeypatch):
 
 async def test_no_policy_keeps_the_home_title_scope_and_saved_history(monkeypatch):
     store = MemoryAssetStore()
-    monkeypatch.setattr("tests.test_agent_tools.FlowDashApp", ChatPolicyApp)
+    monkeypatch.setattr("tests._helpers.agent.FlowDashApp", ChatPolicyApp)
     agent = _agent(("add_node", {"component": "T/number", "name": "n"}))
     app = _app(
         store, monkeypatch, agent=agent, explore_agent=agent, home="explore", chat_policy=None
@@ -522,59 +473,6 @@ async def test_two_identities_sharing_one_asset_do_not_share_private_answers(mon
     assert alice.started[0].identity.user == "alice" and bob.started[0].identity.user == "bob"
     assert bob.public and CANARY not in repr(bob.public)
     assert first._chat_turns.slots["assistant"].visible
-
-
-class Vault(Host):
-    """The host keeps the verified answer, not the agent's steps or scope labels."""
-
-    def __init__(self):
-        super().__init__()
-        self.records = {}
-        self.requests = []
-        self.lookups = []
-        self.deleted = []
-        self.allowed = True
-        self.reuse = True
-
-    def policy(self, identity):
-        def save(ref, run, answer):
-            self.records[ref] = (identity.user, run.question, answer.text)
-            return True
-
-        def lookup(ref, followup):
-            self.lookups.append((ref, identity.user, followup))
-            user, question, text = self.records[ref]
-            if self.allowed and user == identity.user:
-                return ResolvedTurn(ref, question, PrivateAnswer(text))
-            return None
-
-        def delete(ref):
-            if self.records[ref][0] == identity.user:
-                self.deleted.append(ref)
-                del self.records[ref]
-
-        return ChatPolicy(
-            self.begin, self.final, self.cleanup, ProtectedTurns("mock.v1", save, lookup, delete)
-        )
-
-    def begin(self, run):
-        decision = super().begin(run)
-        if decision is PUBLIC:
-            return PUBLIC
-        return replace(decision, reuse=self.reuse)
-
-    def final(self, run, text):
-        if run.question == "Follow up":
-            return PrivateAnswer("Follow-up result")
-        return PrivateAnswer(f"Verified yield: **42 MWh** ({CANARY})", save=True)
-
-    async def stream(self, messages, info):
-        self.requests.append(messages.copy())
-        if "Follow up" in str(messages[-1]):
-            yield "Follow-up result"
-            return
-        async for part in super().stream(messages, info):
-            yield part
 
 
 async def _save_protected(store, monkeypatch, host):

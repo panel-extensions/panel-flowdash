@@ -19,42 +19,14 @@ from panel_flowdash.ui.command_palette import (
 )
 from panel_flowdash.ui.home import HOME_BROWSE_URL
 from panel_flowdash.ui.status_bar import select_on_canvas
-from tests.test_navigation import FakeLocation, _create_project
+from tests._helpers.command_palette import (
+    _open,
+    app as app,
+)
+from tests._helpers.projects import _create_project
 
 SELECTOR = "Analytics/selector"
 CHART = "Analytics/chart"
-
-
-@pytest.fixture
-async def app(tmp_path):
-    _create_project(tmp_path)
-    sys.path.insert(0, str(tmp_path))
-    previous = pn.state._location
-    pn.state._location = FakeLocation()
-    # Toggling a page's theme sets the global one, which the next page starts from.
-    theme = pn.config.theme
-    try:
-        store = AssetStore(tmp_path / "test.db")
-        instance = FlowDashApp(project_dir=tmp_path, store=store, notifications=False)
-        await instance._ensure_components_loaded()
-        yield instance
-    finally:
-        pn.config.theme = theme
-        pn.state._location = previous
-        sys.path.remove(str(tmp_path))
-
-
-def _open(app, title="Plant", edit=False, components=()):
-    model = app.store.create_asset(app._user_id, title)
-    pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
-    app._load_dashboard_sync(model.asset_id, edit=True)
-    for component_id in components:
-        app._editor.add_component(component_id)
-    if components:
-        app._editor.save()
-    if not edit:
-        app._show_view_mode()
-    return model
 
 
 def _ids(controller, group=None):

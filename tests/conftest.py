@@ -274,6 +274,39 @@ def pytest_collection_modifyitems(config, items):
                 item.add_marker(skip)
 
 
+@pytest.fixture(autouse=True)
+def no_model(monkeypatch):
+    """Only use models configured by the test, not the developer's environment."""
+    monkeypatch.delenv("FLOWDASH_AGENT_MODEL", raising=False)
+    monkeypatch.delenv("FLOWDASH_AGENT_MODELS", raising=False)
+
+
+@pytest.fixture(name="store")
+def memory_store():
+    from panel_flowdash import MemoryAssetStore
+
+    return MemoryAssetStore()
+
+
+@pytest.fixture
+def sections(monkeypatch):
+    """Isolate the section registry and skip discovery of installed plugins."""
+    from panel_flowdash import project
+
+    monkeypatch.setattr(project, "_SECTIONS", dict(project._SECTIONS))
+    monkeypatch.setattr(project, "_entry_points_loaded", True)
+    return project._SECTIONS
+
+
+@pytest.fixture(name="location")
+def fake_location(monkeypatch):
+    from ._helpers.fakes import FakeLocation
+
+    location = FakeLocation()
+    monkeypatch.setattr(pn.state, "_location", location)
+    return location
+
+
 @pytest.fixture
 def served_stylesheets(monkeypatch):
     """Give ordinary widgets served URLs instead of standalone CSS during construction."""

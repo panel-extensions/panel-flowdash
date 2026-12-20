@@ -7,8 +7,12 @@ import yaml
 from panel_flowdash import MemoryAssetStore
 from panel_flowdash.editor import RESTRICTED_COMPONENT_ID, export_filename
 from panel_flowdash.ui.launcher import parse_dashboard_file
-
-from .test_import_restricted_components import _app, _editor, _loaded, store  # noqa: F401
+from tests._helpers.import_restricted_components import (
+    _app,
+    _editor,
+    _loaded,
+    store as store,
+)
 
 YAML_FILE = "flowdash: 1\ntitle: From YAML\nnodes:\n  o: {component: T/open}\n"
 
@@ -31,7 +35,7 @@ async def test_dropping_a_yaml_file_loads_it():
     editor.dispose()
 
 
-async def test_the_editor_downloads_yaml_with_restricted_stand_ins(store):  # noqa: F811
+async def test_the_editor_downloads_yaml_with_restricted_stand_ins(store):
     editor, _ = _loaded(store)
     editor._download_format = "yaml"
     text = editor._download_callback().getvalue()
@@ -47,7 +51,7 @@ async def test_the_launcher_reads_yaml_files():
     assert model.title == "From YAML" and [i.component_id for i in model.items] == ["T/open"]
 
 
-async def test_the_launcher_downloads_yaml(store, monkeypatch):  # noqa: F811
+async def test_the_launcher_downloads_yaml(store, monkeypatch):
     app = _app(store, monkeypatch)
     (model,) = store._all_assets()
     assert app._download_dashboard(model.asset_id, "yaml")

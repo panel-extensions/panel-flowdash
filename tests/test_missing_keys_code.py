@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from panel_flowdash.ui.text import code_span, markdown_pane
-from tests.test_ui_view_header import make_app  # noqa: F401
+from tests._helpers.view_header import make_app as make_app
 
 TRICKY = ["ticker", "a`b", "``x``", " padded ", "<i>x</i> $$y$$ \\(z\\)", "two\n\nlines *em*"]
 
@@ -24,7 +24,7 @@ def test_code_span_shows_text_as_typed(text):
     assert _codes(code_span(text)) == [text.replace("\n", " ")]
 
 
-async def test_waiting_page_lists_keys_as_code(make_app):  # noqa: F811
+async def test_waiting_page_lists_keys_as_code(make_app):
     app = await make_app()
     entry = SimpleNamespace(
         title="Prices *now*",

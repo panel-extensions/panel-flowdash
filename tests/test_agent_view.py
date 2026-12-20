@@ -39,9 +39,9 @@ from panel_flowdash.agent.camera import (
 from panel_flowdash.agent.tools import FlowDashDeps, _is_picture, dashboard_toolset, render_picture
 from panel_flowdash.asset_store import REPORT_KIND, AssetItem
 from panel_flowdash.ui.compiled import DIST_PATH
+from tests._helpers.editors import _editor
 
 from ._components import compiler
-from .test_agent_ops import _editor
 
 
 def _png(width, height, color=(200, 30, 30)):

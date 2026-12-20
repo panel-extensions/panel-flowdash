@@ -2,7 +2,6 @@
 
 import gc
 import re
-import sys
 import weakref
 
 import panel as pn
@@ -12,16 +11,18 @@ from panel.io.state import set_curdoc
 from panel.viewable import Viewer
 
 from panel_flowdash import register
-from panel_flowdash.app import ASSET_ROUTE_PREFIX, FlowDashApp
-from panel_flowdash.asset_store import AssetStore
+from panel_flowdash.app import ASSET_ROUTE_PREFIX
 from panel_flowdash.dataflow_engine import InputFailure
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.controls_bar import compact_inputs
 from panel_flowdash.ui.dashboard_bar import DashboardBar, format_period
 from panel_flowdash.ui.issue_banner import ISSUE_CLASS
 from panel_flowdash.ui.pipeline import Stage, pipeline_stages
-from tests.test_editor import CHART, COMPONENTS, SELECTOR, SHOUTER, Shouter, _session_doc
-from tests.test_navigation import FakeLocation
+from tests._helpers.components import CHART, COMPONENTS, SELECTOR, SHOUTER, Shouter, _session_doc
+from tests._helpers.view_header import (
+    _open_with_picker,
+    make_app as make_app,
+)
 
 
 @register(page=False, component=True, sidebar=True, title="Filter", provides=["ticker"])
@@ -521,56 +522,6 @@ class TestControlsPosition:
         editor.new_dashboard("Plant")
         editor.settings.controls_position = "left"
         assert editor.save().settings["controls_position"] == "left"
-
-
-def _create_project(tmp_path):
-    section = tmp_path / "Plant"
-    section.mkdir()
-    (section / "__init__.py").write_text("")
-    (section / "picker.py").write_text(
-        "from panel_flowdash import register\n\n"
-        "@register(page=False, component=True, sidebar=True, provides=['unit'])\n"
-        "def app(config):\n"
-        "    return 'picker'\n"
-    )
-    (section / "chart.py").write_text(
-        "from panel_flowdash import register\n\n"
-        "@register(page=False, component=True, requires=['unit'])\n"
-        "def app(config):\n"
-        "    return 'chart'\n"
-    )
-
-
-@pytest.fixture
-async def make_app(tmp_path):
-    _create_project(tmp_path)
-    sys.path.insert(0, str(tmp_path))
-    previous = pn.state._location
-    pn.state._location = FakeLocation()
-    store = AssetStore(tmp_path / "test.db")
-
-    async def make(**params):
-        app = FlowDashApp(project_dir=tmp_path, store=store, **params)
-        await app._ensure_components_loaded()
-        app.notices = []
-        app._notify = lambda severity, message, **kw: app.notices.append((severity, message))
-        return app
-
-    try:
-        yield make
-    finally:
-        pn.state._location = previous
-        sys.path.remove(str(tmp_path))
-
-
-def _open_with_picker(app):
-    editor = app._editor
-    editor.new_dashboard("Plant")
-    editor.add_component("Plant/picker")
-    model = editor.save()
-    pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
-    app._load_dashboard_sync(model.asset_id, edit=False)
-    return model
 
 
 class TestApp:

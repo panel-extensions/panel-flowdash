@@ -10,8 +10,7 @@ from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.diff import dashboard_changes
 from panel_flowdash.agent.highlight import GRID_CSS, TILE_CLASSES, changed_nodes
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
-
-from .test_agent_tools import _app, scripted
+from tests._helpers.agent import _app, scripted
 
 BEFORE = """
 flowdash: 1

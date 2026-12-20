@@ -13,7 +13,6 @@ from functools import partial
 from types import SimpleNamespace
 
 import panel as pn
-import param
 import pytest
 from bokeh.document import Document
 from panel.io.state import set_curdoc
@@ -21,45 +20,8 @@ from panel.io.state import set_curdoc
 from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, LAUNCHER_ROUTE, FlowDashApp
 from panel_flowdash.asset_store import AssetItem, AssetStore, MemoryAssetStore
 from panel_flowdash.ui.home import HOME_BROWSE_URL
-
-
-class FakeLocation(param.Parameterized):
-    """A minimal stand-in for ``pn.state.location``.
-
-    The real :class:`panel.io.location.Location` watches ``pathname`` and
-    reaches for ``state.curdoc.session_context``, which does not exist
-    outside a live server session. This exposes just the attributes the
-    navigation code touches.
-    """
-
-    pathname = param.String(default="/")
-    search = param.String(default="")
-    # Whether the change applied is the browser's Back or Forward.
-    navigating = False
-
-
-def _create_project(tmp_path):
-    section = tmp_path / "Analytics"
-    section.mkdir()
-    (section / "__init__.py").write_text("")
-    (section / "selector.py").write_text(
-        "from panel_flowdash import register\n\n"
-        "@register(page=False, component=True, provides=['company'])\n"
-        "def app(config):\n"
-        "    return 'selector'\n"
-    )
-    (section / "chart.py").write_text(
-        "from panel_flowdash import register\n\n"
-        "@register(page=False, component=True, requires=['company'])\n"
-        "def app(config):\n"
-        "    return 'chart'\n"
-    )
-    (section / "page.py").write_text(
-        "from panel_flowdash import register\n\n"
-        "@register(page=True, title='Overview')\n"
-        "def app():\n"
-        "    return 'page content'\n"
-    )
+from tests._helpers.fakes import FakeLocation
+from tests._helpers.projects import _create_project, _shows_progress
 
 
 @pytest.fixture
@@ -306,15 +268,6 @@ def _goto(app, path):
         pathname=route or "/", search=f"?{query}" if sep and query else ""
     )
     return asyncio.create_task(app._load_page_layout())
-
-
-def _shows_progress(app):
-    return any(
-        "flowdash-loading" in obj.css_classes
-        for main in app._page.main
-        if isinstance(main, pn.layout.Panel)
-        for obj in main.select(pn.Column)
-    )
 
 
 class TestLauncherRoute:
