@@ -132,18 +132,39 @@ def _freezable(doc: t.Any) -> bool:
     """Whether *doc* holds only the plain types the YAML writer takes, so its YAML can wait.
 
     Exact types only: a subclass such as ``numpy.float64`` pickles but the
-    writer may refuse it, so such a document is written at once, at its edit.
+    writer may refuse it. A container that holds itself, or nesting deeper
+    than the YAML reader's ``MAX_DEPTH``, is refused too. Such a document is
+    written at once, at its edit, and fails there if the writer refuses it.
     """
-    stack = [doc]
+    from panel_flowdash.agent.yaml_format import MAX_DEPTH
+
+    # Depth-first, with the containers on the current path to catch cycles and those
+    # done to visit a shared child once.
+    path: set[int] = set()
+    done: set[int] = set()
+    stack: list[tuple[bool, t.Any, int]] = [(False, doc, 1)]
     while stack:
-        value = stack.pop()
+        leave, value, depth = stack.pop()
+        if leave:
+            path.discard(value)
+            done.add(value)
+            continue
         kind = type(value)
-        if kind is dict:
-            if not all(type(key) in _SCALARS for key in value):
+        if kind is dict or kind is list:
+            ident = id(value)
+            if ident in done:
+                continue
+            if ident in path or depth > MAX_DEPTH:
                 return False
-            stack.extend(value.values())
-        elif kind is list:
-            stack.extend(value)
+            if kind is dict:
+                if not all(type(key) in _SCALARS for key in value):
+                    return False
+                children = value.values()
+            else:
+                children = value
+            path.add(ident)
+            stack.append((True, ident, depth))
+            stack.extend((False, child, depth + 1) for child in children)
         elif kind not in _SCALARS:
             return False
     return True
@@ -638,16 +659,27 @@ class EditHistory:
     @property
     def can_redo(self) -> bool:
         """Whether :meth:`redo` would redo something now."""
-        if not self.active or self.busy or self._pending is not None:
+        if not self.active or self.busy:
             return False
+        number = self._redo_number()
+        if number is None:
+            return False
+        return self.editor._restore_refusal(self.artifact.versions[number - 1].value) is None
+
+    def _redo_number(self) -> int | None:
+        """Return the version :meth:`redo` would apply, without publishing anything.
+
+        An edit in progress that changed the canvas ends the redo branch when
+        :meth:`redo` publishes it, so there is none then.
+        """
+        self._settle_pending()
+        if self._pending is not None:
+            return None
         self._ensure_loaded()
         artifact = self.artifact
         if artifact is None or self._baseline_differs(artifact):
-            return False
-        number = artifact.redo_run_version
-        if number is None:
-            return False
-        return self.editor._restore_refusal(artifact.versions[number - 1].value) is None
+            return None
+        return artifact.redo_run_version
 
     @property
     def undo_label(self) -> str:
@@ -662,18 +694,16 @@ class EditHistory:
     @property
     def redo_label(self) -> str:
         """What :meth:`redo` would bring back, for menus."""
-        artifact = self.artifact
-        number = artifact.redo_run_version if artifact is not None else None
-        return _describe(artifact.versions[number - 1]) if number else ""
+        number = self._redo_number()
+        return _describe(self.artifact.versions[number - 1]) if number else ""
 
     def step_value(self, action: str) -> str | None:
         """Return the version :meth:`undo` (*action* ``"undo"``) or :meth:`redo` would apply, if any."""
         self._settle_pending()
         if action == "undo":
             return self._undo_value()
-        artifact = self.artifact
-        number = artifact.redo_run_version if artifact is not None else None
-        return artifact.versions[number - 1].value if number else None
+        number = self._redo_number()
+        return self.artifact.versions[number - 1].value if number else None
 
     def _undo_value(self, whole_runs: bool = True) -> str | None:
         """Return the version :meth:`undo` would apply, without publishing anything."""
@@ -1452,7 +1482,9 @@ class EditHistory:
         try:
             value, revision = self._snapshot_of(pending.frozen)
         except BaseException:
-            self._pending = None
+            # A read in the burst may have moved the head to a revision never published.
+            self._pending, self._head = None, pending.base
+            self._prune_models()
             raise
         pending.value, pending.revision, pending.frozen = value, revision, None
         pending.metadata["revision"] = revision

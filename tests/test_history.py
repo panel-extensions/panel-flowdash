@@ -457,21 +457,135 @@ def test_a_value_the_yaml_cannot_hold_is_refused_at_its_edit_and_the_history_rec
 def test_a_burst_whose_yaml_fails_late_is_dropped_rather_than_retried(clocked, monkeypatch):
     from panel_flowdash.agent import yaml_format
 
-    editor, _ = clocked
+    editor, clock = clocked
     history = editor.edit_history
-    count = len(history.versions)
     editor._apply_config_patch("a", {"factor": 2})
+    history.flush()
+    published, count = history._head, len(history.versions)
+    editor._apply_config_patch("a", {"factor": 3})
+    clock.now += 1
+    _, read = history.snapshot()
+    clock.now += 1
+    editor._apply_config_patch("a", {"factor": 4})
     dump = yaml_format.dump_dashboard
     monkeypatch.setattr(yaml_format, "dump_dashboard", lambda data: 1 / 0)
     with pytest.raises(ZeroDivisionError):
         history.flush()
-    assert history._pending is None
+    assert history._pending is None and history._head == published
     monkeypatch.setattr(yaml_format, "dump_dashboard", dump)
+    clock.now += 1
     editor._apply_config_patch("a", {"factor": 3})
     history.flush()
     assert len(history.versions) == count + 1
-    assert yaml.safe_load(_last(editor).value)["nodes"]["a"]["config"] == {"factor": 3}
-    assert editor.undo() and editor._tile_items[0]["config"].get("factor", 1) == 1
+    last = _last(editor)
+    assert last.metadata["base"] == published and last.metadata["revision"] == read
+    assert yaml.safe_load(last.value)["nodes"]["a"]["config"] == {"factor": 3}
+    assert editor.undo() and editor._tile_items[0]["config"]["factor"] == 2
+
+
+def _groups_editor():
+    import param
+
+    from panel_flowdash.settings import DashboardSettings
+
+    class Settings(DashboardSettings):
+        groups = param.List(default=[])
+        styles = param.Dict(default={})
+
+    editor = _editor(MemoryAssetStore(), history_coalesce=BURST_SECONDS, settings_class=Settings)
+    clock = Clock()
+    editor._history._clock = clock
+    editor.new_dashboard("Mine")
+    return editor, clock
+
+
+def _recursive_list():
+    items = []
+    items.append(items)
+    return items
+
+
+def _recursive_dict():
+    items = {}
+    items["self"] = items
+    return items
+
+
+def _too_deep():
+    from panel_flowdash.agent.yaml_format import MAX_DEPTH
+
+    items = []
+    for _ in range(MAX_DEPTH):
+        items = [items]
+    return items
+
+
+@pytest.mark.timeout(20)
+@pytest.mark.parametrize(
+    ("name", "make"),
+    [("groups", _recursive_list), ("styles", _recursive_dict), ("groups", _too_deep)],
+    ids=["recursive-list", "recursive-dict", "too-deep"],
+)
+def test_a_setting_the_yaml_cannot_hold_is_written_and_refused_at_its_edit(name, make):
+    editor, clock = _groups_editor()
+    try:
+        history = editor.edit_history
+        editor.settings.groups = ["a"]
+        clock.now += 1
+        before = (history._pending.metadata["edits"], history._head)
+        value = make()
+        if make is _too_deep:
+            # The writer takes it, but the history must not defer a value the reader refuses.
+            editor.settings.param.update(**{name: value})
+            assert history._pending.frozen is None
+            return
+        with pytest.raises(RecursionError):
+            editor.settings.param.update(**{name: value})
+        assert (history._pending.metadata["edits"], history._head) == before
+    finally:
+        editor.dispose()
+
+
+def test_a_child_shared_by_two_parts_of_a_setting_is_deferred_and_kept():
+    editor, clock = _groups_editor()
+    try:
+        history = editor.edit_history
+        editor.settings.groups = ["a"]
+        clock.now += 1
+        child = ["x"]
+        editor.settings.groups = [child, {"one": child, "two": child}]
+        assert history._pending.frozen is not None
+        history.flush()
+        stored = yaml.safe_load(_last(editor).value)["settings"]["groups"]
+        assert stored == [["x"], {"one": ["x"], "two": ["x"]}]
+    finally:
+        editor.dispose()
+
+
+@pytest.mark.parametrize("burst", [[4], [4, 2]], ids=["new-edit", "back-to-base"])
+def test_the_redo_preview_agrees_with_redo_during_a_burst(clocked, burst):
+    from panel_flowdash.history import _value_revision
+
+    editor, clock = clocked
+    history = editor.edit_history
+    editor._apply_config_patch("a", {"factor": 2})
+    history.flush()
+    editor._apply_config_patch("a", {"factor": 3})
+    history.flush()
+    redo_to = history._head
+    assert editor.undo()
+    for factor in burst:
+        clock.now += 1
+        editor._apply_config_patch("a", {"factor": factor})
+    if burst[-1] == 2:
+        assert history.can_redo
+        assert _value_revision(history.step_value("redo")) == redo_to
+        assert history.redo_label
+        assert editor.redo() and history.snapshot()[1] == redo_to
+    else:
+        assert not history.can_redo
+        assert history.step_value("redo") is None and history.redo_label == ""
+        assert not editor.redo() and editor._tile_items[0]["config"]["factor"] == 4
 
 
 @pytest.mark.parametrize("kind", ["list", "dict"])
