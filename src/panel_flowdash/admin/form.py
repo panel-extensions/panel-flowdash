@@ -39,6 +39,8 @@ if t.TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+NOT_ADMIN = "You are no longer an admin of this project, so this was not saved."
+
 __all__ = ["Group", "Setting", "SettingsForm", "current_app", "settings_loader", "settings_schema"]
 
 KINDS = ("switch", "choice", "select", "number", "text", "color", "slider", "numbers", "names")
@@ -468,10 +470,10 @@ class SettingsForm(Viewer):
 
     def save(self) -> bool:
         """Write the form's value to the project file; show the problems if it is rejected."""
+        if not self.editable:
+            return False
         if self._app is not None and not self._app._still_admin():
-            self.show_problems(
-                [Problem("You are no longer an admin of this project, so this was not saved.")]
-            )
+            self.show_problems([Problem(NOT_ADMIN)])
             return False
         try:
             self.project.set(self.section, self.value())
