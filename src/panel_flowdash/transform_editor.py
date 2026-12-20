@@ -20,6 +20,7 @@ import param
 from panel.viewable import Viewer
 
 from panel_flowdash.port_types import convert_value, table_conversion
+from panel_flowdash.queryable import ColumnMeta, as_queryable, is_queryable
 from panel_flowdash.transforms import (
     TRANSFORMS,
     Filter,
@@ -116,9 +117,25 @@ def _plural(count: int, noun: str) -> str:
     return f"{count:,} {noun}{'' if count == 1 else 's'}"
 
 
+def _is_lazy_table(value: t.Any) -> bool:
+    return not isinstance(value, pd.DataFrame) and not is_failure(value) and is_queryable(value)
+
+
+def _table_columns(value: t.Any) -> dict[str, t.Any] | None:
+    """Return the types of a table's columns by name, or None if *value* is no table.
+
+    A Queryable answers from its schema, so its rows are never fetched.
+    """
+    if isinstance(value, pd.DataFrame):
+        return {str(column): dtype for column, dtype in value.dtypes.items()}
+    if _is_lazy_table(value):
+        return dict(as_queryable(value).schema())
+    return None
+
+
 def kind(value: t.Any) -> str:
     """Name the kind of a value in plain words, e.g. 'a table' or 'a number'."""
-    if isinstance(value, pd.DataFrame):
+    if isinstance(value, pd.DataFrame) or _is_lazy_table(value):
         return "a table"
     if isinstance(value, pd.Series):
         return "a Series"
@@ -148,6 +165,9 @@ def shape(value: t.Any, previous: t.Any = None) -> str:
         if isinstance(previous, pd.DataFrame) and previous.shape[1] == cols:
             return _plural(rows, "row")
         return f"{_plural(rows, 'row')}, {_plural(cols, 'column')}"
+    if _is_lazy_table(value):
+        # Counting the rows of a query would run it.
+        return f"query, {_plural(len(as_queryable(value).schema()), 'column')}"
     if isinstance(value, pd.Series):
         return f"Series of {_plural(len(value), 'value')}"
     if isinstance(value, (list, tuple)):
@@ -225,7 +245,7 @@ def missing_argument(step: Transform, value: t.Any) -> str | None:
     if "column" in step.arguments() and not step.column:
         if step.op == "column":
             return "Choose a column to apply this step."
-        if isinstance(value, pd.DataFrame):
+        if isinstance(value, pd.DataFrame) or _is_lazy_table(value):
             return "Choose a column to apply this step."
     return None
 
@@ -243,10 +263,13 @@ class StepCheck:
 
 
 def _column_error(step: Transform, value: t.Any) -> tuple[str, str | None] | None:
-    if "column" not in step.arguments() or not isinstance(value, pd.DataFrame):
+    if "column" not in step.arguments():
+        return None
+    columns = _table_columns(value)
+    if columns is None:
         return None
     column = step.column
-    names = [str(c) for c in value.columns]
+    names = list(columns)
     if not column or column in names:
         return None
     closest = difflib.get_close_matches(column, names, n=1, cutoff=0.5)
@@ -295,9 +318,24 @@ def _value_text(value: t.Any) -> str:
     return str(value)
 
 
-def _coerce(text: str, series: pd.Series | None) -> t.Any:
+def _column_of(value: t.Any, name: str | None) -> pd.Series | ColumnMeta | None:
+    """Return the column *name* of a table, as a Queryable's schema entry when it is one."""
+    if isinstance(value, pd.DataFrame):
+        return value[name] if name in value else None
+    if name and _is_lazy_table(value):
+        return as_queryable(value).schema().get(name)
+    return None
+
+
+def _is_numeric(column: pd.Series | ColumnMeta | None) -> bool:
+    if isinstance(column, ColumnMeta):
+        return column.kind in ("integer", "number")
+    return column is not None and pd.api.types.is_numeric_dtype(column)
+
+
+def _coerce(text: str, column: pd.Series | ColumnMeta | None) -> t.Any:
     """Read a typed value as a number when it filters a numeric column."""
-    if series is None or not pd.api.types.is_numeric_dtype(series):
+    if not _is_numeric(column):
         return text
     try:
         number = float(text)
@@ -306,10 +344,10 @@ def _coerce(text: str, series: pd.Series | None) -> t.Any:
     return int(number) if number.is_integer() else number
 
 
-def _filter_value(text: str, comparison: str, series: pd.Series | None) -> t.Any:
+def _filter_value(text: str, comparison: str, column: pd.Series | ColumnMeta | None) -> t.Any:
     if comparison == "in":
-        return [_coerce(item.strip(), series) for item in text.split(",") if item.strip()] or None
-    return _coerce(text, series) if text.strip() else None
+        return [_coerce(item.strip(), column) for item in text.split(",") if item.strip()] or None
+    return _coerce(text, column) if text.strip() else None
 
 
 def _caption(text: str, **kwargs) -> pn.ui.Typography:
@@ -660,9 +698,9 @@ class TransformEditor(Viewer):
             "margin": (4, 0),
         }
         if name in ("column", "by"):
-            if not isinstance(value, pd.DataFrame):
+            dtypes = _table_columns(value)
+            if dtypes is None:
                 return None
-            dtypes = {str(column): dtype for column, dtype in value.dtypes.items()}
             names = list(dtypes)
             if current and current not in names:
                 names.append(current)
@@ -790,19 +828,16 @@ class TransformEditor(Viewer):
     def _set_argument(self, index: int, name: str, new):
         step = self._steps[index]
         value = check_steps(self._steps, self._source_value())[index].before
-        series = None
-        if isinstance(step, Filter) and isinstance(value, pd.DataFrame) and step.column in value:
-            series = value[step.column]
+        column = _column_of(value, step.column) if isinstance(step, Filter) else None
         try:
             if isinstance(step, Filter) and name == "value":
-                new = _filter_value(new, step.comparison, series)
+                new = _filter_value(new, step.comparison, column)
             elif isinstance(step, Filter) and name == "comparison":
-                step.value = _filter_value(_value_text(step.value), new, series)
-            elif isinstance(step, Filter) and name == "column" and isinstance(value, pd.DataFrame):
-                if new in value and step.value is not None:
-                    step.value = _filter_value(
-                        _value_text(step.value), step.comparison, value[new]
-                    )
+                step.value = _filter_value(_value_text(step.value), new, column)
+            elif isinstance(step, Filter) and name == "column":
+                picked = _column_of(value, new)
+                if picked is not None and step.value is not None:
+                    step.value = _filter_value(_value_text(step.value), step.comparison, picked)
             setattr(step, name, new)
         except Exception as exc:
             self._rejection = f"{step.label}: {error_text(exc)}"

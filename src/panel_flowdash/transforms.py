@@ -16,7 +16,15 @@ import typing as t
 import pandas as pd
 import param
 
-from panel_flowdash.queryable import is_queryable, to_pandas_frame
+from panel_flowdash.queryable import (
+    NarwhalsQueryable,
+    Predicate,
+    as_queryable,
+    is_queryable,
+    lazy_method,
+    queryable_frame,
+    to_pandas_frame,
+)
 from panel_flowdash.util import is_failure
 
 TRANSFORMS: dict[str, type[Transform]] = {}
@@ -32,6 +40,23 @@ def _is_frame(value) -> bool:
 
 def _as_pandas(value):
     return value if isinstance(value, pd.DataFrame) else to_pandas_frame(value)
+
+
+def _lazy(value):
+    """Return a table that is not a pandas DataFrame as a Queryable, None for a pandas one.
+
+    The steps push their work down into a Queryable instead of fetching every
+    row, so a lazy source only computes the rows the step returns.
+    """
+    return None if isinstance(value, pd.DataFrame) else as_queryable(value)
+
+
+def _require(q, *columns: str | None) -> None:
+    """Raise KeyError for the first of *columns* that *q* lacks, as pandas does."""
+    schema = q.schema()
+    for column in columns:
+        if column not in schema:
+            raise KeyError(column)
 
 
 def _is_sequence(value) -> bool:
@@ -165,11 +190,17 @@ class Column(Transform):
         return _is_frame(value)
 
     def apply(self, value):
-        return _detached(_as_pandas(value)[self.column])
+        q = _lazy(value)
+        if q is None:
+            return _detached(value[self.column])
+        _require(q, self.column)
+        return queryable_frame(q, columns=[self.column])[self.column].to_pandas()
 
     def summary(self) -> str:
         return self.column
 
+
+_PREDICATE_OPS = {"==": "eq", "!=": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge", "in": "in"}
 
 _COMPARISONS: dict[str, t.Callable[[t.Any, t.Any], t.Any]] = {
     "==": operator.eq,
@@ -187,6 +218,11 @@ class Filter(Transform):
 
     Without a value every row is kept, so a filter that was just added to an
     edge does not empty it before a value has been entered.
+
+    On a Queryable the comparison becomes a :class:`Predicate` the source
+    applies, so a lazy source stays lazy; as with global filters, ``!=`` then
+    drops missing values too. A comparison the source cannot apply falls back
+    to comparing the fetched rows.
     """
 
     op = "filter"
@@ -201,10 +237,26 @@ class Filter(Transform):
         return _is_frame(value)
 
     def apply(self, value):
+        q = _lazy(value)
+        if q is not None:
+            if self.value is None:
+                return q
+            _require(q, self.column)
+            filtered = self._push_down(q)
+            if filtered is not None:
+                return filtered
         frame = _as_pandas(value)
         if self.value is None:
             return _detached(frame)
         return frame[_COMPARISONS[self.comparison](frame[self.column], self.value)]
+
+    def _push_down(self, q):
+        try:
+            predicate = Predicate(self.column, _PREDICATE_OPS[self.comparison], self.value)
+        except ValueError:
+            return None
+        filtered, unapplied = q.apply_filters([predicate])
+        return None if unapplied else filtered
 
     def summary(self) -> str:
         return f"{self.column} {self.comparison} {self.value!r}"
@@ -225,6 +277,11 @@ class Sort(Transform):
 
     def apply(self, value):
         if _is_frame(value):
+            q = _lazy(value)
+            sorter = None if q is None else lazy_method(q, "sorted")
+            if sorter is not None:
+                _require(q, self.column)
+                return sorter([(self.column, not self.ascending)])
             return _as_pandas(value).sort_values(self.column, ascending=self.ascending)
         if isinstance(value, pd.Series):
             return value.sort_values(ascending=self.ascending)
@@ -251,9 +308,7 @@ class Head(Transform):
         if isinstance(value, (pd.DataFrame, pd.Series)):
             return _detached(value.head(self.n))
         if is_queryable(value):
-            from panel_flowdash.queryable import as_queryable
-
-            return as_queryable(value).to_frame(limit=self.n).to_pandas()
+            return NarwhalsQueryable(as_queryable(value).to_frame(limit=self.n))
         return list(value[: self.n])
 
     def summary(self) -> str:
@@ -309,7 +364,15 @@ class Group(Transform):
         return _is_frame(value)
 
     def apply(self, value):
-        frame = _as_pandas(value)
+        q = _lazy(value)
+        if q is None:
+            frame = value
+        else:
+            _require(q, self.by, self.column)
+            grouper = lazy_method(q, "grouped")
+            if grouper is not None:
+                return grouper(self.by, self.column, self.how, self.top)
+            frame = queryable_frame(q, columns=[self.by, self.column]).to_pandas()
         grouped = frame.groupby(self.by, sort=False, dropna=True, observed=True)[self.column]
         totals = getattr(grouped, self.how)().sort_values(ascending=False)
         if self.top:
