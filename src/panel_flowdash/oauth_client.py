@@ -33,6 +33,7 @@ from mcp.shared.auth_utils import check_resource_allowed, resource_url_from_serv
 from panel_agents.oauth import ReauthorizationRequired, StoredOAuthProvider
 
 from panel_flowdash.mcp import origin_base_url, url_origin
+from panel_flowdash.netguard import EndpointBlocked, async_client
 from panel_flowdash.oauth import (
     OAuthError,
     OAuthReauthRequired,
@@ -48,9 +49,12 @@ from panel_flowdash.oauth import (
 #: Discovery and code exchange requests give up after this long.
 HTTP_TIMEOUT_SECONDS = 15.0
 
+#: Metadata and token responses are small JSON documents.
+MAX_RESPONSE_BYTES = 1_000_000
+
 
 def _client(timeout: float = HTTP_TIMEOUT_SECONDS) -> httpx2.AsyncClient:
-    return httpx2.AsyncClient(timeout=timeout, follow_redirects=False)
+    return async_client(timeout=timeout, max_bytes=MAX_RESPONSE_BYTES)
 
 
 def expiry(tokens: OAuthToken) -> str | None:
@@ -64,8 +68,10 @@ async def discover(server_url: str) -> tuple[ProtectedResourceMetadata | None, O
     """Find the authorization server of the MCP server at *server_url* (RFC 9728, then RFC 8414).
 
     Every endpoint has to use https, or http on loopback when the MCP server
-    itself is on loopback, so a remote server can't point FlowDash's requests
-    at the host FlowDash runs on.
+    itself is on loopback, and every request goes only to the public addresses
+    (or the ones the operator allowed) that :mod:`panel_flowdash.netguard`
+    checks, so a remote server can't point FlowDash's requests at the host
+    FlowDash runs on or its network.
     """
     origin = url_origin(server_url)
     loopback = origin is not None and _is_loopback_host(origin[1])
@@ -76,26 +82,31 @@ async def discover(server_url: str) -> tuple[ProtectedResourceMetadata | None, O
             raise OAuthError(f"The {what} {str(url)!r} must use https://{where}")
 
     check(server_url, "MCP server URL")
-    async with _client() as client:
-        prm = None
-        for url in build_protected_resource_metadata_discovery_urls(None, server_url):
-            response = await client.send(create_oauth_metadata_request(url))
-            if prm := await handle_protected_resource_response(response):
-                break
-        if prm is not None and not check_resource_allowed(
-            resource_url_from_server_url(server_url), str(prm.resource)
-        ):
-            raise OAuthError(
-                f"Protected-resource metadata names {str(prm.resource)!r}, not {server_url!r}."
-            )
-        issuer = str(prm.authorization_servers[0]) if prm else None
-        check(issuer, "authorization server")
-        metadata = None
-        for url in build_oauth_authorization_server_metadata_discovery_urls(issuer, server_url):
-            response = await client.send(create_oauth_metadata_request(url))
-            ok, metadata = await handle_auth_metadata_response(response)
-            if metadata is not None or not ok:
-                break
+    try:
+        async with _client() as client:
+            prm = None
+            for url in build_protected_resource_metadata_discovery_urls(None, server_url):
+                response = await client.send(create_oauth_metadata_request(url))
+                if prm := await handle_protected_resource_response(response):
+                    break
+            if prm is not None and not check_resource_allowed(
+                resource_url_from_server_url(server_url), str(prm.resource)
+            ):
+                raise OAuthError(
+                    f"Protected-resource metadata names {str(prm.resource)!r}, not {server_url!r}."
+                )
+            issuer = str(prm.authorization_servers[0]) if prm else None
+            check(issuer, "authorization server")
+            metadata = None
+            for url in build_oauth_authorization_server_metadata_discovery_urls(
+                issuer, server_url
+            ):
+                response = await client.send(create_oauth_metadata_request(url))
+                ok, metadata = await handle_auth_metadata_response(response)
+                if metadata is not None or not ok:
+                    break
+    except EndpointBlocked as exc:
+        raise OAuthError(str(exc)) from None
     if metadata is None:
         raise OAuthError(
             f"Could not discover OAuth authorization server metadata for {server_url}."
@@ -106,7 +117,7 @@ async def discover(server_url: str) -> tuple[ProtectedResourceMetadata | None, O
     check(metadata.authorization_endpoint, "authorization endpoint")
     check(metadata.token_endpoint, "token endpoint")
     methods = metadata.code_challenge_methods_supported
-    if methods and "S256" not in methods:
+    if not methods or "S256" not in methods:
         raise OAuthError("The authorization server does not support PKCE S256.")
     return prm, metadata
 
@@ -185,7 +196,7 @@ async def exchange_code(
         request = await provider._exchange_token_authorization_code(code, verifier)
         async with _client() as client:
             await provider._handle_token_response(await client.send(request))
-    except OAuthFlowError as exc:
+    except (OAuthFlowError, EndpointBlocked) as exc:
         raise OAuthError(str(exc)) from exc
     assert context.current_tokens is not None and context.client_info is not None
     return context.current_tokens, context.client_info.model_dump(mode="json", exclude_none=True)
