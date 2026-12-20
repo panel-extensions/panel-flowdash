@@ -518,11 +518,16 @@ class _Fingerprint:
             return [self(v) for v in value]
         if kind is dict and all(type(k) is str and not k.startswith(_TAG) for k in value):
             return {k: self(v) for k, v in value.items()}
-        if isinstance(value, Mapping):
+        if kind is dict:
             items = sorted(
                 ([self(k), self(v)] for k, v in value.items()), key=lambda kv: _sort_key(kv[0])
             )
             return self.typed(value, items=items)
+        if kind is OrderedDict:
+            # Unlike a dict, an OrderedDict's order counts towards equality.
+            return self.typed(value, items=[[self(k), self(v)] for k, v in value.items()])
+        if isinstance(value, Mapping):
+            return self.local(value)
         if isinstance(value, (list, tuple)):
             return self.typed(value, items=[self(v) for v in value])
         if isinstance(value, (set, frozenset)):
@@ -620,17 +625,19 @@ class _Fingerprint:
                 bool(dtype.ordered),
                 self._array(np.asarray(codes)),
             ]
-        elif (
-            isinstance(dtype, (pd.StringDtype, pd.DatetimeTZDtype, pd.PeriodDtype))
-            or pd.api.types.is_numeric_dtype(dtype)
-            or pd.api.types.is_bool_dtype(dtype)
-        ):
-            # These hold one type of value each, so their hashes tell values apart.
-            hashes = pd.util.hash_pandas_object(pd.Series(values.array), index=False)
-            data = _digest(hashes.to_numpy().tobytes())
         else:
-            data = self(list(values))
+            data = self._extension(values.array)
         return [str(dtype), data]
+
+    def _extension(self, array: t.Any) -> t.Any:
+        """Return the contents of a pandas extension array: its Arrow form, with type and nulls, if it has one."""
+        import pyarrow as pa
+
+        try:
+            column = pa.array(array)
+        except Exception:
+            return self(list(array))
+        return _arrow_digest(pa.table({"values": column}))
 
     def _index(self, index: t.Any) -> dict[str, t.Any]:
         import numpy as np
@@ -646,7 +653,8 @@ class _Fingerprint:
             levels = [self._index(level) for level in index.levels]
             codes = [self._array(np.asarray(c)) for c in index.codes]
             return self.typed(index, names=self(list(index.names)), levels=levels, codes=codes)
-        return self.typed(index, name=self(index.name), data=self._column(index))
+        freq = getattr(index, "freqstr", None)
+        return self.typed(index, name=self(index.name), freq=freq, data=self._column(index))
 
     def _native(self, value: t.Any) -> t.Any:
         from panel_flowdash.queryable import NarwhalsQueryable
@@ -953,20 +961,25 @@ class ToolService:
     asset: Callable[[], str | None] | None = None
     project_key: str = ""
 
-    def caller(self) -> str | None:
-        """Return the person known to call: the tool user and the person the session's models spend for.
+    def _users(self) -> set[str]:
+        """Return the IDs the session names its person by: the tool user and the models' user."""
+        users = (self.user, self.models.user if self.models is not None else None)
+        return {u for u in users if u is not None}
 
-        None when neither names a signed-in person (blank, anonymous or
-        guest), or when the two disagree, so nobody can be told apart.
+    def caller(self) -> str | None:
+        """Return the signed-in person known to call, exactly as the session names them.
+
+        None when nobody is named, the name is a placeholder (blank,
+        anonymous or guest), or the tool user and the person the session's
+        models spend for disagree.
         """
         from panel_flowdash.auth import ANONYMOUS_USER
 
-        users = [self.user, self.models.user if self.models is not None else None]
-        names = {str(u).strip() for u in users if u is not None}
-        if len(names) != 1:
+        users = self._users()
+        if len(users) != 1:
             return None
-        (name,) = names
-        return None if name.lower() in ("", ANONYMOUS_USER, "guest") else name
+        (name,) = users
+        return None if str(name).strip().lower() in ("", ANONYMOUS_USER, "guest") else name
 
     def scope(self, name: str) -> str:
         """Return what the result of a call to the tool *name* depends on beyond its arguments.
@@ -974,18 +987,21 @@ class ToolService:
         A tool may answer each person differently (their own account, their
         own data), so one person's result is never handed to another.
         """
-        return json.dumps((self.project_key, self.caller()))
+        users = self._users()
+        return json.dumps((self.project_key, next(iter(users)) if len(users) == 1 else None))
 
     def shares(self, name: str) -> bool:
         """Return whether results of the tool *name* may be shared with other sessions of this process.
 
         A tool taking ``ctx`` never is: its result may depend on anything the
-        context carries (the person, the dashboard, the node). Nor is an MCP
-        tool or one registered ``per_user`` when no signed-in person is known
-        to call.
+        context carries (the person, the dashboard, the node). Nor is any tool
+        when the session names its person inconsistently, nor an MCP tool or
+        one registered ``per_user`` when no signed-in person is known to call.
         """
         from panel_flowdash.mcp import is_mcp_tool
 
+        if len(self._users()) > 1:
+            return False
         tool = self._host().get(name)
         if tool is not None and tool.takes_context:
             return False
@@ -1481,9 +1497,10 @@ class Tool(_AutoRefresh, Viewer):
         self._result = ToolResult.from_data(self.output)
         self._key: str | None = None
         # What the identity tokens in the current key need kept alive, and the
-        # key of this node's own last run, with what its tokens need.
+        # result of this node's own last run, with what its tokens need.
         self._held: list[t.Any] = []
-        self._live: tuple[str, list[t.Any]] | None = None
+        self._live: tuple[ToolResult, list[t.Any]] | None = None
+        self._storing = False
         self._approval: tuple[t.Any, t.Any, asyncio.Future] | None = None
         self._card = self._standing_button = None
         self._known: ToolInfo | None = None
@@ -1568,14 +1585,16 @@ class Tool(_AutoRefresh, Viewer):
     def _current(self, result: ToolResult, key: str) -> bool:
         """Whether *result* is that of the call *key*.
 
-        A key starting with :data:`LOCAL_KEY` only matches a call this node
-        ran itself: a result restored from a saved dashboard or another node
-        may come from an object since changed in place, another dashboard or
-        another person.
+        A key starting with :data:`LOCAL_KEY` only matches the result of a
+        call this node ran itself: output restored from a saved dashboard or
+        copied from another node may come from an object since changed in
+        place, another dashboard or another person.
         """
         if result.key != key:
             return False
-        return not key.startswith(LOCAL_KEY) or (self._live is not None and self._live[0] == key)
+        return not key.startswith(LOCAL_KEY) or (
+            self._live is not None and self._live[0] is result
+        )
 
     def _instance_id(self) -> str | None:
         """Return the node's id in the editor, None outside one."""
@@ -1625,6 +1644,8 @@ class Tool(_AutoRefresh, Viewer):
 
     @param.depends("output", watch=True)
     def _on_output(self):
+        if self._storing:
+            return
         stored = ToolResult.from_data(self.output)
         if stored is None or stored == self._result:
             return
@@ -1656,7 +1677,11 @@ class Tool(_AutoRefresh, Viewer):
         self.param.update(stale=False, message="")
         self._publish(result)
         if store:
-            self.output = result.to_data()
+            self._storing = True
+            try:
+                self.output = result.to_data()
+            finally:
+                self._storing = False
 
     def _publish(self, result: ToolResult):
         value = result.value
@@ -1791,7 +1816,7 @@ class Tool(_AutoRefresh, Viewer):
         if self._disposed or key != self.key():
             return None
         remember(result)
-        self._live = (key, self._held)
+        self._live = (result, self._held)
         self._use(result)
         return result
 

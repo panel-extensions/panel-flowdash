@@ -1,6 +1,7 @@
 """Tool nodes: binding arguments to inputs, approval per run, the audit log, caps and the cache."""
 
 import asyncio
+import collections
 import datetime as dt
 import enum
 import getpass
@@ -431,6 +432,23 @@ async def test_a_tool_taking_ctx_answers_for_its_own_person_and_dashboard(calls)
     assert len(calls.args) == 3
 
 
+async def test_output_copied_from_another_dashboard_is_stale_after_a_run(calls):
+    def summarize(data: pd.DataFrame, ctx) -> str:
+        calls.args.append(ctx)
+        return ctx.asset["id"]
+
+    def node(asset):
+        models = ModelService(user="alice", asset=lambda: {"id": asset})
+        service = ToolService(tools=_tools(calls, summarize=summarize), models=models)
+        editor, _source, node = _editor(service, tool="summarize")
+        return _tool(editor, node)
+
+    one, two = node("one"), node("two")
+    assert (await one.run()).value == "one" and (await two.run()).value == "two"
+    two.output = dict(one.output)
+    assert two.text == "one" and two.stale
+
+
 def test_a_tool_registered_per_user_is_scoped_to_the_user():
     def rows(n: int) -> int:
         return n
@@ -491,6 +509,30 @@ async def test_per_user_results_are_shared_only_between_sessions_of_a_known_pers
     assert result.value == ("call 1" if shared else "call 2")
 
 
+@pytest.mark.parametrize("per_user", [False, True])
+@pytest.mark.parametrize(
+    "first, second",
+    [
+        (
+            {"user": "alice", "models": ModelService(user="shared-model")},
+            {"user": "bob", "models": ModelService(user="shared-model")},
+        ),
+        ({"user": "alice"}, {"user": "alice "}),
+    ],
+    ids=["conflicting-models-user", "untrimmed-id"],
+)
+async def test_results_are_not_shared_between_callers_named_differently(
+    calls, first, second, per_user
+):
+    def probe(x: int) -> str:
+        calls.args.append(x)
+        return f"call {len(calls.args)}"
+
+    await _value_node(probe, 1, per_user=per_user, **first).run()
+    result = await _value_node(probe, 1, per_user=per_user, **second).run()
+    assert result.value == "call 2" and result.by == second["user"]
+
+
 def _shared_result(calls, func, first, second):
     """Run *func* on *first* and then *second*, each in its own editor, and return both results."""
 
@@ -549,6 +591,42 @@ async def test_ordered_and_unordered_categoricals_get_their_own_results(calls):
         calls, lambda x: str(x.cat.ordered), series(True), series(False)
     )
     assert results == ["True", "False"]
+
+
+@pytest.mark.parametrize("dtype", ["int64[pyarrow]", "uint64[pyarrow]", "Int64", "UInt64"])
+async def test_nullable_integer_series_keep_their_exact_values(calls, dtype):
+    def series(n):
+        return pd.Series([n, None], dtype=dtype)
+
+    results = await _shared_result(
+        calls, lambda x: str(x.iloc[0]), series(2**53), series(2**53 + 1)
+    )
+    assert results == [str(2**53), str(2**53 + 1)]
+
+
+async def test_indexes_differing_only_in_frequency_get_their_own_results(calls):
+    def series(freq):
+        return pd.Series([1], index=pd.date_range("2024-01-01", periods=1, freq=freq))
+
+    results = await _shared_result(calls, lambda x: x.index.freqstr, series("D"), series("h"))
+    assert results == ["D", "h"]
+
+
+async def test_ordered_dicts_differing_in_order_get_their_own_results(calls):
+    results = await _shared_result(
+        calls,
+        lambda x: next(iter(x)),
+        collections.OrderedDict(a=1, b=2),
+        collections.OrderedDict(b=2, a=1),
+    )
+    assert results == ["a", "b"]
+
+
+def test_ordered_dicts_get_stable_keys_and_other_mapping_subclasses_stay_local():
+    ordered = collections.OrderedDict(a=1)
+    assert call_key("t", {"x": ordered}) == call_key("t", {"x": collections.OrderedDict(a=1)})
+    assert not call_key("t", {"x": ordered}).startswith(LOCAL_KEY)
+    assert call_key("t", {"x": collections.defaultdict(int, a=1)}).startswith(LOCAL_KEY)
 
 
 async def test_a_str_enum_key_is_not_a_plain_string_key(calls):
