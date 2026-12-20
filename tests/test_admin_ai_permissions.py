@@ -2,7 +2,6 @@
 
 import asyncio
 import copy
-import getpass
 import json
 import logging
 import os
@@ -14,7 +13,7 @@ import pytest
 from bokeh.document import Document
 from panel.io.state import set_curdoc
 
-from panel_flowdash import ai as ai_module, project as project_module, util as util_module
+from panel_flowdash import ai as ai_module, util as util_module
 from panel_flowdash.admin import ADMIN_ROUTE, AISettings, PermissionsForm
 from panel_flowdash.admin.access import has_sign_in
 from panel_flowdash.admin.form import using_app
@@ -49,22 +48,14 @@ from panel_flowdash.secret_store import (
     valid_endpoint,
 )
 from panel_flowdash.util import watch_models
+from tests._helpers.admin import ME, _section, configured_app as _app
 
 from ._docs import LockedDoc
 
 cryptography = pytest.importorskip("cryptography")
 
-ME = getpass.getuser()
 SECRET = "sk-or-v1-this-is-the-secret-0123456789"
 ENV_SECRET = "sk-env-another-secret-abcdefgh"
-
-
-@pytest.fixture
-def sections(monkeypatch):
-    """Give each test its own copy of the section registry, with the built-in sections."""
-    monkeypatch.setattr(project_module, "_SECTIONS", dict(project_module._SECTIONS))
-    monkeypatch.setattr(project_module, "_entry_points_loaded", True)
-    return project_module._SECTIONS
 
 
 @pytest.fixture(autouse=True)
@@ -78,23 +69,6 @@ def secret_key(monkeypatch, tmp_path):
     KEY_CHECKS.clear()
     yield
     KEY_CHECKS.clear()
-
-
-def _app(tmp_path, text="", **params):
-    (tmp_path / PROJECT_FILE).write_text(f"general:\n  admins: [{ME}]\n{text}")
-    params.setdefault("auth_config", AuthConfig())
-    return FlowDashApp(
-        registry={},
-        project_dir=tmp_path,
-        store=params.pop("store", MemoryAssetStore()),
-        notifications=False,
-        include_builtin_components=False,
-        **params,
-    )
-
-
-def _section(app, name):
-    return app._admin_view(f"{ADMIN_ROUTE}/{name}").view(name)
 
 
 def _document_text(viewable) -> str:
@@ -364,8 +338,7 @@ class TestModels:
         from pydantic_ai.toolsets import FunctionToolset
 
         from panel_flowdash.agent.assistant import create_agent
-
-        from .test_agent_tools import scripted
+        from tests._helpers.agent import scripted
 
         active = []
         paused = asyncio.Event()

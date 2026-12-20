@@ -13,9 +13,9 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
+from tests._helpers.agent import scripted
+from tests._helpers.exploration_linked import LINKED
 
-from ..test_agent_tools import scripted
-from ..test_exploration_linked import LINKED
 from .util import AGENT_RUN_TIMEOUT, DASHBOARD_LOAD_TIMEOUT, serve_component
 
 pytest.importorskip("playwright")

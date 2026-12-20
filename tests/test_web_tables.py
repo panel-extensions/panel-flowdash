@@ -6,7 +6,6 @@ import socket
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
-from pathlib import Path
 from types import SimpleNamespace
 from zipfile import ZipFile
 
@@ -22,17 +21,7 @@ from panel_flowdash.queryable import as_queryable
 from panel_flowdash.web_tables import COMPONENT, CONTEXT_KEY, USAGE, WebTables, frame
 from panel_flowdash.web_tables.fetch import MAX_BYTES, Fetcher, provider_urls
 from panel_flowdash.web_tables.source import _diff
-
-DATA = Path(__file__).parent / "data"
-PAGE = "https://rivers.example/annual"
-CSV = "https://rivers.example/stations.csv"
-
-
-def recorded(self, target, **kwargs):
-    if target == CSV:
-        return CSV, "csv", (DATA / "stations.csv").read_bytes()
-    assert target == PAGE
-    return PAGE, "html", (DATA / "web-tables.html").read_bytes()
+from tests._helpers.web_tables import CSV, DATA, PAGE, recorded
 
 
 @pytest.fixture

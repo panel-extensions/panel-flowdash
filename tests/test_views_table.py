@@ -33,8 +33,7 @@ from panel_flowdash.views.table import (
     set_frozen_column,
     table_fields,
 )
-
-from .test_views_vegalite import SpyQueryable
+from tests._helpers.views import SpyQueryable
 
 
 def _sample_df() -> pd.DataFrame:

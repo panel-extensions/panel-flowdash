@@ -28,8 +28,7 @@ from panel_flowdash.feedback import (
 )
 from panel_flowdash.project import Project
 from panel_flowdash.ui.answer_feedback import AnswerFeedback
-
-from .test_chat_answers_persist import _ask, _open
+from tests._helpers.chat_answers_persist import _ask, _open
 
 
 @pytest.fixture(autouse=True)

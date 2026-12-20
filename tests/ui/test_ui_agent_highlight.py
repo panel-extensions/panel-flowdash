@@ -15,9 +15,9 @@ from pydantic_ai import Agent
 
 from panel_flowdash.agent.highlight import TILE_CLASSES
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
+from tests._helpers.agent import scripted
+from tests._helpers.ui.shell import _serve_app, _store_with
 
-from ..test_agent_tools import scripted
-from .test_ui_shell import _serve_app, _store_with
 from .util import AGENT_RUN_TIMEOUT, open_assistant
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]

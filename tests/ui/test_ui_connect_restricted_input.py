@@ -5,8 +5,8 @@ from panel.tests.util import wait_until
 
 from panel_flowdash import FlowDash, MemoryAssetStore
 from panel_flowdash.asset_store import AssetEdge, AssetItem
+from tests._helpers.connect_restricted_input import COMPONENTS
 
-from ..test_connect_restricted_input import COMPONENTS
 from .util import center, serve_component, stable_box
 
 pytest.importorskip("playwright")

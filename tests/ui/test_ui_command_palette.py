@@ -5,72 +5,23 @@ import threading
 import time
 from urllib.parse import urlparse
 
-import panel as pn
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import AssetItem, MemoryAssetStore, register
-from panel_flowdash.app import FlowDashApp
-from panel_flowdash.auth import resolve_identity
-from panel_flowdash.component_library import normalize_components
-
-from .util import serve_component
-
 pytest.importorskip("playwright")
-expect = pytest.importorskip("playwright.sync_api").expect
+from tests._helpers.ui.command_palette import (
+    COMPONENTS,
+    PLACEHOLDER,
+    _dialog,
+    _open_with_keyboard,
+    _serve_app,
+    expect,
+)
+from tests._helpers.ui.shell import _store_with
 
 # The app re-renders the editor as it loads a dashboard, so a click can reach
 # Bokeh as a model it already knows, which only warns; see test_ui.py.
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
-
-PLACEHOLDER = "Search dashboards, components and actions"
-
-
-@register(page=False, component=True, title="Note")
-def note(config):
-    return "note tile"
-
-
-@register(page=False, component=True, title="Name field")
-def name_field(config):
-    return pn.ui.TextInput(label="Name", placeholder="Type a name")
-
-
-COMPONENTS = {"Test/note": note, "Test/name_field": name_field}
-
-
-def _store_with(*titles, component="Test/note"):
-    store = MemoryAssetStore()
-    user = resolve_identity().user
-    ids = []
-    for title in titles:
-        model = store.create_asset(user, title)
-        model.items = [AssetItem(instance_id="n1", component_id=component, x=0, y=0)]
-        store.save_asset(model)
-        ids.append(model.asset_id)
-    return store, ids
-
-
-def _serve_app(page, store, suffix, apps):
-    def factory():
-        app = FlowDashApp(
-            registry=normalize_components(COMPONENTS), store=store, notifications=False
-        )
-        apps.append(app)
-        return app
-
-    routes = {"/": factory, "/components": factory, "/asset/[^/]+": factory}
-    serve_component(page, routes, suffix=suffix)
-
-
-def _dialog(page):
-    return page.get_by_role("dialog", name="Command palette")
-
-
-def _open_with_keyboard(page):
-    page.keyboard.press("ControlOrMeta+k")
-    expect(_dialog(page)).to_be_visible()
-    return page.get_by_role("combobox", name=PLACEHOLDER)
 
 
 def _path(page):
@@ -237,7 +188,7 @@ def test_add_from_the_palette_and_save_with_ctrl_s(page):
 
 
 def test_save_shortcut_waits_for_the_inspector_check(page, monkeypatch):
-    from tests import test_config_check as checks
+    from tests._helpers import config_check as checks
 
     release = threading.Event()
     monkeypatch.setattr(checks, "HANG", release)

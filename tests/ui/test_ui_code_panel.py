@@ -5,36 +5,15 @@ import os
 import pytest
 from panel.tests.util import wait_until
 
-from tests.test_code_panel import make_editor, make_lazy_editor
+from tests._helpers.code_panel import make_editor, make_lazy_editor
 from tests.ui.util import serve_component
 
 pytest.importorskip("playwright")
-expect = pytest.importorskip("playwright.sync_api").expect
+from tests._helpers.ui.code_panel import VIEWPORT, _open, _type_at_end, expect
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
-VIEWPORT = {"width": 1440, "height": 900}
 SHOTS = os.environ.get("FLOWDASH_CODE_PANEL_SHOTS")
-
-
-def _open(page, editor, query):
-    page.set_viewport_size(VIEWPORT)
-    serve_component(page, editor)
-    page.locator(f".react-flow__node[data-id='{query}']").click()
-    header = page.locator(".fd-inspector-header")
-    header.get_by_role("button", name="Dock at bottom").click(timeout=8000)
-    header.locator(".fd-edit-spec").click(timeout=8000)
-    panel = page.locator(".fd-code-panel")
-    expect(panel).to_be_visible(timeout=8000)
-    code = page.locator(".fd-code-panel-editor")
-    expect(code.locator(".ace_content")).to_contain_text("p_year > 2014", timeout=8000)
-    return panel, code
-
-
-def _type_at_end(page, code, text):
-    code.locator(".ace_content").click()
-    page.keyboard.press("ControlOrMeta+End")
-    page.keyboard.type(text, delay=60)
 
 
 _SIDEWAYS = """() => {
@@ -531,7 +510,7 @@ def test_leaving_the_dashboard_asks_about_a_held_draft(page, answer):
     from panel_flowdash.app import FlowDashApp
     from panel_flowdash.auth import resolve_identity
     from panel_flowdash.component_library import normalize_components
-    from tests.test_code_panel import COMPONENTS
+    from tests._helpers.code_panel import COMPONENTS
 
     store = MemoryAssetStore()
     model = store.create_asset(resolve_identity().user, "Notes")
@@ -631,7 +610,7 @@ def test_the_inspector_offers_the_spec_and_keeps_the_settings(page):
 
 
 def test_outputs_json_cannot_show_are_previewed(page):
-    from tests.test_code_panel import make_opaque_editor
+    from tests._helpers.code_panel import make_opaque_editor
 
     editor, node = make_opaque_editor()
     errors = []

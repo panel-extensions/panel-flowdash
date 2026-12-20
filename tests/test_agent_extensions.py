@@ -28,14 +28,7 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import AuthConfig, Identity
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.project import PROJECT_FILE
-
-from .test_agent_ops import COMPONENTS
-
-
-@pytest.fixture(autouse=True)
-def no_model(monkeypatch):
-    for name in ("FLOWDASH_AGENT_MODEL", "FLOWDASH_AGENT_MODELS"):
-        monkeypatch.delenv(name, raising=False)
+from tests._helpers.editors import COMPONENTS
 
 
 class Seen:

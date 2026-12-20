@@ -49,20 +49,14 @@ from panel_flowdash.ui.home import (
 from panel_flowdash.ui.launcher import Launcher
 from panel_flowdash.ui.reports import REPORTS_SECTION_ID
 from panel_flowdash.ui.source_chip import SourceChip, source_label
-from tests.test_agent_tools import _app
-from tests.test_navigation import FakeLocation
+from tests._helpers.agent import _app
+from tests._helpers.fakes import FakeLocation
 
 CHIPS = [
     DataChip("duckdb:turbines", "turbines", "Wind"),
     {"id": "duckdb:sites", "label": "sites", "group": "Wind"},
     {"id": "csv:prices", "label": "prices"},
 ]
-
-
-@pytest.fixture(autouse=True)
-def no_model(monkeypatch):
-    monkeypatch.delenv("FLOWDASH_AGENT_MODEL", raising=False)
-    monkeypatch.delenv("FLOWDASH_AGENT_MODELS", raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -81,11 +75,6 @@ def location():
         yield pn.state._location
     finally:
         pn.state._location = previous
-
-
-@pytest.fixture
-def store():
-    return MemoryAssetStore()
 
 
 def _model(prompts: list | None = None) -> FunctionModel:

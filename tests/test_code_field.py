@@ -1,91 +1,23 @@
 """Config fields marked as code are edited in a compact code editor."""
 
-import time
-
 import panel as pn
 import param
 import pytest
-from panel.viewable import Viewer
 
-from panel_flowdash import MemoryAssetStore, register
+from panel_flowdash import MemoryAssetStore
 from panel_flowdash.component_spec import build_component_spec
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.registry import RegistryEntry
 from panel_flowdash.ui.choice_widgets import plain_widget
 from panel_flowdash.ui.code_field import CodeField, code_language
 from panel_flowdash.ui.status_bar import select_on_canvas
-
-from .test_config_choices import _settle
-
-SQL = {"flowdash": {"widget": "code", "language": "sql"}}
-
-
-@register(page=False, component=True, title="Query", config=["sql", "notes", "title"])
-class Query(Viewer):
-    sql = param.String(default="SELECT 1", metadata=SQL)
-    notes = param.String(default=None, allow_None=True, metadata={"flowdash": {"widget": "code"}})
-    title = param.String(default="")
-
-    def __panel__(self):
-        return self.sql
-
-
-def checked(config, inputs):
-    if "SLOW" in config["sql"]:
-        time.sleep(0.3)
-    return ["SQL must start with SELECT"] if not config["sql"].startswith("SELECT") else []
-
-
-@register(page=False, component=True, title="Checked query", config=["sql"], check_config=checked)
-class CheckedQuery(Viewer):
-    sql = param.String(default="SELECT 1", metadata=SQL)
-
-    def __panel__(self):
-        return self.sql
-
-
-@register(
-    page=False,
-    component=True,
-    title="Schema query",
-    config_schema={
-        "properties": {
-            "sql": {"type": "string", "default": "", "x-flowdash": SQL["flowdash"]},
-            "limit": {"type": "integer", "default": 10},
-        }
-    },
+from tests._helpers.code_field import (
+    COMPONENTS,
+    SQL,
+    Query,
+    schema_query,
 )
-def schema_query(config):
-    return "schema"
-
-
-def custom_form(values, schema, *, id, type, on_patch):
-    field = CodeField(label="Sql", language="sql", value=values["sql"])
-    field.param.watch(lambda event: on_patch({"sql": event.new}), "value")
-    return pn.Column(field)
-
-
-@register(
-    page=False,
-    component=True,
-    title="Custom form query",
-    config=["sql"],
-    config_editor=custom_form,
-    check_config=checked,
-)
-class CustomFormQuery(Viewer):
-    sql = param.String(default="SELECT 1", metadata=SQL)
-
-    def __panel__(self):
-        return self.sql
-
-
-COMPONENTS = {
-    "D/query": Query,
-    "D/checked": CheckedQuery,
-    "D/schema": schema_query,
-    "D/custom_form": CustomFormQuery,
-}
+from tests._helpers.config_choices import _settle
 
 
 @pytest.fixture

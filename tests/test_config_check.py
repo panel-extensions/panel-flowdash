@@ -4,7 +4,6 @@ import asyncio
 import concurrent.futures
 import dataclasses
 import logging
-import threading
 import time
 import types
 
@@ -30,118 +29,24 @@ from panel_flowdash.registry import PanelAppMetadata
 from panel_flowdash.ui.config_draft import ConfigDraft
 from panel_flowdash.ui.status_bar import select_on_canvas
 from panel_flowdash.util import ReactiveError
-
-CALLS = []
-
-
-def _problems_of(config, inputs):
-    sql = config["sql"]
-    if "BROKEN" in sql:
-        raise ValueError("syntax error near 'BROKEN'")
-    if "BUG" in sql:
-        raise RuntimeError("bug in the check")
-    if "MANY" in sql:
-        return ["first problem", "second problem"]
-    if "WARN_AND_FAIL" in sql:
-        return [CheckWarning("The probe timed out."), "", "rows must be positive"]
-    if "WARN" in sql:
-        return CheckWarning("Could not verify the query: the probe timed out.")
-    limit = inputs.get("limit")
-    if limit is not None and config["rows"] > limit:
-        return f"rows must be at most {limit}"
-    if "DROP" in sql:
-        return "Only SELECT statements are allowed."
-    return None
-
-
-HANG = threading.Event()
-THREADS = []
-
-
-def check_sql(config, inputs):
-    CALLS.append((dict(config), dict(inputs), current_dashboard()))
-    THREADS.append(threading.current_thread().name)
-    sql = config["sql"]
-    if "SLOW" in sql:
-        time.sleep(0.5)
-    if "HANG" in sql:
-        HANG.wait(5)
-    if "PAUSE" in sql:
-        time.sleep(0.3)
-    if "OWN_TIMEOUT" in sql:
-        raise TimeoutError("the database timed out")
-    for word, result in (("INT", 5), ("DICT", {"a": 1}), ("NONES", ["", None]), ("EMPTY", [])):
-        if word in sql:
-            return result
-    if "X" in sql and config["rows"] > 5:
-        return "X needs at most 5 rows"
-    return _problems_of(config, inputs)
-
-
-async def check_sql_async(config, inputs):
-    await asyncio.sleep(0)
-    CALLS.append((dict(config), dict(inputs), current_dashboard()))
-    if "SLOW" in config["sql"]:
-        await asyncio.sleep(0.5)
-    return _problems_of(config, inputs)
-
-
-@register(page=False, component=True, title="Limit", config=["n"])
-class Limit(Viewer):
-    n = param.Integer(default=5)
-
-    @param.output(param.Integer)
-    @param.depends("n")
-    def limit(self):
-        return self.n
-
-    def __panel__(self):
-        return "limit"
-
-
-@register(
-    page=False, component=True, title="Query", config=["sql", "rows"], check_config=check_sql
+from tests._helpers.config_check import (
+    ASYNC,
+    CALLS,
+    CAPPED,
+    COMPONENTS,
+    DROP,
+    HANG,
+    ITEMS,
+    LIMIT,
+    PLAIN,
+    QUERY,
+    SUM,
+    THREADS,
+    Plain,
+    Query,
+    check_sql,
+    check_sql_async,
 )
-class Query(Viewer):
-    limit = param.Integer(
-        default=None, allow_None=True, metadata={"flowdash": {"required": False}}
-    )
-    sql = param.String(default="SELECT 1")
-    rows = param.Integer(default=10)
-
-    @param.output(param.Integer)
-    @param.depends("rows")
-    def result(self):
-        return self.rows
-
-    def __panel__(self):
-        return "query"
-
-
-@register(
-    page=False,
-    component=True,
-    title="Async query",
-    config=["sql", "rows"],
-    check_config=check_sql_async,
-)
-class AsyncQuery(Query):
-    pass
-
-
-@register(page=False, component=True, title="Plain", config=["sql"])
-class Plain(Viewer):
-    sql = param.String(default="DROP")
-
-    def __panel__(self):
-        return "plain"
-
-
-@register(
-    page=False, component=True, title="Drop query", config=["sql", "rows"], check_config=check_sql
-)
-class DropQuery(Query):
-    sql = param.String(default="DROP t")
 
 
 def check_sum(config, inputs):
@@ -166,49 +71,6 @@ class Sum(Viewer):
 
 
 register(page=False, component=True, title="Sum", config=["cap"], check_config=check_sum)(Sum)
-
-
-@register(
-    page=False,
-    component=True,
-    title="Capped query",
-    config=["sql", "rows"],
-    check_config=check_sql,
-    port_aliases={"cap": "limit"},
-)
-class CappedQuery(Query):
-    limit = param.Integer(default=3, allow_None=True, metadata={"flowdash": {"required": False}})
-
-
-def check_items(config, inputs):
-    CALLS.append((dict(config), dict(inputs), None))
-    if config["need_items"] and not inputs.get("items"):
-        return "items must not be empty"
-    return None
-
-
-@register(
-    page=False, component=True, title="Items", config=["need_items"], check_config=check_items
-)
-class Items(Viewer):
-    items = param.List(default=["default_item"], metadata={"flowdash": {"required": False}})
-    need_items = param.Boolean(default=False)
-
-    def __panel__(self):
-        return "items"
-
-
-LIMIT, QUERY, ASYNC, PLAIN, DROP = "T/limit", "T/query", "T/async_query", "T/plain", "T/drop"
-SUM, CAPPED, ITEMS = "T/sum", "T/capped_query", "T/items"
-COMPONENTS = {
-    LIMIT: Limit,
-    QUERY: Query,
-    ASYNC: AsyncQuery,
-    PLAIN: Plain,
-    DROP: DropQuery,
-    CAPPED: CappedQuery,
-    ITEMS: Items,
-}
 
 
 @pytest.fixture(autouse=True)
@@ -712,7 +574,7 @@ class TestOps:
 class TestAgentTools:
     async def test_a_refused_config_is_sent_back_for_the_model_to_fix(self, editor):
         pytest.importorskip("pydantic_ai")
-        from .test_agent_tools import _runner
+        from tests._helpers.agent import _runner
 
         ops = DashboardOps(editor)
         ops.add_node(QUERY, name="q")
@@ -724,7 +586,7 @@ class TestAgentTools:
 
     async def test_the_model_retries_with_a_fixed_config(self, editor):
         pytest.importorskip("pydantic_ai")
-        from .test_agent_tools import _runner
+        from tests._helpers.agent import _runner
 
         ops = DashboardOps(editor)
         runner = _runner(
@@ -739,7 +601,7 @@ class TestAgentTools:
 
     async def test_replace_dashboard_lists_the_failed_checks(self, editor):
         pytest.importorskip("pydantic_ai")
-        from .test_agent_tools import _runner
+        from tests._helpers.agent import _runner
 
         ops = DashboardOps(editor)
         ops.add_node(QUERY, name="q")
@@ -1053,11 +915,12 @@ class TestRaces:
 
     async def test_parallel_tool_calls_cannot_combine_into_a_refused_config(self, editor):
         pytest.importorskip("pydantic_ai")
+        from panel_agents import RunState
+        from panel_agents.adapters.pydantic_ai import AgentRunner
         from pydantic_ai import Agent
 
         from panel_flowdash.agent.tools import FlowDashDeps, approval_policy, dashboard_toolset
-
-        from .test_agent_tools import AgentRunner, RunState, responses
+        from tests._helpers.agent import responses
 
         ops = DashboardOps(editor)
         ops.add_node(QUERY, name="q")
@@ -1098,7 +961,7 @@ class TestRaces:
 
     async def test_the_agent_is_told_to_stop_when_the_dashboard_changed(self, editor):
         pytest.importorskip("pydantic_ai")
-        from .test_agent_tools import _runner
+        from tests._helpers.agent import _runner
 
         ops = DashboardOps(editor)
         runner = _runner(ops, ("add_node", {"component": QUERY, "config": {"sql": "SELECT SLOW"}}))
@@ -1173,8 +1036,7 @@ class TestPlacement:
         pytest.importorskip("pydantic_ai")
         from panel_flowdash import MemoryAssetStore
         from panel_flowdash.agent.actions import palette_actions
-
-        from .test_agent_tools import _app
+        from tests._helpers.agent import _app
 
         store = MemoryAssetStore()
         model = store.create_asset("alice", "Mine")
@@ -1195,8 +1057,7 @@ class TestPlacement:
         from panel_flowdash import MemoryAssetStore
         from panel_flowdash.agent.session import AgentSession
         from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
-
-        from .test_agent_tools import _app, scripted
+        from tests._helpers.agent import _app, scripted
 
         store = MemoryAssetStore()
         model = store.create_asset("alice", "Live")
@@ -1328,8 +1189,7 @@ class TestRestore:
         from panel_flowdash import MemoryAssetStore
         from panel_flowdash.agent.session import AgentSession
         from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
-
-        from .test_agent_tools import _app, scripted
+        from tests._helpers.agent import _app, scripted
 
         store = MemoryAssetStore()
         model = store.create_asset("alice", "Live")
@@ -1448,7 +1308,7 @@ class TestRecheckTools:
         pytest.importorskip("pydantic_ai")
 
     async def test_connect_tells_the_model_the_target_fails_its_check(self, editor):
-        from .test_agent_tools import _runner
+        from tests._helpers.agent import _runner
 
         ops = DashboardOps(editor)
         runner = _runner(
@@ -1466,7 +1326,7 @@ class TestRecheckTools:
         assert ops.preview()["nodes"]["q"]["status"] == "invalid"
 
     async def test_disconnect_reports_the_check_without_the_input(self, editor):
-        from .test_agent_tools import _runner
+        from tests._helpers.agent import _runner
 
         ops = DashboardOps(editor)
         _wired(ops)
@@ -1476,7 +1336,7 @@ class TestRecheckTools:
         assert CALLS[-1][1] == {}
 
     async def test_the_model_can_fix_the_config_after_connecting(self, editor):
-        from .test_agent_tools import _runner
+        from tests._helpers.agent import _runner
 
         ops = DashboardOps(editor)
         _wired(ops)
@@ -1543,7 +1403,7 @@ class TestWarnings:
 
     async def test_the_agent_tools_report_warnings(self, editor):
         pytest.importorskip("pydantic_ai")
-        from .test_agent_tools import _runner
+        from tests._helpers.agent import _runner
 
         ops = DashboardOps(editor)
         for call, expected in [
@@ -1570,7 +1430,7 @@ class TestWarnings:
 
     async def test_a_connection_with_problems_and_warnings(self, editor):
         pytest.importorskip("pydantic_ai")
-        from .test_agent_tools import _runner
+        from tests._helpers.agent import _runner
 
         ops = DashboardOps(editor)
         _wired(ops)
@@ -1585,7 +1445,7 @@ class TestWarnings:
 
     async def test_replace_dashboard_and_validate_tools_list_warnings(self, editor):
         pytest.importorskip("pydantic_ai")
-        from .test_agent_tools import _runner
+        from tests._helpers.agent import _runner
 
         ops = DashboardOps(editor)
         ops.add_node(QUERY, {"sql": "WARN"}, name="q")
@@ -1751,7 +1611,7 @@ class TestInspectorRewire:
 class TestDraftOutsideTheAgent:
     async def test_an_agent_rewire_does_not_apply_the_persons_draft_as_the_agents(self, editor):
         pytest.importorskip("pydantic_ai")
-        from .test_agent_tools import _runner
+        from tests._helpers.agent import _runner
 
         ops = DashboardOps(editor)
         ops.add_node(QUERY, name="q")

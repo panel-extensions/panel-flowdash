@@ -10,8 +10,10 @@ from panel_flowdash.asset_store import REPORT_KIND, AssetModel
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.split_view import STORAGE_KEY
-from tests.test_ui_layout_tab import CHART, MAP, ChartView, MapView
-from tests.ui.test_ui_command_palette import _serve_app, _store_with
+from tests._helpers.layout import CHART, MAP, ChartView, MapView
+from tests._helpers.ui.command_palette import _serve_app
+from tests._helpers.ui.editor_split_mode import _editor, _item, _tile
+from tests._helpers.ui.shell import _store_with
 
 from .util import center, serve_component, stable_box
 
@@ -21,14 +23,6 @@ expect = pytest.importorskip("playwright.sync_api").expect
 # Entering the split moves the canvas into a new pane, so a click can reach
 # Bokeh as a model it already knows, which only warns; see test_ui.py.
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
-
-
-def _editor():
-    editor = FlowDash(
-        {MAP: MapView, CHART: ChartView}, notifications=False, include_builtin_components=False
-    )
-    ids = [editor.add_component(c) for c in (MAP, CHART)]
-    return editor, ids
 
 
 SPLIT_BUTTON = "Show the dataflow beside"
@@ -43,16 +37,6 @@ def _open_split(page, editor):
     expect(page.locator(".gutter")).to_be_visible()
     expect(page.locator(".react-flow__node")).to_have_count(len(editor._tile_items))
     expect(page.locator(".muuri-grid-item")).to_have_count(len(editor._grid_ids))
-
-
-def _tile(page, editor, instance_id):
-    key = next(c for c in editor._inspect_tiles[instance_id].css_classes if "-key-" in c)
-    return page.locator(f".{key}")
-
-
-def _item(page, editor, instance_id):
-    """The grid item holding a tile, which TileGrid marks as selected."""
-    return page.locator(".muuri-grid-item").filter(has=_tile(page, editor, instance_id))
 
 
 @pytest.mark.parametrize(("width", "direct"), [(760, False), (1440, True), (1920, False)])

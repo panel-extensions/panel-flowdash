@@ -15,9 +15,9 @@ from pydantic_ai.models.function import FunctionModel
 from panel_flowdash.agent import create_agent
 from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND
 from panel_flowdash.auth import resolve_identity
+from tests._helpers.agent import scripted
+from tests._helpers.ui.shell import _serve_app, _store_with
 
-from ..test_agent_tools import scripted
-from .test_ui_shell import _serve_app, _store_with
 from .util import ask_button, open_assistant
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]

@@ -10,24 +10,13 @@ pytest.importorskip("pydantic_ai")
 from pydantic_ai import Agent
 from pydantic_ai.models.test import TestModel
 
-from panel_flowdash import MemoryAssetStore, register
+from panel_flowdash import register
 from panel_flowdash.agent.assistant import CATALOGUE_LIMIT, INSTRUCTIONS, catalogue, create_agent
 from panel_flowdash.agent.session import AgentSession
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset, list_components
 from panel_flowdash.explore import COMPOSER_CSS
 from panel_flowdash.ui.split_view import ASK_MAX_RATIO, ASK_MIN_WIDTH
-
-from .test_agent_tools import _app, responses, scripted
-
-
-@pytest.fixture(autouse=True)
-def no_model(monkeypatch):
-    monkeypatch.delenv("FLOWDASH_AGENT_MODEL", raising=False)
-
-
-@pytest.fixture
-def store():
-    return MemoryAssetStore()
+from tests._helpers.agent import _app, responses, scripted
 
 
 async def test_no_agent_without_a_model(store, monkeypatch):

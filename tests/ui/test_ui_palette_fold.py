@@ -11,8 +11,8 @@ from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.split_view import STORAGE_KEY
+from tests._helpers.ui.phone import PHONE
 
-from .test_ui_phone import PHONE
 from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, stable_box
 
 pytest.importorskip("playwright")

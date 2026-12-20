@@ -18,7 +18,7 @@ from pydantic_ai.models.function import FunctionModel
 from panel_flowdash import FlowDash, decisions, model_node, register
 from panel_flowdash.ai import ModelEntry
 from panel_flowdash.model_node import CONTEXT_KEY, ModelService
-from tests.test_decisions import MODEL, Expensive, Genes, Provider
+from tests._helpers.decisions import MODEL, Expensive, Genes, Provider
 
 from .util import serve_component
 

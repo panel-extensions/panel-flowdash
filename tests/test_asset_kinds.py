@@ -39,15 +39,9 @@ from panel_flowdash.ui.dashboards import DASHBOARDS_SECTION_ID
 from panel_flowdash.ui.gallery import ComponentGallery
 from panel_flowdash.ui.home import HomePage
 from panel_flowdash.ui.reports import REPORTS_SECTION_ID
-from tests.test_admin import ADMINS
-from tests.test_navigation import FakeLocation, _create_project
-
-
-@pytest.fixture
-def sections(monkeypatch):
-    monkeypatch.setattr(project_module, "_SECTIONS", dict(project_module._SECTIONS))
-    monkeypatch.setattr(project_module, "_entry_points_loaded", True)
-    return project_module._SECTIONS
+from tests._helpers.admin import ADMINS
+from tests._helpers.fakes import FakeLocation
+from tests._helpers.projects import _create_project
 
 
 async def _no_layout():
@@ -493,7 +487,7 @@ class TestAssistant:
 
     async def test_exploration_copy_onto_checks_auth_before_disabled_kind(self, monkeypatch):
         pytest.importorskip("pydantic_ai")
-        from tests.test_chat_to_dashboard import _chat
+        from tests._helpers.chat_to_dashboard import _chat
 
         store = MemoryAssetStore()
         own_report = store.create_asset("alice", "Alice report", kind=REPORT_KIND)
@@ -532,7 +526,7 @@ class TestAssistant:
 
     async def test_chat_dialogs_and_explore_bar_follow_target_kinds(self, monkeypatch):
         pytest.importorskip("pydantic_ai")
-        from tests.test_chat_to_dashboard import _chat
+        from tests._helpers.chat_to_dashboard import _chat
 
         store = MemoryAssetStore()
         app, run = await _chat(store, monkeypatch, user="alice")

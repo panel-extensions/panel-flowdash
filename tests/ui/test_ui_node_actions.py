@@ -11,8 +11,8 @@ from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.node_actions import NodeAction, register_node_action, unregister_node_action
-from tests.test_node_actions import Measured
-from tests.ui.test_ui_spec_settings import Chart, Rows
+from tests._helpers.node_cards import Measured
+from tests._helpers.ui.spec_settings import Chart, Rows
 from tests.ui.util import serve_component, stable_box
 
 pytest.importorskip("playwright")

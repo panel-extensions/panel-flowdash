@@ -10,8 +10,7 @@ from pydantic_ai import Agent
 
 from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.actions import palette_actions
-
-from .test_agent_tools import WITH_FETCH, _app, scripted
+from tests._helpers.agent import WITH_FETCH, _app, scripted
 
 
 @pytest.fixture
@@ -68,8 +67,7 @@ def test_saving_through_the_palette_needs_approval_too():
 @pytest.mark.parametrize("approved", [True, False])
 async def test_an_agent_saving_through_the_palette_waits_for_approval(monkeypatch, approved):
     from panel_flowdash.agent.tools import approval_policy
-
-    from .test_agent_tools import _resolve
+    from tests._helpers.agent import _resolve
 
     store = MemoryAssetStore()
     mine = store.create_asset("alice", "Mine")

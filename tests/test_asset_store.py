@@ -28,6 +28,7 @@ from panel_flowdash.auth import Identity, Permission
 from panel_flowdash.groups import DashboardGroup
 from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.routing_store import RoutingAssetStore
+from tests._helpers.schemas import _PRE_SETTINGS_SCHEMA
 
 
 def _identity(user, *, groups=()):
@@ -451,25 +452,6 @@ class TestSettingsPersistence:
         data["settings"] = value
         with pytest.raises(TypeError, match="settings must be a mapping"):
             AssetModel.from_dict(data)
-
-
-_PRE_SETTINGS_SCHEMA = """
-    CREATE TABLE dashboards (
-        dashboard_id TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL,
-        title TEXT NOT NULL,
-        version INTEGER NOT NULL DEFAULT 1,
-        items_json TEXT NOT NULL DEFAULT '[]',
-        edges_json TEXT NOT NULL DEFAULT '[]',
-        tile_layout_json TEXT NOT NULL DEFAULT '[]',
-        created_at TEXT NOT NULL DEFAULT (datetime('now')),
-        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-        breakpoints_json TEXT NOT NULL DEFAULT '[]',
-        responsive_layouts_json TEXT NOT NULL DEFAULT '{}',
-        permission_json TEXT NOT NULL DEFAULT '{}',
-        reference_width_json TEXT NOT NULL DEFAULT 'null'
-    )
-"""
 
 
 class TestSqliteSettingsMigration:

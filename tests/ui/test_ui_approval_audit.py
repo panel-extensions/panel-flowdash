@@ -19,9 +19,9 @@ from panel_flowdash.audit import AUDIT_FILE
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.mcp import MCPServerConfig
 from panel_flowdash.project import PROJECT_FILE
+from tests._helpers.ui.admin import _serve as _serve_admin
+from tests._helpers.ui.shell import _serve_app
 
-from .test_ui_admin import _serve as _serve_admin
-from .test_ui_shell import _serve_app
 from .util import AGENT_RUN_TIMEOUT, DASHBOARD_LOAD_TIMEOUT
 
 pytest.importorskip("playwright")

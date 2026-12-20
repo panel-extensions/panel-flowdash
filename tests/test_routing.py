@@ -4,7 +4,6 @@ import argparse
 import types
 
 import panel as pn
-import param
 import pytest
 from panel.io.server import ComponentResourceHandler
 
@@ -20,12 +19,7 @@ from panel_flowdash.routing import (
     url_prefix,
 )
 from panel_flowdash.ui.compiled import prefixed
-
-
-class FakeLocation(param.Parameterized):
-    pathname = param.String(default="/")
-    search = param.String(default="")
-    href = param.String(default="")
+from tests._helpers.fakes import FakeLocation
 
 
 @pytest.fixture

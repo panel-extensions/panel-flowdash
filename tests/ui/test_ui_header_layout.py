@@ -8,34 +8,15 @@ from panel_flowdash import AssetItem, MemoryAssetStore
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
+from tests._helpers.ui.header import EDIT_ACTIONS, TOP_BAR, VIEW_ACTIONS
+from tests._helpers.ui.view_header import COMPONENTS, _store
 
-from .test_ui_view_header import COMPONENTS, _store
 from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, stable_box, stable_boxes
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
-
-VIEW_ACTIONS = [
-    "Ask",
-    "Edit",
-    "Refresh now",
-    "Update automatically",
-    "More actions",
-]
-EDIT_ACTIONS = [
-    "Dataflow",
-    "Layout",
-    "Show the dataflow beside",
-    "Settings",
-    "Share",
-    "More actions",
-    "Discard",
-    "Save",
-    "Done",
-]
-TOP_BAR = ["Search", "Toggle theme"]
 
 
 def _serve(page, store, dash, width=1440, edit=False, **params):

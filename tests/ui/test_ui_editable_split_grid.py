@@ -3,9 +3,8 @@
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash.editor import FlowDash
-from panel_flowdash.ui.tile_layout import tile_entry, update_tile
-from tests.test_ui_layout_tab import CHART, MAP, ChartView, MapView
+from panel_flowdash.ui.tile_layout import tile_entry
+from tests._helpers.layout import tiled_editor as _editor
 
 from .util import serve_component
 
@@ -15,17 +14,6 @@ expect = pytest.importorskip("playwright.sync_api").expect
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
 VIEWPORT = {"width": 1600, "height": 1000}
-
-
-def _editor():
-    editor = FlowDash(
-        {MAP: MapView, CHART: ChartView}, notifications=False, include_builtin_components=False
-    )
-    ids = [editor.add_component(c) for c in (MAP, CHART)]
-    for instance_id in ids:
-        update_tile(editor, instance_id, width=50.0, height=300)
-    editor.dirty = False
-    return editor, ids
 
 
 def _open_split(page, editor):

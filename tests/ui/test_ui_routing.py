@@ -11,9 +11,9 @@ expect = pytest.importorskip("playwright.sync_api").expect
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.routing import trailing_slash_redirect
+from tests._helpers.ui.header import _store
+from tests._helpers.ui.view_header import COMPONENTS
 
-from .test_ui_header_overflow import _store
-from .test_ui_view_header import COMPONENTS
 from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, wait_for_page
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]

@@ -1,7 +1,6 @@
 """The page's favicon: given in code or the project file, else generated from the logo."""
 
 import base64
-import getpass
 import io
 import os
 
@@ -10,9 +9,6 @@ from PIL import Image
 
 from panel_flowdash import project as project_module
 from panel_flowdash.admin import ADMIN_ROUTE
-from panel_flowdash.app import FlowDashApp
-from panel_flowdash.asset_store import MemoryAssetStore
-from panel_flowdash.auth import AuthConfig
 from panel_flowdash.favicon import (
     APPLE_TOUCH_SIZE,
     FAVICON_SIZE,
@@ -24,21 +20,12 @@ from panel_flowdash.favicon import (
     write_favicon,
 )
 from panel_flowdash.project import PROJECT_FILE, load_project
+from tests._helpers.admin import admin_app as _app
 
 SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20" viewBox="0 0 40 20">'
     '<rect width="40" height="20" fill="#0072B5"/></svg>'
 )
-ADMINS = AuthConfig(
-    user_groups={getpass.getuser(): frozenset({"admins"})}, admin_groups=frozenset({"admins"})
-)
-
-
-@pytest.fixture
-def sections(monkeypatch):
-    monkeypatch.setattr(project_module, "_SECTIONS", dict(project_module._SECTIONS))
-    monkeypatch.setattr(project_module, "_entry_points_loaded", True)
-    return project_module._SECTIONS
 
 
 def _png(path, size=(64, 32), color="red"):
@@ -53,11 +40,6 @@ def _decode(uri):
 
 def _image(data):
     return Image.open(io.BytesIO(data))
-
-
-def _app(tmp_path, **params):
-    params.setdefault("auth_config", ADMINS)
-    return FlowDashApp(registry={}, project_dir=tmp_path, store=MemoryAssetStore(), **params)
 
 
 def _theme(app):

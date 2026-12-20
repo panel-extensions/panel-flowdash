@@ -30,8 +30,7 @@ from panel_flowdash.agent.tools import (
     unsaved_instructions,
 )
 from panel_flowdash.asset_store import Permission
-
-from .test_agent_tools import _app, _resolve, responses, scripted
+from tests._helpers.agent import _app, _resolve, responses, scripted
 
 
 @register(
@@ -432,7 +431,7 @@ def test_standalone_new_dashboard_guards_and_store():
 
 
 async def test_standalone_template_does_not_wipe_canvas_or_leak_asset():
-    from .test_templates import COMPONENTS
+    from tests._helpers.templates import COMPONENTS
 
     store = MemoryAssetStore()
     editor = FlowDash(

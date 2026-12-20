@@ -14,10 +14,10 @@ from pydantic_ai import Agent
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.component_library import normalize_components
+from tests._helpers.agent import scripted
+from tests._helpers.ui.header import _store
+from tests._helpers.ui.view_header import COMPONENTS
 
-from ..test_agent_tools import scripted
-from .test_ui_header_overflow import _store
-from .test_ui_view_header import COMPONENTS
 from .util import DASHBOARD_LOAD_TIMEOUT, serve_component
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]

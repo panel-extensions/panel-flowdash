@@ -10,15 +10,13 @@ import pytest
 
 pytest.importorskip("sqlalchemy")
 
-from panel_flowdash import MemoryAssetStore, project as project_module, users
+from panel_flowdash import MemoryAssetStore, users
 from panel_flowdash.admin import ADMIN_ROUTE, kit
 from panel_flowdash.admin.wizard import _BrokenStep
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import AuthConfig, Identity
 from panel_flowdash.project import PROJECT_FILE, Project
-
-from .test_text_escaping import _inner_html
-from .test_ui_text_sink_escaping import _TEX, PAYLOAD, _shown
+from tests._helpers.escaping import _TEX, PAYLOAD, _inner_html, _shown
 
 ME = getpass.getuser()
 
@@ -37,10 +35,7 @@ def _assert_shown_as_text(viewable, text=PAYLOAD):
     assert any(" ".join(text.split()) in s for s in shown), shown
 
 
-@pytest.fixture(autouse=True)
-def sections(monkeypatch):
-    monkeypatch.setattr(project_module, "_SECTIONS", dict(project_module._SECTIONS))
-    monkeypatch.setattr(project_module, "_entry_points_loaded", True)
+pytestmark = pytest.mark.usefixtures("sections")
 
 
 def _app(tmp_path, text="", **params):

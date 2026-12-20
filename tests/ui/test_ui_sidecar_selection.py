@@ -11,9 +11,9 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import AssetEdge
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.ui.split_view import STORAGE_KEY
-from tests.test_code_panel import COMPONENTS as CODE_COMPONENTS, make_editor
-from tests.ui.test_ui_command_palette import _store_with
-from tests.ui.test_ui_editor_split_mode import _editor, _item
+from tests._helpers.code_panel import COMPONENTS as CODE_COMPONENTS, make_editor
+from tests._helpers.ui.editor_split_mode import _editor, _item
+from tests._helpers.ui.shell import _store_with
 
 from .util import serve_component
 

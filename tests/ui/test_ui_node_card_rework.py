@@ -12,7 +12,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.tile import Tile
-from tests.test_node_card_rework import COMPONENTS, _card
+from tests._helpers.node_cards import COMPONENTS, _card
 from tests.ui.util import serve_component
 
 pytest.importorskip("playwright")

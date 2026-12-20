@@ -9,7 +9,6 @@ import pytest
 from panel.viewable import Viewer
 
 from panel_flowdash import (
-    ComponentSpec,
     DataflowGraph,
     InputPort,
     OutputPort,
@@ -20,19 +19,7 @@ from panel_flowdash import (
     dataflow_engine,
     register,
 )
-
-
-def make_spec(component_id, inputs=None, outputs=None):
-    return ComponentSpec(
-        component_id=component_id,
-        title=component_id,
-        description=None,
-        icon=None,
-        tags=[],
-        outputs=outputs or [],
-        inputs=inputs or [],
-        default_size=None,
-    )
+from tests._helpers.components import make_spec
 
 
 def _entry(app, component_id):

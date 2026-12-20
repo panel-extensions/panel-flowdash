@@ -6,7 +6,6 @@ controls, must arrive escaped.
 """
 
 import html
-import re
 
 import pandas as pd
 import panel as pn
@@ -30,11 +29,8 @@ from panel_flowdash.ui.input_editor import LiteralEditor
 from panel_flowdash.ui.node_preview import PREVIEW_KIND_KEY
 from panel_flowdash.ui.number_widgets import ThresholdsInput
 from panel_flowdash.ui.spec_field import SpecEditor
-
-from .test_chat_approval import _ask
-
-PAYLOAD = r"Q3 <img src=x onerror=alert(1)> *draft* $$x$$ \(\href{javascript:alert(1)}{x}\)"
-_TEX = re.compile(r"\$\$|\\\(|\\\[|\\begin\{")
+from tests._helpers.chat_approval import _ask
+from tests._helpers.escaping import _TEX, PAYLOAD, _shown
 
 
 def _rendered(pane) -> str:
@@ -44,10 +40,6 @@ def _rendered(pane) -> str:
     else:
         sent = pane._transform_object(pane.object)["object"]
     return html.unescape(sent)
-
-
-def _shown(markup: str) -> str:
-    return " ".join(html.unescape(re.sub(r"<[^>]+>", "", markup)).split())
 
 
 def _assert_literal(*viewables, text=PAYLOAD):
@@ -128,7 +120,7 @@ def test_failure_overlay_names_sources_literally():
 
 
 def test_transform_offer_names_nodes_and_values_literally(editor, monkeypatch):
-    from .test_transform_offer import COMPONENTS, _drop
+    from tests._helpers.transform_offer import COMPONENTS, _drop
 
     offering = FlowDash(
         COMPONENTS, notifications=False, include_builtin_components=False, history_coalesce=0

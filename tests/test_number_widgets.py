@@ -15,8 +15,7 @@ from panel_flowdash.ui.number_widgets import (
 from panel_flowdash.ui.status_bar import select_on_canvas
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.widgets import KPI, check_kpi
-
-from .test_config_choices import _settle
+from tests._helpers.config_choices import _settle
 
 
 def _widgets(kpi):

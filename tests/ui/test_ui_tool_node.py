@@ -9,7 +9,7 @@ expect = pytest.importorskip("playwright.sync_api").expect
 
 from panel_flowdash import FlowDash, tool_node
 from panel_flowdash.tool_node import CONTEXT_KEY
-from tests.test_tool_node import TOOL, Calls, Genes, _service, _tools
+from tests._helpers.tool_node import TOOL, Calls, Genes, _service, _tools
 
 from .util import serve_component
 

@@ -4,8 +4,7 @@ from panel_agents import RunState, events as ev
 from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.turns import agent_edits
 from panel_flowdash.ui.provenance import NOT_RECORDED
-
-from .test_agent_ops import _editor
+from tests._helpers.editors import _editor
 
 
 @pytest.fixture

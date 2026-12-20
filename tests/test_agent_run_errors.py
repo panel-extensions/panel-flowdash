@@ -13,8 +13,7 @@ from pydantic_ai.models.function import FunctionModel
 from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.session import AgentSession
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
-
-from .test_agent_tools import _app
+from tests._helpers.agent import _app
 
 ERROR = "the provider refused the request"
 
@@ -33,11 +32,6 @@ def _refusing_agent():
 
 def _feed_objects(session):
     return [m.object for m in session.drawer.chat.feed.objects]
-
-
-@pytest.fixture(autouse=True)
-def no_model(monkeypatch):
-    monkeypatch.delenv("FLOWDASH_AGENT_MODEL", raising=False)
 
 
 @pytest.mark.parametrize("on_dashboard", [False, True])

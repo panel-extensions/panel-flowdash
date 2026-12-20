@@ -5,9 +5,9 @@ import json
 import pytest
 from panel.tests.util import wait_until
 
-from tests.test_code_panel import make_editor
-from tests.ui.test_ui_code_panel import _open as _open_query, _type_at_end
-from tests.ui.test_ui_spec_settings import SPEC, _chart_shows, _open
+from tests._helpers.code_panel import make_editor
+from tests._helpers.ui.code_panel import _open as _open_query, _type_at_end
+from tests._helpers.ui.spec_settings import SPEC, _chart_shows, _open
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect

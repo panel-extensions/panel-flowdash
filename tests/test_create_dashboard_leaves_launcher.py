@@ -7,7 +7,8 @@ import pytest
 
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import MemoryAssetStore
-from tests.test_navigation import FakeLocation, _create_project
+from tests._helpers.fakes import FakeLocation
+from tests._helpers.projects import _create_project
 
 
 @pytest.fixture

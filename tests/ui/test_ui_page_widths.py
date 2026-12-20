@@ -19,8 +19,8 @@ from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.project import PROJECT_FILE
 from panel_flowdash.ui.tokens import BREAKPOINTS, GUTTER, WIDTH
+from tests._helpers.ui.view_header import COMPONENTS
 
-from .test_ui_view_header import COMPONENTS
 from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, wait_for_page
 
 pytest.importorskip("playwright")

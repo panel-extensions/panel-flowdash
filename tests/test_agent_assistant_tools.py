@@ -16,17 +16,16 @@ from pydantic_ai import Agent
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import FunctionModel
 
-from panel_flowdash import FlowDash, MemoryAssetStore, register
+from panel_flowdash import FlowDash, register
 from panel_flowdash.agent import DashboardOps, OperationError
 from panel_flowdash.agent.assistant import create_agent
 from panel_flowdash.agent.chrome import TOOL_LABELS
 from panel_flowdash.agent.live import LiveDashboardOps
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.asset_store import Permission
-
-from .test_agent_ops import _editor
-from .test_agent_tools import _app, _runner, scripted
-from .test_global_filters import COMPONENTS as FILTER_COMPONENTS, rows
+from tests._helpers.agent import _app, _runner, scripted
+from tests._helpers.editors import _editor
+from tests._helpers.global_filters import COMPONENTS as FILTER_COMPONENTS, rows
 
 
 @register(component=True, page=False, provides=[{"key": "count", "type": "int"}])
@@ -67,11 +66,6 @@ class ByColumn(Viewer):
 
 
 COMPONENTS = {**FILTER_COMPONENTS, "T/Count": Count, "T/Kpi": Kpi, "T/ByColumn": ByColumn}
-
-
-@pytest.fixture
-def store():
-    return MemoryAssetStore()
 
 
 @pytest.fixture
