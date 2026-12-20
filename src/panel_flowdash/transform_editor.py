@@ -20,7 +20,7 @@ import param
 from panel.viewable import Viewer
 
 from panel_flowdash.port_types import convert_value, table_conversion
-from panel_flowdash.queryable import ColumnMeta, as_queryable, is_queryable
+from panel_flowdash.queryable import ColumnMeta, NarwhalsQueryable, as_queryable, is_queryable
 from panel_flowdash.transforms import (
     TRANSFORMS,
     Filter,
@@ -95,6 +95,8 @@ def describe(value: t.Any) -> str:
     if isinstance(value, pd.DataFrame):
         rows, cols = value.shape
         return f"DataFrame · {rows:,} rows × {cols} cols"  # noqa: RUF001
+    if _is_lazy_table(value):
+        return f"Query · {len(as_queryable(value).schema())} cols"
     if isinstance(value, pd.Series):
         return f"Series · {len(value):,} values"
     if isinstance(value, (list, tuple)):
@@ -165,6 +167,11 @@ def shape(value: t.Any, previous: t.Any = None) -> str:
         if isinstance(previous, pd.DataFrame) and previous.shape[1] == cols:
             return _plural(rows, "row")
         return f"{_plural(rows, 'row')}, {_plural(cols, 'column')}"
+    if isinstance(value, NarwhalsQueryable) and not value.is_lazy:
+        rows, cols = len(value.frame), len(value.schema())
+        if _is_lazy_table(previous) and len(as_queryable(previous).schema()) == cols:
+            return _plural(rows, "row")
+        return f"{_plural(rows, 'row')}, {_plural(cols, 'column')}"
     if _is_lazy_table(value):
         # Counting the rows of a query would run it.
         return f"query, {_plural(len(as_queryable(value).schema()), 'column')}"
@@ -192,10 +199,22 @@ def needs(cls: type[Transform], value: t.Any) -> str | None:
         return None
     need = _NEEDS.get(cls.op)
     reason = f"Needs {need}" if need else f"Cannot follow {kind(value)}"
-    if isinstance(value, pd.DataFrame) and "column" in TRANSFORMS and len(value.columns):
-        if cls.accepts(value.iloc[:, 0]):
-            reason += f"; add {TRANSFORMS['column'].label} first"
+    first = _first_column(value)
+    if first is not None and "column" in TRANSFORMS and cls.accepts(first):
+        reason += f"; add {TRANSFORMS['column'].label} first"
     return reason
+
+
+def _first_column(value: t.Any) -> pd.Series | None:
+    """Return a table's first column, an empty stand-in of its type for a Queryable."""
+    if isinstance(value, pd.DataFrame):
+        return value.iloc[:, 0] if len(value.columns) else None
+    if _is_lazy_table(value):
+        meta = next(iter(as_queryable(value).schema().values()), None)
+        if meta is None:
+            return None
+        return pd.Series(dtype=float if _is_numeric(meta) else object)
+    return None
 
 
 def step_detail(step: Transform) -> str:
@@ -500,7 +519,7 @@ class TransformEditor(Viewer):
         state = self._owner.graph.get_state(key[0])
         value = getattr(state, key[1], None) if state is not None else None
         port = self._owner._port_spec(key[0], key[1], output=True)
-        chain = table_conversion(port.type if port is not None else None)
+        chain = table_conversion(port.type if port is not None else None, "Queryable")
         if not chain or value is None or is_failure(value):
             return value
         try:

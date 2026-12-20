@@ -616,7 +616,7 @@ LazyMethod = t.Literal[
 _LAZY_METHODS: frozenset[str] = frozenset(t.get_args(LazyMethod))
 
 
-def lazy_method(q: t.Any, name: LazyMethod) -> Callable[..., t.Any] | None:
+def lazy_method(q: Queryable, name: LazyMethod) -> Callable[..., t.Any] | None:
     """Return *q*'s implementation of the optional :class:`LazyQueryable` method *name*, or ``None``."""
     if name not in _LAZY_METHODS:
         raise ValueError(f"{name!r} is not a LazyQueryable method.")
@@ -1197,6 +1197,8 @@ class NarwhalsQueryable:
     @_serialized
     def grouped(self, by: str, column: str, how: GroupHow, top: int = 0) -> NarwhalsQueryable:
         """Return *column* reduced by *how* per non-null value of *by*, largest first, without collecting."""
+        if top < 0:
+            raise ValueError(f"top must be non-negative, got {top!r}.")
         nw_schema = self._frame.collect_schema()
         missing = next((c for c in (by, column) if c not in nw_schema), None)
         if missing is not None:
@@ -1214,7 +1216,7 @@ class NarwhalsQueryable:
             .agg(reduced.alias(column))
             .sort([column, by], descending=[True, False], nulls_last=True)
         )
-        if top:
+        if top > 0:
             frame = frame.head(top)
         return NarwhalsQueryable(frame)
 
@@ -1762,6 +1764,7 @@ __all__ = [
     "ColumnMeta",
     "ColumnRole",
     "GroupHow",
+    "LazyMethod",
     "LazyQueryable",
     "NarwhalsQueryable",
     "Polygon",

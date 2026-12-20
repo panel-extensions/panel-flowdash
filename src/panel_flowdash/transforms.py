@@ -278,10 +278,11 @@ class Sort(Transform):
     def apply(self, value):
         if _is_frame(value):
             q = _lazy(value)
-            sorter = None if q is None else lazy_method(q, "sorted")
-            if sorter is not None:
+            if q is not None:
                 _require(q, self.column)
-                return sorter([(self.column, not self.ascending)])
+                sorter = lazy_method(q, "sorted")
+                if sorter is not None:
+                    return sorter([(self.column, not self.ascending)])
             return _as_pandas(value).sort_values(self.column, ascending=self.ascending)
         if isinstance(value, pd.Series):
             return value.sort_values(ascending=self.ascending)
