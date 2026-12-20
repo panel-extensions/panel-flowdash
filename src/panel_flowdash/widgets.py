@@ -73,6 +73,7 @@ class _WidgetComponent(Viewer):
         default=240,
         bounds=(80, 1200),
         label="Minimum width",
+        metadata={"flowdash": {"catalogue": False}},
         doc="""
         Canvas nodes shrink to their content, which gives a stretching widget no
         room, so this sets how wide the widget is there. Tiles still stretch it.""",

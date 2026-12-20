@@ -38,7 +38,13 @@ ROLES = {
 OFFERED_BESIDES = {"assistant": COMMAND_TOOLS}
 
 # The instructions also use snake_case for example node names and config keys.
-NON_TOOL_WORDS = {"snake_case", "total_revenue", "revenue_by_region", "filter_selections"}
+NON_TOOL_WORDS = {
+    "snake_case",
+    "total_revenue",
+    "revenue_by_region",
+    "filter_selections",
+    "row_key",
+}
 
 # Every snake_case word, bare, backticked or written like a call, e.g. `add_node(`.
 SNAKE = re.compile(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b")

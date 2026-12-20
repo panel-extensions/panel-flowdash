@@ -156,6 +156,7 @@ def test_literal_hosts_are_refused_without_a_lookup(monkeypatch):
 
 
 async def test_the_http_client_connects_to_the_checked_address(dns, local_server, monkeypatch):
+    pytest.importorskip("httpx2")
     port = local_server.server_address[1]
     dns["rebound.example"] = ["127.0.0.1"]
     async with netguard.async_client() as client:
@@ -172,7 +173,7 @@ async def test_the_http_client_connects_to_the_checked_address(dns, local_server
 
 
 async def test_the_http_client_caps_response_bodies(local_server, monkeypatch):
-    import httpx2
+    httpx2 = pytest.importorskip("httpx2")
 
     monkeypatch.setenv(ALLOW_ENV, "127.0.0.1")
     local_server.state["body"] = b"x" * 2048
@@ -187,7 +188,7 @@ async def test_the_http_client_caps_response_bodies(local_server, monkeypatch):
 async def test_the_http_client_refuses_compressed_bodies_when_capped(local_server, monkeypatch):
     import gzip
 
-    import httpx2
+    httpx2 = pytest.importorskip("httpx2")
 
     monkeypatch.setenv(ALLOW_ENV, "127.0.0.1")
     local_server.state["body"] = gzip.compress(b"x" * 200_000)
@@ -201,7 +202,7 @@ async def test_the_http_client_refuses_compressed_bodies_when_capped(local_serve
 
 
 async def test_the_http_client_reports_lookup_failures_as_connect_errors(monkeypatch):
-    import httpx2
+    httpx2 = pytest.importorskip("httpx2")
 
     def fail(*args, **kwargs):
         raise socket.gaierror("no such name")
@@ -213,6 +214,7 @@ async def test_the_http_client_reports_lookup_failures_as_connect_errors(monkeyp
 
 
 def test_the_http_client_keeps_httpx2s_pool_limits():
+    pytest.importorskip("httpcore2")
     pool = netguard.async_transport()._pool
     assert (pool._max_connections, pool._max_keepalive_connections) == (100, 20)
     assert pool._keepalive_expiry == 5.0
@@ -230,6 +232,7 @@ def test_trailing_dots_and_case_do_not_hide_localhost():
 
 
 async def test_mcp_http_transport_uses_the_guarded_client(local_server):
+    pytest.importorskip("pydantic_ai")
     from panel_flowdash.agent.mcp import _guarded_http_client
 
     async with _guarded_http_client() as client:

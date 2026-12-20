@@ -273,7 +273,7 @@ class TestFilters:
             for app_id, entry in normalize_components(BUILTIN_COMPONENTS).items()
             if component_role(entry, (), ()) == "view"
         ]
-        assert counts["source"] == 1
+        assert counts["source"] == 1 + roles.count("source")
         assert counts["transform"] == 1 + roles.count("transform")
         assert counts["view"] == 2 + len(views)
         assert counts["widget"] == roles.count("widget")

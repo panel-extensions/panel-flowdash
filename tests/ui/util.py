@@ -1,11 +1,13 @@
 """Helpers shared by the UI tests."""
 
 import json
+import os
 import re
 import time
 import uuid
 import warnings
 from contextlib import contextmanager
+from pathlib import Path
 from types import FunctionType, MethodType
 from urllib.parse import urlsplit
 
@@ -38,6 +40,16 @@ DASHBOARD_LOAD_TIMEOUT = 20000
 # worker, so waits for a run to end get this much.
 AGENT_RUN_TIMEOUT = 60000
 
+#: Set to a directory to keep a screenshot of each screen the tests reach.
+SHOTS = os.environ.get("FD_ANSWER_CARD_SHOTS")
+
+
+def _shot(page, name):
+    if SHOTS:
+        Path(SHOTS).mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=str(Path(SHOTS) / f"{name}.png"))
+
+
 # The number of inert elements on the page, across shadow roots.
 INERT_COUNT = """() => {
   const found = []
@@ -59,6 +71,14 @@ def ask_button(page):
     return page.get_by_role(
         "button", name=re.compile(r"^Ask about this (dashboard|report)$")
     ).filter(visible=True)
+
+
+def refresh_button(page):
+    """The dashboard bar's Refresh button, named by its description and the last refresh.
+
+    Palette items whose description mentions refreshing match a bare "Refresh".
+    """
+    return page.get_by_role("button", name=re.compile(r"^Refresh now\b"))
 
 
 def open_assistant(page):
@@ -85,6 +105,22 @@ def open_assistant(page):
         ask.click()
         # Off Ask, whose tooltip would otherwise stay over the edit actions beside it.
         page.mouse.move(0, 0)
+
+
+def choose_dataflow(page, timeout=DASHBOARD_LOAD_TIMEOUT):
+    """Show the Dataflow view of a dashboard opened with ?edit=true.
+
+    The editor opens Layout (or Split) only once the browser's stored preferences
+    arrive. Dataflow is the view shown until then, so a click on it is a no-op
+    that Layout replaces a moment later.
+    """
+    from playwright.sync_api import expect
+
+    layout = page.get_by_role("button", name="Layout", exact=True)
+    expect(layout).to_have_attribute("aria-pressed", "true", timeout=timeout)
+    dataflow = page.get_by_role("button", name="Dataflow", exact=True)
+    dataflow.click()
+    expect(dataflow).to_have_attribute("aria-pressed", "true")
 
 
 def ask_from_palette(page, text):

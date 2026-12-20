@@ -55,6 +55,8 @@ TOOL_LABELS: dict[str, str | t.Callable[[dict], str]] = {
         else f"Look at the {args.get('view') or 'dashboard'}"
     ),
     "add_node": lambda a: f"Add {str(a.get('component', 'a component')).split('/')[-1]}",
+    "search_web_tables": "Look for web tables",
+    "add_web_table": "Add a web table",
     "remove_node": lambda a: f"Remove {a['name']}",
     "set_config": lambda a: (
         f"Change {a['name']}: {_keys({**(a.get('config') or {}), **(a.get('inputs') or {})})}"
