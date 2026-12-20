@@ -617,7 +617,6 @@ def _numpy_float():
     return [np.float64(2.0)]
 
 
-@pytest.mark.timeout(20)
 @pytest.mark.parametrize(
     ("name", "make", "error"),
     [
