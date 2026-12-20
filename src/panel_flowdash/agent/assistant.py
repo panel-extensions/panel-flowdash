@@ -6,9 +6,11 @@ Needs the ``panel-flowdash[agent]`` extra.
 from __future__ import annotations
 
 import typing as t
+from dataclasses import replace
 
 from pydantic_ai import Agent, RunContext
-from pydantic_ai.capabilities import Capability
+from pydantic_ai.capabilities import AbstractCapability, Capability
+from pydantic_ai.messages import ModelRequest, ToolReturnPart, UserPromptPart
 
 from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
 from panel_flowdash.home import scope_instructions
@@ -51,8 +53,8 @@ How to work:
 - Start with get_dashboard to see the open graph; if no dashboard is open,
   create a blank one with new_dashboard or open an existing one with
   open_dashboard before placing nodes. Use only component ids, ports and config
-  fields that exist; to look components up, describe all you need in one
-  list_components call.
+  fields that exist. Batch needed ids in one list_components call alongside
+  get_dashboard when independent.
 - When asked to build a new dashboard, start from a blank dashboard with
   new_dashboard by default. Use list_templates and new_dashboard_from_template
   only when the user names a template or a template clearly fits: its layout
@@ -258,8 +260,8 @@ answer from its card.
 
 How to work:
 - Start with get_dashboard to see the available nodes. Use only component
-  ids, ports and config fields that exist; to look components up, describe all
-  you need in one list_components call.
+  ids, ports and config fields that exist. Batch needed ids in one list_components
+  call alongside get_dashboard when independent.
 - Add the nodes an answer needs with add_node, giving each a short
   descriptive name in snake_case, e.g. revenue_by_region, and connect them to
   existing nodes with connect. Connect an output only to an input of a
@@ -339,11 +341,16 @@ def catalogue(ops: DashboardOps, compact: bool = False, lookup: bool = True) -> 
 
 
 def _describe_components(ops: DashboardOps, compact: bool, lookup: bool) -> str:
-    components = ops.list_components()
-    text = "Components you may place:\n" + "\n".join(_signature(c) for c in components)
-    if len(text) <= CATALOGUE_LIMIT and not compact:
-        return text
-    lines = [f"- {c['component']} ({c['title']})" for c in components]
+    specs = ops._placeable_specs()
+    if not compact:
+        text = "Components you may place:"
+        for spec in specs:
+            text += "\n" + _signature(ops._component_schema(spec))
+            if len(text) > CATALOGUE_LIMIT:
+                break
+        else:
+            return text
+    lines = [f"- {spec.component_id} ({spec.title})" for spec in specs]
     hint = (
         " (call list_components with their ids or a query for their ports and config)"
         if lookup
@@ -499,7 +506,7 @@ def create_agent(
             dashboard_toolset(tools, max_retries=tool_retries, local_filter=local_filter),
             *kwargs.pop("toolsets", []),
         ],
-        capabilities=[general, *kwargs.pop("capabilities", [])],
+        capabilities=[general, _DiscoveryHistory(), *kwargs.pop("capabilities", [])],
         model_settings=model_settings,
         **kwargs,
     )
@@ -558,3 +565,38 @@ def create_explore_agent(
         return f"A {current.kind} is open. Explore is read-only.\n{title}"
 
     return agent
+
+
+class _DiscoveryHistory(AbstractCapability):
+    """Send prior discovery as stubs without changing the saved messages or tool traces."""
+
+    async def before_model_request(self, ctx, request_context):
+        messages = request_context.messages
+        # A resumed run can have no new prompt, and a tool can return user content.
+        # Work back from the latest user request, not the latest model step.
+        outgoing = None
+        earlier = False
+        for i in reversed(range(len(messages))):
+            message = messages[i]
+            if not isinstance(message, ModelRequest):
+                continue
+            if not earlier:
+                earlier = any(isinstance(p, UserPromptPart) for p in message.parts) and not any(
+                    isinstance(p, ToolReturnPart) for p in message.parts
+                )
+                continue
+            parts = [
+                replace(part, content="[Earlier lookup; call again if needed.]")
+                if isinstance(part, ToolReturnPart)
+                and part.tool_name in {"list_components", "get_dashboard"}
+                and part.outcome == "success"
+                else part
+                for part in message.parts
+            ]
+            if parts != list(message.parts):
+                if outgoing is None:
+                    outgoing = list(messages)
+                outgoing[i] = replace(message, parts=parts)
+        if outgoing is not None:
+            request_context.messages = outgoing
+        return request_context

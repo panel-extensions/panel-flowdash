@@ -84,6 +84,9 @@ _UNPINNED = object()
 #: Seconds an agent request waits for another request's edits to a dashboard before giving up.
 EDIT_WAIT_TIMEOUT = 180
 
+_COMPONENT_PAGE = 32
+_QUERY_SCHEMA_LIMIT = 4
+
 
 def _duration(seconds: float) -> str:
     """Name a wait in whole minutes, or in seconds when it is shorter than a minute."""
@@ -729,24 +732,39 @@ def _text(value: t.Any) -> str:
 
 
 def list_components(
-    ctx: RunContext[FlowDashDeps], query: str = "", components: list[str] | None = None
+    ctx: RunContext[FlowDashDeps],
+    query: str = "",
+    components: list[str] | None = None,
+    offset: int = 0,
 ) -> str:
-    """List the components you may place, with their inputs, outputs and config fields.
+    """List placeable ids or look up ports and config.
 
     Args:
-        query: Only list components matching all of these words, e.g. "map" or "table".
-        components: Only list these component ids, e.g. ["Views/kpi", "Views/map"],
-            to look up several components in one call.
+        query: Match all words, e.g. "map".
+        components: Get full schemas for these ids together.
+        offset: Pass next_offset to continue the same search.
     """
-    # The full descriptions are what a lookup is for; the catalogue has the summaries.
-    listed = [
-        {k: v for k, v in c.items() if k != "summary"} for c in ctx.deps.ops.list_components(query)
-    ]
-    if not components:
-        return _text(listed)
-    listed = [c for c in listed if c["component"] in components]
-    missing = sorted(set(components) - {c["component"] for c in listed})
-    text = _text(listed)
+    ops = ctx.deps.ops
+    requested = set(components or ())
+    specs = ops._placeable_specs(query, requested)
+    if not requested and (not query.strip() or len(specs) > _QUERY_SCHEMA_LIMIT or offset):
+        start = max(0, offset)
+        page = specs[start : start + _COMPONENT_PAGE]
+        end = start + len(page)
+        index = {
+            "components": [spec.component_id for spec in page],
+            "lookup": "Call list_components(components=[...]) with the ids you need.",
+            "remaining": max(0, len(specs) - end),
+        }
+        if end < len(specs):
+            index["next_offset"] = end
+        return json.dumps(index, separators=(",", ":"))
+
+    listed = [ops._component_schema(spec) for spec in specs]
+    for component in listed:
+        del component["summary"]  # The catalogue has the short form.
+    text = json.dumps(listed, default=str, separators=(",", ":"))
+    missing = sorted(requested - {spec.component_id for spec in specs})
     return text + (f"\nNo component {', '.join(missing)} you may place." if missing else "")
 
 

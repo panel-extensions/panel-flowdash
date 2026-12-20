@@ -7,7 +7,7 @@ import pytest
 
 pytest.importorskip("pydantic_ai")
 
-from pydantic_ai.messages import ModelResponse, TextPart
+from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import FunctionModel
 
 from panel_flowdash.agent.assistant import create_agent, create_explore_agent
@@ -48,6 +48,52 @@ async def test_the_literal_instructions_follow_the_profile_of_each_run(ops):  # 
     assert not dashboard.dynamic and not inserting.dynamic
     assert "new_dashboard" in dashboard.content and "list_commands" in dashboard.content
     assert "new_dashboard" not in inserting.content and "list_commands" not in inserting.content
+
+
+async def test_discovery_is_stubbed_only_in_later_model_turns(ops):  # noqa: F811
+    requests = []
+
+    def respond(messages, info):
+        requests.append(list(messages))
+        step = len(requests) % 3
+        if step == 1:
+            return ModelResponse(
+                parts=[
+                    ToolCallPart("get_dashboard", {}),
+                    ToolCallPart("list_components", {"components": ["T/scaled"]}),
+                    ToolCallPart("list_dashboards", {}),
+                ]
+            )
+        if step == 2:
+            return ModelResponse(parts=[ToolCallPart("get_dashboard", {})])
+        return ModelResponse(parts=[TextPart("ok")])
+
+    def results(messages):
+        parts = [p for m in messages for p in m.parts]
+        calls = [p.tool_call_id for p in parts if isinstance(p, ToolCallPart)]
+        returns = [p for p in parts if isinstance(p, ToolReturnPart)]
+        assert calls == [p.tool_call_id for p in returns]
+        return {p.tool_call_id: p.content for p in returns}
+
+    agent = create_agent(FunctionModel(respond))
+    first = await agent.run("Hi", deps=FlowDashDeps(ops))
+    original = results(first.all_messages())
+    dashboard, schema, dashboards, reread = original
+    assert "# revision:" in original[dashboard] and "maximum" in original[schema]
+    second = await agent.run("Again", message_history=first.all_messages(), deps=FlowDashDeps(ops))
+    assert results(requests[2]) == original
+    trimmed = results(requests[3])
+    assert trimmed.keys() == original.keys()
+    assert trimmed[dashboards] == original[dashboards]
+    for key in (dashboard, schema, reread):
+        assert "call again" in trimmed[key] and len(trimmed[key]) < len(original[key])
+    assert results(requests[4]).items() >= trimmed.items()
+    for start in (0, 3):
+        middle = results(requests[start + 1])
+        assert list(middle.values())[-3:] == list(original.values())[:3]
+        assert results(requests[start + 2]).items() >= middle.items()
+    assert results(first.all_messages()) == original
+    assert results(second.all_messages()).items() >= original.items()
 
 
 def _openrouter(name):

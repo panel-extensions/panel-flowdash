@@ -1,6 +1,7 @@
 """The dashboard tools driven by a scripted model: artifacts, approvals and the user's rights."""
 
 import asyncio
+import json
 import os
 import re
 
@@ -291,8 +292,8 @@ async def test_a_request_publishes_one_applied_version_with_a_semantic_diff(ops)
 async def test_list_components_describes_several_components_in_one_call(ops):
     runner = _runner(ops, ("list_components", {"components": ["T/number", "T/doubler", "T/nope"]}))
     output = await runner.run("What do these take?")
-    assert '"component": "T/number"' in output and '"component": "T/doubler"' in output
-    assert '"component": "T/scaled"' not in output
+    listed = json.loads(output.removeprefix("Done: ").splitlines()[0])
+    assert [entry["component"] for entry in listed] == ["T/number", "T/doubler"]
     assert output.endswith("No component T/nope you may place.")
 
 
