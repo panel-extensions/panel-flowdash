@@ -29,7 +29,6 @@ from pydantic_ai.tools import ToolDefinition
 from panel_flowdash import web_tables
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND
 from panel_flowdash.config_check import CheckResult
-from panel_flowdash.editor import export_model
 from panel_flowdash.history import ARTIFACT_KIND, artifact_id_for
 from panel_flowdash.home import DataChip, chat_scope
 from panel_flowdash.transforms import parse_transform
@@ -51,7 +50,7 @@ from .ops import (
 )
 from .snapshot import DashboardSnapshot
 from .steps import NOT_APPLIED, NOT_AVAILABLE, REFUSED
-from .yaml_format import dashboard_to_yaml
+from .yaml_format import dashboard_to_dict
 
 if t.TYPE_CHECKING:
     from panel_flowdash.asset_store import AssetModel
@@ -200,6 +199,14 @@ def run_profile(ops: t.Any, surface: str | None = None) -> str:
     return "report_edit" if getattr(editor, "is_report", False) else "dashboard_edit"
 
 
+@dataclass(frozen=True)
+class _SaveReview:
+    step: tuple[str | None, int]
+    asset_id: str | None
+    revision: str | None = None
+    changes: tuple[str, ...] = ()
+
+
 @dataclass
 class FlowDashDeps:
     """What the dashboard tools run against: the operations of one user's session.
@@ -223,8 +230,7 @@ class FlowDashDeps:
     _explicit: bool = field(default=False, repr=False)
     _run_id: str | None = field(default=None, repr=False)
     _pin_refusal: str | None = field(default=None, repr=False)
-    # The revision the save approval's summary was written for, set at each model step.
-    _save_revision: str | None = field(default=None, repr=False)
+    _save_review: _SaveReview | None = field(default=None, repr=False)
     _question: str | None = field(default=None, repr=False)
     # Whether this request already created a new dashboard (blank or from a template); one per request.
     _templated: bool = field(default=False, repr=False)
@@ -300,6 +306,7 @@ class FlowDashDeps:
         sized = getattr(self.ops, "sized_tiles", None)
         if sized is not None:
             sized.clear()
+        self._save_review = None
         self._reset(_open_id(self.ops), run_id)
         self._explicit = True
         self._question = question if isinstance(question, str) else None
@@ -318,6 +325,7 @@ class FlowDashDeps:
             self.ops.editor.end_agent_turns(self._run_id)
         finally:
             self._release_edits()
+            self._save_review = None
             self._reset(_UNPINNED)
 
     def _reset(self, pinned: t.Any, run_id: str | None = None):
@@ -1725,7 +1733,12 @@ def save_dashboard(ctx: RunContext[FlowDashDeps]) -> str:
     """Save the open dashboard. The user approves each save."""
     deps = ctx.deps
     deps.ops._require_open_dashboard()
-    if deps._save_revision is not None and deps._save_revision != deps.ops.revision():
+    review = deps._save_review
+    if review is None or review.step != (ctx.run_id, ctx.run_step) or review.revision is None:
+        raise OperationError(
+            "Could not review what saving stores. Call save_dashboard again on its own."
+        )
+    if review.asset_id != _open_id(deps.ops) or review.revision != deps.ops.revision():
         raise OperationError(
             "The dashboard changed after the user was shown what saving stores. Call "
             "save_dashboard again, on its own, so the user approves what is saved now."
@@ -1743,18 +1756,19 @@ def unsaved_changes(ops: DashboardOps) -> list[str]:
     """Describe what saving the open dashboard would store, flagging changes of who sees what."""
     if not ops.has_open_dashboard:
         return []
+    return _changes_since_save(ops, ops.snapshot())
+
+
+def _changes_since_save(ops: DashboardOps, canvas: DashboardSnapshot) -> list[str]:
     editor = ops.editor
     current = editor.dashboard
     stored = None
-    model = editor.store._load_any(current.asset_id) if current and editor.store else None
-    if model is not None:
-        restricted = editor._restricted_ids(model)
-        stored = dashboard_to_yaml(
-            export_model(model, restricted=restricted), asset_id=model.asset_id
-        )
+    if current is not None and editor.store is not None:
+        exported, hidden, _, asset_id = ops._stored_exported(current.asset_id)
+        stored = dashboard_to_dict(exported, hidden, asset_id=asset_id)
     defaults = editor.settings_class(**editor._layout_defaults())
     lines = []
-    for change in dashboard_changes(stored, ops.get_dashboard()):
+    for change in dashboard_changes(stored, canvas.document):
         if (
             change.path[0] == "settings"
             and change.old is None
@@ -1769,7 +1783,25 @@ def unsaved_changes(ops: DashboardOps) -> list[str]:
     return lines
 
 
-def unsaved_instructions(deps: FlowDashDeps) -> str:
+def _review_for_step(deps: FlowDashDeps, step: tuple[str | None, int]) -> _SaveReview:
+    # The reminder and the tool description may be prepared in either order.
+    if deps._save_review is not None and deps._save_review.step == step:
+        return deps._save_review
+    ops = deps.ops
+    asset_id = _open_id(ops)
+    review = _SaveReview(step, asset_id)
+    if ops.has_open_dashboard:
+        try:
+            canvas = ops.snapshot()
+            changes = _changes_since_save(ops, canvas)
+            review = _SaveReview(step, asset_id, canvas.revision, tuple(changes))
+        except Exception:
+            logger.exception("Could not describe what saving the dashboard stores")
+    deps._save_review = review
+    return review
+
+
+def unsaved_instructions(deps: FlowDashDeps, *, step: tuple[str | None, int] | None = None) -> str:
     """Return the line telling the model that a dashboard it created is not saved yet, or ``""``.
 
     Creating a new dashboard (blank or from a template) stores only its initial
@@ -1781,7 +1813,10 @@ def unsaved_instructions(deps: FlowDashDeps) -> str:
     if current is None or current.asset_id not in deps._created:
         return ""
     try:
-        if not unsaved_changes(deps.ops):
+        changes = (
+            unsaved_changes(deps.ops) if step is None else _review_for_step(deps, step).changes
+        )
+        if not changes:
             return ""
     except Exception:
         logger.exception("Could not tell whether the dashboard has unsaved changes")
@@ -1795,18 +1830,11 @@ def unsaved_instructions(deps: FlowDashDeps) -> str:
 async def _describe_save(
     ctx: RunContext[FlowDashDeps], tool_def: ToolDefinition
 ) -> ToolDefinition:
-    deps = ctx.deps
-    if not deps.ops.has_open_dashboard:
-        deps._save_revision = ""
+    review = _review_for_step(ctx.deps, (ctx.run_id, ctx.run_step))
+    if review.revision is None:
         return tool_def
-    try:
-        changes = unsaved_changes(deps.ops)
-        deps._save_revision = deps.ops.revision()
-    except Exception:
-        logger.exception("Could not describe what saving the dashboard stores")
-        deps._save_revision = None
-        return tool_def
-    shown = changes[:30]
+    changes = review.changes
+    shown = list(changes[:30])
     if len(changes) > 30:
         shown.append(f"and {len(changes) - 30} more")
     summary = "; ".join(shown) or "no changes"

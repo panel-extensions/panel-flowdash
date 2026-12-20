@@ -531,7 +531,7 @@ def create_agent(
 
     @agent.instructions
     def unsaved(ctx: RunContext[FlowDashDeps]) -> str:
-        return unsaved_instructions(ctx.deps)
+        return unsaved_instructions(ctx.deps, step=(ctx.run_id, ctx.run_step))
 
     return agent
 

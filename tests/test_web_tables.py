@@ -390,6 +390,52 @@ async def test_approval_only_for_changes_to_saved_web_table(monkeypatch):
     assert editor._component_instances[node].snapshot == snapshot
 
 
+async def test_model_read_redacts_before_dump_but_review_tracks_rows(monkeypatch):
+    from pydantic_ai.tools import ToolDefinition
+
+    from panel_flowdash import MemoryAssetStore
+    from panel_flowdash.agent.ops import DashboardOps, OperationError, read_revision
+    from panel_flowdash.agent.tools import (
+        FlowDashDeps,
+        _describe_save,
+        get_dashboard,
+        save_dashboard,
+    )
+
+    monkeypatch.setattr(Fetcher, "fetch", recorded)
+    snapshot = WebTables(lambda: {"provider": "url"}, UsageLedger()).search(CSV)[0].snapshot
+    editor = FlowDash(store=MemoryAssetStore())
+    editor.new_dashboard("Rivers")
+    node = editor.add_component(COMPONENT, config={"snapshot": snapshot})
+    editor.end_turn()
+    ops = DashboardOps(editor)
+    saved_id = ops.save()
+    ctx = SimpleNamespace(deps=FlowDashDeps(ops), run_id="run", run_step=1)
+    tool = ToolDefinition(name="save_dashboard")
+    revision = ops.revision()
+    dump = yaml.dump
+
+    def without_rows(value, *args, **kwargs):
+        assert "Riverbank" not in str(value)
+        return dump(value, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(yaml, "dump", without_rows)
+        summary = get_dashboard(ctx)
+        assert "saved: true" in summary and read_revision(summary) == revision
+        await _describe_save(ctx, tool)
+        updated = {**snapshot, "data": snapshot["data"].replace("Riverbank", "Inlet")}
+        editor._set_config(node, {"snapshot": updated})
+        assert read_revision(get_dashboard(ctx)) != revision
+        with pytest.raises(OperationError, match="changed"):
+            save_dashboard(ctx)
+        ctx.run_step += 1
+        review = await _describe_save(ctx, tool)
+        assert "snapshot changed" in review.description and "Inlet" not in review.description
+        editor.new_dashboard("Other")
+        assert "saved: true" in get_dashboard(ctx, saved_id)
+
+
 async def test_bounded_preview_keeps_the_full_snapshot_off_the_loop(monkeypatch):
     from panel_flowdash.agent.ops import DashboardOps
     from panel_flowdash.agent.tools import FlowDashDeps, search_web_tables

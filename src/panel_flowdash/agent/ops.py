@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import copy
-import hashlib
 import json
 import logging
 import re
@@ -80,7 +79,14 @@ from panel_flowdash.ui.roles import component_role
 from .extensions import placement_refusal, running_tool
 from .preview import node_health, output_failures, preview_editor
 from .schema import component_schema
-from .snapshot import DashboardSnapshot, listed_nodes, read_canvas, restricted_ids
+from .snapshot import (
+    DashboardSnapshot,
+    _revision,
+    _web_document,
+    listed_nodes,
+    read_canvas,
+    restricted_ids,
+)
 from .validation import Issue, _check_value, _suggest, check_semantics, check_structure
 from .yaml_format import (
     RESTRICTED_COMPONENT,
@@ -90,6 +96,7 @@ from .yaml_format import (
     dashboard_from_dict,
     dashboard_to_dict,
     dashboard_to_yaml,
+    dict_to_yaml,
     load_yaml,
     node_names,
     parse_yaml,
@@ -331,10 +338,6 @@ _FRAMES = {"default": None, "framed": True, "unframed": False}
 _REVISION = re.compile(r"# revision: (?P<token>[0-9a-f]+)\s*")
 
 
-def _revision(text: str) -> str:
-    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
-
-
 def without_provenance(doc: t.Any, turns: t.Sequence[dict] | None = None) -> t.Any:
     """Return a copy of a YAML document without its turns, node origins and report block origins.
 
@@ -378,25 +381,6 @@ def read_revision(text: str) -> str | None:
     first = text.split("\n", 1)[0]
     match = _REVISION.fullmatch(first)
     return match["token"] if match else None
-
-
-def _web_summary(text, source, *args, **kwargs):
-    """Keep web rows out of model context, but keep the revision of the full dashboard."""
-    if web_tables.COMPONENT not in text:
-        return text
-    return _without_web_rows(dashboard_to_dict(source, *args, **kwargs))
-
-
-def _without_web_rows(doc: dict) -> str:
-    """Return *doc* as YAML with each web table's saved rows written as ``{saved: True}``; *doc* is not changed."""
-    doc = {**doc, "nodes": dict(doc.get("nodes") or {})}
-    for name, node in doc["nodes"].items():
-        if node["component"] == web_tables.COMPONENT and node.get("config", {}).get("snapshot"):
-            doc["nodes"][name] = {
-                **node,
-                "config": {**node["config"], "snapshot": {"saved": True}},
-            }
-    return _yaml(doc)
 
 
 def _yaml(value: t.Any) -> str:
@@ -1072,21 +1056,13 @@ class DashboardOps:
             self._require_open_dashboard()
         if self._is_open_dashboard(dashboard_id):
             canvas = self._read(check=True)
-            text = canvas.text
-            summary = (
-                text if web_tables.COMPONENT not in text else _without_web_rows(canvas.document)
-            )
-            yaml_text = f"# revision: {_revision(text)}\n{summary}"
-            return yaml_text, canvas.output_schemas()
+            doc = _web_document(canvas.document)
+            summary = canvas.text if doc is canvas.document else dict_to_yaml(doc)
+            return f"# revision: {canvas.revision}\n{summary}", canvas.output_schemas()
         exported, hidden, restricted, asset_id = self._stored_exported(dashboard_id)
-        return (
-            _web_summary(
-                dashboard_to_yaml(exported, hidden, asset_id=asset_id),
-                exported,
-                hidden,
-                asset_id=asset_id,
-            ),
-            self._schemas_from_items(exported["items"], restricted),
+        doc = dashboard_to_dict(exported, hidden, asset_id=asset_id)
+        return dict_to_yaml(_web_document(doc)), self._schemas_from_items(
+            exported["items"], restricted
         )
 
     def get_dashboard(self, dashboard_id: str | None = None) -> str:
@@ -1113,14 +1089,13 @@ class DashboardOps:
         if dashboard_id is None:
             self._require_open_dashboard()
         if self._is_open_dashboard(dashboard_id):
-            text = self._read(check=True).text
-            return f"# revision: {_revision(text)}\n{text}"
+            return self._read(check=True).versioned_text
         exported, hidden, _, asset_id = self._stored_exported(dashboard_id)
         return dashboard_to_yaml(exported, hidden, asset_id=asset_id)
 
     def revision(self) -> str:
         """Return a token identifying the editor's canvas as it is now."""
-        return _revision(self._read().text)
+        return self._read().revision
 
     # ------------------------------------------------------------------
     # Templates
@@ -1480,7 +1455,7 @@ class DashboardOps:
         canvas = self._read()
         if (
             self._dashboard_id() != bound[0]
-            or _revision(canvas.text) != bound[1]
+            or canvas.revision != bound[1]
             or (reads_source and not self._source_visible())
             or not all(editor._component_authorized(spec.component_id) for spec in specs)
         ):
@@ -1962,7 +1937,7 @@ class DashboardOps:
     def _check_current(
         self, revision: str, dashboard_id: str | None, canvas: DashboardSnapshot | None = None
     ):
-        current = _revision(canvas.text) if canvas is not None else self.revision()
+        current = canvas.revision if canvas is not None else self.revision()
         if revision != current or dashboard_id != self._dashboard_id():
             raise OperationError(
                 "The dashboard changed since this YAML was read, e.g. by the user's own "
