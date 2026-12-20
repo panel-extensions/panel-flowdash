@@ -3,7 +3,6 @@
 import json
 import os
 import statistics
-import sys
 import uuid
 from pathlib import Path
 
@@ -307,8 +306,9 @@ def module_cleanup():
 @pytest.fixture(autouse=True)
 def deprecations_warn_again():
     """Let each test see the deprecation warnings that warn only once per process."""
-    if deprecated := sys.modules.get("panel_flowdash._deprecated"):
-        deprecated.reset_warnings()
+    from panel_flowdash import _deprecated
+
+    _deprecated.reset_warnings()
 
 
 # Server ids owned by module-scoped fixtures that survive function-scoped server_cleanup.
@@ -354,8 +354,7 @@ def server_cleanup():
 @pytest.fixture(autouse=True)
 def isolate_ai(monkeypatch):
     """Keep usage and model lists local to a test and model discovery offline."""
-    if (ai := sys.modules.get("panel_flowdash.ai")) is None:
-        return
+    from panel_flowdash import ai
 
     async def unreachable(url, headers, **kwargs):
         raise OSError("no network in tests")
@@ -368,8 +367,8 @@ def isolate_ai(monkeypatch):
 @pytest.fixture(autouse=True)
 def settings_outside_the_repo(monkeypatch, tmp_path_factory):
     """Keep the settings file of an app without a project directory out of the working directory."""
-    if (app := sys.modules.get("panel_flowdash.app")) is None:
-        return None
+    from panel_flowdash import app
+
     directory = tmp_path_factory.mktemp("settings")
     monkeypatch.setattr(app, "_working_settings_dir", lambda: directory)
     return directory
