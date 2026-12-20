@@ -486,8 +486,8 @@ def test_a_withdrawn_node_does_not_name_its_selected_output():
         assert (
             "preview_output" not in node and "preview_output" not in _yaml_doc(ops)["nodes"]["n"]
         )
-        assert "df" not in ops.get_dashboard() and "df" not in snapshot.text
-        assert "df" not in ops.dashboard_with_schemas()[0]
+        assert yaml.safe_load(snapshot.text)["nodes"]["n"] == node
+        assert yaml.safe_load(ops.dashboard_with_schemas()[0])["nodes"]["n"] == node
 
     masked(ops)
     ops.replace_yaml(ops.get_dashboard())
