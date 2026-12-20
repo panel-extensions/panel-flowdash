@@ -628,6 +628,12 @@ def provider_key(ai: Mapping[str, t.Any] | None, name: str) -> t.Any:
     return f"${{{provider.env}}}" if provider is not None and provider.env else None
 
 
+def model_base_url(name: str | None, base_url: str) -> str:
+    """Return the configured URL the model client uses, including Ollama's OpenAI path."""
+    base = base_url.rstrip("/")
+    return base if base.endswith("/v1") or name != "ollama" else f"{base}/v1"
+
+
 def model_object(entry: ModelEntry, ai: Mapping[str, t.Any] | None) -> t.Any:
     """Return the pydantic-ai model *entry* runs with when its provider's key or URL is in the file.
 
@@ -654,8 +660,8 @@ def model_object(entry: ModelEntry, ai: Mapping[str, t.Any] | None) -> t.Any:
     if "base_url" in config:
         if not valid_endpoint(config["base_url"]):
             raise SecretError("Invalid provider URL.")
-        base = config["base_url"].rstrip("/")
-        kwargs["base_url"] = base if base.endswith("/v1") or name != "ollama" else f"{base}/v1"
+        base = model_base_url(name, config["base_url"])
+        kwargs["base_url"] = base
         if _guarded(name, base):
             kwargs["http_client"] = _guarded_client(name, base)
     try:
