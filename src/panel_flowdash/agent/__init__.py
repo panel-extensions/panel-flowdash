@@ -22,6 +22,7 @@ from panel_flowdash.agent.ops import (
     read_revision,
 )
 from panel_flowdash.agent.schema import SCHEMA_ID, component_schema, dashboard_schema
+from panel_flowdash.agent.snapshot import DashboardSnapshot
 from panel_flowdash.agent.starters import StarterContext, default_starter_questions
 from panel_flowdash.agent.step_text import (
     ChatNotice,
@@ -124,6 +125,7 @@ __all__ = [
     "AgentTools",
     "ChatNotice",
     "DashboardOps",
+    "DashboardSnapshot",
     "DashboardYAMLError",
     "ExplorationOps",
     "FlowDashDeps",

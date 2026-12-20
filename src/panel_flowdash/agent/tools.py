@@ -49,8 +49,9 @@ from .ops import (
     OutputUnavailable,
     read_revision,
 )
+from .snapshot import DashboardSnapshot
 from .steps import NOT_APPLIED, NOT_AVAILABLE, REFUSED
-from .yaml_format import dashboard_to_dict, dashboard_to_yaml
+from .yaml_format import dashboard_to_yaml
 
 if t.TYPE_CHECKING:
     from panel_flowdash.asset_store import AssetModel
@@ -454,18 +455,26 @@ def _sensitive_nodes(
     return found
 
 
-def _changes_sensitive(text: t.Any, ops: DashboardOps, sensitive: t.Callable[[str], bool]) -> bool:
-    """Whether loading YAML *text* would add, remove or change a sensitive node, its inputs or a node feeding it."""
+def _changes_sensitive(
+    text: t.Any,
+    ops: DashboardOps,
+    sensitive: t.Callable[[str], bool],
+    canvas: DashboardSnapshot | None = None,
+) -> bool:
+    """Whether loading YAML *text* would add, remove or change a sensitive node, its inputs or a node feeding it.
+
+    *canvas* is the editor's canvas when the caller already read it.
+    """
     if not isinstance(text, str):
         return False
     # The same reader the operations use, so the policy sees what they would load.
     try:
-        doc = ops._parse(text)
+        doc = ops._parse(text, canvas)
     except OperationError:
         return False
     new = _sensitive_nodes(doc, ops, sensitive)
     try:
-        current = _sensitive_nodes(dashboard_to_dict(ops.editor), ops, sensitive)
+        current = _sensitive_nodes((canvas or ops._read()).document, ops, sensitive)
     except Exception:
         logger.exception("Could not read the canvas to compare its sensitive nodes.")
         return True
@@ -845,13 +854,15 @@ async def open_dashboard(ctx: RunContext[FlowDashDeps], dashboard_id: str) -> st
     return get_dashboard(ctx) if web_tables.COMPONENT in text else text
 
 
-def validate_dashboard(ctx: RunContext[FlowDashDeps], dashboard_yaml: str | None = None) -> str:
+async def validate_dashboard(
+    ctx: RunContext[FlowDashDeps], dashboard_yaml: str | None = None
+) -> str:
     """Check dashboard YAML, or the open dashboard, and list its problems.
 
     Args:
         dashboard_yaml: A whole dashboard in the YAML format.
     """
-    issues = ctx.deps.ops.validate(dashboard_yaml)
+    issues = await ctx.deps.ops.validate_async(dashboard_yaml)
     return "\n".join(f"{i.severity}: {i}" for i in issues) or "No problems found."
 
 

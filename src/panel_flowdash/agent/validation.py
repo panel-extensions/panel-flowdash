@@ -566,9 +566,28 @@ def validate_dashboard(
         Empty when the dashboard is valid. Only issues with severity
         ``"error"`` stop it from loading as written.
     """
-    checker = _Checker(
-        specs, settings_class, aliases, singletons, restricted_nodes, restricted_edges
+    doc, issues = check_structure(data)
+    if issues:
+        return issues
+    return check_semantics(
+        doc,
+        specs,
+        settings_class=settings_class,
+        aliases=aliases,
+        controls=controls,
+        singletons=singletons,
+        restricted_nodes=restricted_nodes,
+        restricted_edges=restricted_edges,
     )
+
+
+def check_structure(data: str | bytes | dict) -> tuple[dict, list[Issue]]:
+    """Parse a dashboard and check its shape: the format line, every key and the type of every value.
+
+    Returns the document and an empty list, or the first problem found. The
+    other checks read the document as mappings, so they run only on a
+    document that passes this one.
+    """
     try:
         doc = parse_yaml(data) if isinstance(data, (str, bytes)) else data
         if not is_dashboard_yaml(doc):
@@ -577,7 +596,25 @@ def validate_dashboard(
             )
         dashboard_from_dict(doc)
     except DashboardYAMLError as exc:
-        return [Issue(exc.path, exc.reason)]
+        return {}, [Issue(exc.path, exc.reason)]
+    return doc, []
+
+
+def check_semantics(
+    doc: dict,
+    specs: t.Mapping[str, ComponentSpec],
+    *,
+    settings_class: type[DashboardSettings] = DashboardSettings,
+    aliases: t.Mapping[str, str] | None = None,
+    controls: t.Collection[str] = (),
+    singletons: t.Collection[str] = (),
+    restricted_nodes: t.Collection[str] | None = None,
+    restricted_edges: t.Collection[dict] | None = None,
+) -> list[Issue]:
+    """Check a document that passed :func:`check_structure` against the components, see :func:`validate_dashboard`."""
+    checker = _Checker(
+        specs, settings_class, aliases, singletons, restricted_nodes, restricted_edges
+    )
     checker.check_settings(doc.get("settings") or {})
     checker.check_nodes(doc.get("nodes") or {})
     checker.check_parameters(doc)
@@ -588,4 +625,4 @@ def validate_dashboard(
     return checker.issues
 
 
-__all__ = ["Issue", "validate_dashboard"]
+__all__ = ["Issue", "check_semantics", "check_structure", "validate_dashboard"]

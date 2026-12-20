@@ -29,6 +29,7 @@ from panel_flowdash.component_spec import ComponentSpec
 from panel_flowdash.config_check import (
     CHECK_TIMEOUT,
     CheckResult,
+    DetachedDashboard,
     check_node,
     check_node_sync,
     effective_config,
@@ -79,7 +80,8 @@ from panel_flowdash.ui.roles import component_role
 from .extensions import placement_refusal, running_tool
 from .preview import node_health, output_failures, preview_editor
 from .schema import component_schema
-from .validation import Issue, _check_value, _suggest, validate_dashboard
+from .snapshot import DashboardSnapshot, listed_nodes, read_canvas, restricted_ids
+from .validation import Issue, _check_value, _suggest, check_semantics, check_structure
 from .yaml_format import (
     RESTRICTED_COMPONENT,
     DashboardYAMLError,
@@ -88,7 +90,6 @@ from .yaml_format import (
     dashboard_from_dict,
     dashboard_to_dict,
     dashboard_to_yaml,
-    editor_restricted,
     load_yaml,
     node_names,
     parse_yaml,
@@ -186,28 +187,24 @@ def _check_column(column: t.Any):
         )
 
 
-def _incoming(edges: t.Any, name: str) -> list[str]:
-    """Return the edges into node *name* of a dashboard document, in a comparable form."""
-    if not isinstance(edges, list):
-        return []
-    return sorted(
-        json.dumps(edge, sort_keys=True, default=str)
-        for edge in edges
-        if isinstance(edge, dict) and str(edge.get("to", "")).split(".", 1)[0] == name
-    )
+def _incoming(edges: t.Any) -> dict[str, tuple[list[str], set[str]]]:
+    """Group the edges of a dashboard document by the node they feed.
 
-
-def _incoming_ports(edges: t.Any, name: str) -> set[str]:
-    """Return the input ports of node *name* that edges of a dashboard document connect."""
-    if not isinstance(edges, list):
-        return set()
-    return {
-        str(edge["to"]).split(".", 1)[1]
-        for edge in edges
-        if isinstance(edge, dict)
-        and "." in str(edge.get("to", ""))
-        and str(edge["to"]).split(".", 1)[0] == name
-    }
+    Each node gets its incoming edges in a comparable form and the input
+    ports they connect.
+    """
+    groups: dict[str, tuple[list[str], set[str]]] = {}
+    for edge in edges if isinstance(edges, list) else ():
+        if not isinstance(edge, dict):
+            continue
+        target, dot, port = str(edge.get("to", "")).partition(".")
+        found, ports = groups.setdefault(target, ([], set()))
+        found.append(json.dumps(edge, sort_keys=True, default=str))
+        if dot:
+            ports.add(port)
+    for found, _ in groups.values():
+        found.sort()
+    return groups
 
 
 def _unwired_inputs(spec, literals: dict[str, t.Any], wired: set[str]) -> dict[str, t.Any]:
@@ -300,6 +297,8 @@ MAX_TITLE_LENGTH = 200
 MAX_COLUMN_LENGTH = 128
 
 # Refusal when an operation runs before any dashboard is open.
+_HIDDEN_SOURCE = "Only people who can edit this dashboard may read its definition."
+
 _NO_OPEN_DASHBOARD = (
     "No dashboard is open. Call new_dashboard to start a blank dashboard, "
     "open_dashboard to open an existing one (call list_dashboards to see them), "
@@ -385,10 +384,18 @@ def _web_summary(text, source, *args, **kwargs):
     """Keep web rows out of model context, but keep the revision of the full dashboard."""
     if web_tables.COMPONENT not in text:
         return text
-    doc = dashboard_to_dict(source, *args, **kwargs)
-    for node in doc.get("nodes", {}).values():
+    return _without_web_rows(dashboard_to_dict(source, *args, **kwargs))
+
+
+def _without_web_rows(doc: dict) -> str:
+    """Return *doc* as YAML with each web table's saved rows written as ``{saved: True}``; *doc* is not changed."""
+    doc = {**doc, "nodes": dict(doc.get("nodes") or {})}
+    for name, node in doc["nodes"].items():
         if node["component"] == web_tables.COMPONENT and node.get("config", {}).get("snapshot"):
-            node["config"]["snapshot"] = {"saved": True}
+            doc["nodes"][name] = {
+                **node,
+                "config": {**node["config"], "snapshot": {"saved": True}},
+            }
     return _yaml(doc)
 
 
@@ -577,11 +584,14 @@ class DashboardOps:
             editor.inspect_outputs and editor.settings.viewers_can_inspect
         )
 
-    def _source_visible(self) -> bool:
+    def _source_visible(self, model: AssetModel | None = None) -> bool:
+        """Whether the user may see the open dashboard's definition; *model* is a fresh ``editor.to_model()``."""
         if not self.has_open_dashboard:
             return True
         current = self.editor.dashboard
-        return current is None or self._can_read_source(self.editor.to_model(), current=True)
+        return current is None or self._can_read_source(
+            model if model is not None else self.editor.to_model(), current=True
+        )
 
     @property
     def has_open_dashboard(self) -> bool:
@@ -619,11 +629,8 @@ class DashboardOps:
     # Names
     # ------------------------------------------------------------------
 
-    def _export(self) -> dict:
-        return self.editor.export_dashboard()
-
     def _names(self) -> dict[str, str]:
-        return node_names(self._export()["items"])
+        return node_names(self.editor._tile_items)
 
     def _instance(self, name: str) -> str:
         ids = {n: iid for iid, n in self._names().items()}
@@ -809,27 +816,41 @@ class DashboardOps:
             If the dashboard hides its definition from the user, as Download does.
         """
         self._require_source()
-        wanted = None if component is None else self.editor._resolve_component_id(component)
-        items = self._export()["items"]
-        names = node_names(items)
-        live = {i["instance_id"]: i for i in self.editor._tile_items}
-        listed = []
-        for item in items:
-            name = names[item["instance_id"]]
-            placeholder = live.get(item["instance_id"], {}).get("placeholder")
-            if placeholder is not None and placeholder.private:
-                if wanted is None:
-                    listed.append({"name": name, "component": RESTRICTED_COMPONENT})
-                continue
-            resolved = self.editor._resolve_component_id(item["component_id"])
-            if wanted is None or resolved == wanted:
-                entry: dict[str, t.Any] = {"name": name, "component": item["component_id"]}
-                if item.get("description"):
-                    entry["description"] = item["description"]
-                if item.get("output_schema"):
-                    entry["output_schema"] = copy.deepcopy(item["output_schema"])
-                listed.append(entry)
-        return listed
+        editor = self.editor
+        listed = listed_nodes(editor, self._names(), restricted_ids(editor))
+        if component is None:
+            return listed
+        aliases = editor._component_aliases()
+        wanted = editor._resolve_component_id(component, aliases)
+        return [
+            entry
+            for entry in listed
+            if entry["component"] != RESTRICTED_COMPONENT
+            and editor._resolve_component_id(entry["component"], aliases) == wanted
+        ]
+
+    def snapshot(self) -> DashboardSnapshot:
+        """Read the editor's dashboard once: its nodes, their literal inputs and its edges, by YAML name.
+
+        The :class:`~panel_flowdash.agent.DashboardSnapshot` is detached
+        and valid only within one synchronous call: read it again after an
+        edit or an ``await``. Restricted nodes and their connections are
+        written as :meth:`get_dashboard` writes them, and so are nodes whose
+        component the user may no longer use since the dashboard was opened.
+
+        Raises
+        ------
+        PermissionError
+            If the dashboard hides its definition from the user, as Download does.
+        """
+        return self._read(check=True)
+
+    def _read(self, *, check: bool = False) -> DashboardSnapshot:
+        """Read the canvas from one model; with *check*, refuse it as :meth:`_require_source` does."""
+        model = self.editor.to_model()
+        if check and not self._source_visible(model):
+            raise PermissionError(_HIDDEN_SOURCE)
+        return read_canvas(self.editor, model)
 
     def node_config(self, name: str) -> dict[str, t.Any]:
         """Return a copy of a node's config.
@@ -987,9 +1008,7 @@ class DashboardOps:
 
     def _require_source(self):
         if not self._source_visible():
-            raise PermissionError(
-                "Only people who can edit this dashboard may read its definition."
-            )
+            raise PermissionError(_HIDDEN_SOURCE)
 
     def _is_open_dashboard(self, dashboard_id: str | None) -> bool:
         return dashboard_id is None or (
@@ -1010,21 +1029,11 @@ class DashboardOps:
         hidden = [e.to_dict() for e in model.all_edges() if {e.source, e.target} & restricted]
         return export_model(model, restricted=restricted), hidden, restricted, model.asset_id
 
+    @staticmethod
     def _schemas_from_items(
-        self, items: list[dict[str, t.Any]], *, restricted: set[str] | None = None
+        items: list[dict[str, t.Any]], restricted: set[str]
     ) -> dict[str, dict[str, list[dict[str, str]]]]:
         names = node_names(items)
-        if restricted is None:
-            live = {i["instance_id"]: i for i in self.editor._tile_items}
-            schemas: dict[str, dict[str, list[dict[str, str]]]] = {}
-            for item in items:
-                iid = item["instance_id"]
-                placeholder = live.get(iid, {}).get("placeholder")
-                if placeholder is not None and placeholder.private:
-                    continue
-                if item.get("output_schema"):
-                    schemas[names[iid]] = copy.deepcopy(item["output_schema"])
-            return schemas
         return {
             names[item["instance_id"]]: copy.deepcopy(item["output_schema"])
             for item in items
@@ -1062,11 +1071,13 @@ class DashboardOps:
         if dashboard_id is None:
             self._require_open_dashboard()
         if self._is_open_dashboard(dashboard_id):
-            self._require_source()
-            text = dashboard_to_yaml(self.editor)
-            summary = _web_summary(text, self.editor)
+            canvas = self._read(check=True)
+            text = canvas.text
+            summary = (
+                text if web_tables.COMPONENT not in text else _without_web_rows(canvas.document)
+            )
             yaml_text = f"# revision: {_revision(text)}\n{summary}"
-            return yaml_text, self._schemas_from_items(self._export()["items"])
+            return yaml_text, canvas.output_schemas()
         exported, hidden, restricted, asset_id = self._stored_exported(dashboard_id)
         return (
             _web_summary(
@@ -1075,7 +1086,7 @@ class DashboardOps:
                 hidden,
                 asset_id=asset_id,
             ),
-            self._schemas_from_items(exported["items"], restricted=restricted),
+            self._schemas_from_items(exported["items"], restricted),
         )
 
     def get_dashboard(self, dashboard_id: str | None = None) -> str:
@@ -1102,15 +1113,14 @@ class DashboardOps:
         if dashboard_id is None:
             self._require_open_dashboard()
         if self._is_open_dashboard(dashboard_id):
-            self._require_source()
-            text = dashboard_to_yaml(self.editor)
+            text = self._read(check=True).text
             return f"# revision: {_revision(text)}\n{text}"
         exported, hidden, _, asset_id = self._stored_exported(dashboard_id)
         return dashboard_to_yaml(exported, hidden, asset_id=asset_id)
 
     def revision(self) -> str:
         """Return a token identifying the editor's canvas as it is now."""
-        return _revision(dashboard_to_yaml(self.editor))
+        return _revision(self._read().text)
 
     # ------------------------------------------------------------------
     # Templates
@@ -1330,18 +1340,21 @@ class DashboardOps:
             return f"Opened '{model.title}' read-only; its definition is hidden from viewers."
         return self.get_dashboard()
 
-    def _parse(self, text: str | dict) -> dict:
-        """Read YAML text once, with the format's limits, into a document."""
+    def _parse(self, text: str | dict, canvas: DashboardSnapshot | None = None) -> dict:
+        """Read YAML text once, with the format's limits, into a document.
+
+        *canvas* is the editor's canvas when the caller already read it.
+        """
         if isinstance(text, dict):
             return text
         try:
             doc = parse_yaml(text)
         except DashboardYAMLError as exc:
             raise OperationError(str(exc)) from exc
-        self._resolve_web_snapshots(doc)
+        self._resolve_web_snapshots(doc, canvas)
         return doc
 
-    def _resolve_web_snapshots(self, doc: dict) -> None:
+    def _resolve_web_snapshots(self, doc: dict, canvas: DashboardSnapshot | None = None) -> None:
         """Only the canvas can supply the rows and provenance behind a saved marker."""
         nodes = doc.get("nodes")
         if not isinstance(nodes, dict):
@@ -1361,22 +1374,22 @@ class DashboardOps:
                     "Config 'snapshot' of 'Web table' is set by the app, not through YAML edits."
                 )
             if current is None:
-                current = dashboard_to_dict(self.editor).get("nodes", {})
+                current = (canvas or self._read()).document.get("nodes", {})
             original = current.get(name, {})
             snapshot = original.get("config", {}).get("snapshot")
             if original.get("component") != web_tables.COMPONENT or not snapshot:
                 raise OperationError("Keep the name of the saved web table.")
             config["snapshot"] = snapshot
 
-    def _turns(self) -> list[dict]:
+    def _turns(self, canvas: DashboardSnapshot | None = None) -> list[dict]:
         """Return the editor's turns as the YAML writes them."""
-        return dashboard_to_dict(self.editor).get("turns") or []
+        return (canvas or self._read()).document.get("turns") or []
 
-    def _provenance_issues(self, doc: dict) -> list[Issue]:
+    def _provenance_issues(self, doc: dict, canvas: DashboardSnapshot) -> list[Issue]:
         """Warn that turns and node origins *doc* changes are ignored, see :func:`without_provenance`."""
         if not isinstance(doc, dict):
             return []
-        current = dashboard_to_dict(self.editor)
+        current = canvas.document
         nodes = doc.get("nodes") if isinstance(doc.get("nodes"), dict) else {}
         current_nodes = current.get("nodes") or {}
         changed = "turns" in doc and doc["turns"] != current.get("turns", [])
@@ -1396,7 +1409,11 @@ class DashboardOps:
         ]
 
     def validate(
-        self, text: str | dict | None = None, *, standalone: bool = False, checks: bool = True
+        self,
+        text: str | dict | None = None,
+        *,
+        standalone: bool = False,
+        checks: bool = True,
     ) -> list[Issue]:
         """Check YAML against the components the user may place and the canvas it is meant for.
 
@@ -1412,32 +1429,127 @@ class DashboardOps:
         is of the same component and has the same incoming edges. Its
         problems are errors at ``nodes.<name>.config``.
         """
+        issues, planned, _ = self._validation_plan(text, standalone, checks)
+        for path, spec, config, inputs, stored in planned:
+            problems = run_check_sync(
+                spec, config, inputs, editor=self.editor, timeout=self.check_timeout, stored=stored
+            )
+            issues += _check_issues(path, problems)
+        return issues
+
+    async def validate_async(
+        self, text: str | dict | None = None, *, standalone: bool = False, checks: bool = True
+    ) -> list[Issue]:
+        """Like :meth:`validate`, awaiting the config checks one at a time, in the order of the nodes.
+
+        The checks run as :func:`~panel_flowdash.config_check.run_check`
+        runs them, so the event loop keeps serving other work meanwhile, and
+        see a :class:`~panel_flowdash.config_check.DetachedDashboard` copy of
+        the editor as the current dashboard.
+
+        Raises
+        ------
+        OperationError
+            If the dashboard was switched or changed, or the user's rights to
+            it or to a checked component changed, while a check ran: the
+            problems found are about a dashboard that is gone.
+        """
+        issues, planned, reads_source = self._validation_plan(text, standalone, checks)
+        if not planned:
+            return issues
+        bound = (self._dashboard_id(), self.revision())
+        detached = DetachedDashboard(self.editor)
+        for path, spec, config, inputs, stored in planned:
+            problems = await run_check(
+                spec,
+                config,
+                inputs,
+                editor=detached.copy(),
+                timeout=self.check_timeout,
+                stored=stored,
+            )
+            self._refuse_stale_validation(bound, reads_source, [p[1] for p in planned])
+            issues += _check_issues(path, problems)
+        return issues
+
+    def _refuse_stale_validation(
+        self, bound: tuple[str | None, str], reads_source: bool, specs: list[ComponentSpec]
+    ):
+        """Refuse a validation whose canvas or rights changed while it awaited a check."""
+        editor = self.editor
+        canvas = self._read()
+        if (
+            self._dashboard_id() != bound[0]
+            or _revision(canvas.text) != bound[1]
+            or (reads_source and not self._source_visible())
+            or not all(editor._component_authorized(spec.component_id) for spec in specs)
+        ):
+            raise OperationError(
+                "The dashboard or your access to it changed while its config was being "
+                "checked. Call get_dashboard and validate again."
+            )
+
+    def _validation_plan(
+        self,
+        text: str | dict | None,
+        standalone: bool,
+        checks: bool,
+        canvas: DashboardSnapshot | None = None,
+        *,
+        prepared: bool = False,
+    ) -> tuple[list[Issue], list[tuple[str, t.Any, dict, dict, dict | None]], bool]:
+        """Return the problems the document has, the config checks still to run on it and whether they read the canvas.
+
+        Everything here reads the canvas once and runs on the caller's
+        thread; only the checks the plan lists call component code. A
+        document whose structure is invalid gets only that problem, since
+        the other checks read it as mappings. *prepared* says *text* is a
+        document :meth:`_document` already returned.
+
+        The checks read the canvas when they check the editor's dashboard,
+        or a node of the canvas with its stored config and live inputs. A
+        draft is checked like that only while the user may see the
+        dashboard's definition; otherwise its nodes are checked on their
+        own, against the literals the draft gives them.
+        """
         if text is None:
             self._require_open_dashboard()
         standalone = standalone or not self.has_open_dashboard
         editor = self.editor
         entries = editor._component_entries
-        restricted_nodes, restricted_edges = (
-            (None, None) if standalone else editor_restricted(editor)
-        )
+        visible = None
+        if canvas is None:
+            model = editor.to_model()
+            visible = self._source_visible(model)
+            if text is None and not visible:
+                raise PermissionError(_HIDDEN_SOURCE)
+            canvas = read_canvas(editor, model)
         try:
-            doc = dashboard_to_dict(editor) if text is None else self._document(text)
+            if text is None:
+                doc = canvas.document
+            elif prepared and isinstance(text, dict):
+                doc = text
+            else:
+                doc = self._document(text, canvas)
         except OperationError as exc:
             path, _, message = str(exc).partition(": ")
-            return [Issue(path, message)]
-        issues = validate_dashboard(
+            return [Issue(path, message)], [], False
+        doc, issues = check_structure(doc)
+        if issues:
+            return issues, [], False
+        issues = check_semantics(
             doc,
             self._authorized_specs(),
             settings_class=editor.settings_class,
             aliases=editor._component_aliases(),
             controls=[cid for cid, e in entries.items() if e.metadata.sidebar],
             singletons=[cid for cid, e in entries.items() if e.metadata.singleton],
-            restricted_nodes=restricted_nodes,
-            restricted_edges=restricted_edges,
+            restricted_nodes=None if standalone else canvas.restricted,
+            restricted_edges=None if standalone else canvas.restricted_edges(),
         )
         # A node already on the canvas whose component is not offered (any more)
         # is kept as is, like on import, so it does not stop the YAML loading.
-        names = self._names()
+        names = canvas.names
         unavailable = {
             f"nodes.{names[item['instance_id']]}.component"
             for item in editor._tile_items
@@ -1449,16 +1561,18 @@ class DashboardOps:
             else i
             for i in issues
         ]
-        issues += self._refused_nodes(doc, standalone)
-        if checks:
-            for path, spec, config, inputs, stored in self._doc_checks(doc, issues, standalone):
-                problems = run_check_sync(
-                    spec, config, inputs, editor=editor, timeout=self.check_timeout, stored=stored
-                )
-                issues += _check_issues(path, problems)
-        return issues
+        issues += self._refused_nodes(doc, standalone, canvas)
+        if not checks:
+            return issues, [], False
+        if not standalone and visible is None:
+            visible = self._source_visible()
+        planned = self._doc_checks(doc, issues, standalone or not visible, canvas)
+        reads_source = text is None or any(stored is not None for *_, stored in planned)
+        return issues, planned, reads_source
 
-    def _refused_nodes(self, doc: dict, standalone: bool) -> list[Issue]:
+    def _refused_nodes(
+        self, doc: dict, standalone: bool, canvas: DashboardSnapshot
+    ) -> list[Issue]:
         """Return an error for each node *doc* adds of a component the user may not add.
 
         A node the canvas already has under that name, of that component, is
@@ -1467,7 +1581,7 @@ class DashboardOps:
         editor = self.editor
         placed = {}
         if not standalone:
-            names = self._names()
+            names = canvas.names
             placed = {
                 names[item["instance_id"]]: editor._resolve_component_id(item["component_id"])
                 for item in editor._tile_items
@@ -1489,7 +1603,7 @@ class DashboardOps:
         return issues
 
     def _doc_checks(
-        self, doc: dict, issues: list[Issue], standalone: bool
+        self, doc: dict, issues: list[Issue], standalone: bool, canvas: DashboardSnapshot
     ) -> list[tuple[str, t.Any, dict, dict, dict | None]]:
         """Return what to check for each node of *doc* whose component has a config check.
 
@@ -1501,9 +1615,10 @@ class DashboardOps:
         """
         editor = self.editor
         specs = self._authorized_specs()
-        canvas_edges = [] if standalone else (dashboard_to_dict(editor).get("edges") or [])
+        incoming = _incoming(doc.get("edges"))
+        canvas_incoming = {} if standalone else _incoming(canvas.document.get("edges"))
         failing = {".".join(i.path.split(".")[:2]) for i in issues if i.severity == "error"}
-        ids = {} if standalone else {n: iid for iid, n in self._names().items()}
+        ids = {} if standalone else canvas.ids
         live = {i["instance_id"]: i for i in editor._tile_items}
         checks = []
         for name, node in (doc.get("nodes") or {}).items():
@@ -1522,12 +1637,13 @@ class DashboardOps:
             if same:
                 stored = node_config(editor, item["instance_id"], spec)
             literals = node.get("inputs") if isinstance(node.get("inputs"), dict) else {}
-            if same and _incoming(doc.get("edges"), name) == _incoming(canvas_edges, name):
+            edges, wired = incoming.get(name, ([], set()))
+            if same and edges == canvas_incoming.get(name, ([], set()))[0]:
                 current = editor._dataflow_graph.literals(item["instance_id"])
                 changes = {**dict.fromkeys(current), **literals}
                 inputs = planned_inputs(editor, item["instance_id"], spec, changes)
             else:
-                inputs = _unwired_inputs(spec, literals, _incoming_ports(doc.get("edges"), name))
+                inputs = _unwired_inputs(spec, literals, wired)
             config = effective_config(spec, node.get("config"))
             checks.append((f"nodes.{name}.config", spec, config, inputs, stored))
         return checks
@@ -1690,20 +1806,22 @@ class DashboardOps:
         elif self.editor.read_only:
             raise PermissionError("You may only view this dashboard, so it cannot be changed.")
 
-    def _document(self, text: str | dict) -> dict:
-        return without_provenance(self._parse(text), self._turns())
+    def _document(self, text: str | dict, canvas: DashboardSnapshot | None = None) -> dict:
+        canvas = canvas or self._read()
+        return without_provenance(self._parse(text, canvas), self._turns(canvas))
 
     def _preview_data(self, text: str) -> dict:
-        doc = self._document(text)
+        canvas = self._read()
+        doc = self._document(text, canvas)
         if not self.has_open_dashboard:
-            self._refuse_invalid(doc, standalone=True)
+            self._refuse_invalid(doc, standalone=True, canvas=canvas)
             return dashboard_from_dict(doc, base=None)
-        canvas = self.editor.export_dashboard()
         # YAML that names none of the canvas's nodes is a new draft, previewed on its own.
-        standalone = not set(doc.get("nodes") or {}) & set(node_names(canvas["items"]).values())
-        self._refuse_invalid(doc, standalone=standalone)
+        nodes = doc.get("nodes")
+        standalone = not (isinstance(nodes, dict) and set(nodes) & set(canvas.ids))
+        self._refuse_invalid(doc, standalone=standalone, canvas=canvas)
         # Names map to this canvas, so restricted stand-ins find their stored items.
-        return dashboard_from_dict(doc, base=None if standalone else canvas)
+        return dashboard_from_dict(doc, base=None if standalone else canvas._export)
 
     @staticmethod
     async def _within(awaitable, timeout: float):
@@ -1729,7 +1847,7 @@ class DashboardOps:
                 for name, node in (doc.get("nodes") or {}).items()
             }
 
-        before = nodes(dashboard_to_dict(self.editor)) if self.has_open_dashboard else {}
+        before = nodes(self._read().document) if self.has_open_dashboard else {}
         return {
             name
             for name, node in nodes(dashboard_to_dict(scratch)).items()
@@ -1743,7 +1861,7 @@ class DashboardOps:
         invalid: dict[str, list[str]] | None = None,
         keep: t.Collection[str] | None = None,
     ) -> dict[str, t.Any]:
-        names = node_names(editor.export_dashboard()["items"])
+        names = node_names(editor._tile_items)
         if not self._source_visible():
             report = preview_editor(editor, names, samples=False, invalid=invalid)
             return {
@@ -1790,8 +1908,14 @@ class DashboardOps:
     # Changing
     # ------------------------------------------------------------------
 
-    def _refuse_invalid(self, doc: dict, *, standalone: bool = False):
-        issues = self.validate(doc, standalone=standalone, checks=False)
+    def _refuse_invalid(
+        self,
+        doc: dict,
+        *,
+        standalone: bool = False,
+        canvas: DashboardSnapshot | None = None,
+    ):
+        issues, _, _ = self._validation_plan(doc, standalone, False, canvas, prepared=True)
         errors = [i for i in issues if i.severity == "error"]
         if errors:
             raise OperationError(
@@ -1816,26 +1940,30 @@ class DashboardOps:
                 "Replacing needs the revision the YAML was read at: start from "
                 "get_dashboard's output and keep its first line, '# revision: ...'."
             )
-        self._check_current(revision, self._dashboard_id())
+        canvas = self._read()
+        self._check_current(revision, self._dashboard_id(), canvas)
         if (tool := running_tool()) is not None:
             from .tools import _changes_sensitive
 
-            if _changes_sensitive(text, self, tool.sensitive):
+            if _changes_sensitive(text, self, tool.sensitive, canvas):
                 raise OperationError(
                     f"{tool.tool} may not add, remove or change a sensitive node by replacing "
                     "the dashboard: that needs the person's approval."
                 )
-        raw = self._parse(text)
-        doc = without_provenance(raw, self._turns())
-        self._refuse_invalid(doc)
-        return doc, revision, self._dashboard_id(), self._provenance_issues(raw)
+        raw = self._parse(text, canvas)
+        doc = without_provenance(raw, self._turns(canvas))
+        self._refuse_invalid(doc, canvas=canvas)
+        return doc, revision, self._dashboard_id(), self._provenance_issues(raw, canvas)
 
     def _dashboard_id(self) -> str | None:
         current = self.editor.dashboard
         return current.asset_id if current is not None else None
 
-    def _check_current(self, revision: str, dashboard_id: str | None):
-        if revision != self.revision() or dashboard_id != self._dashboard_id():
+    def _check_current(
+        self, revision: str, dashboard_id: str | None, canvas: DashboardSnapshot | None = None
+    ):
+        current = _revision(canvas.text) if canvas is not None else self.revision()
+        if revision != current or dashboard_id != self._dashboard_id():
             raise OperationError(
                 "The dashboard changed since this YAML was read, e.g. by the user's own "
                 "edits. Call get_dashboard again and apply your change to that."
@@ -3395,6 +3523,11 @@ class DashboardOps:
         instance_id = {n: iid for iid, n in self._names().items()}.get(name)
         if instance_id is None or editor._node_restricted(instance_id):
             return None
+        return self._placeholder_hint(name, instance_id)
+
+    def _placeholder_hint(self, name: str, instance_id: str) -> PlaceholderHint | None:
+        """:meth:`node_placeholder_hint` of a node the user may read, by its instance id."""
+        editor = self.editor
         instance = editor._component_instances.get(instance_id)
         hint = call_placeholder_hint(instance)
         if hint is None and self.placeholder_hint is not None:
@@ -3408,27 +3541,38 @@ class DashboardOps:
                 return None
         return hint
 
-    def _placeholder_suggestion(self, name: str) -> str:
+    def _placeholder_suggestion(self, name: str, data: t.Any = None) -> str:
         """Return sentences pointing a placeholder on node *name* at data it can read; empty if none.
 
         A node without data outputs of its own, such as a chart, is pointed at
         the nearest node upstream with data, following the input its
-        :class:`~panel_flowdash.report.PlaceholderHint` names first.
+        :class:`~panel_flowdash.report.PlaceholderHint` names first. *data*
+        is the ``report_data._Data`` of the call, so outputs are sampled once
+        across its suggestions.
         """
-        from .report_data import data_outputs, data_upstream, example
+        from .report_data import _Data
 
-        if name not in self._report_ids():
+        data = data if data is not None else _Data(self)
+        instance_id = data.ids.get(name)
+        if instance_id is None:
             return ""
-        hint = self.node_placeholder_hint(name)
+        hint = self._placeholder_hint(name, instance_id)
         parts = []
-        if data_outputs(self, name):
-            parts.append(f"'{name}' has data placeholders can read, e.g. '{example(self, name)}'.")
+        if data.outputs(name):
+            found = data.example(name)
+            parts.append(
+                f"'{name}' has data placeholders can read, e.g. '{found}'."
+                if found is not None
+                else f"'{name}' has a table with no column a placeholder can name; "
+                "rename its columns in the query."
+            )
         else:
-            upstream = data_upstream(self, name, hint.upstream if hint is not None else None)
+            upstream = data.upstream(name, hint.upstream if hint is not None else None)
             if upstream is not None:
+                found = data.example(upstream)
                 parts.append(
-                    f"'{name}' has no data of its own; it reads '{upstream}', so read that "
-                    f"instead, e.g. '{example(self, upstream)}'."
+                    f"'{name}' has no data of its own; it reads '{upstream}', so read that instead"
+                    + (f", e.g. '{found}'." if found is not None else ".")
                 )
         if hint is not None and hint.note:
             parts.append(hint.note)
@@ -3455,6 +3599,7 @@ class DashboardOps:
                 if block["text"] not in before:
                     changed[f"report.blocks[{i}].text"] = block["text"]
         found: dict[str, list[str]] = {}
+        data = None
         for issue in warnings:
             if issue.path in changed:
                 found.setdefault(issue.path, []).append(issue.message)
@@ -3472,10 +3617,14 @@ class DashboardOps:
                 mention = re.compile(rf"'{re.escape(node)}'|\{{\{{\s*{re.escape(node)}\.")
                 if any(mention.search(p) for p in problems):
                     nodes.add(node)
+            if data is None:
+                from .report_data import _Data
+
+                data = _Data(self)
             hints = [
                 hint
                 for node in dict.fromkeys(name for name, _ in placeholder_refs(text))
-                if node in nodes and (hint := self._placeholder_suggestion(node))
+                if node in nodes and (hint := self._placeholder_suggestion(node, data))
             ]
             errors += [f"- {path}: {p}" for p in problems] + [f"  {h}" for h in hints]
         if errors:

@@ -10,6 +10,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash import FlowDash, MemoryAssetStore, register
 from panel_flowdash.agent import DashboardOps, OperationError, OutputUnavailable
+from panel_flowdash.agent.preview import _OMITTED
 from panel_flowdash.asset_store import AssetEdge, AssetItem
 from tests._helpers.editors import COMPONENTS, _editor
 
@@ -97,6 +98,25 @@ def test_hardened_reading_covers_replace_and_preview(generated):
         generated.replace_yaml(bomb, revision=generated.revision())
     with pytest.raises(OperationError, match="anchors and aliases"):
         generated.preview(bomb)
+
+
+@pytest.mark.parametrize("nodes", ["[a]", "abc"])
+async def test_malformed_nodes_are_refused_before_the_canvas_checks(generated, nodes):
+    text = generated.get_dashboard().split("nodes:")[0] + f"nodes: {nodes}\n"
+    calls = []
+    original = generated._refused_nodes
+    generated._refused_nodes = lambda *args: calls.append(args) or original(*args)
+    for refuse in (
+        lambda: generated.replace_yaml(text),
+        lambda: generated.preview(text),
+    ):
+        with pytest.raises(OperationError, match="nodes: must be a mapping"):
+            refuse()
+    with pytest.raises(OperationError, match="nodes: must be a mapping"):
+        await generated.replace_yaml_async(text)
+    with pytest.raises(OperationError, match="nodes: must be a mapping"):
+        await generated.preview_async(text)
+    assert calls == []
 
 
 async def test_async_replace_refuses_edits_made_while_importing(monkeypatch):
@@ -389,4 +409,65 @@ async def test_an_output_skipping_its_value_is_not_a_failure(component):
     instance.value = None
     await asyncio.sleep(0.05)
     assert ops.preview()["nodes"]["p"]["status"] == "ok"
+    editor.dispose()
+
+
+def test_preview_reads_samples_only_while_they_fit():
+    import pandas as pd
+
+    from .test_queryable import QueryableSource, TrackingQueryable
+
+    editor = FlowDash(
+        {"T/source": QueryableSource}, include_builtin_components=False, notifications=False
+    )
+    editor.new_dashboard("Wide")
+    ops = DashboardOps(editor)
+    queries = []
+    for i in range(12):
+        query = TrackingQueryable(pd.DataFrame({f"c{j}": range(5) for j in range(100)}))
+        source = editor.add_component("T/source", instance_id=f"s{i}")
+        editor._component_instances[source].data = query
+        queries.append(query)
+    editor.end_turn()
+    for query in queries:
+        query.log.clear()
+    report = ops.preview()
+    reads = [i for i, query in enumerate(queries) if ("to_frame", 5) in query.log]
+    sampled = [name for name, node in report["nodes"].items() if isinstance(node["outputs"], dict)]
+    assert len(report["nodes"]) == 12
+    assert all(node["status"] == "ok" for node in report["nodes"].values())
+    # The newest first, and one read past the last sample that fits.
+    kept = len(sampled)
+    assert 1 < kept < 12 and sampled == [f"s{i}" for i in range(12 - kept, 12)]
+    assert reads == list(range(11 - kept, 12))
+    assert len(json.dumps(report)) < 21_000
+    columns = report["nodes"]["s11"]["outputs"]["data"]
+    assert len(columns["columns"]) == 50 and columns["columns_not_shown"] == 50
+    editor.dispose()
+
+
+def test_cached_schemas_only_take_the_room_samples_leave():
+    import pandas as pd
+
+    from .test_queryable import QueryableSource
+
+    editor = FlowDash(
+        {"T/source": QueryableSource}, include_builtin_components=False, notifications=False
+    )
+    editor.new_dashboard("Schemas")
+    ops = DashboardOps(editor)
+    wide = pd.DataFrame({f"a_rather_long_column_name_{'x' * 120}_{j}": [1] for j in range(50)})
+    sources = [editor.add_component("T/source", instance_id=f"s{i}") for i in range(4)]
+    for source in sources:
+        editor._component_instances[source].data = wide
+    editor.end_turn()
+    for source in sources:
+        editor._component_instances[source].data = None
+    items = {item["instance_id"]: item for item in editor._tile_items}
+    assert all(items[source].get("output_schema") for source in sources)
+    report = ops.preview()
+    assert len(json.dumps(report)) <= 20_500
+    assert all(node["outputs"] != _OMITTED for node in report["nodes"].values())
+    with_schema = [name for name, node in report["nodes"].items() if "output_schema" in node]
+    assert with_schema and with_schema == [f"s{i}" for i in range(4 - len(with_schema), 4)]
     editor.dispose()
