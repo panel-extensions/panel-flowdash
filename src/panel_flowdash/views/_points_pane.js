@@ -3,9 +3,9 @@
 // runtime for both views and keep panel-deckgl's binary channel. A geographic
 // map draws its basemap as Panel's DeckGL pane does: a MapLibre map that follows
 // deck.gl's camera.
-function webgl2Available() {
+function webglAvailable(kind) {
   try {
-    const gl = document.createElement('canvas').getContext('webgl2')
+    const gl = document.createElement('canvas').getContext(kind)
     gl?.getExtension('WEBGL_lose_context')?.loseContext()
     return gl != null
   } catch {
@@ -20,9 +20,11 @@ function camera({longitude, latitude, zoom = 0, bearing = 0, pitch = 0} = {}) {
 
 export async function render({model, el}) {
   const cartesian = model._spec.views?.[0]?.['@@type'] === 'OrthographicView'
-  if (!webgl2Available()) {
-    // The tile's WebGL guard only covers browsers without any WebGL.
-    el.textContent = 'Point maps require WebGL 2.'
+  if (!webglAvailable('webgl2')) {
+    // A geographic map's WebGL guard already reports a browser without any WebGL.
+    if (cartesian || webglAvailable('webgl')) {
+      el.textContent = 'Point maps require WebGL 2.'
+    }
     return
   }
   const deck = window.deck
