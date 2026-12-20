@@ -127,10 +127,10 @@ by the project and the person who called it, so one person's result is never
 reused for another. A tool taking `ctx`, and an MCP tool or one registered
 with `register_tool(..., per_user=True)` when nobody is signed in, is never
 served a result another session cached; nor is a call with an input the
-key can't encode exactly (a lazy query, an object of an unknown type, or a
-table with a column or index of a type such as periods, intervals or
-categoricals). Such a call runs rather than share a result, and its saved
-result shows as stale until the node runs again. It is also
+key can't encode exactly (a lazy query, an object of an unknown type or a
+subclass, a non-finite number, or a table with a column or index of a type
+such as periods, intervals or categoricals). Such a call runs rather than
+share a result. It is also
 stored with the dashboard (a table up to 500 rows and text up to 20,000
 characters; a larger result is kept for the session only). When an input
 changes, **Refresh** decides what happens: **Manual** keeps the result,

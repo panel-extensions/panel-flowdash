@@ -4,7 +4,7 @@ import asyncio
 import collections
 import datetime as dt
 import getpass
-import time
+import math
 
 import numpy as np
 import pandas as pd
@@ -332,6 +332,12 @@ class Length(float):
         return self
 
 
+class _Frame(pd.DataFrame):
+    @property
+    def _constructor(self):
+        return _Frame
+
+
 class Box:
     def __init__(self, value):
         self.value = value
@@ -360,6 +366,17 @@ def _with_attrs(unit):
     frame = pd.DataFrame({"a": [1]})
     frame.attrs["unit"] = unit
     return frame
+
+
+class UnitArray(pd.arrays.IntegerArray):
+    unit = ""
+
+
+def _with_unit(unit):
+    base = pd.array([1], dtype="Int64")
+    array = UnitArray(base._data, base._mask)
+    array.unit = unit
+    return pd.Series(array)
 
 
 def _object_with_metadata(unit):
@@ -421,6 +438,24 @@ _UNSHAREABLE = {
     "object": (lambda: Box("m"), lambda: Box("km"), lambda x: x.value),
     "set": (lambda: {1, 2}, lambda: {1, 3}, lambda x: str(sorted(x))),
     "lazy-queryable": (_lazy([1]), _lazy([2]), lambda x: str(x.to_native().collect()["a"][0])),
+    "array-subclass": (lambda: _with_unit("m"), lambda: _with_unit("km"), lambda x: x.array.unit),
+    "frame-subclass": (
+        lambda: _Frame({"a": [1]}),
+        lambda: _Frame({"a": [2]}),
+        lambda x: str(x["a"].iloc[0]),
+    ),
+    "duplicate-labels-flag": (
+        lambda: pd.DataFrame({"a": [1]}).set_flags(allows_duplicate_labels=False),
+        lambda: pd.DataFrame({"a": [1]}),
+        lambda x: str(x.flags.allows_duplicate_labels),
+    ),
+    "nan-sign": (
+        lambda: math.copysign(math.nan, -1),
+        lambda: math.nan,
+        lambda x: str(math.copysign(1, x)),
+    ),
+    "nested-infinity": (lambda: [-math.inf], lambda: [math.inf], lambda x: str(x[0])),
+    "huge-int": (lambda: 10**5000, lambda: 10**5000 + 1, lambda x: str(x % 10)),
 }
 
 
@@ -438,101 +473,6 @@ async def test_values_the_key_cant_encode_run_every_time(calls, name):
     assert (await _value_node(probe, second(), user="alice").run()).value == show(second())
     assert (await _value_node(probe, first(), user="alice").run()).value == show(first())
     assert len(calls.args) == 3
-
-
-@pytest.mark.parametrize("column", ["period", "interval", "sparse", "categorical"])
-async def test_a_selected_column_of_any_dtype_runs(calls, column):
-    make, _second, _show = _UNSHAREABLE[column]
-
-    def probe(x) -> str:
-        calls.args.append(x)
-        return str(len(x))
-
-    tool = _value_node(probe, pd.DataFrame({"m": make()}), argument="{{ value.m }}", user="a")
-    assert tool.key() == tool.key()
-    assert (await tool.run()).value == "2" and len(calls.args) == 1 and not tool.stale
-
-
-async def test_a_local_result_follows_changes_made_in_place(calls):
-    def probe(x) -> str:
-        calls.args.append(x)
-        return str(x["n"].sum())
-
-    value = pd.DataFrame({"n": [10, 20], "m": pd.period_range("2024-01", periods=2, freq="M")})
-    tool = _value_node(probe, value, user="alice")
-    assert (await tool.run()).value == "30"
-    value.loc[0, "n"] = 100
-    tool.param.trigger("value")
-    assert tool.stale
-    assert (await tool.run()).value == "120" and not tool.stale and len(calls.args) == 2
-
-
-class Restless:
-    """Prints differently every time, or not at all."""
-
-    def __init__(self, fails=False):
-        self.fails = fails
-
-    def __repr__(self):
-        if self.fails:
-            raise RuntimeError("no repr")
-        return str(time.monotonic_ns())
-
-
-@pytest.mark.parametrize("fails", [False, True])
-@pytest.mark.parametrize("projected", [False, True])
-async def test_how_an_input_prints_does_not_decide_whether_it_runs(calls, fails, projected):
-    def probe(x) -> str:
-        calls.args.append(x)
-        return "ran"
-
-    value = Restless(fails)
-    if projected:
-        tool = _value_node(probe, pd.DataFrame({"m": [value]}), argument="{{ value.m }}", user="a")
-    else:
-        tool = _value_node(probe, value, user="a")
-    assert tool.key() == tool.key()
-    assert (await tool.run()).value == "ran" and len(calls.args) == 1 and not tool.stale
-
-
-async def test_replacing_a_local_input_while_it_waits_for_approval_cancels_the_call(calls):
-    def total(x) -> str:
-        calls.args.append(x)
-        return str(x.sum())
-
-    tool = _value_node(total, np.ma.array([1, 2], mask=[0, 1]), user="a")
-    tool.approval = "always"
-    run = asyncio.ensure_future(tool.run())
-    await _until(lambda: tool.waiting and tool._card is not None)
-    card = tool._card
-    tool.value = np.ma.array([1, 2], mask=[1, 0])
-    card.approve()
-    assert await run is None and not calls.args
-    assert tool.result is None and tool._approval is None
-
-
-@pytest.mark.parametrize("replace", ["replace", "trigger"])
-async def test_replacing_a_local_input_after_a_run_makes_it_stale(calls, replace):
-    def shown(x) -> str:
-        calls.args.append(x)
-        return x.iloc[0].isoformat()
-
-    tool = _value_node(shown, pd.Series([_cst(-6)]), user="a")
-    assert (await tool.run()).value.endswith("-06:00") and not tool.stale
-    if replace == "replace":
-        tool.value = pd.Series([_cst(8)])
-    else:
-        tool.param.trigger("value")
-    assert tool.stale
-    assert (await tool.run()).value.endswith("+08:00" if replace == "replace" else "-06:00")
-    assert not tool.stale and len(calls.args) == 2
-
-
-def test_a_local_key_is_never_cached():
-    key = call_key("t", {"x": object()})
-    assert key.startswith(LOCAL_KEY)
-    tool_node.remember(ToolResult(tool="t", key=key, kind="text", at="", value="rows"))
-    assert tool_node.cached(key) is None
 
 
 async def test_a_tool_taking_ctx_answers_for_its_own_person_and_dashboard(calls):
@@ -556,42 +496,6 @@ async def test_a_tool_taking_ctx_answers_for_its_own_person_and_dashboard(calls)
     # The same person on another dashboard isn't served the first dashboard's result.
     assert (await node("alice", "two", user="alice").run()).value == "alice on two"
     assert len(calls.args) == 3
-
-
-async def test_output_copied_from_another_dashboard_is_stale_after_a_run(calls):
-    def summarize(data: pd.DataFrame, ctx) -> str:
-        calls.args.append(ctx)
-        return ctx.asset["id"]
-
-    def node(asset):
-        models = ModelService(user="alice", asset=lambda: {"id": asset})
-        service = ToolService(tools=_tools(calls, summarize=summarize), models=models)
-        editor, _source, node = _editor(service, tool="summarize")
-        return _tool(editor, node)
-
-    one, two = node("one"), node("two")
-    assert (await one.run()).value == "one" and (await two.run()).value == "two"
-    two.output = dict(one.output)
-    assert two.text == "one" and two.stale
-
-
-async def test_a_restored_local_result_is_stale_until_this_node_runs(calls):
-    def probe(x) -> str:
-        calls.args.append(x)
-        return x.value
-
-    box = Box("first")
-    saved = _value_node(probe, box, user="alice")
-    await saved.run()
-    assert saved.output["key"].startswith(LOCAL_KEY) and not saved.stale
-    box.value = "second"
-    restored = _value_node(probe, box, user="alice")
-    restored.output = dict(saved.output)
-    assert restored.text == "first" and restored.stale
-    assert (await restored.run(force=True)).value == "second" and not restored.stale
-    # The node's own run stays current while its inputs are unchanged.
-    restored._check()
-    assert not restored.stale
 
 
 def test_a_tool_registered_per_user_is_scoped_to_the_user():
@@ -663,25 +567,6 @@ async def test_results_are_not_shared_between_callers_named_differently(
     await _value_node(probe, 1, per_user=per_user, **first).run()
     result = await _value_node(probe, 1, per_user=per_user, **second).run()
     assert result.value == "call 2" and result.by == second["user"]
-
-
-async def test_a_restored_ctx_result_is_stale_for_another_person_and_dashboard(calls):
-    def summarize(data: pd.DataFrame, ctx) -> str:
-        calls.args.append(ctx)
-        return f"{ctx.person} on {ctx.asset['id']}"
-
-    def node(person, asset, output=None):
-        models = ModelService(user=person, asset=lambda: {"id": asset})
-        service = ToolService(tools=_tools(calls, summarize=summarize), models=models, user="u")
-        config = {"tool": "summarize", **({"output": output} if output else {})}
-        editor, _source, node = _editor(service, **config)
-        return _tool(editor, node)
-
-    alice = node("alice", "one")
-    await alice.run()
-    bob = node("bob", "two", output=dict(alice.output))
-    assert bob.text == "alice on one" and bob.stale
-    assert (await bob.run()).value == "bob on two"
 
 
 async def test_running_publishes_the_table_and_audits_the_call(calls):

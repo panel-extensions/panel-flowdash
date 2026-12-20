@@ -415,30 +415,20 @@ def wired_ports(arguments: Mapping[str, t.Any]) -> dict[str, str]:
 
 
 #: Keys of calls the process cache never shares start with this: those with an
-#: argument the key can't encode exactly, and those whose result depends on the
-#: session calling.
+#: argument the shared key can't encode exactly, and those whose result
+#: depends on the session calling.
 LOCAL_KEY = "local-"
 
-#: Marks the typed values in a key.
+#: Marks the typed values in a shared key.
 _TAG = "\x00"
 
 #: NumPy dtype kinds whose bytes, with the dtype, are the values: bool,
 #: integers, floats, complex, timedelta64 and datetime64.
 _NUMPY_KINDS = frozenset("biufcmM")
 
-#: Numbers the binding revisions of Tool nodes, unique in the process.
-_REVISIONS = itertools.count(1)
-
-
-def _call_of(key: str | None) -> str | None:
-    """Return *key* without the binding revision a Tool node adds to a local key."""
-    if key is None or not key.startswith(LOCAL_KEY):
-        return key
-    return LOCAL_KEY + key[len(LOCAL_KEY) :].partition("-")[0]
-
 
 class _Unshareable(Exception):
-    """Raised for a value the key can't encode exactly."""
+    """Raised for a value the shared key can't encode exactly."""
 
 
 def _digest(data: bytes) -> str:
@@ -457,28 +447,24 @@ def _zone(tz: t.Any) -> list[str]:
         return ["utc"]
     if type(tz) is zoneinfo.ZoneInfo and tz.key:
         return ["zoneinfo", tz.key]
-    if type(tz).__module__.startswith("pytz") and isinstance(getattr(tz, "zone", None), str):
+    if type(tz).__module__.startswith("pytz") and type(getattr(tz, "zone", None)) is str:
         return ["pytz", tz.zone]
     raise _Unshareable(repr(tz))
 
 
 class _Key:
-    """Turns call arguments into JSON whose hash tells calls apart.
+    """Turns call arguments into JSON whose hash tells calls apart, for the shared cache.
 
-    Only these are encoded exactly, so the cache may share their results:
-    None, bool, int, float, str, bytes, naive dates and datetimes; lists,
-    tuples, dicts and OrderedDicts of these, in their order; NumPy scalars
-    and arrays of bool, numbers, datetime64 and timedelta64; pandas
-    DataFrames and Series whose columns and index hold those, strings,
-    nullable integers, floats or booleans, or datetimes in a UTC, zoneinfo
-    or pytz zone; Arrow tables and Polars frames and series. Anything else
-    makes the key local (see :data:`LOCAL_KEY`): the call runs rather than
-    share a result. Only the type of such a value goes into the key, so it
-    never depends on how the value prints.
+    Only these exact types are encoded, so the cache may share their
+    results: None, bool, int, finite float, str, bytes, naive dates and
+    datetimes; lists, tuples, dicts and OrderedDicts of these, in their
+    order; NumPy scalars and arrays of bool, numbers, datetime64 and
+    timedelta64; pandas DataFrames and Series without attrs or flags whose
+    columns and index hold those, strings, nullable integers, floats or
+    booleans, or datetimes in a UTC, zoneinfo or pytz zone; Arrow tables and
+    Polars frames and series. Subclasses of these are not. Anything else
+    raises :class:`_Unshareable`, and the call isn't shared.
     """
-
-    def __init__(self) -> None:
-        self.shared = True
 
     def typed(self, value: t.Any, /, **payload: t.Any) -> dict[str, t.Any]:
         return {_TAG: _type_name(value), **payload}
@@ -494,13 +480,7 @@ class _Key:
         if kind in (dict, OrderedDict):
             # A tool may depend on the order of a dict's keys, though equality doesn't.
             return self.typed(value, items=[[self(k), self(v)] for k, v in value.items()])
-        try:
-            return self._exact(value)
-        except Exception as exc:
-            if not isinstance(exc, _Unshareable):
-                logger.debug("Could not key a %s", _type_name(value), exc_info=True)
-            self.shared = False
-            return self.typed(value, local=True)
+        return self._exact(value)
 
     def _exact(self, value: t.Any) -> t.Any:
         import sys
@@ -512,12 +492,14 @@ class _Key:
         if kind is bytes:
             return self.typed(value, digest=_digest(value))
         if kind is dt.date or (kind is dt.datetime and value.tzinfo is None):
-            return self.typed(value, value=value.isoformat(), fold=getattr(value, "fold", 0))
+            return self.typed(
+                value, value=value.isoformat(), fold=value.fold if kind is dt.datetime else 0
+            )
         if kind is np.ndarray or (isinstance(value, np.generic) and kind.__module__ == "numpy"):
             return self.typed(value, data=self._array(np.asarray(value)))
         if kind in (pd.DataFrame, pd.Series):
-            if value.attrs:
-                raise _Unshareable("attrs")
+            if value.attrs or not value.flags.allows_duplicate_labels:
+                raise _Unshareable("pandas attrs or flags")
             if kind is pd.Series:
                 return self.typed(
                     value,
@@ -535,7 +517,9 @@ class _Key:
         if pl is not None and kind in (pl.DataFrame, pl.Series):
             table = value.to_arrow()
             if kind is pl.Series:
-                return self.typed(value, name=value.name, data=_arrow_digest(_arrow_table(table)))
+                return self.typed(
+                    value, name=value.name, data=_arrow_digest(pa.table({"values": table}))
+                )
             return self.typed(value, data=_arrow_digest(table))
         if pa is not None and kind is pa.Table:
             return self.typed(value, data=_arrow_digest(value))
@@ -548,7 +532,11 @@ class _Key:
     def _array(self, value: t.Any) -> dict[str, t.Any]:
         import numpy as np
 
-        if value.dtype.kind not in _NUMPY_KINDS or value.dtype.metadata is not None:
+        if (
+            type(value) is not np.ndarray
+            or value.dtype.kind not in _NUMPY_KINDS
+            or value.dtype.metadata is not None
+        ):
             raise _Unshareable(str(value.dtype))
         return {
             "dtype": value.dtype.str,
@@ -564,19 +552,23 @@ class _Key:
         dtype, array = values.dtype, values.array
         if getattr(dtype, "metadata", None) is not None:
             raise _Unshareable(str(dtype))
-        if isinstance(dtype, np.dtype) and dtype.kind == "O":
-            return ["object", _strings(values.tolist(), np.zeros(len(values), bool))]
-        if isinstance(dtype, np.dtype):
+        if isinstance(dtype, np.dtype) and type(array) is pd.arrays.NumpyExtensionArray:
+            if dtype.kind == "O":
+                return ["object", _strings(values.tolist(), np.zeros(len(values), bool))]
+            return ["numpy", self._array(values.to_numpy())]
+        if isinstance(dtype, np.dtype) and type(array) in (
+            pd.arrays.DatetimeArray,
+            pd.arrays.TimedeltaArray,
+        ):
             return ["numpy", self._array(values.to_numpy())]
         mask = np.asarray(array.isna(), dtype=bool)
-        if isinstance(dtype, pd.StringDtype):
+        if type(dtype) is pd.StringDtype and type(array).__module__.startswith("pandas."):
             return ["string", dtype.storage, repr(dtype.na_value), _strings(values.tolist(), mask)]
-        if isinstance(
-            array, (pd.arrays.IntegerArray, pd.arrays.FloatingArray, pd.arrays.BooleanArray)
-        ):
+        masked = (pd.arrays.IntegerArray, pd.arrays.FloatingArray, pd.arrays.BooleanArray)
+        if type(array) in masked and type(dtype) is type(pd.api.types.pandas_dtype(dtype.name)):
             data = array.to_numpy(dtype=dtype.numpy_dtype, na_value=dtype.numpy_dtype.type(0))
             return [str(dtype), self._array(data), _digest(mask.tobytes())]
-        if isinstance(dtype, pd.DatetimeTZDtype):
+        if type(dtype) is pd.DatetimeTZDtype and type(array) is pd.arrays.DatetimeArray:
             return ["datetimetz", dtype.unit, _zone(dtype.tz), self._array(np.asarray(array.asi8))]
         raise _Unshareable(str(dtype))
 
@@ -604,12 +596,6 @@ def _strings(values: list[t.Any], mask: t.Any) -> str:
     return _digest(json.dumps(items).encode())
 
 
-def _arrow_table(array: t.Any) -> t.Any:
-    import pyarrow as pa
-
-    return pa.table({"values": array})
-
-
 def _arrow_digest(table: t.Any) -> str:
     import pyarrow as pa
 
@@ -619,22 +605,59 @@ def _arrow_digest(table: t.Any) -> str:
     return _digest(sink.getvalue().to_pybytes())
 
 
+def _shared_text(call: dict[str, t.Any], args: Mapping[str, t.Any]) -> str | None:
+    """Return the exact JSON of a call for the shared cache, None if an argument can't be encoded exactly."""
+    encode = _Key()
+    try:
+        arguments = {name: encode(value) for name, value in args.items()}
+        # Non-finite floats print alike whatever their sign or payload.
+        return json.dumps({**call, "args": arguments}, sort_keys=True, allow_nan=False)
+    except Exception as exc:
+        if not isinstance(exc, _Unshareable):
+            logger.debug("Could not key a call to %s exactly", call["tool"], exc_info=True)
+        return None
+
+
+def _fingerprint(value: t.Any) -> t.Any:
+    if _is_frame(value):
+        try:
+            import pandas as pd
+
+            digest = hashlib.sha256(
+                pd.util.hash_pandas_object(value, index=True).values.tobytes()
+            ).hexdigest()
+        except Exception:
+            try:
+                digest = hashlib.sha256(value.to_csv().encode()).hexdigest()
+            except Exception:
+                return _type_name(value)
+        return {"frame": digest, "columns": [str(c) for c in value.columns]}
+    return repr(value)
+
+
+def _local_text(call: dict[str, t.Any], args: Mapping[str, t.Any]) -> str:
+    """Return the JSON a call the process cache never shares is told apart by within its node."""
+    try:
+        return json.dumps({**call, "args": args}, sort_keys=True, default=_fingerprint)
+    except Exception:
+        types = {str(name): _type_name(value) for name, value in args.items()}
+        return json.dumps({**call, "args": types}, sort_keys=True)
+
+
 def call_key(tool: str, args: Mapping[str, t.Any], scope: str = "", shared: bool = True) -> str:
     """Return the key a call's result is cached and stored under: a hash of the tool and its arguments.
 
-    Tables, series and arrays count by their contents. An argument the key
-    can't encode exactly (see :class:`_Key`), or *shared* False for a call
-    whose result depends on the session calling, makes a key starting with
-    :data:`LOCAL_KEY`, which the process cache never shares. *scope* tells
-    apart calls whose result depends on more than these, such as the project
-    whose MCP server answers them or who calls.
+    *scope* tells apart calls whose result depends on more than these, such
+    as the project whose MCP server answers them or who calls. A call is
+    shared with other sessions only when *shared* and every argument is one
+    :class:`_Key` encodes exactly; any other call gets a key starting with
+    :data:`LOCAL_KEY`, which :func:`cached` and :func:`remember` skip.
     """
-    encode = _Key()
-    arguments = {name: encode(value) for name, value in args.items()}
-    call = {"tool": tool, "args": arguments, **({"scope": scope} if scope else {})}
-    text = json.dumps(call, sort_keys=True)
-    digest = hashlib.sha256(text.encode()).hexdigest()[:32]
-    return digest if encode.shared and shared else LOCAL_KEY + digest
+    call = {"tool": tool, **({"scope": scope} if scope else {})}
+    text = _shared_text(call, args) if shared else None
+    if text is not None:
+        return hashlib.sha256(text.encode()).hexdigest()[:32]
+    return LOCAL_KEY + hashlib.sha256(_local_text(call, args).encode()).hexdigest()[:32]
 
 
 def result_kind(value: t.Any, declared: str = "auto") -> str:
@@ -1411,12 +1434,6 @@ class Tool(_AutoRefresh, Viewer):
         self._editor = None if editor is None else weakref.ref(editor)
         self._result = ToolResult.from_data(self.output)
         self._key: str | None = None
-        # The result of this node's own last run.
-        self._live: ToolResult | None = None
-        # Advances whenever the node's config or inputs are set, even to an
-        # equal value: a local key can't tell whether they changed.
-        self._revision = next(_REVISIONS)
-        self._storing = False
         self._approval: tuple[t.Any, t.Any, asyncio.Future] | None = None
         self._card = self._standing_button = None
         self._known: ToolInfo | None = None
@@ -1489,24 +1506,8 @@ class Tool(_AutoRefresh, Viewer):
     def _call_key(self, args: Mapping[str, t.Any]) -> str:
         service = self.service
         if service is None:
-            key = call_key(self.tool, args)
-        else:
-            key = call_key(self.tool, args, service.scope(self.tool), service.shares(self.tool))
-        # A local key names this binding of the node's inputs, so a pending
-        # approval or run is for the inputs it was made with.
-        return f"{key}-{self._revision}" if key.startswith(LOCAL_KEY) else key
-
-    def _current(self, result: ToolResult, key: str) -> bool:
-        """Whether *result* is that of the call *key*.
-
-        A key starting with :data:`LOCAL_KEY` only matches the result of a
-        call this node ran itself: output restored from a saved dashboard or
-        copied from another node may come from an object since changed in
-        place, another dashboard or another person.
-        """
-        if result.key != key:
-            return False
-        return not key.startswith(LOCAL_KEY) or self._live is result
+            return call_key(self.tool, args)
+        return call_key(self.tool, args, service.scope(self.tool), service.shares(self.tool))
 
     def _instance_id(self) -> str | None:
         """Return the node's id in the editor, None outside one."""
@@ -1529,10 +1530,6 @@ class Tool(_AutoRefresh, Viewer):
         return node_names(self._editor()._tile_items).get(instance_id) or instance_id
 
     @param.depends("data", "context", "value", "tool", "arguments", watch=True)
-    def _on_binding(self):
-        self._revision = next(_REVISIONS)
-        self._check()
-
     def _check(self):
         """Use the result of the current call if there is one, else mark it stale and maybe run."""
         self._cancel_pending()
@@ -1541,7 +1538,7 @@ class Tool(_AutoRefresh, Viewer):
             self._drop_approval()
         if key is None:
             self.stale = False
-        elif self._result is not None and self._current(self._result, key):
+        elif self._result is not None and self._result.key == key:
             self.stale = False
         elif (
             self.can_run
@@ -1560,12 +1557,10 @@ class Tool(_AutoRefresh, Viewer):
 
     @param.depends("output", watch=True)
     def _on_output(self):
-        if self._storing:
-            return
         stored = ToolResult.from_data(self.output)
         if stored is None or stored == self._result:
             return
-        if self._result is not None and _call_of(stored.key) != _call_of(self._key):
+        if self._result is not None and stored.key != self._key:
             return
         self._result = stored
         self._publish(stored)
@@ -1593,11 +1588,7 @@ class Tool(_AutoRefresh, Viewer):
         self.param.update(stale=False, message="")
         self._publish(result)
         if store:
-            self._storing = True
-            try:
-                self.output = result.to_data()
-            finally:
-                self._storing = False
+            self.output = result.to_data()
 
     def _publish(self, result: ToolResult):
         value = result.value
@@ -1732,7 +1723,6 @@ class Tool(_AutoRefresh, Viewer):
         if self._disposed or key != self.key():
             return None
         remember(result)
-        self._live = result
         self._use(result)
         return result
 
