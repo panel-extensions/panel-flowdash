@@ -661,6 +661,10 @@ _FAILED_NODE_STYLE = {
 # use. Importing it back restores the stored item, or drops it.
 RESTRICTED_COMPONENT_ID = "flowdash:restricted"
 
+# The only item fields a restricted stand-in keeps: identity and layout, none of
+# which can name the component's config or ports.
+_RESTRICTED_ITEM_FIELDS = ("instance_id", "x", "y", "origin", "collapsed")
+
 # What an editor can show: the canvas or the tile grid, the Explore view or the Report view.
 SURFACES = ("workspace", "explore", "report")
 
@@ -718,11 +722,7 @@ def export_model(
         }
         data["items"] = [
             {
-                **{
-                    k: v
-                    for k, v in item.items()
-                    if k not in ("inputs", "uid", "copied_from", "description", "output_schema")
-                },
+                **{k: v for k, v in item.items() if k in _RESTRICTED_ITEM_FIELDS},
                 "component_id": RESTRICTED_COMPONENT_ID,
                 "config": {},
             }
@@ -9006,7 +9006,7 @@ class FlowDash(Viewer):
         else:
             caption = summarize_value(value)
             body = self._value_preview(value)
-        header = pn.ui.Typography(
+        header = text_typography(
             caption, variant="caption", margin=(0, 0, 8, 0), sx={"color": "text.secondary"}
         )
         open_dialog(

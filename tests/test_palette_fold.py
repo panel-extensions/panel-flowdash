@@ -9,7 +9,7 @@ from panel_flowdash.ui.drag_guard import HANDLES, DragGuard
 from panel_flowdash.ui.palette_drawer import FOLDED_CLASS
 from panel_flowdash.ui.sidecar import FOLDED_WIDTH
 from panel_flowdash.ui.split_view import SplitPreferences
-from tests.test_ui_layout_tab import CHART, MAP, ChartView, MapView
+from tests._helpers.layout import CHART, MAP, ChartView, MapView
 
 
 def _editor(**params):

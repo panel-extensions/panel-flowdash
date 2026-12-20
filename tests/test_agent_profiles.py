@@ -7,7 +7,7 @@ import pytest
 pytest.importorskip("pydantic_ai")
 
 from pydantic_ai import Agent, FunctionToolset, RunContext
-from pydantic_ai.messages import ModelResponse, TextPart
+from pydantic_ai.messages import ModelResponse, TextPart, ToolReturnPart
 from pydantic_ai.models.function import FunctionModel
 
 from panel_flowdash.agent.assistant import create_agent, create_explore_agent
@@ -28,9 +28,8 @@ from panel_flowdash.agent.tools import (
     run_profile,
 )
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
-
-from .test_agent_report_session import _open, _seeing
-from .test_agent_tools import scripted
+from tests._helpers.agent import responses, scripted
+from tests._helpers.agent_report_session import _open, _seeing
 
 ALL = {func.__name__ for func in TOOLS}
 UNAVAILABLE = {"view_dashboard", "search_web_tables", "add_web_table"}
@@ -198,6 +197,27 @@ async def test_a_hosts_tool_can_be_offered_in_some_profiles_only(monkeypatch):
         await session.runner.run("Hi")
         assert "add_kpi" in seen["tools"]
         assert ("add_filter_control" in seen["tools"]) is (kind == DASHBOARD_KIND)
+
+
+@pytest.mark.parametrize("kind", [DASHBOARD_KIND, REPORT_KIND])
+async def test_dashboard_and_component_reads_run_in_one_step_with_compact_results(
+    monkeypatch, kind
+):
+    model = responses(
+        [
+            ("get_dashboard", {}),
+            ("list_components", {"components": ["T/number", "T/doubler"]}),
+        ]
+    )
+    _, _, session = _open(monkeypatch, kind, agent=create_agent(model, catalogue="compact"))
+    runner = session.runner
+    await runner.run("What can I connect?")
+    assert not runner.error
+    assert sum(isinstance(m, ModelResponse) for m in runner.messages) == 2
+    reads = [p for m in runner.messages for p in m.parts if isinstance(p, ToolReturnPart)]
+    assert [r.tool_name for r in reads] == ["get_dashboard", "list_components"]
+    assert "T/number" in reads[1].content and "T/doubler" in reads[1].content
+    assert "doubled" in reads[1].content and "\n" not in reads[1].content
 
 
 async def test_a_session_offers_each_profile_its_tools(monkeypatch):

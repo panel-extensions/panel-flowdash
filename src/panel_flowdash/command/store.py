@@ -17,7 +17,7 @@ from panel_flowdash.asset_store import (
     AssetStoreError,
 )
 from panel_flowdash.audit import AUDIT_FILE
-from panel_flowdash.database import DATABASE_ENV, database_config
+from panel_flowdash.database import DATABASE_ENV, database_config, project_sqlite_url
 from panel_flowdash.project import ProjectError, find_project, load_project
 from panel_flowdash.routing_store import RoutingAssetStore, project_store
 
@@ -118,7 +118,8 @@ def _migrate(args: argparse.Namespace) -> None:
     try:
         project_file = find_project(cwd=directory)
         project = load_project(project_file, lazy=True) if project_file is not None else None
-        config = database_config(args.to, project)
+        target = project_sqlite_url(args.to, Path.cwd()) if args.to else None
+        config = database_config(target, project)
     except (ProjectError, ValueError) as exc:
         _fail(str(exc))
     if config is None:

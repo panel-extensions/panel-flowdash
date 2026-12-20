@@ -1,10 +1,10 @@
 """The asset store, usage ledger and audit log in a database, through SQLAlchemy.
 
-The asset store contract tests (test_asset_store, test_save_conflicts,
-test_chats and test_history) run on the SQLAlchemy store too, as their
-``sql`` backend. These tests hold its ledger and audit log to the files'
-semantics, check that several processes sharing the database lose nothing,
-and cover configuring the database and copying a project into it.
+The SQLAlchemy store runs the full asset store contract in test_asset_store
+and selected persistence and concurrency cases in test_save_conflicts,
+test_chats and test_history. These tests hold its ledger and audit log to the
+files' semantics, check that several processes sharing the database lose
+nothing, and cover configuring the database and copying a project into it.
 
 They run on a SQLite file unless ``FLOWDASH_TEST_DATABASE_URL`` names
 another database, e.g. a PostgreSQL server's; ``pixi run -e test-postgres
@@ -14,10 +14,10 @@ tables of its own (a random prefix) and drops them when it ends.
 
 import datetime as dt
 import json
-import multiprocessing
-import traceback
 from contextlib import nullcontext
+from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -53,6 +53,7 @@ from panel_flowdash.sql_store import (
     SQLUsageLedger,
 )
 from panel_flowdash.turns import AssetTurn
+from tests._helpers.processes import run_workers
 
 from .conftest import sql_test_url
 
@@ -389,36 +390,7 @@ def test_a_save_based_on_an_old_revision_is_refused(sql_database):
 
 PROCESSES = 4
 SHARED_CHAT = "shared-chat"
-
-
-def _run(target, tmp_path: Path, *args) -> None:
-    """Run *target(tmp_path, index, *args)* in PROCESSES spawned processes, released together."""
-    context = multiprocessing.get_context("spawn")
-    start = context.Event()
-    workers = [
-        context.Process(target=_worker, args=(target, start, tmp_path, i, *args))
-        for i in range(PROCESSES)
-    ]
-    for worker in workers:
-        worker.start()
-    start.set()
-    for worker in workers:
-        worker.join(180)
-    for worker in workers:
-        if worker.is_alive():
-            worker.terminate()
-    errors = sorted(tmp_path.glob("error-*.txt"))
-    assert not errors, errors[0].read_text()
-    assert [w.exitcode for w in workers] == [0] * PROCESSES
-
-
-def _worker(target, start, tmp_path: Path, index: int, *args) -> None:
-    start.wait(60)
-    try:
-        target(tmp_path, index, *args)
-    except BaseException:
-        (tmp_path / f"error-{index}.txt").write_text(traceback.format_exc())
-        raise
+_run = partial(run_workers, count=PROCESSES, timeout=180)
 
 
 def _store_work(tmp_path: Path, index: int, url: str, prefix: str, rounds: int) -> None:
@@ -564,13 +536,19 @@ def _project(text: str):
     return parse_project(text, "flowdash.yaml", lazy=True)
 
 
-def test_the_url_comes_from_code_then_the_environment_then_the_project_file():
-    project = _project("database:\n  url: sqlite:///file.db\n  prefix: fd_\n")
+def test_the_url_comes_from_code_then_the_environment_then_the_project_file(tmp_path):
+    project = parse_project(
+        "database:\n  url: sqlite:///file.db\n  prefix: fd_\n",
+        tmp_path / "flowdash.yaml",
+        lazy=True,
+    )
+    directory = tmp_path.resolve()
     env = {DATABASE_ENV: "sqlite:///env.db"}
-    assert database_config("sqlite:///code.db", project, env).url == "sqlite:///code.db"
+    config = database_config("sqlite:///code.db", project, env)
+    assert config.url == f"sqlite:///{directory / 'code.db'}"
     assert database_config(None, project, env).url == "sqlite:///env.db"
     config = database_config(None, project, {})
-    assert (config.url, config.prefix) == ("sqlite:///file.db", "fd_")
+    assert (config.url, config.prefix) == (f"sqlite:///{directory / 'file.db'}", "fd_")
     assert database_config(None, None, {}) is None
     assert database_config(None, _project("general: {}\n"), {}) is None
 
@@ -584,8 +562,21 @@ def test_the_project_files_url_reads_the_password_from_the_environment():
         database_config(None, project, {})
 
 
+def test_a_database_prefix_that_skipped_the_file_check_is_still_refused():
+    project = SimpleNamespace(get=lambda name: {"url": "sqlite:///x.db", "prefix": "fd; DROP"})
+    with pytest.raises(ValueError):
+        database_config(None, project, {})
+
+
 @pytest.mark.parametrize(
-    "text", ["database: [1]\n", "database:\n  host: db\n", "database:\n  url: 3\n"]
+    "text",
+    [
+        "database: [1]\n",
+        "database:\n  host: db\n",
+        "database:\n  url: 3\n",
+        'database:\n  url: sqlite:///x.db\n  prefix: "fd; DROP TABLE users; --"\n',
+        "database:\n  url: sqlite:///x.db\n  prefix: 1fd_\n",
+    ],
 )
 def test_a_malformed_database_section_is_reported(text):
     with pytest.raises(ProjectError):

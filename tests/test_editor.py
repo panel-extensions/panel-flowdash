@@ -12,7 +12,6 @@ import json
 import logging
 import re
 import weakref
-from types import SimpleNamespace
 from typing import ClassVar
 
 import pandas as pd
@@ -42,6 +41,22 @@ from panel_flowdash.placeholders import PLACEHOLDER_NODE_TYPE
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.waiting import WaitingPlaceholder
 from panel_flowdash.widgets import BUILTIN_COMPONENTS, _WidgetComponent
+from tests._helpers.components import (
+    CHART,
+    COMPONENTS,
+    DISPOSABLE,
+    FAILING_COMPONENTS,
+    SELECTOR,
+    SHOUTER,
+    Disposable,
+    Inverse,
+    Shouter,
+    _place_disposable,
+    _session_doc,
+    price_chart,
+    ticker_list,
+    ticker_select,
+)
 
 BUILTIN_VIEWS = [
     cid for cid, cls in BUILTIN_COMPONENTS.items() if "view" in cls.__panel_app_metadata__.tags
@@ -56,37 +71,9 @@ INPUT_WIDGETS = [
 ]
 
 
-@register(page=False, component=True, title="Ticker", provides=[{"key": "ticker", "type": "str"}])
-def ticker_select(config):
-    return "selector"
-
-
-@register(page=False, component=True, title="Chart", requires=[{"key": "ticker", "type": "str"}])
-def price_chart(config):
-    return "chart"
-
-
-@register(page=False, component=True, requires=[{"key": "tickers", "type": "List"}])
-def ticker_list(config):
-    return "list"
-
-
 @register(page=False, component=True, title="Header", singleton=True)
 def page_header(config):
     return "header"
-
-
-class Shouter(Viewer):
-    """A Viewer component with a real input param and output method."""
-
-    ticker = param.String(default="")
-
-    @param.output(param.String)
-    def shouted(self):
-        return self.ticker.upper()
-
-    def __panel__(self):
-        return self.ticker
 
 
 # Registered like the built-in Select: `provides` without a type leaves the output untyped.
@@ -114,13 +101,7 @@ class YearRange(Viewer):
         return str(self.start_year)
 
 
-SELECTOR = "Demo/selector"
-CHART = "Demo/chart"
-SHOUTER = "Demo/shouter"
 SINGLETON = "Demo/header"
-
-# Explicit ids, so the tests do not depend on how ids are derived from modules.
-COMPONENTS = {SELECTOR: ticker_select, CHART: price_chart, SHOUTER: Shouter}
 
 
 @pytest.fixture
@@ -153,7 +134,7 @@ class TestConstruction:
     async def test_ids_default_to_the_defining_module(self):
         editor = FlowDash(ticker_select, notifications=False)
         assert set(editor.component_specs) == (
-            {"test_editor/ticker_select"} | BUILTIN_COMPONENTS.keys()
+            {"components/ticker_select"} | BUILTIN_COMPONENTS.keys()
         )
 
     async def test_no_components_leaves_the_palette_empty(self):
@@ -923,27 +904,6 @@ class TestDataflowPropagation:
         assert editor.graph.get_state(dst).ticker == ""
 
 
-class Disposable(Viewer):
-    """A Viewer that counts how often its dispose hook runs."""
-
-    ticker = param.String(default="")
-
-    def __init__(self, **params):
-        super().__init__(**params)
-        self.disposals = 0
-
-    @param.output(param.String)
-    def shouted(self):
-        return self.ticker.upper()
-
-    def dispose(self):
-        self.disposals += 1
-        self.ticker = "disposed"
-
-    def __panel__(self):
-        return self.ticker
-
-
 class FailingDispose(Disposable):
     def dispose(self):
         super().dispose()
@@ -967,9 +927,6 @@ class BrokenView(Disposable):
         raise RuntimeError("cannot render")
 
 
-DISPOSABLE = "Demo/disposable"
-
-
 @pytest.fixture
 def disposal_editor():
     return FlowDash(
@@ -982,11 +939,6 @@ def disposal_editor():
         },
         notifications=False,
     )
-
-
-def _place_disposable(editor, component_id=DISPOSABLE):
-    instance_id = editor.add_component(component_id)
-    return instance_id, editor._component_instances[instance_id]
 
 
 class _Blob:
@@ -1266,15 +1218,6 @@ def _placed_ids(editor):
         [item["instance_id"] for item in editor._tile_items],
         [node["id"] for node in editor._flow.nodes],
     )
-
-
-def _session_doc():
-    doc = Document()
-    session_context = SimpleNamespace(
-        id="session", request=SimpleNamespace(arguments={}), server_context=None
-    )
-    doc._session_context = lambda: session_context
-    return doc, session_context
 
 
 def _disposes(callback, editor):
@@ -2142,31 +2085,6 @@ class TestComponentWiring:
         await asyncio.sleep(0.01)
 
         assert Summing.runs == [(2, 0)]
-
-
-class Frame(Viewer):
-    """A Viewer whose output is a table with one column."""
-
-    @param.output(param.DataFrame)
-    def frame(self):
-        return pd.DataFrame({"a": [1, 2]})
-
-    def __panel__(self):
-        return "frame"
-
-
-class Inverse(Viewer):
-    """A Viewer whose output raises for some inputs."""
-
-    value = param.Number(default=1)
-
-    @param.output(param.Number)
-    @param.depends("value")
-    def inverse(self):
-        return 1 / self.value
-
-    def __panel__(self):
-        return str(self.value)
 
 
 @register(page=False, component=True, provides=["pick", "doubled"])
@@ -3106,82 +3024,6 @@ class TestOutputFailures:
         assert editor.graph.get_state(src).inverse == 0.25
         assert editor.graph.get_state(dst).value == 0.25
         assert "Output 'inverse' failed" in caplog.text
-
-
-class AsyncInverse(Viewer):
-    """A Viewer whose async output raises for some inputs."""
-
-    value = param.Number(default=1)
-
-    @param.output(param.Number)
-    async def inverse(self):
-        return 1 / self.value
-
-    def __panel__(self):
-        return str(self.value)
-
-
-class GenInverse(Viewer):
-    """A Viewer whose async generator output raises after its first value."""
-
-    value = param.Number(default=1)
-
-    @param.output(param.Number)
-    async def inverse(self):
-        yield self.value
-        yield 1 / self.value
-
-    def __panel__(self):
-        return str(self.value)
-
-
-@register(
-    page=False,
-    component=True,
-    requires=["value"],
-    provides=["echo"],
-    handles_failures=["value"],
-)
-class Tolerant(Viewer):
-    """A Viewer that takes failures on an untyped input and forwards its value."""
-
-    value = param.Parameter(default=None)
-
-    @param.output(param.Parameter)
-    @param.depends("value")
-    def echo(self):
-        return self.value
-
-    def __panel__(self):
-        return str(self.value)
-
-
-class WaitingInverse(Inverse):
-    """An Inverse that shows a placeholder until its value is set."""
-
-    value = param.Number(default=None, allow_None=True, metadata={"flowdash": {"required": True}})
-
-
-@register(page=False, component=True, requires=["value"], handles_failures=["value"])
-class WaitingTolerant(Viewer):
-    """A Viewer that waits for a value and presents a failure on it itself."""
-
-    value = param.Parameter(default=None)
-
-    def __panel__(self):
-        return str(self.value)
-
-
-FAILING_COMPONENTS = {
-    "Demo/waiting_inverse": WaitingInverse,
-    "Demo/waiting_tolerant": WaitingTolerant,
-    "Demo/inverse": Inverse,
-    "Demo/async_inverse": AsyncInverse,
-    "Demo/gen_inverse": GenInverse,
-    "Demo/tolerant": Tolerant,
-    "Demo/list": ticker_list,
-    "Demo/frame": Frame,
-}
 
 
 def _overlay_text(view):

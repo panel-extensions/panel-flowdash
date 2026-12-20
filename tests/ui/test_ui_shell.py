@@ -8,12 +8,9 @@ import pytest
 from panel.tests.util import wait_until
 
 from panel_flowdash import (
-    AssetItem,
-    MemoryAssetStore,
     SidebarAction,
     SidebarItem,
     SidebarSection,
-    register,
 )
 from panel_flowdash.ai import UsageLedger
 from panel_flowdash.app import FlowDashApp
@@ -21,6 +18,7 @@ from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.shell import RAIL_PREFERENCE
+from tests._helpers.ui.shell import COMPONENTS, _overflow, _serve_app, _store_with
 
 from .util import serve_component, stable_box
 
@@ -29,20 +27,12 @@ expect = pytest.importorskip("playwright.sync_api").expect
 
 # The app re-renders the editor as it loads a dashboard, so a click can reach
 # Bokeh as a model it already knows, which only warns; see test_ui.py.
-pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
-
-
-@register(page=False, component=True, title="Note")
-def note(config):
-    return "note tile"
-
-
-COMPONENTS = {"Test/note": note}
-
-
-def _overflow(page):
-    """The dashboard bar's overflow menu button."""
-    return page.get_by_role("button", name="More actions")
+pytestmark = [
+    pytest.mark.ui,
+    pytest.mark.filterwarnings("ignore:reference already known"),
+    pytest.mark.xdist_group(__name__),
+    pytest.mark.usefixtures("shared_server"),
+]
 
 
 def _path(page):
@@ -52,37 +42,6 @@ def _path(page):
 def _current_crumb(scope):
     """The breadcrumb's current page label."""
     return scope.locator('nav.MuiBreadcrumbs-root [aria-current="page"] .nb-label')
-
-
-def _store_with(*titles):
-    store = MemoryAssetStore()
-    user = resolve_identity().user
-    ids = []
-    for title in titles:
-        model = store.create_asset(user, title)
-        model.items = [AssetItem(instance_id="n1", component_id="Test/note", x=0, y=0)]
-        store.save_asset(model)
-        ids.append(model.asset_id)
-    return store, ids
-
-
-def _serve_app(page, store, suffix, apps=None, **params):
-    def factory():
-        app = FlowDashApp(
-            registry=normalize_components(COMPONENTS), store=store, notifications=False, **params
-        )
-        if apps is not None:
-            apps.append(app)
-        return app
-
-    routes = {
-        "/": factory,
-        "/components": factory,
-        "/browse": factory,
-        "/dashboards": factory,
-        "/asset/[^/]+": factory,
-    }
-    serve_component(page, routes, suffix=suffix)
 
 
 def test_edit_and_done_switch_modes_and_url(page):
@@ -527,7 +486,10 @@ def test_custom_sidebar_section_in_rail_and_narrow_drawer(page):
     expect(reports_button).to_be_hidden()
     page.get_by_role("button", name="Open drawer").click()
     drawer = page.locator(".MuiDrawer-paper.sidebar")
-    expect(drawer.get_by_role("button", name="Reports", exact=True)).to_be_visible()
+    reports_row = drawer.get_by_role("button", name="Reports", exact=True).and_(
+        drawer.locator(".MuiListItemButton-root")
+    )
+    expect(reports_row).to_be_visible()
     expect(
         drawer.locator(".MuiListItemButton-root")
         .filter(has_text="Weekly Summary")

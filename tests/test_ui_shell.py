@@ -27,8 +27,9 @@ from panel_flowdash.editor import FlowDash
 from panel_flowdash.sidebar import RESERVED_SECTION_IDS
 from panel_flowdash.ui.dashboard_bar import _PHONE_INFO_AT, breakpoint_for_width
 from panel_flowdash.ui.shell import DOCS_URL, HEADER_SX, RAIL_PREFERENCE, Crumb
-from tests.test_editor import COMPONENTS, SELECTOR
-from tests.test_navigation import FakeLocation, _create_project
+from tests._helpers.components import COMPONENTS, SELECTOR
+from tests._helpers.fakes import FakeLocation
+from tests._helpers.projects import _create_project
 
 
 @pytest.fixture
@@ -398,7 +399,7 @@ class TestSaveState:
         assert not store_editor._dashboard_bar.discard_button.disabled
 
     async def test_saved_time(self, store_editor):
-        assert re.fullmatch(r"Saved \d\d:\d\d", store_editor._dashboard_bar.save_state.object)
+        assert re.fullmatch(r"Saved \d\d\\:\d\d", store_editor._dashboard_bar.save_state.object)
         assert store_editor._save_button.disabled
         assert store_editor._dashboard_bar.discard_button.disabled
 

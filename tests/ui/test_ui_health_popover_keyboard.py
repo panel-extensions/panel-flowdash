@@ -3,7 +3,7 @@
 import pytest
 from panel.tests.util import wait_until
 
-from .test_ui_view_header import _serve, _store
+from tests._helpers.ui.view_header import _serve, _store
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect

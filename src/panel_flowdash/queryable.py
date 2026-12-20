@@ -1375,18 +1375,20 @@ def queryable_frame(
     columns: Sequence[str] | None = None,
     limit: int | None = None,
     sort: Sequence[tuple[str, bool]] | None = None,
+    schema: Mapping[str, t.Any] | None = None,
 ) -> nw.DataFrame[t.Any]:
     """Materialize *q* as an eager Narwhals DataFrame, pushing *columns*, *sort* and *limit* down when supported.
 
     *sort* is a sequence of ``(column, descending)`` pairs applied before *limit* when *q* has a
-    ``sorted`` method; queryables without one ignore it.
+    ``sorted`` method; queryables without one ignore it. *schema* is ``q.schema()`` when the
+    caller already has it, so it is not asked again.
     """
     sorter = lazy_method(q, "sorted")
     if sort and sorter is not None:
         q = sorter(sort)
     keep: list[str] | None = None
     if columns is not None:
-        schema = q.schema()
+        schema = q.schema() if schema is None else schema
         keep = list(dict.fromkeys(str(c) for c in columns if str(c) in schema))
         if not keep:
             keep = None

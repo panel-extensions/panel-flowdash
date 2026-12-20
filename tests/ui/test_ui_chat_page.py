@@ -17,9 +17,9 @@ from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
 from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.ui.chat_page import OUTLINE_BREAKPOINT, READING_WIDTH
+from tests._helpers.agent import scripted
+from tests._helpers.ui.shell import _serve_app
 
-from ..test_agent_tools import scripted
-from .test_ui_shell import _serve_app
 from .util import AGENT_RUN_TIMEOUT, DASHBOARD_LOAD_TIMEOUT
 
 pytest.importorskip("playwright")

@@ -18,8 +18,8 @@ from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.routing import trailing_slash_redirect
 from panel_flowdash.turns import AssetTurn
+from tests._helpers.ui.view_header import COMPONENTS
 
-from .test_ui_view_header import COMPONENTS
 from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, wait_for_page
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]

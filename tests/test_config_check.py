@@ -4,7 +4,6 @@ import asyncio
 import concurrent.futures
 import dataclasses
 import logging
-import threading
 import time
 import types
 
@@ -18,9 +17,11 @@ from panel_flowdash import CheckWarning, FlowDash, config_check, current_dashboa
 from panel_flowdash.agent import DashboardOps, OperationError
 from panel_flowdash.config_check import (
     CheckResult,
+    DetachedDashboard,
     check_node,
     effective_config,
     node_inputs,
+    planned_inputs,
     recheck_node,
     run_check,
     run_check_sync,
@@ -29,118 +30,24 @@ from panel_flowdash.registry import PanelAppMetadata
 from panel_flowdash.ui.config_draft import ConfigDraft
 from panel_flowdash.ui.status_bar import select_on_canvas
 from panel_flowdash.util import ReactiveError
-
-CALLS = []
-
-
-def _problems_of(config, inputs):
-    sql = config["sql"]
-    if "BROKEN" in sql:
-        raise ValueError("syntax error near 'BROKEN'")
-    if "BUG" in sql:
-        raise RuntimeError("bug in the check")
-    if "MANY" in sql:
-        return ["first problem", "second problem"]
-    if "WARN_AND_FAIL" in sql:
-        return [CheckWarning("The probe timed out."), "", "rows must be positive"]
-    if "WARN" in sql:
-        return CheckWarning("Could not verify the query: the probe timed out.")
-    limit = inputs.get("limit")
-    if limit is not None and config["rows"] > limit:
-        return f"rows must be at most {limit}"
-    if "DROP" in sql:
-        return "Only SELECT statements are allowed."
-    return None
-
-
-HANG = threading.Event()
-THREADS = []
-
-
-def check_sql(config, inputs):
-    CALLS.append((dict(config), dict(inputs), current_dashboard()))
-    THREADS.append(threading.current_thread().name)
-    sql = config["sql"]
-    if "SLOW" in sql:
-        time.sleep(0.5)
-    if "HANG" in sql:
-        HANG.wait(5)
-    if "PAUSE" in sql:
-        time.sleep(0.3)
-    if "OWN_TIMEOUT" in sql:
-        raise TimeoutError("the database timed out")
-    for word, result in (("INT", 5), ("DICT", {"a": 1}), ("NONES", ["", None]), ("EMPTY", [])):
-        if word in sql:
-            return result
-    if "X" in sql and config["rows"] > 5:
-        return "X needs at most 5 rows"
-    return _problems_of(config, inputs)
-
-
-async def check_sql_async(config, inputs):
-    await asyncio.sleep(0)
-    CALLS.append((dict(config), dict(inputs), current_dashboard()))
-    if "SLOW" in config["sql"]:
-        await asyncio.sleep(0.5)
-    return _problems_of(config, inputs)
-
-
-@register(page=False, component=True, title="Limit", config=["n"])
-class Limit(Viewer):
-    n = param.Integer(default=5)
-
-    @param.output(param.Integer)
-    @param.depends("n")
-    def limit(self):
-        return self.n
-
-    def __panel__(self):
-        return "limit"
-
-
-@register(
-    page=False, component=True, title="Query", config=["sql", "rows"], check_config=check_sql
+from tests._helpers.config_check import (
+    ASYNC,
+    CALLS,
+    CAPPED,
+    COMPONENTS,
+    DROP,
+    HANG,
+    ITEMS,
+    LIMIT,
+    PLAIN,
+    QUERY,
+    SUM,
+    THREADS,
+    Plain,
+    Query,
+    check_sql,
+    check_sql_async,
 )
-class Query(Viewer):
-    limit = param.Integer(
-        default=None, allow_None=True, metadata={"flowdash": {"required": False}}
-    )
-    sql = param.String(default="SELECT 1")
-    rows = param.Integer(default=10)
-
-    @param.output(param.Integer)
-    @param.depends("rows")
-    def result(self):
-        return self.rows
-
-    def __panel__(self):
-        return "query"
-
-
-@register(
-    page=False,
-    component=True,
-    title="Async query",
-    config=["sql", "rows"],
-    check_config=check_sql_async,
-)
-class AsyncQuery(Query):
-    pass
-
-
-@register(page=False, component=True, title="Plain", config=["sql"])
-class Plain(Viewer):
-    sql = param.String(default="DROP")
-
-    def __panel__(self):
-        return "plain"
-
-
-@register(
-    page=False, component=True, title="Drop query", config=["sql", "rows"], check_config=check_sql
-)
-class DropQuery(Query):
-    sql = param.String(default="DROP t")
 
 
 def check_sum(config, inputs):
@@ -165,10 +72,6 @@ class Sum(Viewer):
 
 
 register(page=False, component=True, title="Sum", config=["cap"], check_config=check_sum)(Sum)
-
-LIMIT, QUERY, ASYNC, PLAIN, DROP = "T/limit", "T/query", "T/async_query", "T/plain", "T/drop"
-SUM = "T/sum"
-COMPONENTS = {LIMIT: Limit, QUERY: Query, ASYNC: AsyncQuery, PLAIN: Plain, DROP: DropQuery}
 
 
 @pytest.fixture(autouse=True)
@@ -316,6 +219,204 @@ class TestNodeInputs:
         assert await check_node(editor, query, {"rows": 6}) == ["rows must be at most 5"]
         config, inputs, _ = CALLS[-1]
         assert config == {"sql": "SELECT 1", "rows": 6} and inputs == {"limit": 5}
+
+    async def test_planned_inputs_put_new_literals_on_unconnected_inputs_only(self, editor):
+        query = editor.add_component(QUERY)
+        spec = _spec(editor, QUERY)
+        editor.set_input_values(query, {"limit": 3})
+        assert planned_inputs(editor, query, spec) == {"limit": 3}
+        assert planned_inputs(editor, query, spec, {"limit": 12}) == {"limit": 12}
+        assert planned_inputs(editor, query, spec, {"limit": None}) == {}
+        limit = editor.add_component(LIMIT)
+        editor.connect(limit, "limit", query, "limit")
+        assert planned_inputs(editor, query, spec, {"limit": 12}) == {"limit": 5}
+        editor.graph.get_state(query).limit = ReactiveError(ValueError("upstream"))
+        assert planned_inputs(editor, query, spec, {"limit": 12}) == {}
+
+
+async def _set_config(ops, use_async, name, config, inputs):
+    if use_async:
+        return await ops.set_config_async(name, config, inputs)
+    return ops.set_config(name, config, inputs)
+
+
+def _errors(issues):
+    return [(i.path, i.message) for i in issues if i.severity == "error"]
+
+
+class TestConfigWithLiterals:
+    """A config change with literal inputs is checked as one change, against the inputs it makes."""
+
+    @pytest.mark.parametrize("use_async", [False, True])
+    async def test_a_new_literal_that_refuses_the_config_changes_nothing(self, ops, use_async):
+        ops.add_node(QUERY, {"rows": 2}, name="q")
+        instance_id = ops.instance_id("q")
+        versions = len(ops.editor.edit_history.versions)
+        with pytest.raises(OperationError, match="rows must be at most 3"):
+            await _set_config(ops, use_async, "q", {"rows": 8}, {"limit": 3})
+        assert CALLS[-1][1] == {"limit": 3}
+        assert ops.node_config("q") == {"rows": 2}
+        assert ops.editor.input_values(instance_id) == {}
+        assert len(ops.editor.edit_history.versions) == versions
+
+    @pytest.mark.parametrize("use_async", [False, True])
+    async def test_a_new_literal_that_allows_the_config_is_one_undoable_edit(self, ops, use_async):
+        ops.add_node(QUERY, {"rows": 2}, name="q")
+        instance_id = ops.instance_id("q")
+        ops.set_inputs("q", {"limit": 3})
+        versions = len(ops.editor.edit_history.versions)
+        assert await _set_config(ops, use_async, "q", {"rows": 8}, {"limit": 12}) == {"rows": 8}
+        assert ops.editor.input_values(instance_id) == {"limit": 12}
+        assert _errors(ops.validate()) == []
+        assert len(ops.editor.edit_history.versions) == versions + 1
+        assert ops.editor.undo(whole_runs=False)
+        assert ops.node_config("q") == {"rows": 2}
+        assert ops.editor.input_values(instance_id) == {"limit": 3}
+
+    @pytest.mark.parametrize("use_async", [False, True])
+    async def test_a_removed_literal_is_checked_as_the_default(self, ops, use_async):
+        ops.add_node(QUERY, {"rows": 2}, name="q")
+        ops.set_inputs("q", {"limit": 3})
+        assert await _set_config(ops, use_async, "q", {"rows": 8}, {"limit": None}) == {"rows": 8}
+        assert CALLS[-1][1] == {}
+        assert ops.editor.input_values(ops.instance_id("q")) == {}
+
+    @pytest.mark.parametrize("use_async", [False, True])
+    async def test_a_connection_wins_over_a_new_literal(self, ops, use_async):
+        ops.add_node(QUERY, {"rows": 2}, name="q")
+        ops.add_node(LIMIT, name="cap")
+        ops.connect("cap.limit", "q.limit")
+        with pytest.raises(OperationError, match="rows must be at most 5"):
+            await _set_config(ops, use_async, "q", {"rows": 8}, {"limit": 12})
+        assert ops.editor.input_values(ops.instance_id("q")) == {}
+        assert await _set_config(ops, use_async, "q", {"rows": 4}, {"limit": 3}) == {"rows": 4}
+        assert CALLS[-1][1] == {"limit": 5}
+
+    @pytest.mark.parametrize("change", ["connect", "literal"])
+    async def test_inputs_that_change_during_the_check_are_checked_again(self, ops, change):
+        ops.add_node(QUERY, {"rows": 2}, name="q")
+        ops.add_node(LIMIT, name="cap")
+        versions = len(ops.editor.edit_history.versions)
+        task = asyncio.ensure_future(ops.set_config_async("q", {"sql": "SELECT SLOW", "rows": 8}))
+        await _check_started("SELECT SLOW")
+        if change == "connect":
+            ops.connect("cap.limit", "q.limit")
+        else:
+            ops.set_inputs("q", {"limit": 5})
+        with pytest.raises(OperationError, match="rows must be at most 5"):
+            await task
+        assert ops.node_config("q") == {"rows": 2}
+        assert len(ops.editor.edit_history.versions) == versions + 1
+
+    @pytest.mark.parametrize("use_async", [False, True])
+    async def test_a_removed_literal_is_checked_as_a_default_that_is_set(self, ops, use_async):
+        ops.add_node(CAPPED, {"rows": 2}, name="q")
+        ops.set_inputs("q", {"limit": 12})
+        with pytest.raises(OperationError, match="rows must be at most 3"):
+            await _set_config(ops, use_async, "q", {"rows": 8}, {"limit": None})
+        assert ops.editor.input_values(ops.instance_id("q")) == {"limit": 12}
+        assert await _set_config(ops, use_async, "q", {"rows": 3}, {"limit": None}) == {"rows": 3}
+        assert _errors(ops.validate()) == []
+
+    @pytest.mark.parametrize("use_async", [False, True])
+    async def test_a_removed_literal_of_a_list_input_is_checked_as_empty(self, ops, use_async):
+        ops.add_node(ITEMS, name="i")
+        ops.set_inputs("i", {"items": ["x"]})
+        with pytest.raises(OperationError, match="items must not be empty"):
+            await _set_config(ops, use_async, "i", {"need_items": True}, {"items": None})
+        assert CALLS[-1][1] == {"items": []}
+        assert ops.editor.input_values(ops.instance_id("i")) == {"items": ["x"]}
+
+    @pytest.mark.parametrize("use_async", [False, True])
+    async def test_removing_a_literal_that_is_not_set_keeps_the_input(self, ops, use_async):
+        ops.add_node(QUERY, {"rows": 2}, name="q")
+        ops.add_node(LIMIT, name="cap")
+        ops.connect("cap.limit", "q.limit")
+        ops.remove_node("cap")
+        assert ops.editor.graph.get_state(ops.instance_id("q")).limit == 5
+        with pytest.raises(OperationError, match="rows must be at most 5"):
+            await _set_config(ops, use_async, "q", {"rows": 8}, {"limit": None})
+        assert ops.node_config("q") == {"rows": 2}
+
+    @pytest.mark.parametrize("use_async", [False, True])
+    async def test_a_literal_can_be_set_by_a_former_input_name(self, ops, use_async):
+        ops.add_node(CAPPED, {"rows": 2}, name="q")
+        instance_id = ops.instance_id("q")
+        spec = _spec(ops.editor, CAPPED)
+        assert planned_inputs(ops.editor, instance_id, spec, {"cap": 6}) == {"limit": 6}
+        with pytest.raises(OperationError, match="rows must be at most 6"):
+            await _set_config(ops, use_async, "q", {"rows": 8}, {"cap": 6})
+        assert await _set_config(ops, use_async, "q", {"rows": 8}, {"cap": 9}) == {"rows": 8}
+        assert ops.editor.input_values(instance_id) == {"limit": 9}
+
+    @pytest.mark.parametrize(
+        "component, inputs",
+        [(QUERY, None), (QUERY, {"limit": 12}), (PLAIN, None), (PLAIN, {"limit": 12})],
+    )
+    async def test_a_node_replaced_during_the_check_is_left_alone(self, ops, component, inputs):
+        ops.add_node(QUERY, {"rows": 2}, name="q")
+        task = asyncio.ensure_future(ops.set_config_async("q", {"sql": "SELECT SLOW"}, inputs))
+        await _check_started("SELECT SLOW")
+        ops.remove_node("q")
+        ops.add_node(component, name="q")
+        assert ops.instance_id("q") == "q"
+        with pytest.raises(OperationError, match="'q' was replaced while its config"):
+            await task
+        assert ops.node_config("q") == {}
+        assert ops.editor.input_values("q") == {}
+        assert [c[0]["sql"] for c in CALLS].count("SELECT SLOW") == 1
+
+    async def test_a_draft_is_checked_with_its_own_literals(self, ops):
+        ops.add_node(QUERY, {"rows": 2}, name="q")
+        ops.set_config("q", {"rows": 8}, {"limit": 3}, check=False)
+        text = ops.get_dashboard()
+        assert "limit: 3" in text
+        assert _errors(ops.validate()) == [("nodes.q.config", "rows must be at most 3")]
+        assert _errors(ops.validate(text.replace("limit: 3", "limit: 12"))) == []
+        removed = yaml.safe_load(text)
+        del removed["nodes"]["q"]["inputs"]
+        assert _errors(ops.validate(yaml.safe_dump(removed))) == []
+        assert ops.replace_yaml(text.replace("limit: 3", "limit: 12")) == []
+        assert ops.editor.input_values(ops.instance_id("q")) == {"limit": 12}
+
+    async def test_a_connection_in_a_draft_wins_over_its_literal(self, ops):
+        ops.add_node(QUERY, {"rows": 2}, name="q")
+        ops.add_node(LIMIT, name="cap")
+        ops.connect("cap.limit", "q.limit")
+        doc = yaml.safe_load(ops.get_dashboard())
+        doc["nodes"]["q"]["config"]["rows"] = 8
+        doc["nodes"]["q"]["inputs"] = {"limit": 12}
+        assert _errors(ops.validate(yaml.safe_dump(doc))) == [
+            ("nodes.q.config", "rows must be at most 5")
+        ]
+        doc["nodes"]["q"]["config"]["rows"] = 2
+        doc["nodes"]["r"] = {"component": QUERY, "config": {"rows": 20}, "inputs": {"limit": 12}}
+        doc["edges"].append({**doc["edges"][0], "to": "r.limit"})
+        assert _errors(ops.validate(yaml.safe_dump(doc))) == []
+
+    async def test_a_new_node_in_a_draft_is_checked_with_its_defaults(self, ops):
+        text = ops.get_dashboard()
+        doc = yaml.safe_load(text)
+        doc["nodes"] = {"q": {"component": CAPPED, "config": {"rows": 8}}}
+
+        def draft():
+            return f"{text.splitlines()[0]}\n{yaml.safe_dump(doc)}"
+
+        assert _errors(ops.validate(draft())) == [("nodes.q.config", "rows must be at most 3")]
+        doc["nodes"]["q"]["inputs"] = {"cap": 12}
+        assert _errors(ops.validate(draft())) == []
+        assert ops.replace_yaml(draft()) == []
+        assert _errors(ops.validate()) == []
+        doc["nodes"]["q"]["inputs"] = {"limit": None}
+        assert _errors(ops.validate(draft())) == [("nodes.q.config", "rows must be at most 3")]
+
+    async def test_a_new_node_in_a_draft_is_checked_with_its_literals(self, ops):
+        ops.add_node(QUERY, {"rows": 2}, name="q")
+        doc = yaml.safe_load(ops.get_dashboard())
+        doc["nodes"]["r"] = {"component": QUERY, "config": {"rows": 8}, "inputs": {"limit": 3}}
+        assert _errors(ops.validate(yaml.safe_dump(doc))) == [
+            ("nodes.r.config", "rows must be at most 3")
+        ]
 
 
 class TestOps:
@@ -474,7 +575,7 @@ class TestOps:
 class TestAgentTools:
     async def test_a_refused_config_is_sent_back_for_the_model_to_fix(self, editor):
         pytest.importorskip("pydantic_ai")
-        from .test_agent_tools import _runner
+        from tests._helpers.agent import _runner
 
         ops = DashboardOps(editor)
         ops.add_node(QUERY, name="q")
@@ -486,7 +587,7 @@ class TestAgentTools:
 
     async def test_the_model_retries_with_a_fixed_config(self, editor):
         pytest.importorskip("pydantic_ai")
-        from .test_agent_tools import _runner
+        from tests._helpers.agent import _runner
 
         ops = DashboardOps(editor)
         runner = _runner(
@@ -501,7 +602,7 @@ class TestAgentTools:
 
     async def test_replace_dashboard_lists_the_failed_checks(self, editor):
         pytest.importorskip("pydantic_ai")
-        from .test_agent_tools import _runner
+        from tests._helpers.agent import _runner
 
         ops = DashboardOps(editor)
         ops.add_node(QUERY, name="q")
@@ -513,6 +614,175 @@ class TestAgentTools:
         assert "Replaced the dashboard." in output
         assert "The config checks of these nodes failed; fix their config:" in output
         assert "nodes.q.config: Only SELECT statements are allowed." in output
+
+    async def test_validating_keeps_the_event_loop_responsive(self, editor):
+        pytest.importorskip("pydantic_ai")
+        from .test_agent_tools import _runner
+
+        ops = DashboardOps(editor)
+        for name in ("a", "b", "c"):
+            ops.add_node(QUERY, {"sql": "SELECT 1"}, name=name)
+        draft = ops.get_dashboard().replace("SELECT 1", "SELECT PAUSE")
+        CALLS.clear()
+        loop = asyncio.get_running_loop()
+        run = asyncio.ensure_future(
+            _runner(ops, ("validate_dashboard", {"dashboard_yaml": draft})).run("Go")
+        )
+        await _check_started("SELECT PAUSE")
+        started = time.perf_counter()
+        ticked = loop.create_future()
+        loop.call_later(0.01, lambda: ticked.set_result(time.perf_counter() - started))
+        # Three checks of 0.3 seconds run; the timer, set while the first runs, does not wait for them.
+        assert await ticked < 0.25
+        assert not run.done()
+        assert "No problems found." in await run
+        assert [c[0]["sql"] for c in CALLS] == ["SELECT PAUSE"] * 3
+
+    async def test_validate_async_runs_the_checks_in_node_order(self, ops):
+        for name, component in (("first", QUERY), ("second", ASYNC), ("third", QUERY)):
+            ops.add_node(component, name=name)
+        ops.add_node(ASYNC, name="fourth")
+        ops.set_config("first", {"sql": "SELECT DROP"}, check=False)
+        ops.set_config("second", {"sql": "SELECT 2"})
+        ops.set_config("third", {"sql": "SELECT 3"})
+        ops.set_config("fourth", {"sql": "BROKEN"}, check=False)
+        CALLS.clear()
+        issues = await ops.validate_async()
+        assert [c[0]["sql"] for c in CALLS] == ["SELECT DROP", "SELECT 2", "SELECT 3", "BROKEN"]
+        assert (
+            _errors(issues)
+            == _errors(ops.validate())
+            == [
+                ("nodes.first.config", "Only SELECT statements are allowed."),
+                ("nodes.fourth.config", "syntax error near 'BROKEN'"),
+            ]
+        )
+
+    @pytest.mark.parametrize("during", [1, 2])
+    @pytest.mark.parametrize("change", ["edit", "switch", "withdraw"])
+    async def test_validate_async_refuses_a_canvas_that_changed_during_a_check(
+        self, editor, during, change
+    ):
+        allowed = {QUERY: True}
+        editor.authorize_component = lambda entry: allowed.get(entry.app_id, True)
+        ops = DashboardOps(editor)
+        for name in ("a", "b"):
+            ops.add_node(QUERY, name=name)
+            ops.set_config(name, {"sql": "SELECT PAUSE"}, check=False)
+        CALLS.clear()
+        validating = asyncio.ensure_future(ops.validate_async())
+        deadline = time.monotonic() + 10
+        while len(CALLS) < during:
+            assert time.monotonic() < deadline
+            await asyncio.sleep(0.01)
+        if change == "edit":
+            ops.set_config("a", {"sql": "SELECT 2"}, check=False)
+        elif change == "switch":
+            editor.new_dashboard("Two")
+        else:
+            allowed[QUERY] = False
+        with pytest.raises(OperationError, match="changed while its config was being checked"):
+            await validating
+        assert len(CALLS) == during
+        seen = CALLS[0][2]
+        assert seen is not editor and isinstance(seen, DetachedDashboard)
+        assert seen.dashboard.title == "Checks" and seen.context == editor.context
+
+    @staticmethod
+    def _capped(editor, allowed):
+        """Nodes a and b checked for 0.3 seconds each, b against the live limit of 5 it reads from cap."""
+        editor.inspect_outputs = True
+        editor.authorize_dashboard = lambda model, access: access != "edit" or allowed["edit"]
+        ops = DashboardOps(editor)
+        for name in ("a", "b"):
+            ops.add_node(QUERY, name=name)
+            ops.set_config(name, {"sql": "SELECT PAUSE"}, check=False)
+        cap = ops.add_node(LIMIT, name="cap")
+        editor.connect(cap, "limit", ops.instance_id("b"), "limit")
+        return ops
+
+    @pytest.mark.parametrize("during", [1, 2])
+    @pytest.mark.parametrize("change", ["read_only", "unauthorize"])
+    @pytest.mark.parametrize("draft", [False, True])
+    async def test_validate_async_refuses_once_the_source_is_hidden(
+        self, editor, during, change, draft
+    ):
+        allowed = {"edit": True}
+        ops = self._capped(editor, allowed)
+        text = ops.get_dashboard() if draft else None
+        assert _errors(await ops.validate_async(text)) == [
+            ("nodes.b.config", "rows must be at most 5")
+        ]
+        CALLS.clear()
+        validating = asyncio.ensure_future(ops.validate_async(text))
+        deadline = time.monotonic() + 10
+        while len(CALLS) < during:
+            assert time.monotonic() < deadline
+            await asyncio.sleep(0.01)
+        if change == "read_only":
+            editor.read_only = True
+        else:
+            allowed["edit"] = False
+        with pytest.raises(OperationError, match="changed while its config was being checked"):
+            await validating
+        assert len(CALLS) == during
+
+    async def test_a_draft_of_a_hidden_dashboard_is_checked_without_live_values(self, editor):
+        allowed = {"edit": True}
+        ops = self._capped(editor, allowed)
+        text = ops.get_dashboard()
+        allowed["edit"] = False
+        CALLS.clear()
+        for issues in (ops.validate(text), await ops.validate_async(text)):
+            assert _errors(issues) == []
+        assert [c[1].get("limit") for c in CALLS] == [None, None, None, None]
+        with pytest.raises(PermissionError):
+            await ops.validate_async()
+
+    async def test_a_check_cannot_change_the_bindings_another_check_or_the_editor_sees(
+        self, editor
+    ):
+        sources = {"sales": "the sales table"}
+        editor.context["app.sources"] = sources
+        ops = DashboardOps(editor)
+        for name in ("a", "b"):
+            ops.add_node(QUERY, name=name)
+            ops.set_config(name, {"sql": "SELECT PAUSE"}, check=False)
+        CALLS.clear()
+        validating = asyncio.ensure_future(ops.validate_async())
+        await _check_started("SELECT PAUSE")
+        first = CALLS[0][2].context["app.sources"]
+        first["sales"] = "changed by a check"
+        editor.context["app.sources"]["sales"] = "changed by the session"
+        editor.context["app.sources"]["new"] = "added by the session"
+        await validating
+        second = CALLS[1][2].context["app.sources"]
+        assert first is not sources and second is not sources and second is not first
+        assert sources == {"sales": "changed by the session", "new": "added by the session"}
+        assert first == {"sales": "changed by a check"}
+        assert second == {"sales": "the sales table"}
+
+    async def test_validate_async_answers_when_nothing_changed(self, ops):
+        for name in ("a", "b"):
+            ops.add_node(QUERY, name=name)
+        ops.set_config("b", {"sql": "SELECT DROP"}, check=False)
+        assert _errors(await ops.validate_async()) == [
+            ("nodes.b.config", "Only SELECT statements are allowed.")
+        ]
+
+    @pytest.mark.parametrize("nodes", ["[a]", "abc", "[{component: T/query}]", "{q: [x]}"])
+    async def test_nodes_that_are_no_mapping_are_reported_not_raised(self, ops, nodes):
+        ops.add_node(QUERY, name="q")
+        text = ops.get_dashboard().split("nodes:")[0] + f"nodes: {nodes}\n"
+        CALLS.clear()
+        for issues in (ops.validate(text), await ops.validate_async(text)):
+            assert len(issues) == 1 and issues[0].severity == "error"
+            assert issues[0].path.startswith("nodes") and "must be a mapping" in issues[0].message
+        with pytest.raises(OperationError, match="must be a mapping"):
+            ops.replace_yaml(text)
+        with pytest.raises(OperationError, match="must be a mapping"):
+            ops.preview(text)
+        assert CALLS == []
 
 
 async def _check_started(sql, timeout=10):
@@ -815,11 +1085,12 @@ class TestRaces:
 
     async def test_parallel_tool_calls_cannot_combine_into_a_refused_config(self, editor):
         pytest.importorskip("pydantic_ai")
+        from panel_agents import RunState
+        from panel_agents.adapters.pydantic_ai import AgentRunner
         from pydantic_ai import Agent
 
         from panel_flowdash.agent.tools import FlowDashDeps, approval_policy, dashboard_toolset
-
-        from .test_agent_tools import AgentRunner, RunState, responses
+        from tests._helpers.agent import responses
 
         ops = DashboardOps(editor)
         ops.add_node(QUERY, name="q")
@@ -860,7 +1131,7 @@ class TestRaces:
 
     async def test_the_agent_is_told_to_stop_when_the_dashboard_changed(self, editor):
         pytest.importorskip("pydantic_ai")
-        from .test_agent_tools import _runner
+        from tests._helpers.agent import _runner
 
         ops = DashboardOps(editor)
         runner = _runner(ops, ("add_node", {"component": QUERY, "config": {"sql": "SELECT SLOW"}}))
@@ -935,8 +1206,7 @@ class TestPlacement:
         pytest.importorskip("pydantic_ai")
         from panel_flowdash import MemoryAssetStore
         from panel_flowdash.agent.actions import palette_actions
-
-        from .test_agent_tools import _app
+        from tests._helpers.agent import _app
 
         store = MemoryAssetStore()
         model = store.create_asset("alice", "Mine")
@@ -957,8 +1227,7 @@ class TestPlacement:
         from panel_flowdash import MemoryAssetStore
         from panel_flowdash.agent.session import AgentSession
         from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
-
-        from .test_agent_tools import _app, scripted
+        from tests._helpers.agent import _app, scripted
 
         store = MemoryAssetStore()
         model = store.create_asset("alice", "Live")
@@ -1090,8 +1359,7 @@ class TestRestore:
         from panel_flowdash import MemoryAssetStore
         from panel_flowdash.agent.session import AgentSession
         from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
-
-        from .test_agent_tools import _app, scripted
+        from tests._helpers.agent import _app, scripted
 
         store = MemoryAssetStore()
         model = store.create_asset("alice", "Live")
@@ -1210,7 +1478,7 @@ class TestRecheckTools:
         pytest.importorskip("pydantic_ai")
 
     async def test_connect_tells_the_model_the_target_fails_its_check(self, editor):
-        from .test_agent_tools import _runner
+        from tests._helpers.agent import _runner
 
         ops = DashboardOps(editor)
         runner = _runner(
@@ -1228,7 +1496,7 @@ class TestRecheckTools:
         assert ops.preview()["nodes"]["q"]["status"] == "invalid"
 
     async def test_disconnect_reports_the_check_without_the_input(self, editor):
-        from .test_agent_tools import _runner
+        from tests._helpers.agent import _runner
 
         ops = DashboardOps(editor)
         _wired(ops)
@@ -1238,7 +1506,7 @@ class TestRecheckTools:
         assert CALLS[-1][1] == {}
 
     async def test_the_model_can_fix_the_config_after_connecting(self, editor):
-        from .test_agent_tools import _runner
+        from tests._helpers.agent import _runner
 
         ops = DashboardOps(editor)
         _wired(ops)
@@ -1305,7 +1573,7 @@ class TestWarnings:
 
     async def test_the_agent_tools_report_warnings(self, editor):
         pytest.importorskip("pydantic_ai")
-        from .test_agent_tools import _runner
+        from tests._helpers.agent import _runner
 
         ops = DashboardOps(editor)
         for call, expected in [
@@ -1332,7 +1600,7 @@ class TestWarnings:
 
     async def test_a_connection_with_problems_and_warnings(self, editor):
         pytest.importorskip("pydantic_ai")
-        from .test_agent_tools import _runner
+        from tests._helpers.agent import _runner
 
         ops = DashboardOps(editor)
         _wired(ops)
@@ -1347,7 +1615,7 @@ class TestWarnings:
 
     async def test_replace_dashboard_and_validate_tools_list_warnings(self, editor):
         pytest.importorskip("pydantic_ai")
-        from .test_agent_tools import _runner
+        from tests._helpers.agent import _runner
 
         ops = DashboardOps(editor)
         ops.add_node(QUERY, {"sql": "WARN"}, name="q")
@@ -1513,7 +1781,7 @@ class TestInspectorRewire:
 class TestDraftOutsideTheAgent:
     async def test_an_agent_rewire_does_not_apply_the_persons_draft_as_the_agents(self, editor):
         pytest.importorskip("pydantic_ai")
-        from .test_agent_tools import _runner
+        from tests._helpers.agent import _runner
 
         ops = DashboardOps(editor)
         ops.add_node(QUERY, name="q")

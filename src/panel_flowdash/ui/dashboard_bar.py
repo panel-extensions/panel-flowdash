@@ -13,7 +13,7 @@ import panel as pn
 import param
 from panel.viewable import Viewer
 
-from panel_flowdash.asset_store import DASHBOARD_KIND
+from panel_flowdash.asset_store import DASHBOARD_KIND, MAX_DASHBOARD_FILE_BYTES
 from panel_flowdash.ui.chips import chip, chip_sx
 from panel_flowdash.ui.compiled import AssetSheet, stylesheet
 from panel_flowdash.ui.dialogs import cancel_button, dialog_actions, primary_button
@@ -21,7 +21,7 @@ from panel_flowdash.ui.health import DashboardHealth
 from panel_flowdash.ui.health_popover import HealthPopover
 from panel_flowdash.ui.lineage import lineage_pane, show as show_lineage
 from panel_flowdash.ui.menus import menu_stylesheets
-from panel_flowdash.ui.text import escape_markdown, markdown_pane
+from panel_flowdash.ui.text import escape_markdown, markdown_pane, text_typography
 from panel_flowdash.ui.tokens import BAR_CONTAINER, BAR_CONTAINER_STYLE, BREAKPOINTS
 from panel_flowdash.util import close_dialog, confirm, open_dialog
 
@@ -1126,7 +1126,7 @@ class DashboardBar(Viewer):
         )
         state, dirty = self._save_state_text()
         self.save_state.param.update(
-            object=state,
+            object=escape_markdown(state),
             sx={**_SAVE_STATE_SX, **(_DIRTY_DOT_SX if dirty else {})},
         )
         self._update_view_meta()
@@ -1292,7 +1292,7 @@ class DashboardBar(Viewer):
         if text and period:
             text += f", auto-refresh every {format_period(period)}"
         self.refresh_text = text
-        self.refresh_label.object = text
+        self.refresh_label.object = escape_markdown(text)
         self.refresh_button.description = f"Refresh now. {text}." if text else "Refresh now"
         description = settings.description.strip()
         self.description.object = self._about.object = escape_markdown(description)
@@ -1501,6 +1501,7 @@ class DashboardBar(Viewer):
         chooser = pn.ui.FileInput(
             label="Choose a file",
             accept=".json,.yaml,.yml",
+            max_file_size=MAX_DASHBOARD_FILE_BYTES,
             icon="upload_file",
             variant="outlined",
         )
@@ -1509,12 +1510,24 @@ class DashboardBar(Viewer):
             if not event.new:
                 return
             close_dialog()
+            name = chooser.filename or "dashboard.json"
             content = event.new
+            # The size limit is the browser's alone, so an oversize file is refused before
+            # it is decoded; base64 holds three bytes in four characters.
             if isinstance(content, str):
-                content = base64.b64decode(content.split(",", 1)[-1])
-            self.editor._on_files_dropped(
-                [{"name": chooser.filename or "dashboard.json", "content": content.decode()}]
-            )
+                content = content.split(",", 1)[-1]
+                if len(content) > (MAX_DASHBOARD_FILE_BYTES + 2) // 3 * 4:
+                    content = None
+                else:
+                    content = base64.b64decode(content)
+            if content is None or len(content) > MAX_DASHBOARD_FILE_BYTES:
+                self.editor._notify(
+                    "error",
+                    f"Could not load {name}: larger than {MAX_DASHBOARD_FILE_BYTES // 1_000_000} MB.",
+                    duration=5000,
+                )
+                return
+            self.editor._on_files_dropped([{"name": name, "content": content}])
 
         chooser.param.watch(_on_file, "value")
         open_dialog(
@@ -1610,7 +1623,7 @@ def fullscreen_toolbar(health_chip: pn.ui.Button) -> list:
     The chip follows the text and style of the bar's *health_chip*. The
     dashboard's title is not shown; it names the toolbar for screen readers.
     """
-    chip = pn.ui.Typography(
+    chip = text_typography(
         health_chip.param.label,
         variant="caption",
         # As far from the edge as from the top and bottom, so the pills nest.

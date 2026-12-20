@@ -20,7 +20,6 @@ from panel_flowdash import (
     Predicate,
     Queryable,
     Selection,
-    UnappliedFilter,
     VegaLite,
     as_queryable,
     chart_notes,
@@ -53,56 +52,7 @@ from panel_flowdash.views.vegalite import (
     vegalite_fields,
 )
 from panel_flowdash.widgets import KPI
-
-
-class SpyQueryable:
-    """Custom Queryable recording every filter, projection, and limit pushed down."""
-
-    def __init__(
-        self,
-        frame: nw.DataFrame[t.Any],
-        *,
-        log: list[tuple[str, t.Any]] | None = None,
-        reject_columns: set[str] | None = None,
-    ) -> None:
-        self._inner = NarwhalsQueryable(frame)
-        self.log: list[tuple[str, t.Any]] = log if log is not None else []
-        self._reject = set(reject_columns or ())
-
-    def schema(self):
-        return self._inner.schema()
-
-    def distinct_values(self, col: str, limit: int = 200) -> list[t.Any]:
-        self.log.append(("distinct", (col, limit)))
-        return self._inner.distinct_values(col, limit=limit)
-
-    def apply_filters(
-        self, predicates: Sequence[Predicate]
-    ) -> tuple[SpyQueryable, list[UnappliedFilter]]:
-        self.log.append(("apply_filters", tuple(predicates)))
-        kept: list[Predicate] = []
-        rejected: list[UnappliedFilter] = []
-        for p in predicates:
-            if p.column in self._reject:
-                rejected.append(UnappliedFilter(p.column, "rejected by backend"))
-            else:
-                kept.append(p)
-        filtered, unapplied = self._inner.apply_filters(kept)
-        return (
-            SpyQueryable(filtered.to_frame(), log=self.log, reject_columns=self._reject),
-            [*rejected, *unapplied],
-        )
-
-    def select(self, columns: Sequence[str]) -> SpyQueryable:
-        cols = tuple(columns)
-        self.log.append(("select", cols))
-        return SpyQueryable(
-            self._inner.select(cols).to_frame(), log=self.log, reject_columns=self._reject
-        )
-
-    def to_frame(self, *, limit: int | None = None) -> nw.DataFrame[t.Any]:
-        self.log.append(("to_frame", limit))
-        return self._inner.to_frame(limit=limit)
+from tests._helpers.views import SpyQueryable
 
 
 class MinimalQueryable:

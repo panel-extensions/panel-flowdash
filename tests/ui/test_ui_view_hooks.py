@@ -15,8 +15,8 @@ from panel_flowdash.agent.ops import DashboardOps
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.registry import register
 from panel_flowdash.views.table import TABLE_ID
+from tests._helpers.views import ROWS, Aggregated
 
-from ..test_views_hooks import ROWS, Aggregated
 from .util import serve_component
 
 pytest.importorskip("playwright")

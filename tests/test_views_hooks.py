@@ -3,18 +3,14 @@
 from __future__ import annotations
 
 import gc
-import typing as t
 import weakref
-from collections.abc import Sequence
 
-import narwhals as nw
-import pandas as pd
 import panel as pn
 import param
 import pytest
 from panel.viewable import Viewer
 
-from panel_flowdash import FlowDash, NarwhalsQueryable, Predicate, Table, UnappliedFilter, VegaLite
+from panel_flowdash import FlowDash, Predicate, Table, VegaLite
 from panel_flowdash.agent.ops import DashboardOps
 from panel_flowdash.editor import _dispose_on_session_end
 from panel_flowdash.export.build import FAILED_TEXT, ExportContext
@@ -22,57 +18,7 @@ from panel_flowdash.export.document import Placeholder
 from panel_flowdash.registry import register
 from panel_flowdash.views.table import TABLE_ID
 from panel_flowdash.views.vegalite import VEGALITE_ID
-
-ROWS = pd.DataFrame(
-    {
-        "state": ["CA", "TX", "TX", "TX", "IA"],
-        "year": [1999, 2001, 2010, 2010, 2015],
-        "capacity": [3.0, 1.5, 2.0, 2.5, 1.0],
-    }
-)
-
-
-class Aggregated:
-    """A Queryable summing ``capacity`` by ``by``, filtered on the rows it sums, like a metric."""
-
-    def __init__(self, rows: pd.DataFrame, by: Sequence[str] = ()):
-        self._rows = rows
-        self._by = list(by)
-
-    def _result(self) -> pd.DataFrame:
-        if not self._by:
-            return pd.DataFrame({"capacity": [self._rows["capacity"].sum()]})
-        return self._rows.groupby(self._by, as_index=False)["capacity"].sum()
-
-    def schema(self):
-        return NarwhalsQueryable(nw.from_native(self._result())).schema()
-
-    def distinct_values(self, col: str, limit: int = 200) -> list[t.Any]:
-        return NarwhalsQueryable(nw.from_native(self._result())).distinct_values(col, limit)
-
-    def filterable_columns(self) -> list[str]:
-        return list(dict.fromkeys([*self._by, "capacity", *self._rows.columns]))
-
-    def filter_values(self, column: str) -> list[t.Any] | None:
-        if column not in self._rows:
-            return None
-        values = self._rows[column]
-        if column == "year":
-            return values.min().item(), values.max().item()
-        return sorted(values.unique().tolist())
-
-    def apply_filters(
-        self, predicates: Sequence[Predicate]
-    ) -> tuple[Aggregated, list[UnappliedFilter]]:
-        filtered, unapplied = NarwhalsQueryable(nw.from_native(self._rows)).apply_filters(
-            predicates
-        )
-        return Aggregated(filtered.to_frame().to_pandas(), self._by), unapplied
-
-    def to_frame(self, *, limit: int | None = None) -> nw.DataFrame[t.Any]:
-        frame = nw.from_native(self._result())
-        return frame if limit is None else frame.head(limit)
-
+from tests._helpers.views import ROWS, Aggregated
 
 KPI_SPEC = {"mark": "text", "encoding": {"text": {"field": "capacity", "type": "quantitative"}}}
 

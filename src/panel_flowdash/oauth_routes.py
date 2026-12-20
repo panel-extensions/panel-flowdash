@@ -482,7 +482,9 @@ def build_project_oauth_context(
 
     resolved_dir = Path(project_dir).resolve()
     resolved_file = (
-        Path(project_file).resolve() if project_file is not None else resolved_dir / PROJECT_FILE
+        (resolved_dir / project_file).resolve()
+        if project_file is not None
+        else resolved_dir / PROJECT_FILE
     )
 
     def _load_project():
@@ -499,7 +501,7 @@ def build_project_oauth_context(
         if oauth_manager is not None:
             return oauth_manager
         proj = _load_project()
-        db_cfg = database_config(database_url, proj)
+        db_cfg = database_config(database_url, proj, project_dir=resolved_dir)
         if db_cfg is not None:
             return oauth_manager_for(None, store=oauth_store(db_cfg))
         return oauth_manager_for(resolved_dir)

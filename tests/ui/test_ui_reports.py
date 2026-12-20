@@ -9,8 +9,8 @@ from panel_flowdash.agent.yaml_format import dashboard_from_dict, parse_yaml
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND, AssetModel, AssetStore
 from panel_flowdash.auth import AuthConfig, resolve_identity
+from tests._helpers.ui.report import DOC, REPORT
 
-from .test_ui_report import DOC, REPORT
 from .util import DASHBOARD_LOAD_TIMEOUT, serve_component
 
 pytest.importorskip("playwright")

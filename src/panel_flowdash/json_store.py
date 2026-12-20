@@ -35,15 +35,10 @@ from panel_flowdash.asset_store import (
     blank_report,
     check_revision,
     decode_kind,
-    decode_settings,
+    decode_model,
     initial_permission,
 )
 from panel_flowdash.auth import Identity, Permission
-from panel_flowdash.global_filters import check_selections, decode_filters
-from panel_flowdash.groups import decode_groups
-from panel_flowdash.parameters import decode_parameters
-from panel_flowdash.report import decode_report
-from panel_flowdash.turns import decode_turns
 
 log = logging.getLogger(__name__)
 
@@ -84,26 +79,8 @@ def _model_json(model: AssetModel, **metadata) -> str:
 
 
 def _decode_model(fields: dict, warn) -> AssetModel:
-    # Damage to an optional section should not hide the rest of the dashboard.
-    decoders = {
-        "settings": decode_settings,
-        "turns": decode_turns,
-        "parameters": decode_parameters,
-        "groups": decode_groups,
-        "report": decode_report,
-        "filters": decode_filters,
-        "selections": check_selections,
-    }
-    if not isinstance(fields, dict):
-        raise TypeError("Expected a JSON object.")
-    optional = {name: fields.pop(name) for name in decoders if name in fields}
-    model = AssetModel.from_dict(fields)
+    model = decode_model(fields, warn)
     model._creation_id = fields.get("creation_id")
-    for name, value in optional.items():
-        try:
-            setattr(model, name, decoders[name](value))
-        except MALFORMED_ERRORS as exc:
-            warn(f"Ignoring malformed {name} in dashboard file %s (%r)", exc)
     if model.revision is None:
         model.revision = 0
     return model
@@ -236,7 +213,7 @@ class JSONFolderAssetStore(BaseAssetStore):
         self.path = Path(path)
         self.read_only = read_only
         self._create = create
-        self._warned: set[tuple[Path, int]] = set()
+        self._warned: set[tuple] = set()
         self._warn_lock = threading.Lock()
         self._cache: dict[Path, tuple[tuple[int, int, int], AssetModel | str]] = {}
         self._skipped: list[tuple[Path, str]] = []
@@ -689,10 +666,11 @@ class JSONFolderAssetStore(BaseAssetStore):
                 )
             return f"Skipping dashboard file {path}: it is empty; a writer may be creating it"
         data = path.read_bytes()
+        dropped: list[tuple[str, BaseException]] = []
         try:
             model = _decode_model(
                 json.loads(data.decode("utf-8")),
-                lambda msg, exc: self._warn_once(path, mtime, msg, exc),
+                lambda name, exc: dropped.append((name, exc)),
             )
         except MALFORMED_ERRORS as exc:
             return self._warn_once(path, mtime, "Skipping dashboard file %s: malformed (%r)", exc)
@@ -704,6 +682,16 @@ class JSONFolderAssetStore(BaseAssetStore):
                 "Skipping dashboard file %s: it holds dashboard id %r but is named for %r",
                 model.asset_id,
                 path.stem,
+            )
+        # Only a dashboard that loads reports the sections it lost, so the
+        # warning for a skipped file is the reason it was skipped.
+        for name, exc in dropped:
+            self._warn_once(
+                path,
+                mtime,
+                f"Ignoring malformed {name} in dashboard file %s (%s)",
+                type(exc).__name__,
+                section=name,
             )
         try:
             created = self._created_path(model.asset_id).read_text(encoding="utf-8")
@@ -728,13 +716,21 @@ class JSONFolderAssetStore(BaseAssetStore):
             return {}
         return data if isinstance(data, dict) else {}
 
-    def _warn_once(self, path: Path, mtime: int | None, message: str, *args: object) -> str:
+    def _warn_once(
+        self,
+        path: Path,
+        mtime: int | None,
+        message: str,
+        *args: object,
+        section: str | None = None,
+    ) -> str:
         reason = message % (path, *args)
         # A failed stat has no mtime to deduplicate by and stays silent.
+        key = (path, mtime) if section is None else (path, mtime, section)
         with self._warn_lock:
-            if mtime is None or (path, mtime) in self._warned:
+            if mtime is None or key in self._warned:
                 return reason
-            self._warned.add((path, mtime))
+            self._warned.add(key)
         log.warning(reason)
         return reason
 

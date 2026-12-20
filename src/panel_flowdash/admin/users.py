@@ -37,6 +37,7 @@ from panel_flowdash.ui.compiled import AssetSheet
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.launcher import relative_time
+from panel_flowdash.ui.text import escape_markdown, text_typography
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -482,7 +483,7 @@ class UsersAdmin(Viewer):
     # ------------------------------------------------------------------
 
     def _show_error(self, message: str):
-        self._alert.param.update(object=message, visible=True)
+        self._alert.param.update(object=escape_markdown(message), visible=True)
 
     def _deny(self):
         """Show that this session isn't an admin (any more): empty the views and close the dialogs."""
@@ -999,7 +1000,7 @@ class UsersAdmin(Viewer):
             return None
         rows = [
             pn.Row(
-                pn.ui.Typography(invite.email, margin=0, sx={"flex": "1 1 auto"}),
+                text_typography(invite.email, margin=0, sx={"flex": "1 1 auto"}),
                 cell(chip("Admin" if invite.role == users.ADMIN else "Member"), sizing_mode=None),
                 _copy_button(invite_url(invite.id)),
                 margin=0,
@@ -1126,7 +1127,7 @@ class InviteDialog:
         self.emails.param.watch(self._update, "value_input")
         self.emails.param.watch(self._update, "value")
         self.dialog = make_dialog(
-            pn.ui.Typography(
+            text_typography(
                 f"They {sign_in_with()} as that address. The first sign-in uses up the invite.",
                 variant="body2",
                 sx={"color": "text.secondary"},
@@ -1264,7 +1265,7 @@ class AccessDialog:
 
     def _update(self, _event=None):
         mode = self.mode.value
-        self.help.object = _MODE_HELP.get(mode, "")
+        self.help.object = escape_markdown(_MODE_HELP.get(mode, ""))
         self.domains.visible = mode == users.DOMAINS
         self.warning.visible = mode == users.SIGNED_IN
 

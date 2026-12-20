@@ -41,7 +41,7 @@ PAGES = {
 }
 
 
-def _create_project(tmp_path):
+def _create_async_project(tmp_path):
     section = tmp_path / "Async"
     section.mkdir()
     (section / "__init__.py").write_text("")
@@ -53,7 +53,7 @@ def _create_project(tmp_path):
 
 @pytest.fixture
 async def app(tmp_path):
-    _create_project(tmp_path)
+    _create_async_project(tmp_path)
     sys.path.insert(0, str(tmp_path))
     try:
         store = AssetStore(tmp_path / "test.db")

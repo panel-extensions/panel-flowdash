@@ -23,6 +23,7 @@ from panel_flowdash.audit import KINDS, MEMORY_SIZE, to_csv
 from panel_flowdash.feedback import RATINGS
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
 from panel_flowdash.ui.data_table import DataTable
+from panel_flowdash.ui.text import escape_markdown
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -326,7 +327,7 @@ class AuditAdmin(Viewer):
             shown = f"Showing the latest {SHOWN} of {shown}"
         if total > SHOWN or len(self._entries) >= MEMORY_SIZE:
             shown += "; Export CSV has them all."
-        self._count.object = shown
+        self._count.object = escape_markdown(shown)
 
     def _csv_file(self) -> io.StringIO:
         if not self._allowed():

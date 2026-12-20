@@ -33,8 +33,7 @@ from panel_flowdash.views.table import (
     set_frozen_column,
     table_fields,
 )
-
-from .test_views_vegalite import SpyQueryable
+from tests._helpers.views import SpyQueryable
 
 
 def _sample_df() -> pd.DataFrame:
@@ -114,6 +113,17 @@ class TestTableValidationAndOptions:
             check_table({"titles": {"a": "<script>x</script>"}}, ["a"])
         with pytest.raises(ValueError, match="decimals"):
             check_table({"formatters": {"a": {"type": "number", "decimals": 20}}}, ["a"])
+        for key in ("color", "legendColor"):
+            for bad in (
+                "red;background:url(x)",
+                "url(https://x.test/a)",
+                3,
+                "expression(alert(1))",
+            ):
+                with pytest.raises(ValueError, match=r"CSS color|without HTML"):
+                    check_table({"formatters": {"a": {"type": "progress", key: bad}}}, ["a"])
+            for good in ("steelblue", "#4682b4", "rgba(70, 130, 180, 0.5)"):
+                check_table({"formatters": {"a": {"type": "progress", key: good}}}, ["a"])
         with pytest.raises(ValueError, match="No column"):
             check_table({"hidden_columns": ["nope"]}, ["a"])
 

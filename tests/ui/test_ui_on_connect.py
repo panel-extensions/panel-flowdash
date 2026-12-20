@@ -7,8 +7,8 @@ from panel.tests.util import wait_until
 
 from panel_flowdash import FlowDash, MemoryAssetStore
 from panel_flowdash.asset_store import AssetItem
+from tests._helpers.on_connect import COMPONENTS, Table
 
-from ..test_on_connect import COMPONENTS, Table
 from .util import center, serve_component, stable_box
 
 pytest.importorskip("playwright")

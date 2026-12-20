@@ -800,11 +800,11 @@ class EditHistory:
         A document that is not *frozen* is written each time, and raises
         whatever the YAML writer raises for it.
         """
-        from panel_flowdash.agent.yaml_format import dump_dashboard
+        from panel_flowdash.agent.yaml_format import dict_to_yaml
 
         if (known := self._known(frozen)) is not None:
             return known
-        text = dump_dashboard(pickle.loads(frozen) if doc is None else doc)
+        text = dict_to_yaml(pickle.loads(frozen) if doc is None else doc)
         revision = revision_of(text)
         snapshot = f"# revision: {revision}\n{text}", revision
         if frozen is not None:

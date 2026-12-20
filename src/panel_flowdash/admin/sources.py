@@ -663,7 +663,8 @@ class SourcesAdmin(Viewer):
         self._fields = form_fields(kind.schema) if kind else []
         self._widgets = {f.name: self._widget(f, (values or {}).get(f.name)) for f in self._fields}
         self._kind_description.param.update(
-            object=kind.description if kind else "", visible=bool(kind and kind.description)
+            object=escape_markdown(kind.description if kind else ""),
+            visible=bool(kind and kind.description),
         )
         self._passed = None
         self._result.visible = False
@@ -774,7 +775,7 @@ class SourcesAdmin(Viewer):
             self._kind.value = source.kind if source else next(iter(available.values()), None)
             self._unavailable.param.update(
                 object="Not available here: "
-                + "; ".join(f"{k.label} ({k.missing})" for k in missing),
+                + escape_markdown("; ".join(f"{k.label} ({k.missing})" for k in missing)),
                 visible=bool(missing),
             )
             clear_text(self._name)
@@ -841,7 +842,8 @@ class SourcesAdmin(Viewer):
         request, problems = self._request()
         if request is None or problems or self._passed != self._fingerprint(request):
             self._result.param.update(
-                object=" ".join(problems) or "Test the connection before you connect it.",
+                object=escape_markdown(" ".join(problems))
+                or "Test the connection before you connect it.",
                 severity="error",
                 visible=True,
             )
@@ -932,7 +934,7 @@ class SourcesAdmin(Viewer):
         )
         titles = {u.title for u in uses}
         extra = [u for u in self.used_by(name) if u not in titles]
-        self._remove_text.object = f"{name} is removed for everyone. Its credentials are deleted; connect it again to bring it back."
+        self._remove_text.object = f"{escape_markdown(name)} is removed for everyone. Its credentials are deleted; connect it again to bring it back."
         show(
             self._used_by,
             what_breaks_markup(uses, hidden, "These will no longer find its tables.", extra=extra),

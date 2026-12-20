@@ -17,6 +17,7 @@ from panel_flowdash.graph_ops import (
 )
 from panel_flowdash.groups import DashboardGroup
 from panel_flowdash.parameters import DashboardParameter
+from tests._helpers.stores import all_stores
 
 needs_pydantic_ai = pytest.mark.skipif(
     importlib.util.find_spec("pydantic_ai") is None, reason="needs pydantic_ai"
@@ -365,11 +366,9 @@ import param
 from panel_flowdash import (
     FlowDash,
     JSONFolderAssetStore,
-    MemoryAssetStore,
     move as move_mod,
     register,
 )
-from panel_flowdash.asset_store import AssetStore
 
 
 class _NumConfig(param.Parameterized):
@@ -419,19 +418,6 @@ _mv_fragile.__flowdash_renamed__ = _fail_rename
 _COMPONENTS = {"M/num": _mv_num, "M/doubler": _mv_doubler, "M/fragile": _mv_fragile}
 
 
-@pytest.fixture(params=["sqlite", "json", "sql", "memory"])
-def store(request, tmp_path):
-    if request.param == "sqlite":
-        return AssetStore(tmp_path / "move.db")
-    if request.param == "sql":
-        from panel_flowdash.sql_store import SQLAssetStore
-
-        return SQLAssetStore(request.getfixturevalue("sql_database"))
-    if request.param == "json":
-        return JSONFolderAssetStore(tmp_path / "assets")
-    return MemoryAssetStore()
-
-
 @pytest.fixture
 def editor(store):
     editor = FlowDash(
@@ -456,6 +442,7 @@ def _stored_ids(store, asset_id):
     return sorted(item.instance_id for item in store.get_asset(asset_id).nodes())
 
 
+@all_stores
 def test_move_to_a_new_dashboard_saves_both_with_history(editor, store):
     uid = editor.to_model().node("double").uid
 
@@ -1469,6 +1456,7 @@ def test_deleting_a_created_target_keeps_one_saved_since(editor, store):
     assert store.get_asset(current.asset_id) is not None
 
 
+@all_stores
 def test_deleting_a_discussed_target_is_refused_whichever_store(editor, store):
     done = editor.move_to(["double"], kind="dashboard", title="Doubles")
     current = store.get_asset(done.target.asset_id)

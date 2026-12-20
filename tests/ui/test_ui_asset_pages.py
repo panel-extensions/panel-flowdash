@@ -25,7 +25,12 @@ from panel_flowdash.turns import AssetTurn
 
 from .util import serve_component, wait_for_page
 
-pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+pytestmark = [
+    pytest.mark.ui,
+    pytest.mark.filterwarnings("ignore:reference already known"),
+    pytest.mark.xdist_group(__name__),
+    pytest.mark.usefixtures("shared_server"),
+]
 
 
 @register(page=False, component=True, title="Note")

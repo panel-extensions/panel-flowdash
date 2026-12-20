@@ -1,25 +1,21 @@
 """Admin actions refuse what the browser can send for hidden, disabled or read-only controls."""
 
-import getpass
 import io
 import pathlib
 
 import pytest
 
-from panel_flowdash import ai, app as app_module, audit, project as project_module
-from panel_flowdash.admin import ADMIN_ROUTE, AdminPage, ai as ai_module
+from panel_flowdash import ai, app as app_module, audit
+from panel_flowdash.admin import AdminPage, ai as ai_module
 from panel_flowdash.admin.ai import AISettings
 from panel_flowdash.admin.form import using_app
 from panel_flowdash.admin.permissions import PermissionsForm
 from panel_flowdash.admin.schedules import SchedulesAdmin
-from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import CHAT_KIND, MemoryAssetStore
-from panel_flowdash.auth import AuthConfig
 from panel_flowdash.delivery import DeliverySettings, delivery_settings
 from panel_flowdash.project import PROJECT_FILE, load_project
 from panel_flowdash.schedules import _STORES, Schedule
-
-ME = getpass.getuser()
+from tests._helpers.admin import _section, configured_app as _app
 
 DOC = """\
 flowdash: 1
@@ -36,14 +32,6 @@ layout:
 
 
 @pytest.fixture
-def sections(monkeypatch):
-    """Give each test its own copy of the section registry, with the built-in sections."""
-    monkeypatch.setattr(project_module, "_SECTIONS", dict(project_module._SECTIONS))
-    monkeypatch.setattr(project_module, "_entry_points_loaded", True)
-    return project_module._SECTIONS
-
-
-@pytest.fixture
 def isolated(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(audit, "_TRAILS", {})
@@ -53,23 +41,6 @@ def isolated(monkeypatch, tmp_path):
     _STORES.clear()
     yield
     _STORES.clear()
-
-
-def _app(tmp_path, text="", **params):
-    (tmp_path / PROJECT_FILE).write_text(f"general:\n  admins: [{ME}]\n{text}")
-    params.setdefault("auth_config", AuthConfig())
-    return FlowDashApp(
-        registry={},
-        project_dir=tmp_path,
-        store=params.pop("store", MemoryAssetStore()),
-        notifications=False,
-        include_builtin_components=False,
-        **params,
-    )
-
-
-def _section(app, name):
-    return app._admin_view(f"{ADMIN_ROUTE}/{name}").view(name)
 
 
 def _read_only(app, cls):

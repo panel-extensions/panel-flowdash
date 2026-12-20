@@ -7,11 +7,9 @@ from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.approval import ChatApprovalCard, tool_parts, why_it_asks
 from panel_flowdash.ui.chat_steps import approval_text
-
-from .test_agent_ops import COMPONENTS
-
-TOOL = "mcp_slack__post_message"
-ARGS = {"channel": "#wind-ops", "text": "New capacity peaked in 2020."}
+from panel_flowdash.ui.text import escape_markdown
+from tests._helpers.chat_approval import ARGS, TOOL, _ask
+from tests._helpers.editors import COMPONENTS
 
 
 @pytest.fixture
@@ -32,26 +30,6 @@ class _Runner:
         self.state = RunState(flush_interval=0)
 
 
-def _ask(state, call_id="c1", args=ARGS, run_id="run-1"):
-    state.apply_many(
-        [
-            ev.RunStarted(run_id=run_id),
-            ev.ToolCallStart(tool_call_id=call_id, tool_name=TOOL, run_id=run_id),
-            ev.ToolCallEnd(tool_call_id=call_id, run_id=run_id),
-            ev.ApprovalRequested(
-                tool_call_id=call_id,
-                tool_name=TOOL,
-                args=dict(args),
-                schema={
-                    "type": "object",
-                    "properties": {"channel": {"type": "string"}, "text": {"type": "string"}},
-                },
-                run_id=run_id,
-            ),
-        ]
-    )
-
-
 def _feed(editor):
     runner = _Runner()
     feed = editor.explore_feed
@@ -70,7 +48,7 @@ def test_the_person_who_asked_approves_and_the_decision_names_them(editor):
     card = _card(feed)
     assert isinstance(card, ChatApprovalCard)
     assert card.mine and card.asked_by == "alice"
-    assert card._note.object == "Only you can approve: you asked for it."
+    assert card._note.object == escape_markdown("Only you can approve: you asked for it.")
     assert card._waiting_chip.label == "Needs your OK"
     assert {"fd-chip-status", "fd-approval-status"} <= set(card._waiting_chip.css_classes)
     assert card._approve.visible and card._deny.visible
@@ -130,7 +108,7 @@ def test_someone_elses_approval_waits_for_them(editor):
         request=state.approvals["c1"], state=state, asked_by="bob", you="alice"
     )
     assert not card.mine and not card._approve.visible
-    assert card._note.object == "Only bob can approve: they asked for it."
+    assert card._note.object == escape_markdown("Only bob can approve: they asked for it.")
     assert card._waiting_chip.label == "Waiting for bob"
     assert not card.deny()
     assert state.approvals["c1"].status == "pending"

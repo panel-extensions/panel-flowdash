@@ -4,48 +4,20 @@ import pytest
 
 pytest.importorskip("playwright")
 pytest.importorskip("pydantic_ai")
-expect = pytest.importorskip("playwright.sync_api").expect
-
 from pydantic_ai import Agent
 
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.component_library import normalize_components
+from tests._helpers.agent import scripted
+from tests._helpers.ui.header import _HITS_ITSELF, _button, _store
+from tests._helpers.ui.phone import _OFF_SCREEN, PHONE, _menu_entries, expect
+from tests._helpers.ui.view_header import COMPONENTS
 
-from ..test_agent_tools import scripted
-from .test_ui_header_overflow import _HITS_ITSELF, _button, _store
-from .test_ui_view_header import COMPONENTS
 from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, stable_box
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
-PHONE = 390
-
-# The visible buttons and tiles that reach past either side of the window,
-# through the shadow roots Panel renders into.
-_OFF_SCREEN = """() => {
-  const roots = [document]
-  for (let i = 0; i < roots.length; i++) {
-    for (const el of roots[i].querySelectorAll("*")) {
-      if (el.shadowRoot) roots.push(el.shadowRoot)
-    }
-  }
-  const width = window.innerWidth
-  const items = roots.flatMap((r) => [...r.querySelectorAll("button, .flowdash-tile")])
-  // The canvas pans, so its nodes may lie beyond the window.
-  const onCanvas = (el) => {
-    for (let node = el; node; node = node.parentElement || node.getRootNode().host) {
-      if (node.classList && node.classList.contains("react-flow")) return true
-    }
-    return false
-  }
-  return items.filter((el) => !onCanvas(el)).flatMap((el) => {
-    const box = el.getBoundingClientRect()
-    if (!box.width || !box.height || getComputedStyle(el).visibility === "hidden") return []
-    if (box.left >= -1 && box.right <= width + 1) return []
-    return [`${el.getAttribute("aria-label") || el.className} at ${box.left}..${box.right}`]
-  })
-}"""
 
 # What stays in the top bar on a phone; the other actions are in the overflow menu.
 # On a dashboard the bar's Ask stands in for the top bar's Assistant, and a phone
@@ -90,20 +62,6 @@ _TEXT_ROOM = """(el, words) => {
   context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
   return {room, words: context.measureText(words).width}
 }"""
-
-
-def _menu_entries(page):
-    _button(page, "More actions").click()
-    menu = page.get_by_role("menu")
-    expect(menu).to_be_visible()
-    entries = [
-        item.inner_text().split("\n")[-1]
-        for item in menu.get_by_role("menuitem").all()
-        if item.is_visible()
-    ]
-    page.keyboard.press("Escape")
-    expect(menu.filter(visible=True)).to_have_count(0)
-    return entries
 
 
 def test_a_dashboard_fits_a_phone_screen(page):

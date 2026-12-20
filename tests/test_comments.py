@@ -3,7 +3,8 @@ import threading
 
 import pytest
 
-from panel_flowdash.asset_store import AssetStore, MemoryAssetStore
+from panel_flowdash import comments as comments_module
+from panel_flowdash.asset_store import AssetStore
 from panel_flowdash.audit import AuditTrail
 from panel_flowdash.auth import Identity
 from panel_flowdash.comments import (
@@ -18,6 +19,7 @@ from panel_flowdash.comments import (
     parse_mentions,
 )
 from panel_flowdash.json_store import JSONFolderAssetStore
+from tests._helpers.stores import all_stores
 
 OWNER = Identity(user="olga")
 EDITOR = Identity(user="ed")
@@ -30,19 +32,6 @@ RIGHTS = {
     "vic": Rights(view=True),
 }
 PEOPLE = {"olga": ["admins"], "ed": ["analysts"], "vic": ["analysts", "field-ops"]}
-
-
-@pytest.fixture(params=["memory", "sqlite", "json", "sql"])
-def store(request, tmp_path):
-    if request.param == "memory":
-        return MemoryAssetStore()
-    if request.param == "sql":
-        sql = _open_store("sql", tmp_path / "sql.db")
-        request.addfinalizer(sql.close)
-        return sql
-    if request.param == "sqlite":
-        return AssetStore(tmp_path / "assets.db")
-    return JSONFolderAssetStore(tmp_path / "assets")
 
 
 @pytest.fixture
@@ -82,6 +71,7 @@ def test_a_reply_to_a_reply_joins_the_thread(store, asset):
     assert [c.body for c in thread.comments] == ["One", "Two", "Three"]
 
 
+@all_stores
 def test_comments_stay_beside_the_asset_and_survive_saving_it(store, asset):
     olga = service(store, OWNER)
     olga.add(asset.asset_id, "Note")
@@ -92,6 +82,7 @@ def test_comments_stay_beside_the_asset_and_survive_saving_it(store, asset):
     assert "comments" not in model.to_dict()
 
 
+@all_stores
 def test_history_requires_an_existing_asset(store, asset):
     aid = asset.asset_id
     assert store.delete_asset_unless_discussed("olga", aid)
@@ -100,12 +91,14 @@ def test_history_requires_an_existing_asset(store, asset):
     assert store.load_history(aid) == []
 
 
+@all_stores
 def test_deleting_the_asset_deletes_its_comments(store, asset):
     service(store, OWNER).add(asset.asset_id, "Note")
     assert store.delete_asset("olga", asset.asset_id)
     assert store.load_comments(asset.asset_id) == {}
 
 
+@all_stores
 def test_a_missing_asset_takes_no_comments(store):
     with pytest.raises(CommentError, match="no longer exists"):
         service(store, OWNER).add("nope", "Hello")
@@ -289,6 +282,7 @@ def test_malformed_stored_comments_are_skipped():
     assert decode_comments({"comments": "junk"}) == []
 
 
+@all_stores
 def test_concurrent_comments_are_all_kept(store, asset):
     olga = service(store, OWNER)
 
@@ -365,3 +359,19 @@ def test_deleting_the_last_reply_under_a_deleted_comment_drops_the_thread(store,
     olga.delete(asset.asset_id, reply.id)
     assert olga.threads(asset.asset_id) == []
     assert store.load_comments(asset.asset_id)["comments"] == []
+
+
+def test_an_asset_keeps_at_most_max_comments(store, asset, monkeypatch):
+    monkeypatch.setattr(comments_module, "MAX_COMMENTS", 3)
+    olga = service(store, OWNER)
+    first = olga.add(asset.asset_id, "one")
+    two = olga.add(asset.asset_id, "two")
+    olga.add(asset.asset_id, "three", reply_to=first.id)
+    with pytest.raises(CommentError, match="the most it can keep"):
+        olga.add(asset.asset_id, "four")
+    with pytest.raises(CommentError, match="the most it can keep"):
+        olga.add(asset.asset_id, "four", reply_to=first.id)
+    assert len(decode_comments(store.load_comments(asset.asset_id))) == 3
+    # Deleting one makes room again.
+    olga.delete(asset.asset_id, two.id)
+    olga.add(asset.asset_id, "four")

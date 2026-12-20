@@ -25,6 +25,7 @@ from panel_flowdash.ui.column_types import column_label
 from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.node_card import port_label
+from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.value_text import error_text, safe_repr
 
 if t.TYPE_CHECKING:
@@ -157,9 +158,9 @@ class TransformOffer(Viewer):
         self._mapping, self._kind = mapping, kind
         source_id, source_port, target_id, target_port = mapping
         value = getattr(editor.graph.get_state(source_id), source_port, None)
-        source = self._describe(editor, source_id, source_port, output=True)
-        target = self._describe(editor, target_id, target_port, output=False)
-        source = source[:1].upper() + source[1:]
+        described = self._describe(editor, source_id, source_port, output=True)
+        source = escape_markdown(described[:1].upper() + described[1:])
+        target = escape_markdown(self._describe(editor, target_id, target_port, output=False))
         if kind == "column":
             self._message.object = (
                 f"{source} is a table and {target} takes a number. Pick a column "
@@ -206,11 +207,11 @@ class TransformOffer(Viewer):
         self._preview()
 
     def _refuse(self, reason: str):
-        self._result.param.update(object=reason, styles=_ERROR_STYLE)
+        self._result.param.update(object=escape_markdown(reason), styles=_ERROR_STYLE)
         self._confirm.disabled = True
 
     def _allow(self, text: str):
-        self._result.param.update(object=text, styles=_NOTE_STYLE)
+        self._result.param.update(object=escape_markdown(text), styles=_NOTE_STYLE)
         self._confirm.disabled = False
 
     def _preview(self):

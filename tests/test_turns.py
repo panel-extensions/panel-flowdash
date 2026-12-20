@@ -33,8 +33,9 @@ from panel_flowdash.turns import (
     agent_edits,
     decode_turns,
 )
-
-from .test_agent_ops import _editor
+from tests._helpers.editors import _editor
+from tests._helpers.schemas import _V3_SCHEMA
+from tests._helpers.stores import all_stores
 
 V1 = """\
 flowdash: 1
@@ -261,18 +262,10 @@ def test_malformed_turns_are_rejected_by_from_dict(value, error):
         AssetModel.from_dict(data)
 
 
-@pytest.fixture(params=["sqlite", "memory", "json"])
-def store(request, tmp_path):
-    if request.param == "sqlite":
-        return AssetStore(tmp_path / "test.db")
-    if request.param == "json":
-        return JSONFolderAssetStore(tmp_path / "dashboards")
-    return MemoryAssetStore()
-
-
-def test_every_store_keeps_turns_and_origins(store):
+@all_stores
+def test_every_store_keeps_turns_and_origins(store, make_store):
     store.save_asset(_model())
-    loaded = store.load_asset("alice", "d1")
+    loaded = make_store().load_asset("alice", "d1")
     assert loaded.turns == _model().turns
     assert [i.origin for i in loaded.items] == ["t1", None]
 
@@ -288,28 +281,6 @@ def test_malformed_stored_turns_are_dropped_with_a_warning(tmp_path, caplog):
         loaded = store.load_asset("alice", "d1")
     assert loaded.turns == [] and [i.instance_id for i in loaded.items] == ["base", "plain"]
     assert any("malformed turns" in r.getMessage() for r in caplog.records)
-
-
-# The SQLite schema written by releases with dashboard model version 3.
-_V3_SCHEMA = """
-    CREATE TABLE dashboards (
-        dashboard_id TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL,
-        title TEXT NOT NULL,
-        version INTEGER NOT NULL DEFAULT 1,
-        items_json TEXT NOT NULL DEFAULT '[]',
-        edges_json TEXT NOT NULL DEFAULT '[]',
-        tile_layout_json TEXT NOT NULL DEFAULT '[]',
-        created_at TEXT NOT NULL DEFAULT (datetime('now')),
-        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-        breakpoints_json TEXT NOT NULL DEFAULT '[]',
-        responsive_layouts_json TEXT NOT NULL DEFAULT '{}',
-        permission_json TEXT NOT NULL DEFAULT '{}',
-        reference_width_json TEXT NOT NULL DEFAULT 'null',
-        settings_json TEXT NOT NULL DEFAULT '{}',
-        revision INTEGER NOT NULL DEFAULT 0
-    )
-"""
 
 
 class TestSqliteTurnsMigration:

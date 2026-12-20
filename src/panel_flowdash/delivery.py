@@ -281,7 +281,9 @@ def load_delivery(section) -> DeliverySettings:
 
 
 def dump_delivery(settings: DeliverySettings) -> dict[str, t.Any]:
-    """Return *settings* as the project file writes them."""
+    """Return *settings* as the project file writes them; plain data, e.g. from an import, as is."""
+    if isinstance(settings, Mapping):
+        return dict(settings)
     data: dict[str, t.Any] = {}
     if settings.base_url:
         data["base_url"] = settings.base_url

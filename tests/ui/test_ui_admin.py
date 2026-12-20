@@ -17,6 +17,7 @@ from panel_flowdash.ai import ledger_for
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.project import PROJECT_FILE, load_project
+from tests._helpers.ui.admin import _serve
 
 from ..fake_sources import FakeRegistry
 from .util import brightness, past_right_edge, serve_component
@@ -24,33 +25,12 @@ from .util import brightness, past_right_edge, serve_component
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
-pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
-
-
-def _serve(page, tmp_path, suffix="/admin", admin=True, store=None, registry=None, **params):
-    store = store if store is not None else MemoryAssetStore()
-    if admin:
-        (tmp_path / PROJECT_FILE).write_text(f"general:\n  admins: [{getpass.getuser()}]\n")
-
-    def factory():
-        return FlowDashApp(
-            registry=registry or {},
-            project_dir=tmp_path,
-            store=store,
-            notifications=False,
-            include_builtin_components=False,
-            **params,
-        )
-
-    routes = {
-        "/": factory,
-        "/components": factory,
-        "/admin": factory,
-        "/admin/[^/]+": factory,
-        "/asset/[^/]+": factory,
-        "/dash/[^/]+": factory,
-    }
-    serve_component(page, routes, suffix=suffix)
+pytestmark = [
+    pytest.mark.ui,
+    pytest.mark.filterwarnings("ignore:reference already known"),
+    pytest.mark.xdist_group(__name__),
+    pytest.mark.usefixtures("shared_server"),
+]
 
 
 def _rail(page, label):

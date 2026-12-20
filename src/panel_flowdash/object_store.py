@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import hashlib
 import json
 import logging
 import random
@@ -54,10 +55,7 @@ def _retry_conflicts(operation):
 
 
 def _file_path(url: str) -> Path:
-    path = Path(url2pathname(url.removeprefix("file://")))
-    if not path.is_absolute():
-        raise ValueError("Use an absolute file:// URL for a local object store.")
-    return path.resolve()
+    return Path(url2pathname(url.removeprefix("file://")))
 
 
 def _filesystem(url, last_writer_wins, options):
@@ -89,7 +87,10 @@ def _filesystem(url, last_writer_wins, options):
             # accepts max_concurrency on the filesystem but not on cat.
             options = {"max_concurrency": 1, **options}
         elif protocol == "file":
-            url = str(_file_path(url))
+            path = _file_path(url)
+            if not path.is_absolute():
+                raise ValueError("Use an absolute file:// URL for a local object store.")
+            url = str(path.resolve())
         fs, root = url_to_fs(url, **{**options, "use_listings_cache": False})
     except ImportError as exc:
         raise ImportError(
@@ -136,6 +137,7 @@ class ObjectAssetStore(BaseAssetStore):
             url, last_writer_wins, storage_options or {}
         )
         self._listing = {}
+        self._warned = set()
 
     def _read(self, key):
         from fsspec.asyn import sync
@@ -228,11 +230,11 @@ class ObjectAssetStore(BaseAssetStore):
             return None, None
         return self._parse_model(aid, data), token
 
-    @staticmethod
-    def _parse_model(aid, data):
+    def _parse_model(self, aid, data):
         try:
             fields = json.loads(data)
-            model = _decode_model(fields, lambda msg, exc: log.warning(msg, aid, exc))
+            dropped = []
+            model = _decode_model(fields, lambda name, exc: dropped.append((name, exc)))
             if model.asset_id != aid:
                 raise ValueError("asset id does not match the object name")
             for name in ("created_at", "updated_at"):
@@ -242,6 +244,19 @@ class ObjectAssetStore(BaseAssetStore):
         except MALFORMED_ERRORS as exc:
             log.warning("Skipping malformed asset %s.json (%r)", aid, exc)
             return None
+        if dropped:
+            # Not every backend reports a version token, so warn once per content.
+            digest = hashlib.blake2b(data, digest_size=16).digest()
+            for name, exc in dropped:
+                if (aid, digest, name) in self._warned:
+                    continue
+                self._warned.add((aid, digest, name))
+                log.warning(
+                    "Ignoring malformed %s in dashboard file %s (%s)",
+                    name,
+                    aid,
+                    type(exc).__name__,
+                )
         return model
 
     def _load_any(self, asset_id):

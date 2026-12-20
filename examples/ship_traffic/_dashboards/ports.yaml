@@ -1,0 +1,126 @@
+flowdash: 1
+title: Port windows
+settings:
+  description: Eight US ports, each a rectangle around the harbour and its anchorages. A call is a stay of at least two hours. Pick a port or a vessel type to compare.
+  tile_titles: false
+  tile_cards: true
+  header_layout: compact
+nodes:
+  ais:
+    component: Sources/ais
+    position: [0, 200]
+  call_count:
+    component: Widgets/KPI
+    position: [400, 0]
+    config: {label: Port calls, caption: Stays of 2 hours or more, column: hours, aggregation: count, format: ',.0f', delta: none}
+  median_stay:
+    component: Widgets/KPI
+    position: [400, 150]
+    config: {label: Median stay, column: hours, aggregation: median, format: .1f, suffix: ' h', delta: none}
+  stopped:
+    component: Widgets/KPI
+    position: [400, 300]
+    config: {label: Time stopped, caption: Share of a stay below 1 knot, column: stopped, aggregation: mean, format: .0f, suffix: ' %', delta: none}
+  map:
+    component: Views/DeckGL
+    position: [830, 0]
+    config:
+      spec:
+        initialViewState: {longitude: -92, latitude: 35, zoom: 2.9}
+        layers:
+          - '@@type': ScatterplotLayer
+            getPosition: '@@=[lon, lat]'
+            getRadius: '@@=radius'
+            radiusUnits: pixels
+            getFillColor: '@@=change < 0 ? [212, 60, 79] : [40, 107, 132]'
+            stroked: true
+            getLineColor: [255, 255, 255]
+            lineWidthMinPixels: 1
+            pickable: true
+        tooltip: {text: "{port}\n{calls} calls by cargo ships and tankers\nMedian stay {median_hours} h"}
+  daily:
+    component: Views/VegaLite
+    position: [830, 260]
+    config:
+      spec:
+        title: {text: Vessels a day, subtitle: Distinct vessels in each port window, anchor: start}
+        transform:
+          - {filter: "datum.port !== 'All US waters'"}
+          - {aggregate: [{op: sum, field: vessels, as: vessels}], groupby: [port, date]}
+        mark: {type: line, strokeWidth: 2, tooltip: true}
+        encoding:
+          x: {field: date, type: temporal, title: null, axis: {format: '%d %b'}}
+          y: {field: vessels, type: quantitative, title: Vessels}
+          color: {field: port, type: nominal, legend: {title: null, orient: right}}
+  stays:
+    component: Views/VegaLite
+    position: [1240, 0]
+    config:
+      spec:
+        title: {text: How long ships stay, subtitle: Port calls by length of stay, anchor: start}
+        params:
+          - name: brush
+            select: {type: interval, encodings: [x]}
+        mark: {type: bar, tooltip: true}
+        encoding:
+          x: {field: hours, bin: {step: 12}, type: quantitative, title: Hours}
+          y: {aggregate: count, type: quantitative, title: Calls}
+  by_type:
+    component: Views/VegaLite
+    position: [1240, 260]
+    config:
+      spec:
+        title: {text: Calls by vessel type, anchor: start}
+        params:
+          - name: pick
+            select: {type: point, fields: [vessel]}
+        mark: {type: bar, tooltip: true}
+        encoding:
+          y: {field: vessel, type: nominal, sort: -x, axis: {title: null}}
+          x: {aggregate: count, type: quantitative, title: Calls}
+          opacity:
+            condition: {param: pick, value: 1}
+            value: 0.35
+  longest:
+    component: Views/Table
+    position: [1650, 0]
+    config:
+      spec:
+        page_size: 10
+        hidden_columns: [vessel_id, date]
+        sorters: [{field: hours, dir: desc}]
+        titles: {port: Port, vessel: Type, arrival: Arrived, departure: Left, hours: Hours, stopped: Stopped (%), period: Period}
+edges:
+  - {from: ais.calls, to: call_count.data}
+  - {from: ais.calls, to: median_stay.data}
+  - {from: ais.calls, to: stopped.data}
+  - {from: ais.ports, to: map.data}
+  - {from: ais.daily, to: daily.data}
+  - {from: ais.calls, to: stays.data}
+  - {from: ais.calls, to: by_type.data}
+  - {from: ais.calls, to: longest.data}
+filters:
+  - {column: port, label: Port, widget: select}
+  - {column: vessel, label: Vessel type, widget: select}
+layout:
+  tiles:
+    - {node: call_count, width: 33.33, height: 110}
+    - {node: median_stay, width: 33.33, height: 110}
+    - {node: stopped, width: 33.34, height: 110}
+    - {node: map, width: 50, height: 300}
+    - {node: daily, width: 50, height: 300}
+    - {node: stays, width: 50, height: 260}
+    - {node: by_type, width: 50, height: 260}
+    - {node: longest, width: 100, height: 400}
+    - {node: ais, visible: false}
+  reference_width: 1200
+  responsive:
+    xs:
+      - {node: call_count, width: 50, height: 110}
+      - {node: median_stay, width: 50, height: 110}
+      - {node: stopped, width: 100, height: 110}
+      - {node: map, width: 100, height: 280}
+      - {node: daily, width: 100, height: 300}
+      - {node: stays, width: 100, height: 260}
+      - {node: by_type, width: 100, height: 260}
+      - {node: longest, width: 100, height: 400}

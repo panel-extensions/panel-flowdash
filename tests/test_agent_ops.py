@@ -4,110 +4,13 @@ import asyncio
 import gc
 import weakref
 
-import param
 import pytest
 import yaml
 
-from panel_flowdash import FlowDash, MemoryAssetStore, register
+from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent import DashboardOps, OperationError
-from panel_flowdash.asset_store import AssetEdge, AssetItem
-
-
-@register(
-    page=False,
-    component=True,
-    title="Number",
-    description="A fixed number.",
-    tags=["source"],
-    provides=[{"key": "value", "type": "int"}],
-)
-def number(config):
-    config.value = 21
-    return "number"
-
-
-@register(
-    page=False,
-    component=True,
-    title="Doubler",
-    provides=[{"key": "doubled", "type": "int"}],
-    requires=[{"key": "value", "type": "int", "required": True}],
-)
-def doubler(config):
-    def update(*_):
-        config.doubled = None if config.value is None else config.value * 2
-
-    config.param.watch(update, "value")
-    update()
-    return "doubler"
-
-
-class Scaled(param.Parameterized):
-    factor = param.Integer(default=1, bounds=(1, 10))
-
-
-@register(
-    page=False,
-    component=True,
-    title="Scaled",
-    config_schema=Scaled,
-    provides=[{"key": "out", "type": "int"}],
-    requires=[{"key": "value", "type": "int", "required": False}],
-)
-def scaled(config):
-    return "scaled"
-
-
-@register(
-    page=False,
-    component=True,
-    title="Secret source",
-    allow_groups=["finance"],
-    provides=[{"key": "value", "type": "int"}],
-)
-def secret(config):
-    config.value = 1_000_000
-    return "secret"
-
-
-COMPONENTS = {
-    "T/number": number,
-    "T/doubler": doubler,
-    "T/scaled": scaled,
-    "T/secret": secret,
-}
-
-
-def _editor(store=None, *, finance=False, access=None, **params):
-    """An editor for alice; *access* maps a dashboard id to the access she has: view or edit."""
-
-    def authorize_dashboard(model, needed):
-        granted = (access or {}).get(model.asset_id, "edit")
-        return granted == "edit" or needed == granted
-
-    return FlowDash(
-        components=COMPONENTS,
-        include_builtin_components=False,
-        notifications=False,
-        store=store,
-        user="alice",
-        authorize_component=lambda entry: finance or entry.app_id != "T/secret",
-        authorize_dashboard=authorize_dashboard,
-        **params,
-    )
-
-
-@pytest.fixture
-def store():
-    store = MemoryAssetStore()
-    model = store.create_asset("bob", "Finance")
-    model.items = [
-        AssetItem("secret", "T/secret", config={"query": "SELECT salary"}),
-        AssetItem("double", "T/doubler"),
-    ]
-    model.edges = [AssetEdge("secret", "value", "double", "value")]
-    store.save_asset(model)
-    return store
+from panel_flowdash.asset_store import AssetItem
+from tests._helpers.editors import _editor
 
 
 @pytest.fixture
@@ -293,9 +196,9 @@ class TestNamedNodes:
             ops.add_node("T/number", name=generated)
         assert list(yaml.safe_load(ops.get_dashboard())["nodes"]) == [generated]
 
-    def test_a_restricted_nodes_name_is_taken(self, store):
-        (model,) = store._all_assets()
-        ops = DashboardOps(_editor(store))
+    def test_a_restricted_nodes_name_is_taken(self, finance_store):
+        (model,) = finance_store._all_assets()
+        ops = DashboardOps(_editor(finance_store))
         ops.open_dashboard(model.asset_id)
         with pytest.raises(OperationError, match="A node named 'secret' is already"):
             ops.add_node("T/number", name="secret")
@@ -435,8 +338,8 @@ class TestRights:
         with pytest.raises(OperationError, match="Unknown component 'T/secret'"):
             ops.add_node("T/secret")
 
-    def test_restricted_nodes_cannot_be_read_or_changed(self, store):
-        ops, _ = self._opened(store)
+    def test_restricted_nodes_cannot_be_read_or_changed(self, finance_store):
+        ops, _ = self._opened(finance_store)
         text = ops.get_dashboard()
         assert "salary" not in text
         assert yaml.safe_load(text)["nodes"]["secret"]["component"] == "flowdash:restricted"
@@ -446,15 +349,15 @@ class TestRights:
             ops.connect("secret.value", "double.value")
         assert "outputs" not in ops.preview()["nodes"]["secret"]
 
-    def test_replace_yaml_cannot_change_or_add_restricted_nodes(self, store):
-        ops, did = self._opened(store)
+    def test_replace_yaml_cannot_change_or_add_restricted_nodes(self, finance_store):
+        ops, did = self._opened(finance_store)
         ops.replace_yaml(
             "flowdash: 1\nnodes:\n  secret: {component: 'flowdash:restricted'}\n"
             "  double: {component: T/doubler}\nedges:\n  - {from: secret, to: double.value}\n",
             revision=ops.revision(),
         )
         ops.save()
-        saved = store._load_any(did)
+        saved = finance_store._load_any(did)
         first = saved.items[0]
         assert (first.instance_id, first.component_id, first.config) == (
             "secret",
@@ -471,15 +374,15 @@ class TestRights:
         with pytest.raises(OperationError, match="cannot be replaced"):
             ops.replace_yaml(yaml.safe_dump(doc), revision=ops.revision())
 
-    def test_a_user_with_access_sees_everything(self, store):
-        ops, _ = self._opened(store, finance=True)
+    def test_a_user_with_access_sees_everything(self, finance_store):
+        ops, _ = self._opened(finance_store, finance=True)
         doc = yaml.safe_load(ops.get_dashboard())
         assert doc["nodes"]["secret"]["config"] == {"query": "SELECT salary"}
         assert ops.preview()["nodes"]["double"]["outputs"]["doubled"]["value"] == 2_000_000
 
-    def test_viewers_cannot_change_or_save(self, store):
-        (model,) = store._all_assets()
-        ops, did = self._opened(store, access={model.asset_id: "view"})
+    def test_viewers_cannot_change_or_save(self, finance_store):
+        (model,) = finance_store._all_assets()
+        ops, did = self._opened(finance_store, access={model.asset_id: "view"})
         assert ops.editor.read_only
         for call in (
             lambda: ops.add_node("T/number"),
@@ -491,11 +394,11 @@ class TestRights:
         ):
             with pytest.raises(PermissionError):
                 call()
-        assert store._load_any(did) == model
+        assert finance_store._load_any(did) == model
 
-    def test_edit_rights_revoked_after_opening_stop_further_changes(self, store):
+    def test_edit_rights_revoked_after_opening_stop_further_changes(self, finance_store):
         access = {}
-        ops, did = self._opened(store, access=access)
+        ops, did = self._opened(finance_store, access=access)
         ops.add_node("T/number")
         access[did] = "view"
         with pytest.raises(PermissionError, match="no longer have edit access"):
@@ -503,9 +406,9 @@ class TestRights:
         with pytest.raises(PermissionError):
             ops.save()
 
-    def test_dashboards_the_user_may_not_open_look_missing(self, store):
-        (model,) = store._all_assets()
-        ops = DashboardOps(_editor(store, access={model.asset_id: "none"}))
+    def test_dashboards_the_user_may_not_open_look_missing(self, finance_store):
+        (model,) = finance_store._all_assets()
+        ops = DashboardOps(_editor(finance_store, access={model.asset_id: "none"}))
         assert ops.list_dashboards() == []
         with pytest.raises(KeyError, match="No dashboard"):
             ops.get_dashboard(model.asset_id)
@@ -515,18 +418,18 @@ class TestRights:
         with missing:
             ops.get_dashboard("does-not-exist")
 
-    def test_viewers_do_not_see_what_the_dashboard_hides(self, store):
-        (model,) = store._all_assets()
+    def test_viewers_do_not_see_what_the_dashboard_hides(self, finance_store):
+        (model,) = finance_store._all_assets()
         access = {model.asset_id: "view"}
-        ops, _ = self._opened(store, finance=True, access=access, inspect_outputs=True)
+        ops, _ = self._opened(finance_store, finance=True, access=access, inspect_outputs=True)
         with pytest.raises(PermissionError, match="Only people who can edit"):
             ops.get_dashboard(model.asset_id)
         report = ops.preview()
         assert "nodes" not in report and "T/" not in str(report)
 
         model.settings["viewers_can_inspect"] = True
-        store.save_asset(model)
-        ops, _ = self._opened(store, finance=True, access=access, inspect_outputs=True)
+        finance_store.save_asset(model)
+        ops, _ = self._opened(finance_store, finance=True, access=access, inspect_outputs=True)
         assert "double" in ops.get_dashboard(model.asset_id)
         assert "outputs" in ops.preview()["nodes"]["double"]
 
@@ -550,10 +453,10 @@ class TestConcurrentEdits:
         assert await ops.replace_yaml_async(text) == []
         assert ops.editor.graph.edges
 
-    def test_opening_another_dashboard_keeps_unsaved_changes(self, store, ops):
+    def test_opening_another_dashboard_keeps_unsaved_changes(self, finance_store, ops):
         ops.add_node("T/number")
-        (model,) = store._all_assets()
-        ops.editor.store = store
+        (model,) = finance_store._all_assets()
+        ops.editor.store = finance_store
         with pytest.raises(OperationError, match="unsaved changes"):
             ops.open_dashboard(model.asset_id)
         ops.open_dashboard(model.asset_id, discard=True)
@@ -579,28 +482,28 @@ class TestPreviewBounds:
             )
 
 
-def test_reading_another_dashboard_while_viewing_one(store):
-    mine = store.create_asset("alice", "Mine")
-    (theirs,) = [m for m in store._all_assets() if m.owner == "bob"]
-    editor = _editor(store, inspect_outputs=True, access={theirs.asset_id: "view"})
+def test_reading_another_dashboard_while_viewing_one(finance_store):
+    mine = finance_store.create_asset("alice", "Mine")
+    (theirs,) = [m for m in finance_store._all_assets() if m.owner == "bob"]
+    editor = _editor(finance_store, inspect_outputs=True, access={theirs.asset_id: "view"})
     ops = DashboardOps(editor)
     ops.open_dashboard(theirs.asset_id)
     assert editor.read_only
     assert "flowdash: 1" in ops.get_dashboard(mine.asset_id)
 
 
-def test_stored_dashboards_mark_restricted_connections(store):
-    (model,) = store._all_assets()
-    ops = DashboardOps(_editor(store))
+def test_stored_dashboards_mark_restricted_connections(finance_store):
+    (model,) = finance_store._all_assets()
+    ops = DashboardOps(_editor(finance_store))
     doc = yaml.safe_load(ops.get_dashboard(model.asset_id))
     assert doc["edges"] == [{"from": "secret", "to": "double.value"}]
 
 
-def test_nodes_of_components_no_longer_offered_do_not_block_replacing(store):
-    (model,) = store._all_assets()
+def test_nodes_of_components_no_longer_offered_do_not_block_replacing(finance_store):
+    (model,) = finance_store._all_assets()
     model.items.append(AssetItem("gone", "T/retired"))
-    store.save_asset(model)
-    ops = DashboardOps(_editor(store))
+    finance_store.save_asset(model)
+    ops = DashboardOps(_editor(finance_store))
     ops.open_dashboard(model.asset_id)
     text = ops.get_dashboard()
     assert [i.severity for i in ops.validate(text) if i.path == "nodes.gone.component"] == [

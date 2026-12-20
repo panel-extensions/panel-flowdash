@@ -8,54 +8,16 @@ pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
 from panel_flowdash import FlowDash
+from tests._helpers.ui.report import DOC, REPORT, _editor, _report
 
 from .util import DASHBOARD_LOAD_TIMEOUT, ask_button, in_session, serve_component, stable_box
 
-pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
-
-DOC = """\
-flowdash: 1
-title: Plant
-turns:
-- {id: t1, actor: agent, at: '2026-11-20T10:00:00Z', run: r1, question: 'How much does the plant make?'}
-- {id: t2, status: pending, question: 'Which month was the best?'}
-groups:
-  output: {label: Plant output}
-nodes:
-  level: {component: Widgets/Slider, config: {label: Level, default_value: 40}, position: [0, 0]}
-  output:
-    component: Widgets/KPI
-    config: {label: Output, suffix: ' MW'}
-    origin: t1
-    group: output
-    position: [300, 0]
-edges:
-- {from: level.selected, to: output.value}
-layout:
-  tiles:
-  - {node: level}
-  - {node: output}
-"""
-
-REPORT = """\
-report:
-  title: Plant review
-  blocks:
-  - heading: Summary
-  - text: The plant runs at {{ level.selected }} today.
-  - turn: t1
-  - turn: t2
-"""
-
-
-def _editor(report=True):
-    editor = FlowDash({}, notifications=False, editable=False)
-    editor.import_dashboard(DOC + (REPORT if report else ""))
-    return editor
-
-
-def _report(page):
-    return page.locator(".flowdash-report")
+pytestmark = [
+    pytest.mark.ui,
+    pytest.mark.filterwarnings("ignore:reference already known"),
+    pytest.mark.xdist_group(__name__),
+    pytest.mark.usefixtures("shared_server"),
+]
 
 
 def test_switching_to_the_report_and_back_keeps_the_tiles_working(page):
@@ -815,8 +777,7 @@ def test_viewers_read_the_report(page):
 def _serve_report_app(page, agent, **app_kwargs):
     from panel_flowdash import MemoryAssetStore
     from panel_flowdash.auth import resolve_identity
-
-    from .test_ui_shell import _serve_app
+    from tests._helpers.ui.shell import _serve_app
 
     store = MemoryAssetStore()
     user = resolve_identity().user
@@ -835,7 +796,15 @@ report:
     saved = seed.save()
     seed.dispose()
     apps = []
-    _serve_app(page, store, f"/asset/{saved.asset_id}", apps, agent=agent, **app_kwargs)
+    _serve_app(
+        page,
+        store,
+        f"/asset/{saved.asset_id}",
+        apps,
+        agent=agent,
+        include_builtin_components=True,
+        **app_kwargs,
+    )
     expect(page.get_by_text("40 MW")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     editor = apps[0]._editor
     in_session(page, editor, lambda: setattr(editor, "surface", "report"))

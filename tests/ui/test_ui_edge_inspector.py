@@ -4,7 +4,7 @@ import pytest
 from panel.tests.util import wait_until
 
 from panel_flowdash.editor import FlowDash
-from tests.test_ui_edge_inspector import COMPONENTS
+from tests._helpers.edge_inspector import COMPONENTS
 
 from .util import serve_component
 

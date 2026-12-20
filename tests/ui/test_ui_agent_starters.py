@@ -19,10 +19,10 @@ from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
 from panel_flowdash.agent.starters import STARTER_CLASS, STARTERS_CLASS
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.component_library import normalize_components
+from tests._helpers.agent import scripted
+from tests._helpers.ui.phone import PHONE
+from tests._helpers.ui.shell import COMPONENTS as SHELL_COMPONENTS
 
-from ..test_agent_tools import scripted
-from .test_ui_phone import PHONE
-from .test_ui_shell import COMPONENTS as SHELL_COMPONENTS
 from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, stable_box
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]

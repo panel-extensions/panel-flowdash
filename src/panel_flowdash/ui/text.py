@@ -204,16 +204,24 @@ def alert_pane(object: t.Any = "", **params) -> pn.pane.Alert:
     return _NoMathAlert(object, **params)
 
 
-def text_typography(text: t.Any, **params) -> pn.ui.Typography:
-    """Return a ``pn.ui.Typography`` showing ``text``, a string or a reactive one, as literal text."""
+def _escaped(text: t.Any) -> t.Any:
+    """Escape ``text``, or each value a reactive ``text`` takes, for a Markdown pane."""
+    if isinstance(text, param.Parameter) or callable(text):
+        # param.bind would reject a param.depends method on Param < 2.6.
+        text = param.rx(text)
     if isinstance(text, param.rx):
-        text = text.rx.pipe(escape_markdown)
-    elif isinstance(text, param.Parameter):
-        text = param.bind(escape_markdown, text)
-    else:
-        text = escape_markdown(text)
+        return text.rx.pipe(lambda value: escape_markdown(value))
+    return escape_markdown(text)
+
+
+def text_typography(text: t.Any, **params) -> pn.ui.Typography:
+    """Return a ``pn.ui.Typography`` showing ``text`` as literal text.
+
+    ``text`` is a string, or a reactive one: an ``rx``, a parameter or a function or
+    ``param.depends`` method whose result it shows.
+    """
     params.setdefault("disable_math", True)
-    return pn.ui.Typography(text, **params)
+    return pn.ui.Typography(_escaped(text), **params)
 
 
 def text_alert(text: t.Any, **params) -> pn.ui.Alert:
@@ -221,9 +229,10 @@ def text_alert(text: t.Any, **params) -> pn.ui.Alert:
 
     The message goes to the alert's own ``object``: passed positionally a string
     becomes a child pane chosen by ``pn.panel``, which renders a string ending in
-    ``.png`` as a remote image and other strings as Markdown with math.
+    ``.png`` as a remote image and other strings as Markdown with math. Like
+    :func:`text_typography`, ``text`` may be reactive.
     """
-    return pn.ui.Alert(object=escape_markdown(text), **params)
+    return pn.ui.Alert(object=_escaped(text), **params)
 
 
 def code_span(text: t.Any) -> str:

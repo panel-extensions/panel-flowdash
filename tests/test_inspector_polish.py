@@ -10,7 +10,7 @@ from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.input_editor import _as_text
 from panel_flowdash.ui.status_bar import select_on_canvas
 from panel_flowdash.ui.text import field_label
-from tests.test_ui_inspector import ROWS, TABLE_COMPONENTS
+from tests._helpers.tables import ROWS, TABLE_COMPONENTS
 
 
 class _Fields(param.Parameterized):

@@ -31,7 +31,7 @@ from panel.viewable import Viewer
 from panel_flowdash.admin.access import entry_matches, has_sign_in
 from panel_flowdash.admin.ai import NOT_ADMIN, _redacted_log
 from panel_flowdash.admin.form import Group, SettingsForm, current_app, current_section, using_app
-from panel_flowdash.admin.kit import KEY_SVG, KIT_CSS, esc, toolbar
+from panel_flowdash.admin.kit import KEY_SVG, KIT_CSS, clear_text, esc, toolbar
 from panel_flowdash.admin.permissions import POLICY_GROUPS, _clean
 from panel_flowdash.admin.sections import (
     GENERAL_SETTINGS,
@@ -69,6 +69,7 @@ from panel_flowdash.secret_store import (
     storage_blocked,
 )
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
+from panel_flowdash.ui.text import escape_markdown, text_alert, text_typography
 from panel_flowdash.ui.tokens import SURFACE_CARD, WIDTH, m
 from panel_flowdash.value_text import error_text
 
@@ -317,6 +318,9 @@ class WizardStep(Viewer):
         """
         return value
 
+    def forget(self) -> None:
+        """Drop anything secret typed into the step, when the wizard closes; nothing by default."""
+
     def view(self):
         """Return the step's page below its title."""
         return pn.Column()
@@ -437,7 +441,7 @@ class WelcomeStep(WizardStep):
                 margin=0,
                 sizing_mode="stretch_width",
             ),
-            pn.ui.Typography(
+            text_typography(
                 f"Settings are saved in {where}." if where else "Settings stay in memory.",
                 variant="body2",
                 sx={"color": "text.secondary"},
@@ -737,6 +741,11 @@ class AIStep(WizardStep):
         self._pending_key = None
         return value
 
+    def forget(self) -> None:
+        """Drop the pasted key, from the browser too."""
+        self._pending_key = None
+        clear_text(self._key)
+
     def _resolved_key(self) -> str | None:
         if self._source.value == "stored":
             return (self._key.value_input or self._key.value or "") or None
@@ -831,7 +840,7 @@ class AIStep(WizardStep):
         models = list(getattr(self._app, "agent_models", None) or [])
         given = (
             [
-                pn.ui.Typography(
+                text_typography(
                     "Given on start: " + ", ".join(_model_id(m) for m in models),
                     variant="caption",
                     sx={"color": "text.secondary"},
@@ -977,7 +986,7 @@ class _BrokenStep(WizardStep):
         return ["Could not be shown, so nothing is written"]
 
     def view(self):
-        return pn.ui.Alert(object=self._message, severity="error", sizing_mode="stretch_width")
+        return text_alert(self._message, severity="error", sizing_mode="stretch_width")
 
 
 def _section_step(project: Project, section: ProjectSection) -> WizardStep:
@@ -1142,7 +1151,7 @@ class SetupWizard(Viewer):
         }
         header = pn.Column(
             pn.Row(
-                pn.ui.Typography(title, variant="h6", margin=0, sx={"fontWeight": 500}),
+                text_typography(title, variant="h6", margin=0, sx={"fontWeight": 500}),
                 pn.ui.Typography(
                     "Set up",
                     variant="h6",
@@ -1244,17 +1253,15 @@ class SetupWizard(Viewer):
                 self._show_review()
             else:
                 step = self.steps[index]
-                self._heading.object = step.heading or step.title
-                self._description.object = step.description
+                self._heading.object = escape_markdown(step.heading or step.title)
+                self._description.object = escape_markdown(step.description)
                 self._description.visible = bool(step.description)
                 self._body[:] = [step]
             self._sync_footer()
             self._stepper.items = self._items()
             if self._stepper.active != index:
                 self._stepper.active = index
-            self._compact.object = (
-                f"Step {index + 1} of {self.review_index + 1}: {self.titles[index]}"
-            )
+            self._compact.object = f"Step {index + 1:d} of {self.review_index + 1:d}: {escape_markdown(self.titles[index])}"
 
     def _sync_footer(self):
         index = self.step
@@ -1273,7 +1280,7 @@ class SetupWizard(Viewer):
             self._note.object = (
                 "Nothing to save"
                 if not count
-                else f"Writes {count} section{'s' if count != 1 else ''} of {PROJECT_FILE}"
+                else f"Writes {count} section{'s' if count != 1 else ''} of {escape_markdown(PROJECT_FILE)}"
             )
         else:
             self._note.object = ""
@@ -1299,8 +1306,13 @@ class SetupWizard(Viewer):
         self.skipped.add(self.step)
         self.show(self.step + 1)
 
+    def _forget(self) -> None:
+        for step in self.steps:
+            step.forget()
+
     def cancel(self):
         """Leave the wizard without writing anything."""
+        self._forget()
         if self._on_close is not None:
             self._on_close(False)
 
@@ -1367,15 +1379,13 @@ class SetupWizard(Viewer):
         edit.on_click(lambda _event, i=i: self.show(i))
         return pn.ui.Paper(
             toolbar(
-                pn.ui.Typography(
-                    step.title, variant="subtitle1", sx={"fontWeight": 500}, margin=0
-                ),
+                text_typography(step.title, variant="subtitle1", sx={"fontWeight": 500}, margin=0),
                 pn.layout.HSpacer(),
                 edit,
                 styles={"flex-wrap": "nowrap"},
             ),
             *[
-                pn.ui.Typography(
+                text_typography(
                     line,
                     variant="body2",
                     sx={"color": "text.secondary", "overflowWrap": "anywhere"},
@@ -1400,12 +1410,14 @@ class SetupWizard(Viewer):
         if self.problems:
             self._alert.param.update(
                 object="Fix these before finishing:\n\n"
-                + "\n".join(f"- {p}" for p in self.problems),
+                + "\n".join(f"- {escape_markdown(p)}" for p in self.problems),
                 visible=True,
             )
         self._confirm.value = False
         if self.confirmations:
-            self._confirm_alert.param.update(object="\n\n".join(self.confirmations), visible=True)
+            self._confirm_alert.param.update(
+                object="\n\n".join(escape_markdown(c) for c in self.confirmations), visible=True
+            )
             self._confirm.visible = True
         lines = self.diff()
         where = Path(self.project.path).name if self.project.path else PROJECT_FILE
@@ -1497,6 +1509,7 @@ class SetupWizard(Viewer):
         user = getattr(getattr(self._app, "_identity", None), "user", None) or "someone"
         logger.info("Admin: %s finished setup, writing %s.", user, ", ".join(written) or "nothing")
         self.written = written
+        self._forget()
         if self._on_close is not None:
             self._on_close(True)
         return True
@@ -1504,7 +1517,8 @@ class SetupWizard(Viewer):
     def _fail(self, messages: list[str], written: list[str]):
         saved = f" Saved so far: {', '.join(written)}." if written else ""
         self._alert.param.update(
-            object="Setup could not be saved: " + " ".join(messages) + saved, visible=True
+            object=escape_markdown("Setup could not be saved: " + " ".join(messages) + saved),
+            visible=True,
         )
 
     def __panel__(self):
