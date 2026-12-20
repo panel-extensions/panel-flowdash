@@ -110,6 +110,7 @@ from panel_flowdash.project import (
     file_present,
     file_seen,
     load_project,
+    resolve_project,
 )
 from panel_flowdash.registry import RegistryEntry, build_registry
 from panel_flowdash.routing import (
@@ -1628,7 +1629,7 @@ class FlowDashApp(Viewer):
         if not params.get("schedule_reports", cls.param.schedule_reports.default):
             return None
         if project_dir is not None:
-            params["project_dir"] = project_dir
+            params["project_dir"] = pathlib.Path(project_dir).resolve()
         try:
             app = cls._without_session(registry, **params)
             if app.store is None:
@@ -6849,13 +6850,12 @@ class FlowDashApp(Viewer):
     @classmethod
     def _load_project(cls, project, registry, project_dir) -> Project:
         if isinstance(project, Project):
-            if project_dir is None or not project.path or pathlib.Path(project.path).is_absolute():
-                return project
-            path = pathlib.Path(project_dir).resolve() / project.path
-            return dataclasses.replace(project, path=str(path))
-        if project_dir is not None:
-            project = pathlib.Path(project_dir).resolve() / project
-        return load_project(project, cls._project_context(registry, project_dir))
+            project, _ = resolve_project(project, project_dir)
+            return project
+        path = pathlib.Path(project_dir or ".") / project
+        return load_project(
+            path.parent.resolve() / path.name, cls._project_context(registry, project_dir)
+        )
 
     @classmethod
     def build_routes(
@@ -6889,10 +6889,15 @@ class FlowDashApp(Viewer):
         here; sections added later with :meth:`add_section` load on reload
         too, once the session added them.
         """
+        if project_dir is not None:
+            project_dir = pathlib.Path(project_dir).resolve()
+            if project_dir.is_dir():
+                # The admin view writes the project file there when there is none yet.
+                params["project_dir"] = project_dir
         if registry is None:
             if project_dir is None:
                 raise ValueError("build_routes requires either project_dir or registry.")
-            registry = build_registry(pathlib.Path(project_dir), package=params.get("package"))
+            registry = build_registry(project_dir, package=params.get("package"))
         # Merged once here, so every session shares the libraries' entries.
         registry = cls._with_libraries(
             registry,
@@ -6904,10 +6909,6 @@ class FlowDashApp(Viewer):
         if project is not None:
             project = cls._load_project(project, registry, project_dir)
             params["project"] = project
-
-        if project_dir is not None and pathlib.Path(project_dir).is_dir():
-            # The admin view writes the project file there when there is none yet.
-            params.setdefault("project_dir", project_dir)
 
         if params.get("store") is None and project is not None and "stores" in project:
             config = database_config(params.get("database_url"), project, project_dir=project_dir)
@@ -6978,19 +6979,19 @@ class FlowDashApp(Viewer):
         """
         fixed = params.get("project") if isinstance(params.get("project"), Project) else None
         base = params.get("project_dir", project_dir)
+        fixed, file_dir = resolve_project(fixed, base)
+        path: pathlib.Path | None = None
         if fixed is None:
-            root = pathlib.Path(base) if base is not None else _working_settings_dir()
-            file_dir = root.resolve()
+            if file_dir is None:
+                file_dir = _working_settings_dir().resolve()
             path = file_dir / PROJECT_FILE
-        else:
-            file_dir = fixed.directory or (pathlib.Path(base) if base is not None else None)
 
         def current_project(strict: bool = False) -> Project | None:
             # The same file the admin view writes (`_settings_project`), read
             # again on every request: it may be made or replaced after startup.
             # *strict* raises when the file exists but can't be read, so the
             # gate refuses rather than taking it for a project with no settings.
-            if fixed is not None:
+            if path is None:
                 return fixed
             known = _SETTINGS_PROJECTS.get(str(path))
             if known is not None:
@@ -7073,7 +7074,7 @@ class FlowDashApp(Viewer):
             config = database_config(database_url, project, project_dir=file_dir)
             if config is not None:
                 return stores(config)[2]
-            if fixed is None and base is None and not path.is_file():
+            if path is not None and base is None and not path.is_file():
                 return trail_for(None)
             return trail_for(file_dir)
 

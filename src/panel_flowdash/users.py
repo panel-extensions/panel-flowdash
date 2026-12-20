@@ -56,7 +56,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from panel_flowdash.database import project_sqlite_url
-from panel_flowdash.project import SectionError, register_section
+from panel_flowdash.project import SectionError, register_section, resolve_project
 
 if t.TYPE_CHECKING:
     from panel_flowdash.audit import AuditTrail
@@ -1255,12 +1255,10 @@ def directory_for(
     """
     global _NO_SQL_WARNED
     from panel_flowdash.database import database_config
-
-    if project is not None and getattr(project, "path", None):
-        project_dir = Path(project.path).parent
     from panel_flowdash.project import ProjectError
 
     try:
+        project, project_dir = resolve_project(project, project_dir)
         # As the file has it now: another process may have pointed it elsewhere.
         database = database_config(database_url, project, fresh=True, project_dir=project_dir)
     except (ValueError, OSError, ProjectError) as exc:

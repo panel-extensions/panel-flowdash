@@ -191,7 +191,7 @@ def _resolve_store(
     ):
         if db_path:
             raise ValueError("--db-path conflicts with the project's named stores.")
-        routed = project_store(project, database)
+        routed = project_store(project, database, project_dir=project_dir)
         return routed, f"named stores: {', '.join(routed.stores)}"
     if store is None and database is not None:
         if db_path:
@@ -523,7 +523,9 @@ class Serve(_PanelServe):
                 if project_file is not None and project_file.is_file()
                 else None
             )
-            database = database_config(options.get("database_url"), project)
+            database = database_config(
+                options.get("database_url"), project, project_dir=project_dir
+            )
             store, store_description = _resolve_store(
                 init_mod, project_dir, args.db_path, database, project
             )

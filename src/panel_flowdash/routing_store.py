@@ -28,7 +28,13 @@ from panel_flowdash.auth import ANONYMOUS_USER
 from panel_flowdash.database import DatabaseConfig, database_config, stores as database_stores
 from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.object_store import ObjectAssetStore, _file_path
-from panel_flowdash.project import Project, SectionError, expand_env, register_section
+from panel_flowdash.project import (
+    Project,
+    SectionError,
+    expand_env,
+    register_section,
+    resolve_project,
+)
 from panel_flowdash.schedules import HISTORY_SIZE, SCHEDULES_FILE, ScheduleStore
 
 logger = logging.getLogger(__name__)
@@ -187,8 +193,8 @@ def project_store(
     rules = project.get("store_routing")
     if specs is None:
         return None
-    base = project.directory or project_dir
-    directory = Path(base).resolve() if base is not None else Path.cwd()
+    project, base = resolve_project(project, project_dir)
+    directory = base or Path.cwd()
     database = database or database_config(project=project, project_dir=base)
     resolved = []
     paths = set()

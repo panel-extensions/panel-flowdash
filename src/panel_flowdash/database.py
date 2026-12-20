@@ -36,6 +36,7 @@ from panel_flowdash.project import (
     current_section,
     expand_env,
     register_section,
+    resolve_project,
 )
 
 if t.TYPE_CHECKING:
@@ -118,12 +119,13 @@ def project_sqlite_url(url: str, directory: str | os.PathLike | None) -> str:
         return url
     filename, separator, query = target.partition("?")
     # SQLite's URI form puts the path after 'file:' and can name a shared memory database.
-    uri = ""
     options = parse_qs(query)
-    if filename.startswith("file:") and options.get("uri") == ["true"]:
+    uri = options.get("uri", [""])[-1].strip().lower()
+    file_uri = filename.startswith("file:") and uri in {"true", "1", "yes", "on", "t", "y"}
+    if file_uri:
         if options.get("mode") == ["memory"]:
             return url
-        uri, filename = "file:", filename[5:]
+        filename = filename.removeprefix("file:")
     if (
         not filename
         or filename == ":memory:"
@@ -131,7 +133,9 @@ def project_sqlite_url(url: str, directory: str | os.PathLike | None) -> str:
         or Path(filename).is_absolute()
     ):
         return url
-    return f"{driver}:///{uri}{Path(directory) / filename}{separator}{query}"
+    path = Path(directory).resolve() / filename
+    target = f"file:{path.as_posix()}" if file_uri else str(path)
+    return f"{driver}:///{target}{separator}{query}"
 
 
 def database_config(
@@ -152,6 +156,7 @@ def database_config(
     operator's ``FLOWDASH_DATABASE_URL``.
     """
     env = os.environ if environ is None else environ
+    project, directory = resolve_project(project, project_dir)
     section: dict[str, t.Any] = {}
     if project is not None:
         value = (
@@ -161,7 +166,6 @@ def database_config(
         )
         section = dict(value or {})
     prefix = section.get("prefix") or "flowdash_"
-    directory = project.directory if project and project.path else project_dir
     if url:
         return DatabaseConfig(project_sqlite_url(url, directory), prefix)
     if env.get(DATABASE_ENV):
@@ -220,5 +224,6 @@ __all__ = [
     "DatabaseConfig",
     "database_config",
     "oauth_store",
+    "project_sqlite_url",
     "stores",
 ]

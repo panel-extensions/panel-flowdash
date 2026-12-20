@@ -2,6 +2,7 @@
 
 import pathlib
 import shutil
+import sys
 
 import panel as pn
 import pytest
@@ -11,11 +12,17 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.command import main
 from panel_flowdash.command.serve import _project_options
-from panel_flowdash.database import DATABASE_ENV, database_config
+from panel_flowdash.database import DATABASE_ENV, database_config, stores
 from panel_flowdash.oauth_routes import build_project_oauth_context
 from panel_flowdash.project import PROJECT_FILE, Project, parse_project
+from panel_flowdash.routing_store import project_store
 from panel_flowdash.schedules import Schedule
-from panel_flowdash.users import USERS_DATABASE_ENV, directory_url
+from panel_flowdash.users import (
+    USERS_DATABASE_ENV,
+    DirectoryUnavailable,
+    directory_for,
+    directory_url,
+)
 
 
 @pytest.fixture
@@ -117,12 +124,39 @@ def test_a_project_file_alone_never_asks_for_the_working_directory(cwd, project_
     assert list(cwd.iterdir()) == []
 
 
-async def test_schedules_open_the_project_database_before_the_first_session(cwd, project_dir):
+@pytest.mark.parametrize("source", ["directory", "file", "loaded"])
+def test_routes_bind_relative_paths_before_the_first_session(
+    cwd, project_dir, monkeypatch, source
+):
+    pytest.importorskip("sqlalchemy")
+    text = "database: sqlite:///flowdash.db\n"
+    (project_dir / PROJECT_FILE).write_text(text)
+    monkeypatch.chdir(project_dir.parent)
+    path = pathlib.Path(project_dir.name) / PROJECT_FILE
+    if source == "directory":
+        routes = FlowDashApp.build_routes(project_dir=project_dir.name, registry={})
+    else:
+        project = parse_project(text, path) if source == "loaded" else path
+        routes = FlowDashApp.build_routes(project=project, registry={})
+
+    monkeypatch.chdir(cwd)
+    app = routes["/"]()
+    assert (project_dir / "flowdash.db").is_file()
+    config = database_config("sqlite:///flowdash.db", project_dir=project_dir)
+    assert app.store is stores(config)[0]
+    assert list(cwd.iterdir()) == []
+
+
+async def test_schedules_open_the_project_database_before_the_first_session(
+    cwd, project_dir, monkeypatch
+):
     pytest.importorskip("sqlalchemy")
     (project_dir / PROJECT_FILE).write_text("database: sqlite:///flowdash.db\n")
-    scheduler = FlowDashApp.start_schedules(project_dir=project_dir, registry={})
+    monkeypatch.chdir(project_dir.parent)
+    scheduler = FlowDashApp.start_schedules(project_dir=project_dir.name, registry={})
     assert scheduler is not None
     pn.state.cancel_task(scheduler.name)
+    monkeypatch.chdir(cwd)
     scheduler.context.schedules.save(Schedule("sales", "ada", subscribers=["ada"]))
 
     assert (project_dir / "flowdash.db").is_file()
@@ -130,22 +164,71 @@ async def test_schedules_open_the_project_database_before_the_first_session(cwd,
     assert list(cwd.iterdir()) == []
 
 
-@pytest.mark.parametrize("source", ["file", "loaded", "in_memory"])
-def test_named_file_store_uses_the_project_directory(cwd, project_dir, source):
-    config = """
+_FILE_STORE = """
 stores:
   local: {type: object, url: 'file://team%20assets', last_writer_wins: true}
 store_routing: [{default: local}]
 """
+
+
+@pytest.mark.parametrize("source", ["file", "loaded", "in_memory"])
+def test_named_file_store_uses_the_project_directory(cwd, project_dir, source):
     if source == "file":
         project = PROJECT_FILE
-        (project_dir / project).write_text(config)
+        (project_dir / project).write_text(_FILE_STORE)
     else:
-        project = parse_project(config, PROJECT_FILE if source == "loaded" else None)
+        project = parse_project(_FILE_STORE, PROJECT_FILE if source == "loaded" else None)
     app = FlowDashApp.build_routes(project_dir=project_dir, registry={}, project=project)["/"]()
     asset = app.store.create_asset("ada", "Sales")
 
     assert (project_dir / "team assets" / f"{asset.asset_id}.json").is_file()
+    assert list(cwd.iterdir()) == []
+
+
+def test_relative_file_store_requires_a_project_directory(cwd):
+    with pytest.raises(ValueError, match="absolute file://"):
+        project_store(parse_project(_FILE_STORE, None))
+    assert list(cwd.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "path", [pathlib.Path(PROJECT_FILE), pathlib.Path("nested") / PROJECT_FILE]
+)
+def test_storage_resolves_a_loaded_project_against_the_given_directory(cwd, project_dir, path):
+    pytest.importorskip("sqlalchemy")
+    project = parse_project(_FILE_STORE + "database: sqlite:///flowdash.db\n", path)
+    directory = project_dir / path.parent
+    directory.mkdir(exist_ok=True)
+    (project_dir / path).write_text(
+        "database: sqlite:///new.db\nusers: {url: 'sqlite:///people.db'}\n"
+    )
+
+    config = database_config(project=project, project_dir=project_dir)
+    assert config.url == f"sqlite:///{directory / 'flowdash.db'}"
+    fresh = database_config(project=project, project_dir=project_dir, fresh=True)
+    assert fresh.url == f"sqlite:///{directory / 'new.db'}"
+    asset = project_store(project, project_dir=project_dir).create_asset("ada", "Sales")
+    directory_for(project, project_dir=project_dir).set_access(mode="invited")
+
+    assert (directory / "flowdash.db").is_file()
+    assert (directory / "team assets" / f"{asset.asset_id}.json").is_file()
+    assert (directory / "people.db").is_file()
+    assert list(cwd.iterdir()) == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Creating symlinks may require privileges")
+def test_project_directory_aliases_share_the_same_database_config(cwd, project_dir):
+    alias = cwd / "alias"
+    alias.symlink_to(project_dir, target_is_directory=True)
+    url = "sqlite:///data.db"
+    assert database_config(url, project_dir=alias) == database_config(url, project_dir=project_dir)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Creating symlinks may require privileges")
+def test_user_directory_refuses_a_broken_project_link(cwd, project_dir):
+    (project_dir / PROJECT_FILE).symlink_to(project_dir / "missing.yaml")
+    with pytest.raises(DirectoryUnavailable, match="link to nothing"):
+        directory_for(Project(PROJECT_FILE), project_dir=project_dir)
     assert list(cwd.iterdir()) == []
 
 
@@ -170,6 +253,14 @@ def test_serve_resolves_the_python_projects_database_beside_its_init_file(cwd, p
     assert config.url == f"sqlite:///{project_dir / 'assets.db'}"
 
 
+def test_migrate_uses_the_project_database_by_default(cwd, project_dir):
+    pytest.importorskip("sqlalchemy")
+    (project_dir / PROJECT_FILE).write_text("database: sqlite:///flowdash.db\n")
+    main(["store", "migrate", str(project_dir)])
+    assert (project_dir / "flowdash.db").is_file()
+    assert list(cwd.iterdir()) == []
+
+
 def test_migrate_resolves_an_explicit_destination_from_the_command_line(cwd, project_dir):
     pytest.importorskip("sqlalchemy")
     (project_dir / PROJECT_FILE).write_text("database: sqlite:///flowdash.db\n")
@@ -184,6 +275,8 @@ def test_migrate_resolves_an_explicit_destination_from_the_command_line(cwd, pro
         "sqlite://",
         "sqlite:///:memory:",
         "sqlite:///file:cache?mode=memory&uri=true",
+        "sqlite:///file:cache?mode=memory&uri=True",
+        "sqlite:///file:cache?mode=memory&uri=1",
         "sqlite:////data.db",
         "postgresql://db/app",
     ],
@@ -204,10 +297,21 @@ def test_operator_urls_are_not_project_settings(project_dir):
     )
 
 
-def test_sqlite_urls_keep_the_driver_and_query_options(project_dir):
+def test_sqlite_urls_keep_the_driver_and_query_options(project_dir, monkeypatch):
+    monkeypatch.chdir(project_dir.parent)
     url = "sqlite+pysqlite:///${DB}?timeout=5"
-    assert directory_url({"url": url}, project_dir=project_dir, environ={"DB": "users.db"})[0] == (
-        f"sqlite+pysqlite:///{project_dir / 'users.db'}?timeout=5"
+    resolved, _ = directory_url(
+        {"url": url}, project_dir=project_dir.name, environ={"DB": "users.db"}
     )
-    config = database_config("sqlite:///file:data.db?uri=true", project_dir=project_dir)
-    assert config.url == f"sqlite:///file:{project_dir / 'data.db'}?uri=true"
+    assert resolved == f"sqlite+pysqlite:///{project_dir / 'users.db'}?timeout=5"
+
+
+@pytest.mark.parametrize("uri", ["true", "Yes"])
+def test_sqlite_file_uri_opens_the_project_database(cwd, project_dir, uri):
+    pytest.importorskip("sqlalchemy")
+    url = f"sqlite:///file:data.db?uri={uri}"
+    config = database_config(url, project_dir=project_dir)
+    assert config.url == f"sqlite:///file:{project_dir.as_posix()}/data.db?uri={uri}"
+    stores(config)
+    assert (project_dir / "data.db").is_file()
+    assert list(cwd.iterdir()) == []
