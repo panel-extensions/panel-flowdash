@@ -18,7 +18,7 @@ from tests._helpers.ui.command_palette import (
     expect,
 )
 from tests._helpers.ui.shell import _store_with
-from tests.ui.util import refresh_button
+from tests.ui.util import choose_dataflow, refresh_button
 
 # The app re-renders the editor as it loads a dashboard, so a click can reach
 # Bokeh as a model it already knows, which only warns; see test_ui.py.
@@ -197,7 +197,7 @@ def test_save_shortcut_waits_for_the_inspector_check(page, monkeypatch):
     store, (plant,) = _store_with("Plant", component=checks.QUERY)
     apps = []
     _serve_app(page, store, f"/asset/{plant}?edit=true", apps)
-    page.get_by_role("button", name="Dataflow", exact=True).click()
+    choose_dataflow(page)
     page.locator(".react-flow__node[data-id='n1']").click()
     sql = page.get_by_role("textbox", name="Sql")
     sql.fill("SELECT HANG")

@@ -107,6 +107,22 @@ def open_assistant(page):
         page.mouse.move(0, 0)
 
 
+def choose_dataflow(page, timeout=DASHBOARD_LOAD_TIMEOUT):
+    """Show the Dataflow view of a dashboard opened with ?edit=true.
+
+    The editor opens Layout (or Split) only once the browser's stored preferences
+    arrive. Dataflow is the view shown until then, so a click on it is a no-op
+    that Layout replaces a moment later.
+    """
+    from playwright.sync_api import expect
+
+    layout = page.get_by_role("button", name="Layout", exact=True)
+    expect(layout).to_have_attribute("aria-pressed", "true", timeout=timeout)
+    dataflow = page.get_by_role("button", name="Dataflow", exact=True)
+    dataflow.click()
+    expect(dataflow).to_have_attribute("aria-pressed", "true")
+
+
 def ask_from_palette(page, text):
     """Ask *text* from the command palette, which opens its drawer in view mode too."""
     from panel_flowdash.ui.command_palette import PLACEHOLDER
