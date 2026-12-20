@@ -2,6 +2,9 @@ import os
 from pathlib import Path
 
 import pytest
+
+pytest.importorskip("pydantic_ai")
+
 from pydantic_ai import Agent
 
 from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
