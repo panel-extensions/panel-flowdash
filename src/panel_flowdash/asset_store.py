@@ -84,6 +84,9 @@ CHAT_KIND = "chat"
 REPORT_KIND = "report"
 KINDS = (DASHBOARD_KIND, CHAT_KIND, REPORT_KIND)
 
+#: The largest dashboard file, a JSON export or the YAML format, an import reads.
+MAX_DASHBOARD_FILE_BYTES = 10_000_000
+
 
 def blank_report() -> dict[str, Any]:
     """Return the document a new report starts with: no blocks."""

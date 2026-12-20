@@ -511,7 +511,48 @@ def _mark(node: Node) -> tuple[int, int]:
     return node.start_mark.line + 1, node.start_mark.column + 1
 
 
-def _build(yaml: YAML, node: Node, path: tuple, positions: dict, problems: list, source):
+#: How many values a project file's aliases may repeat in all, and how deeply it may nest,
+#: so a few lines of anchors cannot expand into millions of values.
+MAX_ALIASED_VALUES = 100_000
+MAX_DEPTH = 100
+
+
+class _Budget:
+    """The nodes a project file was read from so far, and how many an alias repeated."""
+
+    def __init__(self, source: str | None):
+        self.source = source
+        self.seen: set[int] = set()
+        self.repeated = 0
+
+    def visit(self, node: Node, depth: int, shared: bool) -> bool:
+        """Count *node*; return whether it is reached again, through an alias."""
+        if depth > MAX_DEPTH:
+            raise ProjectError(
+                [Problem(f"Nested deeper than {MAX_DEPTH} levels.", self.source, *_mark(node))]
+            )
+        shared = shared or id(node) in self.seen
+        self.seen.add(id(node))
+        if shared:
+            self.repeated += 1
+            if self.repeated > MAX_ALIASED_VALUES:
+                message = f"Aliases repeat more than {MAX_ALIASED_VALUES:,} values."
+                raise ProjectError([Problem(message, self.source, *_mark(node))])
+        return shared
+
+
+def _build(
+    yaml: YAML,
+    node: Node,
+    path: tuple,
+    positions: dict,
+    problems: list,
+    source,
+    budget: _Budget | None = None,
+    shared: bool = False,
+):
+    budget = budget or _Budget(source)
+    shared = budget.visit(node, len(path), shared)
     positions[path] = _mark(node)
     constructor = yaml.constructor
     if isinstance(node, MappingNode):
@@ -527,7 +568,9 @@ def _build(yaml: YAML, node: Node, path: tuple, positions: dict, problems: list,
                     _problem(f"{key!r} is given twice.", source, *_mark(key_node), (*path, key))
                 )
                 continue
-            result[key] = _build(yaml, value_node, (*path, key), positions, problems, source)
+            result[key] = _build(
+                yaml, value_node, (*path, key), positions, problems, source, budget, shared
+            )
             # A mapping, list or empty value is reported where its key is, a scalar where its value is.
             if (
                 isinstance(value_node, (MappingNode, SequenceNode))
@@ -538,7 +581,7 @@ def _build(yaml: YAML, node: Node, path: tuple, positions: dict, problems: list,
         return result
     if isinstance(node, SequenceNode):
         return [
-            _build(yaml, item, (*path, i), positions, problems, source)
+            _build(yaml, item, (*path, i), positions, problems, source, budget, shared)
             for i, item in enumerate(node.value)
         ]
     return constructor.construct_object(node, deep=True)
@@ -567,6 +610,8 @@ def parse_project_data(
         line, column = (mark.line + 1, mark.column + 1) if mark else (None, None)
         message = f"Not valid YAML: {getattr(exc, 'problem', None) or exc}"
         raise ProjectError([Problem(message, source, line, column)]) from None
+    except RecursionError:
+        raise ProjectError([Problem(f"Nested deeper than {MAX_DEPTH} levels.", source)]) from None
     if not isinstance(data, dict):
         raise ProjectError([Problem(_NOT_A_MAPPING, source, 1, 1)])
     if problems:

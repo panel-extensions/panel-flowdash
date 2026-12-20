@@ -13,7 +13,7 @@ import panel as pn
 import param
 from panel.viewable import Viewer
 
-from panel_flowdash.asset_store import DASHBOARD_KIND
+from panel_flowdash.asset_store import DASHBOARD_KIND, MAX_DASHBOARD_FILE_BYTES
 from panel_flowdash.ui.chips import chip, chip_sx
 from panel_flowdash.ui.compiled import AssetSheet, stylesheet
 from panel_flowdash.ui.dialogs import cancel_button, dialog_actions, primary_button
@@ -1478,6 +1478,7 @@ class DashboardBar(Viewer):
         chooser = pn.ui.FileInput(
             label="Choose a file",
             accept=".json,.yaml,.yml",
+            max_file_size=MAX_DASHBOARD_FILE_BYTES,
             icon="upload_file",
             variant="outlined",
         )

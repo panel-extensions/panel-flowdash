@@ -485,33 +485,64 @@ def _as_json(spec: t.Any) -> t.Any:
     return json.loads(json.dumps(spec, ensure_ascii=False, default=str))
 
 
+#: How many values a spec's aliases may repeat in all, and how deeply it may nest, so a
+#: few lines of anchors cannot expand into millions of values.
+MAX_ALIASED_VALUES = 100_000
+MAX_DEPTH = 100
+
+
 def _plain(value: t.Any) -> t.Any:
     """Return what YAML read as plain JSON values: dicts, lists, strings, numbers, booleans and None.
 
     A date, which YAML reads from an unquoted ``2024-01-31``, stays the
     string it was written as.
+
+    Raises
+    ------
+    SpecTextError
+        If the spec nests deeper than ``MAX_DEPTH`` or its aliases repeat more
+        than ``MAX_ALIASED_VALUES`` values.
     """
-    if isinstance(value, dict):
-        return {str(k): _plain(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_plain(v) for v in value]
-    if isinstance(value, bool) or value is None:
+    seen: set[int] = set()
+    repeated = 0
+
+    def plain(value: t.Any, depth: int, shared: bool) -> t.Any:
+        nonlocal repeated
+        if depth > MAX_DEPTH:
+            raise SpecTextError(f"The spec is nested deeper than {MAX_DEPTH} levels.")
+        if isinstance(value, (dict, list)):
+            # A mapping or list YAML read once is reached again only through an alias.
+            shared = shared or id(value) in seen
+            seen.add(id(value))
+        if shared:
+            repeated += 1
+            if repeated > MAX_ALIASED_VALUES:
+                raise SpecTextError(
+                    f"The spec's aliases repeat more than {MAX_ALIASED_VALUES:,} values."
+                )
+        if isinstance(value, dict):
+            return {str(k): plain(v, depth + 1, shared) for k, v in value.items()}
+        if isinstance(value, list):
+            return [plain(v, depth + 1, shared) for v in value]
+        if isinstance(value, bool) or value is None:
+            return value
+        if isinstance(value, ScalarBoolean):
+            # An anchored boolean, an int subclass.
+            return bool(value)
+        if isinstance(value, (dt.date, dt.datetime)):
+            return value.isoformat()
+        if isinstance(value, int):
+            return int(value)
+        if isinstance(value, float):
+            return float(value)
+        if isinstance(value, str):
+            return str(value)
+        if hasattr(value, "value"):
+            # A tagged scalar, e.g. `!foo bar`, keeps its value.
+            return plain(value.value, depth + 1, shared)
         return value
-    if isinstance(value, ScalarBoolean):
-        # An anchored boolean, an int subclass.
-        return bool(value)
-    if isinstance(value, (dt.date, dt.datetime)):
-        return value.isoformat()
-    if isinstance(value, int):
-        return int(value)
-    if isinstance(value, float):
-        return float(value)
-    if isinstance(value, str):
-        return str(value)
-    if hasattr(value, "value"):
-        # A tagged scalar, e.g. `!foo bar`, keeps its value.
-        return _plain(value.value)
-    return value
+
+    return plain(value, 0, False)
 
 
 def _same(a: t.Any, b: t.Any) -> bool:
@@ -541,6 +572,8 @@ def parse_spec_yaml(text: str) -> tuple[dict, t.Any]:
         line, column = (mark.line + 1, mark.column + 1) if mark is not None else (1, 1)
         problem = getattr(exc, "problem", None) or str(exc).splitlines()[0]
         raise SpecTextError(f"Line {line}, column {column}: {problem}.", line, column) from exc
+    except RecursionError:
+        raise SpecTextError(f"The spec is nested deeper than {MAX_DEPTH} levels.") from None
     if doc is None:
         return {}, None
     if not isinstance(doc, dict):

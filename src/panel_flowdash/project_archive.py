@@ -131,6 +131,7 @@ MAX_FILE_BYTES = 5 * 1024 * 1024
 #: The largest asset or edit history an archive may hold, uncompressed.
 MAX_ENTRY_BYTES = 256 * 1024 * 1024
 MAX_MANIFEST_BYTES = 4 * 1024 * 1024
+MAX_PROJECT_FILE_BYTES = 4 * 1024 * 1024
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 
 #: The access settings, as (section, key): who administers the project and who may see
@@ -578,7 +579,7 @@ def _read_archive(data: bytes | t.BinaryIO | str | Path) -> Archive:
 
         try:
             text = (
-                read(PROJECT_ENTRY, MAX_ENTRY_BYTES, "flowdash.yaml").decode("utf-8")
+                read(PROJECT_ENTRY, MAX_PROJECT_FILE_BYTES, "flowdash.yaml").decode("utf-8")
                 if PROJECT_ENTRY in names
                 else ""
             )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import threading
 
 from panel_flowdash.export.build import ExportUnavailable
 from panel_flowdash.export.document import ExportDocument
@@ -14,6 +15,17 @@ UNAVAILABLE = (
     "PDF export needs WeasyPrint (pip install 'panel-flowdash[pdf]') or Playwright with "
     "Chromium (pip install playwright, then playwright install chromium)."
 )
+BUSY = "Other PDF exports are running; try again in a minute."
+
+#: PDF exports printed at once in this process; each lays out the whole report or runs a
+#: browser, so many at once would exhaust the server's memory.
+MAX_CONCURRENT = 2
+#: Seconds an export waits for one of those slots, and Chromium may take to start, or to
+#: load the page.
+SLOT_TIMEOUT = 30
+RENDER_TIMEOUT = 60
+
+_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT)
 
 
 def _weasyprint(page: str) -> bytes:
@@ -37,11 +49,13 @@ def _chromium(page: str) -> bytes:
 
     def run() -> bytes:
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch()
+            timeout = RENDER_TIMEOUT * 1000
+            browser = playwright.chromium.launch(timeout=timeout)
             try:
                 context = browser.new_context(java_script_enabled=False, offline=True)
+                context.set_default_timeout(timeout)
                 tab = context.new_page()
-                tab.set_content(page, wait_until="load")
+                tab.set_content(page, wait_until="load", timeout=timeout)
                 return tab.pdf(format="A4", print_background=True, prefer_css_page_size=True)
             finally:
                 browser.close()
@@ -73,6 +87,8 @@ def write_pdf(document: ExportDocument, engine: str | None = None) -> bytes:
     if engine not in ENGINES:
         raise ExportUnavailable(UNAVAILABLE)
     page = write_html(document)
+    if not _SLOTS.acquire(timeout=SLOT_TIMEOUT):
+        raise ExportUnavailable(BUSY)
     try:
         return _weasyprint(page) if engine == "weasyprint" else _chromium(page)
     except ImportError:
@@ -81,3 +97,5 @@ def write_pdf(document: ExportDocument, engine: str | None = None) -> bytes:
         if engine == "chromium" and "Executable doesn't exist" in str(exc):
             raise ExportUnavailable(UNAVAILABLE) from None
         raise
+    finally:
+        _SLOTS.release()

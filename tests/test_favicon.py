@@ -16,6 +16,7 @@ from panel_flowdash.auth import AuthConfig
 from panel_flowdash.favicon import (
     APPLE_TOUCH_SIZE,
     FAVICON_SIZE,
+    MAX_ICON_BYTES,
     generated_icons,
     logo_source,
     page_icons,
@@ -328,6 +329,35 @@ class TestAdmin:
         assert tools._message.visible
         assert not (tmp_path / "favicon.png").exists()
         assert "&lt;notes&gt;" in tools._message.object
+
+    def test_an_upload_larger_than_the_limit_is_refused(self, tmp_path, sections, monkeypatch):
+        from panel_flowdash.admin import sections as admin_sections
+
+        form = _theme(_app(tmp_path))
+        tools = _find_tools(form)
+        assert tools._upload.max_file_size == MAX_ICON_BYTES
+        monkeypatch.setattr(admin_sections, "MAX_ICON_BYTES", 10)
+        buffer = io.BytesIO()
+        Image.new("RGB", (16, 16), "blue").save(buffer, format="PNG")
+        tools._upload.filename = "mine.png"
+        tools._upload.value = buffer.getvalue()
+        assert form._widgets["favicon"].value == ""
+        assert "larger than" in tools._message.object
+        assert not (tmp_path / "favicon.png").exists()
+
+    @pytest.mark.skipif(os.name == "nt", reason="symbolic links need privileges")
+    def test_an_upload_is_not_written_through_a_symbolic_link(self, tmp_path, sections):
+        outside = tmp_path.parent / f"{tmp_path.name}-outside.png"
+        outside.write_bytes(b"keep")
+        (tmp_path / "favicon.png").symlink_to(outside)
+        form = _theme(_app(tmp_path))
+        tools = _find_tools(form)
+        buffer = io.BytesIO()
+        Image.new("RGB", (16, 16), "blue").save(buffer, format="PNG")
+        tools._upload.filename = "mine.png"
+        tools._upload.value = buffer.getvalue()
+        assert "symbolic link" in tools._message.object
+        assert outside.read_bytes() == b"keep"
 
     def test_a_favicon_set_in_code_locks_the_actions(self, tmp_path, sections):
         _png(tmp_path / "logo.png")

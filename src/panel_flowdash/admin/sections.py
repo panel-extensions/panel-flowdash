@@ -39,6 +39,7 @@ from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, KINDS, REPORT_
 from panel_flowdash.document_title import APP_TITLE
 from panel_flowdash.favicon import (
     IMAGE_SUFFIXES,
+    MAX_ICON_BYTES,
     given_icon,
     image_uri,
     is_image,
@@ -818,6 +819,7 @@ class FaviconTools(Viewer):
         self._upload = pn.ui.FileInput(
             label="Upload",
             accept=",".join(IMAGE_SUFFIXES),
+            max_file_size=MAX_ICON_BYTES,
             icon="upload_file",
             variant="outlined",
             size="small",
@@ -907,6 +909,9 @@ class FaviconTools(Viewer):
             return
         if isinstance(content, str):
             content = base64.b64decode(content.split(",", 1)[-1])
+        if len(content) > MAX_ICON_BYTES:
+            self._say(f"{name} is larger than {MAX_ICON_BYTES // 1024**2} MB.")
+            return
         suffix = Path(name).suffix.lower()
         if suffix not in IMAGE_SUFFIXES or not is_image(content, suffix):
             self._say(f"{name} is not an image; use one of {', '.join(IMAGE_SUFFIXES)}.")

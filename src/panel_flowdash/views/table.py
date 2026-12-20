@@ -66,6 +66,8 @@ _EMPTY_WHEN_MISSING = {
 }
 NUMBER_HINT = 'for thousands separators and decimals use {"type": "number", "decimals": 1}'
 DIRECTIONS = ("asc", "desc")
+#: The most rows a table page may show.
+MAX_PAGE_SIZE = 10_000
 
 OPTIONS = {
     "page_size": "rows per page; without it the table scrolls, and Panel pages more than 200 rows itself",
@@ -161,9 +163,10 @@ def check_table(spec: dict[str, t.Any] | None, columns: list[str]) -> dict[str, 
             f"Unknown table option(s) {', '.join(map(repr, unknown))}. The options are {listed}."
         )
     page_size = spec.get("page_size")
-    if page_size is not None and (not _is_int(page_size) or page_size < 1):
+    if page_size is not None and (not _is_int(page_size) or not 1 <= page_size <= MAX_PAGE_SIZE):
         raise ValueError(
-            f"page_size is {page_size!r}; it must be a whole number of rows, at least 1."
+            f"page_size is {page_size!r}; it must be a whole number of rows, from 1 to "
+            f"{MAX_PAGE_SIZE:,}."
         )
     for key in ("show_index", "header_filters"):
         if key in spec and not isinstance(spec[key], bool):

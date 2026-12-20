@@ -42,6 +42,8 @@ logger = logging.getLogger("panel_flowdash")
 
 #: Default maximum rows materialized by a built-in spec view.
 DEFAULT_ROW_LIMIT = 100_000
+#: The most rows a spec view may be set to materialize, as each is held in the server's memory.
+MAX_ROW_LIMIT = 1_000_000
 #: Rows shown in a node card preview.
 PREVIEW_ROWS = 50
 
@@ -238,7 +240,7 @@ class SpecView(Viewer):
 
     row_limit = param.Integer(
         default=DEFAULT_ROW_LIMIT,
-        bounds=(1, None),
+        bounds=(1, MAX_ROW_LIMIT),
         label="Row limit",
         doc="Maximum rows materialized from the input Queryable.",
     )

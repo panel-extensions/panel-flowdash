@@ -15,6 +15,10 @@ from lxml import etree, html
 from .fetch import MAX_BYTES, file_kind
 
 MAX_CELLS = 250_000
+# Cells may repeat one long string (an XLSX shared string, a Parquet dictionary entry), which
+# costs nothing until each cell is copied, so the text they decode to is bounded on its own.
+MAX_DECODED_BYTES = 4 * MAX_BYTES
+_PARQUET_BATCH_ROWS = 1024
 
 
 def _text(nodes):
@@ -109,9 +113,13 @@ def _download(kind, body):
             sheet.reset_dimensions()
             rows = []
             width = 0
+            decoded = 0
             for row in sheet.values:
                 width = max(width, len(row))
                 if width > 256 or width * len(rows) > MAX_CELLS:
+                    raise ValueError("Workbook too large")
+                decoded += sum(len(cell) for cell in row if isinstance(cell, str))
+                if decoded > MAX_DECODED_BYTES:
                     raise ValueError("Workbook too large")
                 rows.append(row)
             if not rows:
@@ -120,6 +128,7 @@ def _download(kind, body):
             return pd.DataFrame(rows[1:], columns=rows[0])
         finally:
             book.close()
+    import pyarrow as pa
     import pyarrow.parquet as pq
 
     file = pq.ParquetFile(BytesIO(body), arrow_extensions_enabled=False)
@@ -130,7 +139,16 @@ def _download(kind, body):
         > 4 * MAX_BYTES
     ):
         raise ValueError("Parquet file too large")
-    return file.read().to_pandas(ignore_metadata=True)
+    # The footer's sizes are the file's own claims, so count what the batches decode to.
+    batches = []
+    decoded = 0
+    for batch in file.iter_batches(batch_size=_PARQUET_BATCH_ROWS):
+        decoded += batch.nbytes
+        if decoded > MAX_DECODED_BYTES:
+            raise ValueError("Parquet file too large")
+        batches.append(batch)
+    table = pa.Table.from_batches(batches, schema=file.schema_arrow)
+    return table.to_pandas(ignore_metadata=True)
 
 
 def _table(table):
