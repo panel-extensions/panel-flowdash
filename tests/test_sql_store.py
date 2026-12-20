@@ -564,13 +564,19 @@ def _project(text: str):
     return parse_project(text, "flowdash.yaml", lazy=True)
 
 
-def test_the_url_comes_from_code_then_the_environment_then_the_project_file():
-    project = _project("database:\n  url: sqlite:///file.db\n  prefix: fd_\n")
+def test_the_url_comes_from_code_then_the_environment_then_the_project_file(tmp_path):
+    project = parse_project(
+        "database:\n  url: sqlite:///file.db\n  prefix: fd_\n",
+        tmp_path / "flowdash.yaml",
+        lazy=True,
+    )
+    directory = tmp_path.resolve()
     env = {DATABASE_ENV: "sqlite:///env.db"}
-    assert database_config("sqlite:///code.db", project, env).url == "sqlite:///code.db"
+    config = database_config("sqlite:///code.db", project, env)
+    assert config.url == f"sqlite:///{directory / 'code.db'}"
     assert database_config(None, project, env).url == "sqlite:///env.db"
     config = database_config(None, project, {})
-    assert (config.url, config.prefix) == ("sqlite:///file.db", "fd_")
+    assert (config.url, config.prefix) == (f"sqlite:///{directory / 'file.db'}", "fd_")
     assert database_config(None, None, {}) is None
     assert database_config(None, _project("general: {}\n"), {}) is None
 
