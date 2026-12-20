@@ -264,8 +264,6 @@ def test_values_of_different_types_get_different_keys():
         (pd.DataFrame({1: [1]}), pd.DataFrame({"1": [1]})),
         (pd.DataFrame({"a": [1]}, index=[0]), pd.DataFrame({"a": [1]}, index=[1])),
         (pd.DataFrame({"a": [1]}, index=[0]), pd.DataFrame({"a": [1]}, index=["0"])),
-        (pd.Series(["a", "b"], dtype="string"), pd.Series(["a", "c"], dtype="string")),
-        (pd.Series([1, None], dtype="Int64"), pd.Series([1, 2], dtype="Int64")),
         (pd.Series(["a", "b"], dtype="category"), pd.Series(["a", 1], dtype="category")),
         (pd.Series([1.0]), pd.Series([1])),
         (pd.Series([1], name=1), pd.Series([1], name="1")),
@@ -277,8 +275,6 @@ def test_values_of_different_types_get_different_keys():
         "column-labels",
         "index-values",
         "index-label-types",
-        "string-dtype",
-        "nullable-int",
         "categories",
         "float-vs-int",
         "name-types",
@@ -642,27 +638,154 @@ async def test_indexes_differing_only_in_frequency_get_their_own_results(calls):
     assert results == ["D", "h"]
 
 
-@pytest.mark.parametrize("dtype", ["Int64", "string", "boolean", "Float64"])
-async def test_frames_with_extension_columns_count_by_their_contents(calls, dtype, arrow):
+class OpaqueDtype(pd.api.extensions.ExtensionDtype):
+    """An extension dtype the cache key knows nothing about."""
+
+    name = "opaque"
+    type = object
+    na_value = None
+
+    @classmethod
+    def construct_array_type(cls):
+        return OpaqueArray
+
+
+class OpaqueArray(pd.api.extensions.ExtensionArray):
+    def __init__(self, values):
+        self._data = np.asarray(values, dtype=object)
+
+    @classmethod
+    def _from_sequence(cls, scalars, *, dtype=None, copy=False):
+        return cls(list(scalars))
+
+    @classmethod
+    def _from_factorized(cls, values, original):
+        return cls(values)
+
+    @classmethod
+    def _concat_same_type(cls, to_concat):
+        return cls(np.concatenate([a._data for a in to_concat]))
+
+    @property
+    def dtype(self):
+        return OpaqueDtype()
+
+    @property
+    def nbytes(self):
+        return self._data.nbytes
+
+    def __len__(self):
+        return len(self._data)
+
+    def __getitem__(self, item):
+        result = self._data[item]
+        return type(self)(result) if isinstance(result, np.ndarray) else result
+
+    def __setitem__(self, key, value):
+        self._data[key] = value
+
+    def isna(self):
+        return np.array([v is None for v in self._data], dtype=bool)
+
+    def take(self, indices, allow_fill=False, fill_value=None):
+        from pandas.api.extensions import take
+
+        data = take(self._data, indices, allow_fill=allow_fill, fill_value=fill_value)
+        return type(self)(data)
+
+    def copy(self):
+        return type(self)(self._data.copy())
+
+
+_OTHER_COLUMNS = {
+    "Int64": lambda: pd.array([1, None], dtype="Int64"),
+    "string": lambda: pd.array(["a", None], dtype="string"),
+    "boolean": lambda: pd.array([True, None], dtype="boolean"),
+    "Float64": lambda: pd.array([1.5, None], dtype="Float64"),
+    "period": lambda: pd.period_range("2024-01", periods=2, freq="M"),
+    "interval": lambda: pd.interval_range(0, 2),
+    "sparse": lambda: pd.arrays.SparseArray([0, 1]),
+    "unknown": lambda: OpaqueArray([object(), None]),
+}
+
+
+@pytest.mark.parametrize("dtype", list(_OTHER_COLUMNS))
+async def test_frames_with_columns_the_key_cant_encode_run_without_sharing(calls, dtype, arrow):
     def frame():
-        other = (
-            [True, None] if dtype == "boolean" else ["a", None] if dtype == "string" else [1, None]
-        )
-        return pd.DataFrame({"n": [10, 20], "m": pd.array(other, dtype=dtype)})
+        return pd.DataFrame({"n": [10, 20], "m": _OTHER_COLUMNS[dtype]()})
 
     def probe(x) -> str:
         calls.args.append(x)
         return str(x["n"].sum())
 
-    key = call_key("t", {"x": frame()})
-    assert not key.startswith(LOCAL_KEY) and key == call_key("t", {"x": frame()})
     value = frame()
+    key = call_key("t", {"x": value})
+    assert key.startswith(LOCAL_KEY) and key == call_key("t", {"x": value})
     tool = _value_node(probe, value, user="alice")
-    assert (await tool.run()).value == "30"
+    assert tool.key() == tool.key()
+    assert (await tool.run()).value == "30" and len(calls.args) == 1
+    other = _value_node(probe, frame(), user="alice")
+    assert (await other.run()).value == "30" and len(calls.args) == 2
     value.loc[0, "n"] = 100
     tool.param.trigger("value")
     assert tool.stale
-    assert (await tool.run()).value == "120" and not tool.stale
+    assert (await tool.run()).value == "120" and not tool.stale and len(calls.args) == 3
+    tool.value = frame()
+    assert tool.stale
+
+
+@pytest.mark.parametrize(
+    "index",
+    [
+        lambda: pd.period_range("2024-01", periods=2, freq="M"),
+        lambda: pd.interval_range(0, 2),
+    ],
+    ids=["period", "interval"],
+)
+async def test_series_with_an_index_the_key_cant_encode_run_without_sharing(calls, index, arrow):
+    def probe(x) -> str:
+        calls.args.append(x)
+        return str(x.index[-1])
+
+    value = pd.Series([1, 2], index=index())
+    tool = _value_node(probe, value, user="alice")
+    assert tool.key().startswith(LOCAL_KEY) and tool.key() == tool.key()
+    assert (await tool.run()).value == str(value.index[-1])
+    await _value_node(probe, pd.Series([1, 2], index=index()), user="alice").run()
+    assert len(calls.args) == 2
+
+
+_ALLOWED = {
+    "numbers": lambda: pd.DataFrame({"i": [1, 2], "f": [0.5, np.nan], "b": [True, False]}),
+    "strings": lambda: pd.DataFrame({"s": ["a", None]}),
+    "datetimes": lambda: pd.DataFrame(
+        {
+            "t": pd.to_datetime(["2024-01-01", None]),
+            "z": pd.date_range("2024-01-01", periods=2, tz="Europe/Berlin"),
+            "d": pd.to_timedelta([1, 2], unit="s"),
+        }
+    ),
+    "categorical": lambda: pd.Series(pd.Categorical(["a", "b", "a"], ordered=True)),
+    "frequency": lambda: pd.Series([1, 2], index=pd.date_range("2024-01-01", periods=2)),
+    "business-days": lambda: pd.Series(
+        [1], index=pd.date_range("2024-01-05", periods=1, freq=pd.offsets.CustomBusinessDay())
+    ),
+    "multiindex": lambda: pd.Series([1, 2], index=pd.MultiIndex.from_tuples([("a", 1), ("b", 2)])),
+    "index": lambda: pd.Index([1.5, 2.5], name="x"),
+}
+
+
+@pytest.mark.parametrize("make", list(_ALLOWED.values()), ids=list(_ALLOWED))
+async def test_values_the_key_encodes_exactly_share_one_result(calls, make):
+    def probe(x) -> str:
+        calls.args.append(x)
+        return f"call {len(calls.args)}"
+
+    key = call_key("t", {"x": make()})
+    assert not key.startswith(LOCAL_KEY) and key == call_key("t", {"x": make()})
+    assert (await _value_node(probe, make(), user="alice").run()).value == "call 1"
+    assert (await _value_node(probe, make(), user="alice").run()).value == "call 1"
+    assert len(calls.args) == 1
 
 
 async def test_business_days_with_different_holidays_get_their_own_results(calls):
@@ -677,6 +800,21 @@ async def test_business_days_with_different_holidays_get_their_own_results(calls
         series(["2024-01-08"]),
     )
     assert results == ["2024-01-08", "2024-01-09"]
+
+
+async def test_business_days_from_different_calendars_get_their_own_results(calls):
+    def series(weekmask):
+        calendar = np.busdaycalendar(weekmask=weekmask)
+        freq = pd.offsets.CustomBusinessDay(calendar=calendar)
+        return pd.Series([1], index=pd.date_range("2024-01-05", periods=1, freq=freq))
+
+    results = await _shared_result(
+        calls,
+        lambda x: str(x.index.shift(1)[0].date()),
+        series("1111100"),
+        series("0111110"),
+    )
+    assert results == ["2024-01-08", "2024-01-06"]
 
 
 async def test_ordered_dicts_differing_in_order_get_their_own_results(calls):

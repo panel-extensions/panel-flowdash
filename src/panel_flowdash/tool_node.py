@@ -491,21 +491,72 @@ def _sort_key(value: t.Any) -> str:
     return json.dumps(value, sort_keys=True)
 
 
+class _Inexact(Exception):
+    """Raised while encoding a value the key can't encode exactly."""
+
+
+#: NumPy dtype kinds whose bytes, with the dtype, are the values: bool,
+#: integers, floats, complex, datetime64 and timedelta64.
+_EXACT_KINDS = frozenset("biufcmM")
+
+
+def _approximate(value: t.Any) -> str | None:
+    """Return a hash of a NumPy or pandas value's contents that only tells a changed value from the same one.
+
+    It may confuse different values, so it only goes into keys the cache
+    never shares, to tell when a value changed in place.
+    """
+    import numpy as np
+    import pandas as pd
+
+    try:
+        if isinstance(value, np.ndarray) and not value.dtype.hasobject:
+            return _digest(np.ascontiguousarray(value).tobytes())
+        if isinstance(value, (pd.DataFrame, pd.Series, pd.Index)):
+            hashes = pd.util.hash_pandas_object(value, index=not isinstance(value, pd.Index))
+            labels = repr(list(value.columns)) if isinstance(value, pd.DataFrame) else ""
+            return _digest(labels.encode() + np.asarray(hashes).tobytes())
+    except Exception:
+        logger.debug("Could not hash a %s", _type_name(value), exc_info=True)
+    return None
+
+
 class _Fingerprint:
     """Turns call arguments into JSON whose hash tells calls apart, noting what only identity tells apart.
 
     Plain JSON (str, int, float, bool, None, lists and dicts with string keys)
     is kept as it is; every other value becomes ``{_TAG: type, ...}``, so no
     plain argument encodes the same as a typed one.
+
+    Only these are encoded by their contents, so the cache may share their
+    results: Python scalars, str, bytes, None, dates, times and timedeltas,
+    enums, decimals, UUIDs and paths; lists, tuples, sets, dicts and
+    OrderedDicts of these; NumPy scalars and arrays of bool, numbers,
+    datetime64 and timedelta64 (masked ones too), and object arrays of the
+    above; pandas DataFrames, Series and indexes whose dtypes are those,
+    timezone-aware datetimes or categoricals of those, with their labels,
+    names and frequency; Arrow tables and Polars frames and series. Anything
+    else, such as a period, interval, sparse or other extension column, is
+    keyed by its identity (see :meth:`local`), as a whole: its call runs
+    rather than share a result.
     """
 
     def __init__(self, hold: list[_Held] | None = None) -> None:
         self.shared = True
+        self.exact = False
         self.hold = hold if hold is not None else []
 
-    def local(self, value: t.Any) -> dict[str, t.Any]:
+    def local(self, value: t.Any, **payload: t.Any) -> dict[str, t.Any]:
+        """Encode *value* by its identity, which no other call shares.
+
+        While encoding the contents of a NumPy or pandas value, raises
+        :class:`_Inexact` instead: its parts may be made afresh for each key,
+        so the identity of the whole value is used.
+        """
+        if self.exact:
+            raise _Inexact(_type_name(value))
         self.shared = False
-        return self.typed(value, identity=_identity(value, self.hold))
+        return self.typed(value, identity=_identity(value, self.hold), **payload)
 
     def typed(self, value: t.Any, /, **payload: t.Any) -> dict[str, t.Any]:
         return {_TAG: _type_name(value), **payload}
@@ -543,9 +594,24 @@ class _Fingerprint:
             return self.typed(value, digest=_digest(bytes(value)))
         try:
             return self._value(value)
+        except _Inexact:
+            raise
         except Exception:
             logger.debug("Could not fingerprint a %s", _type_name(value), exc_info=True)
             return self.local(value)
+
+    def _exactly(self, encode: Callable[[t.Any], t.Any], value: t.Any) -> t.Any:
+        """Encode a NumPy or pandas *value* with *encode*, or by its identity if it can't be exactly."""
+        if self.exact:
+            return encode(value)
+        self.exact = True
+        try:
+            return encode(value)
+        except Exception as exc:
+            logger.debug("Keying a %s by identity: %s", _type_name(value), exc)
+        finally:
+            self.exact = False
+        return self.local(value, contents=_approximate(value))
 
     def _value(self, value: t.Any) -> t.Any:
         import decimal
@@ -572,37 +638,45 @@ class _Fingerprint:
         if isinstance(value, dt.timedelta):
             return self.typed(value, value=[value.days, value.seconds, value.microseconds])
         if isinstance(value, np.ndarray):
-            return self._array(value)
+            return self._exactly(self._array, value)
         if isinstance(value, np.generic):
-            return self.typed(value, value=self._array(np.asarray(value)))
+            return self._exactly(lambda v: self.typed(v, value=self._array(np.asarray(v))), value)
         if isinstance(value, pd.DataFrame):
-            return self.typed(
-                value,
-                columns=self._index(value.columns),
-                index=self._index(value.index),
-                data=[self._column(value.iloc[:, i]) for i in range(value.shape[1])],
-            )
+            return self._exactly(self._frame, value)
         if isinstance(value, pd.Series):
-            return self.typed(
-                value,
-                name=self(value.name),
-                index=self._index(value.index),
-                data=self._column(value),
-            )
+            return self._exactly(self._series, value)
         if isinstance(value, pd.Index):
-            return self._index(value)
+            return self._exactly(self._index, value)
         if isinstance(value, (bool, int, float, str)):
             base = next(b for b in (bool, int, float, str) if isinstance(value, b))
             return self.typed(value, value=base(value))
         return self._native(value)
 
+    def _frame(self, frame: t.Any) -> dict[str, t.Any]:
+        return self.typed(
+            frame,
+            columns=self._index(frame.columns),
+            index=self._index(frame.index),
+            data=[self._column(frame.iloc[:, i]) for i in range(frame.shape[1])],
+        )
+
+    def _series(self, series: t.Any) -> dict[str, t.Any]:
+        return self.typed(
+            series,
+            name=self(series.name),
+            index=self._index(series.index),
+            data=self._column(series),
+        )
+
     def _array(self, value: t.Any) -> dict[str, t.Any]:
         import numpy as np
 
-        if value.dtype.hasobject:
+        if value.dtype.hasobject and value.dtype.kind == "O":
             data = self(value.tolist())
-        else:
+        elif value.dtype.kind in _EXACT_KINDS:
             data = _digest(np.ascontiguousarray(value).tobytes())
+        else:
+            raise _Inexact(str(value.dtype))
         fields = {"dtype": str(value.dtype), "shape": list(value.shape), "data": data}
         if isinstance(value, np.ma.MaskedArray):
             fields["data"] = self._array(np.asarray(value.data))
@@ -618,6 +692,8 @@ class _Fingerprint:
         dtype = values.dtype
         if isinstance(dtype, np.dtype):
             data = self._array(np.asarray(values))
+        elif isinstance(dtype, pd.DatetimeTZDtype):
+            data = self._array(np.asarray(values.array.asi8))
         elif isinstance(dtype, pd.CategoricalDtype):
             codes = values.cat.codes if isinstance(values, pd.Series) else values.codes
             data = [
@@ -626,26 +702,8 @@ class _Fingerprint:
                 self._array(np.asarray(codes)),
             ]
         else:
-            data = self._extension(values.array)
+            raise _Inexact(str(dtype))
         return [str(dtype), data]
-
-    def _extension(self, array: t.Any) -> t.Any:
-        """Return the contents of a pandas extension array: its Arrow form, with type and nulls, if it has one."""
-        try:
-            import pyarrow as pa
-
-            column = pa.array(array)
-        except Exception:
-            return self._extension_values(array)
-        return _arrow_digest(pa.table({"values": column}))
-
-    def _extension_values(self, array: t.Any) -> list[t.Any]:
-        """Return which values of an extension array are missing and the others, each as its own type."""
-        import numpy as np
-
-        missing = np.asarray(array.isna(), dtype=bool)
-        values = [None if na else v for v, na in zip(array, missing, strict=True)]
-        return [self._array(missing), self(values)]
 
     def _index(self, index: t.Any) -> dict[str, t.Any]:
         import numpy as np
@@ -667,14 +725,23 @@ class _Fingerprint:
 
     def _freq(self, index: t.Any) -> t.Any:
         # freqstr alone conflates offsets with parameters, such as business
-        # days with different holidays ("C"), so the parameters count too. The
-        # calendar is left out: weekmask and holidays are what it is made of.
+        # days with different holidays ("C"), so the parameters count too,
+        # and a custom business calendar by the working days and holidays
+        # it holds, which the parameters may not show.
         freq = getattr(index, "freq", None)
         if freq is None:
             return None
         kwds = {k: v for k, v in freq.kwds.items() if k != "calendar"}
+        calendar = getattr(freq, "calendar", None)
+        if calendar is not None:
+            calendar = [self._array(calendar.weekmask), self._array(calendar.holidays)]
         return self.typed(
-            freq, freqstr=freq.freqstr, n=freq.n, normalize=freq.normalize, kwds=self(kwds)
+            freq,
+            freqstr=freq.freqstr,
+            n=freq.n,
+            normalize=freq.normalize,
+            kwds=self(kwds),
+            calendar=calendar,
         )
 
     def _native(self, value: t.Any) -> t.Any:
