@@ -1,14 +1,20 @@
 """Helpers shared by the UI tests."""
 
 import json
+import os
 import re
 import time
 import uuid
 import warnings
 from contextlib import contextmanager
+from pathlib import Path
+from types import FunctionType, MethodType
+from urllib.parse import urlsplit
 
 from panel.io.state import state
 from panel.tests.util import serve_and_wait, serve_component as _serve_component, wait_until
+
+_MODULE_SERVERS = {}
 
 # Whether every stylesheet linked into a shadow root has loaded. Panel's own
 # test utilities only gained this helper after the oldest Panel tested here.
@@ -34,6 +40,16 @@ DASHBOARD_LOAD_TIMEOUT = 20000
 # worker, so waits for a run to end get this much.
 AGENT_RUN_TIMEOUT = 60000
 
+#: Set to a directory to keep a screenshot of each screen the tests reach.
+SHOTS = os.environ.get("FD_ANSWER_CARD_SHOTS")
+
+
+def _shot(page, name):
+    if SHOTS:
+        Path(SHOTS).mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=str(Path(SHOTS) / f"{name}.png"))
+
+
 # The number of inert elements on the page, across shadow roots.
 INERT_COUNT = """() => {
   const found = []
@@ -55,6 +71,14 @@ def ask_button(page):
     return page.get_by_role(
         "button", name=re.compile(r"^Ask about this (dashboard|report)$")
     ).filter(visible=True)
+
+
+def refresh_button(page):
+    """The dashboard bar's Refresh button, named by its description and the last refresh.
+
+    Palette items whose description mentions refreshing match a bare "Refresh".
+    """
+    return page.get_by_role("button", name=re.compile(r"^Refresh now\b"))
 
 
 def open_assistant(page):
@@ -81,6 +105,22 @@ def open_assistant(page):
         ask.click()
         # Off Ask, whose tooltip would otherwise stay over the edit actions beside it.
         page.mouse.move(0, 0)
+
+
+def choose_dataflow(page, timeout=DASHBOARD_LOAD_TIMEOUT):
+    """Show the Dataflow view of a dashboard opened with ?edit=true.
+
+    The editor opens Layout (or Split) only once the browser's stored preferences
+    arrive. Dataflow is the view shown until then, so a click on it is a no-op
+    that Layout replaces a moment later.
+    """
+    from playwright.sync_api import expect
+
+    layout = page.get_by_role("button", name="Layout", exact=True)
+    expect(layout).to_have_attribute("aria-pressed", "true", timeout=timeout)
+    dataflow = page.get_by_role("button", name="Dataflow", exact=True)
+    dataflow.click()
+    expect(dataflow).to_have_attribute("aria-pressed", "true")
 
 
 def ask_from_palette(page, text):
@@ -116,6 +156,16 @@ def serve_component(page, app, suffix="", wait=True, **kwargs):
     the overlay instead.
     """
     app = as_served_app(app, kwargs)
+    server = _MODULE_SERVERS.get(page)
+    # The shared server serves every subpath. Pass subpaths=False to test a 404.
+    # Distinct route handlers and options such as a prefix need their own server.
+    if server is not None and not isinstance(app, dict) and kwargs in ({}, {"subpaths": True}):
+        server.app = app
+        messages = []
+        page.on("console", lambda msg: messages.append(msg))
+        goto_served(page, server.base_url, suffix, wait)
+        return messages, urlsplit(server.base_url).port
+
     result = _serve_component(page, app, suffix=suffix, wait=False, **kwargs)
     if wait:
         wait_for_page(page)
@@ -387,6 +437,27 @@ def brightness(color: str) -> float:
     if color.startswith("color("):
         values = [255 * v for v in values]
     return sum(values) / 3
+
+
+class ModuleServer:
+    """Share the listener, not the editor or factory that owns the test's store."""
+
+    base_url: str
+    app = None
+
+    def create(self):
+        app = self.app
+        # Like Panel, call factories on the server thread once per session.
+        return app() if isinstance(app, (FunctionType, MethodType)) else app
+
+    @contextmanager
+    def for_page(self, page):
+        _MODULE_SERVERS[page] = self
+        try:
+            yield page
+        finally:
+            del _MODULE_SERVERS[page]
+            self.app = None
 
 
 class HeldSocket:

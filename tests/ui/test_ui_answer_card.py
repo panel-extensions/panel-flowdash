@@ -12,7 +12,7 @@ pytest.importorskip("pydantic_ai")
 from panel_flowdash import MemoryAssetStore
 from panel_flowdash.asset_store import REPORT_KIND
 from panel_flowdash.auth import resolve_identity
-from tests._helpers.ui.answer_card import _ask, _chat, _serve, _shot, expect
+from tests._helpers.ui.answer_card import _ask, _chat, _serve, expect
 
 from ..answer_components import (
     FOLLOW_UP_CALLS,
@@ -22,6 +22,7 @@ from ..answer_components import (
 from .util import (
     AGENT_RUN_TIMEOUT,
     DASHBOARD_LOAD_TIMEOUT,
+    _shot,
     ask_button,
     brightness,
     shown_background,
@@ -29,7 +30,12 @@ from .util import (
 
 pytest.importorskip("playwright")
 
-pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+pytestmark = [
+    pytest.mark.ui,
+    pytest.mark.filterwarnings("ignore:reference already known"),
+    pytest.mark.xdist_group(__name__),
+    pytest.mark.usefixtures("shared_server"),
+]
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])

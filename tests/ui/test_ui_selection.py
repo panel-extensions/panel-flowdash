@@ -219,22 +219,19 @@ class MonthlyChart(SelectionChart):
     spec = MONTHLY
 
 
-def test_local_time_units_are_cut_in_the_browsers_timezone(browser):
-    context = browser.new_context(timezone_id="America/New_York")
+def test_local_time_units_are_cut_in_the_browsers_timezone(new_cached_context):
+    context = new_cached_context(timezone_id="America/New_York")
     page = context.new_page()
-    try:
-        _editor, _chart, sink, _chart_id, plot = _open(page, MonthlyChart)
-        _drag(page, plot, 0.2, 0.55)
-        wait_until(lambda: bool(_reports(sink)), page, timeout=8000)
+    _editor, _chart, sink, _chart_id, plot = _open(page, MonthlyChart)
+    _drag(page, plot, 0.2, 0.55)
+    wait_until(lambda: bool(_reports(sink)), page, timeout=8000)
 
-        (predicate,) = _reports(sink)[-1].predicates
-        start, end = predicate.values
-        assert predicate.closed == "left"
-        # New York midnight on the first of a month, in UTC.
-        assert (start.day, start.hour) in ((1, 4), (1, 5)), start
-        assert (end.day, end.hour) in ((1, 4), (1, 5)), end
-    finally:
-        context.close()
+    (predicate,) = _reports(sink)[-1].predicates
+    start, end = predicate.values
+    assert predicate.closed == "left"
+    # New York midnight on the first of a month, in UTC.
+    assert (start.day, start.hour) in ((1, 4), (1, 5)), start
+    assert (end.day, end.hour) in ((1, 4), (1, 5)), end
 
 
 _HIGHLIGHTS = """async ([count, brushes, priceRows]) => {

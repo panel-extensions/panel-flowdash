@@ -242,7 +242,12 @@ class _DurationRecorder:
         self._recorded: dict[str, dict[str, float]] = {}
 
     def pytest_runtest_logreport(self, report):
-        phases = self._recorded.setdefault(report.nodeid, {})
+        # Older xdist versions append @group after sharding. Match loadgroup's
+        # rule so an @ inside a parameter ID stays part of the duration key.
+        nodeid = report.nodeid
+        if nodeid.rfind("@") > nodeid.rfind("]"):
+            nodeid = nodeid.rsplit("@", 1)[0]
+        phases = self._recorded.setdefault(nodeid, {})
         phases[report.when] = float(report.duration)
 
     def pytest_sessionfinish(self, session, exitstatus):

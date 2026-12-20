@@ -3,6 +3,7 @@
 import importlib.util
 import pathlib
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -26,7 +27,7 @@ def bench():
         sys.path[:] = saved_path
 
 
-def test_browser_load_draws_the_dashboard_and_counts_its_websocket_bytes(bench):
+def _load_twice(bench):
     case = next(c for c in bench.build_benchmark_cases() if c.name == "browser_dashboard_load")
     ctx = case.setup(True)
     runs = []
@@ -38,7 +39,14 @@ def test_browser_load_draws_the_dashboard_and_counts_its_websocket_bytes(bench):
             runs.append(metrics)
     finally:
         case.teardown(ctx)
-    first, second = runs
+    return runs
+
+
+def test_browser_load_draws_the_dashboard_and_counts_its_websocket_bytes(bench):
+    # The case starts its own sync Playwright, which refuses to run on a thread
+    # where pytest-playwright's has started, as it has once a UI test ran on this worker.
+    with ThreadPoolExecutor(1) as pool:
+        first, second = runs = pool.submit(_load_twice, bench).result()
     for metrics in runs:
         assert 0 < metrics["charts_ms"] <= metrics["first_render_ms"]
         assert metrics["ws_received_bytes"] > 100_000

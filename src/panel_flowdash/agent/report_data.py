@@ -56,7 +56,7 @@ class _Data:
             }
         self.names = dict(names)
         self.ids = {name: iid for iid, name in self.names.items()}
-        self.items = {item["instance_id"]: item for item in editor._tile_items}
+        self.tile_items = {item["instance_id"]: item for item in editor._tile_items}
         self._outputs: dict[str, list[tuple[str, t.Any]]] = {}
         self._incoming: dict[str, list[dict]] | None = None
 
@@ -69,7 +69,7 @@ class _Data:
     def _sample(self, name: str) -> list[tuple[str, t.Any]]:
         editor = self.ops.editor
         instance_id = self.ids.get(name)
-        item = self.items.get(instance_id) if instance_id is not None else None
+        item = self.tile_items.get(instance_id) if instance_id is not None else None
         spec = editor._component_specs.get(item["component_id"]) if item is not None else None
         if spec is None:
             return []
@@ -250,12 +250,14 @@ def report_catalogue(ops: DashboardOps) -> str | None:
         upstream = data.upstream(name, hint.upstream if hint is not None else None)
         if upstream is None:
             continue
-        line = f"- {name} ({tile_title(editor, data.items[iid])}) reads its data from {upstream}"
+        line = (
+            f"- {name} ({tile_title(editor, data.tile_items[iid])}) reads its data from {upstream}"
+        )
         if hint is not None and hint.note:
             line += f"; {hint.note}"
         views.append(line)
     entries = [
-        _data_entry(data, name, tile_title(editor, data.items[iid]))
+        _data_entry(data, name, tile_title(editor, data.tile_items[iid]))
         for iid, name in names.items()
         if name in with_data
     ]

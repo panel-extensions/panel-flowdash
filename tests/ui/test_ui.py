@@ -32,7 +32,11 @@ expect = pytest.importorskip("playwright.sync_api").expect
 # from panel.tests.util import serve_component
 # from playwright.sync_api import expect
 
-pytestmark = pytest.mark.ui
+pytestmark = [
+    pytest.mark.ui,
+    pytest.mark.xdist_group(__name__),
+    pytest.mark.usefixtures("shared_server"),
+]
 
 
 def test_param_defer_load(page):

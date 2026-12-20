@@ -314,6 +314,7 @@ def test_other_downloads(monkeypatch, kind):
 
 
 async def test_agent_cannot_supply_a_snapshot(monkeypatch):
+    pytest.importorskip("pydantic_ai")
     from panel_flowdash.agent.ops import DashboardOps, OperationError
     from panel_flowdash.agent.tools import (
         FlowDashDeps,
@@ -344,6 +345,7 @@ async def test_agent_cannot_supply_a_snapshot(monkeypatch):
 
 
 async def test_restore_published_version_with_web_snapshot(monkeypatch):
+    pytest.importorskip("pydantic_ai")
     from panel_flowdash.agent.ops import DashboardOps
     from panel_flowdash.agent.session import AgentSession
 
@@ -366,6 +368,7 @@ async def test_restore_published_version_with_web_snapshot(monkeypatch):
 
 
 async def test_approval_only_for_changes_to_saved_web_table(monkeypatch):
+    pytest.importorskip("pydantic_ai")
     from panel_flowdash.agent.ops import DashboardOps
     from panel_flowdash.agent.tools import FlowDashDeps, approval_policy, get_dashboard
 
@@ -481,6 +484,7 @@ def test_preview_character_budget_counts_escaped_text(monkeypatch):
 
 
 async def test_tools_store_only_the_selected_snapshot(monkeypatch):
+    pytest.importorskip("pydantic_ai")
     from panel_flowdash.agent.ops import DashboardOps
     from panel_flowdash.agent.tools import (
         FlowDashDeps,
