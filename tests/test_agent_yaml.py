@@ -81,9 +81,8 @@ def test_seed_dashboard_round_trips(seed):
     assert dashboard_to_yaml(dashboard_from_yaml(text)) == text
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 4])
 @pytest.mark.parametrize("seed", SEEDS, ids=lambda p: p.stem)
-def test_seed_dashboard_round_trips_through_the_editor_and_validates(wind, seed, version):
+def test_seed_dashboard_round_trips_through_the_editor_and_validates(wind, seed):
     # The seeds hold no key added after version 1, so they read the same under
     # every header, including the 3 and 4 that development builds wrote.
     store = MemoryAssetStore()
@@ -95,11 +94,13 @@ def test_seed_dashboard_round_trips_through_the_editor_and_validates(wind, seed,
         editor.load(seed.stem)
         exported = editor.export_dashboard()
         current = dashboard_to_yaml(exported)
-        text = current.replace(f"flowdash: {FORMAT_VERSION}\n", f"flowdash: {version}\n", 1)
-        assert text.startswith(f"flowdash: {version}\n")
-        assert _errors(validate_dashboard(text, **_catalog(editor))) == []
-        assert dashboard_to_yaml(dashboard_from_yaml(text)) == current
-        editor.import_dashboard(text)
+        catalog = _catalog(editor)
+        for version in (1, 2, 3, 4):
+            text = current.replace(f"flowdash: {FORMAT_VERSION}\n", f"flowdash: {version}\n", 1)
+            assert text.startswith(f"flowdash: {version}\n")
+            assert _errors(validate_dashboard(text, **catalog)) == []
+            assert dashboard_to_yaml(dashboard_from_yaml(text)) == current
+        editor.import_dashboard(current)
         assert editor.export_dashboard() == exported
         assert editor.dirty
     finally:

@@ -278,6 +278,11 @@ class TestDeckGLView:
 
 
 class TestDatashaderLayer:
+    @pytest.fixture(autouse=True)
+    def points(self):
+        pytest.importorskip("datashader_rs")
+        pytest.importorskip("panel_deckgl")
+
     layer: ClassVar = {
         "@@type": "DatashaderLayer",
         "getPosition": "@@=[lon, lat]",

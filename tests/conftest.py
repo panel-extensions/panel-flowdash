@@ -3,6 +3,7 @@
 import json
 import os
 import statistics
+import sys
 import uuid
 from pathlib import Path
 
@@ -16,6 +17,11 @@ from panel.io.state import state
 from panel.theme import Design
 
 optional_markers = {
+    "benchmarks": {
+        "help": "Run the performance and memory benchmark scenarios",
+        "marker-descr": "Runs benchmark scenarios",
+        "skip-reason": "Test only runs with the --benchmarks option.",
+    },
     "ui": {
         "help": "Runs UI related tests",
         "marker-descr": "UI test marker",
@@ -62,7 +68,10 @@ FLAKY_UI_TESTS = {
 
 
 def pytest_sessionstart(session):
-    """Stop at once when the component bundles were never compiled, which git doesn't hold."""
+    """A browser cannot render the components without the bundles."""
+    if not session.config.getoption("--ui"):
+        return
+
     from ._components import compiler
 
     if missing := compiler.missing():
@@ -298,9 +307,8 @@ def module_cleanup():
 @pytest.fixture(autouse=True)
 def deprecations_warn_again():
     """Let each test see the deprecation warnings that warn only once per process."""
-    from panel_flowdash import _deprecated
-
-    _deprecated.reset_warnings()
+    if deprecated := sys.modules.get("panel_flowdash._deprecated"):
+        deprecated.reset_warnings()
 
 
 # Server ids owned by module-scoped fixtures that survive function-scoped server_cleanup.
@@ -344,32 +352,24 @@ def server_cleanup():
 
 
 @pytest.fixture(autouse=True)
-def fresh_usage_ledgers(monkeypatch):
-    """Give each test its own ledgers, so preferences such as a hidden rail do not carry over."""
-    from panel_flowdash import ai
+def isolate_ai(monkeypatch):
+    """Keep usage and model lists local to a test and model discovery offline."""
+    if (ai := sys.modules.get("panel_flowdash.ai")) is None:
+        return
 
-    monkeypatch.setattr(ai, "_LEDGERS", {})
-
-
-@pytest.fixture(autouse=True)
-def no_model_lists(monkeypatch):
-    """Keep model listing off the network; a test that wants lists replaces ``_fetch_body``."""
-    from panel_flowdash import ai
-
-    async def unreachable(url, headers):
+    async def unreachable(url, headers, **kwargs):
         raise OSError("no network in tests")
 
+    monkeypatch.setattr(ai, "_LEDGERS", {})
+    monkeypatch.setattr(ai, "_MODEL_LISTS", {})
     monkeypatch.setattr(ai, "_fetch_body", unreachable)
-    ai._MODEL_LISTS.clear()
-    yield
-    ai._MODEL_LISTS.clear()
 
 
 @pytest.fixture(autouse=True)
 def settings_outside_the_repo(monkeypatch, tmp_path_factory):
     """Keep the settings file of an app without a project directory out of the working directory."""
-    from panel_flowdash import app
-
+    if (app := sys.modules.get("panel_flowdash.app")) is None:
+        return None
     directory = tmp_path_factory.mktemp("settings")
     monkeypatch.setattr(app, "_working_settings_dir", lambda: directory)
     return directory

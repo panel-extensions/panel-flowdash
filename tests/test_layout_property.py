@@ -155,7 +155,7 @@ def _saved_rows(ops):
         editor.dispose()
 
 
-@pytest.mark.parametrize("seed", range(12))
+@pytest.mark.parametrize("seed", range(12 if os.getenv("FLOWDASH_ALL_SEEDS") == "1" else 3))
 async def test_the_reported_layout_is_the_layout(seed):
     rng = random.Random(seed)
     editor = _editor()

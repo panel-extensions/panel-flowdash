@@ -2,6 +2,7 @@
 
 import itertools
 import json
+import os
 import sqlite3
 import time
 from contextlib import closing
@@ -1216,7 +1217,7 @@ def test_a_restore_it_cannot_patch_loads_the_whole_version(editor, monkeypatch):
     assert editor.undo() and _names(editor) == ["base"] and calls
 
 
-@pytest.mark.parametrize("seed", range(20))
+@pytest.mark.parametrize("seed", range(20 if os.getenv("FLOWDASH_ALL_SEEDS") == "1" else 5))
 def test_undo_and_redo_land_exactly_on_each_version(seed):
     import random
 

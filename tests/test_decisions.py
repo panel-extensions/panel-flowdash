@@ -12,7 +12,6 @@ from panel.viewable import Viewer
 
 pytest.importorskip("pydantic_ai")
 
-from httpx import URL
 from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 
@@ -1072,6 +1071,7 @@ def test_invalid_provider_metadata_falls_back_to_the_label(identity):
 
 
 def test_a_provider_model_mapping_can_supply_its_own_endpoint():
+    URL = pytest.importorskip("httpx").URL
     provider = Provider()
     provider.model = {"id": "openai:luna", "base_url": URL("https://first.example/v1")}
     service = _service(provider)

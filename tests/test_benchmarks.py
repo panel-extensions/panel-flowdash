@@ -116,6 +116,7 @@ def _check_case_metrics(bench, name, metrics, res):
 
 
 @pytest.mark.parametrize("name", _IN_PROCESS)
+@pytest.mark.benchmarks
 def test_benchmark_case_runs_twice_and_releases_its_documents(bench, name, unrelated_view):
     case = next(c for c in bench.build_benchmark_cases() if c.name == name)
     if reason := case.unavailable():
@@ -159,6 +160,7 @@ def test_benchmark_case_runs_twice_and_releases_its_documents(bench, name, unrel
         assert first["base_nodes"] == second["base_nodes"]
 
 
+@pytest.mark.benchmarks
 def test_authoring_full_fixture_has_40_nodes(bench):
     ctx = bench._setup_authoring_ops(False)
     try:
@@ -167,6 +169,7 @@ def test_authoring_full_fixture_has_40_nodes(bench):
         ctx["tmp"].cleanup()
 
 
+@pytest.mark.benchmarks
 def test_benchmark_suite_quick_run_and_compare_cli(bench, tmp_path, capsys):
     base_json = tmp_path / "base.json"
     rc = bench.main(
@@ -382,6 +385,7 @@ def test_measuring_a_connected_document_still_sends_its_new_models_in_full(bench
     bench.dispose_doc(doc)
 
 
+@pytest.mark.benchmarks
 def test_counters_of_a_hydrated_dashboard(bench, event_loop_set):
     first, second = _counted_runs(bench, "hydrate_medium_dashboard")
     assert second == first
@@ -393,6 +397,7 @@ def test_counters_of_a_hydrated_dashboard(bench, event_loop_set):
     assert first["param_watchers"] > 0
 
 
+@pytest.mark.benchmarks
 def test_counters_of_a_filtered_dashboard_count_its_patches(bench, event_loop_set):
     first, second = _counted_runs(bench, "global_filter_propagate")
     assert second == first
@@ -401,6 +406,7 @@ def test_counters_of_a_filtered_dashboard_count_its_patches(bench, event_loop_se
     assert first["queries"] == first["queryable_reads"] > 0
 
 
+@pytest.mark.benchmarks
 def test_a_connected_document_sends_the_patches_of_a_mode_switch(bench, event_loop_set):
     # Without a client Panel drops held changes, and the switch would send nothing.
     first, second = _counted_runs(bench, "editor_mode_and_surface_switch")
@@ -411,12 +417,14 @@ def test_a_connected_document_sends_the_patches_of_a_mode_switch(bench, event_lo
 @pytest.mark.parametrize(
     "name", ["editor_node_selection", "agent_turn_fake_model", "climate_example_session"]
 )
+@pytest.mark.benchmarks
 def test_counters_of_a_connected_document_are_the_same_every_run(bench, event_loop_set, name):
     first, second = _counted_runs(bench, name)
     _assert_same_work(first, second)
     assert first["bokeh_patches"] > 0
 
 
+@pytest.mark.benchmarks
 def test_counters_of_a_report_send_the_models_editing_adds(bench, event_loop_set):
     first, second = _counted_runs(bench, "report_render_20_blocks")
     _assert_same_work(first, second)
@@ -424,11 +432,13 @@ def test_counters_of_a_report_send_the_models_editing_adds(bench, event_loop_set
     assert first["ws_patch_bytes"] > 100_000
 
 
+@pytest.mark.benchmarks
 def test_counters_count_the_function_components_of_the_climate_example(bench, event_loop_set):
     first, _second = _counted_runs(bench, "climate_example_session")
     assert first["node_executions"] > 0
 
 
+@pytest.mark.benchmarks
 def test_counters_count_the_store_statements(bench, event_loop_set):
     _first, second = _counted_runs(bench, "store_list_200")
     assert second["store_statements"] > 0

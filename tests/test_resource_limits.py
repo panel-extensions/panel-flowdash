@@ -33,7 +33,6 @@ from panel_flowdash.views import grid as grid_module
 from panel_flowdash.views.base import MAX_ROW_LIMIT
 from panel_flowdash.views.grid import MAX_GRID_CELLS, Grid, check_grid
 from panel_flowdash.views.table import MAX_PAGE_SIZE, Table, _page_size, check_table
-from panel_flowdash.web_tables.extract import MAX_DECODED_BYTES, _download
 from panel_flowdash.widgets import _format_number, check_kpi
 
 WIDE = f">{MAX_FORMAT_WIDTH + 1}"
@@ -466,31 +465,38 @@ class TestWebTableDecoding:
     # One long string the cells repeat: small on disk, large once each cell is copied.
     # openpyxl reads at most Excel's 32,767 characters of a cell.
     TEXT = "x" * 30_000
-    ROWS = MAX_DECODED_BYTES // len(TEXT) + 10
+
+    @pytest.fixture(autouse=True)
+    def web_decoder(self):
+        pytest.importorskip("httpx")
+        from panel_flowdash.web_tables.extract import MAX_DECODED_BYTES, _download
+
+        self.rows = MAX_DECODED_BYTES // len(self.TEXT) + 10
+        self.download = _download
 
     def test_an_xlsx_whose_shared_strings_expand_past_the_budget_is_refused(self):
-        data = _repeating_workbook(self.TEXT, self.ROWS)
+        data = _repeating_workbook(self.TEXT, self.rows)
         assert len(data) < 100_000
         with pytest.raises(ValueError, match="Workbook too large"):
-            _download("xlsx", data)
+            self.download("xlsx", data)
 
     def test_an_xlsx_within_the_budget_is_read(self):
-        frame = _download("xlsx", _repeating_workbook(self.TEXT, 10))
+        frame = self.download("xlsx", _repeating_workbook(self.TEXT, 10))
         assert frame.shape == (10, 1)
         assert frame["name"].iloc[0] == self.TEXT
 
     def test_a_parquet_whose_dictionary_expands_past_the_budget_is_refused(self):
         data = io.BytesIO()
-        pd.DataFrame({"name": [self.TEXT] * self.ROWS}).to_parquet(data, index=False)
+        pd.DataFrame({"name": [self.TEXT] * self.rows}).to_parquet(data, index=False)
         assert len(data.getvalue()) < 1_000_000
         with pytest.raises(ValueError, match="Parquet file too large"):
-            _download("parquet", data.getvalue())
+            self.download("parquet", data.getvalue())
 
     def test_a_parquet_within_the_budget_is_read_in_full(self):
         data = io.BytesIO()
         frame = pd.DataFrame({"n": range(5000), "name": ["a", "b"] * 2500})
         frame.to_parquet(data, index=False)
-        pd.testing.assert_frame_equal(_download("parquet", data.getvalue()), frame)
+        pd.testing.assert_frame_equal(self.download("parquet", data.getvalue()), frame)
 
     def test_a_parquet_whose_dictionary_columns_expand_past_the_budget_is_refused_unread(
         self, monkeypatch
@@ -504,7 +510,7 @@ class TestWebTableDecoding:
         data = _parquet(pa.table({f"c{i}": entries for i in range(10)}), store_schema=False)
         reads = _row_group_reads(monkeypatch)
         with pytest.raises(ValueError, match="Parquet file too large"):
-            _download("parquet", data)
+            self.download("parquet", data)
         # The ten columns decode to 300 MB; read as dictionaries they hold a few hundred KB.
         assert reads and max(reads) < 50_000_000
 
@@ -520,7 +526,7 @@ class TestWebTableDecoding:
         assert len(data) < 100_000
         reads = _row_group_reads(monkeypatch)
         with pytest.raises(ValueError, match="Parquet file too large"):
-            _download("parquet", data)
+            self.download("parquet", data)
         assert reads and max(reads) < 50_000_000
 
     @pytest.mark.parametrize("kind", ["string_view", "binary_view"])
@@ -528,7 +534,7 @@ class TestWebTableDecoding:
         import pyarrow as pa
 
         values = ["a", None] if kind == "string_view" else [b"a", None]
-        frame = _download(
+        frame = self.download(
             "parquet", _parquet(pa.table({"v": pa.array(values, getattr(pa, kind)())}))
         )
         assert _missing_as_none(frame["v"]) == values
@@ -548,25 +554,25 @@ class TestWebTableDecoding:
 
         monkeypatch.setattr(pq.ParquetFile, "read_row_group", read_row_group)
         with pytest.raises(ValueError, match="Parquet file too large"):
-            _download("parquet", data)
+            self.download("parquet", data)
 
     def test_a_parquet_with_a_small_fixed_size_binary_column_is_read(self):
         import pyarrow as pa
 
         data = _parquet(pa.table({"id": pa.array([b"ab", b"cd"], pa.binary(2))}))
-        assert _download("parquet", data)["id"].tolist() == [b"ab", b"cd"]
+        assert self.download("parquet", data)["id"].tolist() == [b"ab", b"cd"]
 
     def test_a_parquet_with_too_many_columns_is_refused(self):
         import pyarrow as pa
 
         with pytest.raises(ValueError, match="Parquet file too large"):
-            _download("parquet", _parquet(pa.table({f"c{i}": [1] for i in range(257)})))
+            self.download("parquet", _parquet(pa.table({f"c{i}": [1] for i in range(257)})))
 
     def test_a_parquet_with_nested_columns_is_refused(self):
         import pyarrow as pa
 
         with pytest.raises(ValueError, match="flat Parquet table"):
-            _download("parquet", _parquet(pa.table({"values": [[1, 2]]})))
+            self.download("parquet", _parquet(pa.table({"values": [[1, 2]]})))
 
     def test_a_parquet_with_text_and_categories_reads_as_plain_columns(self):
         import pyarrow as pa
@@ -575,7 +581,7 @@ class TestWebTableDecoding:
             {"n": [1, 2, 3], "name": ["a", None, "c"], "kind": pd.Categorical(["p", "q", "p"])}
         )
         data = _parquet(pa.Table.from_pandas(frame, preserve_index=False), row_group_size=2)
-        result = _download("parquet", data)
+        result = self.download("parquet", data)
         assert _missing_as_none(result["name"]) == ["a", None, "c"]
         assert result["kind"].tolist() == ["p", "q", "p"]
         assert not isinstance(result["kind"].dtype, pd.CategoricalDtype)
@@ -588,16 +594,16 @@ class TestWebTableDecoding:
         with zipfile.ZipFile(data, "w", method) as archive:
             archive.writestr("xl/workbook.xml", "x" * 1000)
         with pytest.raises(ValueError, match="Invalid workbook"):
-            _download("xlsx", data.getvalue())
+            self.download("xlsx", data.getvalue())
 
     def test_a_file_that_is_no_zip_is_an_invalid_workbook(self):
         with pytest.raises(ValueError, match="Invalid workbook"):
-            _download("xlsx", b"not a workbook")
+            self.download("xlsx", b"not a workbook")
 
     def test_an_empty_parquet_is_read(self):
         data = io.BytesIO()
         pd.DataFrame({"n": pd.Series([], dtype="int64")}).to_parquet(data, index=False)
-        assert list(_download("parquet", data.getvalue()).columns) == ["n"]
+        assert list(self.download("parquet", data.getvalue()).columns) == ["n"]
 
 
 class TestDashboardFiles:

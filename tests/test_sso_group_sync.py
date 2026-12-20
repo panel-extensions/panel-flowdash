@@ -829,7 +829,9 @@ class TestEntraGroupOverage:
                 return
 
         server = http.server.HTTPServer(("127.0.0.1", 0), _RedirectHandler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+        )
         thread.start()
         try:
             with pytest.raises(urllib.error.HTTPError) as exc_info:
