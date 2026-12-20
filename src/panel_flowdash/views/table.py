@@ -70,7 +70,10 @@ DIRECTIONS = ("asc", "desc")
 MAX_PAGE_SIZE = 10_000
 
 OPTIONS = {
-    "page_size": "rows per page; without it the table scrolls, and Panel pages more than 200 rows itself",
+    "page_size": (
+        f"rows per page, at most {MAX_PAGE_SIZE:,}; without it the table scrolls, and Panel "
+        "pages more than 200 rows itself"
+    ),
     "show_index": "whether to show the index column (default false)",
     "layout": f"how columns are sized: {', '.join(TABULATOR_LAYOUTS)}",
     "header_filters": "whether each column header has a filter",
@@ -282,8 +285,8 @@ TABLE_SETTINGS: list[SpecSetting] = [
         widget="integer",
         group="Table",
         doc=(
-            "Show the rows in pages of this many. Left empty, the table scrolls "
-            "in its tile, and Panel pages more than 200 rows by itself."
+            f"Show the rows in pages of this many, at most {MAX_PAGE_SIZE:,}. Left empty, the "
+            "table scrolls in its tile, and Panel pages more than 200 rows by itself."
         ),
     ),
     SpecSetting(
@@ -414,6 +417,11 @@ def _page(q, page, size, order, filters):
     return NarwhalsQueryable(relation).to_frame(), count, page
 
 
+def _page_size(size: t.Any, row_limit: int) -> int:
+    size = size if _is_int(size) and size >= 1 else 25
+    return min(size, MAX_PAGE_SIZE, row_limit)
+
+
 class _PagedTable(pn.widgets.Tabulator):
     """Tabulator with a server-side count and an already paged value."""
 
@@ -467,7 +475,7 @@ class Table(SpecView):
             or not filtered_q.frame.implementation.is_duckdb()
         ):
             return super()._resolve_view(checked_spec, filtered_q, schema)
-        size = min(checked_spec.get("page_size") or 25, self.row_limit)
+        size = _page_size(checked_spec.get("page_size"), self.row_limit)
         order = self._sort_order(checked_spec)
         cols = self._needed_columns(checked_spec, schema)
         source = filtered_q.select(cols) if cols else filtered_q
@@ -505,7 +513,8 @@ class Table(SpecView):
         cols = self._needed_columns(self._last_spec, q.schema())
         source = q.select(cols) if cols else q
         page = table.page if events and events[0].name == "page" else 1
-        size = min(table.page_size or 25, self.row_limit)
+        # The browser may set the table's page size, so it is bounded here too.
+        size = _page_size(table.page_size, self.row_limit)
         order = [(s["field"], s["dir"] == "desc") for s in table.sorters]
         filters = table.filters
 

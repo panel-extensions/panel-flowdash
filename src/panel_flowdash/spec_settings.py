@@ -37,6 +37,8 @@ from ruamel.yaml import YAML, YAMLError
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.scalarbool import ScalarBoolean
 
+from panel_flowdash.project import MAX_ALIASED_CHARS, MAX_ALIASED_VALUES, MAX_DEPTH
+
 Path = tuple[str, ...]
 
 #: The controls a setting can ask for.
@@ -485,12 +487,6 @@ def _as_json(spec: t.Any) -> t.Any:
     return json.loads(json.dumps(spec, ensure_ascii=False, default=str))
 
 
-#: How many values a spec's aliases may repeat in all, and how deeply it may nest, so a
-#: few lines of anchors cannot expand into millions of values.
-MAX_ALIASED_VALUES = 100_000
-MAX_DEPTH = 100
-
-
 def _plain(value: t.Any) -> t.Any:
     """Return what YAML read as plain JSON values: dicts, lists, strings, numbers, booleans and None.
 
@@ -500,25 +496,32 @@ def _plain(value: t.Any) -> t.Any:
     Raises
     ------
     SpecTextError
-        If the spec nests deeper than ``MAX_DEPTH`` or its aliases repeat more
-        than ``MAX_ALIASED_VALUES`` values.
+        If the spec nests deeper than ``MAX_DEPTH``, or its aliases repeat more
+        than ``MAX_ALIASED_VALUES`` values or ``MAX_ALIASED_CHARS`` characters.
     """
     seen: set[int] = set()
     repeated = 0
+    chars = 0
 
     def plain(value: t.Any, depth: int, shared: bool) -> t.Any:
-        nonlocal repeated
+        nonlocal repeated, chars
         if depth > MAX_DEPTH:
             raise SpecTextError(f"The spec is nested deeper than {MAX_DEPTH} levels.")
-        if isinstance(value, (dict, list)):
-            # A mapping or list YAML read once is reached again only through an alias.
+        if isinstance(value, (dict, list, str)):
+            # A mapping, list or text YAML read once is reached again only through an alias.
             shared = shared or id(value) in seen
             seen.add(id(value))
         if shared:
             repeated += 1
+            if isinstance(value, str):
+                chars += len(value)
             if repeated > MAX_ALIASED_VALUES:
                 raise SpecTextError(
                     f"The spec's aliases repeat more than {MAX_ALIASED_VALUES:,} values."
+                )
+            if chars > MAX_ALIASED_CHARS:
+                raise SpecTextError(
+                    f"The spec's aliases repeat more than {MAX_ALIASED_CHARS:,} characters."
                 )
         if isinstance(value, dict):
             return {str(k): plain(v, depth + 1, shared) for k, v in value.items()}

@@ -7,7 +7,7 @@ import re
 from io import BytesIO, StringIO
 from posixpath import basename
 from urllib.parse import urljoin, urlsplit
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
 
 import pandas as pd
 from lxml import etree, html
@@ -18,7 +18,6 @@ MAX_CELLS = 250_000
 # Cells may repeat one long string (an XLSX shared string, a Parquet dictionary entry), which
 # costs nothing until each cell is copied, so the text they decode to is bounded on its own.
 MAX_DECODED_BYTES = 4 * MAX_BYTES
-_PARQUET_BATCH_ROWS = 1024
 
 
 def _text(nodes):
@@ -96,9 +95,17 @@ def _download(kind, body):
             raise ValueError("Expected flat JSON records or columns")
         return pd.DataFrame(rows)
     if kind == "xlsx":
-        with ZipFile(BytesIO(body)) as archive:
-            if sum(item.file_size for item in archive.infolist()) > 4 * MAX_BYTES:
-                raise ValueError("Workbook too large")
+        try:
+            with ZipFile(BytesIO(body)) as archive:
+                members = archive.infolist()
+        except BadZipFile as exc:
+            raise ValueError("Invalid workbook") from exc
+        # A workbook only stores or deflates its parts; Python's zipfile stops those at the
+        # size a member declares, but decompresses others past it.
+        if any(item.compress_type not in (ZIP_STORED, ZIP_DEFLATED) for item in members):
+            raise ValueError("Invalid workbook")
+        if sum(item.file_size for item in members) > 4 * MAX_BYTES:
+            raise ValueError("Workbook too large")
         from openpyxl import load_workbook
         from openpyxl.utils.exceptions import InvalidFileException
 
@@ -134,21 +141,63 @@ def _download(kind, body):
     file = pq.ParquetFile(BytesIO(body), arrow_extensions_enabled=False)
     meta = file.metadata
     if (
-        meta.num_rows * meta.num_columns > MAX_CELLS
+        meta.num_columns > 256
+        or meta.num_rows * meta.num_columns > MAX_CELLS
         or sum(meta.row_group(i).total_byte_size for i in range(meta.num_row_groups))
         > 4 * MAX_BYTES
     ):
         raise ValueError("Parquet file too large")
-    # The footer's sizes are the file's own claims, so count what the batches decode to.
-    batches = []
+    schema = file.schema_arrow
+    if any(pa.types.is_nested(field.type) for field in schema):
+        raise ValueError("Expected a flat Parquet table")
+    # The footer's sizes are the file's own claims, and a dictionary-encoded column decodes
+    # every cell to a copy of its entry, so text is read as dictionaries and what it would
+    # decode to is counted before it is.
+    text = [field.name for field in schema if _is_text(field.type)]
+    file = pq.ParquetFile(BytesIO(body), arrow_extensions_enabled=False, read_dictionary=text)
+    groups = []
     decoded = 0
-    for batch in file.iter_batches(batch_size=_PARQUET_BATCH_ROWS):
-        decoded += batch.nbytes
+    for i in range(meta.num_row_groups):
+        group = file.read_row_group(i, use_threads=False)
+        decoded += sum(_decoded_size(chunk) for column in group.columns for chunk in column.chunks)
         if decoded > MAX_DECODED_BYTES:
             raise ValueError("Parquet file too large")
-        batches.append(batch)
-    table = pa.Table.from_batches(batches, schema=file.schema_arrow)
+        groups.append(group)
+    if not groups:
+        return schema.empty_table().to_pandas(ignore_metadata=True)
+    table = pa.concat_tables(groups)
+    table = table.cast(
+        pa.schema([field.with_type(_decoded_type(field.type)) for field in table.schema])
+    )
     return table.to_pandas(ignore_metadata=True)
+
+
+def _is_text(type_):
+    import pyarrow as pa
+
+    return (
+        pa.types.is_string(type_)
+        or pa.types.is_large_string(type_)
+        or pa.types.is_binary(type_)
+        or pa.types.is_large_binary(type_)
+    )
+
+
+def _decoded_type(type_):
+    import pyarrow as pa
+
+    return type_.value_type if pa.types.is_dictionary(type_) else type_
+
+
+def _decoded_size(chunk):
+    """Return the bytes *chunk* holds once a dictionary column is decoded."""
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    if not pa.types.is_dictionary(chunk.type):
+        return chunk.nbytes
+    lengths = pc.binary_length(chunk.dictionary).take(chunk.indices)
+    return (pc.sum(lengths).as_py() or 0) + chunk.indices.nbytes + 8 * len(chunk)
 
 
 def _table(table):

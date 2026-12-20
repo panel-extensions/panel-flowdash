@@ -908,7 +908,10 @@ class FaviconTools(Viewer):
         if not content or self._directory is None:
             return
         if isinstance(content, str):
-            content = base64.b64decode(content.split(",", 1)[-1])
+            # Base64 holds three bytes in four characters; an oversize upload is not decoded.
+            content = content.split(",", 1)[-1]
+            if len(content) <= (MAX_ICON_BYTES + 2) // 3 * 4:
+                content = base64.b64decode(content)
         if len(content) > MAX_ICON_BYTES:
             self._say(f"{name} is larger than {MAX_ICON_BYTES // 1024**2} MB.")
             return

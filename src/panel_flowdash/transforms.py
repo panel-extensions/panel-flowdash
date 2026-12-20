@@ -439,15 +439,25 @@ def format_spec_bound_problem(spec: str) -> str | None:
     match = _STANDARD_SPEC.match(spec)
     if match is None:
         return None
-    width, precision = match["width"], match["precision"]
-    if width and int(width) > MAX_FORMAT_WIDTH:
-        return f"Format spec width {int(width)} exceeds the maximum of {MAX_FORMAT_WIDTH}."
-    if precision and int(precision) > MAX_FORMAT_PRECISION:
+    if _exceeds(match["width"], MAX_FORMAT_WIDTH):
+        return f"Format spec width {_number(match['width'])} exceeds the maximum of {MAX_FORMAT_WIDTH}."
+    if _exceeds(match["precision"], MAX_FORMAT_PRECISION):
         return (
-            f"Format spec precision {int(precision)} exceeds the maximum of "
+            f"Format spec precision {_number(match['precision'])} exceeds the maximum of "
             f"{MAX_FORMAT_PRECISION}."
         )
     return None
+
+
+def _exceeds(digits: str | None, limit: int) -> bool:
+    # Python refuses to read more than 4,300 digits as a number, so compare lengths first.
+    digits = (digits or "").lstrip("0")
+    return len(digits) > len(str(limit)) or (bool(digits) and int(digits) > limit)
+
+
+def _number(digits: str) -> str:
+    digits = digits.lstrip("0") or "0"
+    return digits if len(digits) <= 20 else f"of {len(digits):,} digits"
 
 
 class FormatSpec(param.String):

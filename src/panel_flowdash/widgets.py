@@ -946,7 +946,7 @@ def _css_color(color) -> str | None:
 def _format_number(value: float, spec: str) -> str:
     # A stored spec comes from a dashboard file, so one that asks for more padding or digits
     # than a format may falls back to the default rather than allocating it.
-    if spec and format_spec_bound_problem(spec) is None:
+    if spec and isinstance(spec, str) and format_spec_bound_problem(spec) is None:
         try:
             return format(value, spec)
         except (TypeError, ValueError):

@@ -345,6 +345,20 @@ class TestAdmin:
         assert "larger than" in tools._message.object
         assert not (tmp_path / "favicon.png").exists()
 
+    def test_an_oversize_base64_upload_is_refused_before_it_is_decoded(
+        self, tmp_path, sections, monkeypatch
+    ):
+        from panel_flowdash.admin import sections as admin_sections
+
+        form = _theme(_app(tmp_path))
+        tools = _find_tools(form)
+        monkeypatch.setattr(admin_sections, "MAX_ICON_BYTES", 30)
+        monkeypatch.setattr(admin_sections.base64, "b64decode", lambda *a: pytest.fail("decoded"))
+        tools._upload.filename = "mine.png"
+        tools._upload.value = "data:image/png;base64," + "A" * 44
+        assert "larger than" in tools._message.object
+        assert not (tmp_path / "favicon.png").exists()
+
     @pytest.mark.skipif(os.name == "nt", reason="symbolic links need privileges")
     def test_an_upload_is_not_written_through_a_symbolic_link(self, tmp_path, sections):
         outside = tmp_path.parent / f"{tmp_path.name}-outside.png"

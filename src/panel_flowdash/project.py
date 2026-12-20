@@ -37,8 +37,9 @@ from pathlib import Path
 from typing import Any
 
 from ruamel.yaml import YAML
+from ruamel.yaml.constructor import ConstructorError
 from ruamel.yaml.error import YAMLError
-from ruamel.yaml.nodes import MappingNode, Node, SequenceNode
+from ruamel.yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 from ruamel.yaml.scalarstring import DoubleQuotedScalarString
 
 from panel_flowdash.value_text import error_text
@@ -511,34 +512,90 @@ def _mark(node: Node) -> tuple[int, int]:
     return node.start_mark.line + 1, node.start_mark.column + 1
 
 
-#: How many values a project file's aliases may repeat in all, and how deeply it may nest,
-#: so a few lines of anchors cannot expand into millions of values.
+#: How many values a YAML file's aliases and merge keys may repeat in all, how many
+#: characters of text they may repeat, and how deeply the file may nest, so a few lines of
+#: anchors cannot expand into millions of values or gigabytes of text.
 MAX_ALIASED_VALUES = 100_000
+MAX_ALIASED_CHARS = 4_000_000
 MAX_DEPTH = 100
+
+_MERGE_TAG = "tag:yaml.org,2002:merge"
 
 
 class _Budget:
-    """The nodes a project file was read from so far, and how many an alias repeated."""
+    """The nodes a project file was read from so far, and how much its aliases repeated."""
 
     def __init__(self, source: str | None):
         self.source = source
         self.seen: set[int] = set()
         self.repeated = 0
+        self.chars = 0
+
+    def _refuse(self, message: str, node: Node):
+        raise ProjectError([Problem(message, self.source, *_mark(node))])
+
+    def check_depth(self, node: Node, depth: int):
+        if depth > MAX_DEPTH:
+            self._refuse(f"Nested deeper than {MAX_DEPTH} levels.", node)
+
+    def repeat(self, node: Node, values: int = 1, chars: int = 0):
+        """Count *values* and *chars* an alias or merge key repeats at *node*."""
+        self.repeated += values
+        self.chars += chars
+        if self.repeated > MAX_ALIASED_VALUES:
+            self._refuse(f"Aliases repeat more than {MAX_ALIASED_VALUES:,} values.", node)
+        if self.chars > MAX_ALIASED_CHARS:
+            self._refuse(f"Aliases repeat more than {MAX_ALIASED_CHARS:,} characters.", node)
 
     def visit(self, node: Node, depth: int, shared: bool) -> bool:
         """Count *node*; return whether it is reached again, through an alias."""
-        if depth > MAX_DEPTH:
-            raise ProjectError(
-                [Problem(f"Nested deeper than {MAX_DEPTH} levels.", self.source, *_mark(node))]
-            )
+        self.check_depth(node, depth)
         shared = shared or id(node) in self.seen
         self.seen.add(id(node))
         if shared:
-            self.repeated += 1
-            if self.repeated > MAX_ALIASED_VALUES:
-                message = f"Aliases repeat more than {MAX_ALIASED_VALUES:,} values."
-                raise ProjectError([Problem(message, self.source, *_mark(node))])
+            text = node.value if isinstance(node, ScalarNode) else ""
+            self.repeat(node, 1, len(text) if isinstance(text, str) else 0)
         return shared
+
+
+def _flatten(node: MappingNode, budget: _Budget, depth: int = 0):
+    """Merge the mappings *node*'s ``<<`` key names into it, as ruamel's ``flatten_mapping`` does.
+
+    ruamel copies every merged entry with no limit, so a chain of merge keys
+    expands exponentially; here each copied entry counts against *budget*.
+    """
+    budget.check_depth(node, depth)
+    merged: list = []
+    own: list = []
+    found_merge = False
+    for key_node, value_node in node.value:
+        if key_node.tag != _MERGE_TAG:
+            if key_node.tag == "tag:yaml.org,2002:value":
+                key_node.tag = "tag:yaml.org,2002:str"
+            own.append((key_node, value_node))
+            continue
+        if found_merge:
+            raise ConstructorError(
+                "while constructing a mapping",
+                node.start_mark,
+                'found duplicate merge key "<<"',
+                key_node.start_mark,
+            )
+        found_merge = True
+        sources = value_node.value if isinstance(value_node, SequenceNode) else [value_node]
+        for source in reversed(sources):
+            if not isinstance(source, MappingNode):
+                raise ConstructorError(
+                    "while constructing a mapping",
+                    node.start_mark,
+                    f"expected a mapping or list of mappings for merging, but found {source.id}",
+                    source.start_mark,
+                )
+            _flatten(source, budget, depth + 1)
+            budget.repeat(node, len(source.value))
+            merged.extend(source.value)
+    if found_merge:
+        node.value = merged + own
 
 
 def _build(
@@ -556,10 +613,15 @@ def _build(
     positions[path] = _mark(node)
     constructor = yaml.constructor
     if isinstance(node, MappingNode):
-        constructor.flatten_mapping(node)
+        _flatten(node, budget)
         result: dict[Any, Any] = {}
         for key_node, value_node in node.value:
-            key = constructor.construct_object(key_node, deep=True)
+            # A mapping or list key is never text, and ruamel would build it without a budget.
+            key = (
+                constructor.construct_object(key_node, deep=True)
+                if isinstance(key_node, ScalarNode)
+                else None
+            )
             if key is None or not isinstance(key, (str, int, float, bool)):
                 problems.append(_problem("Keys must be text.", source, *_mark(key_node), path))
                 continue

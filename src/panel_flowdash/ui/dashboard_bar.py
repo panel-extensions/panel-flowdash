@@ -1487,12 +1487,24 @@ class DashboardBar(Viewer):
             if not event.new:
                 return
             close_dialog()
+            name = chooser.filename or "dashboard.json"
             content = event.new
+            # The size limit is the browser's alone, so an oversize file is refused before
+            # it is decoded; base64 holds three bytes in four characters.
             if isinstance(content, str):
-                content = base64.b64decode(content.split(",", 1)[-1])
-            self.editor._on_files_dropped(
-                [{"name": chooser.filename or "dashboard.json", "content": content.decode()}]
-            )
+                content = content.split(",", 1)[-1]
+                if len(content) > (MAX_DASHBOARD_FILE_BYTES + 2) // 3 * 4:
+                    content = None
+                else:
+                    content = base64.b64decode(content)
+            if content is None or len(content) > MAX_DASHBOARD_FILE_BYTES:
+                self.editor._notify(
+                    "error",
+                    f"Could not load {name}: larger than {MAX_DASHBOARD_FILE_BYTES // 1_000_000} MB.",
+                    duration=5000,
+                )
+                return
+            self.editor._on_files_dropped([{"name": name, "content": content}])
 
         chooser.param.watch(_on_file, "value")
         open_dialog(

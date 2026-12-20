@@ -374,7 +374,7 @@ class Grid(ChartView):
         cmap = spec.get("cmap") or "viridis"
         colorbar = bool(spec.get("colorbar", True))
         title = spec.get("title") or str(da.attrs.get("long_name") or var)
-        max_cells = min(int(spec.get("max_cells") or DEFAULT_MAX_CELLS), MAX_GRID_CELLS)
+        max_cells = max(1, min(int(spec.get("max_cells") or DEFAULT_MAX_CELLS), MAX_GRID_CELLS))
 
         y_vals = None
         if y and y in da.dims and x and x in da.dims and kind != "line":

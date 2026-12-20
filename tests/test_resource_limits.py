@@ -1,27 +1,37 @@
 """Limits that keep one person's dashboard, upload or download from exhausting the shared server."""
 
+import asyncio
+import base64
 import io
 import json
 import re
 import sys
 import threading
 import time
+import types
 import zipfile
 
 import pandas as pd
 import pytest
 
 from panel_flowdash.agent.yaml_format import MAX_EXPORT_SIZE, read_dashboard_text
+from panel_flowdash.asset_store import MAX_DASHBOARD_FILE_BYTES
 from panel_flowdash.export import pdf
 from panel_flowdash.export.build import ExportUnavailable
 from panel_flowdash.favicon import MAX_ICON_BYTES, write_icon
-from panel_flowdash.project import MAX_ALIASED_VALUES, ProjectError, parse_project_data
+from panel_flowdash.project import (
+    MAX_ALIASED_CHARS,
+    MAX_ALIASED_VALUES,
+    ProjectError,
+    parse_project_data,
+)
 from panel_flowdash.spec_settings import SpecTextError, parse_spec_yaml
 from panel_flowdash.transforms import MAX_FORMAT_PRECISION, MAX_FORMAT_WIDTH
 from panel_flowdash.ui.number_widgets import format_example, format_problem
+from panel_flowdash.views import grid as grid_module
 from panel_flowdash.views.base import MAX_ROW_LIMIT
-from panel_flowdash.views.grid import MAX_GRID_CELLS, check_grid
-from panel_flowdash.views.table import MAX_PAGE_SIZE, Table, check_table
+from panel_flowdash.views.grid import MAX_GRID_CELLS, Grid, check_grid
+from panel_flowdash.views.table import MAX_PAGE_SIZE, Table, _page_size, check_table
 from panel_flowdash.web_tables.extract import MAX_DECODED_BYTES, _download
 from panel_flowdash.widgets import _format_number, check_kpi
 
@@ -35,6 +45,34 @@ def _laughs(levels: int, fanout: int = 10) -> str:
     for i in range(1, levels + 1):
         lines.append(f"a{i}: &a{i} [{', '.join([f'*a{i - 1}'] * fanout)}]")
     return "\n".join(lines) + "\n"
+
+
+def _merge_chain(levels: int, fanout: int = 10) -> list[str]:
+    """Anchored mappings whose merge keys copy ``10 * fanout ** levels`` entries in all."""
+    chain = ["&a0 {" + ", ".join(f"k{i}: {i}" for i in range(10)) + "}"]
+    for i in range(1, levels + 1):
+        chain.append(f"&a{i} {{<<: [{', '.join([f'*a{i - 1}'] * fanout)}]}}")
+    return chain
+
+
+def _merges(levels: int) -> str:
+    return "".join(f"a{i}: {mapping}\n" for i, mapping in enumerate(_merge_chain(levels)))
+
+
+def _repeated_text(levels: int, size: int = 50_000) -> str:
+    """YAML whose aliases repeat one long string ``10 ** levels`` times."""
+    text = f's: &s "{"x" * size}"\nl1: &l1 [{", ".join(["*s"] * 10)}]\n'
+    for i in range(2, levels + 1):
+        text += f"l{i}: &l{i} [{', '.join([f'*l{i - 1}'] * 10)}]\n"
+    return text
+
+
+def _parquet(table, **options) -> bytes:
+    import pyarrow.parquet as pq
+
+    data = io.BytesIO()
+    pq.write_table(table, data, **options)
+    return data.getvalue()
 
 
 def _repeating_workbook(text: str, rows: int) -> bytes:
@@ -97,6 +135,20 @@ class TestKPIFormat:
         assert any("exceeds the maximum" in problem for problem in check_kpi({"format": spec}, {}))
 
 
+class TestFormatSpecDigits:
+    @pytest.mark.parametrize("spec", ["9" * 5000 + "f", "." + "9" * 5000 + "f"])
+    def test_a_spec_with_more_digits_than_python_reads_is_refused(self, spec):
+        assert "exceeds the maximum" in format_problem(spec)
+        assert "5,000 digits" in format_problem(spec)
+        assert _format_number(1234.5, spec) == "1,234.50"
+
+    def test_leading_zeros_do_not_count_against_the_bounds(self):
+        assert format_problem("0" * 5000 + "5.1f") is None
+
+    def test_a_spec_that_is_not_text_falls_back_to_the_default_format(self):
+        assert _format_number(1234.5, 123) == "1,234.50"
+
+
 class TestYAMLAliases:
     def test_a_spec_whose_aliases_expand_past_the_budget_is_refused(self):
         with pytest.raises(SpecTextError, match="aliases repeat more than"):
@@ -129,6 +181,47 @@ class TestYAMLAliases:
         assert data["settings"] == {"theme": "dark", "title": "Wind"}
         assert data["other"] == {"theme": "dark"}
         assert positions[("other",)] == (3, 1)
+
+    def test_a_project_file_whose_merge_keys_expand_past_the_budget_is_refused(self):
+        start = time.monotonic()
+        with pytest.raises(ProjectError, match="Aliases repeat more than"):
+            parse_project_data(_merges(7), "flowdash.yaml")
+        assert time.monotonic() - start < 5
+
+    def test_a_merge_key_that_merges_itself_is_refused(self):
+        with pytest.raises(ProjectError, match="Nested deeper"):
+            parse_project_data("a: &a {<<: *a}\n", "flowdash.yaml")
+
+    def test_a_mapping_key_is_refused_without_being_built(self):
+        # The merge keys sit in the key alone, which no other value reaches.
+        start = time.monotonic()
+        with pytest.raises(ProjectError, match="Keys must be text"):
+            parse_project_data(f"? [{', '.join(_merge_chain(7))}]\n: 1\n", "flowdash.yaml")
+        assert time.monotonic() - start < 5
+
+    def test_a_spec_whose_merge_keys_chain_is_read_without_copying(self):
+        spec, _ = parse_spec_yaml(_merges(7))
+        assert spec["a7"] == {f"k{i}": i for i in range(10)}
+
+    @pytest.mark.parametrize("levels", [1, 4])
+    def test_a_spec_whose_aliases_repeat_too_much_text_is_refused(self, levels):
+        text = _repeated_text(levels, size=MAX_ALIASED_CHARS // 10**levels + 1)
+        with pytest.raises(SpecTextError, match="characters"):
+            parse_spec_yaml(text)
+
+    def test_a_project_file_whose_aliases_repeat_too_much_text_is_refused(self):
+        with pytest.raises(ProjectError, match="characters"):
+            parse_project_data(_repeated_text(4), "flowdash.yaml")
+
+    def test_aliased_text_within_the_budget_is_read(self):
+        spec, _ = parse_spec_yaml(_repeated_text(1, size=1000))
+        assert spec["l1"] == ["x" * 1000] * 10
+        data, _ = parse_project_data(_repeated_text(1, size=1000))
+        assert data["l1"] == ["x" * 1000] * 10
+
+    def test_a_spec_whose_alias_refers_to_itself_does_not_expand(self):
+        # ruamel's round-trip reader breaks the cycle while it reads, before the budget runs.
+        assert parse_spec_yaml("a: &a [*a]\n")[0] == {"a": [None]}
 
     def test_the_budget_counts_only_repeated_values(self):
         lines = "\n".join(f"k{i}: {i}" for i in range(MAX_ALIASED_VALUES + 10))
@@ -166,6 +259,58 @@ class TestWebTableDecoding:
         frame.to_parquet(data, index=False)
         pd.testing.assert_frame_equal(_download("parquet", data.getvalue()), frame)
 
+    def test_a_parquet_whose_dictionary_columns_expand_past_the_budget_is_refused_unread(self):
+        import pyarrow as pa
+
+        entries = pa.DictionaryArray.from_arrays(
+            pa.array([0] * 1024, pa.int32()), pa.array([self.TEXT])
+        )
+        data = _parquet(pa.table({f"c{i}": entries for i in range(10)}))
+        pool = pa.default_memory_pool()
+        before = pool.bytes_allocated()
+        with pytest.raises(ValueError, match="Parquet file too large"):
+            _download("parquet", data)
+        # The ten columns decode to 300 MB; read as dictionaries they hold a few hundred KB.
+        assert pool.bytes_allocated() - before < 50_000_000
+
+    def test_a_parquet_with_too_many_columns_is_refused(self):
+        import pyarrow as pa
+
+        with pytest.raises(ValueError, match="Parquet file too large"):
+            _download("parquet", _parquet(pa.table({f"c{i}": [1] for i in range(257)})))
+
+    def test_a_parquet_with_nested_columns_is_refused(self):
+        import pyarrow as pa
+
+        with pytest.raises(ValueError, match="flat Parquet table"):
+            _download("parquet", _parquet(pa.table({"values": [[1, 2]]})))
+
+    def test_a_parquet_with_text_and_categories_reads_as_plain_columns(self):
+        import pyarrow as pa
+
+        frame = pd.DataFrame(
+            {"n": [1, 2, 3], "name": ["a", None, "c"], "kind": pd.Categorical(["p", "q", "p"])}
+        )
+        data = _parquet(pa.Table.from_pandas(frame, preserve_index=False), row_group_size=2)
+        result = _download("parquet", data)
+        assert result["name"].tolist() == ["a", None, "c"]
+        assert result["kind"].tolist() == ["p", "q", "p"]
+        assert not isinstance(result["kind"].dtype, pd.CategoricalDtype)
+
+    @pytest.mark.parametrize(
+        "method", [zipfile.ZIP_LZMA, zipfile.ZIP_BZIP2], ids=["lzma", "bzip2"]
+    )
+    def test_an_xlsx_with_parts_compressed_another_way_is_refused(self, method):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w", method) as archive:
+            archive.writestr("xl/workbook.xml", "x" * 1000)
+        with pytest.raises(ValueError, match="Invalid workbook"):
+            _download("xlsx", data.getvalue())
+
+    def test_a_file_that_is_no_zip_is_an_invalid_workbook(self):
+        with pytest.raises(ValueError, match="Invalid workbook"):
+            _download("xlsx", b"not a workbook")
+
     def test_an_empty_parquet_is_read(self):
         data = io.BytesIO()
         pd.DataFrame({"n": pd.Series([], dtype="int64")}).to_parquet(data, index=False)
@@ -187,6 +332,58 @@ class TestDashboardFiles:
         assert (
             read_dashboard_text(json.dumps({"items": [], "pad": "x" * 2_000_000}))["items"] == []
         )
+
+
+class TestDashboardUploads:
+    @pytest.fixture
+    def chooser(self, monkeypatch):
+        from panel_flowdash import FlowDash
+        from panel_flowdash.ui import dashboard_bar
+
+        editor = FlowDash({}, notifications=False)
+        dropped, notes, dialogs = [], [], []
+        monkeypatch.setattr(dashboard_bar, "open_dialog", lambda *args, **kw: dialogs.append(args))
+        monkeypatch.setattr(dashboard_bar, "close_dialog", lambda: None)
+        monkeypatch.setattr(editor, "_on_files_dropped", dropped.append)
+        monkeypatch.setattr(editor, "_notify", lambda *args, **kw: notes.append(args))
+        editor._dashboard_bar.open_import()
+        chooser = next(obj for obj in dialogs[0][1].objects if hasattr(obj, "max_file_size"))
+        return chooser, dropped, notes
+
+    def test_the_chooser_limits_the_file_size(self, chooser):
+        assert chooser[0].max_file_size == MAX_DASHBOARD_FILE_BYTES
+
+    def test_a_file_is_passed_on_as_bytes(self, chooser):
+        chooser, dropped, notes = chooser
+        chooser.filename = "board.json"
+        chooser.value = base64.b64encode(b'{"items": []}').decode()
+        assert dropped == [[{"name": "board.json", "content": b'{"items": []}'}]]
+        assert notes == []
+
+    def test_an_oversize_file_is_refused_before_it_is_decoded(self, chooser, monkeypatch):
+        from panel_flowdash.ui import dashboard_bar
+
+        chooser, dropped, notes = chooser
+        monkeypatch.setattr(dashboard_bar.base64, "b64decode", lambda *a: pytest.fail("decoded"))
+        chooser.value = "data:application/json;base64," + "A" * (MAX_DASHBOARD_FILE_BYTES * 2)
+        assert dropped == []
+        assert "larger than" in notes[0][1]
+
+    def test_an_oversize_byte_upload_is_refused(self, chooser):
+        chooser, dropped, notes = chooser
+        chooser.value = b"x" * (MAX_DASHBOARD_FILE_BYTES + 1)
+        assert dropped == []
+        assert "larger than" in notes[0][1]
+
+    def test_the_launcher_limits_the_file_size_and_refuses_an_oversize_file(self):
+        from panel_flowdash.ui.launcher import Launcher, parse_dashboard_file
+
+        owner = types.SimpleNamespace(_on_import=lambda event: None)
+        assert (
+            Launcher._make_import_input(owner, "Import").max_file_size == MAX_DASHBOARD_FILE_BYTES
+        )
+        with pytest.raises(ValueError, match="Too large"):
+            parse_dashboard_file(b" " * (MAX_DASHBOARD_FILE_BYTES + 1), "someone")
 
 
 class TestFavicon:
@@ -226,6 +423,38 @@ class TestViewBounds:
         assert check_table({"page_size": MAX_PAGE_SIZE}, [])["page_size"] == MAX_PAGE_SIZE
         with pytest.raises(ValueError, match="page_size"):
             check_table({"page_size": MAX_PAGE_SIZE + 1}, [])
+
+    def test_a_page_size_the_browser_sets_is_bounded(self):
+        assert _page_size(MAX_PAGE_SIZE * 50, 10**6) == MAX_PAGE_SIZE
+        assert _page_size(50, 20) == 20
+        assert _page_size(-1, 10**6) == 25
+        assert _page_size(None, 10**6) == 25
+
+    @pytest.mark.filterwarnings("ignore:.*duckdb.typing:DeprecationWarning")
+    def test_a_paged_table_reads_at_most_the_largest_page(self):
+        import duckdb
+
+        view = Table(data=duckdb.sql("SELECT i FROM range(20000) t(i)"), spec={"page_size": 10})
+        table = view._rendered
+        table.page_size = MAX_PAGE_SIZE * 50
+        assert len(table.value) == MAX_PAGE_SIZE
+
+    def test_a_grid_draws_at_most_the_largest_number_of_cells(self, monkeypatch):
+        import numpy as np
+        import xarray as xr
+
+        seen = []
+
+        def coarsen(da, x, y, max_cells):
+            seen.append(max_cells)
+            raise RuntimeError("stop")
+
+        monkeypatch.setattr(grid_module, "_coarsen_2d", coarsen)
+        ds = xr.Dataset({"t": (("y", "x"), np.zeros((2, 2)))}, coords={"x": [0, 1], "y": [0, 1]})
+        for max_cells in (MAX_GRID_CELLS * 10, -5):
+            with pytest.raises(RuntimeError, match="stop"):
+                Grid()._build_grid_pane({"x": "x", "y": "y", "max_cells": max_cells}, ds)
+        assert seen == [MAX_GRID_CELLS, 1]
 
     def test_grid_max_cells_is_bounded(self):
         assert check_grid({"max_cells": MAX_GRID_CELLS}, [])["max_cells"] == MAX_GRID_CELLS
@@ -300,3 +529,63 @@ class TestPDFConcurrency:
         for _ in range(pdf.MAX_CONCURRENT + 1):
             with pytest.raises(ZeroDivisionError):
                 pdf.write_pdf("page", "weasyprint")
+
+
+class TestChromiumTimeout:
+    @pytest.fixture
+    def chromium(self, monkeypatch):
+        """A stand-in for Playwright whose print never finishes."""
+        calls = {"closed": False, "launch": None}
+
+        class Tab:
+            async def set_content(self, page, wait_until):
+                calls["page"] = page
+
+            async def pdf(self, **options):
+                await asyncio.sleep(60)
+
+        class Context:
+            async def new_page(self):
+                return Tab()
+
+        class Browser:
+            async def new_context(self, **options):
+                calls["context"] = options
+                return Context()
+
+            async def close(self):
+                calls["closed"] = True
+
+        class Chromium:
+            async def launch(self, **options):
+                calls["launch"] = options
+                return Browser()
+
+        class Playwright:
+            chromium = Chromium()
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+        module = types.ModuleType("playwright.async_api")
+        module.async_playwright = Playwright
+        monkeypatch.setitem(sys.modules, "playwright.async_api", module)
+        monkeypatch.setattr(pdf, "write_html", lambda document: document)
+        monkeypatch.setattr(pdf, "RENDER_TIMEOUT", 0.2)
+        return calls
+
+    def test_a_print_that_takes_too_long_is_stopped_and_frees_its_slot(self, chromium):
+        start = time.monotonic()
+        with pytest.raises(ExportUnavailable, match="took too long"):
+            pdf.write_pdf("page", "chromium")
+        assert time.monotonic() - start < 5
+        assert chromium["closed"]
+        assert chromium["launch"] == {"timeout": 200}
+        assert chromium["context"] == {"java_script_enabled": False, "offline": True}
+        for _ in range(pdf.MAX_CONCURRENT):
+            assert pdf._SLOTS.acquire(timeout=0)
+        for _ in range(pdf.MAX_CONCURRENT):
+            pdf._SLOTS.release()
