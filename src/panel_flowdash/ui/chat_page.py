@@ -223,7 +223,7 @@ class ChatBar(Viewer):
         self.field.visible = False
         self.save_title.visible = False
         self.heading.visible = True
-        if title and title != self.title and self._on_rename is not None:
+        if title and title != self.title and self.editable and self._on_rename is not None:
             self._on_rename(title)
         self._sync()
 

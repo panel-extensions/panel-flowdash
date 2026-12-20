@@ -1426,7 +1426,7 @@ class CodePanel(Viewer):
         """
         editor = self._flowdash
         kind = self._kind()
-        if editor is None or kind is None or not editor.editable:
+        if editor is None or kind is None or not editor.editable or editor.read_only:
             return
         if kind == "code" and text is not None and text != self.code.value_input:
             self._syncing = True

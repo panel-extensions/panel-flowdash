@@ -55,6 +55,9 @@ class TileDrag(CompiledJSComponent):
 
     refusal = param.String(default=REFUSAL, doc="The hint on targets a component may not go to.")
 
+    # Only the server decides these: a browser enabling drags or adding areas is ignored.
+    _server_only: t.ClassVar[frozenset[str]] = frozenset({"enabled", "areas"})
+
     def __init__(
         self,
         on_move: Callable[[str, str, str | None], None] | None = None,
@@ -69,6 +72,10 @@ class TileDrag(CompiledJSComponent):
         self._on_move = on_move
         self._on_refuse = on_refuse
         self._on_release = on_release
+
+    def _process_property_change(self, props: dict[str, t.Any]) -> dict[str, t.Any]:
+        props = super()._process_property_change(props)
+        return {k: v for k, v in props.items() if k not in self._server_only}
 
     def _handle_msg(self, msg):
         if not isinstance(msg, dict) or not self.enabled:
