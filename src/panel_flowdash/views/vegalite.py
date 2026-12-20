@@ -53,8 +53,8 @@ VEGALITE_ID = "Views/VegaLite"
 _BRUSHES = "__flowdash_brushes"
 _SHAPES = "__flowdash_shapes"
 _FILTERS = "__flowdash_filters"
-#: The parts of a drawn spec ``drawn_chart`` derives from the rows.
-_ROW_DEPENDENT = ("transform", "title", "encoding")
+#: The parts of a capped bar chart ``drawn_chart`` derives from the rows.
+_CAP_DEPENDENT = ("transform", "title", "encoding", "mark", "layer")
 
 COLOR_SCHEMES = [
     "tableau10",
@@ -1114,7 +1114,7 @@ def _highlight_spec(spec, columns) -> str | None:
     aggregate = _aggregates(spec)
     encoding = spec.setdefault("encoding", {})
     transforms = spec.get("transform", [])
-    # Limit the bars before the layers split the rows, so both rank the same bars.
+    # Cap the bars before the layers split the rows, so both rank the same bars.
     capped = cap_steps(transforms)
     shared, transforms = transforms[:capped], transforms[capped:]
     if aggregate and (layer_sort := _layer_sort(encoding)):
@@ -1431,12 +1431,11 @@ class VegaLite(ChartView):
         if self._bins is None:
             encoded, _ = self._render_spec(self._last_spec, self._last_frame, for_export=True)
             records = encoded["data"]["values"]
-            # The bars a chart keeps, their order and the caption saying how many it
-            # leaves out depend on the rows, so redraw the chart when the rows change them.
             current = self._pane.object
-            if any(encoded.get(key) != current.get(key) for key in _ROW_DEPENDENT):
-                refreshed = {k: v for k, v in current.items() if k not in _ROW_DEPENDENT}
-                refreshed.update((key, encoded[key]) for key in _ROW_DEPENDENT if key in encoded)
+            if cap_steps(encoded.get("transform")) or cap_steps(current.get("transform")):
+                # Which bars a capped chart keeps and its caption depend on the rows.
+                refreshed = {k: v for k, v in current.items() if k not in _CAP_DEPENDENT}
+                refreshed.update((k, encoded[k]) for k in _CAP_DEPENDENT if k in encoded)
                 refreshed["data"] = {**current["data"], "values": records}
                 self._pane.object = refreshed
                 return
