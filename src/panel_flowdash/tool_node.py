@@ -423,32 +423,47 @@ LOCAL_KEY = "local-"
 #: Mixed into identity tokens so a key made from one never matches one saved by another process.
 _PROCESS = uuid.uuid4().hex
 _IDENTITIES: dict[int, tuple[t.Any, int]] = {}
-#: Objects that can't be weakly referenced are held until evicted, so their address isn't reused meanwhile.
-_HELD: OrderedDict[int, tuple[t.Any, int]] = OrderedDict()
-_HELD_SIZE = 256
 _IDENTITY_COUNTER = itertools.count(1)
+
+
+class _Held:
+    """Holds an object that can't be weakly referenced, with its identity token, while a key uses it."""
+
+    __slots__ = ("__weakref__", "number", "value")
+
+    def __init__(self, value: t.Any, number: int) -> None:
+        self.value, self.number = value, number
+
+
+#: The held objects of the keys in use, by address. An entry lives as long as
+#: someone holds its :class:`_Held` (a Tool node does for its current call), so
+#: the address can't be reused meanwhile and every later object gets a new number.
+_HELD: weakref.WeakValueDictionary[int, _Held] = weakref.WeakValueDictionary()
 
 #: Marks the typed values in a fingerprint; a mapping with a key starting with it is escaped.
 _TAG = "\x00"
 
 
-def _identity(value: t.Any) -> list[t.Any]:
-    """Return a token for *value* that no other object gets while *value* is alive, in this process only."""
+def _identity(value: t.Any, hold: list[_Held]) -> list[t.Any]:
+    """Return a token for *value* that no other object gets while *value* is alive, in this process only.
+
+    An object that can't be weakly referenced keeps its token only while
+    something holds what is added to *hold*.
+    """
     address = id(value)
     entry = _IDENTITIES.get(address)
     if entry is not None and entry[0]() is value:
         return [_PROCESS, entry[1]]
     held = _HELD.get(address)
-    if held is not None and held[0] is value:
-        _HELD.move_to_end(address)
-        return [_PROCESS, held[1]]
+    if held is not None and held.value is value:
+        hold.append(held)
+        return [_PROCESS, held.number]
     number = next(_IDENTITY_COUNTER)
     try:
         ref = weakref.ref(value, lambda _, address=address: _IDENTITIES.pop(address, None))
     except TypeError:
-        _HELD[address] = (value, number)
-        while len(_HELD) > _HELD_SIZE:
-            _HELD.popitem(last=False)
+        held = _HELD[address] = _Held(value, number)
+        hold.append(held)
     else:
         _IDENTITIES[address] = (ref, number)
     return [_PROCESS, number]
@@ -484,14 +499,15 @@ class _Fingerprint:
     plain argument encodes the same as a typed one.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, hold: list[_Held] | None = None) -> None:
         self.shared = True
+        self.hold = hold if hold is not None else []
 
     def local(self, value: t.Any) -> dict[str, t.Any]:
         self.shared = False
-        return self.typed(value, identity=_identity(value))
+        return self.typed(value, identity=_identity(value, self.hold))
 
-    def typed(self, value: t.Any, **payload: t.Any) -> dict[str, t.Any]:
+    def typed(self, value: t.Any, /, **payload: t.Any) -> dict[str, t.Any]:
         return {_TAG: _type_name(value), **payload}
 
     def __call__(self, value: t.Any) -> t.Any:
@@ -500,7 +516,7 @@ class _Fingerprint:
             return value
         if kind is list:
             return [self(v) for v in value]
-        if kind is dict and all(isinstance(k, str) and not k.startswith(_TAG) for k in value):
+        if kind is dict and all(type(k) is str and not k.startswith(_TAG) for k in value):
             return {k: self(v) for k, v in value.items()}
         if isinstance(value, Mapping):
             items = sorted(
@@ -511,7 +527,14 @@ class _Fingerprint:
             return self.typed(value, items=[self(v) for v in value])
         if isinstance(value, (set, frozenset)):
             return self.typed(value, items=sorted((self(v) for v in value), key=_sort_key))
-        if isinstance(value, (bytes, bytearray, memoryview)):
+        if isinstance(value, memoryview):
+            return self.typed(
+                value,
+                format=value.format,
+                shape=list(value.shape or ()),
+                digest=_digest(value.tobytes()),
+            )
+        if isinstance(value, (bytes, bytearray)):
             return self.typed(value, digest=_digest(bytes(value)))
         try:
             return self._value(value)
@@ -579,6 +602,7 @@ class _Fingerprint:
         if isinstance(value, np.ma.MaskedArray):
             fields["data"] = self._array(np.asarray(value.data))
             fields["mask"] = _digest(np.ascontiguousarray(np.ma.getmaskarray(value)).tobytes())
+            fields["fill_value"] = self(value.fill_value)
         return self.typed(value, **fields)
 
     def _column(self, values: t.Any) -> list[t.Any]:
@@ -591,7 +615,11 @@ class _Fingerprint:
             data = self._array(np.asarray(values))
         elif isinstance(dtype, pd.CategoricalDtype):
             codes = values.cat.codes if isinstance(values, pd.Series) else values.codes
-            data = [self._index(dtype.categories), self._array(np.asarray(codes))]
+            data = [
+                self._index(dtype.categories),
+                bool(dtype.ordered),
+                self._array(np.asarray(codes)),
+            ]
         elif (
             isinstance(dtype, (pd.StringDtype, pd.DatetimeTZDtype, pd.PeriodDtype))
             or pd.api.types.is_numeric_dtype(dtype)
@@ -605,6 +633,7 @@ class _Fingerprint:
         return [str(dtype), data]
 
     def _index(self, index: t.Any) -> dict[str, t.Any]:
+        import numpy as np
         import pandas as pd
 
         if isinstance(index, pd.RangeIndex):
@@ -612,8 +641,11 @@ class _Fingerprint:
                 index, range=[index.start, index.stop, index.step], name=self(index.name)
             )
         if isinstance(index, pd.MultiIndex):
-            levels = [self._column(index.get_level_values(i)) for i in range(index.nlevels)]
-            return self.typed(index, names=self(list(index.names)), levels=levels)
+            # Each level as it is and its codes: the values per level lose the
+            # level's dtype when a code is missing (-1).
+            levels = [self._index(level) for level in index.levels]
+            codes = [self._array(np.asarray(c)) for c in index.codes]
+            return self.typed(index, names=self(list(index.names)), levels=levels, codes=codes)
         return self.typed(index, name=self(index.name), data=self._column(index))
 
     def _native(self, value: t.Any) -> t.Any:
@@ -657,7 +689,13 @@ def _query_text(native: t.Any) -> str | None:
     return None
 
 
-def call_key(tool: str, args: Mapping[str, t.Any], scope: str = "", shared: bool = True) -> str:
+def call_key(
+    tool: str,
+    args: Mapping[str, t.Any],
+    scope: str = "",
+    shared: bool = True,
+    hold: list[t.Any] | None = None,
+) -> str:
     """Return the key a call's result is cached and stored under: a hash of the tool and its arguments.
 
     Tables, series and arrays count by their contents. An argument only its
@@ -666,8 +704,10 @@ def call_key(tool: str, args: Mapping[str, t.Any], scope: str = "", shared: bool
     makes a key starting with :data:`LOCAL_KEY`, which the process cache
     never shares. *scope* tells apart calls whose result depends on more
     than these, such as the project whose MCP server answers them or who calls.
+    Identity tokens of objects that can't be weakly referenced stay the same
+    only while the caller keeps what is added to *hold*.
     """
-    fingerprint = _Fingerprint()
+    fingerprint = _Fingerprint(hold)
     call = {"tool": tool, "args": fingerprint(dict(args)), **({"scope": scope} if scope else {})}
     text = json.dumps(call, sort_keys=True)
     digest = hashlib.sha256(text.encode()).hexdigest()[:32]
@@ -1440,6 +1480,10 @@ class Tool(_AutoRefresh, Viewer):
         self._editor = None if editor is None else weakref.ref(editor)
         self._result = ToolResult.from_data(self.output)
         self._key: str | None = None
+        # What the identity tokens in the current key need kept alive, and the
+        # key of this node's own last run, with what its tokens need.
+        self._held: list[t.Any] = []
+        self._live: tuple[str, list[t.Any]] | None = None
         self._approval: tuple[t.Any, t.Any, asyncio.Future] | None = None
         self._card = self._standing_button = None
         self._known: ToolInfo | None = None
@@ -1511,9 +1555,27 @@ class Tool(_AutoRefresh, Viewer):
 
     def _call_key(self, args: Mapping[str, t.Any]) -> str:
         service = self.service
+        hold: list[t.Any] = []
         if service is None:
-            return call_key(self.tool, args)
-        return call_key(self.tool, args, service.scope(self.tool), service.shares(self.tool))
+            key = call_key(self.tool, args, hold=hold)
+        else:
+            key = call_key(
+                self.tool, args, service.scope(self.tool), service.shares(self.tool), hold
+            )
+        self._held = hold
+        return key
+
+    def _current(self, result: ToolResult, key: str) -> bool:
+        """Whether *result* is that of the call *key*.
+
+        A key starting with :data:`LOCAL_KEY` only matches a call this node
+        ran itself: a result restored from a saved dashboard or another node
+        may come from an object since changed in place, another dashboard or
+        another person.
+        """
+        if result.key != key:
+            return False
+        return not key.startswith(LOCAL_KEY) or (self._live is not None and self._live[0] == key)
 
     def _instance_id(self) -> str | None:
         """Return the node's id in the editor, None outside one."""
@@ -1544,7 +1606,7 @@ class Tool(_AutoRefresh, Viewer):
             self._drop_approval()
         if key is None:
             self.stale = False
-        elif self._result is not None and self._result.key == key:
+        elif self._result is not None and self._current(self._result, key):
             self.stale = False
         elif (
             self.can_run
@@ -1729,6 +1791,7 @@ class Tool(_AutoRefresh, Viewer):
         if self._disposed or key != self.key():
             return None
         remember(result)
+        self._live = (key, self._held)
         self._use(result)
         return result
 

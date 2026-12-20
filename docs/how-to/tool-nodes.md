@@ -124,7 +124,11 @@ to read a list of records as a table.
 
 As for a Model node, the result is cached by the tool and its arguments, and
 by the project and the person who called it, so one person's result is never
-reused for another. It is also
+reused for another. A tool taking `ctx`, and an MCP tool or one registered
+with `register_tool(..., per_user=True)` when nobody is signed in, is never
+served a result another session cached; nor is a call whose inputs only
+their identity tells apart (a lazy query, an object of an unknown type),
+whose saved result shows as stale until the node runs again. It is also
 stored with the dashboard (a table up to 500 rows and text up to 20,000
 characters; a larger result is kept for the session only). When an input
 changes, **Refresh** decides what happens: **Manual** keeps the result,

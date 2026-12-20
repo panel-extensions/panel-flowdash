@@ -450,6 +450,184 @@ def test_a_tool_registered_per_user_is_scoped_to_the_user():
         tool_node.unregister_tool("rows")
 
 
+def _value_node(func, value, per_user=False, **service):
+    """Return a Tool node calling *func* on *value*, in an editor of its own."""
+    tools = {
+        "probe": NodeTool("probe", func, "probe", "", function_schema(func), per_user=per_user)
+    }
+    editor, _source, node = _editor(
+        ToolService(tools=tools, **service), tool="probe", arguments={"x": "{{ value }}"}
+    )
+    tool = _tool(editor, node)
+    tool.value = value
+    return tool
+
+
+@pytest.mark.parametrize(
+    "first, second, shared",
+    [
+        ({"user": "alice"}, {"user": "alice"}, True),
+        ({"models": ModelService(user="alice")}, {"user": "alice"}, True),
+        ({"user": "anonymous"}, {"user": "anonymous"}, False),
+        ({"user": ""}, {"user": ""}, False),
+        ({"user": "Guest"}, {"user": "Guest"}, False),
+        ({}, {}, False),
+        (
+            {"user": "alice", "models": ModelService(user="bob")},
+            {"user": "alice", "models": ModelService(user="carol")},
+            False,
+        ),
+    ],
+)
+async def test_per_user_results_are_shared_only_between_sessions_of_a_known_person(
+    calls, first, second, shared
+):
+    def probe(x: int) -> str:
+        calls.args.append(x)
+        return f"call {len(calls.args)}"
+
+    assert (await _value_node(probe, 1, per_user=True, **first).run()).value == "call 1"
+    result = await _value_node(probe, 1, per_user=True, **second).run()
+    assert result.value == ("call 1" if shared else "call 2")
+
+
+def _shared_result(calls, func, first, second):
+    """Run *func* on *first* and then *second*, each in its own editor, and return both results."""
+
+    async def run():
+        def probe(x) -> str:
+            calls.args.append(x)
+            return func(x)
+
+        results = [
+            (await _value_node(probe, v, user="alice").run()).value for v in (first, second)
+        ]
+        assert len(calls.args) == 2
+        return results
+
+    return run()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        np.int64(8),
+        np.float32(1.5),
+        enum.Enum("Color", "RED").RED,
+        __import__("decimal").Decimal("1.10"),
+        uuid.UUID(int=1),
+        dt.datetime(2024, 1, 2, 3, 4, 5),
+        dt.date(2024, 1, 2),
+        dt.timedelta(seconds=5),
+        pd.Timestamp("2024-01-02 03:04:05.000000001"),
+        pd.Timedelta(1),
+        np.ma.MaskedArray([1, 2], mask=[True, False], fill_value=8),
+    ],
+    ids=lambda v: type(v).__name__,
+)
+def test_typed_values_get_stable_keys_the_cache_shares(value):
+    key = call_key("t", {"x": value})
+    assert not key.startswith(LOCAL_KEY) and key == call_key("t", {"x": value})
+
+
+async def test_multiindex_levels_keep_their_values_when_a_code_is_missing(calls):
+    def series(n):
+        index = pd.MultiIndex(levels=[[n], ["a"]], codes=[[0, -1], [0, 0]])
+        return pd.Series([1, 2], index=index)
+
+    results = await _shared_result(
+        calls, lambda x: str(x.index.levels[0][0]), series(2**53), series(2**53 + 1)
+    )
+    assert results == [str(2**53), str(2**53 + 1)]
+
+
+async def test_ordered_and_unordered_categoricals_get_their_own_results(calls):
+    def series(ordered):
+        return pd.Series(pd.Categorical(["a", "b"], categories=["a", "b"], ordered=ordered))
+
+    results = await _shared_result(
+        calls, lambda x: str(x.cat.ordered), series(True), series(False)
+    )
+    assert results == ["True", "False"]
+
+
+async def test_a_str_enum_key_is_not_a_plain_string_key(calls):
+    class Tag(enum.StrEnum):
+        X = "x"
+
+    results = await _shared_result(
+        calls, lambda x: type(next(iter(x))).__name__, {Tag.X: 1}, {"x": 1}
+    )
+    assert results == ["Tag", "str"]
+
+
+async def test_masked_arrays_differing_only_in_fill_value_get_their_own_results(calls):
+    def masked(fill):
+        return np.ma.MaskedArray([1, 2], mask=[True, False], fill_value=fill)
+
+    results = await _shared_result(calls, lambda x: str(x.filled()[0]), masked(8), masked(9))
+    assert results == ["8", "9"]
+
+
+async def test_memoryviews_differing_in_format_get_their_own_results(calls):
+    view = memoryview(bytes(4))
+    results = await _shared_result(calls, lambda x: x.format, view, view.cast("I"))
+    assert results == ["B", "I"]
+
+
+async def test_a_restored_identity_keyed_result_is_stale_until_this_node_runs(calls):
+    class Box:
+        def __init__(self, value):
+            self.value = value
+
+    def probe(x) -> str:
+        calls.args.append(x)
+        return x.value
+
+    box = Box("first")
+    saved = _value_node(probe, box, user="alice")
+    await saved.run()
+    assert saved.output["key"].startswith(LOCAL_KEY) and not saved.stale
+    box.value = "second"
+    restored = _value_node(probe, box, user="alice")
+    restored.output = dict(saved.output)
+    assert restored.text == "first" and restored.stale
+    assert (await restored.run(force=True)).value == "second" and not restored.stale
+    # The node's own run stays current while its inputs are unchanged.
+    restored._check()
+    assert not restored.stale
+
+
+async def test_a_restored_ctx_result_is_stale_for_another_person_and_dashboard(calls):
+    def summarize(data: pd.DataFrame, ctx) -> str:
+        calls.args.append(ctx)
+        return f"{ctx.person} on {ctx.asset['id']}"
+
+    def node(person, asset, output=None):
+        models = ModelService(user=person, asset=lambda: {"id": asset})
+        service = ToolService(tools=_tools(calls, summarize=summarize), models=models, user="u")
+        config = {"tool": "summarize", **({"output": output} if output else {})}
+        editor, _source, node = _editor(service, **config)
+        return _tool(editor, node)
+
+    alice = node("alice", "one")
+    await alice.run()
+    bob = node("bob", "two", output=dict(alice.output))
+    assert bob.text == "alice on one" and bob.stale
+    assert (await bob.run()).value == "bob on two"
+
+
+async def test_many_objects_known_only_by_identity_still_run(calls):
+    def probe(x) -> str:
+        calls.args.append(x)
+        return str(len(x))
+
+    values = [object() for _ in range(257)]
+    tool = _value_node(probe, values, user="alice")
+    assert tool.key() == tool.key()
+    assert (await tool.run()).value == "257" and not tool.stale
+
+
 async def test_running_publishes_the_table_and_audits_the_call(calls):
     audited = []
     editor, _source, node = _editor(_service(_tools(calls), audited))
