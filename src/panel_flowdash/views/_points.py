@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import math
 import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from functools import lru_cache, reduce
 from operator import and_
@@ -71,15 +72,27 @@ def _layer_module(bundle: str) -> str:
 
 
 def _mercator(lon, lat, chunk=1 << 22):
-    """Project in float64 a chunk at a time, keeping float32 inputs float32 without a full float64 copy."""
+    """Project in float64 a chunk at a time, keeping float32 inputs float32 without a full float64 copy.
+
+    NumPy releases the GIL in its ufuncs, so the chunks run on a thread each.
+    """
     radius = 6378137.0
     dtype = np.result_type(lon, lat, np.float32)
     x, y = np.empty(len(lon), dtype), np.empty(len(lat), dtype)
-    for start in range(0, len(lon), chunk):
+
+    def project(start):
         rows = slice(start, start + chunk)
         x[rows] = np.radians(lon[rows], dtype=np.float64) * radius
         clipped = np.clip(lat[rows].astype(np.float64), -85.051129, 85.051129)
         y[rows] = np.log(np.tan(np.radians(90 + clipped) / 2)) * radius
+
+    starts = range(0, len(lon), chunk)
+    if len(starts) > 1:
+        with ThreadPoolExecutor(min(len(starts), os.cpu_count() or 1)) as pool:
+            list(pool.map(project, starts))
+    else:
+        for start in starts:
+            project(start)
     return x, y
 
 
