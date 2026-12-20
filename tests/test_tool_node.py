@@ -3,11 +3,7 @@
 import asyncio
 import collections
 import datetime as dt
-import enum
 import getpass
-import itertools
-import sys
-import uuid
 
 import numpy as np
 import pandas as pd
@@ -209,199 +205,258 @@ def test_the_cache_key_follows_the_tool_and_the_tables_contents():
     assert key != call_key("other", {"data": df})
 
 
-def _differ_in_one_value(make):
-    values = list(range(5000))
-    changed = values.copy()
-    changed[2500] = -1
-    return make(values), make(changed)
-
-
-@pytest.mark.parametrize(
-    "make",
-    [np.array, pd.Series, lambda v: pd.Series(v, name="n").astype(float)],
-    ids=["array", "series", "float-series"],
-)
-def test_the_cache_key_follows_every_value_of_an_array_or_series(make):
-    first, second = _differ_in_one_value(make)
-    assert call_key("t", {"x": first}) != call_key("t", {"x": second})
-    assert call_key("t", {"x": first}) == call_key("t", {"x": make(list(range(5000)))})
-    assert not call_key("t", {"x": first}).startswith(LOCAL_KEY)
-
-
-@pytest.mark.parametrize("kind", ["polars-frame", "polars-series", "arrow-table"])
-def test_polars_and_arrow_inputs_are_keyed_by_their_contents(kind):
-    if kind.startswith("polars"):
-        pl = pytest.importorskip("polars")
-        make = {"polars-frame": lambda v: pl.DataFrame({"a": v}), "polars-series": pl.Series}[kind]
-    else:
-        pa = pytest.importorskip("pyarrow")
-        make = lambda v: pa.table({"a": v})
-    first, second = _differ_in_one_value(make)
-    key = call_key("t", {"data": first})
-    assert not key.startswith(LOCAL_KEY)
-    assert key != call_key("t", {"data": second})
-    assert key == call_key("t", {"data": make(list(range(5000)))})
-
-
-def test_values_of_different_types_get_different_keys():
-    keys = {
-        call_key("t", {"x": value})
-        for value in (1, "1", 1.0, True, np.int64(1), dt.date(2020, 1, 1), "2020-01-01")
+def _value_node(func, value, per_user=False, argument="{{ value }}", **service):
+    """Return a Tool node calling *func* on *value*, in an editor of its own."""
+    tools = {
+        "probe": NodeTool("probe", func, "probe", "", function_schema(func), per_user=per_user)
     }
-    assert len(keys) == 7
-    assert call_key("t", {"x": {1: "a"}}) != call_key("t", {"x": {"1": "a"}})
+    editor, _source, node = _editor(
+        ToolService(tools=tools, **service), tool="probe", arguments={"x": argument}
+    )
+    tool = _tool(editor, node)
+    tool.value = value
+    return tool
 
 
-@pytest.mark.parametrize(
-    ("first", "second"),
-    [
-        (
-            pd.Series([np.arange(5000)]),
-            pd.Series([np.where(np.arange(5000) == 2500, -1, np.arange(5000))]),
+def _changed(values, make):
+    changed = list(values)
+    changed[len(changed) // 2] = -1
+    return lambda: make(list(values)), lambda: make(changed)
+
+
+def _polars(make):
+    def build():
+        return make(pytest.importorskip("polars"))
+
+    return build
+
+
+def _arrow_table(values):
+    def build():
+        return pytest.importorskip("pyarrow").table({"a": values})
+
+    return build
+
+
+def _eager_queryable(values):
+    def build():
+        from panel_flowdash.queryable import NarwhalsQueryable
+
+        return NarwhalsQueryable(pd.DataFrame({"a": values}))
+
+    return build
+
+
+#: Values the cache key encodes exactly: for each, two makers of values that differ.
+_SHAREABLE = {
+    "scalars": (lambda: [1, 1.5, "a", None, True], lambda: [1, 1.5, "a", None, 1]),
+    "bytes": (lambda: b"ab", lambda: b"ac"),
+    "tuple": (lambda: {"a": (1, 2)}, lambda: {"a": [1, 2]}),
+    "ordered-dict": (
+        lambda: collections.OrderedDict(a=1, b=2),
+        lambda: collections.OrderedDict(b=2, a=1),
+    ),
+    "date": (lambda: dt.date(2024, 1, 2), lambda: dt.date(2024, 1, 3)),
+    "datetime": (lambda: dt.datetime(2024, 1, 2, 3), lambda: dt.datetime(2024, 1, 2, 4)),
+    "numpy-scalar": (lambda: np.int64(8), lambda: np.int32(8)),
+    "array": _changed(range(5000), np.array),
+    "datetime64-array": (
+        lambda: np.array(["2024-01-01"], dtype="M8[s]"),
+        lambda: np.array(["2024-01-01"], dtype="M8[ms]"),
+    ),
+    "series": _changed(range(5000), pd.Series),
+    "float-series": _changed(range(5000), lambda v: pd.Series(v, name="n").astype(float)),
+    "frame": (lambda: pd.DataFrame({"a": [1, 2]}), lambda: pd.DataFrame({"b": [1, 2]})),
+    "strings": (lambda: pd.DataFrame({"s": ["a", None]}), lambda: pd.DataFrame({"s": ["a", "b"]})),
+    "string-dtype": (
+        lambda: pd.Series(["a", None], dtype="string"),
+        lambda: pd.Series(["a", None], dtype=pd.StringDtype(na_value=np.nan)),
+    ),
+    "nullable-int": (
+        lambda: pd.Series([2**53, None], dtype="Int64"),
+        lambda: pd.Series([2**53 + 1, None], dtype="Int64"),
+    ),
+    "nullable-float": (
+        lambda: pd.Series([1.5, None], dtype="Float64"),
+        lambda: pd.Series([1.5, 0], dtype="Float64"),
+    ),
+    "boolean": (
+        lambda: pd.Series([True, None], dtype="boolean"),
+        lambda: pd.Series([True, False], dtype="boolean"),
+    ),
+    "zone": (
+        lambda: pd.Series(pd.date_range("2024-01-01", periods=2, tz="Europe/Berlin")),
+        lambda: pd.Series(
+            pd.date_range("2024-01-01", periods=2, tz="Europe/Berlin").tz_convert("Europe/Paris")
         ),
-        (pd.Series([1], dtype=object), pd.Series(["1"], dtype=object)),
-        (pd.DataFrame({"a": [True, "x"]}), pd.DataFrame({"a": [1, "x"]})),
-        (pd.DataFrame({1: [1]}), pd.DataFrame({"1": [1]})),
-        (pd.DataFrame({"a": [1]}, index=[0]), pd.DataFrame({"a": [1]}, index=[1])),
-        (pd.DataFrame({"a": [1]}, index=[0]), pd.DataFrame({"a": [1]}, index=["0"])),
-        (pd.Series(["a", "b"], dtype="category"), pd.Series(["a", 1], dtype="category")),
-        (pd.Series([1.0]), pd.Series([1])),
-        (pd.Series([1], name=1), pd.Series([1], name="1")),
-    ],
-    ids=[
-        "array-cells",
-        "object-int-vs-str",
-        "object-bool-vs-int",
-        "column-labels",
-        "index-values",
-        "index-label-types",
-        "categories",
-        "float-vs-int",
-        "name-types",
-    ],
-)
-def test_pandas_inputs_that_differ_anywhere_get_different_keys(first, second):
-    assert call_key("t", {"x": first}) != call_key("t", {"x": second})
-    assert call_key("t", {"x": first}) == call_key("t", {"x": first.copy()})
-    assert not call_key("t", {"x": first}).startswith(LOCAL_KEY)
+    ),
+    "utc": (
+        lambda: pd.Series(pd.date_range("2024-01-01", periods=2, tz="UTC")),
+        lambda: pd.Series(pd.date_range("2024-01-01", periods=2)),
+    ),
+    "frequency": (
+        lambda: pd.Series([1], index=pd.date_range("2024-01-01", periods=1, freq="D")),
+        lambda: pd.Series([1], index=pd.date_range("2024-01-01", periods=1, freq="h")),
+    ),
+    "polars-frame": _changed(range(5000), lambda v: _polars(lambda pl: pl.DataFrame({"a": v}))()),
+    "polars-series": _changed(range(5000), lambda v: _polars(lambda pl: pl.Series("a", v))()),
+    "arrow-table": (_arrow_table([1, 2]), _arrow_table([1, 3])),
+    "eager-queryable": (_eager_queryable([1, 2]), _eager_queryable([1, 3])),
+}
 
 
-class Size(enum.IntEnum):
-    ONE = 1
+@pytest.mark.parametrize("name", list(_SHAREABLE))
+async def test_equal_values_share_a_result_and_different_ones_dont(calls, name):
+    same, other = _SHAREABLE[name]
 
-
-@pytest.mark.parametrize(
-    ("first", "second"),
-    [
-        ({1}, {"set": [1]}),
-        ({1}, frozenset({1})),
-        ((1, 2), [1, 2]),
-        ({"a": 1}, {"\x00": "builtins.dict", "items": [["a", 1]]}),
-        (pd.Timedelta(1), pd.Timedelta(2)),
-        (pd.Timestamp(1), pd.Timestamp(2)),
-        (np.ma.masked_array([1, 2], mask=[0, 1]), np.array([1, 2])),
-        (np.ma.masked_array([1, 2], mask=[0, 1]), np.ma.masked_array([1, 2], mask=[1, 0])),
-        (np.float64(1.5), 1.5),
-        (Size.ONE, 1),
-        (b"1", "1"),
-        ({1: "a"}, {"1": "a"}),
-        ({"x": (1,)}, {"x": [1]}),
-    ],
-    ids=[
-        "set-vs-dict",
-        "set-vs-frozenset",
-        "tuple-vs-list",
-        "dict-vs-its-encoding",
-        "timedelta-nanoseconds",
-        "timestamp-nanoseconds",
-        "masked-vs-plain",
-        "masks",
-        "numpy-vs-float",
-        "int-enum-vs-int",
-        "bytes-vs-str",
-        "key-types",
-        "nested-tuple",
-    ],
-)
-def test_typed_values_never_encode_like_plain_arguments(first, second):
-    assert call_key("t", {"x": first}) != call_key("t", {"x": second})
-
-
-async def test_nested_values_hit_the_cache_only_when_equal(calls):
-    def echo(x) -> str:
+    def probe(x) -> str:
         calls.args.append(x)
-        return repr(x)
+        return f"call {len(calls.args)}"
 
-    def node(value):
-        service = _service(_tools(calls, echo=echo))
-        editor, _source, node = _editor(service, tool="echo", arguments={"x": "{{ value }}"})
-        tool = _tool(editor, node)
-        tool.value = value
-        return tool
-
-    first = node({"a": [1, (2, 3)], "b": {4}})
-    await first.run()
-    other = node({"a": [1, [2, 3]], "b": {"set": [4]}})
-    assert other.text == ""
-    await other.run()
-    assert len(calls.args) == 2
-    again = node({"a": [1, (2, 3)], "b": {4}})
-    assert again.text == first.text and len(calls.args) == 2
+    for make in (same, other):
+        key = call_key("t", {"x": make()})
+        assert not key.startswith(LOCAL_KEY) and key == call_key("t", {"x": make()})
+    assert call_key("t", {"x": same()}) != call_key("t", {"x": other()})
+    assert (await _value_node(probe, same(), user="alice").run()).value == "call 1"
+    assert (await _value_node(probe, same(), user="alice").run()).value == "call 1"
+    assert (await _value_node(probe, other(), user="alice").run()).value == "call 2"
 
 
-class Opaque:
-    pass
+class Length(float):
+    def __new__(cls, value, unit):
+        self = super().__new__(cls, value)
+        self.unit = unit
+        return self
 
 
-async def test_a_result_keyed_by_identity_is_stale_after_a_restart(calls, monkeypatch):
-    def echo(x) -> str:
+class Box:
+    def __init__(self, value):
+        self.value = value
+
+
+def _cst(hours):
+    zone = dt.timezone(dt.timedelta(hours=hours), "CST")
+    return dt.datetime(2024, 1, 1, 12, tzinfo=dt.UTC).astimezone(zone)
+
+
+def _lazy(values):
+    def build():
+        from panel_flowdash.queryable import NarwhalsQueryable
+
+        return NarwhalsQueryable(pytest.importorskip("polars").DataFrame({"a": values}).lazy())
+
+    return build
+
+
+def _days(**kwargs):
+    freq = pd.offsets.CustomBusinessDay(**kwargs)
+    return pd.Series([1], index=pd.date_range("2024-01-05", periods=1, freq=freq))
+
+
+def _with_attrs(unit):
+    frame = pd.DataFrame({"a": [1]})
+    frame.attrs["unit"] = unit
+    return frame
+
+
+#: Values the cache key can't encode exactly: two makers of values a lossy
+#: encoding could confuse, and what tells them apart.
+_UNSHAREABLE = {
+    "period": (
+        lambda: pd.Series(pd.period_range("2024-01", periods=2, freq="M")),
+        lambda: pd.Series(pd.period_range("2024-01", periods=2, freq="Q")),
+        str,
+    ),
+    "interval": (
+        lambda: pd.Series(pd.interval_range(0, 2)),
+        lambda: pd.Series(pd.interval_range(0, 2, closed="left")),
+        str,
+    ),
+    "sparse": (
+        lambda: pd.Series(pd.arrays.SparseArray([0, 1])),
+        lambda: pd.Series(pd.arrays.SparseArray([0, 1], fill_value=1)),
+        lambda x: str(x.dtype),
+    ),
+    "categorical": (
+        lambda: pd.Series(pd.Categorical(["a", "b"], ordered=True)),
+        lambda: pd.Series(pd.Categorical(["a", "b"], ordered=False)),
+        lambda x: str(x.cat.ordered),
+    ),
+    "multiindex": (
+        lambda: pd.Series([1], index=pd.MultiIndex(levels=[[2**53], ["a"]], codes=[[0], [0]])),
+        lambda: pd.Series([1], index=pd.MultiIndex(levels=[[2**53 + 1], ["a"]], codes=[[0], [0]])),
+        lambda x: str(x.index.levels[0][0]),
+    ),
+    "business-days": (
+        lambda: _days(),
+        lambda: _days(holidays=["2024-01-08"]),
+        lambda x: str(x.index.shift(1)[0].date()),
+    ),
+    "fixed-offset-zone": (
+        lambda: pd.Series([_cst(-6)]),
+        lambda: pd.Series([_cst(8)]),
+        lambda x: x.iloc[0].isoformat(),
+    ),
+    "aware-datetime": (lambda: _cst(-6), lambda: _cst(8), lambda x: x.isoformat()),
+    "float-subclass": (lambda: Length(1, "m"), lambda: Length(1, "km"), lambda x: x.unit),
+    "dtype-metadata": (
+        lambda: np.array([1], dtype=np.dtype("i8", metadata={"unit": "m"})),
+        lambda: np.array([1], dtype=np.dtype("i8", metadata={"unit": "km"})),
+        lambda x: x.dtype.metadata["unit"],
+    ),
+    "attrs": (lambda: _with_attrs("m"), lambda: _with_attrs("km"), lambda x: x.attrs["unit"]),
+    "object": (lambda: Box("m"), lambda: Box("km"), lambda x: x.value),
+    "set": (lambda: {1, 2}, lambda: {1, 3}, lambda x: str(sorted(x))),
+    "lazy-queryable": (_lazy([1]), _lazy([2]), lambda x: str(x.to_native().collect()["a"][0])),
+}
+
+
+@pytest.mark.parametrize("name", list(_UNSHAREABLE))
+async def test_values_the_key_cant_encode_run_every_time(calls, name):
+    first, second, show = _UNSHAREABLE[name]
+
+    def probe(x) -> str:
         calls.args.append(x)
-        return "seen"
+        return show(x)
 
-    def node(output=None):
-        service = _service(_tools(calls, echo=echo))
-        config = {"tool": "echo", "arguments": {"x": "{{ value }}"}}
-        editor, _source, node = _editor(
-            service, **config, **({"output": output} if output else {})
-        )
-        tool = _tool(editor, node)
-        tool.value = Opaque()
-        return tool
-
-    def restart():
-        monkeypatch.setattr(tool_node, "_PROCESS", uuid.uuid4().hex)
-        monkeypatch.setattr(tool_node, "_IDENTITIES", {})
-        monkeypatch.setattr(tool_node, "_IDENTITY_COUNTER", itertools.count(1))
-
-    restart()
-    saved = node()
-    await saved.run()
-    output = dict(saved.output)
-    assert output["key"].startswith(LOCAL_KEY)
-    restart()
-    restored = node(output)
-    assert restored.text == "seen" and restored.stale
-    await restored.run()
-    assert len(calls.args) == 2 and not restored.stale
+    tool = _value_node(probe, first(), user="alice")
+    assert tool.key().startswith(LOCAL_KEY) and tool.key() == tool.key()
+    assert (await tool.run()).value == show(first()) and not tool.stale
+    assert (await _value_node(probe, second(), user="alice").run()).value == show(second())
+    assert (await _value_node(probe, first(), user="alice").run()).value == show(first())
+    assert len(calls.args) == 3
 
 
-def test_lazy_queryables_and_unknown_objects_are_never_shared_through_the_cache():
-    pl = pytest.importorskip("polars")
-    from panel_flowdash.queryable import NarwhalsQueryable
+@pytest.mark.parametrize("column", ["period", "interval", "sparse", "categorical"])
+async def test_a_selected_column_of_any_dtype_runs(calls, column):
+    make, _second, _show = _UNSHAREABLE[column]
 
-    lazy = NarwhalsQueryable(pl.DataFrame({"a": [1, 2]}).lazy())
-    other = NarwhalsQueryable(pl.DataFrame({"a": [1, 2]}).lazy())
-    key = call_key("t", {"data": lazy})
-    assert key.startswith(LOCAL_KEY) and key == call_key("t", {"data": lazy})
-    assert key != call_key("t", {"data": other})
-    eager = call_key("t", {"data": NarwhalsQueryable(pl.DataFrame({"a": [1, 2]}))})
-    assert not eager.startswith(LOCAL_KEY)
-    assert eager == call_key("t", {"data": NarwhalsQueryable(pl.DataFrame({"a": [1, 2]}))})
+    def probe(x) -> str:
+        calls.args.append(x)
+        return str(len(x))
 
-    thing = object()
-    assert call_key("t", {"x": thing}).startswith(LOCAL_KEY)
-    assert call_key("t", {"x": thing}) != call_key("t", {"x": object()})
+    tool = _value_node(probe, pd.DataFrame({"m": make()}), argument="{{ value.m }}", user="a")
+    assert tool.key() == tool.key()
+    assert (await tool.run()).value == "2" and len(calls.args) == 1 and not tool.stale
 
+
+async def test_a_local_result_follows_changes_made_in_place(calls):
+    def probe(x) -> str:
+        calls.args.append(x)
+        return str(x["n"].sum())
+
+    value = pd.DataFrame({"n": [10, 20], "m": pd.period_range("2024-01", periods=2, freq="M")})
+    tool = _value_node(probe, value, user="alice")
+    assert (await tool.run()).value == "30"
+    value.loc[0, "n"] = 100
+    tool.param.trigger("value")
+    assert tool.stale
+    assert (await tool.run()).value == "120" and not tool.stale and len(calls.args) == 2
+
+
+def test_a_local_key_is_never_cached():
+    key = call_key("t", {"x": object()})
+    assert key.startswith(LOCAL_KEY)
     tool_node.remember(ToolResult(tool="t", key=key, kind="text", at="", value="rows"))
     assert tool_node.cached(key) is None
 
@@ -446,6 +501,25 @@ async def test_output_copied_from_another_dashboard_is_stale_after_a_run(calls):
     assert two.text == "one" and two.stale
 
 
+async def test_a_restored_local_result_is_stale_until_this_node_runs(calls):
+    def probe(x) -> str:
+        calls.args.append(x)
+        return x.value
+
+    box = Box("first")
+    saved = _value_node(probe, box, user="alice")
+    await saved.run()
+    assert saved.output["key"].startswith(LOCAL_KEY) and not saved.stale
+    box.value = "second"
+    restored = _value_node(probe, box, user="alice")
+    restored.output = dict(saved.output)
+    assert restored.text == "first" and restored.stale
+    assert (await restored.run(force=True)).value == "second" and not restored.stale
+    # The node's own run stays current while its inputs are unchanged.
+    restored._check()
+    assert not restored.stale
+
+
 def test_a_tool_registered_per_user_is_scoped_to_the_user():
     def rows(n: int) -> int:
         return n
@@ -463,19 +537,6 @@ def test_a_tool_registered_per_user_is_scoped_to_the_user():
         assert ToolService().shares("rows")
     finally:
         tool_node.unregister_tool("rows")
-
-
-def _value_node(func, value, per_user=False, **service):
-    """Return a Tool node calling *func* on *value*, in an editor of its own."""
-    tools = {
-        "probe": NodeTool("probe", func, "probe", "", function_schema(func), per_user=per_user)
-    }
-    editor, _source, node = _editor(
-        ToolService(tools=tools, **service), tool="probe", arguments={"x": "{{ value }}"}
-    )
-    tool = _tool(editor, node)
-    tool.value = value
-    return tool
 
 
 @pytest.mark.parametrize(
@@ -530,357 +591,6 @@ async def test_results_are_not_shared_between_callers_named_differently(
     assert result.value == "call 2" and result.by == second["user"]
 
 
-def _shared_result(calls, func, first, second):
-    """Run *func* on *first* and then *second*, each in its own editor, and return both results."""
-
-    async def run():
-        def probe(x) -> str:
-            calls.args.append(x)
-            return func(x)
-
-        results = [
-            (await _value_node(probe, v, user="alice").run()).value for v in (first, second)
-        ]
-        assert len(calls.args) == 2
-        return results
-
-    return run()
-
-
-@pytest.mark.parametrize(
-    "value",
-    [
-        np.int64(8),
-        np.float32(1.5),
-        enum.Enum("Color", "RED").RED,
-        __import__("decimal").Decimal("1.10"),
-        uuid.UUID(int=1),
-        dt.datetime(2024, 1, 2, 3, 4, 5),
-        dt.date(2024, 1, 2),
-        dt.timedelta(seconds=5),
-        pd.Timestamp("2024-01-02 03:04:05.000000001"),
-        pd.Timedelta(1),
-        np.ma.MaskedArray([1, 2], mask=[True, False], fill_value=8),
-    ],
-    ids=lambda v: type(v).__name__,
-)
-def test_typed_values_get_stable_keys_the_cache_shares(value):
-    key = call_key("t", {"x": value})
-    assert not key.startswith(LOCAL_KEY) and key == call_key("t", {"x": value})
-
-
-async def test_multiindex_levels_keep_their_values_when_a_code_is_missing(calls):
-    def series(n):
-        index = pd.MultiIndex(levels=[[n], ["a"]], codes=[[0, -1], [0, 0]])
-        return pd.Series([1, 2], index=index)
-
-    results = await _shared_result(
-        calls, lambda x: str(x.index.levels[0][0]), series(2**53), series(2**53 + 1)
-    )
-    assert results == [str(2**53), str(2**53 + 1)]
-
-
-async def test_ordered_and_unordered_categoricals_get_their_own_results(calls):
-    def series(ordered):
-        return pd.Series(pd.Categorical(["a", "b"], categories=["a", "b"], ordered=ordered))
-
-    results = await _shared_result(
-        calls, lambda x: str(x.cat.ordered), series(True), series(False)
-    )
-    assert results == ["True", "False"]
-
-
-def _has_pyarrow():
-    try:
-        import pyarrow  # noqa: F401
-    except ImportError:
-        return False
-    return True
-
-
-_needs_pyarrow = pytest.mark.skipif(not _has_pyarrow(), reason="needs pyarrow")
-
-
-@pytest.fixture(params=["arrow", "no-arrow"])
-def arrow(request, monkeypatch):
-    """Run with PyArrow importable and, as when it is not installed, without it."""
-    if request.param == "no-arrow":
-        monkeypatch.setitem(sys.modules, "pyarrow", None)
-    elif not _has_pyarrow():
-        pytest.skip("needs pyarrow")
-    return request.param == "arrow"
-
-
-@pytest.mark.parametrize(
-    "dtype",
-    [
-        pytest.param("int64[pyarrow]", marks=_needs_pyarrow),
-        pytest.param("uint64[pyarrow]", marks=_needs_pyarrow),
-        "Int64",
-        "UInt64",
-    ],
-)
-async def test_nullable_integer_series_keep_their_exact_values(calls, dtype, arrow):
-    def series(n):
-        return pd.Series([n, None], dtype=dtype)
-
-    results = await _shared_result(
-        calls, lambda x: str(x.iloc[0]), series(2**53), series(2**53 + 1)
-    )
-    assert results == [str(2**53), str(2**53 + 1)]
-
-
-async def test_indexes_differing_only_in_frequency_get_their_own_results(calls):
-    def series(freq):
-        return pd.Series([1], index=pd.date_range("2024-01-01", periods=1, freq=freq))
-
-    results = await _shared_result(calls, lambda x: x.index.freqstr, series("D"), series("h"))
-    assert results == ["D", "h"]
-
-
-class OpaqueDtype(pd.api.extensions.ExtensionDtype):
-    """An extension dtype the cache key knows nothing about."""
-
-    name = "opaque"
-    type = object
-    na_value = None
-
-    @classmethod
-    def construct_array_type(cls):
-        return OpaqueArray
-
-
-class OpaqueArray(pd.api.extensions.ExtensionArray):
-    def __init__(self, values):
-        self._data = np.asarray(values, dtype=object)
-
-    @classmethod
-    def _from_sequence(cls, scalars, *, dtype=None, copy=False):
-        return cls(list(scalars))
-
-    @classmethod
-    def _from_factorized(cls, values, original):
-        return cls(values)
-
-    @classmethod
-    def _concat_same_type(cls, to_concat):
-        return cls(np.concatenate([a._data for a in to_concat]))
-
-    @property
-    def dtype(self):
-        return OpaqueDtype()
-
-    @property
-    def nbytes(self):
-        return self._data.nbytes
-
-    def __len__(self):
-        return len(self._data)
-
-    def __getitem__(self, item):
-        result = self._data[item]
-        return type(self)(result) if isinstance(result, np.ndarray) else result
-
-    def __setitem__(self, key, value):
-        self._data[key] = value
-
-    def isna(self):
-        return np.array([v is None for v in self._data], dtype=bool)
-
-    def take(self, indices, allow_fill=False, fill_value=None):
-        from pandas.api.extensions import take
-
-        data = take(self._data, indices, allow_fill=allow_fill, fill_value=fill_value)
-        return type(self)(data)
-
-    def copy(self):
-        return type(self)(self._data.copy())
-
-
-_OTHER_COLUMNS = {
-    "Int64": lambda: pd.array([1, None], dtype="Int64"),
-    "string": lambda: pd.array(["a", None], dtype="string"),
-    "boolean": lambda: pd.array([True, None], dtype="boolean"),
-    "Float64": lambda: pd.array([1.5, None], dtype="Float64"),
-    "period": lambda: pd.period_range("2024-01", periods=2, freq="M"),
-    "interval": lambda: pd.interval_range(0, 2),
-    "sparse": lambda: pd.arrays.SparseArray([0, 1]),
-    "unknown": lambda: OpaqueArray([object(), None]),
-}
-
-
-@pytest.mark.parametrize("dtype", list(_OTHER_COLUMNS))
-async def test_frames_with_columns_the_key_cant_encode_run_without_sharing(calls, dtype, arrow):
-    def frame():
-        return pd.DataFrame({"n": [10, 20], "m": _OTHER_COLUMNS[dtype]()})
-
-    def probe(x) -> str:
-        calls.args.append(x)
-        return str(x["n"].sum())
-
-    value = frame()
-    key = call_key("t", {"x": value})
-    assert key.startswith(LOCAL_KEY) and key == call_key("t", {"x": value})
-    tool = _value_node(probe, value, user="alice")
-    assert tool.key() == tool.key()
-    assert (await tool.run()).value == "30" and len(calls.args) == 1
-    other = _value_node(probe, frame(), user="alice")
-    assert (await other.run()).value == "30" and len(calls.args) == 2
-    value.loc[0, "n"] = 100
-    tool.param.trigger("value")
-    assert tool.stale
-    assert (await tool.run()).value == "120" and not tool.stale and len(calls.args) == 3
-    tool.value = frame()
-    assert tool.stale
-
-
-@pytest.mark.parametrize(
-    "index",
-    [
-        lambda: pd.period_range("2024-01", periods=2, freq="M"),
-        lambda: pd.interval_range(0, 2),
-    ],
-    ids=["period", "interval"],
-)
-async def test_series_with_an_index_the_key_cant_encode_run_without_sharing(calls, index, arrow):
-    def probe(x) -> str:
-        calls.args.append(x)
-        return str(x.index[-1])
-
-    value = pd.Series([1, 2], index=index())
-    tool = _value_node(probe, value, user="alice")
-    assert tool.key().startswith(LOCAL_KEY) and tool.key() == tool.key()
-    assert (await tool.run()).value == str(value.index[-1])
-    await _value_node(probe, pd.Series([1, 2], index=index()), user="alice").run()
-    assert len(calls.args) == 2
-
-
-_ALLOWED = {
-    "numbers": lambda: pd.DataFrame({"i": [1, 2], "f": [0.5, np.nan], "b": [True, False]}),
-    "strings": lambda: pd.DataFrame({"s": ["a", None]}),
-    "datetimes": lambda: pd.DataFrame(
-        {
-            "t": pd.to_datetime(["2024-01-01", None]),
-            "z": pd.date_range("2024-01-01", periods=2, tz="Europe/Berlin"),
-            "d": pd.to_timedelta([1, 2], unit="s"),
-        }
-    ),
-    "categorical": lambda: pd.Series(pd.Categorical(["a", "b", "a"], ordered=True)),
-    "frequency": lambda: pd.Series([1, 2], index=pd.date_range("2024-01-01", periods=2)),
-    "business-days": lambda: pd.Series(
-        [1], index=pd.date_range("2024-01-05", periods=1, freq=pd.offsets.CustomBusinessDay())
-    ),
-    "multiindex": lambda: pd.Series([1, 2], index=pd.MultiIndex.from_tuples([("a", 1), ("b", 2)])),
-    "index": lambda: pd.Index([1.5, 2.5], name="x"),
-}
-
-
-@pytest.mark.parametrize("make", list(_ALLOWED.values()), ids=list(_ALLOWED))
-async def test_values_the_key_encodes_exactly_share_one_result(calls, make):
-    def probe(x) -> str:
-        calls.args.append(x)
-        return f"call {len(calls.args)}"
-
-    key = call_key("t", {"x": make()})
-    assert not key.startswith(LOCAL_KEY) and key == call_key("t", {"x": make()})
-    assert (await _value_node(probe, make(), user="alice").run()).value == "call 1"
-    assert (await _value_node(probe, make(), user="alice").run()).value == "call 1"
-    assert len(calls.args) == 1
-
-
-async def test_business_days_with_different_holidays_get_their_own_results(calls):
-    def series(holidays):
-        freq = pd.offsets.CustomBusinessDay(holidays=holidays)
-        return pd.Series([1], index=pd.date_range("2024-01-05", periods=1, freq=freq))
-
-    results = await _shared_result(
-        calls,
-        lambda x: str(x.index.shift(1)[0].date()),
-        series([]),
-        series(["2024-01-08"]),
-    )
-    assert results == ["2024-01-08", "2024-01-09"]
-
-
-async def test_business_days_from_different_calendars_get_their_own_results(calls):
-    def series(weekmask):
-        calendar = np.busdaycalendar(weekmask=weekmask)
-        freq = pd.offsets.CustomBusinessDay(calendar=calendar)
-        return pd.Series([1], index=pd.date_range("2024-01-05", periods=1, freq=freq))
-
-    results = await _shared_result(
-        calls,
-        lambda x: str(x.index.shift(1)[0].date()),
-        series("1111100"),
-        series("0111110"),
-    )
-    assert results == ["2024-01-08", "2024-01-06"]
-
-
-async def test_ordered_dicts_differing_in_order_get_their_own_results(calls):
-    results = await _shared_result(
-        calls,
-        lambda x: next(iter(x)),
-        collections.OrderedDict(a=1, b=2),
-        collections.OrderedDict(b=2, a=1),
-    )
-    assert results == ["a", "b"]
-
-
-def test_ordered_dicts_get_stable_keys_and_other_mapping_subclasses_stay_local():
-    ordered = collections.OrderedDict(a=1)
-    assert call_key("t", {"x": ordered}) == call_key("t", {"x": collections.OrderedDict(a=1)})
-    assert not call_key("t", {"x": ordered}).startswith(LOCAL_KEY)
-    assert call_key("t", {"x": collections.defaultdict(int, a=1)}).startswith(LOCAL_KEY)
-
-
-async def test_a_str_enum_key_is_not_a_plain_string_key(calls):
-    class Tag(enum.StrEnum):
-        X = "x"
-
-    results = await _shared_result(
-        calls, lambda x: type(next(iter(x))).__name__, {Tag.X: 1}, {"x": 1}
-    )
-    assert results == ["Tag", "str"]
-
-
-async def test_masked_arrays_differing_only_in_fill_value_get_their_own_results(calls):
-    def masked(fill):
-        return np.ma.MaskedArray([1, 2], mask=[True, False], fill_value=fill)
-
-    results = await _shared_result(calls, lambda x: str(x.filled()[0]), masked(8), masked(9))
-    assert results == ["8", "9"]
-
-
-async def test_memoryviews_differing_in_format_get_their_own_results(calls):
-    view = memoryview(bytes(4))
-    results = await _shared_result(calls, lambda x: x.format, view, view.cast("I"))
-    assert results == ["B", "I"]
-
-
-async def test_a_restored_identity_keyed_result_is_stale_until_this_node_runs(calls):
-    class Box:
-        def __init__(self, value):
-            self.value = value
-
-    def probe(x) -> str:
-        calls.args.append(x)
-        return x.value
-
-    box = Box("first")
-    saved = _value_node(probe, box, user="alice")
-    await saved.run()
-    assert saved.output["key"].startswith(LOCAL_KEY) and not saved.stale
-    box.value = "second"
-    restored = _value_node(probe, box, user="alice")
-    restored.output = dict(saved.output)
-    assert restored.text == "first" and restored.stale
-    assert (await restored.run(force=True)).value == "second" and not restored.stale
-    # The node's own run stays current while its inputs are unchanged.
-    restored._check()
-    assert not restored.stale
-
-
 async def test_a_restored_ctx_result_is_stale_for_another_person_and_dashboard(calls):
     def summarize(data: pd.DataFrame, ctx) -> str:
         calls.args.append(ctx)
@@ -898,17 +608,6 @@ async def test_a_restored_ctx_result_is_stale_for_another_person_and_dashboard(c
     bob = node("bob", "two", output=dict(alice.output))
     assert bob.text == "alice on one" and bob.stale
     assert (await bob.run()).value == "bob on two"
-
-
-async def test_many_objects_known_only_by_identity_still_run(calls):
-    def probe(x) -> str:
-        calls.args.append(x)
-        return str(len(x))
-
-    values = [object() for _ in range(257)]
-    tool = _value_node(probe, values, user="alice")
-    assert tool.key() == tool.key()
-    assert (await tool.run()).value == "257" and not tool.stale
 
 
 async def test_running_publishes_the_table_and_audits_the_call(calls):

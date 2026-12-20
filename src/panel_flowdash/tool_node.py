@@ -49,7 +49,6 @@ import logging
 import re
 import time
 import typing as t
-import uuid
 import weakref
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
@@ -415,58 +414,24 @@ def wired_ports(arguments: Mapping[str, t.Any]) -> dict[str, str]:
     return wired
 
 
-#: Keys of calls the process cache never shares start with this: those whose
-#: arguments only identity tells apart, and those whose result depends on the
+#: Keys of calls the process cache never shares start with this: those with an
+#: argument the key can't encode exactly, and those whose result depends on the
 #: session calling.
 LOCAL_KEY = "local-"
 
-#: Mixed into identity tokens so a key made from one never matches one saved by another process.
-_PROCESS = uuid.uuid4().hex
-_IDENTITIES: dict[int, tuple[t.Any, int]] = {}
+#: Marks the typed values in a key; a mapping with a key starting with it can't be shared.
+_TAG = "\x00"
+
+#: NumPy dtype kinds whose bytes, with the dtype, are the values: bool,
+#: integers, floats, complex, timedelta64 and datetime64.
+_NUMPY_KINDS = frozenset("biufcmM")
+
+_IDENTITIES: dict[int, tuple[weakref.ref, int]] = {}
 _IDENTITY_COUNTER = itertools.count(1)
 
 
-class _Held:
-    """Holds an object that can't be weakly referenced, with its identity token, while a key uses it."""
-
-    __slots__ = ("__weakref__", "number", "value")
-
-    def __init__(self, value: t.Any, number: int) -> None:
-        self.value, self.number = value, number
-
-
-#: The held objects of the keys in use, by address. An entry lives as long as
-#: someone holds its :class:`_Held` (a Tool node does for its current call), so
-#: the address can't be reused meanwhile and every later object gets a new number.
-_HELD: weakref.WeakValueDictionary[int, _Held] = weakref.WeakValueDictionary()
-
-#: Marks the typed values in a fingerprint; a mapping with a key starting with it is escaped.
-_TAG = "\x00"
-
-
-def _identity(value: t.Any, hold: list[_Held]) -> list[t.Any]:
-    """Return a token for *value* that no other object gets while *value* is alive, in this process only.
-
-    An object that can't be weakly referenced keeps its token only while
-    something holds what is added to *hold*.
-    """
-    address = id(value)
-    entry = _IDENTITIES.get(address)
-    if entry is not None and entry[0]() is value:
-        return [_PROCESS, entry[1]]
-    held = _HELD.get(address)
-    if held is not None and held.value is value:
-        hold.append(held)
-        return [_PROCESS, held.number]
-    number = next(_IDENTITY_COUNTER)
-    try:
-        ref = weakref.ref(value, lambda _, address=address: _IDENTITIES.pop(address, None))
-    except TypeError:
-        held = _HELD[address] = _Held(value, number)
-        hold.append(held)
-    else:
-        _IDENTITIES[address] = (ref, number)
-    return [_PROCESS, number]
+class _Unshareable(Exception):
+    """Raised for a value the key can't encode exactly."""
 
 
 def _digest(data: bytes) -> str:
@@ -477,86 +442,78 @@ def _type_name(value: t.Any) -> str:
     return f"{type(value).__module__}.{type(value).__qualname__}"
 
 
-def _arrow_digest(table: t.Any) -> str:
-    import pyarrow as pa
-
-    sink = pa.BufferOutputStream()
-    table = table.combine_chunks()
-    with pa.ipc.new_stream(sink, table.schema) as writer:
-        writer.write_table(table)
-    return _digest(sink.getvalue().to_pybytes())
-
-
-def _sort_key(value: t.Any) -> str:
-    return json.dumps(value, sort_keys=True)
-
-
-class _Inexact(Exception):
-    """Raised while encoding a value the key can't encode exactly."""
+def _identity(value: t.Any) -> int | None:
+    """Return a number no other object alive gets, None if *value* can't be weakly referenced."""
+    address = id(value)
+    entry = _IDENTITIES.get(address)
+    if entry is not None and entry[0]() is value:
+        return entry[1]
+    try:
+        ref = weakref.ref(value, lambda _, address=address: _IDENTITIES.pop(address, None))
+    except TypeError:
+        return None
+    number = next(_IDENTITY_COUNTER)
+    _IDENTITIES[address] = (ref, number)
+    return number
 
 
-#: NumPy dtype kinds whose bytes, with the dtype, are the values: bool,
-#: integers, floats, complex, datetime64 and timedelta64.
-_EXACT_KINDS = frozenset("biufcmM")
+def _local(value: t.Any) -> dict[str, t.Any]:
+    """Encode a value the key can't encode exactly, stably while it is unchanged.
 
-
-def _approximate(value: t.Any) -> str | None:
-    """Return a hash of a NumPy or pandas value's contents that only tells a changed value from the same one.
-
-    It may confuse different values, so it only goes into keys the cache
-    never shares, to tell when a value changed in place.
+    It may confuse different values, so it only goes into keys the cache never
+    shares, where it tells when a node's input changed.
     """
     import numpy as np
     import pandas as pd
 
     try:
         if isinstance(value, np.ndarray) and not value.dtype.hasobject:
-            return _digest(np.ascontiguousarray(value).tobytes())
-        if isinstance(value, (pd.DataFrame, pd.Series, pd.Index)):
-            hashes = pd.util.hash_pandas_object(value, index=not isinstance(value, pd.Index))
+            return {
+                "array": _digest(np.ascontiguousarray(value).tobytes()),
+                "dtype": str(value.dtype),
+            }
+        if isinstance(value, (pd.DataFrame, pd.Series)):
+            hashes = np.asarray(pd.util.hash_pandas_object(value, index=True))
             labels = repr(list(value.columns)) if isinstance(value, pd.DataFrame) else ""
-            return _digest(labels.encode() + np.asarray(hashes).tobytes())
+            return {"pandas": _digest(labels.encode() + hashes.tobytes())}
     except Exception:
         logger.debug("Could not hash a %s", _type_name(value), exc_info=True)
-    return None
+    text = repr(value)
+    # A default repr names the address, which a later object may reuse.
+    if " at 0x" in text and (number := _identity(value)) is not None:
+        return {"identity": number}
+    return {"repr": text}
 
 
-class _Fingerprint:
-    """Turns call arguments into JSON whose hash tells calls apart, noting what only identity tells apart.
+def _zone(tz: t.Any) -> list[str]:
+    """Return the implementation and name of a time zone whose name says what it does."""
+    import zoneinfo
 
-    Plain JSON (str, int, float, bool, None, lists and dicts with string keys)
-    is kept as it is; every other value becomes ``{_TAG: type, ...}``, so no
-    plain argument encodes the same as a typed one.
+    if tz is dt.UTC:
+        return ["utc"]
+    if type(tz) is zoneinfo.ZoneInfo and tz.key:
+        return ["zoneinfo", tz.key]
+    if type(tz).__module__.startswith("pytz") and isinstance(getattr(tz, "zone", None), str):
+        return ["pytz", tz.zone]
+    raise _Unshareable(repr(tz))
 
-    Only these are encoded by their contents, so the cache may share their
-    results: Python scalars, str, bytes, None, dates, times and timedeltas,
-    enums, decimals, UUIDs and paths; lists, tuples, sets, dicts and
-    OrderedDicts of these; NumPy scalars and arrays of bool, numbers,
-    datetime64 and timedelta64 (masked ones too), and object arrays of the
-    above; pandas DataFrames, Series and indexes whose dtypes are those,
-    timezone-aware datetimes or categoricals of those, with their labels,
-    names and frequency; Arrow tables and Polars frames and series. Anything
-    else, such as a period, interval, sparse or other extension column, is
-    keyed by its identity (see :meth:`local`), as a whole: its call runs
-    rather than share a result.
+
+class _Key:
+    """Turns call arguments into JSON whose hash tells calls apart.
+
+    Only these are encoded exactly, so the cache may share their results:
+    None, bool, int, float, str, bytes, naive dates and datetimes; lists,
+    tuples, OrderedDicts and dicts with string keys of these; NumPy scalars
+    and arrays of bool, numbers, datetime64 and timedelta64; pandas
+    DataFrames and Series whose columns and index hold those, strings,
+    nullable integers, floats or booleans, or datetimes in a UTC, zoneinfo
+    or pytz zone; Arrow tables and Polars frames and series. Anything else
+    makes the key local (see :data:`LOCAL_KEY`): the call runs rather than
+    share a result.
     """
 
-    def __init__(self, hold: list[_Held] | None = None) -> None:
+    def __init__(self) -> None:
         self.shared = True
-        self.exact = False
-        self.hold = hold if hold is not None else []
-
-    def local(self, value: t.Any, **payload: t.Any) -> dict[str, t.Any]:
-        """Encode *value* by its identity, which no other call shares.
-
-        While encoding the contents of a NumPy or pandas value, raises
-        :class:`_Inexact` instead: its parts may be made afresh for each key,
-        so the identity of the whole value is used.
-        """
-        if self.exact:
-            raise _Inexact(_type_name(value))
-        self.shared = False
-        return self.typed(value, identity=_identity(value, self.hold), **payload)
 
     def typed(self, value: t.Any, /, **payload: t.Any) -> dict[str, t.Any]:
         return {_TAG: _type_name(value), **payload}
@@ -569,245 +526,149 @@ class _Fingerprint:
             return [self(v) for v in value]
         if kind is dict and all(type(k) is str and not k.startswith(_TAG) for k in value):
             return {k: self(v) for k, v in value.items()}
-        if kind is dict:
-            items = sorted(
-                ([self(k), self(v)] for k, v in value.items()), key=lambda kv: _sort_key(kv[0])
-            )
-            return self.typed(value, items=items)
+        if kind is tuple:
+            return self.typed(value, items=[self(v) for v in value])
         if kind is OrderedDict:
             # Unlike a dict, an OrderedDict's order counts towards equality.
             return self.typed(value, items=[[self(k), self(v)] for k, v in value.items()])
-        if isinstance(value, Mapping):
-            return self.local(value)
-        if isinstance(value, (list, tuple)):
-            return self.typed(value, items=[self(v) for v in value])
-        if isinstance(value, (set, frozenset)):
-            return self.typed(value, items=sorted((self(v) for v in value), key=_sort_key))
-        if isinstance(value, memoryview):
-            return self.typed(
-                value,
-                format=value.format,
-                shape=list(value.shape or ()),
-                digest=_digest(value.tobytes()),
-            )
-        if isinstance(value, (bytes, bytearray)):
-            return self.typed(value, digest=_digest(bytes(value)))
         try:
-            return self._value(value)
-        except _Inexact:
-            raise
-        except Exception:
-            logger.debug("Could not fingerprint a %s", _type_name(value), exc_info=True)
-            return self.local(value)
-
-    def _exactly(self, encode: Callable[[t.Any], t.Any], value: t.Any) -> t.Any:
-        """Encode a NumPy or pandas *value* with *encode*, or by its identity if it can't be exactly."""
-        if self.exact:
-            return encode(value)
-        self.exact = True
-        try:
-            return encode(value)
+            return self._exact(value)
         except Exception as exc:
-            logger.debug("Keying a %s by identity: %s", _type_name(value), exc)
-        finally:
-            self.exact = False
-        return self.local(value, contents=_approximate(value))
+            if not isinstance(exc, _Unshareable):
+                logger.debug("Could not key a %s", _type_name(value), exc_info=True)
+            self.shared = False
+            return self.typed(value, local=_local(value))
 
-    def _value(self, value: t.Any) -> t.Any:
-        import decimal
-        import enum
-        import pathlib
+    def _exact(self, value: t.Any) -> t.Any:
+        import sys
 
-        if isinstance(value, enum.Enum):
-            return self.typed(value, value=self(value.value))
-        if isinstance(value, (decimal.Decimal, uuid.UUID, pathlib.PurePath)):
-            return self.typed(value, value=str(value))
         import numpy as np
         import pandas as pd
 
-        if value is pd.NaT:
-            return self.typed(value)
-        if isinstance(value, (pd.Timestamp, pd.Timedelta)):
+        kind = type(value)
+        if kind is bytes:
+            return self.typed(value, digest=_digest(value))
+        if kind is dt.date or (kind is dt.datetime and value.tzinfo is None):
+            return self.typed(value, value=value.isoformat(), fold=getattr(value, "fold", 0))
+        if kind is np.ndarray or (isinstance(value, np.generic) and kind.__module__ == "numpy"):
+            return self.typed(value, data=self._array(np.asarray(value)))
+        if kind in (pd.DataFrame, pd.Series):
+            if value.attrs:
+                raise _Unshareable("attrs")
+            if kind is pd.Series:
+                return self.typed(
+                    value,
+                    name=self(value.name),
+                    index=self._index(value.index),
+                    data=self._column(value),
+                )
             return self.typed(
-                value, value=value.value, unit=value.unit, tz=str(getattr(value, "tz", None))
+                value,
+                columns=self._index(value.columns),
+                index=self._index(value.index),
+                data=[self._column(value.iloc[:, i]) for i in range(value.shape[1])],
             )
-        if isinstance(value, (dt.datetime, dt.time)):
-            return self.typed(value, value=value.isoformat(), tz=str(value.tzinfo))
-        if isinstance(value, dt.date):
-            return self.typed(value, value=value.isoformat())
-        if isinstance(value, dt.timedelta):
-            return self.typed(value, value=[value.days, value.seconds, value.microseconds])
-        if isinstance(value, np.ndarray):
-            return self._exactly(self._array, value)
-        if isinstance(value, np.generic):
-            return self._exactly(lambda v: self.typed(v, value=self._array(np.asarray(v))), value)
-        if isinstance(value, pd.DataFrame):
-            return self._exactly(self._frame, value)
-        if isinstance(value, pd.Series):
-            return self._exactly(self._series, value)
-        if isinstance(value, pd.Index):
-            return self._exactly(self._index, value)
-        if isinstance(value, (bool, int, float, str)):
-            base = next(b for b in (bool, int, float, str) if isinstance(value, b))
-            return self.typed(value, value=base(value))
-        return self._native(value)
+        pl, pa = sys.modules.get("polars"), sys.modules.get("pyarrow")
+        if pl is not None and kind in (pl.DataFrame, pl.Series):
+            table = value.to_arrow()
+            if kind is pl.Series:
+                return self.typed(value, name=value.name, data=_arrow_digest(_arrow_table(table)))
+            return self.typed(value, data=_arrow_digest(table))
+        if pa is not None and kind is pa.Table:
+            return self.typed(value, data=_arrow_digest(value))
+        from panel_flowdash.queryable import NarwhalsQueryable
 
-    def _frame(self, frame: t.Any) -> dict[str, t.Any]:
-        return self.typed(
-            frame,
-            columns=self._index(frame.columns),
-            index=self._index(frame.index),
-            data=[self._column(frame.iloc[:, i]) for i in range(frame.shape[1])],
-        )
-
-    def _series(self, series: t.Any) -> dict[str, t.Any]:
-        return self.typed(
-            series,
-            name=self(series.name),
-            index=self._index(series.index),
-            data=self._column(series),
-        )
+        if kind is NarwhalsQueryable and not value.is_lazy:
+            return self.typed(value, data=self(value.to_native()))
+        raise _Unshareable(_type_name(value))
 
     def _array(self, value: t.Any) -> dict[str, t.Any]:
         import numpy as np
 
-        if value.dtype.hasobject and value.dtype.kind == "O":
-            data = self(value.tolist())
-        elif value.dtype.kind in _EXACT_KINDS:
-            data = _digest(np.ascontiguousarray(value).tobytes())
-        else:
-            raise _Inexact(str(value.dtype))
-        fields = {"dtype": str(value.dtype), "shape": list(value.shape), "data": data}
-        if isinstance(value, np.ma.MaskedArray):
-            fields["data"] = self._array(np.asarray(value.data))
-            fields["mask"] = _digest(np.ascontiguousarray(np.ma.getmaskarray(value)).tobytes())
-            fields["fill_value"] = self(value.fill_value)
-        return self.typed(value, **fields)
+        if value.dtype.kind not in _NUMPY_KINDS or value.dtype.metadata is not None:
+            raise _Unshareable(str(value.dtype))
+        return {
+            "dtype": value.dtype.str,
+            "shape": list(value.shape),
+            "data": _digest(np.ascontiguousarray(value).tobytes()),
+        }
 
     def _column(self, values: t.Any) -> list[t.Any]:
         """Return the dtype and contents of a series or index, without its labels."""
         import numpy as np
         import pandas as pd
 
-        dtype = values.dtype
+        dtype, array = values.dtype, values.array
+        if isinstance(dtype, np.dtype) and dtype.kind == "O":
+            return ["object", _strings(values.tolist(), np.zeros(len(values), bool))]
         if isinstance(dtype, np.dtype):
-            data = self._array(np.asarray(values))
-        elif isinstance(dtype, pd.DatetimeTZDtype):
-            data = self._array(np.asarray(values.array.asi8))
-        elif isinstance(dtype, pd.CategoricalDtype):
-            codes = values.cat.codes if isinstance(values, pd.Series) else values.codes
-            data = [
-                self._index(dtype.categories),
-                bool(dtype.ordered),
-                self._array(np.asarray(codes)),
-            ]
-        else:
-            raise _Inexact(str(dtype))
-        return [str(dtype), data]
+            return ["numpy", self._array(values.to_numpy())]
+        mask = np.asarray(array.isna(), dtype=bool)
+        if isinstance(dtype, pd.StringDtype):
+            return ["string", dtype.storage, repr(dtype.na_value), _strings(values.tolist(), mask)]
+        if isinstance(
+            array, (pd.arrays.IntegerArray, pd.arrays.FloatingArray, pd.arrays.BooleanArray)
+        ):
+            data = array.to_numpy(dtype=dtype.numpy_dtype, na_value=dtype.numpy_dtype.type(0))
+            return [str(dtype), self._array(data), _digest(mask.tobytes())]
+        if isinstance(dtype, pd.DatetimeTZDtype):
+            return ["datetimetz", dtype.unit, _zone(dtype.tz), self._array(np.asarray(array.asi8))]
+        raise _Unshareable(str(dtype))
 
-    def _index(self, index: t.Any) -> dict[str, t.Any]:
-        import numpy as np
+    def _index(self, index: t.Any) -> list[t.Any]:
         import pandas as pd
 
-        if isinstance(index, pd.RangeIndex):
-            return self.typed(
-                index, range=[index.start, index.stop, index.step], name=self(index.name)
-            )
-        if isinstance(index, pd.MultiIndex):
-            # Each level as it is and its codes: the values per level lose the
-            # level's dtype when a code is missing (-1).
-            levels = [self._index(level) for level in index.levels]
-            codes = [self._array(np.asarray(c)) for c in index.codes]
-            return self.typed(index, names=self(list(index.names)), levels=levels, codes=codes)
-        return self.typed(
-            index, name=self(index.name), freq=self._freq(index), data=self._column(index)
-        )
-
-    def _freq(self, index: t.Any) -> t.Any:
-        # freqstr alone conflates offsets with parameters, such as business
-        # days with different holidays ("C"), so the parameters count too,
-        # and a custom business calendar by the working days and holidays
-        # it holds, which the parameters may not show.
+        if type(index) is pd.RangeIndex:
+            return ["range", index.start, index.stop, index.step, self(index.name)]
+        if type(index) not in (pd.Index, pd.DatetimeIndex, pd.TimedeltaIndex):
+            raise _Unshareable(_type_name(index))
         freq = getattr(index, "freq", None)
-        if freq is None:
-            return None
-        kwds = {k: v for k, v in freq.kwds.items() if k != "calendar"}
-        calendar = getattr(freq, "calendar", None)
-        if calendar is not None:
-            calendar = [self._array(calendar.weekmask), self._array(calendar.holidays)]
-        return self.typed(
-            freq,
-            freqstr=freq.freqstr,
-            n=freq.n,
-            normalize=freq.normalize,
-            kwds=self(kwds),
-            calendar=calendar,
-        )
-
-    def _native(self, value: t.Any) -> t.Any:
-        from panel_flowdash.queryable import NarwhalsQueryable
-
-        if isinstance(value, NarwhalsQueryable):
-            if value.is_lazy:
-                return self.typed(
-                    value, identity=self.local(value), query=_query_text(value.to_native())
-                )
-            return self.typed(value, data=self(value.to_native()))
-        if hasattr(value, "apply_filters") and hasattr(value, "to_frame"):
-            return self.local(value)
-        import narwhals as nw
-
-        frame = nw.from_native(value, eager_only=True, pass_through=True)
-        if isinstance(frame, nw.DataFrame):
-            return self.typed(value, table=_arrow_digest(frame.to_arrow()))
-        series = nw.from_native(value, series_only=True, pass_through=True)
-        if isinstance(series, nw.Series):
-            import pyarrow as pa
-
-            column = series.to_arrow()
-            return self.typed(
-                value, series=_arrow_digest(pa.table({"values": column})), name=self(series.name)
-            )
-        return self.local(value)
+        if freq is not None:
+            # Offsets with parameters (business days, calendars) aren't told apart by n alone.
+            if not isinstance(freq, pd.offsets.Tick) and type(freq) is not pd.offsets.Day:
+                raise _Unshareable(str(freq))
+            freq = [type(freq).__name__, freq.n]
+        return [type(index).__name__, self(index.name), freq, self._column(index)]
 
 
-def _query_text(native: t.Any) -> str | None:
-    """Return the query a lazy frame runs, when it can tell without running it."""
-    for read in (
-        lambda: native.sql_query(),
-        lambda: native.explain(optimized=False),
-        lambda: native.compile(),
-    ):
-        try:
-            return str(read())
-        except Exception:
-            continue
-    return None
+def _strings(values: list[t.Any], mask: t.Any) -> str:
+    """Return a hash of strings, with the missing ones in *mask*, raising if any other value is there."""
+    items = [None if missing else v for v, missing in zip(values, mask, strict=True)]
+    if not all(v is None or type(v) is str for v in items):
+        raise _Unshareable("object")
+    return _digest(json.dumps(items).encode())
 
 
-def call_key(
-    tool: str,
-    args: Mapping[str, t.Any],
-    scope: str = "",
-    shared: bool = True,
-    hold: list[t.Any] | None = None,
-) -> str:
+def _arrow_table(array: t.Any) -> t.Any:
+    import pyarrow as pa
+
+    return pa.table({"values": array})
+
+
+def _arrow_digest(table: t.Any) -> str:
+    import pyarrow as pa
+
+    sink = pa.BufferOutputStream()
+    with pa.ipc.new_stream(sink, table.schema) as writer:
+        writer.write_table(table)
+    return _digest(sink.getvalue().to_pybytes())
+
+
+def call_key(tool: str, args: Mapping[str, t.Any], scope: str = "", shared: bool = True) -> str:
     """Return the key a call's result is cached and stored under: a hash of the tool and its arguments.
 
-    Tables, series and arrays count by their contents. An argument only its
-    identity tells apart (a lazy query, an object of an unknown type), or
-    *shared* False for a call whose result depends on the session calling,
-    makes a key starting with :data:`LOCAL_KEY`, which the process cache
-    never shares. *scope* tells apart calls whose result depends on more
-    than these, such as the project whose MCP server answers them or who calls.
-    Identity tokens of objects that can't be weakly referenced stay the same
-    only while the caller keeps what is added to *hold*.
+    Tables, series and arrays count by their contents. An argument the key
+    can't encode exactly (see :class:`_Key`), or *shared* False for a call
+    whose result depends on the session calling, makes a key starting with
+    :data:`LOCAL_KEY`, which the process cache never shares. *scope* tells
+    apart calls whose result depends on more than these, such as the project
+    whose MCP server answers them or who calls.
     """
-    fingerprint = _Fingerprint(hold)
-    call = {"tool": tool, "args": fingerprint(dict(args)), **({"scope": scope} if scope else {})}
+    encode = _Key()
+    call = {"tool": tool, "args": encode(dict(args)), **({"scope": scope} if scope else {})}
     text = json.dumps(call, sort_keys=True)
     digest = hashlib.sha256(text.encode()).hexdigest()[:32]
-    return digest if fingerprint.shared and shared else LOCAL_KEY + digest
+    return digest if encode.shared and shared else LOCAL_KEY + digest
 
 
 def result_kind(value: t.Any, declared: str = "auto") -> str:
@@ -1584,10 +1445,8 @@ class Tool(_AutoRefresh, Viewer):
         self._editor = None if editor is None else weakref.ref(editor)
         self._result = ToolResult.from_data(self.output)
         self._key: str | None = None
-        # What the identity tokens in the current key need kept alive, and the
-        # result of this node's own last run, with what its tokens need.
-        self._held: list[t.Any] = []
-        self._live: tuple[ToolResult, list[t.Any]] | None = None
+        # The result of this node's own last run.
+        self._live: ToolResult | None = None
         self._storing = False
         self._approval: tuple[t.Any, t.Any, asyncio.Future] | None = None
         self._card = self._standing_button = None
@@ -1660,15 +1519,9 @@ class Tool(_AutoRefresh, Viewer):
 
     def _call_key(self, args: Mapping[str, t.Any]) -> str:
         service = self.service
-        hold: list[t.Any] = []
         if service is None:
-            key = call_key(self.tool, args, hold=hold)
-        else:
-            key = call_key(
-                self.tool, args, service.scope(self.tool), service.shares(self.tool), hold
-            )
-        self._held = hold
-        return key
+            return call_key(self.tool, args)
+        return call_key(self.tool, args, service.scope(self.tool), service.shares(self.tool))
 
     def _current(self, result: ToolResult, key: str) -> bool:
         """Whether *result* is that of the call *key*.
@@ -1680,9 +1533,7 @@ class Tool(_AutoRefresh, Viewer):
         """
         if result.key != key:
             return False
-        return not key.startswith(LOCAL_KEY) or (
-            self._live is not None and self._live[0] is result
-        )
+        return not key.startswith(LOCAL_KEY) or self._live is result
 
     def _instance_id(self) -> str | None:
         """Return the node's id in the editor, None outside one."""
@@ -1904,7 +1755,7 @@ class Tool(_AutoRefresh, Viewer):
         if self._disposed or key != self.key():
             return None
         remember(result)
-        self._live = (result, self._held)
+        self._live = result
         self._use(result)
         return result
 
