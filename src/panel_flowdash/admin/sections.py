@@ -55,7 +55,7 @@ from panel_flowdash.project import (
     register_section,
 )
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, CompiledJSComponent
-from panel_flowdash.ui.text import escape_markdown
+from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tokens import SURFACE_CARD
 
 logger = logging.getLogger(__name__)
@@ -753,7 +753,7 @@ class ThemePreview(Viewer):
             "", sizing_mode="stretch_width", margin=0, stylesheets=[AssetSheet("admin-theme")]
         )
         where = Path(project.path).name if project.path else "the project file"
-        self._note = pn.ui.Typography(
+        self._note = text_typography(
             f"Saved to {where} under theme. Pages opened after saving use it; "
             "values set in code win.",
             variant="caption",

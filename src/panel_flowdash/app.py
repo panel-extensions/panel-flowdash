@@ -5733,7 +5733,7 @@ class FlowDashApp(Viewer):
     def _open_delete_dialog(self, asset_id: str, title: str):
         kind = self._kind_of(asset_id)
         self._reset_dialog(self._dialog_target("delete", asset_id, kind), title)
-        self._dialog_message.object = self._delete_consequence(asset_id)
+        self._dialog_message.object = escape_markdown(self._delete_consequence(asset_id))
         self._show_what_breaks(
             asset_id, "They keep what they copied from it, but lose their link back to it."
         )

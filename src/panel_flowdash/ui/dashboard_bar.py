@@ -21,7 +21,7 @@ from panel_flowdash.ui.health import DashboardHealth
 from panel_flowdash.ui.health_popover import HealthPopover
 from panel_flowdash.ui.lineage import lineage_pane, show as show_lineage
 from panel_flowdash.ui.menus import menu_stylesheets
-from panel_flowdash.ui.text import escape_markdown, markdown_pane
+from panel_flowdash.ui.text import escape_markdown, markdown_pane, text_typography
 from panel_flowdash.ui.tokens import BAR_CONTAINER, BAR_CONTAINER_STYLE, BREAKPOINTS
 from panel_flowdash.util import close_dialog, confirm, open_dialog
 
@@ -1126,7 +1126,7 @@ class DashboardBar(Viewer):
         )
         state, dirty = self._save_state_text()
         self.save_state.param.update(
-            object=state,
+            object=escape_markdown(state),
             sx={**_SAVE_STATE_SX, **(_DIRTY_DOT_SX if dirty else {})},
         )
         self._update_view_meta()
@@ -1292,7 +1292,7 @@ class DashboardBar(Viewer):
         if text and period:
             text += f", auto-refresh every {format_period(period)}"
         self.refresh_text = text
-        self.refresh_label.object = text
+        self.refresh_label.object = escape_markdown(text)
         self.refresh_button.description = f"Refresh now. {text}." if text else "Refresh now"
         description = settings.description.strip()
         self.description.object = self._about.object = escape_markdown(description)
@@ -1623,7 +1623,7 @@ def fullscreen_toolbar(health_chip: pn.ui.Button) -> list:
     The chip follows the text and style of the bar's *health_chip*. The
     dashboard's title is not shown; it names the toolbar for screen readers.
     """
-    chip = pn.ui.Typography(
+    chip = text_typography(
         health_chip.param.label,
         variant="caption",
         # As far from the edge as from the top and bottom, so the pills nest.

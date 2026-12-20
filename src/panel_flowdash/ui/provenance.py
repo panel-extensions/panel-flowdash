@@ -44,7 +44,7 @@ def _fallback(turn: AssetTurn, redacted: bool) -> Viewable:
     when = _when(turn.at)
     meta = "Made by the assistant" + (f" on {when}" if when else "")
     objects.append(
-        pn.ui.Typography(
+        text_typography(
             meta, variant="caption", margin=(2, 0, 8, 0), sx={"color": "text.secondary"}
         )
     )

@@ -9006,7 +9006,7 @@ class FlowDash(Viewer):
         else:
             caption = summarize_value(value)
             body = self._value_preview(value)
-        header = pn.ui.Typography(
+        header = text_typography(
             caption, variant="caption", margin=(0, 0, 8, 0), sx={"color": "text.secondary"}
         )
         open_dialog(

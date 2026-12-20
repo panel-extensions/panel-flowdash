@@ -10,6 +10,7 @@ import panel as pn
 from panel.util import edit_readonly
 
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
+from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tokens import MUI_SPACING_UNIT, SURFACE_CARD, m
 
 KIT_CSS = AssetSheet("admin-kit")
@@ -91,7 +92,7 @@ def toolbar(*objects, **params) -> pn.Row:
 def heading(text: str, *aside, margin=(24, 0, 8, 0)) -> pn.Row:
     """Return a section heading in overline style, with *aside* on the right."""
     return toolbar(
-        pn.ui.Typography(text, variant="overline", sx=HEADING_SX, margin=0),
+        text_typography(text, variant="overline", sx=HEADING_SX, margin=0),
         pn.layout.HSpacer(),
         *aside,
         margin=margin,
@@ -155,7 +156,7 @@ class Table(pn.viewable.Viewer):
         header = pn.Row(
             *(
                 _sized(
-                    pn.ui.Typography(title, sx=_HEADER_SX, margin=0)
+                    text_typography(title, sx=_HEADER_SX, margin=0)
                     if isinstance(title, str)
                     else title,
                     width,
@@ -237,15 +238,13 @@ def _css(key: str) -> str:
     return "".join(c if c.isalnum() else "-" for c in key).strip("-").lower()
 
 
+CAPTION_SX = {"color": "text.secondary", "letterSpacing": "0.25px"}
+
+
 def caption(text: str, **params) -> pn.ui.Typography:
-    """Return secondary caption text."""
+    """Return secondary caption text, shown as typed."""
     params.setdefault("margin", 0)
-    return pn.ui.Typography(
-        text,
-        variant="caption",
-        sx={"color": "text.secondary", "letterSpacing": "0.25px"},
-        **params,
-    )
+    return text_typography(text, variant="caption", sx=CAPTION_SX, **params)
 
 
 def clear_text(widget) -> None:

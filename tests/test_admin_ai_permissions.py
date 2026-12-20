@@ -548,7 +548,7 @@ class TestModels:
         assert "Offer openai:b to Ask" in rows["openai:b"]["default"]["title"]
         assert not rows["openai:a"]["default"]["disabled"]
         assert not view.set_default("openai:b")
-        assert "Offer openai:b to Ask" in view._alert.object
+        assert "Offer openai\\:b to Ask" in view._alert.object
         assert "default" not in load_project(tmp_path / PROJECT_FILE).get("ai")
         assert view.set_default("openai:a")
 

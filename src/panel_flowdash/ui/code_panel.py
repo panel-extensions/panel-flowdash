@@ -76,7 +76,7 @@ from panel_flowdash.ui.config_draft import ConfigDraft
 from panel_flowdash.ui.inspector import hooked_preview, value_preview, wants_preview_hook
 from panel_flowdash.ui.node_preview import call_definition_hook, run_off_loop, summarize_value
 from panel_flowdash.ui.spec_field import SpecEditor
-from panel_flowdash.ui.text import field_label, text_alert
+from panel_flowdash.ui.text import escape_markdown, field_label, text_alert
 from panel_flowdash.util import is_failure
 from panel_flowdash.value_text import error_text, safe_frame
 
@@ -948,8 +948,9 @@ class CodePanel(Viewer):
                 finally:
                     self._syncing = False
                 self.spec_editor.status.object = (
-                    f"Not switched to {event.new.upper()}: the "
-                    f"{self.spec_editor.syntax_label} is not valid. {self.spec_editor.error}"
+                    f"Not switched to {escape_markdown(event.new.upper())}: the "
+                    f"{escape_markdown(self.spec_editor.syntax_label)} is not valid. "
+                    f"{escape_markdown(self.spec_editor.error)}"
                 )
                 self._sync_dirty()
                 self._show_status()

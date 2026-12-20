@@ -7,12 +7,12 @@ from functools import lru_cache
 
 import numpy as np
 import pandas as pd
-import panel as pn
 import param
 from panel.viewable import Viewer
 
 from panel_flowdash.queryable import NarwhalsQueryable, as_queryable, queryable_frame
 from panel_flowdash.registry import register
+from panel_flowdash.ui.text import text_typography
 from panel_flowdash.value_text import error_text
 
 _COLUMNS = {"flowdash": {"choices": "columns", "of": "data"}}
@@ -307,4 +307,4 @@ class EmbedAndProject(Viewer):
 
     def __panel__(self):
         """Show how the projection was computed and whether rows were sampled."""
-        return pn.ui.Typography(self._summary, variant="body2")
+        return text_typography(self._summary, variant="body2")

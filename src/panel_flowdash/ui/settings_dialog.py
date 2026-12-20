@@ -304,7 +304,7 @@ class SettingsDialog(param.Parameterized):
     # ------------------------------------------------------------------
 
     def _heading(self, text: str):
-        return pn.ui.Typography(
+        return text_typography(
             text, variant="subtitle1", sx={"fontWeight": 500}, margin=(0, 0, 4, 0)
         )
 
@@ -589,7 +589,7 @@ class SettingsDialog(param.Parameterized):
             note.append("Changes to sharing apply when you save.")
         if editable and self._editor.dirty:
             note.append("Settings are saved with your other unsaved changes.")
-        self._footer_note.param.update(object=" ".join(note), visible=bool(note))
+        self._footer_note.param.update(object=escape_markdown(" ".join(note)), visible=bool(note))
         self._save_button.disabled = not (editable or self._access is not None)
 
     # ------------------------------------------------------------------
@@ -653,7 +653,9 @@ class SettingsDialog(param.Parameterized):
                 )
         if self._refresh_duration is not None:
             parts.append(f"Last refresh took {_seconds(self._refresh_duration)}.")
-        self._refresh_info.param.update(object=" ".join(parts), visible=bool(parts))
+        self._refresh_info.param.update(
+            object=escape_markdown(" ".join(parts)), visible=bool(parts)
+        )
 
     # ------------------------------------------------------------------
     # Sharing

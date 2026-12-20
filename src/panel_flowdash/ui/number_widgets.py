@@ -24,6 +24,7 @@ import param
 from panel.widgets.base import CompositeWidget
 
 from panel_flowdash.transforms import format_spec_bound_problem
+from panel_flowdash.ui.text import escape_markdown, text_typography
 
 FORMAT_WIDGET = "format"
 THRESHOLDS_WIDGET = "thresholds"
@@ -59,8 +60,8 @@ _CUSTOM_LABEL = "Custom"
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 # The colors "Add threshold" cycles through.
 _NEXT_COLORS = ("error", "warning", "success", "info", "primary", "secondary")
-# What the KPI accepts as a color besides a theme name, as widgets._css_color does.
-_CSS_COLOR = re.compile(r"^(#[0-9a-fA-F]{3,8}|[a-zA-Z]{3,24}|(rgb|hsl)a?\([0-9\s.,%/+-]{1,40}\))$")
+# A CSS color FlowDash passes on into styles besides a theme name; use with fullmatch.
+CSS_COLOR = re.compile(r"#[0-9a-fA-F]{3,8}|[a-zA-Z]{3,24}|(rgb|hsl)a?\([0-9\s.,%/+-]{1,40}\)")
 
 _LABEL_SX = {"color": "text.secondary"}
 
@@ -124,7 +125,7 @@ def color_problem(color: t.Any) -> str | None:
     """Return why *color* is no threshold color, or None if the KPI can show it."""
     if isinstance(color, str):
         name = color.strip()
-        if name.lower() in {*THEME_COLORS.values(), *_ALIASES} or _CSS_COLOR.match(name):
+        if name.lower() in {*THEME_COLORS.values(), *_ALIASES} or CSS_COLOR.fullmatch(name):
             return None
     return (
         f"{color!r} is not a color; use a theme color (primary, secondary, success, "
@@ -172,7 +173,7 @@ def _label(text: str, description: str | None) -> pn.Row:
         value=description or "", margin=(0, 0, 0, 4), visible=bool(description)
     )
     return pn.Row(
-        pn.ui.Typography(text, variant="caption", sx=_LABEL_SX, margin=(0, 0, 2, 0)),
+        text_typography(text, variant="caption", sx=_LABEL_SX, margin=(0, 0, 2, 0)),
         tooltip,
         margin=0,
     )
@@ -243,10 +244,12 @@ class FormatInput(CompositeWidget):
         problem = format_problem(spec)
         if problem:
             self._note.param.update(
-                object=problem, styles={"color": "var(--mui-palette-error-main)"}
+                object=escape_markdown(problem), styles={"color": "var(--mui-palette-error-main)"}
             )
         else:
-            self._note.param.update(object=f"Shows like {format_example(spec)}", styles={})
+            self._note.param.update(
+                object=escape_markdown(f"Shows like {format_example(spec)}"), styles={}
+            )
         self._note.visible = self._custom.visible
 
     def _picked(self, event):
@@ -313,7 +316,9 @@ class ThresholdsInput(CompositeWidget):
         )
         self._add.on_click(self._append)
         self.param.watch(self._on_value, "value")
-        self.param.watch(lambda event: setattr(self._label[0], "object", event.new or ""), "label")
+        self.param.watch(
+            lambda event: setattr(self._label[0], "object", escape_markdown(event.new)), "label"
+        )
         self._composite.margin = (5, 10)
         self._render()
 
@@ -368,7 +373,7 @@ class ThresholdsInput(CompositeWidget):
 
     def _unreadable(self, index: int, entry: t.Any) -> tuple[pn.Row]:
         """Show a stored entry that is no ``[limit, color]`` pair, so it can be removed."""
-        note = pn.ui.Typography(
+        note = text_typography(
             f"Can't read {entry!r}; the KPI ignores it.",
             variant="caption",
             sx=_LABEL_SX,

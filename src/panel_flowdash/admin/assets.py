@@ -393,7 +393,7 @@ class AssetsAdmin(Viewer):
                     selected=active,
                     label=f"{FILTERS[key]} {counts[key]}",
                 )
-            self._store_note.object = self._store_text()
+            self._store_note.object = escape_markdown(self._store_text())
             self._table.param.update(
                 object=[self.row_data(r) for r in visible],
                 page=self.page,
