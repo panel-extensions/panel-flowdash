@@ -22,8 +22,6 @@ from pydantic_ai.models.function import FunctionModel
 from panel_flowdash.agent.assistant import create_agent, create_explore_agent
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 
-from .test_agent_tools import ops, store  # noqa: F401
-
 
 def _parts_model(seen):
     def respond(messages, info):
@@ -34,7 +32,7 @@ def _parts_model(seen):
 
 
 @pytest.mark.parametrize("factory", [create_agent, create_explore_agent])
-async def test_the_instructions_start_with_a_literal_part(ops, factory):  # noqa: F811
+async def test_the_instructions_start_with_a_literal_part(ops, factory):
     # pydantic-ai places the instructions' cache breakpoint after their literal parts only.
     seen = []
     agent = factory(_parts_model(seen))
@@ -47,7 +45,7 @@ async def test_the_instructions_start_with_a_literal_part(ops, factory):  # noqa
         assert all(part.dynamic for part in parts[1:])
 
 
-async def test_the_literal_instructions_follow_the_profile_of_each_run(ops):  # noqa: F811
+async def test_the_literal_instructions_follow_the_profile_of_each_run(ops):
     seen = []
     agent = create_agent(_parts_model(seen))
     result = await agent.run("Hi", deps=FlowDashDeps(ops))
@@ -60,7 +58,7 @@ async def test_the_literal_instructions_follow_the_profile_of_each_run(ops):  # 
 
 
 @pytest.mark.parametrize("large", [False, True], ids=["cacheable-prefix", "large-results"])
-async def test_only_large_discovery_results_are_stubbed_in_later_turns(ops, large):  # noqa: F811
+async def test_only_large_discovery_results_are_stubbed_in_later_turns(ops, large):
     if large:
         description = "Some details. " * 200
         ops.set_settings({"description": description})
@@ -115,7 +113,7 @@ async def test_only_large_discovery_results_are_stubbed_in_later_turns(ops, larg
 
 
 @pytest.mark.parametrize("step", ["add_node", "snapshot"])
-async def test_approval_and_tool_content_continue_the_current_turn(ops, step):  # noqa: F811
+async def test_approval_and_tool_content_continue_the_current_turn(ops, step):
     previous = "old dashboard\n" * 200
     failure = "lookup failed\n" * 200
     history = [
@@ -217,7 +215,7 @@ def _openrouter(name):
 
 
 @pytest.mark.skipif(importlib.util.find_spec("openai") is None, reason="needs the openai package")
-async def test_an_anthropic_model_gets_a_cache_breakpoint_on_the_instructions_every_turn(ops):  # noqa: F811
+async def test_an_anthropic_model_gets_a_cache_breakpoint_on_the_instructions_every_turn(ops):
     model, bodies = _openrouter("anthropic/claude-haiku-5.5")
     agent = create_agent(model, model_settings={"cache": True})
     result = await agent.run("Hi", deps=FlowDashDeps(ops))

@@ -1,18 +1,16 @@
 """Tool nodes: binding arguments to inputs, approval per run, the audit log, caps and the cache."""
 
 import asyncio
-import getpass
 
+import numpy as np
 import pandas as pd
-import param
 import pytest
-from panel.viewable import Viewer
 
 pytest.importorskip("panel_agents")
 
 from panel_agents import ApprovalRule
 
-from panel_flowdash import register, tool_node
+from panel_flowdash import tool_node
 from panel_flowdash.ai import ModelEntry, UsageLedger
 from panel_flowdash.audit import AuditTrail
 from panel_flowdash.editor import FlowDash
@@ -28,37 +26,7 @@ from panel_flowdash.tool_node import (
     function_schema,
     register_tool,
 )
-
-ME = getpass.getuser()
-TOOL = "Tools/Tool"
-
-
-@register(
-    page=False, component=True, title="Genes", provides=[{"key": "rows", "type": "DataFrame"}]
-)
-class Genes(Viewer):
-    """Publishes a few genes, all of them or one subtype's."""
-
-    subtype = param.String(default="All")
-
-    @param.output(param.DataFrame)
-    @param.depends("subtype")
-    def rows(self):
-        df = pd.DataFrame({"gene": ["EGFR", "KRAS", "MET"], "kind": ["a", "b", "a"]})
-        return df if self.subtype == "All" else df[df.kind == self.subtype]
-
-    def __panel__(self):
-        return "genes"
-
-
-class Calls:
-    def __init__(self):
-        self.args = []
-
-    def count(self, data: pd.DataFrame, label: str = "n") -> pd.DataFrame:
-        """Count the rows of each kind."""
-        self.args.append({"data": data, "label": label})
-        return data.groupby("kind").size().rename(label).reset_index()
+from tests._helpers.tool_node import ME, TOOL, Calls, Genes, _service, _tools
 
 
 @pytest.fixture(autouse=True)
@@ -73,42 +41,6 @@ def clear_cache():
 @pytest.fixture
 def calls():
     return Calls()
-
-
-def _tools(calls, approval=False, **extra):
-    tools = {
-        "count": NodeTool(
-            "count",
-            calls.count,
-            "Count rows",
-            "Count the rows of each kind.",
-            function_schema(calls.count),
-            result="table",
-            approval=approval,
-        )
-    }
-    for name, func in extra.items():
-        tools[name] = NodeTool(name, func, name, "", function_schema(func))
-    return tools
-
-
-def _service(tools, audited=None, rules=(), asset="dash", trail=None, user=ME, **params):
-    trail = trail if trail is not None else AuditTrail()
-
-    def audit(kind, **fields):
-        entry = trail.record(kind, person=ME, asset={"id": asset}, **fields)
-        audited.append(entry)
-        return entry
-
-    return ToolService(
-        tools=tools,
-        approval_rules=lambda: list(rules),
-        user=user,
-        audit=audit if audited is not None else None,
-        history=trail.entries if audited is not None else None,
-        asset=lambda: asset,
-        **params,
-    )
 
 
 def _editor(service, **config):
@@ -193,12 +125,199 @@ def test_register_tool_adds_a_tool_every_session_offers():
     assert ToolService().info("greet") is None
 
 
-def test_the_cache_key_follows_the_tool_and_the_tables_contents():
+def test_the_stored_key_follows_the_tool_and_the_tables_contents():
     df = pd.DataFrame({"a": [1, 2]})
     key = call_key("count", {"data": df})
     assert key == call_key("count", {"data": df.copy()})
     assert key != call_key("count", {"data": df.assign(a=[1, 3])})
     assert key != call_key("other", {"data": df})
+
+
+def test_arrow_chunk_boundaries_do_not_change_the_stored_key():
+    pa = pytest.importorskip("pyarrow")
+    rows = pa.table({"n": [1, 2]})
+    chunks = pa.concat_tables([rows.slice(0, 1), rows.slice(1)])
+    assert call_key("rows", {"data": rows}) == call_key("rows", {"data": chunks})
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars", "pyarrow", "narwhals"])
+async def test_frame_contents_determine_staleness_in_one_node(backend):
+    module = pytest.importorskip(backend)
+
+    def frame(values):
+        data = {"n": values}
+        if backend == "narwhals":
+            return module.from_native(pd.DataFrame(data))
+        return module.table(data) if backend == "pyarrow" else module.DataFrame(data)
+
+    def rows(data):
+        return len(data)
+
+    service = _service({"rows": NodeTool("rows", rows, "Rows")})
+    editor, _, node = _editor(service, tool="rows", arguments={"data": "{{ value }}"})
+    tool = _tool(editor, node)
+    values = [0] * 2001
+    tool.value = frame(values)
+    assert (await tool.run()).value == len(values)
+    tool.value = frame(values)
+    assert not tool.stale
+    for number in (1, 2):
+        values[1000] = number
+        tool.value = frame(values)
+        assert tool.stale
+    assert not tool_node._CACHE
+
+
+async def test_a_frame_without_a_content_export_can_run_but_has_no_reusable_key():
+    pl = pytest.importorskip("polars")
+    frame = pl.DataFrame({"n": [object()]}, schema={"n": pl.Object})
+    service = _service({"rows": NodeTool("rows", lambda data: len(data), "Rows")})
+    editor, _, node = _editor(service, tool="rows", arguments={"data": "{{ value }}"})
+    tool = _tool(editor, node)
+    tool.value = frame
+    assert (await tool.run()).value == 1
+    assert not tool.stale
+    assert call_key("rows", {"data": frame}, service.scope("rows")) != tool.key()
+    tool.value = frame.clone()
+    assert tool.stale
+
+
+@pytest.mark.filterwarnings("default:.*LazyFrame")
+@pytest.mark.parametrize("kind", ["object", "polars", "narwhals"])
+def test_an_address_in_repr_cannot_outlive_the_input_revision(kind):
+    """Treat schema warnings as warnings: an exception would itself force a new key."""
+    value = object()
+    if kind != "object":
+        value = pytest.importorskip("polars").DataFrame({"n": [1]}).lazy()
+        if kind == "narwhals":
+            value = pytest.importorskip("narwhals").from_native(value)
+    args = {"data": value}
+    assert call_key("rows", args, input_token="a") != call_key("rows", args, input_token="b")
+
+
+@pytest.mark.parametrize("kind", ["object", "array", "pandas", "polars"])
+async def test_identical_repr_does_not_keep_an_old_result_fresh(kind):
+    class Reading:
+        def __init__(self, number):
+            self.number = number
+
+        def __repr__(self):
+            return "Reading(...)"
+
+    def value(number):
+        if kind == "object":
+            return Reading(number)
+        values = np.zeros(2001, dtype=int)
+        values[1000] = number
+        return values if kind == "array" else pytest.importorskip(kind).Series(values)
+
+    def read(data):
+        return data.number if kind == "object" else int(data[1000])
+
+    service = _service({"read": NodeTool("read", read, "Read")})
+    editor, _, node = _editor(service, tool="read", arguments={"data": "{{ value }}"})
+    tool = _tool(editor, node)
+    tool.value = value(1)
+    assert (await tool.run()).value == 1
+    assert not tool.stale
+    tool.value = value(2)
+    assert tool.stale
+    assert (await tool.run()).value == 2
+
+
+@pytest.mark.parametrize("kind", ["array", "series", "polars"])
+async def test_large_inputs_run_in_each_editor(kind):
+    def middle(data):
+        return int(data[1000, 0] if kind == "polars" else data[1000])
+
+    tools = {"middle": NodeTool("middle", middle, "Middle")}
+    for number in (1, 2):
+        values = np.zeros(2001, dtype=int)
+        values[1000] = number
+        if kind == "series":
+            values = pd.Series(values)
+        elif kind == "polars":
+            values = pytest.importorskip("polars").DataFrame({"n": values})
+        editor, _, node = _editor(
+            _service(tools), tool="middle", arguments={"data": "{{ value }}"}
+        )
+        tool = _tool(editor, node)
+        tool.value = values
+        assert tool.result is None
+        assert (await tool.run()).value == number
+    assert not tool_node._CACHE
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pd.DataFrame({"n": [1]}),
+        pd.Timestamp("2026-01-01"),
+        np.float64(1.0),
+        (1, 2),
+        {1: "number"},
+        [float("nan")],
+        {"nested": [float("inf")]},
+    ],
+)
+async def test_non_json_inputs_never_share_even_when_equal(value):
+    calls = []
+
+    def count(data):
+        calls.append(data)
+        return len(calls)
+
+    for expected in (1, 2):
+        service = _service({"count": NodeTool("count", count, "Count")})
+        editor, _, node = _editor(service, arguments={"data": "{{ value }}"})
+        tool = _tool(editor, node)
+        tool.value = value
+        assert (await tool.run()).value == expected
+
+
+async def test_only_identical_ordered_json_arguments_share_between_editors():
+    calls = []
+
+    def count(**kwargs):
+        calls.append(kwargs)
+        return len(calls)
+
+    async def run(arguments, expected, *, hit=False):
+        service = _service({"count": NodeTool("count", count, "Count")})
+        editor, _, node = _editor(service, arguments=arguments)
+        tool = _tool(editor, node)
+        assert tool.result == (expected if hit else None)
+        assert (await tool.run()).value == expected
+
+    nested = {"a": None, "b": [True, 1, 2.5]}
+    await run({"name": "one", "data": [nested]}, 1)
+    await run({"name": "one", "data": [nested.copy()]}, 1, hit=True)
+    await run({"data": [nested], "name": "one"}, 2)
+    await run({"name": "one", "data": [dict(reversed(nested.items()))]}, 3)
+    await run({"name": "one", "data": [[["a", None], ["b", [True, 1, 2.5]]]]}, 4)
+    await run({"name": "two", "data": [nested]}, 5)
+
+
+async def test_context_tools_share_only_for_the_exact_tool_and_model_users():
+    calls = []
+
+    def who(ctx):
+        calls.append(ctx.person)
+        return len(calls)
+
+    async def run(user, person):
+        service = _service(
+            {"who": NodeTool("who", who, "Who")}, user=user, models=ModelService(user=person)
+        )
+        editor, _, node = _editor(service, tool="who", arguments={})
+        return (await _tool(editor, node).run()).value
+
+    assert await run("alice", "A") == 1
+    assert await run("alice", "A") == 1
+    assert await run("alice", "a") == 2
+    assert await run("alice ", "a") == 3
+    assert await run("alice ", None) == 4
+    assert await run("alice ", "") == 5
 
 
 async def test_running_publishes_the_table_and_audits_the_call(calls):
@@ -229,8 +348,10 @@ async def test_a_change_of_input_marks_the_result_stale_until_it_runs_again(call
     await tool.run()
     assert not tool.stale and list(tool.table["n"]) == [2]
     editor._component_instances[source].subtype = "All"
-    # The first call's result is cached, so going back reuses it without calling.
-    assert not tool.stale and len(calls.args) == 2
+    # A DataFrame has a stored key, but going back cannot retrieve it from the shared cache.
+    assert tool.stale and len(calls.args) == 2
+    await tool.run()
+    assert not tool.stale and list(tool.table["n"]) == [2, 1] and len(calls.args) == 3
 
 
 async def test_the_result_kind_picks_the_port_the_result_goes_to(calls):
@@ -243,13 +364,24 @@ async def test_the_result_kind_picks_the_port_the_result_goes_to(calls):
 
 
 async def test_running_again_calls_the_tool_even_with_a_cached_result(calls):
-    editor, _source, node = _editor(_service(_tools(calls)))
+    def size(kinds):
+        calls.args.append(kinds)
+        return len(kinds)
+
+    editor, source, node = _editor(
+        _service(_tools(calls, size=size)), tool="size", arguments={"kinds": "{{ data.kind }}"}
+    )
     tool = _tool(editor, node)
     await tool.run()
     await tool.run()
     assert len(calls.args) == 1
+    editor._component_instances[source].subtype = "a"
+    await tool.run()
+    assert tool.result == 2
+    editor._component_instances[source].subtype = "All"
+    assert not tool.stale and tool.result == 3 and len(calls.args) == 2
     await tool.run(force=True)
-    assert len(calls.args) == 2
+    assert len(calls.args) == 3
 
 
 async def test_on_change_runs_again_once_the_inputs_settle(calls, monkeypatch):
@@ -575,8 +707,7 @@ def _mcp_app(store, monkeypatch, **mcp):
     fastmcp = pytest.importorskip("fastmcp")
     pytest.importorskip("pydantic_ai")
     from panel_flowdash.mcp import MCPServerConfig
-
-    from .test_agent_tools import _app
+    from tests._helpers.agent import _app
 
     posted = []
     server = fastmcp.FastMCP("slack")
@@ -729,13 +860,14 @@ async def test_cache_hit_requires_run_rights_and_approval(calls, policy):
     rules = [ApprovalRule("count")] if policy == "rule" else []
     service = _service(_tools(calls), rules=rules)
     config = {"approval": "always"} if policy == "always" else {}
-    editor, _, node = _editor(service, **config)
+    editor, _, node = _editor(service, arguments={"data": "{{ data.kind }}"}, **config)
     tool = _tool(editor, node)
     editor.read_only = policy == "viewer"
     tool_node.remember(
+        service.shared_key(tool.tool, tool._bind()[0]),
         ToolResult(
             tool="count", key=tool.key(), kind="text", at="2026-12-06T10:00:00", value="cached"
-        )
+        ),
     )
     tool._check()
     assert tool._result is None
@@ -770,9 +902,10 @@ async def test_cached_mcp_results_are_not_shared_between_projects():
     first = node("project-a")
     key = first.key()
     tool_node.remember(
+        first.service.shared_key(first.tool, first.arguments),
         ToolResult(
             tool="mcp_db__query", key=key, kind="text", at="2026-12-06T10:00:00", value="a's rows"
-        )
+        ),
     )
     assert node("project-a", "bob").text == ""
     second = node("project-b")

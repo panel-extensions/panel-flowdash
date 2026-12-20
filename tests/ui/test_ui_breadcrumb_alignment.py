@@ -9,9 +9,9 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import REPORT_KIND
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
+from tests._helpers.ui.breadcrumb import _serve as _serve_trail, _store
+from tests._helpers.ui.view_header import COMPONENTS
 
-from .test_ui_breadcrumb import _serve as _serve_trail, _store
-from .test_ui_view_header import COMPONENTS
 from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, stable_box
 
 pytest.importorskip("playwright")

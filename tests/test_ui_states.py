@@ -33,8 +33,9 @@ from panel_flowdash.ui.states import (
     signed_in_as,
     similar_dashboards,
 )
-from tests.test_editor import COMPONENTS, SELECTOR
-from tests.test_navigation import FakeLocation, _create_project, _shows_progress
+from tests._helpers.components import COMPONENTS, SELECTOR
+from tests._helpers.fakes import FakeLocation
+from tests._helpers.projects import _create_project, _shows_progress
 
 _RESTRICTED_PAGE = (
     "from panel_flowdash import register\n\n"

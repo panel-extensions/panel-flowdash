@@ -43,8 +43,7 @@ from panel_flowdash.views.deckgl import (
     map_summary,
 )
 from panel_flowdash.views.grid import GRID_ID, grid_fields
-
-from .test_views_vegalite import SpyQueryable
+from tests._helpers.views import SpyQueryable
 
 
 def _geo_points_df() -> pd.DataFrame:
@@ -278,6 +277,11 @@ class TestDeckGLView:
 
 
 class TestDatashaderLayer:
+    @pytest.fixture(autouse=True)
+    def points(self):
+        pytest.importorskip("datashader_rs")
+        pytest.importorskip("panel_deckgl")
+
     layer: ClassVar = {
         "@@type": "DatashaderLayer",
         "getPosition": "@@=[lon, lat]",

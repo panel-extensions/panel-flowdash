@@ -3,37 +3,14 @@
 from unittest.mock import patch
 
 import pandas as pd
-import param
 import pytest
 import yaml
 
 from panel_flowdash import FlowDash, MemoryAssetStore, register
 from panel_flowdash.agent import DashboardOps, OperationError, OutputUnavailable
 from panel_flowdash.asset_store import AssetEdge, AssetItem
-
-from .test_agent_ops import (
-    COMPONENTS,
-    _editor,
-    store,  # noqa: F401
-)
-from .test_editor import FAILING_COMPONENTS
-
-
-class Holder(param.Parameterized):
-    rows = param.Integer(default=2)
-
-
-@register(
-    page=False,
-    component=True,
-    title="Frame",
-    config_schema=Holder,
-    provides=[{"key": "df", "type": "DataFrame"}, {"key": "nothing", "type": "str"}],
-)
-def frame(config, instance_config):
-    config.df = pd.DataFrame({"a": list(range(instance_config.rows))})
-    config.nothing = None
-    return "frame"
+from tests._helpers.components import FAILING_COMPONENTS
+from tests._helpers.editors import COMPONENTS, _editor, frame, needs
 
 
 @register(
@@ -45,17 +22,6 @@ def frame(config, instance_config):
 )
 def fetch(config):
     return "fetch"
-
-
-@register(
-    page=False,
-    component=True,
-    title="Needs",
-    provides=[{"key": "out", "type": "int"}],
-    requires=[{"key": "x", "type": "int"}],
-)
-def needs(config):
-    return "needs"
 
 
 @register(
@@ -90,7 +56,7 @@ def ops():
     editor.dispose()
 
 
-def _opened(store, **params):  # noqa: F811
+def _opened(store, **params):
     editor = _editor(store, **params)
     (model,) = store._all_assets()
     ops = DashboardOps(editor)
@@ -186,8 +152,8 @@ async def test_failed_output_and_failed_upstream_are_reported():
     editor.dispose()
 
 
-def test_restricted_node_is_masked(store):  # noqa: F811
-    ops = _opened(store)
+def test_restricted_node_is_masked(finance_store):
+    ops = _opened(finance_store)
     assert ops.nodes() == [
         {"name": "secret", "component": "flowdash:restricted"},
         {"name": "double", "component": "T/doubler"},
@@ -204,9 +170,9 @@ def test_restricted_node_is_masked(store):  # noqa: F811
 
 
 @pytest.mark.parametrize("viewers_can_inspect", [False, True])
-def test_viewer_reads_only_what_inspect_allows(store, viewers_can_inspect):  # noqa: F811
-    (model,) = store._all_assets()
-    ops = _opened(store, access={model.asset_id: "view"}, inspect_outputs=True)
+def test_viewer_reads_only_what_inspect_allows(finance_store, viewers_can_inspect):
+    (model,) = finance_store._all_assets()
+    ops = _opened(finance_store, access={model.asset_id: "view"}, inspect_outputs=True)
     ops.editor.settings.viewers_can_inspect = viewers_can_inspect
     if viewers_can_inspect:
         assert [n["name"] for n in ops.nodes()] == ["secret", "double"]
@@ -224,18 +190,18 @@ def test_viewer_reads_only_what_inspect_allows(store, viewers_can_inspect):  # n
             ops.node_output("nope.x")
 
 
-def test_definition_visible_without_sampling(store):  # noqa: F811
-    (model,) = store._all_assets()
-    ops = _opened(store, access={model.asset_id: "view"}, inspect_outputs=False)
+def test_definition_visible_without_sampling(finance_store):
+    (model,) = finance_store._all_assets()
+    ops = _opened(finance_store, access={model.asset_id: "view"}, inspect_outputs=False)
     assert ops.node_config("double") == {}
     with pytest.raises(PermissionError, match="inspect"):
         ops.node_output("double.doubled")
 
 
-def test_reads_refused_once_edit_access_is_revoked(store):  # noqa: F811
-    (model,) = store._all_assets()
+def test_reads_refused_once_edit_access_is_revoked(finance_store):
+    (model,) = finance_store._all_assets()
     access = {}
-    ops = _opened(store, access=access, inspect_outputs=True)
+    ops = _opened(finance_store, access=access, inspect_outputs=True)
     ops.add_node("T/number", name="n")
     access[model.asset_id] = "view"
     ops.editor.read_only = True
@@ -343,8 +309,8 @@ def test_snapshot_names_colliding_ids_as_the_yaml_does():
     editor.dispose()
 
 
-def test_snapshot_masks_restricted_nodes_and_their_edges(store):  # noqa: F811
-    ops = _opened(store)
+def test_snapshot_masks_restricted_nodes_and_their_edges(finance_store):
+    ops = _opened(finance_store)
     snapshot = ops.snapshot()
     assert snapshot.document == _yaml_doc(ops)
     assert snapshot.nodes() == ops.nodes()
@@ -359,9 +325,9 @@ def test_snapshot_masks_restricted_nodes_and_their_edges(store):  # noqa: F811
     assert snapshot.incoming("double", "value") == snapshot.outgoing("secret", "value") == [edge]
 
 
-def test_snapshot_refused_when_the_definition_is_hidden(store):  # noqa: F811
-    (model,) = store._all_assets()
-    ops = _opened(store, access={model.asset_id: "view"}, inspect_outputs=True)
+def test_snapshot_refused_when_the_definition_is_hidden(finance_store):
+    (model,) = finance_store._all_assets()
+    ops = _opened(finance_store, access={model.asset_id: "view"}, inspect_outputs=True)
     with pytest.raises(PermissionError, match="definition"):
         ops.snapshot()
     ops.editor.settings.viewers_can_inspect = True

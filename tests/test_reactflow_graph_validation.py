@@ -4,7 +4,13 @@ import pytest
 
 from panel_flowdash.asset_store import AssetItem, AssetModel
 from panel_flowdash.editor import FlowDash
-from tests.test_editor import COMPONENTS, DISPOSABLE, SELECTOR, Disposable, _place_disposable
+from tests._helpers.components import (
+    COMPONENTS,
+    DISPOSABLE,
+    SELECTOR,
+    Disposable,
+    _place_disposable,
+)
 
 
 @pytest.fixture

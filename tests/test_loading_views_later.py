@@ -1,16 +1,14 @@
 """A dashboard or report opened in a served session shows its slow views a tick after the page."""
 
-from unittest.mock import MagicMock
-
 import panel as pn
 import param
-from bokeh.document import Document
 from panel.io.state import set_curdoc
 
 from panel_flowdash import register
 from panel_flowdash.asset_store import REPORT_KIND, AssetItem, AssetModel
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.states import VIEW_FAILED_CLASS, is_view_loading
+from tests._helpers.fakes import SessionDoc as _SessionDoc
 
 _SPEC = {
     "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
@@ -60,29 +58,6 @@ class BrokenChart(pn.viewable.Viewer):
 
 
 COMPONENTS = {"t/fill": FillChart, "t/tall": TallChart, "t/broken": BrokenChart}
-
-
-class _SessionDoc(Document):
-    """A served session's document, with its next-tick callbacks run by `tick`."""
-
-    def __init__(self):
-        super().__init__()
-        self.ticks = []
-        self._session = MagicMock()
-
-    @property
-    def session_context(self):
-        return self._session
-
-    def add_next_tick_callback(self, callback):
-        self.ticks.append(callback)
-
-    def tick(self):
-        self.ticks.pop(0)()
-
-    def run_ticks(self):
-        while self.ticks:
-            self.tick()
 
 
 def _model(items, layout=None, **fields):

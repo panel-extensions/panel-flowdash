@@ -14,7 +14,7 @@ pytest.importorskip("pydantic_ai")
 from panel.viewable import Viewer
 from pydantic_ai import Agent
 
-from panel_flowdash import Identity, MemoryAssetStore, register, util
+from panel_flowdash import Identity, register, util
 from panel_flowdash.agent import (
     FORMAT_VERSION,
     StarterContext,
@@ -24,8 +24,7 @@ from panel_flowdash.agent import (
 from panel_flowdash.agent.starters import STARTER_LIMIT, data_tables, starter_questions
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.editor import FlowDash
-
-from .test_agent_tools import _app, scripted
+from tests._helpers.agent import _app, scripted
 
 
 @register(
@@ -182,11 +181,6 @@ def _broken():
 def test_a_hooks_result_offers_valid_questions_only(found, questions, caplog):
     with caplog.at_level(logging.ERROR, logger="panel_flowdash.agent.starters"):
         assert starter_questions(found, _context()) == questions
-
-
-@pytest.fixture
-def store():
-    return MemoryAssetStore()
 
 
 def _agent():

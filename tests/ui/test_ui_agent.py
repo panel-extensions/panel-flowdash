@@ -19,11 +19,11 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
+from tests._helpers.agent import responses, scripted
+from tests._helpers.ui.escaping import _FOUND
+from tests._helpers.ui.shell import COMPONENTS, _serve_app, _store_with
 
-from ..test_agent_tools import responses, scripted
 from ..untrusted_payloads import ALL, PAYLOADS
-from .test_ui_shell import COMPONENTS, _serve_app, _store_with
-from .test_ui_text_math_escaping import _FOUND
 from .util import ask_button, ask_from_palette, open_assistant, serve_component
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]

@@ -13,8 +13,8 @@ from panel_flowdash.asset_store import AssetStore
 from panel_flowdash.config_check import CheckResult
 from panel_flowdash.ui import config_draft
 from panel_flowdash.ui.status_bar import select_on_canvas
-
-from .test_navigation import FakeLocation, _create_project
+from tests._helpers.fakes import FakeLocation
+from tests._helpers.projects import _create_project
 
 
 @pytest.fixture

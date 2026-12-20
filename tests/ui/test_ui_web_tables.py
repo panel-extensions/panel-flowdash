@@ -9,7 +9,7 @@ from panel_flowdash import FlowDash
 from panel_flowdash.ai import UsageLedger
 from panel_flowdash.web_tables import COMPONENT, CONTEXT_KEY, WebTables
 from panel_flowdash.web_tables.fetch import Fetcher
-from tests.test_web_tables import CSV, DATA, PAGE, recorded
+from tests._helpers.web_tables import CSV, DATA, PAGE, recorded
 
 from .util import serve_component
 

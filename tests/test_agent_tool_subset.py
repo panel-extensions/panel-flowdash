@@ -9,7 +9,6 @@ import pytest
 pytest.importorskip("pydantic_ai")
 
 from panel_agents.adapters.pydantic_ai import AgentRunner
-from pydantic_ai.messages import ModelResponse, TextPart
 from pydantic_ai.models.function import FunctionModel
 
 from panel_flowdash import MemoryAssetStore, register
@@ -34,28 +33,8 @@ from panel_flowdash.agent.tools import (
     list_components,
 )
 from panel_flowdash.editor import FlowDash
-
-from .test_agent_ops import _editor, number
-from .test_agent_tools import _app, _resolve, ops, scripted, store  # noqa: F401
-
-
-async def _request(surface="report", **params):
-    seen = {}
-
-    def respond(messages, info):
-        seen["tools"] = [tool.name for tool in info.function_tools]
-        seen["instructions"] = info.instructions or ""
-        return ModelResponse(parts=[TextPart("ok")])
-
-    editor = FlowDash()
-    # On its report the dashboard is offered every tool, the report's too.
-    editor.surface = surface
-    try:
-        agent = create_agent(FunctionModel(respond), **params)
-        await agent.run("Hi", deps=FlowDashDeps(DashboardOps(editor)))
-    finally:
-        editor.dispose()
-    return seen
+from tests._helpers.agent import _app, _request, _resolve, scripted
+from tests._helpers.editors import _editor, number
 
 
 def _runner(target, tools, *calls, policy=None):
@@ -137,7 +116,7 @@ async def test_compact_catalogue_points_to_list_components_only_when_offered():
     assert "list_components" not in without["instructions"]
 
 
-def test_compact_catalogue_and_lookups_only_build_requested_schemas(ops):  # noqa: F811
+def test_compact_catalogue_and_lookups_only_build_requested_schemas(ops):
     ctx = SimpleNamespace(deps=FlowDashDeps(ops))
     with patch("panel_flowdash.agent.ops.component_schema", wraps=component_schema) as build:
         assert "T/scaled (Scaled)" in catalogue(ops, compact=True)
@@ -227,7 +206,7 @@ def test_unknown_tool_string_or_catalogue_is_refused():
 
 
 @pytest.mark.parametrize("approved", [True, False])
-async def test_save_in_a_subset_still_needs_approval_with_its_summary(ops, approved):  # noqa: F811
+async def test_save_in_a_subset_still_needs_approval_with_its_summary(ops, approved):
     runner = _runner(
         ops,
         ["add_node", "save_dashboard"],
@@ -242,7 +221,7 @@ async def test_save_in_a_subset_still_needs_approval_with_its_summary(ops, appro
     assert ("Saved dashboard" in output) is approved
 
 
-async def test_edit_in_a_subset_publishes_an_artifact_and_calls_listeners(ops):  # noqa: F811
+async def test_edit_in_a_subset_publishes_an_artifact_and_calls_listeners(ops):
     calls = []
     runner = _runner(ops, ["add_node"], ("add_node", {"component": "T/number"}))
     runner.deps.edit_listeners.append(lambda before, after: calls.append((before, after)))
@@ -252,7 +231,7 @@ async def test_edit_in_a_subset_publishes_an_artifact_and_calls_listeners(ops): 
     assert artifact.versions
 
 
-async def test_viewer_is_refused_in_a_subset(store):  # noqa: F811
+async def test_viewer_is_refused_in_a_subset(store):
     model = store.create_asset("bob", "Bob's")
     editor = _editor(store, access={model.asset_id: "view"})
     viewer = DashboardOps(editor)

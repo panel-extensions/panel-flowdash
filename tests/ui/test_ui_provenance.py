@@ -16,11 +16,11 @@ from pydantic_ai import Agent
 from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
 from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND, MemoryAssetStore
 from panel_flowdash.turns import agent_edits
+from tests._helpers.agent import scripted
+from tests._helpers.editors import _editor
+from tests._helpers.ui.report import DOC as REPORT_DOC, REPORT as REPORT_BLOCK
+from tests._helpers.ui.shell import _serve_app, _store_with
 
-from ..test_agent_ops import _editor
-from ..test_agent_tools import scripted
-from .test_ui_report import DOC as REPORT_DOC, REPORT as REPORT_BLOCK
-from .test_ui_shell import _serve_app, _store_with
 from .util import DASHBOARD_LOAD_TIMEOUT, ask_button, in_session, open_assistant, serve_component
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]

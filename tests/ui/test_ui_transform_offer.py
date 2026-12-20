@@ -4,7 +4,7 @@ import pytest
 from panel.tests.util import wait_until
 
 from panel_flowdash.editor import FlowDash
-from tests.test_transform_offer import COMPONENTS
+from tests._helpers.transform_offer import COMPONENTS
 from tests.ui.util import center, serve_component, stable_box
 
 pytest.importorskip("playwright")

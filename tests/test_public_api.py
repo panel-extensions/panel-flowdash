@@ -45,8 +45,7 @@ from panel_flowdash.ui.node_preview import (
     hook_preview,
     run_off_loop,
 )
-
-from .test_agent_ops import COMPONENTS
+from tests._helpers.editors import COMPONENTS
 
 
 @pytest.fixture
@@ -559,8 +558,7 @@ def test_agent_session_approval_policy_is_public(tmp_path, registry):
 
 def test_tile_reads_where_a_node_is_shown():
     from panel_flowdash.agent import TilePlacement
-
-    from .test_agent_ops import _editor
+    from tests._helpers.editors import _editor
 
     editor = _editor()
     editor.new_dashboard("Mine")

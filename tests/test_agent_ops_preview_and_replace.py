@@ -12,8 +12,7 @@ from panel_flowdash import FlowDash, MemoryAssetStore, register
 from panel_flowdash.agent import DashboardOps, OperationError, OutputUnavailable
 from panel_flowdash.agent.preview import _OMITTED
 from panel_flowdash.asset_store import AssetEdge, AssetItem
-
-from .test_agent_ops import COMPONENTS, _editor
+from tests._helpers.editors import COMPONENTS, _editor
 
 CALLS = []
 

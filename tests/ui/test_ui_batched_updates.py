@@ -7,8 +7,9 @@ import pytest
 from panel.tests.util import wait_until
 
 from panel_flowdash import FlowDash
-from tests.ui.test_ui_command_palette import _open_with_keyboard, _serve_app, _store_with
-from tests.ui.test_ui_spec_settings import Chart, Rows
+from tests._helpers.ui.command_palette import _open_with_keyboard, _serve_app
+from tests._helpers.ui.shell import _store_with
+from tests._helpers.ui.spec_settings import Chart, Rows
 from tests.ui.util import (
     PatchRecorder,
     ask_button,
@@ -109,7 +110,7 @@ def _agent():
     from pydantic_ai import Agent
 
     from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
-    from tests.test_agent_tools import scripted
+    from tests._helpers.agent import scripted
 
     return Agent(
         scripted(("add_node", {"component": "Test/note", "name": "memo"})),
@@ -120,7 +121,7 @@ def _agent():
 
 def test_the_inspector_folds_and_the_drawer_opens_each_in_one_message(page):
     pytest.importorskip("pydantic_ai")
-    from tests.ui.test_ui_shell import _serve_app as serve_app, _store_with as store_with
+    from tests._helpers.ui.shell import _serve_app as serve_app, _store_with as store_with
 
     page.set_viewport_size({"width": 1700, "height": 900})
     recorder = PatchRecorder(page)
@@ -156,7 +157,7 @@ def test_the_inspector_folds_and_the_drawer_opens_each_in_one_message(page):
 
 def test_a_node_the_assistant_adds_reaches_the_canvas_in_one_message(page):
     pytest.importorskip("pydantic_ai")
-    from tests.ui.test_ui_shell import _serve_app as serve_app, _store_with as store_with
+    from tests._helpers.ui.shell import _serve_app as serve_app, _store_with as store_with
 
     recorder = PatchRecorder(page)
     store, (dash,) = store_with("Plant")

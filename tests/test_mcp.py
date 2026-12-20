@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import getpass
 import json
 import logging
 import os
@@ -13,7 +12,6 @@ import panel as pn
 import pytest
 from bokeh.document import Document
 
-from panel_flowdash import project as project_module
 from panel_flowdash.admin import (
     ADMIN_ROUTE,
     MCPSettings,
@@ -23,10 +21,7 @@ from panel_flowdash.admin import (
     known_principals,
     parse_name_list,
 )
-from panel_flowdash.app import FlowDashApp
-from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.auth import (
-    AuthConfig,
     Identity,
     Permission,
     evaluate_permission,
@@ -64,6 +59,7 @@ from panel_flowdash.mcp import (
     url_origin,
     validate_server_name,
 )
+from tests._helpers.mcp import ME, _app
 
 # Absolute on every platform: "/opt/mcp" has no drive, so Windows treats it as relative.
 OPT = str(Path("C:/opt/mcp") if sys.platform == "win32" else Path("/opt/mcp"))
@@ -81,20 +77,9 @@ from panel_flowdash.secret_store import (
 
 cryptography = pytest.importorskip("cryptography")
 
-ME = getpass.getuser()
+
 TOKEN_SECRET = "ghp_super_secret_mcp_token_987654321"
 HEADER_SECRET = "hdr_secret_value_abcdef1234"
-
-
-@pytest.fixture
-def sections(monkeypatch):
-    """Give each test an isolated copy of the project section registry."""
-    # Ensure MCP section is registered.
-    import panel_flowdash.admin.mcp  # noqa: F401
-
-    monkeypatch.setattr(project_module, "_SECTIONS", dict(project_module._SECTIONS))
-    monkeypatch.setattr(project_module, "_entry_points_loaded", True)
-    return project_module._SECTIONS
 
 
 @pytest.fixture(autouse=True)
@@ -111,19 +96,6 @@ def secret_env(monkeypatch, tmp_path):
     MCP_CHECKS.clear()
     yield
     MCP_CHECKS.clear()
-
-
-def _app(tmp_path, text="", **params):
-    (tmp_path / PROJECT_FILE).write_text(f"general:\n  admins: [{ME}]\n{text}")
-    params.setdefault("auth_config", AuthConfig())
-    return FlowDashApp(
-        registry={},
-        project_dir=tmp_path,
-        store=params.pop("store", MemoryAssetStore()),
-        notifications=False,
-        include_builtin_components=False,
-        **params,
-    )
 
 
 def _document_text(viewable) -> str:

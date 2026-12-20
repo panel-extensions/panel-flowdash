@@ -11,8 +11,7 @@ from panel_flowdash.agent import DashboardOps, OperationError, report_data
 from panel_flowdash.agent.assistant import INSTRUCTIONS
 from panel_flowdash.agent.report_data import data_outputs, data_upstream, report_catalogue
 from panel_flowdash.report import PlaceholderHint
-
-from .test_agent_tools import _runner
+from tests._helpers.agent import _runner
 
 
 class Pipeline:

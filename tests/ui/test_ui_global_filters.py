@@ -415,8 +415,7 @@ def test_the_assistant_adds_a_global_filter_that_filters_the_tiles(page):
     from panel_flowdash.app import FlowDashApp
     from panel_flowdash.auth import resolve_identity
     from panel_flowdash.component_library import normalize_components
-
-    from ..test_agent_tools import scripted
+    from tests._helpers.agent import scripted
 
     components = {"T/Fleet": GFFleet, "T/Regions": GFRegions, "T/Rows": GFRows}
     store = MemoryAssetStore()

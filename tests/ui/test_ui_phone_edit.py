@@ -12,9 +12,9 @@ from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
+from tests._helpers.ui.header import _button
+from tests._helpers.ui.phone import _OFF_SCREEN, PHONE, _menu_entries
 
-from .test_ui_header_overflow import _button
-from .test_ui_phone import _OFF_SCREEN, PHONE, _menu_entries
 from .util import DASHBOARD_LOAD_TIMEOUT, ask_from_palette, serve_component
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
@@ -47,8 +47,7 @@ def _serve(page, width=PHONE, agent=False, view=None):
             from pydantic_ai import Agent
 
             from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
-
-            from ..test_agent_tools import scripted
+            from tests._helpers.agent import scripted
 
             extra["agent"] = Agent(
                 scripted(), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()]

@@ -28,11 +28,11 @@ project file's ``permissions.approval_rules``), tools registered with
 this dashboard" keeps the approval with the dashboard, for this tool, until
 someone revokes it. Every call, approval and denial goes to the audit log.
 
-As for a Model node, the result is stored with the dashboard and cached by
-the tool and its arguments, and the refresh policy decides what happens when
-the inputs change. A run has a time cap, and a host tool that takes a ``ctx``
-argument is given a :class:`~panel_flowdash.decisions.DecisionContext` that
-counts and audits its model calls and stops it at the node's cost cap.
+The result is stored with the dashboard. Calls with plain JSON arguments
+can also share a result across sessions. The refresh policy decides what
+happens when the inputs change. A run has a time cap, and a host tool that
+takes a ``ctx`` argument is given a :class:`~panel_flowdash.decisions.DecisionContext`
+that counts and audits its model calls and stops it at the node's cost cap.
 """
 
 from __future__ import annotations
@@ -49,13 +49,20 @@ import logging
 import re
 import time
 import typing as t
+import uuid
 import weakref
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from decimal import Decimal
+from enum import Enum
+from pathlib import PosixPath, PurePosixPath, PureWindowsPath, WindowsPath
 
+import narwhals as nw
+import numpy as np
 import panel as pn
 import param
+from narwhals.dependencies import is_pandas_dataframe, is_polars_dataframe, is_pyarrow_table
 from panel.viewable import Viewer
 
 from panel_flowdash.model_node import (
@@ -409,28 +416,73 @@ def wired_ports(arguments: Mapping[str, t.Any]) -> dict[str, str]:
 
 
 def _fingerprint(value: t.Any) -> t.Any:
-    if _is_frame(value):
-        try:
-            import pandas as pd
+    if isinstance(value, nw.LazyFrame):
+        raise TypeError("A lazy plan does not identify its data")
+    if isinstance(value, nw.DataFrame):
+        value = value.to_native()
+    if is_polars_dataframe(value) or is_pyarrow_table(value):
+        # IPC includes the column names and types, even for an empty table.
+        buffer = io.BytesIO()
+        if is_polars_dataframe(value):
+            value.write_ipc(buffer)
+        else:
+            import pyarrow.ipc as ipc
 
-            digest = hashlib.sha256(
-                pd.util.hash_pandas_object(value, index=True).values.tobytes()
-            ).hexdigest()
-        except Exception:
-            digest = hashlib.sha256(value.to_csv().encode()).hexdigest()
+            with ipc.new_stream(buffer, value.schema) as writer:
+                writer.write_table(value.combine_chunks())
+        return {"frame": hashlib.sha256(buffer.getbuffer()).hexdigest()}
+    if is_pandas_dataframe(value):
+        import pandas as pd
+
+        rows = pd.util.hash_pandas_object(value, index=True)
+        digest = hashlib.sha256(rows.values.tobytes()).hexdigest()
         return {"frame": digest, "columns": [str(c) for c in value.columns]}
-    return repr(value)
+
+    # Other reprs can omit data or identify an object by a reusable address.
+    kind = type(value)
+    if kind in (dt.date, dt.datetime, dt.time, dt.timedelta, Decimal, uuid.UUID, bytes, complex):
+        return repr(value)
+    if kind in (PurePosixPath, PureWindowsPath, PosixPath, WindowsPath):
+        return repr(value)
+    if isinstance(value, Enum) and kind.__repr__ is Enum.__repr__:
+        return repr(value)
+    if (
+        isinstance(value, np.generic)
+        and kind is value.dtype.type
+        and not isinstance(value, np.void)
+    ):
+        return repr(value)
+    raise TypeError("No stable fingerprint for this tool input")
 
 
-def call_key(tool: str, args: Mapping[str, t.Any], scope: str = "") -> str:
-    """Return the key a call's result is cached and stored under: a hash of the tool and its arguments.
+def call_key(
+    tool: str, args: Mapping[str, t.Any], scope: str = "", *, input_token: str | None = None
+) -> str:
+    """Return the key stored with a call's result in the dashboard.
 
-    *scope* tells apart calls whose result depends on more than these, such
-    as the project whose MCP server answers them.
+    *scope* tells apart calls whose result depends on more than the tool
+    and arguments, such as the project whose MCP server answers them.
+    If an argument cannot be fingerprinted, reuse the key only within
+    the input revision named by *input_token*, or not at all if omitted.
     """
     call = {"tool": tool, "args": args, **({"scope": scope} if scope else {})}
-    text = json.dumps(call, sort_keys=True, default=_fingerprint)
+    try:
+        text = json.dumps(call, sort_keys=True, default=_fingerprint)
+    except Exception:  # cleanup: ignore[blind-except] Frame export errors vary by backend.
+        text = json.dumps([tool, scope, input_token or uuid.uuid4().hex])
     return hashlib.sha256(text.encode()).hexdigest()[:32]
+
+
+def _ordered_json(value: t.Any) -> t.Any:
+    """Keep dict order observable to the tool, without confusing a dict with a list of pairs."""
+    kind = type(value)
+    if value is None or kind is str or kind is bool or kind is int or kind is float:
+        return value
+    if kind is list:
+        return [_ordered_json(item) for item in value]
+    if kind is dict and all(type(k) is str for k in value):
+        return {"items": [(k, _ordered_json(v)) for k, v in value.items()]}
+    raise TypeError("Not plain JSON data")
 
 
 def result_kind(value: t.Any, declared: str = "auto") -> str:
@@ -588,18 +640,22 @@ class ToolResult:
 _CACHE: OrderedDict[str, ToolResult] = OrderedDict()
 
 
-def cached(key: str) -> ToolResult | None:
+def cached(key: str | None) -> ToolResult | None:
     """Return the result cached under *key* in this process, None if there is none."""
+    if key is None:
+        return None
     result = _CACHE.get(key)
     if result is not None:
         _CACHE.move_to_end(key)
     return result
 
 
-def remember(result: ToolResult) -> None:
-    """Cache *result* under its key for the nodes of every session of this process."""
-    _CACHE[result.key] = result
-    _CACHE.move_to_end(result.key)
+def remember(key: str | None, result: ToolResult) -> None:
+    """Cache shareable calls separately from the key stored with the result."""
+    if key is None:
+        return
+    _CACHE[key] = result
+    _CACHE.move_to_end(key)
     while len(_CACHE) > _CACHE_SIZE:
         _CACHE.popitem(last=False)
 
@@ -675,6 +731,21 @@ class ToolService:
         own data), so one person's result is never handed to another.
         """
         return json.dumps((self.project_key, self.user))
+
+    def shared_key(self, name: str, args: Mapping[str, t.Any]) -> str | None:
+        """Share plain JSON calls only within a project and for matching callers.
+
+        Use both user IDs even for tools without ``ctx`` so sharing never
+        depends on whether a tool declares a context parameter.
+        """
+        try:
+            # A missing model service gives a tool no ctx, even for an anonymous user.
+            models = [self.models.user] if self.models is not None else []
+            call = _ordered_json([name, self.project_key, self.user, models, args])
+            text = json.dumps(call, allow_nan=False, ensure_ascii=False, separators=(",", ":"))
+            return hashlib.sha256(text.encode()).hexdigest()
+        except (TypeError, ValueError, OverflowError, RuntimeError):
+            return None
 
     def asset_id(self) -> str | None:
         """Return the id of the dashboard open in the session, None if unknown."""
@@ -1173,7 +1244,7 @@ class Tool(_AutoRefresh, Viewer):
         self._build_view()
         if self._result is not None:
             self._publish(self._result)
-        self._check()
+        self._inputs_changed()
 
     @property
     def service(self) -> ToolService | None:
@@ -1235,7 +1306,8 @@ class Tool(_AutoRefresh, Viewer):
 
     def _call_key(self, args: Mapping[str, t.Any]) -> str:
         service = self.service
-        return call_key(self.tool, args, service.scope(self.tool) if service is not None else "")
+        scope = service.scope(self.tool) if service is not None else ""
+        return call_key(self.tool, args, scope, input_token=self._input_token)
 
     def _instance_id(self) -> str | None:
         """Return the node's id in the editor, None outside one."""
@@ -1258,6 +1330,10 @@ class Tool(_AutoRefresh, Viewer):
         return node_names(self._editor()._tile_items).get(instance_id) or instance_id
 
     @param.depends("data", "context", "value", "tool", "arguments", watch=True)
+    def _inputs_changed(self):
+        self._input_token = uuid.uuid4().hex
+        self._check()
+
     def _check(self):
         """Use the result of the current call if there is one, else mark it stale and maybe run."""
         self._cancel_pending()
@@ -1272,8 +1348,7 @@ class Tool(_AutoRefresh, Viewer):
             self.can_run
             and self.service is not None
             and self.service.allowed(self.tool)
-            and self._can_reuse(self.service, self._bind()[0])
-            and (hit := cached(key)) is not None
+            and (hit := self._cached(self.service, self._bind()[0])) is not None
         ):
             self._use(hit)
         else:
@@ -1373,8 +1448,10 @@ class Tool(_AutoRefresh, Viewer):
             else:
                 self._update_view()
 
-    def _can_reuse(self, service, args):
-        return self.approval != "always" and service.approval_rule(self.tool, args) is None
+    def _cached(self, service, args):
+        if self.approval == "always" or service.approval_rule(self.tool, args) is not None:
+            return None
+        return cached(service.shared_key(self.tool, args))
 
     async def _run(self, force: bool) -> ToolResult | None:
         service = self.service
@@ -1390,7 +1467,7 @@ class Tool(_AutoRefresh, Viewer):
         if missing:
             raise ToolRefused(f"Connect {', '.join(missing)}: an argument takes it.")
         key = self._call_key(args)
-        if not force and self._can_reuse(service, args) and (hit := cached(key)) is not None:
+        if not force and (hit := self._cached(service, args)) is not None:
             self._use(hit)
             return hit
         info = self._info()
@@ -1414,6 +1491,7 @@ class Tool(_AutoRefresh, Viewer):
             ctx = service.models.decision_context(
                 self._node_name(), self.cost_cap, self.tool, who="The tool"
             )
+        cache_key = service.shared_key(self.tool, args)
         started = time.monotonic()
         try:
             value = await service.call(self.tool, args, timeout=self.timeout, ctx=ctx)
@@ -1450,7 +1528,7 @@ class Tool(_AutoRefresh, Viewer):
         )
         if self._disposed or key != self.key():
             return None
-        remember(result)
+        remember(cache_key, result)
         self._use(result)
         return result
 

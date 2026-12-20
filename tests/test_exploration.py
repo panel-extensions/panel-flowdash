@@ -12,55 +12,16 @@ import yaml
 
 pytest.importorskip("pydantic_ai")
 
-from pydantic_ai import Agent
 
-from panel_flowdash import FlowDash, MemoryAssetStore, register
+from panel_flowdash import FlowDash, register
 from panel_flowdash.agent import DashboardOps
 from panel_flowdash.agent.exploration import ADD_LABEL, REMOVED, ExplorationOps
-from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.asset_store import AssetEdge, AssetItem
 from panel_flowdash.ui import tile_layout
-
-from .test_agent_ops import COMPONENTS
-from .test_agent_tools import _app, scripted
-from .test_editor import Inverse
-
-
-@pytest.fixture(autouse=True)
-def no_model(monkeypatch):
-    monkeypatch.delenv("FLOWDASH_AGENT_MODEL", raising=False)
-    monkeypatch.delenv("FLOWDASH_AGENT_MODELS", raising=False)
-
-
-@pytest.fixture
-def store():
-    return MemoryAssetStore()
-
-
-def _agent(*calls):
-    return Agent(scripted(*calls), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()])
-
-
-def _exploring(name, source="base.value"):
-    """An Explore agent doubling *source* in a node *name*."""
-    return _agent(
-        ("add_node", {"component": "T/doubler", "name": name}),
-        ("connect", {"source": source, "target": f"{name}.value"}),
-    )
-
-
-def _open(store, monkeypatch, explore_agent, agent=None, **params):
-    """Open a dashboard with a number ``base`` on it, made before any request."""
-    model = store.create_asset("alice", "Live")
-    model.items.append(AssetItem("base", "T/number"))
-    store.save_asset(model)
-    app = _app(store, monkeypatch, agent=agent or _agent(), explore_agent=explore_agent, **params)
-    app._load_dashboard_sync(model.asset_id)
-    return app, model
-
-
-def _nodes(editor):
-    return [i["instance_id"] for i in editor._tile_items]
+from tests._helpers.agent import _app
+from tests._helpers.components import Inverse
+from tests._helpers.editors import COMPONENTS
+from tests._helpers.exploration import _agent, _exploring, _follow_up, _nodes, _open
 
 
 @pytest.fixture
@@ -231,13 +192,6 @@ def _scaled_chain():
         ("add_node", {"component": "T/scaled", "name": "s2"}),
         ("connect", {"source": "sc.out", "target": "s2.value"}),
     )
-
-
-async def _follow_up(runner, *calls):
-    runner.agent = _agent(*calls)
-    runner.messages = []
-    await runner.run("Follow up")
-    return runner.run_id
 
 
 def _config(exploration, node):
@@ -603,7 +557,7 @@ async def test_an_answer_on_a_removed_dashboard_node_brings_its_last_copy(store,
 
 @pytest.mark.parametrize("ending", ["finished", "cancelled", "failed"])
 async def test_adding_waits_for_the_assistants_edits(store, monkeypatch, ending):
-    from .test_explore_runner import _gated, _until
+    from tests._helpers.explore_runner import _gated, _until
 
     a2, a_end = asyncio.Event(), asyncio.Event()
     second = {"finished": "a2", "cancelled": "a2", "failed": "FAIL"}[ending]
@@ -643,7 +597,7 @@ async def test_adding_waits_for_the_assistants_edits(store, monkeypatch, ending)
 
 
 async def test_the_drawer_says_when_it_waits_for_an_answer_being_added(store, monkeypatch):
-    from .test_explore_runner import _gated, _until
+    from tests._helpers.explore_runner import _gated, _until
 
     app, model = _open(
         store, monkeypatch, explore_agent=_exploring("twice"), agent=_gated([("a1", None)])
@@ -659,7 +613,7 @@ async def test_the_drawer_says_when_it_waits_for_an_answer_being_added(store, mo
 
 
 async def test_adding_while_the_assistant_edits_too_long_is_refused(store, monkeypatch):
-    from .test_explore_runner import _gated, _until
+    from tests._helpers.explore_runner import _gated, _until
 
     a_end = asyncio.Event()
     app, _ = _open(
@@ -874,7 +828,7 @@ async def test_opening_another_dashboard_drops_the_exploration(store, monkeypatc
 
 
 def _with_sources(store, monkeypatch, *calls):
-    from .test_agent_tools import WITH_FETCH
+    from tests._helpers.agent import WITH_FETCH
 
     return _open(store, monkeypatch, explore_agent=_agent(*calls), components=WITH_FETCH)
 
@@ -902,7 +856,7 @@ def test_explore_checks_source_changes_under_a_former_id(store, monkeypatch):
 
 
 async def test_explore_approval_uses_its_own_nodes(store, monkeypatch):
-    from .test_agent_tools import WITH_FETCH
+    from tests._helpers.agent import WITH_FETCH
 
     app, _ = _open(
         store,
@@ -1070,7 +1024,7 @@ async def test_a_pruned_answer_keeps_a_card_and_an_added_one_its_place(store, mo
 
 
 def _sources_dashboard(store, monkeypatch, configs, explore_agent):
-    from .test_agent_tools import WITH_FETCH
+    from tests._helpers.agent import WITH_FETCH
 
     model = store.create_asset("alice", "Live")
     for name, config in configs.items():

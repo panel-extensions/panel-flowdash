@@ -12,7 +12,6 @@ from bokeh.server.contexts import _RequestProxy
 from bokeh.util.token import generate_jwt_token
 from panel.io.state import set_curdoc, state
 
-from panel_flowdash import project as project_module
 from panel_flowdash.admin import ADMIN_ROUTE, AdminPage, access
 from panel_flowdash.admin.access import (
     admin_entry,
@@ -31,17 +30,10 @@ from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.auth import AuthConfig, Identity
 from panel_flowdash.project import PROJECT_FILE, load_project
 from panel_flowdash.ui.states import EmptyState
+from tests._helpers.fakes import http_request as _request
 
 ME = getpass.getuser()
 REMOTE = "203.0.113.5"
-
-
-@pytest.fixture
-def sections(monkeypatch):
-    """Give each test its own copy of the section registry, with the built-in sections."""
-    monkeypatch.setattr(project_module, "_SECTIONS", dict(project_module._SECTIONS))
-    monkeypatch.setattr(project_module, "_entry_points_loaded", True)
-    return project_module._SECTIONS
 
 
 @pytest.fixture
@@ -51,24 +43,6 @@ def token(monkeypatch):
     access.reset_admin_token()
     yield access.admin_token()
     access.reset_admin_token()
-
-
-def _request(peer: str | None, headers=None, family=socket.AF_INET):
-    context = SimpleNamespace(
-        address=(peer, 50000) if peer else "/tmp/flowdash.sock",
-        # Windows has no socket.AF_UNIX; any family but INET and INET6 has no IP.
-        address_family=family if peer else getattr(socket, "AF_UNIX", -1),
-    )
-    return SimpleNamespace(
-        arguments={},
-        cookies={},
-        headers=dict(headers or {}),
-        connection=SimpleNamespace(context=context),
-        protocol="http",
-        host="127.0.0.1:5006",
-        path="/",
-        uri="/",
-    )
 
 
 def _doc(peer: str | None, headers=None, payload_headers=None):

@@ -11,7 +11,8 @@ from panel_flowdash.asset_store import (
     AssetItem,
     MemoryAssetStore,
 )
-from tests.test_navigation import FakeLocation, _create_project
+from tests._helpers.fakes import FakeLocation
+from tests._helpers.projects import _create_project
 
 
 class RecordingStore(MemoryAssetStore):

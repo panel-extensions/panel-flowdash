@@ -17,10 +17,10 @@ from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
 from panel_flowdash.agent.highlight import TILE_CLASSES
 from panel_flowdash.turns import AssetTurn, agent_edits
 from panel_flowdash.ui import tile_layout
+from tests._helpers.agent import scripted
+from tests._helpers.ui.selection import CHART, FRAME, ROWS, SelectionChart, SelectionRows, _drag
+from tests._helpers.ui.shell import _serve_app, _store_with
 
-from ..test_agent_tools import scripted
-from .test_ui_selection import CHART, FRAME, ROWS, SelectionChart, SelectionRows, _drag
-from .test_ui_shell import _serve_app, _store_with
 from .util import (
     AGENT_RUN_TIMEOUT,
     DASHBOARD_LOAD_TIMEOUT,

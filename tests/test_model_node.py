@@ -8,9 +8,7 @@ from types import SimpleNamespace
 
 import pandas as pd
 import panel as pn
-import param
 import pytest
-from panel.viewable import Viewer
 
 pytest.importorskip("pydantic_ai")
 
@@ -18,7 +16,7 @@ from pydantic_ai.messages import ModelRequestAttempt, ModelResponse, TextPart
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.usage import RequestUsage
 
-from panel_flowdash import model_node, register
+from panel_flowdash import model_node
 from panel_flowdash.ai import ModelEntry, UsageLedger
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.model_node import (
@@ -30,43 +28,10 @@ from panel_flowdash.model_node import (
     cache_key,
 )
 from panel_flowdash.report import render_report_text
+from tests._helpers.model_node import MODEL, Calls, Genes
 
 ME = getpass.getuser()
 COST = 0.01
-MODEL = "Models/Model"
-
-
-@register(
-    page=False, component=True, title="Genes", provides=[{"key": "rows", "type": "DataFrame"}]
-)
-class Genes(Viewer):
-    """Publishes a few genes, all of them or one subtype's."""
-
-    subtype = param.String(default="All")
-
-    @param.output(param.DataFrame)
-    @param.depends("subtype")
-    def rows(self):
-        df = pd.DataFrame(
-            {"gene": ["EGFR", "KRAS", "MET"], "hr": [1.28, 1.35, 1.41], "kind": ["a", "b", "a"]}
-        )
-        return df if self.subtype == "All" else df[df.kind == self.subtype]
-
-    def __panel__(self):
-        return "genes"
-
-
-class Calls:
-    """A FunctionModel that answers with the number of its call and what it was sent."""
-
-    def __init__(self):
-        self.messages: list[str] = []
-
-    def __call__(self, messages, info):
-        self.messages.append(messages[-1].parts[-1].content)
-        self.settings = info.model_settings
-        return ModelResponse(parts=[TextPart(f"Answer {len(self.messages)}.")])
-
 
 REAL_RESPONSE_COST = model_node.response_cost
 REAL_ESTIMATE_COST = model_node.estimate_cost

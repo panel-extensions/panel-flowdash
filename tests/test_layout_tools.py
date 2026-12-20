@@ -20,9 +20,8 @@ from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.auto_layout import pack_rows, resize_in_row
 from panel_flowdash.text_components import TEXT_COMPONENTS
 from panel_flowdash.ui import tile_layout
-
-from .test_agent_ops import COMPONENTS
-from .test_editor_auto_layout import EXTRA, _tiles
+from tests._helpers.editor_auto_layout import EXTRA, _tiles
+from tests._helpers.editors import COMPONENTS
 
 os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 

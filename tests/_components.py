@@ -31,8 +31,12 @@ def import_all():
             continue
         try:
             importlib.import_module(info.name)
-        except ModuleNotFoundError as e:
-            if e.name.split(".")[0] == "panel_flowdash":
+        except ImportError as exc:
+            # Some extras wrap a missing dependency in an installation hint.
+            missing = exc if isinstance(exc, ModuleNotFoundError) else exc.__context__
+            if not isinstance(missing, ModuleNotFoundError) or not missing.name:
+                raise
+            if missing.name.split(".")[0] == "panel_flowdash":
                 raise
 
 

@@ -11,9 +11,9 @@ pytest.importorskip("pydantic_ai")
 from panel_flowdash import MemoryAssetStore
 from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.feedback import FEEDBACK_SETTING, feedback_of
+from tests._helpers.ui.admin import _serve as _serve_admin
+from tests._helpers.ui.answer_card import _ask, _chat, _serve, _shot
 
-from .test_ui_admin import _serve as _serve_admin
-from .test_ui_answer_card import _ask, _chat, _serve, _shot
 from .util import DASHBOARD_LOAD_TIMEOUT
 
 pytest.importorskip("playwright")

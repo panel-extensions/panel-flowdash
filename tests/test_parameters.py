@@ -605,7 +605,7 @@ class TestRestricted:
 
     async def test_agent_tools_cannot_touch_it(self, editor):
         pytest.importorskip("pydantic_ai")
-        from .test_agent_tools import _runner
+        from tests._helpers.agent import _runner
 
         ops = DashboardOps(editor)
         runner = _runner(
@@ -705,7 +705,7 @@ class TestReviewCases:
 
     async def test_agent_tools_declare_and_remove(self, editor):
         pytest.importorskip("pydantic_ai")
-        from .test_agent_tools import _runner
+        from tests._helpers.agent import _runner
 
         ops = DashboardOps(editor)
         runner = _runner(

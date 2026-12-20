@@ -22,12 +22,12 @@ from panel_flowdash.ui.answer_card import (
     table_html,
 )
 from panel_flowdash.views.table import shows_rows, table_frame, table_labels
+from tests._helpers.agent import _app, scripted
 
 pytest.importorskip("pydantic_ai")
 
 from pydantic_ai import Agent
 
-from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
 
@@ -40,7 +40,6 @@ from .answer_components import (
     TABLE_VIEW_CALLS,
     TOP_TABLE_CALLS,
 )
-from .test_agent_tools import _app, scripted
 
 
 @pytest.mark.parametrize(
@@ -229,17 +228,6 @@ def test_a_table_views_titles_label_its_columns():
     assert table_labels({"titles": {"mw": "MW"}}, None)("year") is None
     assert table_labels({}, str.upper) is str.upper
     assert table_labels(None, None) is None
-
-
-@pytest.fixture(autouse=True)
-def no_model(monkeypatch):
-    monkeypatch.delenv("FLOWDASH_AGENT_MODEL", raising=False)
-    monkeypatch.delenv("FLOWDASH_AGENT_MODELS", raising=False)
-
-
-@pytest.fixture
-def store():
-    return MemoryAssetStore()
 
 
 def _agent(calls):

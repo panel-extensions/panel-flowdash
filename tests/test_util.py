@@ -28,15 +28,9 @@ from panel_flowdash.util import (
     page_dialog,
     run_locked,
 )
+from tests._helpers.fakes import FakeLocation as _Location
 
 from ._docs import LockedDoc
-
-
-class _Location(param.Parameterized):
-    """Stands in for ``pn.state.location``, which needs a live session."""
-
-    pathname = param.String(default="/")
-    search = param.String(default="")
 
 
 @pytest.fixture

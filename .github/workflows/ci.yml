@@ -191,6 +191,8 @@ jobs:
       - name: Run pytest
         env:
           ENV: ${{ matrix.environment }}
+          FLOWDASH_ALL_SEEDS: ${{ github.event_name == 'schedule' && '1' || '0' }}
+          PYTEST_ADDOPTS: ${{ github.event_name == 'schedule' && '--benchmarks' || '' }}
         run: pixi run -e "${ENV}" test-coverage --color=yes
 
   pytest_ui:

@@ -21,11 +21,9 @@ from panel_flowdash.asset_store import (
     AssetEdge,
     AssetItem,
     AssetModel,
-    AssetStore,
     MemoryAssetStore,
 )
 from panel_flowdash.auth import Identity, Permission
-from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.lineage import (
     DataRead,
     LineageIndex,
@@ -35,6 +33,7 @@ from panel_flowdash.lineage import (
 from panel_flowdash.project import PROJECT_FILE
 from panel_flowdash.sources import SourceRequest
 from panel_flowdash.ui.lineage import asset_lineage_markup, used_by_icons, what_breaks_markup
+from tests._helpers.stores import all_stores
 
 from .fake_sources import PASSWORD, FakeRegistry
 
@@ -102,17 +101,8 @@ def _project(store=None):
 
 
 @pytest.fixture
-def store():
-    return _project()
-
-
-@pytest.fixture(params=["memory", "sqlite", "json"])
-def any_store(request, tmp_path):
-    if request.param == "memory":
-        return _project()
-    if request.param == "sqlite":
-        return _project(AssetStore(tmp_path / "assets.db"))
-    return _project(JSONFolderAssetStore(tmp_path / "assets"))
+def store(store):
+    return _project(store)
 
 
 @pytest.fixture
@@ -228,16 +218,18 @@ class TestCache:
         index.assets()
         assert calls == ["ops"]
 
-    def test_a_save_shows_at_once(self, any_store):
-        store, index = any_store, LineageIndex(any_store)
+    @all_stores
+    def test_a_save_shows_at_once(self, store):
+        index = LineageIndex(store)
         assert not index.used_by_table("warehouse", "returns")
         model = store._load_any("ops")
         model.items.append(_table("returns", "warehouse", "returns"))
         store.save_asset(model)
         assert [u.asset_id for u in index.used_by_table("warehouse", "returns").uses] == ["ops"]
 
-    def test_a_delete_a_rename_and_a_new_owner_show_at_once(self, any_store):
-        store, index = any_store, LineageIndex(any_store)
+    @all_stores
+    def test_a_delete_a_rename_and_a_new_owner_show_at_once(self, store):
+        index = LineageIndex(store)
         store.rename_asset("bob", "ops", "Ops daily")
         assert [u.title for u in index.used_by_source("files").uses] == ["Ops daily"]
         store.set_owner("ops", "cy")
@@ -371,7 +363,8 @@ class TestMarkup:
 
 @pytest.fixture
 def make_app(tmp_path):
-    from tests.test_navigation import FakeLocation, _create_project
+    from tests._helpers.fakes import FakeLocation
+    from tests._helpers.projects import _create_project
 
     _create_project(tmp_path)
     sys.path.insert(0, str(tmp_path))
@@ -435,7 +428,7 @@ class TestApp:
         assert not app._dialog_breaks.visible
 
     async def test_deleting_in_admin_assets_lists_what_else_uses_them(self, tmp_path):
-        from tests.test_admin_components_dashboards import _app, _section
+        from tests._helpers.admin import _app, _section
 
         app = _app(tmp_path, store=_project())
         view = _section(app, "assets")

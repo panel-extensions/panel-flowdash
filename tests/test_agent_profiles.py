@@ -28,9 +28,8 @@ from panel_flowdash.agent.tools import (
     run_profile,
 )
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
-
-from .test_agent_report_session import _open, _seeing
-from .test_agent_tools import responses, scripted
+from tests._helpers.agent import responses, scripted
+from tests._helpers.agent_report_session import _open, _seeing
 
 ALL = {func.__name__ for func in TOOLS}
 UNAVAILABLE = {"view_dashboard", "search_web_tables", "add_web_table"}

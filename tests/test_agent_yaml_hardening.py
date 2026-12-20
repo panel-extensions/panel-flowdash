@@ -19,8 +19,7 @@ from panel_flowdash.agent import (
 )
 from panel_flowdash.agent.yaml_format import MAX_SIZE, editor_restricted, load_yaml, node_names
 from panel_flowdash.asset_store import AssetEdge, AssetItem
-
-from .test_agent_yaml import COMPONENTS, _editor, _errors
+from tests._helpers.yaml_components import COMPONENTS, _editor, _errors
 
 
 class Options(param.Parameterized):

@@ -9,7 +9,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
-from tests.test_ui_inspector import ROWS, TABLE, TABLE_COMPONENTS
+from tests._helpers.tables import ROWS, TABLE, TABLE_COMPONENTS, _editor
 from tests.ui.util import center, serve_component, stable_box
 
 pytest.importorskip("playwright")
@@ -40,13 +40,6 @@ _ALIGNMENT = """() => {
   }
   return pairs;
 }"""
-
-
-def _editor():
-    editor = FlowDash(TABLE_COMPONENTS, notifications=False, include_builtin_components=False)
-    src = editor.add_component(ROWS, position=(0, 0))
-    table = editor.add_component(TABLE, position=(320, 0))
-    return editor, src, table
 
 
 def _node(page, instance_id):
@@ -274,7 +267,7 @@ def test_minimap_stays_off_the_fitted_nodes_until_switched_on(page):
 
 
 def test_a_config_its_check_refuses_is_held_back_with_an_alert(page):
-    from tests.test_config_check import COMPONENTS, QUERY
+    from tests._helpers.config_check import COMPONENTS, QUERY
 
     editor = FlowDash(COMPONENTS, notifications=False, include_builtin_components=False)
     query = editor.add_component(QUERY, position=(0, 0))
@@ -300,7 +293,7 @@ def test_a_config_its_check_refuses_is_held_back_with_an_alert(page):
 
 
 def test_connecting_an_input_shows_the_alert_its_check_raises(page):
-    from tests.test_config_check import COMPONENTS, LIMIT, QUERY
+    from tests._helpers.config_check import COMPONENTS, LIMIT, QUERY
 
     editor = FlowDash(COMPONENTS, notifications=False, include_builtin_components=False)
     query = editor.add_component(QUERY, position=(320, 0))
@@ -442,7 +435,7 @@ def _leaked(page):
 
 
 def test_no_output_view_shows_a_secret_an_object_holds(page):
-    from tests.test_value_text import NODE, SecretNode
+    from tests._helpers.value_text import NODE, SecretNode
 
     editor = FlowDash({NODE: SecretNode}, notifications=False, include_builtin_components=False)
     node = editor.add_component(NODE, position=(0, 0))
@@ -482,7 +475,7 @@ def test_no_output_view_shows_a_secret_an_object_holds(page):
 
 
 def test_port_value_of_a_source_shows_its_name_not_its_secrets(page):
-    from tests.test_value_text import NODE, SecretNode
+    from tests._helpers.value_text import NODE, SecretNode
 
     editor = FlowDash({NODE: SecretNode}, notifications=False, include_builtin_components=False)
     node = editor.add_component(NODE, position=(0, 0))

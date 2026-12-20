@@ -22,12 +22,18 @@ from panel_flowdash.ui.dashboard_bar import (
     SETTINGS_MENU_BREAKPOINT,
     VIEW_MENU_BREAKPOINT,
 )
+from tests._helpers.agent import scripted
+from tests._helpers.ui.header import (
+    _HITS_ITSELF,
+    EDIT_ACTIONS,
+    TOP_BAR,
+    VIEW_ACTIONS,
+    _button,
+    _store,
+)
+from tests._helpers.ui.view_header import COMPONENTS
 
-from ..test_agent_tools import scripted
 from .conftest import _CDN, _from_cache
-from .test_ui_header_layout import EDIT_ACTIONS, TOP_BAR, VIEW_ACTIONS
-from .test_ui_header_overflow import _HITS_ITSELF, _button, _store
-from .test_ui_view_header import COMPONENTS
 from .util import (
     DASHBOARD_LOAD_TIMEOUT,
     goto_served,

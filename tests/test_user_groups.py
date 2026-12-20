@@ -29,25 +29,6 @@ from panel_flowdash.project import PROJECT_FILE
 ME = getpass.getuser()
 
 
-@pytest.fixture
-def sign_in(monkeypatch):
-    """Sign in with Google: ``sign_in(email, **claims)`` returns the account's user info."""
-    monkeypatch.setattr(pn.config, "oauth_provider", "google")
-    monkeypatch.setattr(pn.config, "authorize_callback", None)
-    users._REFUSED.clear()
-    state: dict = {}
-    monkeypatch.setattr(type(pn.state), "user", property(lambda s: state.get("user")))
-    monkeypatch.setattr(type(pn.state), "user_info", property(lambda s: state.get("info")))
-
-    def signed_in(email, **claims):
-        state["user"] = email
-        state["info"] = {"email": email, "email_verified": True, **claims}
-        return state["info"]
-
-    yield signed_in
-    users._REFUSED.clear()
-
-
 def _serve(tmp_path, text, **params):
     """Write the project file and build the app's routes; return its path and the gate."""
     path = tmp_path / PROJECT_FILE
