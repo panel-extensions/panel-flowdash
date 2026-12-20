@@ -246,6 +246,25 @@ def python_literal(frame) -> str:
     return f"import pandas as pd\n\n{note}df = pd.DataFrame({source})\n"
 
 
+def _spreadsheet_text(value: t.Any) -> t.Any:
+    # A spreadsheet runs a cell that starts like a formula, and the data may
+    # come from anyone, so such text is quoted as the audit log's export does.
+    if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
+        return "'" + value
+    return value
+
+
+def csv_text(frame: t.Any) -> str:
+    """Return *frame* as CSV a spreadsheet opens without running any of its text."""
+    safe = safe_frame(frame).copy()
+    safe.columns = [_spreadsheet_text(c) for c in safe.columns]
+    for i in range(safe.shape[1]):
+        column = safe.iloc[:, i]
+        if column.dtype == object or str(column.dtype) in ("string", "str"):
+            safe.isetitem(i, column.map(_spreadsheet_text))
+    return safe.to_csv(index=False)
+
+
 def dataframe_preview(frame, filename: str) -> pn.Column:
     """Columns with their dtypes, the first rows and export actions; never the whole frame."""
     chips = [
@@ -274,7 +293,7 @@ def dataframe_preview(frame, filename: str) -> pn.Column:
     if len(frame.columns) > MAX_COLUMNS:
         shown += f" and {MAX_COLUMNS} of {len(frame.columns)} columns"
     download = pn.ui.FileDownload(
-        callback=lambda: io.StringIO(safe_frame(frame).to_csv(index=False)),
+        callback=lambda: io.StringIO(csv_text(frame)),
         filename=f"{filename}.csv",
         label="Download CSV",
         icon="download",

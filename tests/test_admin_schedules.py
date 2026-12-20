@@ -234,8 +234,15 @@ def test_the_smtp_password_is_cleared_and_never_logged(tmp_path, caplog):
     app = _app(tmp_path, [])
     dialog = _section(app).email_dialog
     dialog.open()
-    with caplog.at_level("DEBUG"):
+    # Panel's logger does not propagate, so listen to it directly.
+    panel_logger = dialog._password._logger
+    caplog.set_level("DEBUG", logger=panel_logger.name)
+    panel_logger.addHandler(caplog.handler)
+    try:
         dialog._password._process_events({"value_input": "hunter2", "value": "hunter2"})
+    finally:
+        panel_logger.removeHandler(caplog.handler)
+    assert "received events" in caplog.text
     assert "hunter2" not in caplog.text
     # Escape or a click beside the dialog closes it without `close`.
     dialog._dialog.open = False
