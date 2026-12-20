@@ -417,7 +417,7 @@ def test_the_undo_preview_is_what_undo_applies(clocked, burst):
     assert _value_revision(preview) == history.snapshot()[1]
 
 
-def _bound_editor():
+def _bound_editor(**params):
     import param
 
     from panel_flowdash.settings import DashboardSettings
@@ -425,7 +425,9 @@ def _bound_editor():
     class Settings(DashboardSettings):
         bound = param.Number(default=0.0)
 
-    editor = _editor(MemoryAssetStore(), history_coalesce=BURST_SECONDS, settings_class=Settings)
+    editor = _editor(
+        MemoryAssetStore(), history_coalesce=BURST_SECONDS, settings_class=Settings, **params
+    )
     clock = Clock()
     editor._history._clock = clock
     editor.new_dashboard("Mine")
@@ -483,6 +485,74 @@ def test_a_burst_whose_yaml_fails_late_is_dropped_rather_than_retried(clocked, m
     assert editor.undo() and editor._tile_items[0]["config"]["factor"] == 2
 
 
+def test_an_edit_that_ends_a_burst_whose_yaml_fails_late_is_kept(clocked, monkeypatch, caplog):
+    from panel_flowdash.agent import yaml_format
+
+    editor, clock = clocked
+    history = editor.edit_history
+    editor._apply_config_patch("a", {"factor": 2})
+    history.flush()
+    published, count = history._head, len(history.versions)
+    editor._apply_config_patch("a", {"factor": 3})
+    clock.now += BURST_SECONDS + 1
+    dump, calls = yaml_format.dump_dashboard, []
+
+    def fail_once(data):
+        calls.append(1)
+        if len(calls) == 1:
+            raise ZeroDivisionError
+        return dump(data)
+
+    monkeypatch.setattr(yaml_format, "dump_dashboard", fail_once)
+    editor._apply_config_patch("a", {"factor": 4})
+    assert calls == [1] and "Could not write" in caplog.text
+    assert history._pending.base == published
+    history.flush()
+    assert len(history.versions) == count + 1
+    last = _last(editor)
+    assert last.metadata["base"] == published
+    assert yaml.safe_load(last.value)["nodes"]["a"]["config"] == {"factor": 4}
+    assert editor.undo() and editor._tile_items[0]["config"]["factor"] == 2
+
+
+def test_a_correction_after_a_huge_integer_is_kept_and_undo_goes_back_before_both():
+    editor, clock = _groups_editor()
+    try:
+        history = editor.edit_history
+        editor.settings.groups = ["a"]
+        clock.now += BURST_SECONDS + 1
+        history.flush()
+        clock.now += 1
+        with pytest.raises(ValueError):
+            editor.settings.groups = [10**4301]
+        clock.now += BURST_SECONDS + 1
+        editor.settings.groups = ["b"]
+        history.flush()
+        assert yaml.safe_load(_last(editor).value)["settings"]["groups"] == ["b"]
+        assert editor.undo() and editor.settings.groups == ["a"]
+    finally:
+        editor.dispose()
+
+
+def test_undo_availability_agrees_with_undo_when_a_burst_comes_back_at_the_limit():
+    editor, clock = _bound_editor(history_limit=1)
+    try:
+        history = editor.edit_history
+        for value in range(1, 12):
+            editor.settings.bound = float(value)
+            clock.now += BURST_SECONDS + 1
+            history.flush()
+        editor.settings.bound = 12.0
+        clock.now += 1
+        editor.settings.bound = 11.0
+        # Availability is read first, before anything else settles the burst.
+        assert not history.can_undo
+        assert history.step_value("undo") is None
+        assert not editor.undo() and editor.settings.bound == 11.0
+    finally:
+        editor.dispose()
+
+
 def _groups_editor():
     import param
 
@@ -511,22 +581,65 @@ def _recursive_dict():
     return items
 
 
+def _nested(levels, inner):
+    for _ in range(levels):
+        inner = [inner]
+    return inner
+
+
+# A setting's value sits at depth 3 of the document: the document, its settings and the value.
 def _too_deep():
     from panel_flowdash.agent.yaml_format import MAX_DEPTH
 
-    items = []
-    for _ in range(MAX_DEPTH):
-        items = [items]
-    return items
+    return _nested(MAX_DEPTH, [])
+
+
+def _scalar_too_deep():
+    from panel_flowdash.agent.yaml_format import MAX_DEPTH
+
+    return _nested(MAX_DEPTH - 2, "x")
+
+
+def _shared_child_too_deep_in_one_place():
+    from panel_flowdash.agent.yaml_format import MAX_DEPTH
+
+    # Within the limit where it is met first, past it where it is met again.
+    child = _nested(MAX_DEPTH - 4, "x")
+    return [_nested(2, child), child]
+
+
+def _numpy_float():
+    np = pytest.importorskip("numpy")
+    return [np.float64(2.0)]
 
 
 @pytest.mark.timeout(20)
 @pytest.mark.parametrize(
-    ("name", "make"),
-    [("groups", _recursive_list), ("styles", _recursive_dict), ("groups", _too_deep)],
-    ids=["recursive-list", "recursive-dict", "too-deep"],
+    ("name", "make", "error"),
+    [
+        ("groups", _recursive_list, RecursionError),
+        ("styles", _recursive_dict, RecursionError),
+        ("groups", _numpy_float, yaml.representer.RepresenterError),
+        ("groups", lambda: [10**4301], ValueError),
+        ("styles", lambda: {10**4301: 1}, ValueError),
+        ("groups", _too_deep, None),
+        ("groups", _scalar_too_deep, None),
+        ("groups", _shared_child_too_deep_in_one_place, None),
+    ],
+    ids=[
+        "recursive-list",
+        "recursive-dict",
+        "numpy-float",
+        "huge-int",
+        "huge-int-key",
+        "too-deep",
+        "scalar-too-deep",
+        "shared-child-too-deep",
+    ],
 )
-def test_a_setting_the_yaml_cannot_hold_is_written_and_refused_at_its_edit(name, make):
+def test_a_setting_the_yaml_may_not_hold_is_written_at_its_edit(name, make, error):
+    from panel_flowdash.agent.yaml_format import DashboardYAMLError, dump_dashboard, load_yaml
+
     editor, clock = _groups_editor()
     try:
         history = editor.edit_history
@@ -534,14 +647,16 @@ def test_a_setting_the_yaml_cannot_hold_is_written_and_refused_at_its_edit(name,
         clock.now += 1
         before = (history._pending.metadata["edits"], history._head)
         value = make()
-        if make is _too_deep:
-            # The writer takes it, but the history must not defer a value the reader refuses.
-            editor.settings.param.update(**{name: value})
-            assert history._pending.frozen is None
+        if error is not None:
+            with pytest.raises(error):
+                editor.settings.param.update(**{name: value})
+            assert (history._pending.metadata["edits"], history._head) == before
             return
-        with pytest.raises(RecursionError):
-            editor.settings.param.update(**{name: value})
-        assert (history._pending.metadata["edits"], history._head) == before
+        # The writer takes these but the reader refuses them, so their YAML is not deferred either.
+        with pytest.raises(DashboardYAMLError):
+            load_yaml(dump_dashboard({"settings": {name: value}}))
+        editor.settings.param.update(**{name: value})
+        assert history._pending.frozen is None
     finally:
         editor.dispose()
 

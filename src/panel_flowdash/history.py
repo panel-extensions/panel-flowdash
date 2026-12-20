@@ -125,39 +125,55 @@ def _value_revision(value: t.Any) -> str | None:
     return match["token"] if match else None
 
 
-_SCALARS = frozenset({str, int, float, bool, type(None)})
+_SCALARS = frozenset({str, float, bool, type(None)})
+
+# The largest integers whose YAML can wait. Python refuses to write an integer of
+# more than ``sys.get_int_max_str_digits()`` digits, so larger ones are written at once.
+_INT_BITS = 64
+
+
+def _writable_scalar(value: t.Any) -> bool:
+    kind = type(value)
+    if kind is int:
+        return value.bit_length() <= _INT_BITS
+    return kind in _SCALARS
 
 
 def _freezable(doc: t.Any) -> bool:
-    """Whether *doc* holds only the plain types the YAML writer takes, so its YAML can wait.
+    """Whether the YAML writer surely takes *doc*, so its YAML can wait until it is read.
 
-    Exact types only: a subclass such as ``numpy.float64`` pickles but the
-    writer may refuse it. A container that holds itself, or nesting deeper
-    than the YAML reader's ``MAX_DEPTH``, is refused too. Such a document is
-    written at once, at its edit, and fails there if the writer refuses it.
+    Only an allowlist is accepted: exact plain types (a subclass such as
+    ``numpy.float64`` pickles but the writer may refuse it), integers of at
+    most :data:`_INT_BITS` bits, no container that holds itself, and no value,
+    scalar or container, nested deeper than the YAML reader's ``MAX_DEPTH``.
+    Any other document is written at once, at its edit, and an edit the
+    writer refuses fails there.
     """
     from panel_flowdash.agent.yaml_format import MAX_DEPTH
 
-    # Depth-first, with the containers on the current path to catch cycles and those
-    # done to visit a shared child once.
+    # Depth-first, with the containers on the current path to catch cycles, and the
+    # depth each container was checked at: the writer writes a shared child at every
+    # place it occurs, so it is checked again where it sits deeper.
     path: set[int] = set()
-    done: set[int] = set()
+    done: dict[int, int] = {}
     stack: list[tuple[bool, t.Any, int]] = [(False, doc, 1)]
     while stack:
         leave, value, depth = stack.pop()
         if leave:
             path.discard(value)
-            done.add(value)
+            done[value] = depth
             continue
+        if depth > MAX_DEPTH:
+            return False
         kind = type(value)
         if kind is dict or kind is list:
             ident = id(value)
-            if ident in done:
+            if done.get(ident, 0) >= depth:
                 continue
-            if ident in path or depth > MAX_DEPTH:
+            if ident in path:
                 return False
             if kind is dict:
-                if not all(type(key) in _SCALARS for key in value):
+                if not all(_writable_scalar(key) for key in value):
                     return False
                 children = value.values()
             else:
@@ -165,7 +181,7 @@ def _freezable(doc: t.Any) -> bool:
             path.add(ident)
             stack.append((True, ident, depth))
             stack.extend((False, child, depth + 1) for child in children)
-        elif kind not in _SCALARS:
+        elif not _writable_scalar(value):
             return False
     return True
 
@@ -699,14 +715,18 @@ class EditHistory:
 
     def step_value(self, action: str) -> str | None:
         """Return the version :meth:`undo` (*action* ``"undo"``) or :meth:`redo` would apply, if any."""
-        self._settle_pending()
         if action == "undo":
             return self._undo_value()
         number = self._redo_number()
         return self.artifact.versions[number - 1].value if number else None
 
     def _undo_value(self, whole_runs: bool = True) -> str | None:
-        """Return the version :meth:`undo` would apply, without publishing anything."""
+        """Return the version :meth:`undo` would apply, without publishing anything.
+
+        An edit in progress that came back to its base is forgotten first, as
+        :meth:`undo` does, so :attr:`can_undo` and the preview agree with it.
+        """
+        self._settle_pending()
         self._ensure_loaded()
         artifact = self.artifact
         if artifact is None:
@@ -1029,6 +1049,14 @@ class EditHistory:
         model, frozen, doc = self._take()
         known = self._snapshot_of(frozen, doc) if frozen is None else self._known(frozen)
         value, revision = known or (None, None)
+        try:
+            self._refresh_pending()
+        except Exception:
+            # The previous burst is dropped, but the canvas holds its edits, so this edit's
+            # version holds them too, from the head the failed write restored.
+            logger.exception(
+                "Could not write the previous edits' YAML; this edit's version holds them"
+            )
         self.flush()
         if revision is not None and revision == self._head:
             return
