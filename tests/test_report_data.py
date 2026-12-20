@@ -354,3 +354,53 @@ class TestSampling:
         monkeypatch.setattr(report_data, "output_value", counted)
         report_catalogue(ops)
         assert len(calls) == len(set(calls))
+
+    @pytest.mark.parametrize("wrap", ["arrow", "narwhals"])
+    @pytest.mark.parametrize("rows", [0, 1])
+    def test_a_table_no_placeholder_can_read_gets_no_invented_count(self, fanned, wrap, rows):
+        pa = pytest.importorskip("pyarrow")
+        from panel_flowdash.queryable import NarwhalsQueryable
+
+        ops, _, source = fanned
+        table = pa.table({"total USD": pa.array([3] * rows, pa.int64())})
+        ops.editor._component_instances[source].data = (
+            table if wrap == "arrow" else NarwhalsQueryable(table)
+        )
+        name = ops._names()[source]
+        text = report_catalogue(ops)
+        # Arrow is read eagerly, so its length is known; a lazy table without a column to read is not read.
+        size = f"a table of {rows} row{'s' * (rows != 1)}" if wrap == "arrow" else "a table"
+        assert f"{name}.data: {size}; no column a placeholder can name" in text
+        assert "more than" not in text
+        assert "'total USD'" in text
+        view = next(n for iid, n in ops._names().items() if iid != source)
+        refusal = _refusal(ops, f"{{{{ {view}.data.total }}}}")
+        assert "'None'" not in refusal and "e.g. None" not in refusal
+
+    def test_labels_placeholders_cannot_name_are_shown_as_plain_data(self, fanned):
+        class Opaque:
+            def __repr__(self):
+                return "SECRET CONTENTS"
+
+        ops, _, source = fanned
+        frame = pd.DataFrame([[1, 2, 3, 4]], columns=[1, "with space", Opaque(), "ok"])
+        ops.editor._component_instances[source].data = frame
+        text = report_catalogue(ops)
+        assert (
+            "columns placeholders cannot name (rename them in the query): "
+            "1, 'with space', <Opaque label>"
+        ) in text
+        assert "SECRET" not in text
+
+    def test_one_report_edit_samples_each_output_once(self, fanned):
+        ops, query, source = fanned
+        name = ops._names()[source]
+        views = [n for iid, n in ops._names().items() if iid != source]
+        with pytest.raises(OperationError):
+            ops.edit_report(
+                [
+                    {"op": "insert", "block": {"text": f"{{{{ {node}.data.missing }}}}"}}
+                    for node in [name, views[0], views[1]]
+                ]
+            )
+        assert [call for call in query.log if call[0] == "to_frame"] == [("to_frame", 4)]

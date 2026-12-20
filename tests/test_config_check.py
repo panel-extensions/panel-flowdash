@@ -18,6 +18,7 @@ from panel_flowdash import CheckWarning, FlowDash, config_check, current_dashboa
 from panel_flowdash.agent import DashboardOps, OperationError
 from panel_flowdash.config_check import (
     CheckResult,
+    DetachedDashboard,
     check_node,
     effective_config,
     node_inputs,
@@ -762,14 +763,18 @@ class TestAgentTools:
         draft = ops.get_dashboard().replace("SELECT 1", "SELECT PAUSE")
         CALLS.clear()
         loop = asyncio.get_running_loop()
+        run = asyncio.ensure_future(
+            _runner(ops, ("validate_dashboard", {"dashboard_yaml": draft})).run("Go")
+        )
+        await _check_started("SELECT PAUSE")
         started = time.perf_counter()
         ticked = loop.create_future()
         loop.call_later(0.01, lambda: ticked.set_result(time.perf_counter() - started))
-        output = await _runner(ops, ("validate_dashboard", {"dashboard_yaml": draft})).run("Go")
-        assert "No problems found." in output
-        assert [c[0]["sql"] for c in CALLS] == ["SELECT PAUSE"] * 3
-        # Three checks of 0.3 seconds ran; the timer did not wait for them.
+        # Three checks of 0.3 seconds run; the timer, set while the first runs, does not wait for them.
         assert await ticked < 0.25
+        assert not run.done()
+        assert "No problems found." in await run
+        assert [c[0]["sql"] for c in CALLS] == ["SELECT PAUSE"] * 3
 
     async def test_validate_async_runs_the_checks_in_node_order(self, ops):
         for name, component in (("first", QUERY), ("second", ASYNC), ("third", QUERY)):
@@ -790,6 +795,44 @@ class TestAgentTools:
                 ("nodes.fourth.config", "syntax error near 'BROKEN'"),
             ]
         )
+
+    @pytest.mark.parametrize("during", [1, 2])
+    @pytest.mark.parametrize("change", ["edit", "switch", "withdraw"])
+    async def test_validate_async_refuses_a_canvas_that_changed_during_a_check(
+        self, editor, during, change
+    ):
+        allowed = {QUERY: True}
+        editor.authorize_component = lambda entry: allowed.get(entry.app_id, True)
+        ops = DashboardOps(editor)
+        for name in ("a", "b"):
+            ops.add_node(QUERY, name=name)
+            ops.set_config(name, {"sql": "SELECT PAUSE"}, check=False)
+        CALLS.clear()
+        validating = asyncio.ensure_future(ops.validate_async())
+        deadline = time.monotonic() + 10
+        while len(CALLS) < during:
+            assert time.monotonic() < deadline
+            await asyncio.sleep(0.01)
+        if change == "edit":
+            ops.set_config("a", {"sql": "SELECT 2"}, check=False)
+        elif change == "switch":
+            editor.new_dashboard("Two")
+        else:
+            allowed[QUERY] = False
+        with pytest.raises(OperationError, match="changed while its config was being checked"):
+            await validating
+        assert len(CALLS) == during
+        seen = CALLS[0][2]
+        assert seen is not editor and isinstance(seen, DetachedDashboard)
+        assert seen.dashboard.title == "Checks" and seen.context == editor.context
+
+    async def test_validate_async_answers_when_nothing_changed(self, ops):
+        for name in ("a", "b"):
+            ops.add_node(QUERY, name=name)
+        ops.set_config("b", {"sql": "SELECT DROP"}, check=False)
+        assert _errors(await ops.validate_async()) == [
+            ("nodes.b.config", "Only SELECT statements are allowed.")
+        ]
 
     @pytest.mark.parametrize("nodes", ["[a]", "abc", "[{component: T/query}]", "{q: [x]}"])
     async def test_nodes_that_are_no_mapping_are_reported_not_raised(self, ops, nodes):

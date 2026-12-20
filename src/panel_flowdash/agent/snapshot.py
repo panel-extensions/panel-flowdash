@@ -5,29 +5,51 @@ from __future__ import annotations
 import copy
 import typing as t
 
-from .yaml_format import (
-    RESTRICTED_COMPONENT,
-    dashboard_to_dict,
-    dict_to_yaml,
-    editor_restricted_edges,
-    node_names,
-)
+from panel_flowdash.editor import export_model
+
+from .yaml_format import RESTRICTED_COMPONENT, dashboard_to_dict, dict_to_yaml, node_names
 
 if t.TYPE_CHECKING:
+    from panel_flowdash.asset_store import AssetModel
     from panel_flowdash.editor import FlowDash
 
 
-def listed_nodes(editor: FlowDash, names: t.Mapping[str, str]) -> list[dict[str, t.Any]]:
+def restricted_ids(editor: FlowDash) -> set[str]:
+    """Return the instance ids of the canvas's nodes whose component the user may not use now.
+
+    These are the private placeholders the dashboard was loaded with and,
+    as :meth:`~panel_flowdash.editor.FlowDash._restricted_ids` counts them
+    for a stored dashboard, loaded nodes whose component ``authorize_component``
+    refuses since.
+    """
+    aliases = editor._component_aliases()
+    restricted = set()
+    for item in editor._tile_items:
+        iid = item["instance_id"]
+        placeholder = item.get("placeholder")
+        if placeholder is not None and placeholder.private:
+            restricted.add(iid)
+            continue
+        cid = editor._resolve_component_id(item["component_id"], aliases)
+        if item["component_id"] == RESTRICTED_COMPONENT or (
+            cid in editor._component_entries and not editor._component_authorized(cid)
+        ):
+            restricted.add(iid)
+    return restricted
+
+
+def listed_nodes(
+    editor: FlowDash, names: t.Mapping[str, str], restricted: t.Collection[str]
+) -> list[dict[str, t.Any]]:
     """Return ``name``, ``component`` and, when set, ``description`` and ``output_schema`` of each node.
 
-    A node of a component the user may not use is listed as
+    A node in *restricted* (see :func:`restricted_ids`) is listed as
     ``flowdash:restricted``, as the YAML writes it, with nothing else.
     """
     listed = []
     for item in editor._tile_items:
         name = names[item["instance_id"]]
-        placeholder = item.get("placeholder")
-        if placeholder is not None and placeholder.private:
+        if item["instance_id"] in restricted:
             listed.append({"name": name, "component": RESTRICTED_COMPONENT})
             continue
         entry: dict[str, t.Any] = {"name": name, "component": item["component_id"]}
@@ -37,6 +59,43 @@ def listed_nodes(editor: FlowDash, names: t.Mapping[str, str]) -> list[dict[str,
             entry["output_schema"] = copy.deepcopy(item["output_schema"])
         listed.append(entry)
     return listed
+
+
+def read_canvas(editor: FlowDash, model: AssetModel | None = None) -> DashboardSnapshot:
+    """Read *editor*'s canvas once, from *model* when given (a fresh ``editor.to_model()``).
+
+    This does not check that the user may see the dashboard's definition:
+    :meth:`~panel_flowdash.agent.DashboardOps.snapshot` does.
+    """
+    model = model if model is not None else editor.to_model()
+    restricted = restricted_ids(editor)
+    export = export_model(model, restricted=restricted)
+    hidden = [e.to_dict() for e in model.all_edges() if {e.source, e.target} & restricted]
+    current = editor.dashboard
+    document = dashboard_to_dict(
+        export, hidden, asset_id=current.asset_id if current is not None else None
+    )
+    names = node_names(editor._tile_items)
+    listed = listed_nodes(editor, names, restricted)
+    aliases = editor._component_aliases()
+    resolved = {}
+    ports = {}
+    for item in editor._tile_items:
+        if item["instance_id"] in restricted:
+            continue
+        name = names[item["instance_id"]]
+        cid = editor._resolve_component_id(item["component_id"], aliases)
+        resolved[name] = cid
+        spec = editor._component_specs.get(cid)
+        if spec is not None and spec.port_aliases:
+            live = {p.name for p in (*spec.outputs, *spec.inputs, *spec.config)}
+            ports[name] = {k: v for k, v in spec.port_aliases.items() if k not in live}
+    aliases = {
+        former: current
+        for former, current in aliases.items()
+        if former not in editor._component_entries
+    }
+    return DashboardSnapshot(document, names, listed, resolved, aliases, ports, export)
 
 
 class DashboardSnapshot:
@@ -86,39 +145,6 @@ class DashboardSnapshot:
             self._outgoing.setdefault(source.split(".", 1)[0], []).append(edge)
             self._incoming.setdefault(target.split(".", 1)[0], []).append(edge)
 
-    @classmethod
-    def read(cls, editor: FlowDash) -> DashboardSnapshot:
-        """Read *editor*'s canvas once, with its user's rights."""
-        export = editor.export_dashboard()
-        current = editor.dashboard
-        document = dashboard_to_dict(
-            export,
-            editor_restricted_edges(editor),
-            asset_id=current.asset_id if current is not None else None,
-        )
-        names = node_names(editor._tile_items)
-        listed = listed_nodes(editor, names)
-        aliases = editor._component_aliases()
-        resolved = {}
-        ports = {}
-        for item in editor._tile_items:
-            name = names[item["instance_id"]]
-            placeholder = item.get("placeholder")
-            if placeholder is not None and placeholder.private:
-                continue
-            cid = editor._resolve_component_id(item["component_id"], aliases)
-            resolved[name] = cid
-            spec = editor._component_specs.get(cid)
-            if spec is not None and spec.port_aliases:
-                live = {p.name for p in (*spec.outputs, *spec.inputs, *spec.config)}
-                ports[name] = {k: v for k, v in spec.port_aliases.items() if k not in live}
-        aliases = {
-            former: current
-            for former, current in aliases.items()
-            if former not in editor._component_entries
-        }
-        return cls(document, names, listed, resolved, aliases, ports, export)
-
     # ------------------------------------------------------------------
     # Nodes
     # ------------------------------------------------------------------
@@ -156,6 +182,14 @@ class DashboardSnapshot:
         """Return a copy of the literal values set on node *name*'s unconnected inputs."""
         node = (self.document.get("nodes") or {}).get(name) or {}
         return copy.deepcopy(node.get("inputs") or {})
+
+    def output_schemas(self) -> dict[str, dict[str, list[dict[str, str]]]]:
+        """Return copies of the cached output schemas of the nodes that are not restricted, by name."""
+        return {
+            self.names[item["instance_id"]]: copy.deepcopy(item["output_schema"])
+            for item in (self._export or {}).get("items", ())
+            if item.get("output_schema")
+        }
 
     @property
     def restricted(self) -> set[str]:
@@ -232,4 +266,4 @@ class DashboardSnapshot:
         return self._text
 
 
-__all__ = ["DashboardSnapshot", "listed_nodes"]
+__all__ = ["DashboardSnapshot"]

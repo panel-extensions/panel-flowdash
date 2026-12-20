@@ -29,6 +29,7 @@ import threading
 import typing as t
 import weakref
 from collections.abc import Callable, Iterable, Mapping
+from types import MappingProxyType, SimpleNamespace
 
 from panel_flowdash.input_literals import port_literal
 from panel_flowdash.util import is_failure
@@ -370,12 +371,33 @@ def _call(check: Callable, config: dict, inputs: dict, started: t.Callable[[], N
     return result
 
 
+class DetachedDashboard:
+    """What :func:`~panel_flowdash.current_dashboard` returns to a config check run against a copy of the editor.
+
+    Validating YAML while the event loop keeps serving the session runs
+    synchronous checks in worker threads, where the session may change the
+    live editor meanwhile. They see this instead: the editor's ``context``
+    (a read-only view of its entries when the validation started),
+    ``settings`` values, ``dashboard`` model, ``user`` and ``read_only``,
+    copied once and never changed.
+    """
+
+    def __init__(self, editor: FlowDash):
+        self.context = MappingProxyType(dict(editor.context))
+        self.settings = SimpleNamespace(
+            **{k: copy.deepcopy(v) for k, v in editor.settings.param.values().items()}
+        )
+        self.dashboard = copy.deepcopy(editor.dashboard)
+        self.user = editor.user
+        self.read_only = editor.read_only
+
+
 async def run_hook(
     hook: Callable,
     config: t.Mapping[str, t.Any],
     inputs: t.Mapping[str, t.Any],
     *,
-    editor: FlowDash | None = None,
+    editor: FlowDash | DetachedDashboard | None = None,
     timeout: float = CHECK_TIMEOUT,
 ) -> t.Any:
     """Call a ``hook(config, inputs)`` of a component the way checks are called and return its result.
@@ -436,7 +458,7 @@ async def run_check(
     config: t.Mapping[str, t.Any],
     inputs: t.Mapping[str, t.Any],
     *,
-    editor: FlowDash | None = None,
+    editor: FlowDash | DetachedDashboard | None = None,
     timeout: float = CHECK_TIMEOUT,
     stored: t.Mapping[str, t.Any] | None = None,
 ) -> CheckResult:

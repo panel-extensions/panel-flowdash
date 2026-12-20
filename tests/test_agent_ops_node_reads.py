@@ -375,18 +375,83 @@ def test_names_and_nodes_read_no_export(ops):
         assert ops.area_nodes("grid")
 
 
-def test_checking_a_replace_reads_the_canvas_once(ops):
-    text = ops.get_dashboard()
+def _count_model_reads(ops):
     calls = []
-    export = ops.editor.export_dashboard
+    to_model = ops.editor.to_model
 
     def counted(*args, **kwargs):
         calls.append(1)
-        return export(*args, **kwargs)
+        return to_model(*args, **kwargs)
 
-    with patch.object(ops.editor, "export_dashboard", counted):
-        ops._check_replace(text.replace("rows: 3", "rows: 4"), None)
-        assert len(calls) == 1
-        calls.clear()
-        ops.validate(text, checks=False)
-        assert len(calls) == 1
+    return calls, patch.object(ops.editor, "to_model", counted)
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        lambda ops, text: ops.snapshot(),
+        lambda ops, text: ops.nodes(),
+        lambda ops, text: ops.get_dashboard(),
+        lambda ops, text: ops.dashboard_with_schemas(),
+        lambda ops, text: ops.revision(),
+        lambda ops, text: ops._check_replace(text.replace("rows: 3", "rows: 4"), None),
+        lambda ops, text: ops.validate(text, checks=False),
+    ],
+    ids=["snapshot", "nodes", "get_dashboard", "with_schemas", "revision", "replace", "validate"],
+)
+def test_each_read_serializes_the_canvas_once(ops, read):
+    text = ops.get_dashboard()
+    calls, counting = _count_model_reads(ops)
+    with counting:
+        read(ops, text)
+    assert len(calls) == 1
+
+
+def test_snapshot_masks_a_node_whose_component_was_withdrawn_after_placement():
+    allowed = {"T/scaled", "T/doubler"}
+    editor = FlowDash(
+        components=COMPONENTS,
+        include_builtin_components=False,
+        notifications=False,
+        user="alice",
+        store=MemoryAssetStore(),
+        authorize_component=lambda entry: entry.app_id in allowed,
+    )
+    editor.new_dashboard("Mine")
+    ops = DashboardOps(editor)
+    ops.add_node("T/scaled", {"factor": 7}, name="n")
+    ops.add_node("T/doubler", name="d")
+    ops.connect("n.out", "d.value")
+    ops.save()
+    allowed.discard("T/scaled")
+    assert editor._node_restricted(ops.instance_id("n"))
+    snapshot = ops.snapshot()
+    assert snapshot.document == _yaml_doc(ops)
+    assert snapshot.component("n") == "flowdash:restricted"
+    assert snapshot.resolved_component("n") is None
+    assert snapshot.config("n") == {} and snapshot.nodes("T/scaled") == []
+    assert snapshot.restricted == {"n"}
+    edge = {"from": "n", "to": "d.value"}
+    assert snapshot.edges() == snapshot.restricted_edges() == [edge]
+    assert snapshot.incoming("d", "value") == snapshot.outgoing("n") == [edge]
+    assert (
+        snapshot.nodes()
+        == ops.nodes()
+        == [
+            {"name": "n", "component": "flowdash:restricted"},
+            {"name": "d", "component": "T/doubler"},
+        ]
+    )
+    assert "n" not in ops.dashboard_with_schemas()[1]
+    assert "factor" not in ops.get_dashboard()
+    ops.replace_yaml(ops.get_dashboard())
+    kept = ops.snapshot()
+    assert kept.restricted == {"n"} and kept.edges() == [edge]
+    assert editor.to_model().node("n").config == {"factor": 7}
+    editor.dispose()
+
+
+def test_the_snapshot_builder_is_not_public():
+    from panel_flowdash.agent import DashboardSnapshot
+
+    assert not hasattr(DashboardSnapshot, "read")

@@ -1101,6 +1101,8 @@ class TableSample:
     rows: int | None
     #: The first rows, each holding the first quotable columns by label.
     head: list[dict[str, t.Any]]
+    #: Whether the table was seen to hold more rows than :attr:`head`, even when :attr:`rows` is unknown.
+    more: bool = False
 
 
 def sample_table(value: t.Any, *, rows: int, columns: int) -> TableSample | None:
@@ -1111,7 +1113,9 @@ def sample_table(value: t.Any, *, rows: int, columns: int) -> TableSample | None
     among the others and never looked up by its text. The rows hold the
     first *columns* quotable columns. A lazy table is asked for those
     columns and one row more than *rows*, so its row count is known only
-    when it reports its shape or has no more rows than that.
+    when it reports its shape or has no more rows than that, and whether it
+    has more is known only when that extra row came back. A lazy table with
+    no quotable column is not read at all.
     """
     from panel_flowdash.queryable import queryable_frame
 
@@ -1127,7 +1131,7 @@ def sample_table(value: t.Any, *, rows: int, columns: int) -> TableSample | None
             else:
                 head.append({c: value[c][i] for c in shown})
         others = [c for c in labels if not _quotable(c)]
-        return TableSample(quotable, others, len(value), head)
+        return TableSample(quotable, others, len(value), head, len(value) > rows)
     q = _queryable(value)
     if q is None:
         return None
@@ -1136,17 +1140,20 @@ def sample_table(value: t.Any, *, rows: int, columns: int) -> TableSample | None
     quotable = [c for c in labels if _quotable(c)]
     others = [c for c in labels if not _quotable(c)]
     shown = quotable[:columns]
-    if not shown:
-        return TableSample(quotable, others, None, [])
-    df = queryable_frame(q, columns=shown, limit=rows + 1, schema=schema)
     shape = getattr(value, "shape", None)
-    if isinstance(shape, tuple) and len(shape) == 2 and isinstance(shape[0], int):
-        count = shape[0]
-    else:
-        count = len(df) if len(df) <= rows else None
+    known = (
+        shape[0]
+        if isinstance(shape, tuple) and len(shape) == 2 and isinstance(shape[0], int)
+        else None
+    )
+    if not shown:
+        more = known is not None and known > rows
+        return TableSample(quotable, others, known, [], more)
+    df = queryable_frame(q, columns=shown, limit=rows + 1, schema=schema)
+    count = known if known is not None else (len(df) if len(df) <= rows else None)
     present = [c for c in shown if c in df.columns]
     head = [{c: df[c][i] for c in present} for i in range(min(rows, len(df)))]
-    return TableSample(quotable, others, count, head)
+    return TableSample(quotable, others, count, head, len(df) > rows or (count or 0) > rows)
 
 
 def _table_cells(

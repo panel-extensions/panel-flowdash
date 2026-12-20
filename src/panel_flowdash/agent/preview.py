@@ -219,10 +219,11 @@ def preview_editor(
     rows
         How many rows or items each sample shows, at most 20. A table
         shows at most 50 columns. Samples are read newest node first, the
-        nodes in *keep* before the others, and once one would grow the
-        report past about 20,000 characters it and the rest are left out
-        without being read; the newest node in *keep* always keeps its
-        sample. Every node keeps its status.
+        nodes in *keep* before the others. The first sample that would grow
+        the report past about 20,000 characters is read, then left out, and
+        the rest are left out without being read; the newest node in *keep*
+        always keeps its sample. Cached output schemas are added after the
+        samples, where room is left. Every node keeps its status.
     invalid
         Problems the config checks of the components found, by instance id.
         Such a node keeps running and is reported ``invalid``.
@@ -283,7 +284,9 @@ def preview_editor(
     kept = kept or list(nodes)[-1:]
     first = kept[-1:]
     priority = first + kept[-2::-1] + [name for name in reversed(nodes) if name not in kept]
-    size = len(json.dumps(nodes, default=str))
+    # Every sampled node gets at least the omission marker, so its cost is reserved up front.
+    marker = len(json.dumps({"outputs": _OMITTED}))
+    size = len(json.dumps(nodes, default=str)) + marker * len(sampled)
     full = False
     for name in priority:
         if name not in sampled:
@@ -297,28 +300,31 @@ def preview_editor(
                 )
                 for port in spec.outputs
             }
-            cost = len(json.dumps({"outputs": outputs}, default=str))
+            cost = len(json.dumps({"outputs": outputs}, default=str)) - marker
             if name in first or size + cost <= _MAX_REPORT:
                 entry["outputs"] = outputs
                 size += cost
-                cached_missing = _compact_schema(
-                    {
-                        port: cols
-                        for port, cols in (item.get("output_schema") or {}).items()
-                        if outputs.get(port, {}).get("type") != "DataFrame"
-                    }
-                )
-                if cached_missing:
-                    entry["output_schema"] = cached_missing
-                    size += len(json.dumps(cached_missing, default=str))
                 continue
             full = True
         entry["outputs"] = _OMITTED
-        size += len(json.dumps({"outputs": _OMITTED}))
-        if item.get("output_schema"):
-            compact = _compact_schema(item["output_schema"])
-            schema_size = len(json.dumps(compact, default=str))
-            if size + schema_size <= _MAX_REPORT:
-                entry["output_schema"] = compact
-                size += schema_size
+    # Cached schemas are extras: they only take what room the samples left, in the same order.
+    for name in priority:
+        if name not in sampled:
+            continue
+        entry = nodes[name]
+        cached = sampled[name][0].get("output_schema") or {}
+        outputs = entry["outputs"]
+        if outputs is not _OMITTED:
+            cached = {
+                port: cols
+                for port, cols in cached.items()
+                if outputs.get(port, {}).get("type") != "DataFrame"
+            }
+        compact = _compact_schema(cached) if cached else None
+        if not compact:
+            continue
+        cost = len(json.dumps({"output_schema": compact}, default=str))
+        if size + cost <= _MAX_REPORT:
+            entry["output_schema"] = compact
+            size += cost
     return {"status": status, "nodes": nodes}

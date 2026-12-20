@@ -11,12 +11,21 @@ the nearest node upstream that has data, following the input its
 
 from __future__ import annotations
 
+import datetime
+import numbers
 import typing as t
 from collections import deque
 
 from panel_flowdash.port_types import convert_value, table_conversion
 from panel_flowdash.queryable import try_as_queryable
-from panel_flowdash.report import TableSample, _plain, output_value, placeholder_text, sample_table
+from panel_flowdash.report import (
+    TableSample,
+    _plain,
+    _plural,
+    output_value,
+    placeholder_text,
+    sample_table,
+)
 from panel_flowdash.text_fill import _frame
 
 if t.TYPE_CHECKING:
@@ -49,6 +58,7 @@ class _Data:
         self.ids = {name: iid for iid, name in self.names.items()}
         self.items = {item["instance_id"]: item for item in editor._tile_items}
         self._outputs: dict[str, list[tuple[str, t.Any]]] = {}
+        self._incoming: dict[str, list[dict]] | None = None
 
     def outputs(self, name: str) -> list[tuple[str, t.Any]]:
         """Return ``(port, value)`` for each data output of node *name*, a table as a :class:`TableSample`."""
@@ -93,9 +103,11 @@ class _Data:
         names, ids = self.names, self.ids
         if name not in ids:
             return None
-        incoming: dict[str, list[dict]] = {}
-        for edge in self.ops.editor._dataflow_graph.edges:
-            incoming.setdefault(edge["target"], []).append(edge)
+        if self._incoming is None:
+            self._incoming = {}
+            for edge in self.ops.editor._dataflow_graph.edges:
+                self._incoming.setdefault(edge["target"], []).append(edge)
+        incoming = self._incoming
 
         def walk(port: str | None) -> str | None:
             seen = {ids[name]}
@@ -162,6 +174,17 @@ def _cell(value: t.Any) -> str:
     return text if len(text) <= _CELL else text[: _CELL - 1] + "…"
 
 
+def _label(label: t.Any) -> str:
+    """Return a column label a placeholder cannot name as plain text: its value if it is one, else only its type."""
+    if isinstance(label, str):
+        text = repr(label)
+    elif isinstance(label, (bool, numbers.Number, datetime.date, datetime.time)) or label is None:
+        text = str(label)
+    else:
+        return f"<{type(label).__name__} label>"
+    return text if len(text) <= _CELL else text[: _CELL - 1] + "…"
+
+
 def _data_entry(data: _Data, name: str, title: str) -> str:
     lines = [f"- {name} ({title})"]
     for port, value in data.outputs(name):
@@ -169,10 +192,15 @@ def _data_entry(data: _Data, name: str, title: str) -> str:
             lines.append(f"  {{{{ {name}.{port} }}}} is now {_cell(value)}")
             continue
         shown = value.quotable[:_SAMPLE_COLUMNS]
-        size = f"more than {_SAMPLE_ROWS}" if value.rows is None else str(value.rows)
+        if value.rows is not None:
+            size = f"a table of {_plural(value.rows, 'row')}"
+        elif value.more:
+            size = f"a table of more than {_plural(_SAMPLE_ROWS, 'row')}"
+        else:
+            size = "a table"
         many = value.rows is None or value.rows > 1
         lines.append(
-            f"  {name}.{port}: a table of {size} rows; "
+            f"  {name}.{port}: {size}; "
             + (
                 "e.g. "
                 + ", ".join(f"{{{{ {name}.{port}.{c} }}}}" for c in shown[:3])
@@ -184,7 +212,7 @@ def _data_entry(data: _Data, name: str, title: str) -> str:
         if value.others:
             lines.append(
                 "  columns placeholders cannot name (rename them in the query): "
-                + ", ".join(repr(c) for c in value.others[:_SAMPLE_COLUMNS])
+                + ", ".join(_label(c) for c in value.others[:_SAMPLE_COLUMNS])
             )
         if shown and value.head:
             lines.append("    " + " | ".join(shown))
@@ -212,7 +240,7 @@ def report_catalogue(ops: DashboardOps) -> str | None:
     for iid, name in names.items():
         if name in with_data or iid not in fed:
             continue
-        hint = ops.node_placeholder_hint(name)
+        hint = ops._placeholder_hint(name, iid)
         upstream = data.upstream(name, hint.upstream if hint is not None else None)
         if upstream is None:
             continue

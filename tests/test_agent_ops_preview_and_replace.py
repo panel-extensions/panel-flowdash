@@ -10,6 +10,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash import FlowDash, MemoryAssetStore, register
 from panel_flowdash.agent import DashboardOps, OperationError, OutputUnavailable
+from panel_flowdash.agent.preview import _OMITTED
 from panel_flowdash.asset_store import AssetEdge, AssetItem
 
 from .test_agent_ops import COMPONENTS, _editor
@@ -443,4 +444,31 @@ def test_preview_reads_samples_only_while_they_fit():
     assert len(json.dumps(report)) < 21_000
     columns = report["nodes"]["s11"]["outputs"]["data"]
     assert len(columns["columns"]) == 50 and columns["columns_not_shown"] == 50
+    editor.dispose()
+
+
+def test_cached_schemas_only_take_the_room_samples_leave():
+    import pandas as pd
+
+    from .test_queryable import QueryableSource
+
+    editor = FlowDash(
+        {"T/source": QueryableSource}, include_builtin_components=False, notifications=False
+    )
+    editor.new_dashboard("Schemas")
+    ops = DashboardOps(editor)
+    wide = pd.DataFrame({f"a_rather_long_column_name_{'x' * 120}_{j}": [1] for j in range(50)})
+    sources = [editor.add_component("T/source", instance_id=f"s{i}") for i in range(4)]
+    for source in sources:
+        editor._component_instances[source].data = wide
+    editor.end_turn()
+    for source in sources:
+        editor._component_instances[source].data = None
+    items = {item["instance_id"]: item for item in editor._tile_items}
+    assert all(items[source].get("output_schema") for source in sources)
+    report = ops.preview()
+    assert len(json.dumps(report)) <= 20_500
+    assert all(node["outputs"] != _OMITTED for node in report["nodes"].values())
+    with_schema = [name for name, node in report["nodes"].items() if "output_schema" in node]
+    assert with_schema and with_schema == [f"s{i}" for i in range(4 - len(with_schema), 4)]
     editor.dispose()
