@@ -319,14 +319,14 @@ class SettingsDialog(param.Parameterized):
             sizing_mode="stretch_width",
         )
         self._inspect_switch = pn.ui.Switch.from_param(
-            self._draft.param.viewers_can_inspect, margin=(10, 10, 0, 10)
+            self._draft.param.viewers_can_inspect, margin=m(3, 3, 0, 3)
         )
         self._inspect_help = pn.ui.Typography(
             "People who may only view the dashboard get the inspect button on its tiles. "
             "Editors always do.",
             variant="caption",
             sx={"color": "text.secondary"},
-            margin=(0, 10, 4, 10),
+            margin=m(0, 3, 2, 3),
         )
         extra = [name for name in self._draft.param if name not in ("name", *DEDICATED_SETTINGS)]
         widgets = {
@@ -406,10 +406,10 @@ class SettingsDialog(param.Parameterized):
             label="Let viewers refresh this dashboard",
             # The caption below explains it; the parameter's doc is written for developers.
             description="",
-            margin=(10, 10, 0, 10),
+            margin=m(3, 3, 0, 3),
         )
         self._schedule = pn.ui.Column(
-            pn.ui.Typography("Update automatically", variant="subtitle2", margin=(12, 10, 0, 10)),
+            pn.ui.Typography("Update automatically", variant="subtitle2", margin=m(4, 3, 0, 3)),
             pn.ui.Typography(
                 "Reload every component's data on a schedule, or Off to refresh only by hand.",
                 variant="body2",
@@ -431,7 +431,7 @@ class SettingsDialog(param.Parameterized):
                 "While editing you can always refresh from the More actions menu.",
                 variant="caption",
                 sx={"color": "text.secondary"},
-                margin=(0, 10, 4, 10),
+                margin=m(0, 3, 2, 3),
             ),
             self._schedule,
             sizing_mode="stretch_width",
