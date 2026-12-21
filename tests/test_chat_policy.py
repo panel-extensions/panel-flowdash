@@ -110,6 +110,32 @@ async def test_private_turn_is_not_recorded_or_replayed(surface, tmp_path, monke
     await runner.run("public question")
     assert len(host.public) == 1 and CANARY not in repr(host.public)
     assert "public question" in repr(runner.messages)
+
+
+@pytest.mark.parametrize("surface", ["explore", "assistant"])
+async def test_a_private_answer_replaces_the_shown_one_without_hiding_it(
+    surface, tmp_path, monkeypatch
+):
+    # Hiding and showing the slot in one tick can reach the browser out of
+    # order and leave the new answer hidden.
+    store = JSONFolderAssetStore(tmp_path)
+    kind = CHAT_KIND if surface == "explore" else "dashboard"
+    asset = store.create_asset("alice", "Notes", kind=kind)
+    app = _open(monkeypatch, store, Host(), asset.asset_id)
+    session = app._agent_session
+    runner = session.explore_runner if surface == "explore" else session.runner
+    slot = session.chat_turns.slots[surface]
+    await runner.run("First")
+    assert slot.visible
+
+    shown = []
+    slot.param.watch(lambda event: shown.append(event.new), "visible")
+    await runner.run("Again")
+    assert shown == [] and slot.visible
+    assert slot.objects[0].object == "Again"
+
+    await runner.run("public question")
+    assert shown == [False] and not slot.objects
     _assert_clean(app, runner)
 
 
