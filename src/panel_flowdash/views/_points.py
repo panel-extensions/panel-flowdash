@@ -37,6 +37,11 @@ except ModuleNotFoundError as exc:
 # Leave room for the rest of the document in Panel's initial WebSocket message.
 _CLIENT_BYTES = 16 << 20
 _COLUMN_BYTES = 4 << 30
+# Server aggregates hold up to this many cells (pixels x categories), at most this many a side.
+_AGGREGATE_CELLS = 16_777_216
+_AGGREGATE_SIDE = 16384
+# datashader-js's default max_server_pixels.
+_LAYER_PIXELS = 4_000_000
 
 
 def _column_budget():
@@ -67,6 +72,31 @@ _COLORS = (
     "#818cf8",
     "#fcd34d",
 )
+
+
+def _pixel_cap(ncats):
+    return _AGGREGATE_CELLS // max(1, ncats)
+
+
+def _capped_size(w, h, ncats):
+    """Return the largest aggregate size inside the budget with roughly the aspect of w x h.
+
+    The layer stretches the frame over the viewport, so an over-budget view, e.g. a
+    maximised categorical map at devicePixelRatio 2, draws softer instead of blank.
+    """
+    if w <= 0 or h <= 0:
+        raise ValueError("Point aggregate needs a positive width and height.")
+    cap = _pixel_cap(ncats)
+    scale = min(1.0, math.sqrt(cap / (w * h)), _AGGREGATE_SIDE / w, _AGGREGATE_SIDE / h)
+    if scale == 1.0:
+        return w, h
+    cw, ch = max(1, int(w * scale)), max(1, int(h * scale))
+    while cw * ch > cap:
+        if cw >= ch:
+            cw -= 1
+        else:
+            ch -= 1
+    return cw, ch
 
 
 def _module_url(source: bytes) -> str:
@@ -385,13 +415,7 @@ class PointData:
         """Answer the layer's viewport request, never a client-supplied data query."""
         if overlay and self.mask is None:
             raise ValueError("No active selection for overlay.")
-        w, h = int(request["width"]), int(request["height"])
-        if not (
-            0 < w <= 16384
-            and 0 < h <= 16384
-            and w * h * max(1, len(self.categories)) <= 16_777_216
-        ):
-            raise ValueError("Point aggregate exceeds the pixel budget.")
+        w, h = _capped_size(int(request["width"]), int(request["height"]), len(self.categories))
         req = AggregateRequest(
             x_range=_finite_pair(request["x_range"]),
             y_range=_finite_pair(request["y_range"]),
@@ -613,6 +637,7 @@ class PointMap:
             "coordinates": layer.get("coordinates", "lnglat"),
             "labels": [str(i) for i in range(len(self.data.categories))],
             "colors": list(_COLORS[: len(self.data.categories)]),
+            "maxPixels": min(_LAYER_PIXELS, _pixel_cap(len(self.data.categories))),
         }
         if not self.data.server:
             rendered["data"] = {"length": len(frame), "attributes": self.data.attributes}
