@@ -1,5 +1,6 @@
 """The edit history: a version per edit, coalescing, undo and redo, storage, retention and rights."""
 
+import functools
 import itertools
 import json
 import sqlite3
@@ -11,7 +12,7 @@ import yaml
 from panel_agents.context import _scope
 from panel_agents.events import RunFinished, RunStarted
 
-from panel_flowdash import MemoryAssetStore
+from panel_flowdash import FlowDash, MemoryAssetStore
 from panel_flowdash.agent import DashboardOps
 from panel_flowdash.agent.ops import read_revision
 from panel_flowdash.asset_store import (
@@ -24,6 +25,7 @@ from panel_flowdash.history import (
     ARTIFACT_KIND,
     BURST_SECONDS,
     MAX_EVENTS,
+    _value_revision,
     artifact_id_for,
     compact,
     decode,
@@ -31,7 +33,7 @@ from panel_flowdash.history import (
 )
 from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.turns import agent_edits
-from tests._helpers.editors import _editor as _agent_ops_editor
+from tests._helpers.editors import COMPONENTS as AGENT_OPS_COMPONENTS, _editor as _agent_ops_editor
 from tests._helpers.stores import all_stores
 
 from ._seeds import seeds
@@ -334,6 +336,461 @@ def test_batching_can_be_turned_off(clocked):
     assert _ops(editor)[-2:] == ["set_config", "set_config"]
 
 
+def _count_yaml_dumps(monkeypatch):
+    dumps = []
+    dump = yaml.dump
+
+    def counted(*args, **kwargs):
+        dumps.append(1)
+        return dump(*args, **kwargs)
+
+    monkeypatch.setattr(yaml, "dump", counted)
+    return dumps
+
+
+def _count_models(monkeypatch, editor):
+    taken = []
+    to_model = type(editor).to_model
+
+    def counted(self, *args, **kwargs):
+        taken.append(1)
+        return to_model(self, *args, **kwargs)
+
+    monkeypatch.setattr(type(editor), "to_model", counted)
+    return taken
+
+
+def test_a_burst_writes_the_dashboard_yaml_once_when_it_ends(clocked, monkeypatch):
+    editor, clock = clocked
+    dumps = _count_yaml_dumps(monkeypatch)
+    models = _count_models(monkeypatch, editor)
+    for factor in range(2, 8):
+        editor._apply_config_patch("a", {"factor": factor})
+        clock.now += 1
+    assert dumps == [] and len(models) == 6
+    editor.edit_history.flush()
+    assert len(dumps) == 1
+    version = _last(editor)
+    assert version.metadata["edits"] == 6
+    assert version.metadata["changed_nodes"]["changed"] == ["a"]
+    assert yaml.safe_load(version.value)["nodes"]["a"]["config"] == {"factor": 7}
+    assert version.metadata["revision"] == editor.edit_history.snapshot()[1]
+
+
+def test_a_burst_back_to_its_base_writes_no_yaml_and_makes_no_version(clocked, monkeypatch):
+    editor, clock = clocked
+    editor._apply_config_patch("a", {"factor": 2})
+    editor.edit_history.flush()
+    count = len(editor.edit_history.versions)
+    dumps = _count_yaml_dumps(monkeypatch)
+    editor._apply_config_patch("a", {"factor": 3})
+    clock.now += 1
+    editor._apply_config_patch("a", {"factor": 2})
+    editor.edit_history.flush()
+    assert dumps == []
+    assert len(editor.edit_history.versions) == count
+
+
+def test_reading_the_canvas_in_a_burst_moves_the_head_to_it(clocked):
+    editor, clock = clocked
+    history = editor.edit_history
+    editor._apply_config_patch("a", {"factor": 2})
+    clock.now += 1
+    editor._apply_config_patch("a", {"factor": 3})
+    _, revision = history.snapshot()
+    assert history._head == revision == history._pending.revision
+    assert yaml.safe_load(history._pending.value)["nodes"]["a"]["config"] == {"factor": 3}
+
+
+@pytest.mark.parametrize("burst", [[3, 2], [3], [3, 4]])
+def test_the_undo_preview_is_what_undo_applies(clocked, burst):
+    from panel_flowdash.history import _value_revision
+
+    editor, clock = clocked
+    history = editor.edit_history
+    editor._apply_config_patch("a", {"factor": 2})
+    history.flush()
+    for factor in burst:
+        clock.now += 1
+        editor._apply_config_patch("a", {"factor": factor})
+    preview = history.step_value("undo")
+    assert editor.undo()
+    assert _value_revision(preview) == history.snapshot()[1]
+    preview = history.step_value("redo")
+    assert editor.redo()
+    assert _value_revision(preview) == history.snapshot()[1]
+
+
+def _bound_editor(**params):
+    import param
+
+    from panel_flowdash.settings import DashboardSettings
+
+    class Settings(DashboardSettings):
+        bound = param.Number(default=0.0)
+
+    editor = _editor(
+        MemoryAssetStore(), history_coalesce=BURST_SECONDS, settings_class=Settings, **params
+    )
+    clock = Clock()
+    editor._history._clock = clock
+    editor.new_dashboard("Mine")
+    return editor, clock
+
+
+def test_a_value_the_yaml_cannot_hold_is_refused_at_its_edit_and_the_history_recovers():
+    np = pytest.importorskip("numpy")
+    editor, clock = _bound_editor()
+    try:
+        history = editor.edit_history
+        editor.settings.bound = 1.0
+        clock.now += 1
+        with pytest.raises(yaml.representer.RepresenterError):
+            editor.settings.bound = np.float64(2.0)
+        assert history._pending.metadata["edits"] == 1
+        clock.now += BURST_SECONDS + 1
+        history.flush()
+        assert yaml.safe_load(_last(editor).value)["settings"]["bound"] == 1.0
+        editor.settings.bound = 3.0
+        clock.now += BURST_SECONDS + 1
+        history.flush()
+        assert yaml.safe_load(_last(editor).value)["settings"]["bound"] == 3.0
+        assert editor.undo() and editor.settings.bound == 1.0
+    finally:
+        editor.dispose()
+
+
+def test_a_burst_whose_yaml_fails_late_is_dropped_rather_than_retried(clocked, monkeypatch):
+    from panel_flowdash.agent import yaml_format
+
+    editor, clock = clocked
+    history = editor.edit_history
+    editor._apply_config_patch("a", {"factor": 2})
+    history.flush()
+    published, count = history._head, len(history.versions)
+    editor._apply_config_patch("a", {"factor": 3})
+    clock.now += 1
+    _, read = history.snapshot()
+    clock.now += 1
+    editor._apply_config_patch("a", {"factor": 4})
+    dump = yaml_format.dict_to_yaml
+    monkeypatch.setattr(yaml_format, "dict_to_yaml", lambda data: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        history.flush()
+    assert history._pending is None and history._head == published
+    monkeypatch.setattr(yaml_format, "dict_to_yaml", dump)
+    clock.now += 1
+    editor._apply_config_patch("a", {"factor": 3})
+    history.flush()
+    assert len(history.versions) == count + 1
+    last = _last(editor)
+    assert last.metadata["base"] == published and last.metadata["revision"] == read
+    assert yaml.safe_load(last.value)["nodes"]["a"]["config"] == {"factor": 3}
+    assert editor.undo() and editor._tile_items[0]["config"]["factor"] == 2
+
+
+def test_an_edit_that_ends_a_burst_whose_yaml_fails_late_is_kept(clocked, monkeypatch, caplog):
+    from panel_flowdash.agent import yaml_format
+
+    editor, clock = clocked
+    history = editor.edit_history
+    editor._apply_config_patch("a", {"factor": 2})
+    history.flush()
+    published, count = history._head, len(history.versions)
+    editor._apply_config_patch("a", {"factor": 3})
+    clock.now += BURST_SECONDS + 1
+    dump, calls = yaml_format.dict_to_yaml, []
+
+    def fail_once(data):
+        calls.append(1)
+        if len(calls) == 1:
+            raise ZeroDivisionError
+        return dump(data)
+
+    monkeypatch.setattr(yaml_format, "dict_to_yaml", fail_once)
+    editor._apply_config_patch("a", {"factor": 4})
+    assert calls == [1] and "Could not write" in caplog.text
+    assert history._pending.base == published
+    history.flush()
+    assert len(history.versions) == count + 1
+    last = _last(editor)
+    assert last.metadata["base"] == published
+    assert yaml.safe_load(last.value)["nodes"]["a"]["config"] == {"factor": 4}
+    assert editor.undo() and editor._tile_items[0]["config"]["factor"] == 2
+
+
+def test_a_correction_after_a_huge_integer_is_kept_and_undo_goes_back_before_both():
+    editor, clock = _groups_editor()
+    try:
+        history = editor.edit_history
+        editor.settings.groups = ["a"]
+        clock.now += BURST_SECONDS + 1
+        history.flush()
+        clock.now += 1
+        with pytest.raises(ValueError):
+            editor.settings.groups = [10**4301]
+        clock.now += BURST_SECONDS + 1
+        editor.settings.groups = ["b"]
+        history.flush()
+        assert yaml.safe_load(_last(editor).value)["settings"]["groups"] == ["b"]
+        assert editor.undo() and editor.settings.groups == ["a"]
+    finally:
+        editor.dispose()
+
+
+def test_undo_availability_agrees_with_undo_when_a_burst_comes_back_at_the_limit():
+    editor, clock = _bound_editor(history_limit=1)
+    try:
+        history = editor.edit_history
+        for value in range(1, 12):
+            editor.settings.bound = float(value)
+            clock.now += BURST_SECONDS + 1
+            history.flush()
+        editor.settings.bound = 12.0
+        clock.now += 1
+        editor.settings.bound = 11.0
+        # Availability is read first, before anything else settles the burst.
+        assert not history.can_undo
+        assert history.step_value("undo") is None
+        assert not editor.undo() and editor.settings.bound == 11.0
+    finally:
+        editor.dispose()
+
+
+def _groups_editor():
+    import param
+
+    from panel_flowdash.settings import DashboardSettings
+
+    class Settings(DashboardSettings):
+        groups = param.List(default=[])
+        styles = param.Dict(default={})
+
+    editor = _editor(MemoryAssetStore(), history_coalesce=BURST_SECONDS, settings_class=Settings)
+    clock = Clock()
+    editor._history._clock = clock
+    editor.new_dashboard("Mine")
+    return editor, clock
+
+
+def _recursive_list():
+    items = []
+    items.append(items)
+    return items
+
+
+def _recursive_dict():
+    items = {}
+    items["self"] = items
+    return items
+
+
+def _nested(levels, inner):
+    for _ in range(levels):
+        inner = [inner]
+    return inner
+
+
+# A setting's value sits at depth 3 of the document: the document, its settings and the value.
+def _too_deep():
+    from panel_flowdash.agent.yaml_format import MAX_DEPTH
+
+    return _nested(MAX_DEPTH, [])
+
+
+def _scalar_too_deep():
+    from panel_flowdash.agent.yaml_format import MAX_DEPTH
+
+    return _nested(MAX_DEPTH - 2, "x")
+
+
+def _shared_child_too_deep_in_one_place():
+    from panel_flowdash.agent.yaml_format import MAX_DEPTH
+
+    # Within the limit where it is met first, past it where it is met again.
+    child = _nested(MAX_DEPTH - 4, "x")
+    return [_nested(2, child), child]
+
+
+def _numpy_float():
+    np = pytest.importorskip("numpy")
+    return [np.float64(2.0)]
+
+
+@pytest.mark.parametrize(
+    ("name", "make", "error"),
+    [
+        ("groups", _recursive_list, RecursionError),
+        ("styles", _recursive_dict, RecursionError),
+        ("groups", _numpy_float, yaml.representer.RepresenterError),
+        ("groups", lambda: [10**4301], ValueError),
+        ("styles", lambda: {10**4301: 1}, ValueError),
+        ("groups", _too_deep, None),
+        ("groups", _scalar_too_deep, None),
+        ("groups", _shared_child_too_deep_in_one_place, None),
+    ],
+    ids=[
+        "recursive-list",
+        "recursive-dict",
+        "numpy-float",
+        "huge-int",
+        "huge-int-key",
+        "too-deep",
+        "scalar-too-deep",
+        "shared-child-too-deep",
+    ],
+)
+def test_a_setting_the_yaml_may_not_hold_is_written_at_its_edit(name, make, error):
+    from panel_flowdash.agent.yaml_format import DashboardYAMLError, dict_to_yaml, load_yaml
+
+    editor, clock = _groups_editor()
+    try:
+        history = editor.edit_history
+        editor.settings.groups = ["a"]
+        clock.now += 1
+        before = (history._pending.metadata["edits"], history._head)
+        value = make()
+        if error is not None:
+            with pytest.raises(error):
+                editor.settings.param.update(**{name: value})
+            assert (history._pending.metadata["edits"], history._head) == before
+            return
+        # The writer takes these but the reader refuses them, so their YAML is not deferred either.
+        with pytest.raises(DashboardYAMLError):
+            load_yaml(dict_to_yaml({"settings": {name: value}}))
+        editor.settings.param.update(**{name: value})
+        assert history._pending.frozen is None
+    finally:
+        editor.dispose()
+
+
+def test_a_child_shared_by_two_parts_of_a_setting_is_deferred_and_kept():
+    editor, clock = _groups_editor()
+    try:
+        history = editor.edit_history
+        editor.settings.groups = ["a"]
+        clock.now += 1
+        child = ["x"]
+        editor.settings.groups = [child, {"one": child, "two": child}]
+        assert history._pending.frozen is not None
+        history.flush()
+        stored = yaml.safe_load(_last(editor).value)["settings"]["groups"]
+        assert stored == [["x"], {"one": ["x"], "two": ["x"]}]
+    finally:
+        editor.dispose()
+
+
+@pytest.mark.parametrize("burst", [[4], [4, 2]], ids=["new-edit", "back-to-base"])
+def test_the_redo_preview_agrees_with_redo_during_a_burst(clocked, burst):
+    from panel_flowdash.history import _value_revision
+
+    editor, clock = clocked
+    history = editor.edit_history
+    editor._apply_config_patch("a", {"factor": 2})
+    history.flush()
+    editor._apply_config_patch("a", {"factor": 3})
+    history.flush()
+    redo_to = history._head
+    assert editor.undo()
+    for factor in burst:
+        clock.now += 1
+        editor._apply_config_patch("a", {"factor": factor})
+    if burst[-1] == 2:
+        assert history.can_redo
+        assert _value_revision(history.step_value("redo")) == redo_to
+        assert history.redo_label
+        assert editor.redo() and history.snapshot()[1] == redo_to
+    else:
+        assert not history.can_redo
+        assert history.step_value("redo") is None and history.redo_label == ""
+        assert not editor.redo() and editor._tile_items[0]["config"]["factor"] == 4
+
+
+@pytest.mark.parametrize("kind", ["list", "dict"])
+def test_changing_a_mutable_setting_in_place_is_a_settings_change(kind):
+    import param
+
+    from panel_flowdash.settings import DashboardSettings
+
+    class Settings(DashboardSettings):
+        groups = param.List(default=[])
+        styles = param.Dict(default={})
+
+    editor = _editor(MemoryAssetStore(), settings_class=Settings)
+    try:
+        editor.new_dashboard("Mine")
+        editor.add_component("T/number", instance_id="n")
+        before = editor.edit_history._models[editor.edit_history._head]
+        if kind == "list":
+            editor.settings.groups.append("new")
+            editor.settings.param.trigger("groups")
+        else:
+            editor.settings.styles["color"] = "red"
+            editor.settings.param.trigger("styles")
+        assert before.settings["groups"] == [] and before.settings["styles"] == {}
+        assert _last(editor).metadata["settings_changed"]
+    finally:
+        editor.dispose()
+
+
+def test_a_model_of_the_canvas_keeps_no_part_of_the_stored_settings(editor):
+    editor.dashboard.settings["extra"] = {"tags": ["a"]}
+    model = editor.to_model()
+    editor.dashboard.settings["extra"]["tags"].append("b")
+    assert model.settings["extra"] == {"tags": ["a"]}
+
+
+def test_taking_an_unchanged_canvas_again_writes_no_yaml(clocked, monkeypatch):
+    editor, _ = clocked
+    dumps = _count_yaml_dumps(monkeypatch)
+    editor._history._snapshots.clear()
+    first = editor.edit_history.snapshot()
+    assert editor.edit_history.snapshot() == first and len(dumps) == 1
+
+
+@pytest.mark.parametrize("cause", ["pause", "agent", "save"])
+def test_the_edit_that_ends_a_burst_is_not_part_of_its_version(clocked, cause):
+    editor, clock = clocked
+    editor._apply_config_patch("a", {"factor": 2})
+    clock.now += 1
+    editor._apply_config_patch("a", {"factor": 3})
+    if cause == "pause":
+        clock.now += BURST_SECONDS + 1
+        editor._apply_config_patch("b", {"factor": 4})
+    elif cause == "agent":
+        with agent_edits("run-x"):
+            editor._apply_config_patch("b", {"factor": 4})
+        editor.end_agent_turns()
+    else:
+        editor._apply_config_patch("b", {"factor": 4})
+        editor.save()
+    editor.edit_history.flush()
+    burst = next(v for v in editor.edit_history.versions if v.metadata["op"] == "set_config")
+    nodes = yaml.safe_load(burst.value)["nodes"]
+    if cause == "save":
+        assert burst.metadata["edits"] == 3 and nodes["b"]["config"] == {"factor": 4}
+    else:
+        assert burst.metadata["edits"] == 2
+        assert nodes["a"]["config"] == {"factor": 3} and "config" not in nodes["b"]
+        last = _last(editor)
+        assert last.metadata["base"] == burst.metadata["revision"]
+        assert yaml.safe_load(last.value)["nodes"]["b"]["config"] == {"factor": 4}
+
+
+def test_the_history_keeps_a_few_models_besides_the_pinned_ones(editor):
+    from panel_flowdash.history import MODEL_CACHE
+
+    history = editor._history
+    for i in range(MODEL_CACHE + 3):
+        editor.add_component("T/number", instance_id=f"n{i}")
+        pinned = history._pinned_revisions()
+        revisions = [v.metadata["revision"] for v in history.versions]
+        spare = [rev for rev in revisions if rev not in pinned]
+        assert set(history._models) == pinned | set(spare[-MODEL_CACHE:]), i
+    assert editor.undo() and editor.undo()
+    assert set(_names(editor)) == {f"n{i}" for i in range(MODEL_CACHE + 1)}
+
+
 def test_undo_and_redo_step_through_a_persons_edits(editor):
     base, double = _two_nodes(editor)
     editor.connect(base, "value", double, "value")
@@ -432,14 +889,14 @@ def test_a_batch_takes_the_canvas_once_and_reports_its_own_failure(editor, monke
     history = editor.edit_history
     state = history.state
     state.apply(RunStarted(run_id="run-1", agent_name="assistant", input="Add two"))
-    snapshot = EditHistory.snapshot
+    capture = EditHistory._capture
     taken = []
 
     def counted(self):
         taken.append(self)
-        return snapshot(self)
+        return capture(self)
 
-    monkeypatch.setattr(EditHistory, "snapshot", counted)
+    monkeypatch.setattr(EditHistory, "_capture", counted)
     with history.batched(), agent_edits("run-1"):
         editor.add_component("T/number", instance_id="a1")
         editor.add_component("T/doubler", instance_id="a2")
@@ -505,15 +962,159 @@ def test_a_burst_of_edits_is_relabelled_on_every_edit(editor):
     editor.history_coalesce = 60
     for name in ("a1", "a2", "a3", "a4"):
         editor.add_component("T/number", instance_id=name)
-    pending = editor.edit_history._pending
-    assert pending.metadata["label"] == "Added 4 components"
-    pending.extend(
-        pending.value, pending.revision, "settings", {}, "Changed the settings", pending.last
+    history = editor.edit_history
+    assert history._pending.metadata["label"] == "Added 4 components"
+    editor.settings.refresh_period = 5
+    editor.settings.refresh_period = 6
+    assert history._pending.metadata["label"] == "Added 4 components and made 2 other changes"
+    history.flush()
+    version = _last(editor)
+    assert version.metadata["label"] == "Added 4 components and made 2 other changes"
+    doc = yaml.safe_load(version.value)
+    assert sorted(doc["nodes"]) == ["a1", "a2", "a3", "a4"]
+    assert doc["settings"]["refresh_period"] == 6
+    assert version.metadata["revision"] == history.snapshot()[1]
+    assert _value_revision(version.value) == version.metadata["revision"]
+
+
+def _hide_note(data):
+    data.get("settings", {}).pop("note", None)
+    return data
+
+
+class _NoteHidingFlowDash(FlowDash):
+    """An editor whose export leaves out a ``note`` setting and can refuse to export."""
+
+    refuse = False
+
+    def export_dashboard(self, *, questions=True):
+        if self.refuse:
+            raise PermissionError("export refused")
+        return _hide_note(super().export_dashboard(questions=questions))
+
+
+class _InstanceNoteHidingFlowDash(FlowDash):
+    """An editor whose export policy is set on the instance rather than the class."""
+
+    refuse = False
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        standard = self.export_dashboard
+
+        def export_dashboard(*, questions=True):
+            if self.refuse:
+                raise PermissionError("export refused")
+            return _hide_note(standard(questions=questions))
+
+        self.export_dashboard = export_dashboard
+
+
+class _ForwardingExporter:
+    """A wrapper that forwards attribute lookups, as decorator libraries' proxies do.
+
+    It forwards ``__self__`` and ``__func__`` of the bound method it wraps, so
+    it looks like the standard exporter to anything that only checks those.
+    """
+
+    def __init__(self, wrapped, editor):
+        self._wrapped = wrapped
+        self._editor = editor
+
+    def __getattr__(self, name):
+        return getattr(self._wrapped, name)
+
+    def __call__(self, *, questions=True):
+        if self._editor.refuse:
+            raise PermissionError("export refused")
+        return _hide_note(self._wrapped(questions=questions))
+
+
+class _ProxyNoteHidingFlowDash(FlowDash):
+    """An editor whose export policy is a forwarding proxy around the standard method."""
+
+    refuse = False
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.export_dashboard = _ForwardingExporter(self.export_dashboard, self)
+
+
+class _BaseWrappedFlowDash(FlowDash):
+    """An editor whose policy is a wrapper installed on the base class's attribute."""
+
+    refuse = False
+
+    @classmethod
+    def install(cls, monkeypatch):
+        original = FlowDash.export_dashboard
+
+        @functools.wraps(original)
+        def omit(self, *, questions=True):
+            if self.refuse:
+                raise PermissionError("export refused")
+            return _hide_note(original(self, questions=questions))
+
+        monkeypatch.setattr(FlowDash, "export_dashboard", omit)
+
+
+_EXPORTERS = [
+    _NoteHidingFlowDash,
+    _InstanceNoteHidingFlowDash,
+    _ProxyNoteHidingFlowDash,
+    _BaseWrappedFlowDash,
+]
+
+
+@pytest.fixture(autouse=True)
+def _wrap_base_exporter(request, monkeypatch):
+    callspec = getattr(request.node, "callspec", None)
+    if callspec is not None and callspec.params.get("cls") is _BaseWrappedFlowDash:
+        _BaseWrappedFlowDash.install(monkeypatch)
+
+
+def _note_hiding_editor(cls, store, coalesce):
+    return cls(
+        components=AGENT_OPS_COMPONENTS,
+        include_builtin_components=False,
+        notifications=False,
+        store=store,
+        user="alice",
+        history_coalesce=coalesce,
     )
-    pending.extend(
-        pending.value, pending.revision, "settings", {}, "Changed the settings", pending.last
-    )
-    assert pending.metadata["label"] == "Added 4 components and made 2 other changes"
+
+
+@pytest.mark.parametrize("cls", _EXPORTERS)
+@pytest.mark.parametrize("coalesce", [0, 60])
+def test_history_writes_what_an_editors_exporter_exports(cls, coalesce):
+    store = MemoryAssetStore()
+    editor = _note_hiding_editor(cls, store, coalesce)
+    model = editor.new_dashboard("Mine")
+    editor.add_component("T/number", instance_id="n")
+    editor.dashboard.settings["note"] = "private"
+    editor.settings.refresh_period = 9
+    history = editor.edit_history
+    history.flush()
+    value, revision = history.snapshot()
+    assert "private" not in value
+    assert revision == _last(editor).metadata["revision"]
+    assert "private" not in _last(editor).value
+    assert "private" not in json.dumps(store.load_history(model.asset_id), default=str)
+    editor.dispose()
+
+
+@pytest.mark.parametrize("cls", _EXPORTERS)
+@pytest.mark.parametrize("coalesce", [0, 60])
+def test_history_raises_what_an_editors_exporter_refuses(cls, coalesce):
+    editor = _note_hiding_editor(cls, MemoryAssetStore(), coalesce)
+    editor.new_dashboard("Mine")
+    editor.add_component("T/number", instance_id="n")
+    editor.edit_history.flush()
+    editor.refuse = True
+    with pytest.raises(PermissionError, match="export refused"):
+        editor.edit_history.snapshot()
+    editor.refuse = False
+    editor.dispose()
 
 
 def test_a_persons_edit_during_a_request_splits_it_and_loses_nothing():
