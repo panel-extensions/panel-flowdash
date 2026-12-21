@@ -43,10 +43,10 @@ def project_package(tmp_path):
     """Write `_create_project` as a uniquely named package and put it on ``sys.path``.
 
     Yields ``(project_dir, package)`` for ``FlowDashApp(project_dir=..., package=...)``.
-    Its modules import as ``<package>.Analytics.selector`` rather than as a
-    top-level ``Analytics``, a name other tests' projects share, cache bound to
-    their own directories and remove from ``sys.modules``. The component ids
-    stay ``Analytics/selector`` and so on.
+    Other tests import their own projects as a top-level ``Analytics``, leave
+    those modules cached against their directories, or delete them from
+    ``sys.modules``; a unique package name is unaffected by any of that. The
+    component ids stay ``Analytics/selector`` and so on.
     """
     package = f"flowdash_project_{uuid.uuid4().hex}"
     root = tmp_path / "src"

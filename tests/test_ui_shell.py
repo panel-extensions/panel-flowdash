@@ -2,7 +2,6 @@
 
 import asyncio
 import re
-import sys
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -29,7 +28,7 @@ from panel_flowdash.ui.dashboard_bar import _PHONE_INFO_AT, breakpoint_for_width
 from panel_flowdash.ui.shell import DOCS_URL, HEADER_SX, RAIL_PREFERENCE, Crumb
 from tests._helpers.components import COMPONENTS, SELECTOR
 from tests._helpers.fakes import FakeLocation
-from tests._helpers.projects import _create_project, project_package
+from tests._helpers.projects import project_package
 
 
 @pytest.fixture
@@ -829,53 +828,48 @@ class TestAppShell:
         assert app._shell.search_slot[0].compact
 
     async def test_header_layout_reaches_the_editor(self, tmp_path):
-        _create_project(tmp_path)
-        sys.path.insert(0, str(tmp_path))
-        try:
+        with project_package(tmp_path) as (project_dir, package):
             store = AssetStore(tmp_path / "test.db")
-            app = FlowDashApp(project_dir=tmp_path, store=store, header_layout="full")
+            app = FlowDashApp(
+                project_dir=project_dir, package=package, store=store, header_layout="full"
+            )
             assert app._editor.header_layout == "full"
             assert app._editor._dashboard_bar.layout == "full"
-        finally:
-            sys.path.remove(str(tmp_path))
 
     async def test_controls_position_reaches_the_editor(self, tmp_path):
-        _create_project(tmp_path)
-        sys.path.insert(0, str(tmp_path))
-        try:
+        with project_package(tmp_path) as (project_dir, package):
             store = AssetStore(tmp_path / "test.db")
-            app = FlowDashApp(project_dir=tmp_path, store=store, controls_position="left")
+            app = FlowDashApp(
+                project_dir=project_dir, package=package, store=store, controls_position="left"
+            )
             assert app._editor.controls_position == "left"
             assert app._editor._view_controls.position == "left"
-        finally:
-            sys.path.remove(str(tmp_path))
 
     async def test_no_shell_in_other_variants(self, tmp_path):
-        _create_project(tmp_path)
-        sys.path.insert(0, str(tmp_path))
-        try:
+        with project_package(tmp_path) as (project_dir, package):
             store = AssetStore(tmp_path / "test.db")
             for variant in ("left", "right", "menubar"):
-                app = FlowDashApp(project_dir=tmp_path, store=store, nav_variant=variant)
+                app = FlowDashApp(
+                    project_dir=project_dir, package=package, store=store, nav_variant=variant
+                )
                 assert app._shell is None
                 assert app._editor._dashboard_bar.placement == "row"
                 assert app._page.rail == []
                 assert app._page.header_color == "primary"
-        finally:
-            sys.path.remove(str(tmp_path))
 
 
 class TestRailChoice:
-    def _app(self, tmp_path, ledger, monkeypatch):
+    def _app(self, project, ledger, monkeypatch):
+        project_dir, package = project
         monkeypatch.setattr(FlowDashApp, "_usage_ledger", lambda self: ledger)
-        return FlowDashApp(project_dir=tmp_path, store=AssetStore(tmp_path / "test.db"))
+        return FlowDashApp(
+            project_dir=project_dir, package=package, store=AssetStore(project_dir / "test.db")
+        )
 
     @pytest.fixture
     def project(self, tmp_path):
-        _create_project(tmp_path)
-        sys.path.insert(0, str(tmp_path))
-        yield tmp_path
-        sys.path.remove(str(tmp_path))
+        with project_package(tmp_path) as project:
+            yield project
 
     async def test_the_rail_is_shown_by_default(self, project, monkeypatch):
         app = self._app(project, UsageLedger(), monkeypatch)
@@ -904,8 +898,12 @@ class TestRailChoice:
         user = self._app(project, ledger, monkeypatch)._identity.user
         ledger.set_preference(user, RAIL_PREFERENCE, False)
         monkeypatch.setattr(FlowDashApp, "_usage_ledger", lambda self: ledger)
+        project_dir, package = project
         app = FlowDashApp(
-            project_dir=project, store=AssetStore(project / "test.db"), nav_variant="left"
+            project_dir=project_dir,
+            package=package,
+            store=AssetStore(project_dir / "test.db"),
+            nav_variant="left",
         )
         assert app._page.rail_open is True
         app._page.rail_open = False
@@ -1014,91 +1012,99 @@ class TestSidebarSections:
         )
 
     async def test_registering_second_section_orders_and_lists_items_per_user(self, tmp_path):
-        _create_project(tmp_path)
-        sys.path.insert(0, str(tmp_path))
         previous = pn.state._location
         pn.state._location = FakeLocation()
         try:
-            store = AssetStore(tmp_path / "test.db")
-            seen_contexts: list[SidebarContext] = []
+            with project_package(tmp_path) as (project_dir, package):
+                store = AssetStore(tmp_path / "test.db")
+                seen_contexts: list[SidebarContext] = []
 
-            def list_reports(ctx: SidebarContext):
-                seen_contexts.append(ctx)
-                return [
-                    SidebarItem(
-                        title=f"{ctx.user.user}'s weekly",
-                        url="/Analytics/page",
-                        subtitle=f"Owner: {ctx.user.user}",
-                    ),
+                def list_reports(ctx: SidebarContext):
+                    seen_contexts.append(ctx)
+                    return [
+                        SidebarItem(
+                            title=f"{ctx.user.user}'s weekly",
+                            url="/Analytics/page",
+                            subtitle=f"Owner: {ctx.user.user}",
+                        ),
+                    ]
+
+                reports = SidebarSection(
+                    id="reports",
+                    label="Reports",
+                    icon="assessment",
+                    order=10,
+                    items=list_reports,
+                )
+                data = SidebarSection(
+                    id="data",
+                    label="Data",
+                    icon="storage",
+                    order=20,
+                    items=lambda _ctx: [SidebarItem(title="Tables", url="/data/tables")],
+                )
+                app = FlowDashApp(
+                    project_dir=project_dir, package=package, store=store, sections=[data, reports]
+                )
+
+                assert seen_contexts and seen_contexts[-1].app is app
+                assert seen_contexts[-1].user == app._identity
+                assert seen_contexts[-1].section == reports
+                assert [s.id for s in app.sections] == ["dashboards", "reports", "data"]
+                keys = [item["key"] for item in app._shell.rail_items()]
+                assert keys == [
+                    "home",
+                    "dashboards",
+                    "reports",
+                    "data",
+                    "components",
+                    "pages",
+                    "help",
                 ]
 
-            reports = SidebarSection(
-                id="reports",
-                label="Reports",
-                icon="assessment",
-                order=10,
-                items=list_reports,
-            )
-            data = SidebarSection(
-                id="data",
-                label="Data",
-                icon="storage",
-                order=20,
-                items=lambda _ctx: [SidebarItem(title="Tables", url="/data/tables")],
-            )
-            app = FlowDashApp(project_dir=tmp_path, store=store, sections=[data, reports])
+                pinned = SidebarSection(
+                    id="pinned",
+                    label="Pinned",
+                    icon="push_pin",
+                    order=-1,
+                    path="/pinned",
+                )
+                app.add_section(pinned)
+                assert [s.id for s in app.sections] == ["pinned", "dashboards", "reports", "data"]
+                assert [item["key"] for item in app._shell.rail_items()][:5] == [
+                    "home",
+                    "pinned",
+                    "dashboards",
+                    "reports",
+                    "data",
+                ]
 
-            assert seen_contexts and seen_contexts[-1].app is app
-            assert seen_contexts[-1].user == app._identity
-            assert seen_contexts[-1].section == reports
-            assert [s.id for s in app.sections] == ["dashboards", "reports", "data"]
-            keys = [item["key"] for item in app._shell.rail_items()]
-            assert keys == ["home", "dashboards", "reports", "data", "components", "pages", "help"]
+                app._identity = Identity(user="alice")
+                app.refresh_sections("reports")
+                rail_by_key = {item["key"]: item for item in app._shell.rail_items()}
+                assert rail_by_key["reports"]["items"] == [
+                    {
+                        "label": "alice's weekly",
+                        "icon": None,
+                        "path": "/Analytics/page",
+                        "secondary": "Owner: alice",
+                    }
+                ]
+                drawer_by_key = {item["key"]: item for item in app._shell._nav_list.items}
+                assert drawer_by_key["reports"]["selectable"] is False
+                assert drawer_by_key["reports"]["items"][0]["secondary"] == "Owner: alice"
 
-            pinned = SidebarSection(
-                id="pinned",
-                label="Pinned",
-                icon="push_pin",
-                order=-1,
-                path="/pinned",
-            )
-            app.add_section(pinned)
-            assert [s.id for s in app.sections] == ["pinned", "dashboards", "reports", "data"]
-            assert [item["key"] for item in app._shell.rail_items()][:5] == [
-                "home",
-                "pinned",
-                "dashboards",
-                "reports",
-                "data",
-            ]
+                app._identity = Identity(user="bob")
+                app.refresh_sections("reports")
+                rail_by_key = {item["key"]: item for item in app._shell.rail_items()}
+                assert rail_by_key["reports"]["items"][0]["label"] == "bob's weekly"
+                assert rail_by_key["reports"]["items"][0]["secondary"] == "Owner: bob"
 
-            app._identity = Identity(user="alice")
-            app.refresh_sections("reports")
-            rail_by_key = {item["key"]: item for item in app._shell.rail_items()}
-            assert rail_by_key["reports"]["items"] == [
-                {
-                    "label": "alice's weekly",
-                    "icon": None,
-                    "path": "/Analytics/page",
-                    "secondary": "Owner: alice",
-                }
-            ]
-            drawer_by_key = {item["key"]: item for item in app._shell._nav_list.items}
-            assert drawer_by_key["reports"]["selectable"] is False
-            assert drawer_by_key["reports"]["items"][0]["secondary"] == "Owner: alice"
-
-            app._identity = Identity(user="bob")
-            app.refresh_sections("reports")
-            rail_by_key = {item["key"]: item for item in app._shell.rail_items()}
-            assert rail_by_key["reports"]["items"][0]["label"] == "bob's weekly"
-            assert rail_by_key["reports"]["items"][0]["secondary"] == "Owner: bob"
-
-            removed = app.remove_section("pinned")
-            assert removed is pinned
-            assert "pinned" not in [item["key"] for item in app._shell.rail_items()]
+                removed = app.remove_section("pinned")
+                assert removed is pinned
+                assert "pinned" not in [item["key"] for item in app._shell.rail_items()]
         finally:
             pn.state._location = previous
-            sys.path.remove(str(tmp_path))
 
     async def test_assigning_sections_normalizes_dedupes_and_keeps_builtins(self, app):
         first = SidebarSection(id="reports", label="Old Reports", icon="assessment", order=20)
@@ -1387,9 +1393,7 @@ class TestSidebarSections:
         assert ctx.still_admin() is False
 
     async def test_build_routes_accepts_callable_sections_and_rejects_clashes(self, tmp_path):
-        _create_project(tmp_path)
-        sys.path.insert(0, str(tmp_path))
-        try:
+        with project_package(tmp_path) as (project_dir, package):
             store = AssetStore(tmp_path / "test.db")
             reports = SidebarSection(
                 id="reports",
@@ -1399,7 +1403,7 @@ class TestSidebarSections:
                 view=lambda _ctx, subpath: f"body:{subpath}",
             )
             routes = FlowDashApp.build_routes(
-                project_dir=tmp_path, store=store, sections=lambda: [reports]
+                project_dir=project_dir, package=package, store=store, sections=lambda: [reports]
             )
             app = routes["/"]()
             assert app._is_route("/reports")
@@ -1413,7 +1417,9 @@ class TestSidebarSections:
                 view=lambda _ctx, _p: "clash",
             )
             with pytest.raises(ValueError, match="clashes with registry page section"):
-                FlowDashApp.build_routes(project_dir=tmp_path, store=store, sections=[clashing])
+                FlowDashApp.build_routes(
+                    project_dir=project_dir, package=package, store=store, sections=[clashing]
+                )
 
             nested = SidebarSection(
                 id="sub_reports",
@@ -1424,10 +1430,11 @@ class TestSidebarSections:
             )
             with pytest.raises(ValueError, match="overlaps with section"):
                 FlowDashApp.build_routes(
-                    project_dir=tmp_path, store=store, sections=[reports, nested]
+                    project_dir=project_dir,
+                    package=package,
+                    store=store,
+                    sections=[reports, nested],
                 )
-        finally:
-            sys.path.remove(str(tmp_path))
 
     async def test_callable_path_switches_between_direct_link_and_menu(self, app):
         use_landing = [True]
@@ -1459,70 +1466,68 @@ class TestSidebarSections:
         assert [i["label"] for i in rail_cat["items"]] == ["Tables"]
 
     async def test_section_route_serves_view_and_stays_out_of_pages(self, tmp_path):
-        _create_project(tmp_path)
-        sys.path.insert(0, str(tmp_path))
         previous = pn.state._location
         pn.state._location = FakeLocation()
         try:
-            store = AssetStore(tmp_path / "test.db")
-            seen: list[tuple[str, str]] = []
+            with project_package(tmp_path) as (project_dir, package):
+                store = AssetStore(tmp_path / "test.db")
+                seen: list[tuple[str, str]] = []
 
-            def report_view(ctx: SidebarContext, subpath: str):
-                seen.append((ctx.user.user, subpath))
-                return pn.pane.Markdown(f"Report body: {subpath or 'index'}")
+                def report_view(ctx: SidebarContext, subpath: str):
+                    seen.append((ctx.user.user, subpath))
+                    return pn.pane.Markdown(f"Report body: {subpath or 'index'}")
 
-            reports = SidebarSection(
-                id="reports",
-                label="Reports",
-                icon="assessment",
-                order=10,
-                route="reports",
-                view=report_view,
-                items=lambda _ctx: [SidebarItem(title="Q4 Report", url="/reports/q4")],
-            )
-            routes = FlowDashApp.build_routes(
-                project_dir=tmp_path, store=store, sections=[reports]
-            )
-            assert list(routes) == ["/"]
+                reports = SidebarSection(
+                    id="reports",
+                    label="Reports",
+                    icon="assessment",
+                    order=10,
+                    route="reports",
+                    view=report_view,
+                    items=lambda _ctx: [SidebarItem(title="Q4 Report", url="/reports/q4")],
+                )
+                routes = FlowDashApp.build_routes(
+                    project_dir=project_dir, package=package, store=store, sections=[reports]
+                )
+                assert list(routes) == ["/"]
 
-            pn.state.location.pathname = "/reports/q4"
-            app = routes["/"]()
-            assert app._is_route("/reports/q4")
-            # Section routes never appear in Pages.
-            pages_entry = next(i for i in app._shell.rail_items() if i["key"] == "pages")
-            assert all("/reports" not in i["path"] for i in pages_entry["items"] if i)
+                pn.state.location.pathname = "/reports/q4"
+                app = routes["/"]()
+                assert app._is_route("/reports/q4")
+                # Section routes never appear in Pages.
+                pages_entry = next(i for i in app._shell.rail_items() if i["key"] == "pages")
+                assert all("/reports" not in i["path"] for i in pages_entry["items"] if i)
 
-            await app._load_page_layout()
-            assert seen[-1] == (app._identity.user, "q4")
-            assert app._shell._active() == "reports"
-            assert app._shell.crumbs() == [
-                Crumb("Reports", "/reports"),
-                Crumb("Q4 Report"),
-            ]
+                await app._load_page_layout()
+                assert seen[-1] == (app._identity.user, "q4")
+                assert app._shell._active() == "reports"
+                assert app._shell.crumbs() == [
+                    Crumb("Reports", "/reports"),
+                    Crumb("Q4 Report"),
+                ]
 
-            pn.state.location.pathname = "/reports"
-            await app._load_page_layout()
-            assert seen[-1] == (app._identity.user, "")
-            assert app._shell.crumbs() == [Crumb("Reports")]
+                pn.state.location.pathname = "/reports"
+                await app._load_page_layout()
+                assert seen[-1] == (app._identity.user, "")
+                assert app._shell.crumbs() == [Crumb("Reports")]
 
-            # Hidden section refuses direct route access.
-            secret_called = []
-            secret = SidebarSection(
-                id="secret",
-                label="Secret",
-                icon="lock",
-                route="secret",
-                view=lambda _ctx, _p: secret_called.append(True) or "classified",
-                visible=lambda _ctx: False,
-            )
-            app.add_section(secret)
-            pn.state.location.pathname = "/secret/top"
-            await app._load_page_layout()
-            assert secret_called == []
-            assert "flowdash-empty-state" in app._page.main[0][0].css_classes
+                # Hidden section refuses direct route access.
+                secret_called = []
+                secret = SidebarSection(
+                    id="secret",
+                    label="Secret",
+                    icon="lock",
+                    route="secret",
+                    view=lambda _ctx, _p: secret_called.append(True) or "classified",
+                    visible=lambda _ctx: False,
+                )
+                app.add_section(secret)
+                pn.state.location.pathname = "/secret/top"
+                await app._load_page_layout()
+                assert secret_called == []
+                assert "flowdash-empty-state" in app._page.main[0][0].css_classes
         finally:
             pn.state._location = previous
-            sys.path.remove(str(tmp_path))
 
     async def test_bad_extension_items_are_logged_and_skipped(self, app, caplog):
         broken = SidebarSection(
@@ -1759,46 +1764,51 @@ class TestBreadcrumbTrail:
         assert [i["meta"] for i in edit_items] == ["Approved", "Editing"]
 
     async def test_asset_menus_hide_other_users_private_dashboards_and_chats(self, tmp_path):
-        _create_project(tmp_path)
-        sys.path.insert(0, str(tmp_path))
         previous = pn.state._location
         pn.state._location = FakeLocation()
         try:
-            store = AssetStore(tmp_path / "access.db")
-            alice_private = store.create_asset("alice", "Alice Private")
-            alice_shared = store.create_asset("alice", "Alice Shared")
-            store.set_permission(alice_shared.asset_id, Permission(allow_users=frozenset({"bob"})))
-            alice_chat = store.create_asset("alice", "Alice Chat", kind=CHAT_KIND)
-            bob_dash = store.create_asset("bob", "Bob Dash")
-            bob_chat = store.create_asset("bob", "Bob Chat", kind=CHAT_KIND)
+            with project_package(tmp_path) as (project_dir, package):
+                store = AssetStore(tmp_path / "access.db")
+                alice_private = store.create_asset("alice", "Alice Private")
+                alice_shared = store.create_asset("alice", "Alice Shared")
+                store.set_permission(
+                    alice_shared.asset_id, Permission(allow_users=frozenset({"bob"}))
+                )
+                alice_chat = store.create_asset("alice", "Alice Chat", kind=CHAT_KIND)
+                bob_dash = store.create_asset("bob", "Bob Dash")
+                bob_chat = store.create_asset("bob", "Bob Chat", kind=CHAT_KIND)
 
-            bob_id = Identity(user="bob", oauth_user="bob")
-            app = FlowDashApp(
-                project_dir=tmp_path,
-                store=store,
-                chats=True,
-                auth_config=AuthConfig(default_allow=False),
-            )
-            app._identity = bob_id
+                bob_id = Identity(user="bob", oauth_user="bob")
+                app = FlowDashApp(
+                    project_dir=project_dir,
+                    package=package,
+                    store=store,
+                    chats=True,
+                    auth_config=AuthConfig(default_allow=False),
+                )
+                app._identity = bob_id
 
-            pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}{bob_dash.asset_id}"
-            app._load_dashboard_sync(bob_dash.asset_id)
-            app._shell.sync(f"{ASSET_ROUTE_PREFIX}{bob_dash.asset_id}")
-            dash_labels = {i["label"] for i in app._shell.breadcrumb.segments[-1]["menu"]["items"]}
-            assert dash_labels == {"Bob Dash", "Alice Shared"}
-            assert alice_private.title not in dash_labels
-            assert alice_chat.title not in dash_labels
-            assert bob_chat.title not in dash_labels
+                pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}{bob_dash.asset_id}"
+                app._load_dashboard_sync(bob_dash.asset_id)
+                app._shell.sync(f"{ASSET_ROUTE_PREFIX}{bob_dash.asset_id}")
+                dash_labels = {
+                    i["label"] for i in app._shell.breadcrumb.segments[-1]["menu"]["items"]
+                }
+                assert dash_labels == {"Bob Dash", "Alice Shared"}
+                assert alice_private.title not in dash_labels
+                assert alice_chat.title not in dash_labels
+                assert bob_chat.title not in dash_labels
 
-            pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}{bob_chat.asset_id}"
-            app._load_dashboard_sync(bob_chat.asset_id)
-            app._shell.sync(f"{ASSET_ROUTE_PREFIX}{bob_chat.asset_id}")
-            chat_labels = {i["label"] for i in app._shell.breadcrumb.segments[-1]["menu"]["items"]}
-            assert chat_labels == {"Bob Chat"}
-            assert alice_chat.title not in chat_labels
+                pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}{bob_chat.asset_id}"
+                app._load_dashboard_sync(bob_chat.asset_id)
+                app._shell.sync(f"{ASSET_ROUTE_PREFIX}{bob_chat.asset_id}")
+                chat_labels = {
+                    i["label"] for i in app._shell.breadcrumb.segments[-1]["menu"]["items"]
+                }
+                assert chat_labels == {"Bob Chat"}
+                assert alice_chat.title not in chat_labels
         finally:
             pn.state._location = previous
-            sys.path.remove(str(tmp_path))
 
     async def test_breadcrumb_hrefs_include_server_prefix_and_root_path(self, app, monkeypatch):
         model = _open(app, "Plant")

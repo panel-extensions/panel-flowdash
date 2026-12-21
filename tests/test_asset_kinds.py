@@ -1,7 +1,7 @@
 """Tests for turning kinds of asset off in Admin > General: chats, dashboards and reports."""
 
 import json
-import sys
+from pathlib import Path
 
 import panel as pn
 import pytest
@@ -41,7 +41,7 @@ from panel_flowdash.ui.home import HomePage
 from panel_flowdash.ui.reports import REPORTS_SECTION_ID
 from tests._helpers.admin import ADMINS
 from tests._helpers.fakes import FakeLocation
-from tests._helpers.projects import _create_project
+from tests._helpers.projects import project_package
 
 
 async def _no_layout():
@@ -51,28 +51,32 @@ async def _no_layout():
 @pytest.fixture
 def make_app(tmp_path, sections, monkeypatch):
     monkeypatch.setattr(app_module, "_SETTINGS_PROJECTS", {})
-    _create_project(tmp_path)
-    sys.path.insert(0, str(tmp_path))
     previous = pn.state._location
     pn.state._location = FakeLocation()
     store = AssetStore(tmp_path / "test.db")
 
     async def make(general: str | None = None, **params):
         if general is not None:
-            (tmp_path / PROJECT_FILE).write_text(f"general:\n{general}" if general else "")
+            (project_dir / PROJECT_FILE).write_text(f"general:\n{general}" if general else "")
             # The file is read again rather than the copy an earlier session loaded.
             app_module._SETTINGS_PROJECTS.clear()
         params.setdefault("auth_config", ADMINS)
-        app = FlowDashApp(project_dir=tmp_path, store=store, notifications=False, **params)
+        app = FlowDashApp(
+            project_dir=project_dir,
+            package=package,
+            store=store,
+            notifications=False,
+            **params,
+        )
         await app._ensure_components_loaded()
         app._load_page_layout = _no_layout
         return app
 
     try:
-        yield make
+        with project_package(tmp_path) as (project_dir, package):
+            yield make
     finally:
         pn.state._location = previous
-        sys.path.remove(str(tmp_path))
 
 
 class TestSetting:
@@ -104,7 +108,7 @@ class TestSetting:
         assert all(form._widgets[key].value is True for key in ASSET_KIND_KEYS)
         form._widgets["reports"].value = False
         assert page.save("general")
-        assert "general:\n  reports: false\n" in (tmp_path / PROJECT_FILE).read_text()
+        assert "general:\n  reports: false\n" in (Path(app.project_dir) / PROJECT_FILE).read_text()
         # The admin's own session follows at once.
         assert REPORTS_SECTION_ID not in {s.id for s in app.sections}
         assert app._editor.asset_kinds == [DASHBOARD_KIND, CHAT_KIND]
@@ -128,7 +132,7 @@ class TestSetting:
         form._widgets["dashboards"].value = False
         assert not form.save()
         assert form._row_errors["chats"] == "Keep at least one kind of asset on."
-        assert "dashboards" not in (tmp_path / PROJECT_FILE).read_text()
+        assert "dashboards" not in (Path(app.project_dir) / PROJECT_FILE).read_text()
 
 
 class TestNavigation:

@@ -8,6 +8,7 @@ and driving the registered callbacks the way the frontend would.
 import asyncio
 import logging
 import sys
+import types
 from contextlib import asynccontextmanager
 from functools import partial
 from types import SimpleNamespace
@@ -25,7 +26,13 @@ from tests._helpers.projects import _shows_progress, project_package
 
 
 @pytest.fixture
-async def app(tmp_path):
+def shadowed_analytics(monkeypatch):
+    """A top-level ``Analytics`` that is not a package, as another test's leftovers can be."""
+    monkeypatch.setitem(sys.modules, "Analytics", types.ModuleType("Analytics"))
+
+
+@pytest.fixture
+async def app(tmp_path, shadowed_analytics):
     """A FlowDashApp with a fake Location so navigation code paths run."""
     previous = pn.state._location
     pn.state._location = FakeLocation()
@@ -52,10 +59,11 @@ def _fire_action(app, name, item):
 
 
 def test_the_project_imports_under_a_package_no_other_test_shares(app):
-    """Another test's top-level ``Analytics`` modules, cached or removed, cannot stand in for these."""
+    """A top-level ``Analytics`` that is not this project's cannot stand in for it."""
     module_name = app._editor._component_entries["Analytics/selector"].module_name
     assert module_name == f"{app.package}.Analytics.selector"
     assert sys.modules[module_name].__file__.startswith(str(app.project_dir))
+    app._editor.add_component("Analytics/selector")
 
 
 class TestCanvasReset:
