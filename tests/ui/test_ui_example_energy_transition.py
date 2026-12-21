@@ -132,12 +132,14 @@ def test_overview_report_fills_its_prose_from_the_tables(page, serve_example):
     page.get_by_role("button", name="More actions").first.click()
     page.get_by_role("menuitem", name="Report", exact=True).click()
 
-    expect(page.locator(".flowdash-report")).to_be_visible(timeout=15000)
+    # Promoting the report saves it and loads its page, which runs every query of
+    # the report, so it gets as long as the first page load.
+    expect(page.locator(".flowdash-report")).to_be_visible(timeout=LOAD_TIMEOUT)
     expect(page.get_by_text("United States", exact=True).filter(visible=True).first).to_be_visible(
-        timeout=15000
+        timeout=LOAD_TIMEOUT
     )
     report = page.locator(".flowdash-report")
-    expect(report.get_by_text("37,048 Mt of CO₂")).to_be_visible(timeout=15000)
+    expect(report.get_by_text("37,048 Mt of CO₂")).to_be_visible(timeout=LOAD_TIMEOUT)
     expect(page.get_by_text("{{", exact=False).filter(visible=True)).to_have_count(0)
 
 
@@ -581,7 +583,7 @@ def _settled_kpis(page):
 
 
 def test_overview_kpis_are_sized_to_their_content_and_line_up(page, serve_example):
-    def check_width(width: int):
+    def laid_out(width: int):
         kpis = _settled_kpis(page)
         # The stored 130 px (120 px in the 768 px band) no longer sets their height.
         rows: dict[int, set] = {}
@@ -594,6 +596,11 @@ def test_overview_kpis_are_sized_to_their_content_and_line_up(page, serve_exampl
             k["height"] <= k["content"] + TILE_GUTTER + 1 + _MEASURE_SLACK + 2 for k in kpis
         ), width
         assert page.evaluate("document.documentElement.scrollWidth") <= width, width
+
+    def check_width(width: int):
+        # Each tile is measured and resized through the server after its KPI renders,
+        # which a busy runner can take longer for than _settled_kpis waits.
+        wait_until(lambda: laid_out(width), page, timeout=LOAD_TIMEOUT)
 
     # Cold-load the narrowest and widest widths; resize across the intermediate widths.
     page.set_viewport_size({"width": 390, "height": 900})
