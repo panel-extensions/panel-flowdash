@@ -100,7 +100,7 @@ export default (imports) => {
         x: 'x', y: 'y', coordinates: this.props.coordinates, dynspread: true,
         agg: labels.length ? 'count_cat' : 'count', shading: labels.length ? 'predominance' : 'mix',
         category: labels.length ? 'cat' : null, categories: labels, color_key: colors,
-        server_color_sum_categories: null,
+        server_color_sum_categories: null, max_server_pixels: this.props.maxPixels,
       }
       return [
         new BrushLayer({...options, id: `${this.id}-base`, data, channel,
