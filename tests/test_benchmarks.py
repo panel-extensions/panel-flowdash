@@ -282,28 +282,46 @@ def _counted_runs(bench, name):
 
 def test_counters_restore_what_they_wrap(bench):
     import param
-    from bench_counters import CounterProbe
+    from bench_counters import WATCHER_ENTRY, CounterProbe
     from bokeh.document.callbacks import DocumentCallbackManager
 
     from panel_flowdash import editor
 
     originals = (
-        DocumentCallbackManager.trigger_on_change,
-        param.parameterized.Parameters._execute_watcher,
+        DocumentCallbackManager.change_callbacks,
+        getattr(param.parameterized.Parameters, WATCHER_ENTRY),
         editor._current,
         param.Parameterized.__init__,
     )
     with CounterProbe() as probe:
-        assert DocumentCallbackManager.trigger_on_change is not originals[0]
+        assert DocumentCallbackManager.change_callbacks is not originals[0]
         pn.ui.Markdown("counted")
     counts = probe.collect()
     assert counts["parameterized_created"] > 0
     assert (
-        DocumentCallbackManager.trigger_on_change,
-        param.parameterized.Parameters._execute_watcher,
+        DocumentCallbackManager.change_callbacks,
+        getattr(param.parameterized.Parameters, WATCHER_ENTRY),
         editor._current,
         param.Parameterized.__init__,
     ) == originals
+
+
+def test_counters_count_each_watcher_a_change_runs(bench):
+    import param
+    from bench_counters import CounterProbe
+
+    class Source(param.Parameterized):
+        value = param.Integer(default=0)
+
+    source = Source()
+    calls = []
+    source.param.watch(lambda event: calls.append(event.new), "value")
+    source.param.watch_values(lambda value: calls.append(value), "value")
+    with CounterProbe() as probe:
+        source.value = 1
+        source.param.update(value=2)
+    assert calls == [1, 1, 2, 2]
+    assert probe.collect()["param_watchers"] == 4
 
 
 def _assert_same_work(first, second):
@@ -324,10 +342,10 @@ def test_counters_restore_what_they_wrap_when_the_block_raises(bench):
 
     from panel_flowdash import editor
 
-    originals = (DocumentCallbackManager.trigger_on_change, editor._current, editor.panel_call)
+    originals = (DocumentCallbackManager.change_callbacks, editor._current, editor.panel_call)
     with pytest.raises(RuntimeError, match="boom"), CounterProbe():
         raise RuntimeError("boom")
-    assert (DocumentCallbackManager.trigger_on_change, editor._current, editor.panel_call) == (
+    assert (DocumentCallbackManager.change_callbacks, editor._current, editor.panel_call) == (
         originals
     )
 
@@ -339,12 +357,12 @@ def test_counters_restore_what_they_wrapped_when_wrapping_fails(bench, monkeypat
     from panel_flowdash import editor
     from panel_flowdash.asset_store import AssetStore
 
-    originals = (DocumentCallbackManager.trigger_on_change, editor._current, editor.panel_call)
+    originals = (DocumentCallbackManager.change_callbacks, editor._current, editor.panel_call)
     # The probe wraps the store after the Bokeh, param and editor entry points.
     monkeypatch.delattr(AssetStore, "_connection")
     with pytest.raises(KeyError, match="_connection"), CounterProbe():
         pass
-    assert (DocumentCallbackManager.trigger_on_change, editor._current, editor.panel_call) == (
+    assert (DocumentCallbackManager.change_callbacks, editor._current, editor.panel_call) == (
         originals
     )
 

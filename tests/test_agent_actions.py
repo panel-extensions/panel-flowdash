@@ -147,3 +147,46 @@ async def test_a_run_with_tools_and_palette_commands_is_one_turn(monkeypatch):
     assert (turn.actor, turn.run) == ("agent", runner.run_id)
     assert len(editor._tile_items) == 3
     assert {editor.node_origin(i["instance_id"]) for i in editor._tile_items} == {turn.id}
+
+
+def _pinned_palette(monkeypatch):
+    from panel_flowdash.agent.live import LiveDashboardOps
+    from panel_flowdash.agent.tools import FlowDashDeps
+
+    store = MemoryAssetStore()
+    first = store.create_asset("alice", "First")
+    second = store.create_asset("alice", "Second")
+    app = _app(store, monkeypatch)
+    app._load_dashboard_sync(first.asset_id, edit=True)
+    deps = FlowDashDeps(LiveDashboardOps(app))
+    deps.start_request()
+    return app, deps, second.asset_id
+
+
+async def test_a_command_waiting_to_edit_keeps_to_the_pinned_dashboard(monkeypatch):
+    app, deps, second = _pinned_palette(monkeypatch)
+    registry = palette_actions(app, deps=deps)
+
+    async def wait_to_edit(run_id=None):
+        # The user opens another dashboard while another request's edits hold this one.
+        app._load_dashboard_sync(second, edit=True)
+
+    monkeypatch.setattr(deps, "wait_to_edit", wait_to_edit)
+    output = await registry.invoke("run_command", {"command": "component:T/number"})
+    assert output.startswith("Refused:") and "switched to another dashboard" in output
+    assert app._editor._tile_items == []
+
+
+async def test_a_command_the_user_may_not_run_is_refused_as_a_tool_is(monkeypatch):
+    app, deps, _ = _pinned_palette(monkeypatch)
+    registry = palette_actions(app, deps=deps)
+    flushed = []
+    monkeypatch.setattr(app._editor.edit_history, "flush", lambda: flushed.append(1))
+
+    def refuse(command):
+        raise PermissionError("Only editors may add components.")
+
+    monkeypatch.setattr(app._command_palette, "run", refuse)
+    output = await registry.invoke("run_command", {"command": "component:T/number"})
+    assert output == "Refused: Only editors may add components."
+    assert flushed

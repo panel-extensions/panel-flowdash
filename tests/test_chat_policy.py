@@ -113,6 +113,65 @@ async def test_private_turn_is_not_recorded_or_replayed(surface, tmp_path, monke
     _assert_clean(app, runner)
 
 
+@pytest.mark.parametrize("surface", ["explore", "assistant"])
+async def test_a_private_answer_replaces_the_shown_one_without_hiding_it(
+    surface, tmp_path, monkeypatch
+):
+    # Hiding and re-showing the slot in one tick has left the new answer
+    # hidden in the browser on CI.
+    store = JSONFolderAssetStore(tmp_path)
+    kind = CHAT_KIND if surface == "explore" else "dashboard"
+    asset = store.create_asset("alice", "Notes", kind=kind)
+    app = _open(monkeypatch, store, Host(), asset.asset_id)
+    session = app._agent_session
+    runner = session.explore_runner if surface == "explore" else session.runner
+    slot = session.chat_turns.slots[surface]
+    await runner.run("First")
+    assert slot.visible
+
+    shown = []
+    slot.param.watch(lambda event: shown.append(event.new), "visible")
+    await runner.run("Again")
+    assert shown == [] and slot.visible
+    assert slot.objects[0].object == "Again"
+
+    await runner.run("public question")
+    assert shown == [False] and not slot.objects
+    _assert_clean(app, runner)
+
+
+@pytest.mark.parametrize("fail", ["begin", "deny", "final"])
+@pytest.mark.parametrize("surface", ["explore", "assistant"])
+async def test_a_failing_request_clears_the_private_answer_that_was_shown(
+    surface, fail, tmp_path, monkeypatch
+):
+    store = JSONFolderAssetStore(tmp_path)
+    kind = CHAT_KIND if surface == "explore" else "dashboard"
+    asset = store.create_asset("alice", "Notes", kind=kind)
+    host = Host()
+    failing = False
+    begin, final = host.begin, host.final
+
+    def error(*args):
+        raise RuntimeError(CANARY)
+
+    host.begin = lambda run: (
+        (None if fail == "deny" else error()) if failing and fail != "final" else begin(run)
+    )
+    host.final = lambda *args: error() if failing and fail == "final" else final(*args)
+    app = _open(monkeypatch, store, host, asset.asset_id)
+    session = app._agent_session
+    runner = session.explore_runner if surface == "explore" else session.runner
+    slot = session.chat_turns.slots[surface]
+    await runner.run("First")
+    assert slot.visible and slot.objects
+
+    failing = True
+    await runner.run("Again")
+    assert not slot.visible and not slot.objects
+    _assert_clean(app, runner)
+
+
 async def test_home_does_not_save_the_question_or_chips_before_dispatch(monkeypatch):
     store = MemoryAssetStore()
     host = Host()
