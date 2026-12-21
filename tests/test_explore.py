@@ -9,7 +9,7 @@ from panel_agents.components.approval import ApprovalCard
 from panel_flowdash import register
 from panel_flowdash.asset_store import CHAT_KIND, AssetItem, MemoryAssetStore
 from panel_flowdash.editor import FlowDash
-from panel_flowdash.explore import EARLIER_AGENT, EARLIER_KIND, ExploreFeed, KeepInView
+from panel_flowdash.explore import EARLIER_AGENT, EARLIER_KIND, ExploreFeed
 from panel_flowdash.turns import agent_edits
 from panel_flowdash.ui.tokens import SURFACE_CARD
 from tests._helpers.components import _session_doc
@@ -682,23 +682,3 @@ def test_trace_dialog_stays_mounted_outside_chat(editor):
     feed.sync()
     assert feed._trace in feed._layout.objects
     assert feed._layout.min_width == 0
-
-
-def test_the_feed_mounts_the_keep_in_view_helper_docked_or_not(editor):
-    feed = _feed(editor, _Runner())
-    feed.sync()
-    assert isinstance(feed._keep_in_view, KeepInView)
-    assert feed._keep_in_view in feed._layout.objects
-
-    feed.docked = True
-    feed.sync()
-    assert feed._keep_in_view in feed._layout.objects
-
-
-def test_the_keep_in_view_helper_is_busy_while_a_reply_runs(editor):
-    feed = _feed(editor, _Runner())
-    assert not feed._keep_in_view.busy
-    feed.state.running = True
-    assert feed._keep_in_view.busy
-    feed.state.running = False
-    assert not feed._keep_in_view.busy

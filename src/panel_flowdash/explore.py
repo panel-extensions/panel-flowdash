@@ -218,21 +218,6 @@ class DropSlot(CompiledJSComponent):
     _asset_stylesheets = (AssetSheet("drop-slot"),)
 
 
-class KeepInView(CompiledJSComponent):
-    """Keeps an answer card in the chat's view while a click inside it changes its size.
-
-    Switching a card between its Chart, Data and SQL tabs, showing more of its
-    rows or opening a step list makes the message taller or shorter, which can
-    push its title or its actions out of the chat. After such a click the
-    browser scrolls the chat as little as needed to show the whole card (or
-    message), or its top when it is taller than the chat, unless the reader
-    scrolls first. While a reply is running the chat is the feed's to scroll,
-    so clicks are left alone. It renders nothing.
-    """
-
-    busy = param.Boolean(default=False, doc="Whether a reply is running.")
-
-
 def _card_key(answer: tuple[str, str]) -> str:
     """Return the CSS class naming an answer's card on the page."""
     return "answer-card-k" + hashlib.sha1(":".join(answer).encode()).hexdigest()[:12]
@@ -483,10 +468,6 @@ class ExploreFeed(Viewer):
             focus=False,
             close_on_click=True,
             css_classes=["fd-answer-trace"],
-        )
-        self._keep_in_view = KeepInView(width=0, height=0, margin=0)
-        self.state.param.watch(
-            lambda event: setattr(self._keep_in_view, "busy", event.new), "running"
         )
         editor.param.watch(self._on_dashboard, "dashboard")
         editor.param.watch(self._on_surface, "surface")
@@ -1339,7 +1320,6 @@ class ExploreFeed(Viewer):
             if self.docked:
                 content = [self._dock_header(), *content]
         content.append(self._trace)
-        content.append(self._keep_in_view)
         if self._mount_snackbar:
             content.append(self.snackbar)
         if list(self._layout.objects) != content:

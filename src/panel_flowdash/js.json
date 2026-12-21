@@ -23,7 +23,6 @@
     "ChatInspector": "ui/chat_inspector.js",
     "ComposerAction": "ui/composer_action.js",
     "DropSlot": "drop_slot.js",
-    "KeepInView": "ui/keep_in_view.js",
     "SlotBridge": "ui/slot_bridge.js"
   },
   "ModelNodeVisibility": {
