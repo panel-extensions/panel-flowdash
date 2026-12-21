@@ -7,6 +7,7 @@ import datetime as dt
 import json
 from collections.abc import Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import narwhals as nw
@@ -31,6 +32,7 @@ from panel_flowdash import (
     as_queryable,
     columns_of,
     is_queryable,
+    queryable as queryable_module,
     register,
     register_queryable_adapter,
 )
@@ -47,7 +49,11 @@ from panel_flowdash.port_types import port_types_compatible, single_number
 from panel_flowdash.queryable import (
     _ADAPTERS,
     _implements_queryable,
+    _port_adapts_queryable,
+    accepts_queryable_delivery,
     deliver_for_port,
+    deliver_inputs,
+    delivery_kind,
     is_table,
     pandas_table,
     queryable_dataset,
@@ -1310,3 +1316,51 @@ class TestFlowDashQueryableIntegration:
             step_unapplied.extend(one_unapplied)
         assert filtered_q.to_frame()["a"].to_list() == step_q.to_frame()["a"].to_list()
         assert unapplied == step_unapplied
+
+
+class _DeliveryPorts(param.Parameterized):
+    frame = param.DataFrame()
+    queryable = param.ClassSelector(class_=Queryable)
+    lazy = param.ClassSelector(class_=nw.LazyFrame)
+    other = param.ClassSelector(class_=dict)
+    untyped = param.Parameter()
+
+
+@pytest.mark.parametrize(
+    "name, port_type, kind",
+    [
+        ("frame", None, "pandas"),
+        ("queryable", None, "queryable"),
+        ("lazy", None, "nw_lazy"),
+        ("other", "dataframe", None),
+        ("untyped", "dataframe", "pandas"),
+        ("untyped", None, None),
+    ],
+)
+def test_one_delivery_kind_answers_every_delivery_question(name, port_type, kind):
+    parameter = _DeliveryPorts.param[name]
+    port = SimpleNamespace(name=name, type=port_type, parameter=parameter)
+    spec = SimpleNamespace(inputs=[port])
+    value = NarwhalsQueryable(pd.DataFrame({"n": [1]}))
+    assert delivery_kind(parameter, port_type) == kind
+    assert _port_adapts_queryable(_DeliveryPorts(), name, spec) is (kind is not None)
+    delivered = deliver_inputs(_DeliveryPorts(), {name: value}, spec)[name]
+    assert delivered is deliver_for_port(value, parameter, port_type) or kind == "nw_lazy"
+    assert (delivered is value) is (kind in (None, "queryable"))
+    accepted = kind is not None or name == "untyped"
+    assert accepts_queryable_delivery(parameter, port_type) is accepted
+
+
+def test_deliver_inputs_classifies_each_port_of_a_class_once(monkeypatch):
+    class Ports(param.Parameterized):
+        frame = param.DataFrame()
+
+    calls = []
+    classify = queryable_module.delivery_kind
+    monkeypatch.setattr(
+        queryable_module, "delivery_kind", lambda *args: calls.append(args) or classify(*args)
+    )
+    value = NarwhalsQueryable(pd.DataFrame({"n": [1]}))
+    for _ in range(3):
+        assert isinstance(deliver_inputs(Ports(), {"frame": value})["frame"], pd.DataFrame)
+    assert len(calls) == 1
