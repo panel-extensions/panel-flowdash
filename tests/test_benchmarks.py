@@ -502,7 +502,7 @@ def test_gate_timings_fail_forty_percent_beyond_noise(bench):
 
 
 def test_gate_timings_allow_for_a_uniformly_slower_runner(bench):
-    from bench_gate import evaluate, regressions, runner_factor, to_markdown
+    from bench_gate import evaluate, raw_runner_ratio, regressions, runner_factor, to_markdown
 
     # As on CI run 50683429905: every case 35-65% slower on a slower runner,
     # and one case that slowed down well beyond the rest.
@@ -522,6 +522,15 @@ def test_gate_timings_allow_for_a_uniformly_slower_runner(bench):
     for uniform in (3.0, 10.0):
         slow = _run(*(_entry(name, median=300.0 * uniform) for name in slowdowns))
         assert runner_factor(base, slow) == 1.75
+        report = to_markdown(
+            evaluate(base, slow),
+            {},
+            {},
+            runner=1.75,
+            raw_runner=raw_runner_ratio(base, slow),
+        )
+        assert f"median case took {uniform:.2f}x main's time" in report
+        assert "scaled by 1.75x only" in report
         assert len(regressions(evaluate(base, slow))) == len(slowdowns)
 
     # A faster runner leaves the limits alone, and too few cases estimate no speed.

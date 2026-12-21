@@ -342,4 +342,19 @@ def test_encoded_sqlite_paths_resolve_as_the_installed_sqlalchemy_opens_them(
     if "uri=true" in url:
         opened = urllib.parse.unquote(opened.removeprefix("file:"))
     absolute = opened.startswith("/") or pathlib.PureWindowsPath(opened).is_absolute()
-    assert (database.project_sqlite_url(url, tmp_path) == url) is absolute
+    result = database.project_sqlite_url(url, tmp_path)
+    assert (result == url) is absolute
+    if not absolute:
+        moved = make_url(result).database
+        if "uri=true" in url:
+            moved = urllib.parse.unquote(moved.removeprefix("file:"))
+        assert moved.replace("\\", "/").startswith(tmp_path.as_posix())
+
+
+def test_a_relative_sqlite_url_resolves_without_sqlalchemy(tmp_path, monkeypatch):
+    from panel_flowdash import database
+
+    for name in ("sqlalchemy", "sqlalchemy.engine"):
+        monkeypatch.setitem(sys.modules, name, None)
+    result = database.project_sqlite_url("sqlite:///x.db", tmp_path)
+    assert result == f"sqlite:///{(tmp_path.resolve() / 'x.db')}"

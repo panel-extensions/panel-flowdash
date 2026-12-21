@@ -765,6 +765,18 @@ def test_a_local_directory_without_sqlalchemy_is_unavailable(tmp_path, monkeypat
     assert gate.check(_info("eve@example.com"), "eve").reason == "unavailable"
 
 
+def test_a_relative_sqlite_url_without_sqlalchemy_is_unavailable(tmp_path, monkeypatch):
+    import sys
+
+    from panel_flowdash.project import Project
+
+    (tmp_path / "flowdash.yaml").write_text("database:\n  url: sqlite:///assets.db\n")
+    for name in ("sqlalchemy", "sqlalchemy.engine"):
+        monkeypatch.setitem(sys.modules, name, None)
+    with pytest.raises(users.DirectoryUnavailable):
+        users.directory_for(Project(str(tmp_path / "flowdash.yaml")), create=False)
+
+
 def test_revoking_withdraws_older_invites_but_a_later_invite_works(oauth, directory):
     gate = _gate(directory)
     assert gate.authorize(_info("ann@example.com"), "/") is True

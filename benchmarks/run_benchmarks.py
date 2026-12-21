@@ -2982,6 +2982,7 @@ def gate_reports(
             acknowledged=acknowledged,
             notes=bench_gate.uncompared(base_data, cand_data),
             runner=bench_gate.runner_factor(base_data, cand_data),
+            raw_runner=bench_gate.raw_runner_ratio(base_data, cand_data),
         )
         markdown.parent.mkdir(parents=True, exist_ok=True)
         markdown.write_text(summary, encoding="utf-8")

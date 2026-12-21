@@ -13,8 +13,9 @@ A shared CI runner can be uniformly slower than the one that measured main:
 every case of a run then takes 30-60% longer. So when the candidate's typical
 case is slower than main's, each timing is compared with main's scaled by that
 factor (see :func:`runner_factor`), which leaves the gate to catch the cases that
-slowed down more than the rest. A change that slows every case alike changes
-the work the counters count.
+slowed down more than the rest. The factor is capped at ``RUNNER_MAX_FACTOR``, so
+a slowdown shared by every case still fails beyond that cap times the timing
+limit (1.75 x 1.4 = 2.45x).
 """
 
 from __future__ import annotations
@@ -152,6 +153,19 @@ def _compared(
             yield b, c
 
 
+def raw_runner_ratio(base_data: dict[str, t.Any], cand_data: dict[str, t.Any]) -> float:
+    """Return the median over the cases of the candidate's time over main's, or 1 if too few."""
+    ratios = sorted(
+        float(c["median_ms"]) / float(b["median_ms"])
+        for b, c in _compared(base_data, cand_data)
+        if b.get("median_ms") and c.get("median_ms") and "median_ms" not in (c.get("noisy") or ())
+    )
+    if len(ratios) < RUNNER_MIN_CASES:
+        return 1.0
+    mid = len(ratios) // 2
+    return ratios[mid] if len(ratios) % 2 else (ratios[mid - 1] + ratios[mid]) / 2
+
+
 def runner_factor(base_data: dict[str, t.Any], cand_data: dict[str, t.Any]) -> float:
     """Return how much slower the candidate's runner is than the baseline's, at least 1.
 
@@ -161,15 +175,7 @@ def runner_factor(base_data: dict[str, t.Any], cand_data: dict[str, t.Any]) -> f
     then read as a regression. It is capped at ``RUNNER_MAX_FACTOR`` so a change
     that slows every case alike can't be divided out.
     """
-    ratios = sorted(
-        float(c["median_ms"]) / float(b["median_ms"])
-        for b, c in _compared(base_data, cand_data)
-        if b.get("median_ms") and c.get("median_ms") and "median_ms" not in (c.get("noisy") or ())
-    )
-    if len(ratios) < RUNNER_MIN_CASES:
-        return 1.0
-    mid = len(ratios) // 2
-    median = ratios[mid] if len(ratios) % 2 else (ratios[mid - 1] + ratios[mid]) / 2
+    median = raw_runner_ratio(base_data, cand_data)
     return min(RUNNER_MAX_FACTOR, max(1.0, median))
 
 
@@ -296,6 +302,7 @@ def to_markdown(
     acknowledged: bool = False,
     notes: t.Sequence[str] = (),
     runner: float = 1.0,
+    raw_runner: float | None = None,
 ) -> str:
     """Render the checks as a job summary: the verdict, the regressions, then every scenario."""
     failed = regressions(checks)
@@ -315,10 +322,16 @@ def to_markdown(
         f"+{TIMING_LIMIT:.0%} beyond noise."
     )
     if runner > 1:
-        lines[-1] += (
-            f" This runner took {runner:.2f}x main's time on the median case, so timings are "
-            "compared with main's scaled by that much."
-        )
+        if raw_runner is not None and raw_runner > runner:
+            lines[-1] += (
+                f" The median case took {raw_runner:.2f}x main's time, more than a runner's "
+                f"{runner:.2f}x, so timings are compared with main's scaled by {runner:.2f}x only."
+            )
+        else:
+            lines[-1] += (
+                f" This runner took {runner:.2f}x main's time on the median case, so timings are "
+                "compared with main's scaled by that much."
+            )
     if notes:
         lines += ["", "Not compared:"]
         lines += [f"- {note}" for note in notes]
