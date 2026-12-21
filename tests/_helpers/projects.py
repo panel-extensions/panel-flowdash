@@ -1,6 +1,8 @@
 import argparse
 import sys
 import textwrap
+import uuid
+from contextlib import contextmanager
 
 import panel as pn
 import pytest
@@ -34,6 +36,31 @@ def _create_project(tmp_path):
         "def app():\n"
         "    return 'page content'\n"
     )
+
+
+@contextmanager
+def project_package(tmp_path):
+    """Write `_create_project` as a uniquely named package and put it on ``sys.path``.
+
+    Yields ``(project_dir, package)`` for ``FlowDashApp(project_dir=..., package=...)``.
+    Its modules import as ``<package>.Analytics.selector`` rather than as a
+    top-level ``Analytics``, a name other tests' projects share, cache bound to
+    their own directories and remove from ``sys.modules``. The component ids
+    stay ``Analytics/selector`` and so on.
+    """
+    package = f"flowdash_project_{uuid.uuid4().hex}"
+    root = tmp_path / "src"
+    project_dir = root / package
+    project_dir.mkdir(parents=True)
+    (project_dir / "__init__.py").write_text("")
+    _create_project(project_dir)
+    sys.path.insert(0, str(root))
+    try:
+        yield project_dir, package
+    finally:
+        sys.path.remove(str(root))
+        for name in [m for m in sys.modules if m == package or m.startswith(f"{package}.")]:
+            del sys.modules[name]
 
 
 def _shows_progress(app):

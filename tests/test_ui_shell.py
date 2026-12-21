@@ -29,7 +29,7 @@ from panel_flowdash.ui.dashboard_bar import _PHONE_INFO_AT, breakpoint_for_width
 from panel_flowdash.ui.shell import DOCS_URL, HEADER_SX, RAIL_PREFERENCE, Crumb
 from tests._helpers.components import COMPONENTS, SELECTOR
 from tests._helpers.fakes import FakeLocation
-from tests._helpers.projects import _create_project
+from tests._helpers.projects import _create_project, project_package
 
 
 @pytest.fixture
@@ -493,18 +493,16 @@ class TestModes:
 
 @pytest.fixture
 async def app(tmp_path):
-    _create_project(tmp_path)
-    sys.path.insert(0, str(tmp_path))
     previous = pn.state._location
     pn.state._location = FakeLocation()
     try:
-        store = AssetStore(tmp_path / "test.db")
-        instance = FlowDashApp(project_dir=tmp_path, store=store)
-        await instance._ensure_components_loaded()
-        yield instance
+        with project_package(tmp_path) as (project_dir, package):
+            store = AssetStore(tmp_path / "test.db")
+            instance = FlowDashApp(project_dir=project_dir, package=package, store=store)
+            await instance._ensure_components_loaded()
+            yield instance
     finally:
         pn.state._location = previous
-        sys.path.remove(str(tmp_path))
 
 
 def _open(app, title="Plant", edit=False):
