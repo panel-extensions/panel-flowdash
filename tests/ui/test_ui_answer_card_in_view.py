@@ -152,9 +152,11 @@ def test_a_card_taller_than_the_chat_shows_its_top(page):
     _shot(page, "in-view-taller")
 
 
-def test_showing_more_rows_keeps_the_card_in_view(page):
+# With one answer the chat's content fits it until the card grows.
+@pytest.mark.parametrize("answers", [1, 3])
+def test_showing_more_rows_keeps_the_card_in_view(page, answers):
     _serve_chat(page, 900)
-    card = _ask_many(page, 3)
+    card = _ask_many(page, answers)
     _settle(page, card)
     card.locator(".pa-answer-card-tabs").get_by_role("button", name="Data").click()
     wait_until(lambda: _in_view(card), page)
@@ -281,3 +283,59 @@ def test_a_new_turn_after_a_switch_is_left_to_the_feed(page):
     wait_until(lambda: _in_view(last), page, timeout=10000)
     page.wait_for_timeout(2000)
     assert _in_view(last), last.evaluate(VISIBLE)
+
+
+# Grow the last message of the chat holding *el* by *height* pixels and pin the
+# chat to its end, as the feed does while a new answer renders.
+GROW_LAST = """(el, height) => {
+  let box = el
+  while ((box = box.parentElement || box.getRootNode().host)) {
+    if (/(auto|scroll)/.test(getComputedStyle(box).overflowY)) break
+  }
+  const messages = []
+  const collect = (root) => {
+    for (const node of root.querySelectorAll("*")) {
+      if (node.matches(".chat-message")) messages.push(node)
+      if (node.shadowRoot) collect(node.shadowRoot)
+    }
+  }
+  collect(box.shadowRoot || box)
+  const spacer = document.createElement("div")
+  spacer.style.height = `${height}px`
+  messages[messages.length - 1].appendChild(spacer)
+  box.scrollTop = box.scrollHeight
+}"""
+
+
+# How far the chat holding *el* is from its end.
+FROM_END = """(el) => {
+  let node = el
+  while ((node = node.parentElement || node.getRootNode().host)) {
+    if (/(auto|scroll)/.test(getComputedStyle(node).overflowY)) {
+      return node.scrollHeight - node.clientHeight - node.scrollTop
+    }
+  }
+}"""
+
+
+@pytest.mark.parametrize("key", [False, True])
+def test_an_older_switch_does_not_pull_back_a_newer_answer_still_rendering(page, key):
+    _serve_chat(page, 900)
+    _ask_many(page, 3)
+    cards = page.locator(".pa-answer-card-inner")
+    _settle(page, cards.last)
+    second = cards.nth(1)
+    data = second.locator(".pa-answer-card-tabs").get_by_role("button", name="Data")
+    data.scroll_into_view_if_needed()
+    if key:
+        data.focus()
+        page.keyboard.press("Enter")
+    else:
+        data.click()
+    # The newest answer grows below once the reply is no longer running and
+    # the feed follows it, before the switched card has changed its size.
+    second.evaluate(GROW_LAST, 500)
+    expect(data).to_have_attribute("aria-pressed", "true")
+    expect(second.locator(".pa-answer-card-data")).to_be_visible()
+    page.wait_for_timeout(1500)
+    assert second.evaluate(FROM_END) <= 1

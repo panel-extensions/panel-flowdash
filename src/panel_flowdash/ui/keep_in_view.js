@@ -1,5 +1,6 @@
 // What a click keeps in view: the answer card it was in, else its chat message.
-const UNITS = [".pa-answer-card-inner", ".chat-message"]
+const MESSAGE = ".chat-message"
+const UNITS = [".pa-answer-card-inner", MESSAGE]
 // How long after a click its unit is followed. A tab's content comes from the
 // server, so the size change lands a round trip later, and a chat that has just
 // received an answer keeps pinning its end for a few seconds after that.
@@ -9,6 +10,9 @@ const SETTLE = 120
 // smooth scroll without a scroll event.
 const RETRY = 500
 const GAP = 8
+// The chat feed's jump-to-latest button: it sits in flow after the last row
+// and shows only while the chat is scrolled up, so it is not content.
+const JUMP = ".scroll-button"
 const OWNER = ".flowdash-explore"
 const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "])
 
@@ -22,19 +26,18 @@ function scroller(path, from) {
   return null
 }
 
-// The height of everything the chat *box* holds after the item containing
-// *unit*, which a click in the unit does not change. A new turn or a
-// streaming reply does.
-function followingHeight(unit, box) {
-  let item = unit
-  while (item && item.parentElement !== box) {
-    item = item.parentElement || item.getRootNode()?.host
+// How far *box*'s content reaches below *message*, in scroll coordinates, so
+// it holds however the box nests its rows (the chat feed keeps them deep in
+// its shadow root). A click in the message does not change it; a new turn or
+// a reply rendering below does. While the content fits the box this counts
+// the empty space below too, which shrinks as the message grows.
+function below(message, box) {
+  const bottom = message.getBoundingClientRect().bottom - box.getBoundingClientRect().top
+  let chrome = 0
+  for (const jump of (box.shadowRoot || box).querySelectorAll(JUMP)) {
+    chrome += jump.getBoundingClientRect().height
   }
-  let total = 0
-  for (let next = item?.nextElementSibling; next; next = next.nextElementSibling) {
-    total += next.getBoundingClientRect().height + 1
-  }
-  return total
+  return box.scrollHeight - box.scrollTop - bottom - chrome
 }
 
 function reducedMotion() {
@@ -81,16 +84,22 @@ export function render({model, el}) {
     }
   }
 
-  const follow = (unit, box) => {
+  const follow = (unit, message, box) => {
     const unitHeight = () => unit.getBoundingClientRect().height
     let height = unitHeight()
     let changed = false
-    // When what follows the unit's message changes (a reply streams in, a new
-    // turn starts) the chat is the feed's to scroll.
-    const baseline = followingHeight(unit, box)
+    // When what follows the unit's message changes (a reply renders, a new
+    // turn starts) the chat is the feed's to scroll. Content that fit the box
+    // can only seem to shrink below the message as the message grows.
+    const fits = box.scrollHeight <= box.clientHeight + 1
+    const baseline = below(message, box)
+    const moved = () => {
+      const change = below(message, box) - baseline
+      return change > 2 || (!fits && change < -2)
+    }
     const state = {box, unit, timer: null}
     const check = () => {
-      if (!unit.isConnected || !box.isConnected || Math.abs(followingHeight(unit, box) - baseline) > 2) {
+      if (!unit.isConnected || !box.isConnected || moved()) {
         stop()
         return
       }
@@ -167,8 +176,9 @@ export function render({model, el}) {
     if (!box) {
       return
     }
+    const message = path.slice(index).find((node) => node instanceof Element && node.matches(MESSAGE))
     stop()
-    active = follow(path[index], box)
+    active = follow(path[index], message || path[index], box)
   }
 
   const onKey = (event) => {
