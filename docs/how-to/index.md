@@ -24,6 +24,8 @@ For the [analyst path](../paths/analyst.md). Background:
 - [Ask and Explore](enable-the-agent.md#ask-and-explore) on a dashboard
 - [Comment on Dashboards, Reports and Answers](comments.md): threads,
   mentions and resolving
+- [Move or Copy Nodes to Another Dashboard or Report](move-nodes.md): split
+  a dashboard or send part of it elsewhere
 
 ## Build Dashboards
 
@@ -41,6 +43,7 @@ For the [builder path](../paths/builder.md). Background:
   layouts per screen size
 - [Dashboard Settings and Refresh](dashboard-settings.md): dashboard-wide
   settings and the shared refresh signal
+- [Import Web Tables](web-tables.md): find a table, save its rows and review a refresh
 - [Model Nodes](model-nodes.md): summaries, decisions and gates
 - [Tool Nodes](tool-nodes.md): calling MCP and registered Python tools, with
   approval per run
@@ -57,18 +60,28 @@ For the [admin path](../paths/admin.md). Background:
   project's `__init__.py`, the admin view and the homepage
 - [Enable the AI Agent](enable-the-agent.md): models, the assistant, Explore,
   rights and the audit log
+- [Connect an OAuth MCP Server](connect-oauth-mcp.md): per-user OAuth 2.1,
+  CIMD hosting and a Kilo Pages example
+- [Sign In with Google and Invite People](sign-in-and-invite.md): the OAuth
+  client, the first admin, the access mode and Admin › Users
 - [Manage Permissions](manage-permissions.md): sign-in, groups, sharing and
   who may administer a dashboard
+- [Use Your Identity Provider's Groups](identity-provider-groups.md): mapping
+  Okta and Microsoft Entra ID groups, Entra overage lookups and SAML routes
 - [Let Admins Connect Data Sources](connect-sources.md): the Sources section
   of the admin view
 - [Deploy for Many Users](deploy-for-many-users.md): processes, sticky
   sessions, shared state and load testing
 - [Promote a Project from Dev to Prod](promote-a-project.md): exporting a
   project to one archive and importing it into another environment
+- [Upgrade panel-flowdash](upgrade.md): what each release asks of an
+  upgrade, and how to skip several pre-releases at once
 - [See What Uses a Source, Table or Asset](lineage.md): the Used by
   column, an asset's info button and the confirmations before deleting
 - [Review Feedback on Answers](answer-feedback.md): rating answers in a
   chat, and reviewing and exporting the ratings in Admin, Feedback
+- [Schedule Reports and Alerts](schedule-reports.md): email and webhook
+  deliveries on a schedule, KPI alerts and the delivery history
 
 ## Extend FlowDash
 

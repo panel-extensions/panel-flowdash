@@ -19,10 +19,10 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
+from panel_flowdash.admin.kit import EDGE_INSET, clear_text, toolbar
 from panel_flowdash.project import (
     Problem,
     Project,
@@ -31,12 +31,17 @@ from panel_flowdash.project import (
     SectionError,
     current_section,
 )
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
+from panel_flowdash.ui.multi_choice import ChipsMultiChoice
+from panel_flowdash.ui.text import text_typography
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
 
 logger = logging.getLogger(__name__)
+
+NOT_ADMIN = "You are no longer an admin of this project, so this was not saved."
 
 __all__ = ["Group", "Setting", "SettingsForm", "current_app", "settings_loader", "settings_schema"]
 
@@ -81,6 +86,12 @@ class Setting:
     ``validate(value, section)`` returns why a value the loader reads is
     not acceptable, beyond what ``kind`` checks. ``normalize(name, app)``
     rewrites a name typed into a ``"names"`` setting before it is added.
+
+    A ``"names"`` setting with ``options`` is a choice among them instead,
+    with no field to type a name: its value keeps the options' order, so
+    picking the same names in another order is not a change, and names
+    the value holds that are not options stay offered. ``placeholder`` is
+    shown while nothing is picked.
     """
 
     key: str
@@ -100,6 +111,7 @@ class Setting:
     parts: tuple[Setting, ...] = ()
     swatches: tuple[str, ...] = ()
     normalize: Callable[[str, t.Any], str] | None = None
+    placeholder: str = ""
 
     def __post_init__(self):  # noqa: D105
         if self.kind not in KINDS:
@@ -243,23 +255,6 @@ def settings_loader(groups: Sequence[Group]) -> Callable:
     return load
 
 
-_ROW_CSS = """
-:host { width: 100%; }
-.flowdash-setting-text { font-family: inherit; min-width: 0; }
-.label { font-size: 1rem; line-height: 1.5; letter-spacing: 0.15px;
-  color: var(--mui-palette-text-primary); display: flex; align-items: center;
-  flex-wrap: wrap; column-gap: 8px; }
-.lock { display: inline-flex; align-items: center; gap: 2px; font-size: 0.75rem;
-  color: var(--mui-palette-text-secondary); letter-spacing: 0.4px; }
-.lock svg { width: 14px; height: 14px; fill: currentColor; }
-.lock code { font-family: inherit; }
-.description { font-size: 0.8125rem; line-height: 1.45; letter-spacing: 0.25px;
-  color: var(--mui-palette-text-secondary); margin-top: 2px; }
-.problem { font-size: 0.8125rem; line-height: 1.45; margin-top: 4px;
-  color: var(--mui-palette-error-main, #d32f2f); }
-.problem code { font-family: "Roboto Mono", monospace; font-size: 0.75rem; }
-"""
-
 _LOCK_ICON = (
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 '
     "3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2m-6 "
@@ -277,19 +272,17 @@ _HEADING_SX = {
 
 _ROW_STYLES = {
     "border-bottom": "1px solid var(--mui-palette-divider)",
-    "padding": "10px 0",
+    "padding": "12px 0",
     "gap": "16px",
     "align-items": "center",
     "width": "100%",
 }
 
-# On a phone a row's control goes under its label rather than squeezing it.
-_NARROW_ROW_CSS = "@media (max-width: 600px) { :host { flex-wrap: wrap; } }"
 
 _CHOICE_SX = {
     "& .MuiToggleButton-root": {
         "px": 1.5,
-        "py": 0.75,
+        "py": 1,
         "fontSize": "0.8125rem",
         "whiteSpace": "nowrap",
     },
@@ -297,6 +290,22 @@ _CHOICE_SX = {
 
 # Kinds whose control goes under the label rather than beside it.
 _STACKED = ("numbers", "color", "names")
+
+
+def _name_options(options: Mapping[str, t.Any], value: Sequence[str]) -> dict[str, t.Any]:
+    """Return the choices *options* of a ``"names"`` setting, the names *value* holds besides them included."""
+    options = dict(options)
+    known = set(options.values())
+    options.update({str(name): name for name in value if name not in known})
+    return options
+
+
+def _in_option_order(options: Mapping[str, t.Any] | None, value: t.Any) -> t.Any:
+    """Return the list *value* of a ``"names"`` setting in the order of its *options*, other names last."""
+    if options is None or not isinstance(value, list):
+        return value
+    order = {option: i for i, option in enumerate(options.values())}
+    return sorted(value, key=lambda name: order.get(name, len(order)))
 
 
 def _code_spans(text: str) -> str:
@@ -315,7 +324,8 @@ class SettingsForm(Viewer):
     key to where it is set), are read-only with that source shown.
     ``aside`` is shown next to the groups and ``below`` maps a setting's
     key to a function that, given the form, returns a component to show
-    under the setting's row.
+    under the setting's row. ``placeholders`` maps a text setting's key to
+    the text shown greyed while its field is empty.
     """
 
     dirty = param.Boolean(default=False, doc="Whether a control differs from the saved value.")
@@ -336,9 +346,12 @@ class SettingsForm(Viewer):
         from_form: Callable[[dict[str, t.Any]], t.Any] | None = None,
         aside: t.Any = None,
         below: Mapping[str, Callable[[SettingsForm], t.Any]] | None = None,
+        placeholders: Mapping[str, str] | None = None,
         **params,
     ):
         super().__init__(editable=editable, **params)
+        # Shown greyed in an empty text field, e.g. what the app uses without a value.
+        self._placeholders = dict(placeholders or {})
         self.project = project
         self.section = section
         self._app = current_app()
@@ -348,16 +361,24 @@ class SettingsForm(Viewer):
         self._from_form = from_form or (lambda value: value)
         self._settings = {s.key: s for group in self.groups for s in group.settings}
         self._leaves = _leaves(self.groups)
+        # Options are resolved once, while the app is current: a callable may read
+        # current_app(), which is unset in the widget callbacks that run later.
+        self._options = {
+            key: leaf.resolved_options()
+            for key, leaf in self._leaves.items()
+            if leaf.kind == "names" and leaf.options is not None
+        }
         self._widgets: dict[str, t.Any] = {}
         self._texts: dict[str, pn.pane.HTML] = {}
         self._row_errors: dict[str, str] = {}
         self._locks = self._find_locks()
-        self._alert = pmui.Alert(
+        self._alert = pn.ui.Alert(
             object="", alert_type="error", visible=False, sizing_mode="stretch_width"
         )
         self._initial = self._read()
         self._below = dict(below or {})
         self._below_views: dict[str, t.Any] = {}
+        self._aside = aside
         self._layout = self._build(aside)
         self._sync_dirty()
 
@@ -374,8 +395,9 @@ class SettingsForm(Viewer):
 
     def _effective(self, key: str) -> t.Any:
         if key in self._locked_values:
-            return self._locked_values[key]
-        return self._initial.get(key, self._leaves[key].default)
+            return _in_option_order(self._options.get(key), self._locked_values[key])
+        leaf = self._leaves[key]
+        return _in_option_order(self._options.get(key), self._initial.get(key, leaf.default))
 
     @property
     def initial(self) -> dict[str, t.Any]:
@@ -429,14 +451,17 @@ class SettingsForm(Viewer):
             value = int(value)
         if leaf.kind in ("text", "select") and leaf.allow_none and value == "":
             value = None
-        return value
+        return _in_option_order(self._options.get(key), value)
 
     def _set_widget(self, key: str, value: t.Any):
         leaf = self._leaves[key]
         widget = self._widgets[key]
         if leaf.kind in ("text", "select") and value is None:
             value = ""
-        if leaf.kind == "names":
+        if leaf.kind == "names" and leaf.options is not None:
+            value = list(value or [])
+            widget.options = _name_options(self._options[key], value)
+        elif leaf.kind == "names":
             value = list(value or [])
             widget.options = list(dict.fromkeys([*value, *widget.value]))
         widget.value = value
@@ -447,10 +472,10 @@ class SettingsForm(Viewer):
 
     def save(self) -> bool:
         """Write the form's value to the project file; show the problems if it is rejected."""
+        if not self.editable:
+            return False
         if self._app is not None and not self._app._still_admin():
-            self.show_problems(
-                [Problem("You are no longer an admin of this project, so this was not saved.")]
-            )
+            self.show_problems([Problem(NOT_ADMIN)])
             return False
         try:
             self.project.set(self.section, self.value())
@@ -558,7 +583,7 @@ class SettingsForm(Viewer):
         ]
         if aside is not None:
             panes.append(aside)
-        body = pmui.FlexBox(
+        body = pn.ui.FlexBox(
             *panes,
             flex_wrap="wrap",
             sizing_mode="stretch_width",
@@ -571,16 +596,26 @@ class SettingsForm(Viewer):
         return pn.Column(self._alert, body, sizing_mode="stretch_width", margin=0)
 
     def _heading(self, group: Group):
-        return pmui.Typography(
+        heading = text_typography(
             group.title, variant="overline", sx=_HEADING_SX, margin=(16, 0, 2, 0)
         )
+        if not group.description:
+            return heading
+        note = text_typography(
+            group.description,
+            variant="body2",
+            sx={"color": "text.secondary"},
+            margin=(0, 0, 4, 0),
+            css_classes=["flowdash-settings-group-note"],
+        )
+        return pn.Column(heading, note, margin=0, sizing_mode="stretch_width")
 
     def _row(self, setting: Setting):
-        text = pn.pane.HTML(
+        text = AssetHTML(
             "",
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[_ROW_CSS],
+            stylesheets=[AssetSheet("admin-setting")],
             styles={"flex": "1 1 auto", "min-width": "0"},
         )
         self._texts[setting.key] = text
@@ -589,9 +624,16 @@ class SettingsForm(Viewer):
             inputs = [self._control(part) for part in parts]
             row = pn.Column(
                 text,
-                pn.Row(*inputs, margin=(8, 0, 0, 0), styles={"gap": "12px", "flex-wrap": "wrap"}),
+                pn.Row(
+                    *inputs,
+                    margin=(8, 0, 0, 0),
+                    sizing_mode="stretch_width",
+                    min_width=0,
+                    styles={"gap": "12px", "flex-wrap": "wrap"},
+                ),
                 margin=0,
                 sizing_mode="stretch_width",
+                min_width=0,
                 styles={**_ROW_STYLES, "align-items": "stretch", "gap": "0"},
                 css_classes=["flowdash-setting", f"flowdash-setting-{setting.key}"],
             )
@@ -602,8 +644,9 @@ class SettingsForm(Viewer):
                 control,
                 margin=0,
                 sizing_mode="stretch_width",
+                min_width=0,
                 styles=_ROW_STYLES,
-                stylesheets=[_NARROW_ROW_CSS],
+                stylesheets=[stylesheet("admin-center"), stylesheet("admin-wrap")],
                 css_classes=["flowdash-setting", f"flowdash-setting-{setting.key}"],
             )
         self._render_text(setting)
@@ -657,9 +700,11 @@ class SettingsForm(Viewer):
         value = self._effective(setting.key)
         kind = setting.kind
         if kind == "switch":
-            widget = pmui.Switch(value=bool(value), margin=(0, 4))
+            # Pulled out by its padding so the track ends at the row's edge, like the
+            # choices and selects in the rows beside it.
+            widget = pn.ui.Switch(value=bool(value), margin=(0, -EDGE_INSET, 0, 0))
         elif kind == "choice":
-            widget = pmui.RadioButtonGroup(
+            widget = pn.ui.RadioButtonGroup(
                 options=setting.resolved_options(),
                 value=value,
                 button_style="contained",
@@ -675,7 +720,7 @@ class SettingsForm(Viewer):
                 value = ""
             if value not in options.values():
                 options[str(value)] = value
-            widget = pmui.Select(
+            widget = pn.ui.Select(
                 options=options,
                 value=value,
                 width=220,
@@ -684,7 +729,7 @@ class SettingsForm(Viewer):
                 size="small",
             )
         elif kind == "number":
-            cls = pmui.IntInput if setting.integer else pmui.FloatInput
+            cls = pn.ui.IntInput if setting.integer else pn.ui.FloatInput
             low, high = setting.bounds or (None, None)
             widget = cls(
                 value=value,
@@ -698,7 +743,7 @@ class SettingsForm(Viewer):
             )
         elif kind == "slider":
             low, high = setting.bounds or (0, 100)
-            widget = pmui.IntSlider(
+            widget = pn.ui.IntSlider(
                 value=value,
                 start=int(low),
                 end=int(high),
@@ -711,9 +756,9 @@ class SettingsForm(Viewer):
         elif kind == "names":
             widget = self._names(setting, value)
         else:
-            widget = pmui.TextInput(
+            widget = pn.ui.TextInput(
                 value="" if value is None else str(value),
-                placeholder=setting.unit,
+                placeholder=self._placeholders.get(setting.key, setting.unit),
                 width=240,
                 margin=0,
                 size="small",
@@ -723,10 +768,10 @@ class SettingsForm(Viewer):
         return getattr(widget, "_flowdash_layout", widget)
 
     def _color(self, setting: Setting, value: str):
-        hex_input = pmui.TextInput(value=value, width=130, margin=(0, 0, 0, 8), size="small")
+        hex_input = pn.ui.TextInput(value=value, width=130, margin=(0, 0, 0, 8), size="small")
         swatches = []
         for color in setting.swatches:
-            button = pmui.Button(
+            button = pn.ui.Button(
                 label="",
                 description=color,
                 variant="text",
@@ -745,29 +790,47 @@ class SettingsForm(Viewer):
 
         hex_input.param.watch(_sync, "value")
         hex_input._flowdash_parts = [button for _, button in swatches]
-        hex_input._flowdash_layout = pn.Row(
+        hex_input._flowdash_layout = toolbar(
             *(button for _, button in swatches),
             hex_input,
-            margin=0,
-            styles={"align-items": "center", "flex-wrap": "wrap"},
         )
         return hex_input
 
     def _names(self, setting: Setting, value: list[str] | None):
         names = list(value or [])
-        chosen = pmui.MultiChoice(
+        if setting.options is not None:
+            return ChipsMultiChoice(
+                options=_name_options(self._options[setting.key], names),
+                value=names,
+                max_width=360,
+                sizing_mode="stretch_width",
+                margin=0,
+                placeholder=setting.placeholder,
+            )
+        chosen = ChipsMultiChoice(
             options=names,
             value=names,
             max_width=360,
             sizing_mode="stretch_width",
             margin=0,
             placeholder="No one yet",
+            styles={"flex": "1 1 180px", "min-width": "180px"},
         )
-        add = pmui.TextInput(
-            placeholder=f"Add {setting.unit or 'a name'}, then Enter",
+        unit = setting.unit or "a name"
+        add = pn.ui.TextInput(
+            placeholder=f"Add {unit}",
             width=240,
             margin=0,
             size="small",
+        )
+        # Phone keyboards can swallow Enter mid-word, so typing a name always has a visible add.
+        add_button = pn.ui.IconButton(
+            icon="add",
+            description=f"Add {unit}",
+            size="small",
+            margin=0,
+            disabled=True,
+            css_classes=["flowdash-names-add"],
         )
 
         app = self._app
@@ -779,21 +842,26 @@ class SettingsForm(Viewer):
             if name and name not in chosen.value:
                 chosen.options = [*chosen.options, name]
                 chosen.value = [*chosen.value, name]
-            add.value = ""
+            clear_text(add)
+
+        def _sync_add(_event=None):
+            add_button.disabled = add.disabled or not (add.value_input or "").strip()
 
         def _sync_options(event):
             # A removed name drops out of the choices, so it is not offered back.
             chosen.options = [name for name in chosen.options if name in event.new]
 
         add.param.watch(_add, "enter_pressed")
+        add_button.on_click(_add)
+        add.param.watch(_sync_add, ["value_input", "disabled"])
         chosen.param.watch(_sync_options, "value")
         chosen._flowdash_parts = [add]
-        chosen._flowdash_layout = pn.Row(
+        chosen._flowdash_layout = toolbar(
             chosen,
-            add,
-            margin=0,
-            sizing_mode="stretch_width",
-            styles={"align-items": "center", "flex-wrap": "wrap", "gap": "8px"},
+            toolbar(
+                add, add_button, sizing_mode="fixed", styles={"gap": "4px", "flex-wrap": "nowrap"}
+            ),
+            styles={"gap": "8px"},
         )
         return chosen
 

@@ -1,6 +1,6 @@
 r"""Render user- and data-supplied strings as literal text.
 
-``pmui.Typography``, ``pmui.Alert`` and the Markdown panes render their object as
+``pn.ui.Typography``, ``pn.ui.Alert`` and the Markdown panes render their object as
 Markdown with raw HTML allowed, so a dashboard title, a column name or an error
 message must be escaped before it reaches them. ``pn.pane.HTML`` takes HTML, so
 text interpolated into its markup goes through ``html.escape`` instead.
@@ -17,9 +17,9 @@ from __future__ import annotations
 import html
 import re
 import typing as t
+from urllib.parse import urlsplit
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from markdown_it import MarkdownIt
 
@@ -106,15 +106,83 @@ def markdown_pane(object: t.Any = "", **params) -> pn.pane.Markdown:
     return _NoMathMarkdown(object, **params)
 
 
-def markdown_renderer(preset: str = "commonmark", new_tab: bool = True) -> MarkdownIt:
+# Raster images inline in the text; SVG is left out, as it can load other resources.
+_IMAGE_DATA = re.compile(r"^data:image/(png|gif|jpeg|webp);", re.IGNORECASE)
+
+
+def image_allowed(url: str) -> bool:
+    """Whether Markdown the app renders may load the image at *url* without a click.
+
+    A raster data URL and a path on the app's own site may load, and so may
+    an image from an origin trusted with
+    :func:`panel_agents.security.set_trusted_image_origins`, the same list
+    the assistant's replies use. Any other URL, e.g. one an injected
+    instruction made an agent write with private data in it, may not.
+    """
+    url = url.strip()
+    if _IMAGE_DATA.match(url) or _same_site(url):
+        return True
+    from panel_agents.security import trusted_image_origins
+
+    parts = urlsplit(url)
+    if parts.scheme.lower() not in ("http", "https") or not parts.netloc:
+        return False
+    trusted = trusted_image_origins()
+    return "*" in trusted or f"{parts.scheme}://{parts.netloc}".lower() in trusted
+
+
+def _same_site(url: str) -> bool:
+    """Whether *url* is relative, and not one a browser reads as another host's, e.g. ``//host``."""
+    if not url:
+        # An empty src loads the page itself.
+        return False
+    parts = urlsplit(url)
+    return not parts.scheme and not parts.netloc and not url.startswith("//") and "\\" not in url
+
+
+def _linkable(url: str) -> bool:
+    return urlsplit(url).scheme.lower() in ("http", "https") or _same_site(url)
+
+
+def markdown_renderer(
+    preset: str = "commonmark",
+    new_tab: bool = True,
+    *,
+    breaks: bool = False,
+    nofollow: bool = False,
+) -> MarkdownIt:
     """Return a Markdown renderer that shows raw HTML as typed.
 
     With *new_tab* its links open in a new tab, since a link followed in the
     app's own tab would leave the dashboard and any unsaved edits behind; a
     link to an anchor on the page stays in it. Exported documents keep plain
-    links.
+    links. *breaks* turns each line break into ``<br>``, *nofollow* adds
+    ``nofollow`` to the links' ``rel``.
+
+    An image loads only when :func:`image_allowed` allows its URL; any other
+    is a link labelled "image: <alt text>", since text an agent wrote could
+    otherwise send data to another site in an image URL as soon as it shows.
     """
-    md = MarkdownIt(preset, {"html": False})
+    md = MarkdownIt(preset, {"html": False, "breaks": breaks})
+    image = md.renderer.rules["image"]
+    target = ' target="_blank" rel="noopener noreferrer nofollow"' if new_tab else ""
+
+    def guarded_image(renderer, tokens, idx, options, env):
+        token = tokens[idx]
+        src = str(token.attrGet("src") or "")
+        if image_allowed(src):
+            return image(tokens, idx, options, env)
+        alt = renderer.renderInlineAsText(token.children or [], options, env)
+        label = html.escape(f"image: {alt}" if alt else "image", quote=False)
+        # A link inside a link is not valid HTML, so within one the label is plain text.
+        in_link = sum(
+            (tok.type == "link_open") - (tok.type == "link_close") for tok in tokens[:idx]
+        )
+        if in_link or not _linkable(src.strip()):
+            return label
+        return f'<a href="{html.escape(src)}"{target}>{label}</a>'
+
+    md.add_render_rule("image", guarded_image)
     if not new_tab:
         return md
 
@@ -122,9 +190,10 @@ def markdown_renderer(preset: str = "commonmark", new_tab: bool = True) -> Markd
         token = tokens[idx]
         if not str(token.attrGet("href") or "").startswith("#"):
             token.attrSet("target", "_blank")
-            token.attrSet("rel", "noopener noreferrer")
+            token.attrSet("rel", rel)
         return renderer.renderToken(tokens, idx, options, env)
 
+    rel = "noopener noreferrer nofollow" if nofollow else "noopener noreferrer"
     md.add_render_rule("link_open", link_open)
     return md
 
@@ -135,26 +204,35 @@ def alert_pane(object: t.Any = "", **params) -> pn.pane.Alert:
     return _NoMathAlert(object, **params)
 
 
-def text_typography(text: t.Any, **params) -> pmui.Typography:
-    """Return a ``pmui.Typography`` showing ``text``, a string or a reactive one, as literal text."""
+def _escaped(text: t.Any) -> t.Any:
+    """Escape ``text``, or each value a reactive ``text`` takes, for a Markdown pane."""
+    if isinstance(text, param.Parameter) or callable(text):
+        # param.bind would reject a param.depends method on Param < 2.6.
+        text = param.rx(text)
     if isinstance(text, param.rx):
-        text = text.rx.pipe(escape_markdown)
-    elif isinstance(text, param.Parameter):
-        text = param.bind(escape_markdown, text)
-    else:
-        text = escape_markdown(text)
+        return text.rx.pipe(lambda value: escape_markdown(value))
+    return escape_markdown(text)
+
+
+def text_typography(text: t.Any, **params) -> pn.ui.Typography:
+    """Return a ``pn.ui.Typography`` showing ``text`` as literal text.
+
+    ``text`` is a string, or a reactive one: an ``rx``, a parameter or a function or
+    ``param.depends`` method whose result it shows.
+    """
     params.setdefault("disable_math", True)
-    return pmui.Typography(text, **params)
+    return pn.ui.Typography(_escaped(text), **params)
 
 
-def text_alert(text: t.Any, **params) -> pmui.Alert:
-    """Return a ``pmui.Alert`` whose message is ``text`` shown as literal text.
+def text_alert(text: t.Any, **params) -> pn.ui.Alert:
+    """Return a ``pn.ui.Alert`` whose message is ``text`` shown as literal text.
 
     The message goes to the alert's own ``object``: passed positionally a string
     becomes a child pane chosen by ``pn.panel``, which renders a string ending in
-    ``.png`` as a remote image and other strings as Markdown with math.
+    ``.png`` as a remote image and other strings as Markdown with math. Like
+    :func:`text_typography`, ``text`` may be reactive.
     """
-    return pmui.Alert(object=escape_markdown(text), **params)
+    return pn.ui.Alert(object=_escaped(text), **params)
 
 
 def code_span(text: t.Any) -> str:

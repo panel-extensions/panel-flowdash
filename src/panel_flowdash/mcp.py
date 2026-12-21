@@ -52,11 +52,12 @@ import shlex
 import shutil
 import typing as t
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from panel_flowdash.auth import Identity, Permission, evaluate_permission
+from panel_flowdash.netguard import url_problem
 from panel_flowdash.project import (
     ProjectError,
     Section,
@@ -109,10 +110,12 @@ _COMMON_KEYS = (
     "auto_approve",
     "access",
     "tool_access",
+    "instructions",
 )
 _TOP_KEYS = ("servers",)
-_HTTP_KEYS = (*_COMMON_KEYS, "url", "token", "headers")
+_HTTP_KEYS = (*_COMMON_KEYS, "url", "token", "headers", "auth")
 _STDIO_KEYS = (*_COMMON_KEYS, "command", "args", "env", "cwd")
+_OAUTH_KEYS = ("type", "scopes", "client_id_url")
 
 _ACCESS_SCHEMA: dict[str, t.Any] = {
     "type": "object",
@@ -158,6 +161,13 @@ SCHEMA: dict[str, t.Any] = {
                     "description": {
                         "type": "string",
                         "description": "What the server offers, shown in the admin view.",
+                    },
+                    "instructions": {
+                        "type": "string",
+                        "description": (
+                            "Added to the agent's instructions while the server's tools are "
+                            "offered. The server's own instructions are never used."
+                        ),
                     },
                     "enabled": {
                         "type": "boolean",
@@ -217,6 +227,24 @@ SCHEMA: dict[str, t.Any] = {
                             "(`http` only)."
                         ),
                     },
+                    "auth": {
+                        "description": (
+                            "Per-user OAuth 2.1 (`http` only): either `oauth` or a mapping with "
+                            "`type: oauth` and optional `scopes` and `client_id_url`."
+                        ),
+                        "oneOf": [
+                            {"const": "oauth"},
+                            {
+                                "type": "object",
+                                "additionalProperties": False,
+                                "properties": {
+                                    "type": {"const": "oauth"},
+                                    "scopes": {"type": "array", "items": {"type": "string"}},
+                                    "client_id_url": {"type": "string"},
+                                },
+                            },
+                        ],
+                    },
                     "command": {
                         "type": "string",
                         "description": (
@@ -265,10 +293,10 @@ def validate_server_name(name: t.Any) -> str | None:
         return "A server id is a non-empty name."
     if "__" in name:
         return "A server id may not contain `__`."
-    if not _SERVER_NAME_RE.match(name):
+    if name.endswith("_") or not _SERVER_NAME_RE.fullmatch(name):
         return (
             "A server id starts with a letter or digit and uses only letters, digits, "
-            "hyphens and single underscores."
+            "hyphens and single underscores. It cannot end in an underscore."
         )
     return None
 
@@ -318,6 +346,30 @@ def url_origin(url: str | None) -> tuple[str, str, int] | None:
     if port is None:
         port = 443 if scheme == "https" else 80
     return (scheme, host, port)
+
+
+def origin_base_url(url: str | None) -> str | None:
+    """Return the normalized ``scheme://host[:port]`` origin string for *url*, or None."""
+    origin = url_origin(url)
+    if origin is None:
+        return None
+    scheme, host, port = origin
+    formatted_host = f"[{host}]" if ":" in host else host
+    default_port = 443 if scheme == "https" else 80
+    if port == default_port:
+        return f"{scheme}://{formatted_host}"
+    return f"{scheme}://{formatted_host}:{port}"
+
+
+def _is_valid_client_id_url(url: t.Any) -> bool:
+    """Return whether *url* is a valid CIMD client_id URL (HTTPS, or HTTP loopback for dev/tests)."""
+    origin = url_origin(url)
+    if origin is None:
+        return False
+    scheme, host, _port = origin
+    if scheme == "https":
+        return True
+    return scheme == "http" and host in ("localhost", "127.0.0.1", "::1")
 
 
 def _check_access_mapping(value: t.Any) -> tuple[Permission, list[tuple[tuple, str, bool]]]:
@@ -446,12 +498,20 @@ def allowed_stdio_commands(
     return tuple(prefixes)
 
 
+#: Ends an allowlist entry that allows exactly its arguments and no more, e.g. ``/opt/mcp/db --read-only $``.
+EXACT_ARGV = "$"
+
+
 def check_stdio_command(
     command: str,
     allowed: Sequence[str | Sequence[str]],
     args: Sequence[str] = (),
 ) -> str | None:
-    """Return why ``(command, args)`` is not allowed under *allowed* argv prefixes, or None."""
+    """Return why ``(command, args)`` is not allowed under *allowed* argv prefixes, or None.
+
+    An entry ending in `EXACT_ARGV` allows its arguments exactly; any other
+    allows more arguments after them.
+    """
     if not isinstance(command, str) or not command.strip():
         return "A stdio server needs a command."
     prefixes: list[tuple[str, ...]] = []
@@ -472,7 +532,8 @@ def check_stdio_command(
         return f"Stdio command {cmd!r} must be an absolute path or a bare executable name."
     argv_args = tuple(args)
     for prefix in prefixes:
-        prefix_cmd, *prefix_args = prefix
+        exact = len(prefix) > 1 and prefix[-1] == EXACT_ARGV
+        prefix_cmd, *prefix_args = prefix[:-1] if exact else prefix
         if _has_path_separator(prefix_cmd):
             if not _has_path_separator(cmd):
                 continue
@@ -484,7 +545,10 @@ def check_stdio_command(
         else:
             if _has_path_separator(cmd) or cmd != prefix_cmd:
                 continue
-        if len(argv_args) >= len(prefix_args) and argv_args[: len(prefix_args)] == tuple(
+        if exact:
+            if argv_args == tuple(prefix_args):
+                return None
+        elif len(argv_args) >= len(prefix_args) and argv_args[: len(prefix_args)] == tuple(
             prefix_args
         ):
             return None
@@ -619,8 +683,10 @@ class MCPServerCheck:
     when: dt.datetime = field(default_factory=lambda: dt.datetime.now(dt.UTC))
 
 
-# Process-level cache of last test / discovery result keyed by (project_key, server_name).
-MCP_CHECKS: dict[tuple[str, str], MCPServerCheck] = {}
+# Process-level cache of last test / discovery result keyed by (project_key, server_name),
+# plus the user for a server each user connects to with their own account (OAuth),
+# whose tools that account decides.
+MCP_CHECKS: dict[tuple[str, ...], MCPServerCheck] = {}
 
 
 def project_check_key(project: t.Any = None, directory: Path | None = None) -> str:
@@ -653,10 +719,20 @@ def mcp_check_key(
     project: t.Any = None,
     directory: Path | None = None,
     project_key: str | None = None,
-) -> tuple[str, str]:
-    """Return the :data:`MCP_CHECKS` key for *server_name* scoped to *project*."""
+    user: str | None = None,
+) -> tuple[str, ...]:
+    """Return the :data:`MCP_CHECKS` key for *server_name* scoped to *project* and *user*."""
     scope = project_key if project_key is not None else project_check_key(project, directory)
-    return (scope, server_name)
+    return (scope, server_name) if user is None else (scope, server_name, user)
+
+
+def check_user(config: MCPServerConfig, identity: Identity | None) -> str | None:
+    """Return the user a check of *config* is kept for: theirs on an OAuth server, None otherwise."""
+    if not config.is_oauth:
+        return None
+    from panel_flowdash.oauth import oauth_user_key
+
+    return oauth_user_key(identity)
 
 
 def get_mcp_check(
@@ -665,10 +741,16 @@ def get_mcp_check(
     project: t.Any = None,
     directory: Path | None = None,
     project_key: str | None = None,
+    user: str | None = None,
 ) -> MCPServerCheck | None:
-    """Return the cached :class:`MCPServerCheck` for *server_name* in *project*, or None."""
+    """Return the cached :class:`MCPServerCheck` for *server_name* in *project*, or None.
+
+    Pass *user* for an OAuth server, whose check each user keeps for themselves.
+    """
     return MCP_CHECKS.get(
-        mcp_check_key(server_name, project=project, directory=directory, project_key=project_key)
+        mcp_check_key(
+            server_name, project=project, directory=directory, project_key=project_key, user=user
+        )
     )
 
 
@@ -679,10 +761,13 @@ def set_mcp_check(
     project: t.Any = None,
     directory: Path | None = None,
     project_key: str | None = None,
+    user: str | None = None,
 ) -> None:
-    """Store *check* for *server_name* scoped to *project*."""
+    """Store *check* for *server_name* scoped to *project*, and to *user* on an OAuth server."""
     MCP_CHECKS[
-        mcp_check_key(server_name, project=project, directory=directory, project_key=project_key)
+        mcp_check_key(
+            server_name, project=project, directory=directory, project_key=project_key, user=user
+        )
     ] = check
 
 
@@ -692,12 +777,74 @@ def clear_mcp_check(
     project: t.Any = None,
     directory: Path | None = None,
     project_key: str | None = None,
+    user: str | None = None,
 ) -> None:
-    """Remove any cached :class:`MCPServerCheck` for *server_name* in *project*."""
-    MCP_CHECKS.pop(
-        mcp_check_key(server_name, project=project, directory=directory, project_key=project_key),
-        None,
+    """Remove the cached :class:`MCPServerCheck` for *server_name* in *project*.
+
+    Without *user*, every user's check of the server goes too. The tools
+    Tool nodes listed from the server are forgotten alike.
+    """
+    key = mcp_check_key(
+        server_name, project=project, directory=directory, project_key=project_key, user=user
     )
+    if user is not None:
+        MCP_CHECKS.pop(key, None)
+    else:
+        for cached in [k for k in MCP_CHECKS if k[:2] == key]:
+            MCP_CHECKS.pop(cached, None)
+    try:
+        from panel_flowdash.tool_node import clear_mcp_tools
+    except ImportError:
+        return
+    clear_mcp_tools(server_name, project_key=key[0], user=user)
+
+
+@dataclass(frozen=True)
+class OAuthConfig:
+    """Per-user OAuth 2.1 for an HTTP MCP server: each user connects their own account."""
+
+    scopes: tuple[str, ...] = ()
+    client_id_url: str | None = None
+
+    def __post_init__(self) -> None:  # noqa: D105
+        if not isinstance(self.scopes, tuple):
+            object.__setattr__(self, "scopes", tuple(self.scopes))
+        if self.client_id_url is not None and not _is_valid_client_id_url(self.client_id_url):
+            raise ValueError(
+                "OAuth client_id_url must be an https:// URL (or loopback http:// for local "
+                f"dev), got {self.client_id_url!r}."
+            )
+
+    @classmethod
+    def from_data(cls, value: t.Any) -> OAuthConfig | None:
+        """Build an :class:`OAuthConfig` from YAML or Python config."""
+        if value is None or isinstance(value, cls):
+            return value
+        if value == "oauth":
+            return cls()
+        if not isinstance(value, Mapping):
+            raise ValueError(f"Invalid MCP auth config: {value!r}.")
+        if value.get("type", "oauth") != "oauth":
+            raise ValueError(f"Unsupported MCP auth type {value.get('type')!r}; expected 'oauth'.")
+        raw = value.get("scopes") or ()
+        if isinstance(raw, str):
+            raw = raw.replace(",", " ").split()
+        client_id_url = value.get("client_id_url")
+        return cls(
+            scopes=tuple(str(s).strip() for s in raw if str(s).strip()),
+            client_id_url=(client_id_url.strip() or None)
+            if isinstance(client_id_url, str)
+            else client_id_url,
+        )
+
+    def to_data(self) -> str | dict[str, t.Any]:
+        """Serialize to plain YAML data (``'oauth'`` shorthand when all defaults)."""
+        data: dict[str, t.Any] = {"type": "oauth"}
+        for f in fields(self):
+            value = getattr(self, f.name)
+            if value != f.default:
+                data[f.name] = list(value) if isinstance(value, tuple) else value
+        return "oauth" if len(data) == 1 else data
 
 
 @dataclass(frozen=True)
@@ -709,6 +856,8 @@ class MCPServerConfig:
     url: str | None = None
     token: t.Any = None
     headers: Mapping[str, t.Any] = field(default_factory=dict)
+    auth: OAuthConfig | None = None
+    instructions: str | None = None
     command: str | None = None
     args: tuple[str, ...] = ()
     env: Mapping[str, t.Any] = field(default_factory=dict)
@@ -723,6 +872,21 @@ class MCPServerConfig:
     tool_access: Mapping[str, Permission] = field(default_factory=dict)
     locked: str | None = None
     toolset: t.Any = None
+
+    def __post_init__(self) -> None:  # noqa: D105
+        if self.auth is not None and not isinstance(self.auth, OAuthConfig):
+            object.__setattr__(self, "auth", OAuthConfig.from_data(self.auth))
+        if self.auth is not None and self.transport != "http":
+            raise ValueError("OAuth authentication is only supported for HTTP MCP servers.")
+        if self.auth is not None and self.token is not None:
+            raise ValueError(
+                "MCP server cannot configure both `auth: oauth` and a static `token`."
+            )
+
+    @property
+    def is_oauth(self) -> bool:
+        """Whether this server uses OAuth 2.1 authentication."""
+        return self.auth is not None
 
     def is_auto_approved(self, raw_tool: str) -> bool:
         """Whether *raw_tool* on this server skips human approval."""
@@ -785,6 +949,8 @@ class MCPServerConfig:
         if self.transport == "http":
             if self.url:
                 data["url"] = self.url
+            if self.auth is not None:
+                data["auth"] = self.auth.to_data()
             if self.token is not None:
                 data["token"] = self.token
             if self.headers:
@@ -800,6 +966,8 @@ class MCPServerConfig:
                 data["env"] = dict(self.env)
         if self.description:
             data["description"] = self.description
+        if self.instructions:
+            data["instructions"] = self.instructions
         if not self.enabled:
             data["enabled"] = False
         if tuple(self.offered_to) != SURFACES:
@@ -859,7 +1027,11 @@ def resolve_http_headers(
         )
         if resolved is not None:
             headers[key] = resolved
-    if config.token is not None and not any(k.lower() == "authorization" for k in headers):
+    if (
+        not config.is_oauth
+        and config.token is not None
+        and not any(k.lower() == "authorization" for k in headers)
+    ):
         resolved_token = _resolve_mcp_secret(
             config.token,
             "token",
@@ -977,6 +1149,46 @@ def _check_secret_mapping(
     return problems
 
 
+def _check_oauth_config(section: Section, base_path: tuple[str | int, ...], value: t.Any) -> list:
+    problems = []
+    if value is None or value == "oauth":
+        return problems
+    if not isinstance(value, Mapping):
+        return [
+            section.problem(
+                base_path,
+                "`auth` is `oauth` or a mapping with `type: oauth`.",
+            )
+        ]
+    for key in value:
+        if key not in _OAUTH_KEYS:
+            known = ", ".join(f"`{k}`" for k in _OAUTH_KEYS)
+            problems.append(
+                section.problem(
+                    (*base_path, key), f"Unknown auth key {key!r}; known: {known}.", True
+                )
+            )
+    auth_type = value.get("type", "oauth")
+    if auth_type != "oauth":
+        problems.append(section.problem((*base_path, "type"), "`auth.type` must be `oauth`."))
+    raw = value.get("scopes")
+    if raw is not None and (
+        not isinstance(raw, list) or not all(isinstance(s, str) and s.strip() for s in raw)
+    ):
+        problems.append(
+            section.problem((*base_path, "scopes"), "`auth.scopes` is a list of scope strings.")
+        )
+    url = value.get("client_id_url")
+    if url is not None and not _is_valid_client_id_url(url):
+        problems.append(
+            section.problem(
+                (*base_path, "client_id_url"),
+                "`auth.client_id_url` must be an https:// URL (or loopback http:// for local dev).",
+            )
+        )
+    return problems
+
+
 def _server_problems(section: Section, name: str, config: t.Any) -> list:
     path: tuple[str | int, ...] = ("servers", name)
     name_err = validate_server_name(name)
@@ -1005,10 +1217,23 @@ def _server_problems(section: Section, name: str, config: t.Any) -> list:
         url = config.get("url")
         if url_origin(url) is None:
             problems.append(section.problem((*path, "url"), "`url` is an http(s) URL."))
-        if "token" in config:
-            msg = check_mcp_secret_ref(config.get("token"), "token", allowed_env_vars)
-            if msg:
-                problems.append(section.problem((*path, "token"), msg))
+        elif problem := url_problem(url):
+            problems.append(section.problem((*path, "url"), f"`url` {problem}"))
+        has_auth = config.get("auth") is not None
+        if has_auth:
+            problems.extend(_check_oauth_config(section, (*path, "auth"), config.get("auth")))
+        if "token" in config and config.get("token") is not None:
+            if has_auth:
+                problems.append(
+                    section.problem(
+                        (*path, "token"),
+                        "`token` cannot be combined with `auth: oauth`.",
+                    )
+                )
+            else:
+                msg = check_mcp_secret_ref(config.get("token"), "token", allowed_env_vars)
+                if msg:
+                    problems.append(section.problem((*path, "token"), msg))
         problems.extend(
             _check_secret_mapping(
                 section,
@@ -1068,6 +1293,8 @@ def _server_problems(section: Section, name: str, config: t.Any) -> list:
 
     if config.get("description") is not None and not isinstance(config["description"], str):
         problems.append(section.problem((*path, "description"), "`description` is text."))
+    if config.get("instructions") is not None and not isinstance(config["instructions"], str):
+        problems.append(section.problem((*path, "instructions"), "`instructions` is text."))
     if "enabled" in config and not isinstance(config["enabled"], bool):
         problems.append(section.problem((*path, "enabled"), "`enabled` is true or false."))
     offered = config.get("offered_to", list(SURFACES))
@@ -1181,6 +1408,8 @@ def _config_from_mapping(
         url=data.get("url"),
         token=data.get("token"),
         headers=dict(data.get("headers") or {}),
+        auth=OAuthConfig.from_data(data.get("auth")),
+        instructions=data.get("instructions") or None,
         command=data.get("command"),
         args=tuple(data.get("args") or ()),
         env=dict(data.get("env") or {}),
@@ -1269,22 +1498,34 @@ async def check_mcp_server(
     directory: Path | None = None,
     project: t.Any = None,
     project_key: str | None = None,
+    identity: Identity | None = None,
+    oauth_manager: t.Any = None,
 ) -> MCPServerCheck:
-    """Connect to *config*, list its tools, cache and return the :class:`MCPServerCheck`."""
+    """Connect to *config*, list its tools, cache and return the :class:`MCPServerCheck`.
+
+    The check of an OAuth server is cached for *identity*'s user alone, since
+    their account decides which tools it lists, and not at all without one.
+    """
     scope = project_key if project_key is not None else project_check_key(project, directory)
+    user = check_user(config, identity)
+
+    def remember(result: MCPServerCheck) -> None:
+        if not config.is_oauth or user is not None:
+            set_mcp_check(config.name, result, project_key=scope, user=user)
+
     if config.transport == "stdio" and not config.locked and config.toolset is None:
         problem = check_stdio_command(config.command or "", allowed_stdio, args=config.args)
         if problem is None and config.env:
             problem = check_stdio_env(config.env, allowed_stdio_env)
         if problem is not None:
             result = MCPServerCheck(False, problem)
-            set_mcp_check(config.name, result, project_key=scope)
+            remember(result)
             return result
     try:
         from panel_flowdash.agent.mcp import probe_mcp_server
     except ImportError:
         result = MCPServerCheck(False, MCP_EXTRA_MISSING)
-        set_mcp_check(config.name, result, project_key=scope)
+        remember(result)
         return result
     try:
         result = await probe_mcp_server(
@@ -1293,12 +1534,14 @@ async def check_mcp_server(
             allowed_stdio_env=allowed_stdio_env,
             allowed_secret_env=allowed_secret_env,
             directory=directory,
+            identity=identity,
+            oauth_manager=oauth_manager,
         )
     except (SecretError, PermissionError) as exc:
         result = MCPServerCheck(False, str(exc))
     except Exception as exc:
         result = MCPServerCheck(False, f"{type(exc).__name__}: {error_text(exc)}")
-    set_mcp_check(config.name, result, project_key=scope)
+    remember(result)
     return result
 
 
@@ -1319,6 +1562,7 @@ __all__ = [
     "MCPServerCheck",
     "MCPServerConfig",
     "MCPToolInfo",
+    "OAuthConfig",
     "access_to_dict",
     "allowed_secret_env_vars",
     "allowed_stdio_commands",
@@ -1327,6 +1571,7 @@ __all__ = [
     "check_mcp_server",
     "check_stdio_command",
     "check_stdio_env",
+    "check_user",
     "clear_mcp_check",
     "configured_servers",
     "dump_mcp",
@@ -1340,6 +1585,7 @@ __all__ = [
     "mcp_server_authorized",
     "mcp_tool_authorized",
     "mcp_tool_name",
+    "origin_base_url",
     "parse_mcp_tool_name",
     "parse_stdio_prefix",
     "project_check_key",

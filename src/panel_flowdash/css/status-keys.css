@@ -1,0 +1,7 @@
+.fd-keys { display: flex; align-items: center; gap: 12px; white-space: nowrap; line-height: 20px;
+  font-size: var(--fd-text-sm, 0.75rem); color: var(--mui-palette-text-secondary, inherit); }
+kbd { font: inherit; font-size: var(--fd-text-xs, 0.6875rem); padding: 0 4px; margin-right: 4px;
+  border-radius: var(--fd-radius-sm, 4px);
+  border: 1px solid var(--mui-palette-divider, rgba(127, 127, 127, 0.4)); }
+
+@container fd-status-bar (max-width: 756px) { :host { display: none !important; } }

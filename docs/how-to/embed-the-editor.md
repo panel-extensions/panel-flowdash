@@ -12,15 +12,18 @@ from panel_flowdash import FlowDash, register
 
 @register(component=True, page=False, title="Ticker", provides=[{"key": "ticker", "type": "str"}])
 def ticker_select(config):
-    ...
+    select = pn.ui.Select(label="Ticker", options=["MSFT", "AAPL"])
+    config.ticker = select.param.value
+    return select
 
 
 @register(component=True, page=False, title="Chart", requires=[{"key": "ticker", "type": "str"}])
 def price_chart(config):
-    ...
+    return pn.pane.Markdown(pn.bind(lambda ticker: f"## {ticker} prices", config.param.ticker))
 
 
-editor = FlowDash([ticker_select, price_chart])
+components = [ticker_select, price_chart]
+editor = FlowDash(components)
 editor.servable()
 ```
 
@@ -91,7 +94,7 @@ editor = FlowDash({"Market/ticker": ticker_select, "Market/chart": price_chart})
 
 src = editor.add_component("Market/ticker", position=(0, 0))
 dst = editor.add_component("Market/chart", position=(350, 0))
-editor.connect(src, "ticker", dst, "ticker")
+result = editor.connect(src, "ticker", dst, "ticker")
 ```
 
 `add_component` returns the new instance's id, which is what `connect`,
@@ -100,7 +103,6 @@ or a message explaining the rejection, so wiring mistakes surface as values
 rather than exceptions:
 
 ```python
-result = editor.connect(src, "ticker", dst, "ticker")
 if result is not True:
     print(f"Rejected: {result}")   # unknown port, type mismatch, cycle, occupied input
 ```
@@ -130,8 +132,8 @@ want in tests.
 ```python
 from panel_flowdash import FlowDash, MemoryAssetStore
 
-editor = FlowDash(components, store="assets.db", user="alice")
-editor = FlowDash(components, store=MemoryAssetStore())
+store = MemoryAssetStore()  # or use "assets.db" to save to disk
+editor = FlowDash(components, store=store)
 ```
 
 Then the usual lifecycle applies:
@@ -147,6 +149,7 @@ To move a dashboard between editors, or to persist to something that is not a
 
 ```python
 model = editor.to_model(title="Snapshot")
+other_editor = FlowDash(components)
 other_editor.load_model(model)
 ```
 
@@ -170,19 +173,20 @@ editor.param.watch(lambda e: print("saved"), "saved")
 
 ## Editing, viewing and previewing
 
-Four params control what the user sees:
+These parameters control what the user sees:
 
 | Param | Default | Effect |
 |-------|---------|--------|
 | `surface` | `"workspace"` | `"workspace"` shows the canvas or tile grid, `"explore"` the Explore view of the dashboard's turns, `"report"` the Report view. |
-| `mode` | `"wiring"` | In the workspace while editing, `"wiring"` shows the ReactFlow canvas, `"dashboard"` the tile grid and `"split"` both side by side. |
+| `mode` | `"wiring"` | In the workspace while editing, `"wiring"` shows the ReactFlow canvas and `"dashboard"` shows the tile grid. |
+| `split` | `False` | Set `mode="dashboard", split=True` to show the canvas and tile grid side by side on wide screens. |
 | `editable` | `True` | When `False` the side panel is hidden and the grid is locked, giving a pure dashboard view. |
 | `preview` | `False` | Locks the grid without leaving edit mode, to see the dashboard as an end user does. |
 
 So a read-only dashboard viewer is just:
 
 ```python
-FlowDash(components, store="assets.db", dashboard="Sales Overview", editable=False)
+FlowDash(components, store=store, dashboard="Sales Overview", editable=False)
 ```
 
 Passing `dashboard=` at construction loads it immediately, either as a
@@ -193,7 +197,7 @@ status dot, its ports labelled with their types (required inputs are marked
 with `*`) and a one-line summary of its current value, such as the rows and
 columns of a DataFrame or a widget's selection. The component itself is only
 rendered in the tile grid. Selecting a card opens it in the inspector on the
-right, the sidecar shared by the *Dataflow*, *Split* and *Layout* tabs. Its
+right, shared by *Dataflow*, *Layout* and split view. Its
 *Settings*, *Spec*, *Data*, *Tile* and *History* tabs hold the config form (or
 your `config_editor`) and the inputs wired to it, the code panel, the data it
 currently outputs, how its tile is shown on the dashboard and, for a node the
@@ -204,10 +208,11 @@ the dashboard and lists its issues. The status bar under the canvas counts the
 components, connections and issues; clicking the issue count selects the
 first component with one. The canvas follows the page's light or dark theme.
 
-Set `read_only=True` to refuse saves while still letting the user rearrange the
-canvas; `save` then raises `RuntimeError`. This is the seam for your own
-authorization logic, and it is exactly what `FlowDashApp` uses to enforce
-per-dashboard permissions.
+Set `read_only=True` for someone who may only view the dashboard: the editor
+refuses the Edit action, ignores changes sent from the page (wiring, configs, code,
+adding, importing or clearing components) and Download, and `save` raises
+`RuntimeError`. This is the seam for your own authorization logic, and it is
+exactly what `FlowDashApp` uses to enforce per-dashboard permissions.
 
 ---
 
@@ -217,7 +222,7 @@ On the wiring canvas, clicking a port opens a popup with the value it currently 
 
 ```python
 editor = FlowDash(
-    components, store="assets.db", dashboard="Sales Overview", editable=False, inspect_outputs=True
+    components, store=store, dashboard="Sales Overview", editable=False, inspect_outputs=True
 )
 ```
 
@@ -265,18 +270,43 @@ The hook is called once per output port while the sheet is built, on the live co
 
 ---
 
-## Fitting it into your own layout
+## Labelling columns
 
-The dashboard bar runs across the top of the editor. In view mode (`editable=False`) it shows the dashboard title, its health, the *Dashboard*/*Report* switch, *Ask*, *Edit* (unless the editor is `read_only`), *Refresh* with the auto-refresh period, full screen and a menu with *Download*, *Download as YAML* and *Settings*. In edit mode it shows the title with the save state (*Unsaved changes*, *Saved 16:24* or *Read-only*), the same *Dashboard*/*Report* switch, the *Dataflow*/*Layout*/*Split* tabs that switch `mode`, *Settings*, a menu with *Download*, *Download as YAML*, *Import file* (JSON or YAML) and *Clear canvas*, and *Discard* (reloads the saved dashboard after asking), *Save* (enabled while there are unsaved changes) and *Done*, which returns to view mode and asks first when there are unsaved changes. Hide the bar with `toolbar=False`, leaving only the component palette, or extend it with your own controls through `toolbar_extra`, which places them in the bar's actions in both modes. Small text buttons match the built-in actions:
+The built-in views show a column under its name unless their spec gives it a
+title. Set `column_labels` to a callable taking a column name and returning the
+words to show instead, or None to keep the name, for example from your data
+catalog's descriptions. A table uses the label as the column's header and a
+chart as its axis, legend and tooltip title; the labels are applied when the
+view draws and never saved in its spec, so changing `column_labels` redraws
+the views with the new labels.
 
 ```python
-import panel_material_ui as pmui
+editor = FlowDash(components, column_labels={"cap_mw": "Capacity (MW)"}.get)
+```
 
-share = pmui.Button(label="Share", icon="share", variant="text", size="small")
+## Fitting it into your own layout
+
+In view mode (`editable=False`), the dashboard bar shows the title, health,
+**Ask**, **Edit** (unless `read_only`), **Refresh** and **Full screen**.
+**More actions** includes **Download as file**, **Download as YAML** and
+**Settings** when your permissions allow them.
+
+In edit mode, use **Dataflow** or **Layout** to switch views, or **Show the
+dataflow beside** to see both. **More actions** includes **Import a file**
+(JSON or YAML) and **Clear canvas**. **Discard** reloads the saved dashboard
+and **Done** returns to view mode, asking before leaving unsaved changes.
+
+Hide the bar with `toolbar=False` or add controls to both modes with
+`toolbar_extra`. Small text buttons match the built-in actions:
+
+```python
+import panel as pn
+
+share = pn.ui.Button(label="Share", icon="share", variant="text", size="small")
 editor = FlowDash(components, toolbar_extra=[share])
 ```
 
-The *Split* tab (`mode="split"`) shows the canvas and the tile grid side by side with a draggable divider. Selecting a component on either side selects it on the other and in the inspector (clicking, dragging or resizing a tile whose node is out of view pans the canvas to it), and components added or removed on the canvas appear on the grid straight away. Tiles can be dragged, resized and hidden on the grid there as in the *Layout* tab, or sized from the inspector's *Tile* tab. The grid arranges the dashboard's main layout fitted to the pane, so what you arrange is the dashboard's own layout rather than one for a narrow screen. Collapsing a side with the divider's arrows switches to the tab of the side that is left. The browser remembers the pane sizes and whether the Split tab was last used, and the inspector folds to its strip where it would leave the two panes less than 980 px together; a dot on the strip shows that something is selected.
+Set `mode="dashboard", split=True` to show the canvas and the tile grid side by side with a draggable divider. Selecting a component on either side selects it on the other and in the inspector (clicking, dragging or resizing a tile whose node is out of view pans the canvas to it), and components added or removed on the canvas appear on the grid straight away. Tiles can be dragged, resized and hidden on the grid there as in the *Layout* tab, or sized from the inspector's *Tile* tab. The grid arranges the dashboard's main layout fitted to the pane, so what you arrange is the dashboard's own layout rather than one for a narrow screen. Collapsing a side with the divider's arrows switches to the tab of the side that is left. The browser remembers the pane sizes and [the view you choose for each dashboard](layout-and-sizing.md). Explicit `mode` and `split` settings take precedence. The inspector folds to its strip where it would leave the two panes less than 980 px together; a dot on the strip shows that something is selected.
 
 Components registered with `sidebar=True` are kept out of the tile grid and
 shown as controls above the tiles, or in a panel to their left with
@@ -289,7 +319,7 @@ editor = FlowDash(components, controls_bar=False)
 sidebar = pn.Column()
 editor.param.watch(lambda e: sidebar.param.update(objects=list(e.new)), "sidebar")
 
-pmui.Page(main=[editor], sidebar=[sidebar]).servable()
+pn.ui.Page(main=[editor], sidebar=[sidebar]).servable()
 ```
 
 In full screen the editor fills the screen with the tiles and the controls bar
@@ -320,7 +350,7 @@ from panel_flowdash.util import page_dialog
 
 def app():
     editor = FlowDash(components, include_page_dialog=False)
-    return pmui.Page(main=[editor, page_dialog()])
+    return pn.ui.Page(main=[editor, page_dialog()])
 ```
 
 The dialog belongs to the session that is current when the editor is built, so construct `FlowDash` inside the function Panel calls per session, not at import time.
@@ -330,14 +360,15 @@ The dialog belongs to the session that is current when the editor is built, so c
 `FlowDashApp` lays out the page itself, so an app that wraps it has nowhere to put a `Dialog` of its own: in the page header, which Material UI recolors for its own palette in most navigation layouts, it would not match the page. Append it to `FlowDashApp.overlay` instead, a layout placed beside the main content of every page (dashboards, Browse, Ask, admin and your own sections) in the page's palette, so the dialog opens over the page and follows the light and dark theme:
 
 ```python
-import panel_material_ui as pmui
+import panel as pn
 
+from panel_flowdash import AssetStore
 from panel_flowdash.app import FlowDashApp
 
 
 def app():
-    flowdash = FlowDashApp(project_dir="my_project")
-    about = pmui.Dialog("Built by the data team.", title="About", open=False)
+    flowdash = FlowDashApp(project_dir="my_project", store=AssetStore("my_project/assets.db"))
+    about = pn.ui.Dialog("Built by the data team.", title="About", open=False)
     flowdash.overlay.append(about)
     return flowdash
 ```
@@ -369,6 +400,10 @@ editor counterpart of `page_options`:
 ```python
 from panel_flowdash import AssetStore
 from panel_flowdash.app import FlowDashApp
+
+def summarize(value):
+    return type(value).__name__
+
 
 app = FlowDashApp(
     project_dir="my_project",

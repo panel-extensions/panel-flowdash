@@ -7,6 +7,8 @@ from dataclasses import dataclass
 
 import yaml
 
+from panel_flowdash import web_tables
+
 _Doc = dict[str, t.Any]
 
 
@@ -52,7 +54,12 @@ def _edge_key(edge: dict) -> str:
 
 
 def _mapping_changes(
-    old: dict, new: dict, path: tuple[str, ...], describe: t.Callable[[str], str]
+    old: dict,
+    new: dict,
+    path: tuple[str, ...],
+    describe: t.Callable[[str], str],
+    *,
+    web_table: bool = False,
 ) -> list[DashboardChange]:
     changes = []
     for key in [*old, *(k for k in new if k not in old)]:
@@ -61,6 +68,9 @@ def _mapping_changes(
             continue
         if key not in new:
             op, label = "remove", f"{describe(key)} removed"
+        elif web_table and key == "snapshot":
+            op = "change" if key in old else "add"
+            label = f"{describe(key)} changed"
         elif key not in old:
             op, label = "add", f"{describe(key)} set to {_short(after)}"
         else:
@@ -129,11 +139,22 @@ def dashboard_changes(old: str | _Doc | None, new: str | _Doc | None) -> list[Da
                     node.get("component"),
                 )
             )
+        if (previous.get("description") or "") != (node.get("description") or ""):
+            changes.append(
+                DashboardChange(
+                    "change",
+                    ("nodes", name, "description"),
+                    f"{name}: description changed",
+                    previous.get("description"),
+                    node.get("description"),
+                )
+            )
         changes += _mapping_changes(
             previous.get("config") or {},
             node.get("config") or {},
             ("nodes", name, "config"),
             lambda key, name=name: f"{name}: {key}",
+            web_table=web_tables.COMPONENT in (previous.get("component"), node.get("component")),
         )
         changes += _mapping_changes(
             previous.get("inputs") or {},
@@ -201,16 +222,14 @@ def dashboard_changes(old: str | _Doc | None, new: str | _Doc | None) -> list[Da
         ("settings",),
         lambda key: f"Setting {key}",
     )
-    if (before.get("filters") or []) != (after.get("filters") or []):
-        changes.append(
-            DashboardChange(
-                "change",
-                ("filters",),
-                "Filters changed",
-                before.get("filters"),
-                after.get("filters"),
+    for key, label in (
+        ("filters", "Filters changed"),
+        ("selections", "Linked selections changed"),
+    ):
+        if (before.get(key) or []) != (after.get(key) or []):
+            changes.append(
+                DashboardChange("change", (key,), label, before.get(key), after.get(key))
             )
-        )
     if before.get("report") != after.get("report"):
         changes.append(
             DashboardChange(

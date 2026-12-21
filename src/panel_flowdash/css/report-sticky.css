@@ -1,0 +1,6 @@
+:host {
+  position: sticky;
+  top: 32px;
+  max-height: calc(100cqh - 64px);
+  overflow-y: auto;
+}

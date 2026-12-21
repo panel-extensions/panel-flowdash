@@ -1,6 +1,5 @@
 """A smoke test through the redesigned app: launcher, view, edit and back."""
 
-import re
 from urllib.parse import urlparse
 
 import pytest
@@ -11,9 +10,9 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import AssetEdge
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
-from tests.test_editor import CHART, COMPONENTS, SHOUTER
+from tests._helpers.components import CHART, COMPONENTS, SHOUTER
 
-from .util import DASHBOARD_LOAD_TIMEOUT
+from .util import DASHBOARD_LOAD_TIMEOUT, edit_button
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -44,7 +43,9 @@ def test_launcher_view_edit_and_back(page):
             registry=normalize_components(COMPONENTS), store=store, notifications=False
         )
 
-    serve_component(page, {"/": factory, "/components": factory, "/asset/[^/]+": factory})
+    # Wide enough for the crumbs before the dashboard's switcher, which give way below xl.
+    page.set_viewport_size({"width": 1600, "height": 900})
+    serve_component(page, factory, subpaths=True)
 
     card = page.locator(".flowdash-dashboard-card")
     expect(card).to_have_count(1)
@@ -56,19 +57,18 @@ def test_launcher_view_edit_and_back(page):
     page.get_by_role("button", name="Edit").click()
     page.get_by_role("button", name="Done").wait_for()
     wait_until(lambda: page.url.endswith("?edit=true"), page)
-    expect(page.locator(".react-flow__node")).to_have_count(2)
-    page.get_by_role("button", name="Layout").click()
+    expect(page.get_by_role("button", name="Layout")).to_have_attribute("aria-pressed", "true")
     expect(page.locator(".react-flow__node")).to_have_count(0)
     expect(page.get_by_text("chart", exact=True)).to_be_visible()
-    page.get_by_role("button", name="Dataflow").click()
+    page.get_by_role("button", name="Dataflow", exact=True).click()
     expect(page.locator(".react-flow__node")).to_have_count(2)
 
     page.get_by_role("button", name="Done").click()
-    page.get_by_role("button", name="Refresh").wait_for()
+    edit_button(page).wait_for()
     wait_until(lambda: "edit=true" not in page.url, page)
     expect(page.get_by_text("chart", exact=True)).to_be_visible()
 
-    page.locator(".header").get_by_role("button", name=re.compile("^Browse$")).first.click()
-    wait_until(lambda: urlparse(page.url).path == "/", page)
+    page.locator(".header").get_by_role("link", name="Dashboards", exact=True).click()
+    wait_until(lambda: urlparse(page.url).path == "/dashboards", page)
     expect(page.locator(".flowdash-dashboard-card")).to_have_count(1)
     assert errors == []

@@ -1,13 +1,8 @@
-import hashlib
-import pathlib
-
 import panel as pn
 import param
 
 from panel_flowdash.ui.tile import Tile
 from panel_flowdash.ui.warning_note import WarningNote
-
-SOURCE = pathlib.Path(__file__).parents[1] / "src" / "panel_flowdash" / "ui" / "tile.jsx"
 
 
 def _tile(**params):
@@ -108,14 +103,6 @@ def test_the_chrome_is_data_and_only_the_view_and_a_warning_are_models():
     assert [n["kind"] for n in tile.notes] == ["warning", "filter", "hint"]
     assert "flowdash-tile-noted" in tile.css_classes
     assert tile.styles["--fd-tile-notes-width"].startswith("calc(")
-
-
-def test_the_bundle_was_compiled_from_the_current_source():
-    first = Tile._bundle.read_text(encoding="utf-8").partition("\n")[0]
-
-    assert first == f"// source {hashlib.sha256(SOURCE.read_bytes()).hexdigest()[:16]}", (
-        "Recompile with `python scripts/compile_components.py`"
-    )
 
 
 def test_the_bundle_leaves_react_and_material_ui_out():

@@ -7,45 +7,13 @@ import typing as t
 from collections.abc import Sequence
 
 import panel as pn
-import panel_material_ui as pmui
 from panel.util import edit_readonly
 
-KIT_CSS = """
-:host { min-width: 0; }
-.k { font-family: inherit; font-size: 0.875rem; line-height: 1.43; letter-spacing: 0.15px;
-  color: var(--mui-palette-text-primary); min-width: 0; }
-.k .main { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.k .mono { display: block; font-family: "Roboto Mono", ui-monospace, monospace; font-size: 0.75rem;
-  color: var(--mui-palette-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.k code { font-family: "Roboto Mono", ui-monospace, monospace; font-size: 0.8125rem; }
-.k .muted { color: var(--mui-palette-text-secondary); }
-.k .small { font-size: 0.75rem; letter-spacing: 0.4px; }
-.k .lock { display: inline-flex; align-items: center; gap: 3px; font-size: 0.75rem;
-  color: var(--mui-palette-text-secondary); letter-spacing: 0.4px; white-space: nowrap; }
-.k svg { width: 14px; height: 14px; fill: currentColor; flex: 0 0 auto; }
-.k .chip { display: inline-block; padding: 1px 7px; margin: 1px 4px 1px 0; border-radius: 10px;
-  font-size: 0.75rem; line-height: 1.5; letter-spacing: 0.3px; white-space: nowrap;
-  background: rgba(var(--mui-palette-text-primaryChannel) / 0.08);
-  color: var(--mui-palette-text-primary); }
-.k .chip.outlined { background: transparent; border: 1px solid var(--mui-palette-divider); }
-.k .chip.success { background: rgba(var(--mui-palette-success-mainChannel) / 0.14);
-  color: var(--mui-palette-success-dark, #1b5e20); }
-.k .chip.error { background: rgba(var(--mui-palette-error-mainChannel) / 0.12);
-  color: var(--mui-palette-error-main, #d32f2f); }
-.k .chip.warning { background: rgba(var(--mui-palette-warning-mainChannel) / 0.14);
-  color: var(--mui-palette-warning-dark, #e65100); }
-.k .chip.primary { background: rgba(var(--mui-palette-primary-mainChannel) / 0.12);
-  color: var(--mui-palette-primary-text, var(--mui-palette-primary-main)); }
-.k .spend { display: flex; justify-content: space-between; gap: 8px; font-size: 0.75rem; }
-.k .bar { height: 4px; border-radius: 2px; margin-top: 4px;
-  background: rgba(var(--mui-palette-text-primaryChannel) / 0.12); overflow: hidden; }
-.k .bar i { display: block; height: 100%; background: var(--mui-palette-primary-main); }
-.k .bar i.warning { background: var(--mui-palette-warning-main); }
-.k .bar i.error { background: var(--mui-palette-error-main); }
-.k .error-text { color: var(--mui-palette-error-main, #d32f2f); }
-:host-context(.dark) .k .chip.success, :host-context([data-mui-color-scheme="dark"]) .k .chip.success {
-  color: var(--mui-palette-success-light, #81c784); }
-"""
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
+from panel_flowdash.ui.text import text_typography
+from panel_flowdash.ui.tokens import MUI_SPACING_UNIT, SURFACE_CARD, m
+
+KIT_CSS = AssetSheet("admin-kit")
 
 HEADING_SX = {
     "color": "text.secondary",
@@ -81,7 +49,10 @@ def esc(value: t.Any) -> str:
 
 
 def chip(text: str, tone: str = "") -> str:
-    """Return a small chip; *tone* is ``success``, ``error``, ``warning``, ``primary`` or ``outlined``."""
+    """Return a small chip's HTML; *tone* is ``success``, ``error``, ``warning``, ``primary`` or ``outlined``.
+
+    For a chip widget in one of FlowDash's roles, see :func:`panel_flowdash.ui.chip`.
+    """
     return f'<span class="chip {tone}">{esc(text)}</span>'
 
 
@@ -95,18 +66,37 @@ def cell(markup: str, **params) -> pn.pane.HTML:
     params.setdefault("margin", 0)
     params.setdefault("sizing_mode", "stretch_width")
     stylesheets = [KIT_CSS, *params.pop("stylesheets", [])]
-    return pn.pane.HTML(f'<div class="k">{markup}</div>', stylesheets=stylesheets, **params)
+    return AssetHTML(f'<div class="k">{markup}</div>', stylesheets=stylesheets, **params)
+
+
+# The inset of a control's visible part from its box: a small text button's inline
+# padding and a Switch's track. At a content edge the control is pulled out by it, so
+# a button's label lines up with the text above it and a switch's track ends on the
+# row's edge. Without a minimum width a short label ("Test", "Set up") would also
+# stay centred in MUI's 64 px box.
+EDGE_INSET = MUI_SPACING_UNIT
+EDGE_BUTTON_SX = {"minWidth": 0, "px": f"{EDGE_INSET}px"}
+
+
+def toolbar(*objects, **params) -> pn.Row:
+    """Return a row of *objects* centred on one line, wrapping when it runs out of room."""
+    styles = {"align-items": "center", "flex-wrap": "wrap", **params.pop("styles", {})}
+    params.setdefault("margin", 0)
+    params.setdefault("sizing_mode", "stretch_width")
+    # Panel otherwise infers min_width as the sum of the children's widths, which stops flex-wrap from wrapping.
+    params.setdefault("min_width", 0)
+    stylesheets = [stylesheet("admin-center"), *params.pop("stylesheets", [])]
+    return pn.Row(*objects, styles=styles, stylesheets=stylesheets, **params)
 
 
 def heading(text: str, *aside, margin=(24, 0, 8, 0)) -> pn.Row:
     """Return a section heading in overline style, with *aside* on the right."""
-    return pn.Row(
-        pmui.Typography(text, variant="overline", sx=HEADING_SX, margin=0),
+    return toolbar(
+        text_typography(text, variant="overline", sx=HEADING_SX, margin=0),
         pn.layout.HSpacer(),
         *aside,
         margin=margin,
-        sizing_mode="stretch_width",
-        styles={"align-items": "center", "gap": "12px", "flex-wrap": "wrap"},
+        styles={"gap": "12px"},
     )
 
 
@@ -166,7 +156,7 @@ class Table(pn.viewable.Viewer):
         header = pn.Row(
             *(
                 _sized(
-                    pmui.Typography(title, sx=_HEADER_SX, margin=0)
+                    text_typography(title, sx=_HEADER_SX, margin=0)
                     if isinstance(title, str)
                     else title,
                     width,
@@ -187,13 +177,13 @@ class Table(pn.viewable.Viewer):
             css_classes=["flowdash-admin-table-body"],
         )
         parts = [p for p in (toolbar, body, footer) if p is not None]
-        self._layout = pmui.Paper(
+        self._layout = pn.ui.Paper(
             *parts,
             variant="outlined",
             margin=0,
             sizing_mode="stretch_width",
             css_classes=["flowdash-admin-table", *css_classes],
-            sx={"overflow": "hidden"},
+            sx={"overflow": "hidden", "bgcolor": SURFACE_CARD},
         )
 
     def _min_width(self) -> int:
@@ -223,9 +213,7 @@ class Table(pn.viewable.Viewer):
     def set_rows(self, rows: Sequence[tuple[str, Sequence[t.Any]]]):
         """Show *rows*, each a key (its CSS class suffix) and its cells."""
         if not rows:
-            self._rows[:] = [
-                cell(f'<span class="muted">{esc(self._empty)}</span>', margin=(14, 12))
-            ]
+            self._rows[:] = [cell(f'<span class="muted">{esc(self._empty)}</span>', margin=m(4))]
             return
         self._rows[:] = [
             pn.Row(
@@ -250,15 +238,13 @@ def _css(key: str) -> str:
     return "".join(c if c.isalnum() else "-" for c in key).strip("-").lower()
 
 
-def caption(text: str, **params) -> pmui.Typography:
-    """Return secondary caption text."""
+CAPTION_SX = {"color": "text.secondary", "letterSpacing": "0.25px"}
+
+
+def caption(text: str, **params) -> pn.ui.Typography:
+    """Return secondary caption text, shown as typed."""
     params.setdefault("margin", 0)
-    return pmui.Typography(
-        text,
-        variant="caption",
-        sx={"color": "text.secondary", "letterSpacing": "0.25px"},
-        **params,
-    )
+    return text_typography(text, variant="caption", sx=CAPTION_SX, **params)
 
 
 def clear_text(widget) -> None:

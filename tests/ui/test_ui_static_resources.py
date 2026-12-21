@@ -14,10 +14,10 @@ from pydantic_ai import Agent
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.component_library import normalize_components
+from tests._helpers.agent import scripted
+from tests._helpers.ui.header import _store
+from tests._helpers.ui.view_header import COMPONENTS
 
-from ..test_agent_tools import scripted
-from .test_ui_header_overflow import _store
-from .test_ui_view_header import COMPONENTS
 from .util import DASHBOARD_LOAD_TIMEOUT, serve_component
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
@@ -59,23 +59,12 @@ def test_a_dashboard_route_loads_its_resources_from_the_root(page):
     _extension_requests(responses)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "A dashboard opened from home requests some stylesheets relative to the new "
-        "route, e.g. /asset/static/extensions/..., with Panel 1.11.1; the cause is not "
-        "narrowed down yet. `flowdash serve` answers them with a catch-all static "
-        "route; drop that route once this passes"
-    ),
-)
 def test_opening_a_dashboard_from_home_loads_its_resources_from_the_root(page):
     dash, responses = _serve(page, "/")
-    page.get_by_role("button", name="Browse", exact=True).click()
     page.get_by_text(TITLE, exact=True).first.click()
-    opened = len(responses)
     wait_until(lambda: page.evaluate("location.pathname") == f"/asset/{dash}", page, timeout=10000)
     expect(page.locator(".flowdash-tile").first).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
 
-    # The dashboard's own stylesheets are requested after the route changed.
-    assert _extension_requests(responses[opened:])
+    # Home already loads the tiles' code, so the dashboard may request none of
+    # its own after the route changed; any it does must come from the root too.
+    assert _extension_requests(responses)

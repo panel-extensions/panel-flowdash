@@ -7,7 +7,6 @@ import typing as t
 from pathlib import Path
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -20,13 +19,17 @@ from panel_flowdash.admin import (
 from panel_flowdash.admin.assets import ASSETS, OLD_SECTION_NAMES
 from panel_flowdash.admin.audit import AUDIT
 from panel_flowdash.admin.feedback import FEEDBACK
-from panel_flowdash.admin.form import SettingsForm, using_app
+from panel_flowdash.admin.form import NOT_ADMIN, SettingsForm, using_app
+from panel_flowdash.admin.schedules import SCHEDULES
 from panel_flowdash.admin.sections import BUILTIN_SECTIONS
 from panel_flowdash.admin.sources import SOURCES
 from panel_flowdash.admin.transfer import TRANSFER
 from panel_flowdash.admin.wizard import SETUP_SECTION
-from panel_flowdash.project import Project, ProjectSection, sections
-from panel_flowdash.ui.text import alert_pane, escape_markdown
+from panel_flowdash.project import Problem, Project, ProjectSection, sections
+from panel_flowdash.sidebar import SECTION_NAV_CLASS
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
+from panel_flowdash.ui.text import alert_pane, escape_markdown, text_typography
+from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, m, page_column
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
@@ -36,35 +39,18 @@ logger = logging.getLogger(__name__)
 
 ADMIN_ROUTE = "/admin"
 
-# Below this width the section list gives way to a select above the section.
-NARROW_WIDTH = 1100
-
-_HIDE_WHEN_NARROW = (
-    f"@media (max-width: {NARROW_WIDTH - 0.05}px) {{ :host {{ display: none !important; }} }}"
-)
-_HIDE_WHEN_WIDE = (
-    f"@media (min-width: {NARROW_WIDTH}px) {{ :host {{ display: none !important; }} }}"
-)
-
-# On a phone the section gets narrower margins.
-PHONE_WIDTH = 600
-_CONTENT_CSS = (
-    f"@media (max-width: {PHONE_WIDTH - 0.05}px) "
-    "{ :host { padding: 16px 16px 32px 16px !important; } }"
-)
-
 _NAV_SX = {
     "py": 0,
     "& .MuiListItemButton-root": {
-        "pl": "21px",
+        "pl": 3,
         "pr": 2,
-        "py": 0.75,
-        "borderLeft": "3px solid transparent",
+        "py": 1,
     },
     "& .MuiListItemIcon-root": {"minWidth": "34px"},
-    "& .MuiListItemText-primary": {"fontSize": "0.9375rem", "letterSpacing": "0.15px"},
+    "& .MuiListItemText-primary": {"fontSize": "0.875rem", "letterSpacing": "0.15px"},
+    # An inset shadow marks the selected item, so its text keeps the 24 px inset.
     "& .MuiListItemButton-root.Mui-selected": {
-        "borderLeftColor": "primary.main",
+        "boxShadow": "inset 3px 0 0 var(--mui-palette-primary-main)",
         "bgcolor": "rgba(var(--mui-palette-primary-mainChannel) / 0.12)",
     },
     "& .MuiListItemButton-root.Mui-selected .MuiListItemText-primary": {"fontWeight": 500},
@@ -75,13 +61,6 @@ _NAV_SX = {
 
 _GROUP_SX = {"color": "text.secondary", "fontSize": "0.8125rem", "letterSpacing": "0.4px"}
 
-_STATUS_CSS = """
-:host { align-self: flex-start; }
-.status { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8125rem;
-  letter-spacing: 0.25px; color: var(--mui-palette-text-secondary); white-space: nowrap; }
-.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--mui-palette-warning-main, #ed6c02); }
-.status svg { width: 16px; height: 16px; fill: var(--mui-palette-success-main, #2e7d32); }
-"""
 
 _SAVED_ICON = (
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 '
@@ -92,12 +71,13 @@ _SAVED_ICON = (
 def admin_sections() -> list[ProjectSection]:
     """Return the sections with a settings view: the built-in ones first, then by group and title.
 
-    Assets, Audit, Feedback, Sources and Export and import, which work on the
-    asset store, the audit log, the app's source registry and the whole
-    project rather than the project file, are listed with them.
+    Assets, Audit, Feedback, Schedules, Sources and Export and import, which
+    work on the asset store, the audit log, the schedules, the app's source
+    registry and the whole project rather than the project file, are listed
+    with them.
     """
     registered = [s for s in sections().values() if s.settings_view is not None]
-    registered.extend([ASSETS, AUDIT, FEEDBACK, SOURCES, TRANSFER])
+    registered.extend([ASSETS, AUDIT, FEEDBACK, SCHEDULES, SOURCES, TRANSFER])
     builtin = [s for name in BUILTIN_SECTIONS for s in registered if s.name == name]
     others = sorted(
         (s for s in registered if s.name not in BUILTIN_SECTIONS),
@@ -112,7 +92,9 @@ class AdminPage(Viewer):
     It lists every registered project file section that has a
     ``settings_view`` and shows the selected one. A section whose view is a
     `SettingsForm` gets the page's Save and Discard and the unsaved-changes
-    dot; any other view is shown as it is and saves on its own.
+    dot; any other view is shown as it is and saves on its own. With
+    *authorize*, asked before a section is built or shown, a section is
+    only shown while it returns True.
     """
 
     dirty = param.Boolean(default=False, doc="Whether a section has unsaved changes.")
@@ -126,10 +108,12 @@ class AdminPage(Viewer):
         *,
         on_select: t.Callable[[str], None] | None = None,
         on_saved: t.Callable[[str], None] | None = None,
+        authorize: t.Callable[[], bool] | None = None,
         **params,
     ):
         super().__init__(**params)
         self._app = app
+        self._authorize = authorize
         self.project = project
         self._on_select = on_select
         self._on_saved = on_saved
@@ -140,22 +124,30 @@ class AdminPage(Viewer):
         self._views: dict[str, t.Any] = {}
         self._saved: set[str] = set()
 
-        self._title = pmui.Typography(
+        self._title = pn.ui.Typography(
             "",
             variant="h5",
             margin=0,
-            sx={"fontWeight": 400, "fontSize": "1.625rem", "lineHeight": 1.3, "letterSpacing": 0},
+            sx={
+                "fontWeight": 400,
+                "fontSize": "var(--fd-title-lg, 1.75rem)",
+                "lineHeight": "var(--fd-title-lg-line, 36px)",
+                "letterSpacing": 0,
+            },
         )
-        self._description = pmui.Typography(
+        self._description = pn.ui.Typography(
             "",
             variant="body2",
-            margin=(6, 0, 0, 0),
-            sx={"color": "text.secondary", "maxWidth": "720px", "letterSpacing": "0.25px"},
+            margin=m(t=3),
+            sx={"color": "text.secondary", "letterSpacing": "0.25px"},
         )
-        self._status = pn.pane.HTML(
-            "", margin=(10, 8, 0, 0), stylesheets=[_STATUS_CSS], styles={"flex": "0 0 auto"}
+        self._status = AssetHTML(
+            "",
+            margin=m(t=4, r=3),
+            stylesheets=[AssetSheet("admin-status")],
+            styles={"flex": "0 0 auto"},
         )
-        self._discard_button = pmui.Button(
+        self._discard_button = pn.ui.Button(
             label="Discard",
             variant="outlined",
             color="default",
@@ -163,7 +155,7 @@ class AdminPage(Viewer):
             disabled=True,
             styles={"flex": "0 0 auto"},
         )
-        self._save_button = pmui.Button(
+        self._save_button = pn.ui.Button(
             label="Save",
             icon="save",
             variant="contained",
@@ -171,7 +163,7 @@ class AdminPage(Viewer):
             disabled=True,
             styles={"flex": "0 0 auto"},
         )
-        self._wizard_button = pmui.Button(
+        self._wizard_button = pn.ui.Button(
             label="Setup wizard",
             icon="auto_fix_high",
             variant="text",
@@ -181,53 +173,59 @@ class AdminPage(Viewer):
             css_classes=["flowdash-admin-wizard-button"],
         )
         self._wizard_button.on_click(lambda _event: self.select(SETUP_SECTION))
+        # Actions a section view offers in the header, e.g. Users' "Invite people".
+        self._section_actions = pn.Row(margin=0, styles={"gap": "8px"})
         self._discard_button.on_click(lambda _event: self.discard())
         self._save_button.on_click(lambda _event: self.save())
-        self._narrow_select = pmui.Select(
-            options={s.label: s.name for s in self._sections.values()},
-            label="Section",
-            width=240,
-            margin=(0, 0, 16, 0),
-            stylesheets=[_HIDE_WHEN_WIDE],
-        )
-        self._narrow_select.param.watch(self._on_narrow_select, "value")
         header = pn.Row(
             pn.Column(
                 self._title,
                 self._description,
                 margin=0,
                 sizing_mode="stretch_width",
+                min_width=0,
                 styles={"min-width": "0", "flex": "1 1 240px"},
             ),
             pn.Row(
+                self._section_actions,
                 self._wizard_button,
                 self._status,
                 self._discard_button,
                 self._save_button,
                 margin=0,
-                styles={"align-items": "flex-start", "gap": "8px", "margin-left": "auto"},
+                min_width=0,
+                styles={
+                    "align-items": "flex-start",
+                    "gap": "8px",
+                    "margin-left": "auto",
+                    "flex-wrap": "wrap",
+                    "justify-content": "flex-end",
+                    "max-width": "100%",
+                },
             ),
             sizing_mode="stretch_width",
+            min_width=0,
             margin=(0, 0, 8, 0),
             styles={"align-items": "flex-start", "gap": "8px", "flex-wrap": "wrap"},
         )
-        self._body = pn.Column(sizing_mode="stretch_width", margin=0)
+        self._body = pn.Column(sizing_mode="stretch_width", min_width=0, margin=0)
         self._content = pn.Column(
-            self._narrow_select,
             header,
             self._body,
             sizing_mode="stretch_width",
+            min_width=0,
             margin=0,
-            styles={"padding": "24px 32px 48px 32px", "min-width": "0", "flex": "1 1 auto"},
-            stylesheets=[_CONTENT_CSS],
-            css_classes=["flowdash-admin-content"],
+            styles=self._content_styles("reading"),
+            stylesheets=[stylesheet("admin-content")],
+            css_classes=["flowdash-admin-content", PAGE_COLUMN_CLASS],
         )
-        self._menus: dict[str, pmui.MenuList] = {}
+        self._menus: dict[str, pn.ui.MenuList] = {}
         self._nav = self._build_nav()
         self._layout = pn.Row(
             self._nav,
             self._content,
             sizing_mode="stretch_both",
+            min_width=0,
             margin=0,
             styles={"min-height": "100%", "min-width": "0", "align-items": "stretch"},
             css_classes=["flowdash-admin"],
@@ -254,15 +252,27 @@ class AdminPage(Viewer):
             return f"Signed in as {identity.user} · {', '.join(groups)}"
         return f"Signed in as {identity.user}"
 
-    def _build_nav(self):
+    def _groups(self) -> dict[str, list[ProjectSection]]:
+        """Return the sections listed, by group in the nav's order."""
         groups: dict[str, list[ProjectSection]] = {}
         for section in self._sections.values():
             groups.setdefault(section.group or "Extensions", []).append(section)
         order = {"App": 0, "Extensions": 2}
-        groups = dict(sorted(groups.items(), key=lambda item: (order.get(item[0], 1), item[0])))
+        return dict(sorted(groups.items(), key=lambda item: (order.get(item[0], 1), item[0])))
+
+    def nav_entries(self) -> list[tuple[str, str, str, str]]:
+        """Return ``(group, name, label, icon)`` for each section, in the nav's order."""
+        return [
+            (group, s.name, s.label, s.icon or "settings")
+            for group, members in self._groups().items()
+            for s in members
+        ]
+
+    def _build_nav(self):
+        groups = self._groups()
         items: list = [
-            pmui.Typography("Admin", variant="h6", margin=(20, 24, 0, 24), sx={"fontWeight": 400}),
-            pmui.Typography(
+            pn.ui.Typography("Admin", variant="h6", margin=m(t=6, x=6), sx={"fontWeight": 400}),
+            text_typography(
                 self._signed_in(),
                 variant="caption",
                 margin=(2, 24, 16, 24),
@@ -271,9 +281,9 @@ class AdminPage(Viewer):
         ]
         for group, members in groups.items():
             items.append(
-                pmui.Typography(group, variant="body2", margin=(8, 24, 4, 24), sx=_GROUP_SX)
+                text_typography(group, variant="body2", margin=(8, 24, 4, 24), sx=_GROUP_SX)
             )
-            menu = pmui.MenuList(
+            menu = pn.ui.MenuList(
                 items=[
                     {"label": s.label, "icon": s.icon or "settings", "name": s.name}
                     for s in members
@@ -291,7 +301,7 @@ class AdminPage(Viewer):
         path = str(Path(self.project.path).resolve()) if self.project.path else None
         where = f"Saved in {path}. " if path else "Not saved to a file. "
         items.append(
-            pmui.Typography(
+            text_typography(
                 f"Settings saved here apply to everyone. {where}"
                 "Values set in code are shown locked.",
                 variant="caption",
@@ -320,8 +330,8 @@ class AdminPage(Viewer):
                 "border-right": "1px solid var(--mui-palette-divider)",
                 "min-height": "calc(100vh - 56px)",
             },
-            stylesheets=[_HIDE_WHEN_NARROW],
-            css_classes=["flowdash-admin-nav"],
+            stylesheets=[stylesheet("hide-below-lg")],
+            css_classes=["flowdash-admin-nav", SECTION_NAV_CLASS],
         )
 
     def _on_menu(self, event):
@@ -332,10 +342,6 @@ class AdminPage(Viewer):
         name = item.get("name")
         if name and name != self.section:
             self.select(name)
-
-    def _on_narrow_select(self, event):
-        if event.new and event.new != self.section:
-            self.select(event.new)
 
     def select(self, name: str):
         """Show section *name*, through the app's routing when it has one."""
@@ -353,8 +359,20 @@ class AdminPage(Viewer):
     # The section shown
     # ------------------------------------------------------------------
 
+    def _authorized(self) -> bool:
+        return self._authorize is None or bool(self._authorize())
+
     def view(self, name: str):
-        """Return the settings view of section *name*, building it the first time."""
+        """Return the settings view of section *name*, building it the first time.
+
+        Raises :class:`PermissionError` once the admin rights were taken away,
+        for a section built already too.
+        """
+        if not self._authorized():
+            raise PermissionError("Admin rights are needed to see the settings.")
+        return self._section_view(name)
+
+    def _section_view(self, name: str):
         if name not in self._views:
             section = self._sections[name]
             try:
@@ -379,14 +397,24 @@ class AdminPage(Viewer):
             name = next(iter(self._sections), None)
             if name is None:
                 return
+        if not self._authorized():
+            # Admin rights taken away: no section is built or shown again.
+            self._body[:] = []
+            self._section_actions[:] = []
+            return
         section = self._sections[name]
-        view = self.view(name)
+        view = self._section_view(name)
         with pn.io.hold():
             self.section = name
-            self._title.object = section.label
-            self._description.object = section.description
+            self._title.object = escape_markdown(section.label)
+            self._description.object = escape_markdown(section.description)
             self._description.visible = bool(section.description)
             self._body[:] = [view]
+            self._section_actions[:] = list(getattr(view, "header_actions", None) or [])
+            # Forms read as a column; tables and the other views get the wide one.
+            self._content.styles = self._content_styles(
+                "reading" if isinstance(view, SettingsForm) else "wide"
+            )
             # Setup can be run again from General, e.g. after skipping it.
             self._wizard_button.visible = name == "general" and self._on_select is not None
             for menu in self._menus.values():
@@ -396,9 +424,17 @@ class AdminPage(Viewer):
                 active = None if index is None else (index,)
                 if menu.active != active:
                     menu.active = active
-            if self._narrow_select.value != name:
-                self._narrow_select.value = name
             self._sync_actions()
+
+    @staticmethod
+    def _content_styles(width: str) -> dict[str, str]:
+        return {
+            **page_column(width),
+            "padding-top": "24px",
+            "padding-bottom": "48px",
+            "min-width": "0",
+            "flex": "1 1 auto",
+        }
 
     def _form(self) -> SettingsForm | None:
         view = self._views.get(self.section) if self.section else None
@@ -442,6 +478,10 @@ class AdminPage(Viewer):
         view = self._views.get(name) if name else None
         if not isinstance(view, SettingsForm):
             return True
+        if not self._authorized():
+            view.show_problems([Problem(NOT_ADMIN)])
+            self._sync_actions()
+            return False
         if not view.save():
             self._sync_actions()
             return False

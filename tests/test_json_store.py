@@ -13,6 +13,7 @@ import pytest
 
 from panel_flowdash.asset_store import (
     DASHBOARD_KIND,
+    AssetConflictError,
     AssetItem,
     AssetModel,
     AssetStoreError,
@@ -56,6 +57,17 @@ class TestFiles:
         assert "Café" in text
         assert AssetModel.from_dict(json.loads(text)) == model
         assert _dashboard_files(tmp_path) == ["d1.json"]
+
+    def test_direct_save_cannot_replace_a_recreated_dashboard(self, tmp_path):
+        store = JSONFolderAssetStore(tmp_path)
+        stale = store.create_asset("ana", "Sales")
+        store.delete_asset("ana", stale.asset_id)
+        replacement = store.create_asset("ana", "Sales")
+        assert (stale.asset_id, stale.revision) == (replacement.asset_id, replacement.revision)
+        stale.title = "Old dashboard"
+        with pytest.raises(AssetConflictError):
+            store.save_asset(stale)
+        assert store.load_asset("ana", replacement.asset_id) == replacement
 
     def test_picks_up_files_added_outside_the_store(self, tmp_path):
         store = JSONFolderAssetStore(tmp_path)
@@ -130,6 +142,7 @@ class TestSettings:
             loaded = store.load_asset("u", "bad")
         assert [(d.asset_id, d.settings) for d in listed] == [("bad", {})]
         assert loaded.settings == {}
+        assert store.skipped() == []
         warnings = [r for r in caplog.records if "malformed settings" in r.getMessage()]
         assert len(warnings) == 1
 
@@ -204,6 +217,9 @@ class TestIds:
             assert store.list_assets("u") == []
             assert store.load_asset("u", "claimed") is None
         assert not caplog.records
+        [(path, reason)] = store.skipped()
+        assert path == tmp_path / "claimed.json"
+        assert "empty" in reason
 
     def test_a_stale_empty_file_is_reported_once(self, tmp_path, caplog, monkeypatch):
         import panel_flowdash.json_store as json_store
@@ -219,6 +235,7 @@ class TestIds:
                 assert store.list_assets("u") == []
         assert len(caplog.records) == 1
         assert "orphan" in caplog.text
+        assert store.skipped() == [(tmp_path / "orphan.json", caplog.messages[0])]
 
     def test_save_refuses_to_replace_another_users_dashboard(self, tmp_path):
         store = JSONFolderAssetStore(tmp_path)
@@ -252,7 +269,24 @@ class TestBadFiles:
         with caplog.at_level(logging.WARNING, logger="panel_flowdash.json_store"):
             for _ in range(3):
                 assert [m.asset_id for m in store.list_assets("u")] == ["ok"]
-        assert sorted(r.args[0].name for r in caplog.records) == ["broken.json", "partial.json"]
+        skipped = dict(store.skipped())
+        assert set(skipped) == {tmp_path / "broken.json", tmp_path / "partial.json"}
+        assert all(f"{path}: malformed" in reason for path, reason in skipped.items())
+        assert sorted(skipped.values()) == sorted(caplog.messages)
+
+    def test_a_skipped_file_logs_why_rather_than_a_dropped_section(self, tmp_path, caplog):
+        fields = AssetModel(asset_id="bad", user_id="u", title="T").to_dict()
+        del fields["title"]
+        fields["settings"] = [1]
+        (tmp_path / "bad.json").write_text(json.dumps(fields))
+        store = JSONFolderAssetStore(tmp_path)
+
+        with caplog.at_level(logging.WARNING, logger="panel_flowdash.json_store"):
+            for _ in range(3):
+                assert store.list_assets("u") == []
+        [(_, reason)] = store.skipped()
+        assert "KeyError('title')" in reason
+        assert caplog.messages == [reason]
 
     def test_a_file_warns_again_after_it_changes(self, tmp_path, caplog):
         store = JSONFolderAssetStore(tmp_path)
@@ -274,6 +308,7 @@ class TestBadFiles:
             assert store.list_assets("u") == []
             assert store.load_asset("u", "alias") is None
         assert "named for 'alias'" in caplog.records[0].getMessage()
+        assert store.skipped() == [(tmp_path / "alias.json", caplog.messages[0])]
 
     @pytest.mark.parametrize(
         "content",
@@ -326,13 +361,13 @@ class TestParseCache:
     @pytest.fixture
     def parses(self, monkeypatch):
         calls = []
-        original = AssetModel.from_dict.__func__
+        original = AssetModel._from_dict.__func__
 
-        def counting(cls, data):
+        def counting(cls, data, sections):
             calls.append(data["asset_id"])
-            return original(cls, data)
+            return original(cls, data, sections)
 
-        monkeypatch.setattr(AssetModel, "from_dict", classmethod(counting))
+        monkeypatch.setattr(AssetModel, "_from_dict", classmethod(counting))
         return calls
 
     def test_listing_parses_only_changed_files(self, tmp_path, parses):
@@ -350,6 +385,15 @@ class TestParseCache:
         _write(tmp_path, AssetModel(asset_id="b", user_id="u", title="changed"))
         assert "changed" in [m.title for m in store.list_assets("u")]
         assert parses == ["b"]
+
+    def test_cached_failure_keeps_its_reason_without_reparsing(self, tmp_path, parses):
+        store = JSONFolderAssetStore(tmp_path)
+        path = tmp_path / "partial.json"
+        path.write_text('{"asset_id": "partial"}')
+        for _ in range(2):
+            assert store.scan() == []
+            assert "malformed" in dict(store.skipped())[path]
+        assert parses == ["partial"]
 
     def test_deleted_files_drop_out(self, tmp_path):
         store = JSONFolderAssetStore(tmp_path)
@@ -549,6 +593,56 @@ class TestScanAndParse:
         assert store.scan()[0][1] is store.scan()[0][1]
         assert store.scan()[0][1] is store.all_assets()[0]
 
+    def test_skipped_tracks_only_the_last_scan(self, tmp_path):
+        store = JSONFolderAssetStore(tmp_path)
+        broken = tmp_path / "broken.json"
+        deleted = tmp_path / "deleted.json"
+        for path in (broken, deleted):
+            path.write_text("{")
+        assert store.skipped() == []
+        assert store.scan() == []
+        first = store.skipped()
+        assert set(dict(first)) == {broken, deleted}
+        store.skipped().clear()
+        assert store.skipped() == first
+
+        deleted.unlink()
+        _write(tmp_path, AssetModel(asset_id="broken", user_id="u", title="Fixed"))
+        assert store.parse_file(broken).title == "Fixed"
+        assert store.skipped() == first
+        assert [path for path, _ in store.scan()] == [broken]
+        assert store.skipped() == []
+
+    @pytest.mark.parametrize("create", [True, False])
+    def test_unreachable_folder_clears_skipped(self, tmp_path, create):
+        folder = tmp_path / "share"
+        folder.mkdir()
+        store = JSONFolderAssetStore(folder, create=create)
+        (folder / "broken.json").write_text("{")
+        store.scan()
+        assert store.skipped()
+        folder.rename(tmp_path / "gone")
+        assert store.scan() == []
+        assert store.skipped() == []
+
+    def test_stat_failure_is_reported_without_a_warning(self, tmp_path, monkeypatch, caplog):
+        store = JSONFolderAssetStore(tmp_path)
+        path = tmp_path / "private.json"
+        path.touch()
+        stat = type(path).stat
+
+        def restricted_stat(self, *args, **kwargs):
+            if self == path:
+                raise PermissionError("denied")
+            return stat(self, *args, **kwargs)
+
+        monkeypatch.setattr(type(path), "stat", restricted_stat)
+        assert store.scan() == []
+        assert store.skipped() == [
+            (path, f"Skipping dashboard file {path}: cannot read it (denied)")
+        ]
+        assert not caplog.records
+
     def test_parse_file_gives_a_private_model(self, tmp_path):
         store = JSONFolderAssetStore(tmp_path)
         _write(tmp_path, AssetModel(asset_id="a", user_id="u", title="A"))
@@ -569,6 +663,12 @@ class TestScanAndParse:
         messages = [r.getMessage() for r in caplog.records]
         assert "broken.json: malformed" in messages[0]
         assert "alias.json: it holds dashboard id 'other'" in messages[1]
+        assert store.scan() == []
+        assert dict(store.skipped()) == {
+            tmp_path / "broken.json": messages[0],
+            tmp_path / "alias.json": messages[1],
+        }
+        assert caplog.messages == messages
 
     def test_parse_file_raises_for_a_missing_file(self, tmp_path):
         store = JSONFolderAssetStore(tmp_path)
@@ -592,7 +692,9 @@ class TestScanAndParse:
             (tmp_path / "b.json").chmod(0o644)
         assert len(caplog.records) == 1
         assert "b.json: cannot read it" in caplog.records[0].getMessage()
+        assert store.skipped() == [(tmp_path / "b.json", caplog.messages[0])]
         assert sorted(m.asset_id for m in store.all_assets()) == ["a", "b"]
+        assert store.skipped() == []
 
 
 class _UnionStore(BaseAssetStore):

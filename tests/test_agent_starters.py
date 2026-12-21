@@ -3,16 +3,19 @@
 import asyncio
 import contextlib
 import logging
+from types import SimpleNamespace
 
+import panel as pn
 import param
 import pytest
+from bokeh.document import Document
 
 pytest.importorskip("pydantic_ai")
 
 from panel.viewable import Viewer
 from pydantic_ai import Agent
 
-from panel_flowdash import Identity, MemoryAssetStore, register, util
+from panel_flowdash import Identity, register, util
 from panel_flowdash.agent import (
     FORMAT_VERSION,
     StarterContext,
@@ -22,8 +25,8 @@ from panel_flowdash.agent import (
 from panel_flowdash.agent.starters import STARTER_LIMIT, data_tables, starter_questions
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.editor import FlowDash
-
-from .test_agent_tools import _app, scripted
+from panel_flowdash.web_tables.source import WebTable
+from tests._helpers.agent import _app, scripted
 
 
 @register(
@@ -95,6 +98,26 @@ def _editor(components=COMPONENTS, **params):
 
 def test_the_tables_are_the_data_sources_and_their_presets():
     assert data_tables(_editor()) == ["Sales", "Orders", "Stock"]
+
+
+@pytest.mark.parametrize(
+    ("components", "builtins", "expected"),
+    [
+        pytest.param({}, True, [], id="builtin"),
+        pytest.param({"Other/web": WebTable}, False, [], id="alias"),
+        pytest.param({"Sources/WebTable": sales}, True, ["Sales"], id="host-source"),
+        pytest.param(
+            {"Sources/WebTable": Warehouse}, True, ["Orders", "Stock"], id="host-presets"
+        ),
+    ],
+)
+def test_an_empty_web_table_source_is_not_offered_as_a_table(components, builtins, expected):
+    editor = FlowDash(
+        {"S/chart": chart, **components},
+        notifications=False,
+        include_builtin_components=builtins,
+    )
+    assert data_tables(editor) == expected
 
 
 def test_tables_the_person_may_not_place_are_left_out():
@@ -182,11 +205,6 @@ def test_a_hooks_result_offers_valid_questions_only(found, questions, caplog):
         assert starter_questions(found, _context()) == questions
 
 
-@pytest.fixture
-def store():
-    return MemoryAssetStore()
-
-
 def _agent():
     return Agent(scripted(), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()])
 
@@ -257,7 +275,7 @@ async def test_without_the_assistant_any_more_a_new_dashboard_offers_none(store,
 async def test_a_phone_keeps_the_drawer_closed_with_the_starters_in_it(store, monkeypatch):
     app = _session_app(store, monkeypatch)
     session = app._agent_session
-    app._editor._dashboard_bar._phone_query.phone = True
+    app._editor._dashboard_bar.breakpoint = "xs"
     assert app._create_new_dashboard("Fresh")
     assert app._editor.editable and not app._editor.ask and not session.drawer.open
     assert session.starters.questions == DEFAULT
@@ -512,7 +530,7 @@ async def test_the_wait_is_given_up_when_the_session_ends(store, monkeypatch):
     from types import SimpleNamespace
 
     monkeypatch.setattr(
-        starters_module, "pn", SimpleNamespace(state=SimpleNamespace(curdoc=Doc()))
+        starters_module, "pn", SimpleNamespace(state=SimpleNamespace(curdoc=Doc()), ui=pn.ui)
     )
 
     async def slow(context):
@@ -606,8 +624,6 @@ def app(config):
 def scanned_app(tmp_path, monkeypatch, store):
     import sys
 
-    import panel as pn
-
     from panel_flowdash import AuthConfig
     from panel_flowdash.app import FlowDashApp
 
@@ -646,12 +662,15 @@ async def test_a_new_dashboard_asks_about_scanned_presets_once_they_load(scanned
     ]
 
 
-class _Doc:
+class _Doc(Document):
     """A session's document whose next-tick callbacks wait until `tick`."""
 
-    session_context = object()
+    # Panel reads the request's arguments of the current document's session,
+    # e.g. for the theme a component starts in.
+    session_context = SimpleNamespace(request=SimpleNamespace(arguments={}))
 
     def __init__(self):
+        super().__init__()
         self.ticks = []
 
     def on_session_destroyed(self, callback):
@@ -671,7 +690,9 @@ async def test_a_keystroke_before_the_questions_are_shown_drops_them(store, monk
     from types import SimpleNamespace
 
     doc = _Doc()
-    monkeypatch.setattr(starters_module, "pn", SimpleNamespace(state=SimpleNamespace(curdoc=doc)))
+    monkeypatch.setattr(
+        starters_module, "pn", SimpleNamespace(state=SimpleNamespace(curdoc=doc), ui=pn.ui)
+    )
     monkeypatch.setattr(util, "set_curdoc", lambda _doc: contextlib.nullcontext())
 
     async def starters(context):
@@ -698,11 +719,31 @@ async def test_a_draft_in_the_input_keeps_the_questions_away(store, monkeypatch,
         store, monkeypatch, agent_starters=later if awaited else (lambda context: None)
     )
     session = app._agent_session
-    session.drawer.chat.feed.active_widget._process_events({"value_input": "Half a question"})
-    app._create_new_dashboard("Fresh")
+    assert app._create_new_dashboard("Fresh", ask=False)
+    composer = session.drawer.chat.feed.active_widget
+    composer._process_events({"value_input": "Half a question"})
+    app._start_asking("blank")
     if awaited:
         await session.starters._task
         await asyncio.sleep(0)
+    assert composer.value_input == "Half a question"
+    assert not session.starters.shown
+
+
+async def test_a_draft_does_not_hide_another_dashboards_starters(store, monkeypatch):
+    app = _session_app(store, monkeypatch)
+    session = app._agent_session
+    assert app._create_new_dashboard("First")
+    first = app._current_dashboard.asset_id
+    composer = session.drawer.chat.feed.active_widget
+    composer._process_events({"value_input": "Half a question"})
+
+    assert app._create_new_dashboard("Second")
+    assert not composer.value_input
+    assert session.starters.questions == DEFAULT
+
+    app._load_dashboard_sync(first)
+    assert composer.value_input == "Half a question"
     assert not session.starters.shown
 
 

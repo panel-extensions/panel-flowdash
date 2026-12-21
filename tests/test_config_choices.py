@@ -1,18 +1,18 @@
 """Tests for the choices config fields offer, from declared columns and the config_choices hook."""
 
 import asyncio
+import datetime as dt
 import enum
 import json
 import time
 
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from panel.viewable import Viewer
 
-from panel_flowdash import Choices, columns_of, port_types, register, register_port_type
+from panel_flowdash import Choices, columns_of, register, register_port_type
 from panel_flowdash.agent import DashboardOps, OperationError
 from panel_flowdash.agent.schema import config_schema
 from panel_flowdash.asset_store import AssetModel
@@ -28,7 +28,13 @@ from panel_flowdash.ui.choice_widgets import (
     choice_widget,
     plain_widget,
 )
+from panel_flowdash.ui.column_types import column_type, icon_token
 from panel_flowdash.ui.status_bar import select_on_canvas
+from tests._helpers.config_choices import CALLS, COMPONENTS, Pick, TablePick, _settle
+
+NUMBER = icon_token("number")
+TEXT = icon_token("text")
+DATETIME = icon_token("datetime")
 
 
 class LazyTable:
@@ -39,15 +45,6 @@ class LazyTable:
 
 
 @pytest.fixture
-def port_types_restored(monkeypatch):
-    """Let a test register port types without leaving them registered for other tests."""
-    for name in ("_ALIASES", "_SUPERTYPES", "_COLUMN_READERS"):
-        registered = getattr(port_types, name)
-        copied = {k: set(v) if isinstance(v, set) else v for k, v in registered.items()}
-        monkeypatch.setattr(port_types, name, copied)
-
-
-@pytest.fixture
 def lazy_types(port_types_restored):
     lazy = register_port_type(
         "tests.LazyTable", columns=lambda value: dict(value.schema) if value is not None else None
@@ -55,135 +52,8 @@ def lazy_types(port_types_restored):
     return lazy, register_port_type("tests.SubTable", subtype_of=[lazy])
 
 
-@register(
-    page=False, component=True, title="Frame", provides=[{"key": "rows", "type": "DataFrame"}]
-)
-class FrameSource(Viewer):
-    wide = param.Boolean(default=False)
-
-    @param.output(param.DataFrame)
-    @param.depends("wide")
-    def rows(self):
-        frame = pd.DataFrame({"state": ["TX"], "year": [2020], "capacity": [1.5]})
-        if self.wide:
-            frame["when"] = pd.to_datetime(["2020-01-01"])
-        return frame
-
-    def __panel__(self):
-        return "frame"
-
-
-@register(
-    page=False,
-    component=True,
-    title="Pick",
-    config=["column", "columns", "label"],
-)
-class Pick(Viewer):
-    rows = param.DataFrame(default=None, allow_None=True)
-    column = param.String(default="", metadata={"flowdash": {"choices": "columns", "of": "rows"}})
-    columns = param.List(
-        default=[], item_type=str, metadata={"flowdash": {"choices": "columns", "of": "rows"}}
-    )
-    label = param.String(default="")
-
-    def __panel__(self):
-        return self.column
-
-
-def table_choices(config, inputs):
-    source = inputs.get("source")
-    if source is None:
-        return {}
-    return {"table": sorted(source), "label": Choices(["Totals", "Counts"], restrict=False)}
-
-
-@register(
-    page=False,
-    component=True,
-    title="Table pick",
-    config=["table", "label"],
-    config_choices=table_choices,
-    requires=[{"key": "source", "type": "Dict", "required": False}],
-)
-class TablePick(Viewer):
-    source = param.Dict(default=None, allow_None=True)
-    table = param.String(default="")
-    label = param.String(default="")
-
-    def __panel__(self):
-        return self.table
-
-
-@register(page=False, component=True, title="Tables", provides=[{"key": "source", "type": "Dict"}])
-class Tables(Viewer):
-    @param.output(param.Dict)
-    def source(self):
-        return {"turbines": 1, "population": 2}
-
-    def __panel__(self):
-        return "tables"
-
-
-CALLS = []
-
-
-def counted_choices(config, inputs):
-    CALLS.append(inputs.get("rows"))
-    time.sleep(0.1)
-    return {"column": ["a"]}
-
-
-@register(
-    page=False, component=True, title="Counted", config=["column"], config_choices=counted_choices
-)
-class Counted(Viewer):
-    rows = param.DataFrame(default=None, allow_None=True)
-    column = param.String(default="")
-
-    def __panel__(self):
-        return self.column
-
-
-def slow_choices(config, inputs):
-    time.sleep(0.6)
-    return {"label": ["Slow"]}
-
-
-@register(
-    page=False,
-    component=True,
-    title="Slow pick",
-    config=["column", "label"],
-    config_choices=slow_choices,
-)
-class SlowPick(Viewer):
-    rows = param.DataFrame(default=None, allow_None=True)
-    column = param.String(default="", metadata={"flowdash": {"choices": "columns", "of": "rows"}})
-    label = param.String(default="")
-
-    def __panel__(self):
-        return self.column
-
-
-COMPONENTS = {
-    "Demo/slow_pick": SlowPick,
-    "Demo/counted": Counted,
-    "Demo/frame": FrameSource,
-    "Demo/pick": Pick,
-    "Demo/table_pick": TablePick,
-    "Demo/tables": Tables,
-}
-
-
 def _spec(app, app_id="Demo/x"):
     return build_component_spec(RegistryEntry.from_app(app, app_id=app_id))
-
-
-async def _settle(seconds=0.3):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        await asyncio.sleep(0.01)
 
 
 def _form(editor):
@@ -214,6 +84,26 @@ class TestColumns:
             ("t", "datetime"),
         ]
 
+    def test_columns_of_extension_dtypes_keep_their_names(self):
+        pa = pytest.importorskip("pyarrow")
+        frame = pd.DataFrame(
+            {
+                "p": pd.Series([pd.Period("2020-01", "M")]),
+                "l": pd.Series([[1]], dtype=pd.ArrowDtype(pa.list_(pa.int64()))),
+                "r": pd.Series([{"a": 1}], dtype=pd.ArrowDtype(pa.struct([("a", pa.int64())]))),
+                "d": pd.Series([dt.date(2020, 1, 1)], dtype=pd.ArrowDtype(pa.date32())),
+                "o": pd.Series([{"a": 1}], dtype=object),
+            }
+        )
+        types = dict(columns_of(frame))
+        assert {name: column_type(kind) for name, kind in types.items()} == {
+            "p": "date",
+            "l": "list",
+            "r": "struct",
+            "d": "date",
+            "o": "text",
+        }
+
     def test_columns_of_a_value_that_is_not_tabular(self):
         assert columns_of(None) is None
         assert columns_of([1, 2]) is None
@@ -234,9 +124,9 @@ class TestColumns:
 
 class TestChoicesValue:
     def test_labels_show_types(self):
-        choices = Choices(["a", "b"], types={"a": "integer"})
-        assert choices.labelled() == {"a (integer)": "a", "b": "b"}
-        assert choices.values() == ["a", "b"]
+        choices = Choices(["a", "b", "c"], types={"a": "integer", "c": "table"})
+        assert choices.labelled() == {f"{NUMBER} a": "a", "b": "b", "c (table)": "c"}
+        assert choices.values() == ["a", "b", "c"]
 
     def test_a_dict_keeps_its_labels(self):
         assert Choices({"First": 1}).labelled() == {"First": 1}
@@ -335,8 +225,8 @@ class TestComputeChoices:
 class TestChoiceWidget:
     def test_a_restricted_field_is_a_dropdown(self):
         spec = choice_widget(param.String(), Choices(["a", "b"], types={"a": "string"}), "a")
-        assert issubclass(spec["type"], pmui.Select)
-        assert spec["options"] == {EMPTY: "", "a (string)": "a", "b": "b"}
+        assert issubclass(spec["type"], pn.ui.Select)
+        assert spec["options"] == {EMPTY: "", f"{TEXT} a": "a", "b": "b"}
 
     def test_a_text_field_can_always_be_cleared(self):
         assert choice_widget(param.String(), Choices(["a"]), "")["options"] == {
@@ -360,12 +250,12 @@ class TestChoiceWidget:
 
     def test_an_open_field_suggests(self):
         spec = choice_widget(param.String(), Choices(["a"], restrict=False), "x")
-        assert issubclass(spec["type"], pmui.AutocompleteInput)
+        assert issubclass(spec["type"], pn.ui.AutocompleteInput)
         assert spec["options"] == ["a"] and spec["restrict"] is False
 
     def test_a_list_field_is_a_multi_choice(self):
         spec = choice_widget(param.List(), Choices(["a", "b"]), ["b", "gone"])
-        assert issubclass(spec["type"], pmui.MultiChoice)
+        assert issubclass(spec["type"], pn.ui.MultiChoice)
         assert spec["options"] == {"a": "a", "b": "b", "gone (not available)": "gone"}
 
     @pytest.mark.parametrize(
@@ -436,20 +326,20 @@ class TestInspectorChoices:
         select_on_canvas(editor._flow, node_id=pick)
         await _settle()
         form = _form(editor)
-        assert not isinstance(form._widgets["column"], pmui.Select)
+        assert not isinstance(form._widgets["column"], pn.ui.Select)
         editor.connect(frame, "rows", pick, "rows")
         await _settle()
         form = _form(editor)
         column = form._widgets["column"]
-        assert isinstance(column, pmui.Select)
+        assert isinstance(column, pn.ui.Select)
         assert column.options == {
             EMPTY: "",
-            "state (string)": "state",
-            "year (integer)": "year",
-            "capacity (number)": "capacity",
+            f"{TEXT} state": "state",
+            f"{NUMBER} year": "year",
+            f"{NUMBER} capacity": "capacity",
         }
-        assert isinstance(form._widgets["columns"], pmui.MultiChoice)
-        assert not isinstance(form._widgets["label"], (pmui.Select, pmui.AutocompleteInput))
+        assert isinstance(form._widgets["columns"], pn.ui.MultiChoice)
+        assert not isinstance(form._widgets["label"], (pn.ui.Select, pn.ui.AutocompleteInput))
 
     async def test_picking_a_choice_sets_the_config(self, editor):
         frame, pick = editor.add_component("Demo/frame"), editor.add_component("Demo/pick")
@@ -468,17 +358,17 @@ class TestInspectorChoices:
         await _settle()
         editor._component_instances[frame].wide = True
         await _settle()
-        assert "when (datetime)" in _form(editor)._widgets["column"].options
+        assert f"{DATETIME} when" in _form(editor)._widgets["column"].options
 
     async def test_disconnecting_drops_the_choices(self, editor):
         frame, pick = editor.add_component("Demo/frame"), editor.add_component("Demo/pick")
         editor.connect(frame, "rows", pick, "rows")
         select_on_canvas(editor._flow, node_id=pick)
         await _settle()
-        assert isinstance(_form(editor)._widgets["column"], pmui.Select)
+        assert isinstance(_form(editor)._widgets["column"], pn.ui.Select)
         editor.disconnect(frame, "rows", pick, "rows")
         await _settle()
-        assert not isinstance(_form(editor)._widgets["column"], pmui.Select)
+        assert not isinstance(_form(editor)._widgets["column"], pn.ui.Select)
 
     async def test_hook_choices_and_suggestions(self, editor):
         tables, pick = editor.add_component("Demo/tables"), editor.add_component("Demo/table_pick")
@@ -492,7 +382,7 @@ class TestInspectorChoices:
             "turbines": "turbines",
         }
         label = form._widgets["label"]
-        assert isinstance(label, pmui.AutocompleteInput)
+        assert isinstance(label, pn.ui.AutocompleteInput)
         label.value = "Anything"
         assert editor._component_instances[pick].label == "Anything"
 
@@ -503,16 +393,16 @@ class TestInspectorChoices:
         await _settle(0.2)
         loading = next(
             w
-            for w in pn.Column(*editor._inspector._body).select(pmui.LinearProgress)
+            for w in pn.Column(*editor._inspector._body).select(pn.ui.LinearProgress)
             if "fd-choices-loading" in w.css_classes
         )
         form = _form(editor)
-        assert isinstance(form._widgets["column"], pmui.Select)
-        assert not isinstance(form._widgets["label"], pmui.AutocompleteInput)
+        assert isinstance(form._widgets["column"], pn.ui.Select)
+        assert not isinstance(form._widgets["label"], pn.ui.AutocompleteInput)
         assert loading.visible
         await _settle(0.8)
         assert not loading.visible
-        assert isinstance(_form(editor)._widgets["label"], pmui.Select)
+        assert isinstance(_form(editor)._widgets["label"], pn.ui.Select)
 
     async def test_a_config_set_elsewhere_keeps_its_value(self, editor):
         frame, pick = editor.add_component("Demo/frame"), editor.add_component("Demo/pick")
@@ -738,7 +628,7 @@ class TestPlacingSchemaComponents:
         node = editor.add_component("Demo/schema")
         select_on_canvas(editor._flow, node_id=node)
         widgets = _form(editor)._widgets
-        assert isinstance(widgets["kinds"], pmui.MultiChoice)
+        assert isinstance(widgets["kinds"], pn.ui.MultiChoice)
         assert widgets["mode"].options == {EMPTY: None, "x": "x", "y": "y"}
         assert widgets["maybe_color"].options == {EMPTY: None, "red": "red", "blue": "blue"}
         assert widgets["rows"].value is None

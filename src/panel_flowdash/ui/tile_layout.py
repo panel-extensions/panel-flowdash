@@ -11,12 +11,14 @@ import typing as t
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 
-import panel_material_ui as pmui
+import panel as pn
 
 from panel_flowdash import auto_layout
+from panel_flowdash.auto_layout import TILE_GUTTER
 from panel_flowdash.ui.tile import resolve_framed
 
 GRID_COLUMNS = 12
+
 
 HIDDEN = "hidden"
 # The roles named in the reason a tile is hidden, as the editor hides theirs itself.
@@ -36,6 +38,21 @@ AREA_ICONS = {GRID: "dashboard", TOP: "vertical_align_top", SIDEBAR: "view_sideb
 # bar or the sidebar's column. Charts, tables and data previews need the room of
 # a tile, so they stay on the grid.
 COMPACT_KINDS = frozenset({"control", "kpi", "text"})
+
+
+def grid_width_bounds(min_size: dict | None, max_size: dict | None) -> dict[str, float]:
+    """Return the ``min_width`` and ``max_width`` a tile's frame carries for TileGrid.
+
+    TileGrid compares these with a tile's share of the row, which includes the
+    gutter beside it, so a tile placed at exactly its minimum would draw
+    :data:`TILE_GUTTER` narrower than it. Counting the gutter in makes a band
+    wrap the row before any tile is squeezed below the width its view needs.
+    """
+    return {
+        f"{key}_width": size["width"] + TILE_GUTTER
+        for key, size in (("min", min_size), ("max", max_size))
+        if size and size.get("width") is not None
+    }
 
 
 def _layout(editor) -> list[dict]:
@@ -62,15 +79,20 @@ def update_tile(
     the updated layout, which is what is saved. With *rebalance*, a new width
     or height also resizes the other tiles of the tile's row, except those
     of *rebalance*, as dragging the tile's edge does (see
-    :func:`~panel_flowdash.auto_layout.resize_in_row`); with *hold_heights*
-    too, the tiles of *rebalance* keep only their width and those of
+    :func:`~panel_flowdash.auto_layout.resize_in_row`), except for the height
+    of a tile that follows its content, which is only stored; with
+    *hold_heights* too, the tiles of *rebalance* keep only their width and those of
     *hold_heights* their height. Without *record* the change is not recorded
     as an edit, for a caller that records the edit it is part of.
     """
     editor._settle_deferred_tiles()
     layout = [dict(e) for e in _layout(editor)]
-    if rebalance is not None and {"width", "height"} & set(patch):
-        layout, held = _rebalanced(editor, layout, instance_id, patch, rebalance, hold_heights)
+    resized = dict(patch)
+    if "height" in resized and editor._follows_content(instance_id):
+        # The grid shows the tile at its content's height, so its row keeps its heights.
+        del resized["height"]
+    if rebalance is not None and {"width", "height"} & set(resized):
+        layout, held = _rebalanced(editor, layout, instance_id, resized, rebalance, hold_heights)
         if held is not None and "width" in patch:
             # Its row may hold the tile narrower than asked.
             patch["width"] = held
@@ -158,14 +180,18 @@ def row_layout(editor) -> list[list[dict]]:
     """Return the entries of the tiles shown on the grid, by the rows the grid packs them in.
 
     A tile stacked below a shorter tile of its row, beside a taller one, has
-    the instance id of that tile under ``"under"``.
+    the instance id of that tile under ``"under"``. A tile the grid sizes to
+    its content has no height (see ``FlowDash._follows_content``).
     """
     entries = _entries(editor)
-    shown = [
-        entries.get(item["instance_id"], {"instance_id": item["instance_id"]})
-        for item in area_items(editor, GRID, entries)
-        if entries.get(item["instance_id"], {}).get("visible") is not False
-    ]
+    shown = []
+    for item in area_items(editor, GRID, entries):
+        entry = entries.get(item["instance_id"], {"instance_id": item["instance_id"]})
+        if entry.get("visible") is False:
+            continue
+        if entry.get("height") is not None and editor._follows_content(item["instance_id"]):
+            entry = {k: v for k, v in entry.items() if k != "height"}
+        shown.append(entry)
     return [
         [
             {**entry, "under": shown[under]["instance_id"]} if under is not None else dict(entry)
@@ -303,12 +329,13 @@ def _entries(editor) -> dict[str, dict]:
     return {e["instance_id"]: e for e in _layout(editor) if "instance_id" in e}
 
 
-def default_area(editor, item: dict) -> str | None:
+def default_area(editor, item: dict, controls_position: str | None = None) -> str | None:
     """Return where a component goes unless it was moved: controls beside the grid, the rest on it.
 
     Controls are the components registered with ``sidebar=True``, and go where
-    the dashboard's ``controls_position`` setting says. None while the
-    component is not loaded yet, which is shown nowhere until it is.
+    *controls_position*, by default the dashboard's ``controls_position``
+    setting, says. None while the component is not loaded yet, which is shown
+    nowhere until it is.
     """
     if "placeholder" in item:
         return GRID
@@ -316,7 +343,8 @@ def default_area(editor, item: dict) -> str | None:
     if entry is None:
         return None
     if entry.metadata.sidebar:
-        return SIDEBAR if editor.settings.controls_position == "left" else TOP
+        position = controls_position or editor.settings.controls_position
+        return SIDEBAR if position == "left" else TOP
     return GRID
 
 
@@ -343,9 +371,17 @@ def refusal(editor, item: dict, area: str) -> str:
     )
 
 
-def area_of(editor, item: dict, entries: dict[str, dict] | None = None) -> str | None:
-    """Return the area a placed component is shown in, one of :data:`AREAS`, or None if nowhere yet."""
-    default = default_area(editor, item)
+def area_of(
+    editor,
+    item: dict,
+    entries: dict[str, dict] | None = None,
+    controls_position: str | None = None,
+) -> str | None:
+    """Return the area a placed component is shown in, one of :data:`AREAS`, or None if nowhere yet.
+
+    *controls_position* stands in for the dashboard's setting, see `default_area`.
+    """
+    default = default_area(editor, item, controls_position)
     if default is None:
         return None
     entries = _entries(editor) if entries is None else entries
@@ -451,7 +487,7 @@ def move_buttons(
     areas: Iterable[str] | None = None,
     then: Callable[[], None] | None = None,
     **params,
-) -> list[pmui.Button]:
+) -> list[pn.ui.Button]:
     """Return a "Move to ..." button for each area the component can be moved to, of *areas* if given.
 
     They do what dragging the component there does, for keyboards and screen
@@ -462,7 +498,7 @@ def move_buttons(
     for area in move_targets(editor, item):
         if areas is not None and area not in areas:
             continue
-        button = pmui.Button(
+        button = pn.ui.Button(
             label=f"Move to {AREA_NAMES[area]}",
             description=f"Move {tile_title(editor, item)} to the {AREA_NAMES[area]}",
             icon=AREA_ICONS[area],

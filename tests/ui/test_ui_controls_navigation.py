@@ -1,6 +1,6 @@
 """UI tests for a dashboard's controls after moving between dashboards inside the app."""
 
-import panel_material_ui as pmui
+import panel as pn
 import pytest
 
 from panel_flowdash import AssetItem, MemoryAssetStore, register
@@ -20,12 +20,12 @@ pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference alrea
 
 @register(page=False, component=True, sidebar=True, title="State")
 def state_select(config):
-    return pmui.Select(label="State", options=["TX", "CA"], sizing_mode="stretch_both")
+    return pn.ui.Select(label="State", options=["TX", "CA"], sizing_mode="stretch_both")
 
 
 @register(page=False, component=True, sidebar=True, title="Project")
 def project_select(config):
-    return pmui.Select(label="Project", options=["Alpha", "Beta"], sizing_mode="stretch_both")
+    return pn.ui.Select(label="Project", options=["Alpha", "Beta"], sizing_mode="stretch_both")
 
 
 @register(page=False, component=True, title="Note")
@@ -86,14 +86,13 @@ def _expect_controls(page, title):
     expect(panel.get_by_role("combobox")).to_have_count(1)
 
 
-# A project's `edit_workspace: split` sets the editor's mode to "split" for
-# viewers too, who are shown the grid alone.
-@pytest.mark.parametrize("mode", ["dashboard", "split"])
-def test_controls_show_after_every_move_between_dashboards(page, mode):
+@pytest.mark.parametrize("split", [False, True])
+def test_controls_show_after_every_move_between_dashboards(page, split):
+    """Viewers see the grid alone even when the edit workspace is split."""
     page.set_viewport_size({"width": 1400, "height": 900})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    _serve_app(page, editor_options={"mode": mode})
+    _serve_app(page, editor_options={"mode": "dashboard", "split": split})
 
     page.get_by_text("Depot", exact=True).last.click()
     _expect_controls(page, "Depot")
@@ -106,7 +105,9 @@ def test_controls_show_after_every_move_between_dashboards(page, mode):
             page.get_by_role("button", name=current, exact=True).click()
             page.get_by_role("menuitem", name=target).click()
         else:
-            page.get_by_role("button", name="Browse", exact=True).first.click()
+            page.locator("nav.MuiBreadcrumbs-root").get_by_role(
+                "link", name="Dashboards", exact=True
+            ).click()
             page.locator(".flowdash-browse-toolbar").wait_for()
             page.get_by_text(target, exact=True).last.click()
         _expect_controls(page, target)

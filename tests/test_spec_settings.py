@@ -7,12 +7,10 @@ import time
 import numpy as np
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
-from panel.viewable import Viewer
 
-from panel_flowdash import MemoryAssetStore, SpecSetting, register
+from panel_flowdash import MemoryAssetStore, SpecSetting
 from panel_flowdash.component_spec import build_component_spec
 from panel_flowdash.config_choices import compute_choices, declared_choices, has_choices
 from panel_flowdash.editor import FlowDash
@@ -34,10 +32,21 @@ from panel_flowdash.spec_settings import (
     unknown_paths,
 )
 from panel_flowdash.ui.choice_widgets import plain_widget
+from panel_flowdash.ui.column_types import icon_token
 from panel_flowdash.ui.spec_field import SpecEditor
 from panel_flowdash.ui.status_bar import select_on_canvas
+from tests._helpers.config_choices import _settle
+from tests._helpers.spec_settings import (
+    COMPONENTS,
+    SETTINGS,
+    SPEC,
+    SPEC_META,
+    Chart,
+    JSONOnly,
+    PlainChart,
+)
 
-from .test_config_choices import _settle
+NUMBER = icon_token("number")
 
 
 async def _until(condition, timeout=5.0):
@@ -47,122 +56,6 @@ async def _until(condition, timeout=5.0):
         if time.monotonic() > deadline:
             raise AssertionError(f"condition not met within {timeout}s")
         await asyncio.sleep(0.02)
-
-
-def _mark_type(spec):
-    mark = spec.get("mark")
-    return mark.get("type") if isinstance(mark, dict) else mark
-
-
-def _set_mark_type(spec, value):
-    if isinstance(spec.get("mark"), dict):
-        spec["mark"]["type"] = value
-    else:
-        spec["mark"] = value
-
-
-SETTINGS = [
-    SpecSetting(
-        "mark.type",
-        label="Mark",
-        widget="radio",
-        options={"Bar": "bar", "Line": "line", "Point": "point"},
-        group="Chart",
-        get=_mark_type,
-        set=_set_mark_type,
-        covers=("mark",),
-    ),
-    SpecSetting("encoding.x.field", label="X", widget="select", choices="columns", of="data"),
-    SpecSetting("encoding.y.field", label="Y", widget="select", choices="columns", of="data"),
-    SpecSetting(
-        "encoding.x.type",
-        label="X type",
-        widget="select",
-        options=["nominal", "ordinal", "quantitative", "temporal"],
-    ),
-    SpecSetting(
-        "encoding.y.type",
-        label="Y type",
-        widget="select",
-        options=["nominal", "ordinal", "quantitative", "temporal"],
-    ),
-    SpecSetting("title", label="Title", group="Labels"),
-    SpecSetting("encoding.x.title", label="X title", group="Labels"),
-    SpecSetting("encoding.y.title", label="Y title", group="Labels"),
-    SpecSetting("width", label="Width", widget="integer", group="Size"),
-]
-
-SPEC_META = {"flowdash": {"widget": "spec", "settings": SETTINGS}}
-
-SPEC = {
-    "mark": "bar",
-    "encoding": {
-        "x": {"field": "year", "type": "ordinal", "axis": {"labelAngle": -45}},
-        "y": {"field": "capacity", "type": "quantitative"},
-    },
-    "transform": [{"filter": "datum.year >= 2000"}],
-}
-
-
-def check(config, inputs):
-    return problems(config["spec"], SETTINGS)
-
-
-@register(page=False, component=True, title="Chart", config=["spec"], check_config=check)
-class Chart(Viewer):
-    data = param.DataFrame(default=None, allow_None=True)
-
-    spec = param.Dict(default=SPEC, metadata=SPEC_META)
-
-    def __panel__(self):
-        return pn.pane.JSON(self.param.spec)
-
-
-@register(page=False, component=True, title="Plain chart", config=["spec"])
-class PlainChart(Viewer):
-    spec = param.Dict(default=SPEC, metadata=SPEC_META)
-
-    def __panel__(self):
-        return pn.pane.JSON(self.param.spec)
-
-
-@register(page=False, component=True, title="JSON", config=["spec"])
-class JSONOnly(Viewer):
-    spec = param.Dict(default={"a": 1}, metadata={"flowdash": {"widget": "spec"}})
-
-    def __panel__(self):
-        return pn.pane.JSON(self.param.spec)
-
-
-@register(
-    page=False, component=True, title="Frame", provides=[{"key": "data", "type": "DataFrame"}]
-)
-class Frame(Viewer):
-    data = param.DataFrame(default=pd.DataFrame({"year": [2000], "capacity": [1.5]}))
-
-    def __panel__(self):
-        return pn.pane.Str("frame")
-
-
-@register(page=False, component=True, title="Query chart", config=["sql", "spec", "limit"])
-class QueryChart(Viewer):
-    sql = param.String(
-        default="SELECT 1", metadata={"flowdash": {"widget": "code", "language": "sql"}}
-    )
-    spec = param.Dict(default=SPEC, metadata=SPEC_META)
-    limit = param.Integer(default=10)
-
-    def __panel__(self):
-        return pn.pane.JSON(self.param.spec)
-
-
-COMPONENTS = {
-    "D/chart": Chart,
-    "D/plain": PlainChart,
-    "D/json": JSONOnly,
-    "D/frame": Frame,
-    "D/both": QueryChart,
-}
 
 
 def _setting(path):
@@ -506,10 +399,10 @@ class TestChoices:
         x = field._controls["encoding.x.field"][1]
         assert field._labels["encoding.x.field"] == {
             "Not set": None,
-            "year (integer)": "year",
-            "capacity (number)": "capacity",
+            f"{NUMBER} year": "year",
+            f"{NUMBER} capacity": "capacity",
         }
-        assert x.value == "year (integer)"
+        assert x.value == f"{NUMBER} year"
 
 
 class TestCodePanel:
@@ -518,7 +411,7 @@ class TestCodePanel:
         select_on_canvas(editor._flow, node_id=node)
         body = pn.Column(*editor._inspector._body)
         assert not list(body.select(SpecEditor))
-        button = next(b for b in body.select(pmui.IconButton) if "fd-edit-spec" in b.css_classes)
+        button = next(b for b in body.select(pn.ui.IconButton) if "fd-edit-spec" in b.css_classes)
         button.clicks += 1
         panel = editor.code_panel
         assert (panel.instance_id, panel.field) == (node, "spec")
@@ -532,7 +425,10 @@ class TestCodePanel:
         assert not list(pn.Column(*editor._inspector._body).select(SpecEditor))
         assert editor.edit_spec(node)
         panel = editor.code_panel
-        assert panel.dock == "sidecar" and (panel.instance_id, panel.field) == (node, "spec")
+        assert editor._inspector.dock == "sidecar" and (panel.instance_id, panel.field) == (
+            node,
+            "spec",
+        )
         assert editor._inspector._spec_column.objects == [panel._layout]
 
     async def test_form_and_json_are_views_of_one_spec(self, editor):
@@ -591,18 +487,15 @@ class TestCodePanel:
         assert editor._component_instances[node].spec == {"a": 1}
         assert panel.dirty
 
-    @pytest.mark.parametrize("move", ["toggle", "narrow"])
-    async def test_a_json_draft_survives_a_move(self, editor, move):
+    async def test_a_json_draft_survives_a_move(self, editor):
         editor._split_view.storage.window_width = 1900
         node = editor.add_component("D/json")
         field = _field(editor, node)
         panel = editor.code_panel
         field.editor.value_input = '{"title": "Draft"}'
-        if move == "toggle":
-            panel.toggle_dock()
-        else:
-            editor._split_view.storage.window_width = 900
-        assert panel.dock == "sidecar"
+        editor._inspector.toggle_dock()
+        editor._split_view.storage.window_width = 900
+        assert editor._inspector.bottom
         assert field.editor.value == field.editor.value_input
         assert field.value == {"title": "Draft"}
         assert panel.dirty
@@ -615,7 +508,7 @@ class TestCodePanel:
         field = _field(editor, node)
         panel = editor.code_panel
         field.editor.value_input = '{"title": '
-        panel.toggle_dock()
+        editor._inspector.toggle_dock()
         assert field.editor.value == '{"title": '
         assert field.error is not None
         assert panel.dirty
@@ -626,7 +519,7 @@ class TestCodePanel:
         field = _field(editor, node)
         panel = editor.code_panel
         field._controls["title"][1].value = "Moved"
-        panel.toggle_dock()
+        editor._inspector.toggle_dock()
         assert field.value["title"] == "Moved"
         assert field._controls["title"][1].value == "Moved"
         assert '"title": "Moved"' in field.editor.value

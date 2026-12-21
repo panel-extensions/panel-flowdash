@@ -1,12 +1,12 @@
 """Tests for edge transforms: the step operations, graph wiring and persistence."""
 
 import pandas as pd
-import panel_material_ui as pmui
+import panel as pn
 import param
 import pytest
 from panel.viewable import Viewer
 
-from panel_flowdash import ComponentSpec, DataflowGraph, FlowDash, InputPort, OutputPort, Transform
+from panel_flowdash import DataflowGraph, FlowDash, InputPort, OutputPort, Transform
 from panel_flowdash.transform_editor import _filter_value, describe
 from panel_flowdash.transforms import (
     TRANSFORMS,
@@ -17,6 +17,7 @@ from panel_flowdash.transforms import (
     summarize_transform,
 )
 from panel_flowdash.ui.text import escape_markdown
+from tests._helpers.components import make_spec
 
 PLANTS = pd.DataFrame(
     {"site": ["a", "b", "c", "a"], "region": ["N", "S", "N", "S"], "mw": [10, 20, 30, 40]}
@@ -145,19 +146,6 @@ class TestParsing:
             assert run([{"op": "test_double"}], 21) == 42
         finally:
             TRANSFORMS.pop("test_double")
-
-
-def make_spec(component_id, inputs=None, outputs=None):
-    return ComponentSpec(
-        component_id=component_id,
-        title=component_id,
-        description=None,
-        icon=None,
-        tags=[],
-        outputs=outputs or [],
-        inputs=inputs or [],
-        default_size=None,
-    )
 
 
 SPECS = {
@@ -363,8 +351,30 @@ def _editor_with_edge(transform=TOTAL_MW, target=("Demo/kpi", "total")):
     return editor, (src, "plants", dst, target[1]), edge_id, view
 
 
+def test_labels_of_crossing_transformed_edges_merge_into_one_with_a_count():
+    editor = FlowDash(DEMO, notifications=False)
+    a = editor.add_component("Demo/plants", position=(0, 0))
+    b = editor.add_component("Demo/plants", position=(0, 150))
+    kpis = [editor.add_component("Demo/kpi", position=(400, y)) for y in (-150, 0, 150, 300)]
+    # a's edge to the third KPI and b's to the second cross half way, where both labels go.
+    for source, kpi in ((a, kpis[0]), (a, kpis[2]), (b, kpis[1]), (b, kpis[3])):
+        assert editor.connect(source, "plants", kpi, "total", TOTAL_MW) is True
+    labels = {e["target"]: e.get("label") for e in editor._flow.edges}
+    assert labels[kpis[0]] == labels[kpis[3]] == "fx 2 steps"
+    assert {labels[kpis[1]], labels[kpis[2]]} == {"fx 2 steps ×2", None}  # noqa: RUF001
+
+    # Moved apart, each edge shows its own label again.
+    before = editor.to_model()
+    editor._move_nodes({b: (0, 600)})
+    assert {e.get("label") for e in editor._flow.edges} == {"fx 2 steps"}
+
+    # Restoring the earlier positions, as undo does, merges them again.
+    assert editor._patch_canvas(before)
+    assert {e["target"]: e.get("label") for e in editor._flow.edges} == labels
+
+
 def _texts(view):
-    return [t.object for t in view._body.select(pmui.Typography)]
+    return [t.object for t in view._body.select(pn.ui.Typography)]
 
 
 class TestTransformEditor:
@@ -395,7 +405,7 @@ class TestTransformEditor:
         editor, key, edge_id, view = _editor_with_edge()
         view.__panel__()
         view._toggle(1)
-        how = next(w for w in view._body.select(pmui.Select) if w.label == "How")
+        how = next(w for w in view._body.select(pn.ui.Select) if w.label == "How")
         how.value = "max"
 
         assert editor.graph.get_state(key[2]).total == 40
@@ -439,7 +449,7 @@ class TestTransformEditor:
         view._remove(0)
 
         assert "Aggregate needs a Series or list, not a table." in _texts(view)
-        (add,) = (b for b in view._body.select(pmui.Button) if b.label == "Add step")
+        (add,) = (b for b in view._body.select(pn.ui.Button) if b.label == "Add step")
         assert add.disabled
         assert view.issue == "Aggregate step"
 
@@ -458,7 +468,7 @@ class TestTransformEditor:
             transform=[{"op": "filter", "column": "mw", "comparison": ">"}, *TOTAL_MW]
         )
         view.__panel__()
-        value = next(w for w in view._body.select(pmui.TextInput) if w.label == "Value")
+        value = next(w for w in view._body.select(pn.ui.TextInput) if w.label == "Value")
         value.value = "15"
 
         assert editor.graph.get_edge_transform(*key)[0]["value"] == 15

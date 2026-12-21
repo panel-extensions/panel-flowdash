@@ -1,0 +1,14 @@
+:host {
+  font-family: var(--mui-typography-fontFamily, Roboto, sans-serif);
+  font-size: var(--fd-text-md, 0.8125rem);
+  color: var(--mui-palette-text-secondary, #666);
+}
+.fd-report-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.fd-report-live {
+  display: inline-flex; align-items: center; gap: 8px; font-weight: 500;
+  color: var(--mui-palette-success-main, #2e7d32);
+}
+.fd-report-live::before {
+  content: ""; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--mui-palette-success-main, #2e7d32);
+}

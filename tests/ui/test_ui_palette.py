@@ -1,14 +1,16 @@
 """UI tests for the searchable component palette."""
 
-import re
-
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
+from tests._helpers.ui.palette import (
+    COMPONENTS,
+    _editor,
+    _item,
+    _search,
+)
 
 from .util import serve_component
 
@@ -16,61 +18,6 @@ pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
 pytestmark = pytest.mark.ui
-
-
-@register(
-    page=False,
-    component=True,
-    title="Prices",
-    provides=[{"key": "prices", "type": "DataFrame"}],
-)
-def prices(config):
-    return "prices"
-
-
-@register(
-    page=False,
-    component=True,
-    title="Price Chart",
-    requires=[{"key": "prices", "type": "DataFrame"}],
-)
-def price_chart(config):
-    return "chart"
-
-
-@register(
-    page=False,
-    component=True,
-    title="Table",
-    provides=[{"key": "rows", "type": "DataFrame"}],
-    palette_presets=lambda context: [
-        {
-            "title": f"{table} (sales)",
-            "tooltip": f"Source sales, table {table}",
-            "config": {"table": table},
-        }
-        for table in context.get("tables", [])
-    ],
-)
-def table(config):
-    return "table"
-
-
-COMPONENTS = {"Test/prices": prices, "Test/chart": price_chart, "Test/table": table}
-
-
-def _editor():
-    return FlowDash(COMPONENTS, notifications=False, include_builtin_components=False)
-
-
-def _search(page):
-    return page.get_by_placeholder("Search components")
-
-
-def _item(page, title):
-    """The palette entry titled *title*; port summaries may mention other titles."""
-    primary = page.locator(".MuiListItemText-primary", has_text=re.compile(f"^{title}$"))
-    return page.locator(".MuiListItemButton-root", has=primary)
 
 
 def test_palette_groups_components_with_port_summaries(page):
@@ -115,7 +62,7 @@ def test_slash_focuses_search_and_typing_filters(page):
 
 def test_slash_in_another_field_is_typed_not_captured(page):
     editor = _editor()
-    other = pmui.TextInput(label="Other", placeholder="Other field")
+    other = pn.ui.TextInput(label="Other", placeholder="Other field")
     serve_component(page, pn.Column(other, editor))
 
     field = page.get_by_placeholder("Other field")

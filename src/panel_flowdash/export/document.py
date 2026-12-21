@@ -7,6 +7,8 @@ import datetime as dt
 import typing as t
 from dataclasses import asdict, dataclass, field, fields
 
+from panel_flowdash.report import CompactGroup
+
 
 @dataclass
 class Heading:
@@ -14,6 +16,7 @@ class Heading:
 
     text: str
     level: int = 1
+    node: str | None = None
 
 
 @dataclass
@@ -149,6 +152,7 @@ class ExportDocument:
     title: str
     provenance: Provenance
     blocks: list[Block] = field(default_factory=list)
+    compact_groups: dict[str, CompactGroup] = field(default_factory=dict)
 
     def walk(self) -> t.Iterator[Block]:
         """Yield every block, those in sections included, in document order."""
@@ -163,7 +167,7 @@ class ExportDocument:
 
     def to_dict(self) -> dict[str, t.Any]:
         """Return the document as JSON-serializable data, bytes as base64 and each block with its ``type``."""
-        return {
+        data = {
             "title": self.title,
             "provenance": {
                 **asdict(self.provenance),
@@ -171,12 +175,17 @@ class ExportDocument:
             },
             "blocks": [_block_dict(block) for block in self.blocks],
         }
+        if self.compact_groups:
+            data["compact_groups"] = {k: asdict(v) for k, v in self.compact_groups.items()}
+        return data
 
 
 def _block_dict(block: Block) -> dict[str, t.Any]:
     data: dict[str, t.Any] = {"type": type(block).__name__}
     for f in fields(block):
         value = getattr(block, f.name)
+        if isinstance(block, Heading) and f.name == "node" and value is None:
+            continue
         if isinstance(value, bytes):
             value = base64.b64encode(value).decode("ascii")
         elif f.name == "blocks":

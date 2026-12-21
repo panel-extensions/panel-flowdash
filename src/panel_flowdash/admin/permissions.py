@@ -15,11 +15,12 @@ import fnmatch
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 
 from panel_flowdash.admin.access import admin_names
 from panel_flowdash.admin.form import Group, Setting, SettingsForm, current_app
 from panel_flowdash.admin.kit import (
+    EDGE_BUTTON_SX,
+    EDGE_INSET,
     caption,
     cell,
     clear_text,
@@ -27,6 +28,7 @@ from panel_flowdash.admin.kit import (
     field_size,
     heading,
     lock,
+    toolbar,
 )
 from panel_flowdash.asset_store import DASHBOARD_KIND
 from panel_flowdash.permissions import (
@@ -37,6 +39,8 @@ from panel_flowdash.permissions import (
 )
 from panel_flowdash.project import Project, ProjectSection, register_section
 from panel_flowdash.ui.data_table import DataTable
+from panel_flowdash.ui.multi_choice import ChipsMultiChoice
+from panel_flowdash.ui.text import escape_markdown
 
 POLICY_GROUPS = (
     Group(
@@ -89,7 +93,7 @@ PEOPLE_COLUMNS = [
     {"key": "role", "label": "Role", "width": "0.8fr", "kind": "chip"},
     {"key": "owns", "label": "Owns", "width": "56px", "kind": "number", "align": "left"},
     {"key": "seen", "label": "Last seen", "width": "1fr", "kind": "date"},
-    {"key": "assistant", "label": "Assistant", "width": "88px", "kind": "switch"},
+    {"key": "assistant", "label": "Ask", "width": "88px", "kind": "switch"},
     {"key": "remove", "label": "", "width": "40px", "kind": "button"},
 ]
 
@@ -156,6 +160,7 @@ class PermissionsForm(SettingsForm):
     """The Permissions section, saved with the admin page's Save like the other forms."""
 
     def __init__(self, project: Project, editable: bool = True, **params):
+        self._added_groups: set[str] = set()
         super().__init__(
             project,
             "permissions",
@@ -248,23 +253,54 @@ class PermissionsForm(SettingsForm):
         )
         self._people.on_edit(self._on_person_edit)
         self._people.on_action(lambda user, _action: self.remove_person(user))
-        self._new_person = pmui.TextInput(
-            placeholder="User name, then Enter", size="small", margin=0, **field_size(220)
+        self._new_person = pn.ui.TextInput(
+            placeholder="User name", size="small", margin=0, **field_size(220)
         )
         self._new_person.param.watch(lambda _event: self.add_person(), "enter_pressed")
-        add_person = pmui.Button(
-            label="Add person", icon="person_add", variant="text", size="small", margin=0
+        add_person = pn.ui.Button(
+            label="Add person",
+            icon="person_add",
+            variant="text",
+            size="small",
+            margin=(0, -EDGE_INSET, 0, 0),
+            sx=EDGE_BUTTON_SX,
         )
         add_person.on_click(lambda _event: self.add_person())
+        # The groups cell only offers groups it knows and makes a new one on Enter, which phone
+        # keyboards can swallow, so a new group can also be named here and then picked.
+        self._new_group = pn.ui.TextInput(
+            placeholder="New group", size="small", margin=0, **field_size(160)
+        )
+        self._new_group.param.watch(lambda _event: self.add_group(), "enter_pressed")
+        self._add_group = pn.ui.IconButton(
+            icon="group_add",
+            description="Add group",
+            size="small",
+            margin=0,
+            disabled=True,
+            css_classes=["flowdash-people-add-group"],
+        )
+        self._add_group.on_click(lambda _event: self.add_group())
+        self._new_group.param.watch(self._sync_add_group, ["value_input", "disabled"])
         people_tab = pn.Column(
             policy,
-            heading("People", self._new_person, add_person),
+            heading(
+                "People",
+                self._new_person,
+                add_person,
+                toolbar(
+                    self._new_group,
+                    self._add_group,
+                    sizing_mode="fixed",
+                    styles={"gap": "4px", "flex-wrap": "nowrap"},
+                ),
+            ),
             self._people,
             margin=0,
             sizing_mode="stretch_width",
         )
-        # Who gets the assistant.
-        self._assistant_groups = pmui.MultiChoice(
+        # Who gets Ask.
+        self._assistant_groups = ChipsMultiChoice(
             options=[],
             value=[],
             placeholder="Everyone",
@@ -283,11 +319,11 @@ class PermissionsForm(SettingsForm):
             css_classes=["flowdash-admin-table", "flowdash-admin-sensitive"],
         )
         self._sensitive.on_action(lambda pattern, _action: self.remove_pattern(pattern))
-        self._new_pattern = pmui.TextInput(
+        self._new_pattern = pn.ui.TextInput(
             placeholder="Id or pattern, e.g. Sources/*", size="small", margin=0, **field_size(240)
         )
         self._new_pattern.param.watch(lambda _event: self.add_pattern(), "enter_pressed")
-        add_pattern = pmui.Button(
+        add_pattern = pn.ui.Button(
             label="Add pattern", icon="add", variant="text", size="small", margin=0
         )
         add_pattern.on_click(lambda _event: self.add_pattern())
@@ -299,18 +335,18 @@ class PermissionsForm(SettingsForm):
         )
         self._rules.on_edit(self._on_rule_edit)
         self._rules.on_action(self._on_rule_action)
-        self._new_tool = pmui.TextInput(
+        self._new_tool = pn.ui.TextInput(
             placeholder="Tool, e.g. run_sql", size="small", margin=0, **field_size(180)
         )
-        self._new_when = pmui.TextInput(
+        self._new_when = pn.ui.TextInput(
             placeholder="Optional: argument=value", size="small", margin=0, **field_size(200)
         )
         self._new_tool.param.watch(lambda _event: self.add_rule(), "enter_pressed")
-        add_rule = pmui.Button(
+        add_rule = pn.ui.Button(
             label="Add rule", icon="add", variant="text", size="small", margin=0
         )
         add_rule.on_click(lambda _event: self.add_rule())
-        self._agent_alert = pmui.Alert(
+        self._agent_alert = pn.ui.Alert(
             object="",
             severity="error",
             visible=False,
@@ -318,17 +354,13 @@ class PermissionsForm(SettingsForm):
             margin=(8, 0, 0, 0),
         )
         agent_tab = pn.Column(
-            heading("Who gets the assistant", margin=(16, 0, 4, 0)),
-            pn.Row(
+            heading("Who gets Ask", margin=(16, 0, 4, 0)),
+            toolbar(
                 self._assistant_text,
                 self._assistant_groups,
-                margin=0,
-                sizing_mode="stretch_width",
                 styles={
-                    "align-items": "center",
-                    "flex-wrap": "wrap",
                     "gap": "16px",
-                    "padding": "10px 0",
+                    "padding": "12px 0",
                     "border-bottom": "1px solid var(--mui-palette-divider)",
                 },
                 css_classes=["flowdash-setting", "flowdash-setting-assistant_groups"],
@@ -358,7 +390,7 @@ class PermissionsForm(SettingsForm):
             margin=0,
             sizing_mode="stretch_width",
         )
-        self._tabs = pmui.Tabs(
+        self._tabs = pn.ui.Tabs(
             ("People and groups", people_tab),
             ("Agent", agent_tab),
             margin=0,
@@ -380,6 +412,7 @@ class PermissionsForm(SettingsForm):
             groups |= set(person.get("groups") or ())
         groups |= set(self._extra["assistant_groups"] or ())
         groups |= set(self._widget_value("admin_groups") or ())
+        groups |= self._added_groups
         return sorted(groups)
 
     def people(self) -> dict[str, dict[str, t.Any]]:
@@ -472,7 +505,7 @@ class PermissionsForm(SettingsForm):
                     "assistant": {
                         "value": bool(person["assistant"]),
                         "disabled": assistant_locked,
-                        "label": f"Assistant for {user}",
+                        "label": f"Ask for {user}",
                     },
                     "remove": _remove(f"Remove {user}'s settings", locked)
                     if person["in_file"]
@@ -480,15 +513,15 @@ class PermissionsForm(SettingsForm):
                 }
             )
         self._people.object = rows
-        # Who gets the assistant.
+        # Who gets Ask.
         where = self._assistant_lock()
         description = (
-            "People outside these groups get no Assistant button, and Explore is read-only for "
+            "People outside these groups get no Ask button, and Explore is read-only for "
             "them. Empty: everyone."
         )
         self._assistant_text.object = (
             f'<div class="k"><div class="label" style="display:flex;gap:8px;align-items:center;'
-            f'font-size:1rem">Assistant{lock(where) if where else ""}</div>'
+            f'font-size:1rem">Ask{lock(where) if where else ""}</div>'
             f'<div class="muted" style="font-size:0.8125rem;margin-top:2px">{esc(description)}</div></div>'
         )
         chosen = list(self._extra["assistant_groups"] or [])
@@ -625,12 +658,16 @@ class PermissionsForm(SettingsForm):
 
     def set_groups(self, user: str, groups: t.Sequence[str]):
         """Give *user* *groups*, on top of those from code and sign-in."""
+        if not self.editable:
+            return
         self._person(user)["groups"] = sorted(dict.fromkeys(groups))
         self._prune(user)
         self._changed()
 
     def set_assistant(self, user: str, allowed: bool):
         """Give the assistant to *user*, or keep it from them."""
+        if not self.editable or self._assistant_lock():
+            return
         person = self._person(user)
         if allowed:
             person.pop("assistant", None)
@@ -641,6 +678,8 @@ class PermissionsForm(SettingsForm):
 
     def add_person(self, user: str | None = None):
         """List *user* (or the name typed) so their groups and assistant can be set."""
+        if not self.editable:
+            return
         user = (user or self._new_person.value_input or self._new_person.value or "").strip()
         if not user:
             return
@@ -649,13 +688,33 @@ class PermissionsForm(SettingsForm):
         self._render()
         self._changed()
 
+    def _sync_add_group(self, _event=None):
+        self._add_group.disabled = (
+            self._new_group.disabled or not (self._new_group.value_input or "").strip()
+        )
+
+    def add_group(self, group: str | None = None):
+        """Offer *group* (or the one typed) in everyone's groups, without giving it to anyone yet."""
+        if not self.editable:
+            return
+        group = (group or self._new_group.value_input or self._new_group.value or "").strip()
+        if not group:
+            return
+        self._added_groups.add(group)
+        clear_text(self._new_group)
+        self._render()
+
     def remove_person(self, user: str):
         """Drop what the project file says about *user*."""
+        if not self.editable:
+            return
         self._extra["people"].pop(user, None)
         self._render()
         self._changed()
 
     def _on_assistant_groups(self, event):
+        if not self.editable or self._assistant_lock():
+            return
         value = list(event.new) or None
         if value != self._extra["assistant_groups"]:
             self._extra["assistant_groups"] = value
@@ -663,6 +722,8 @@ class PermissionsForm(SettingsForm):
 
     def add_pattern(self, pattern: str | None = None):
         """Mark the components matching *pattern* (or the one typed) as sensitive."""
+        if not self.editable:
+            return
         pattern = (
             pattern or self._new_pattern.value_input or self._new_pattern.value or ""
         ).strip()
@@ -676,6 +737,8 @@ class PermissionsForm(SettingsForm):
 
     def remove_pattern(self, pattern: str):
         """Stop treating the components matching *pattern* as sensitive, unless code says so."""
+        if not self.editable:
+            return
         self._extra["sensitive_components"] = [
             p for p in self._extra["sensitive_components"] if p != pattern
         ]
@@ -684,6 +747,8 @@ class PermissionsForm(SettingsForm):
 
     def add_rule(self, tool: str | None = None, when: str | None = None) -> bool:
         """Ask before calls to *tool*, or only those whose argument has a value (``name=value``)."""
+        if not self.editable:
+            return False
         tool = (tool or self._new_tool.value_input or self._new_tool.value or "").strip()
         when = (
             when
@@ -702,7 +767,7 @@ class PermissionsForm(SettingsForm):
             rule["when"] = {name.strip(): value.strip()}
         problems = rule_problems(rule)
         if problems:
-            self._agent_alert.param.update(object=problems[0][1], visible=True)
+            self._agent_alert.param.update(object=escape_markdown(problems[0][1]), visible=True)
             return False
         self._agent_alert.visible = False
         self._extra["approval_rules"].append(rule)
@@ -714,6 +779,8 @@ class PermissionsForm(SettingsForm):
 
     def enable_rule(self, index: int, enabled: bool):
         """Turn the project file's rule *index* on or off."""
+        if not self.editable:
+            return
         rule = self._extra["approval_rules"][index]
         if enabled:
             rule.pop("enabled", None)
@@ -723,6 +790,8 @@ class PermissionsForm(SettingsForm):
 
     def remove_rule(self, index: int):
         """Remove the project file's rule *index*."""
+        if not self.editable:
+            return
         del self._extra["approval_rules"][index]
         self._render_rules()
         self._changed()

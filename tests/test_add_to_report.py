@@ -7,22 +7,8 @@ pytest.importorskip("pydantic_ai")
 from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND, AssetItem, Permission
 from panel_flowdash.home import ADD_TARGET_SETTING, MADE_SETTING
 from panel_flowdash.ui.chat_dashboards import NEW_DASHBOARD, NEW_REPORT
-
-from .test_agent_tools import _app
-from .test_chat_to_dashboard import _TWO_ANSWERS, _agent, _card, _chat, _feed, _nodes
-
-
-@pytest.fixture(autouse=True)
-def no_model(monkeypatch):
-    monkeypatch.delenv("FLOWDASH_AGENT_MODEL", raising=False)
-    monkeypatch.delenv("FLOWDASH_AGENT_MODELS", raising=False)
-
-
-@pytest.fixture
-def store():
-    from panel_flowdash import MemoryAssetStore
-
-    return MemoryAssetStore()
+from tests._helpers.agent import _app
+from tests._helpers.chat_to_dashboard import _TWO_ANSWERS, _agent, _card, _chat, _feed, _nodes
 
 
 def _shown(model):
@@ -53,8 +39,8 @@ async def test_an_answer_goes_to_a_new_report_named_from_its_question(store, mon
     _card(feed, run, "twice")
     answer_card = feed.answer_card(run, "twice")
     answer_card.refresh()
-    assert answer_card.placed == "On How windy is it?"
-    answer_card._handle_msg({"type": "placed"})
+    assert answer_card.status_label == "On How windy is it?"
+    answer_card._handle_msg({"type": "status"})
     assert opened == [f"/asset/{model.asset_id}"]
     # A reloaded chat still knows the answer went to a report.
     reloaded = _app(store, monkeypatch, user="alice", agent=_agent(), chats=True)
@@ -147,7 +133,7 @@ async def test_the_add_to_dialog_groups_new_and_recent_targets_and_remembers_a_r
     assert dialog.open_button.label == "Open report" and dialog.open_button.visible
     answer_card = feed.answer_card(run, "twice")
     answer_card.refresh()
-    assert answer_card.placed == "On Gusts"
+    assert answer_card.status_label == "On Gusts"
     dialog.open_result()
     assert opened == [f"/asset/{made.asset_id}"]
     # Next time the new report is the pick, as the chat remembers it.
@@ -196,7 +182,7 @@ async def test_explore_on_an_open_report_adds_the_answer_as_a_block(store, monke
     feed.shown = True
     card = _card(feed, session.explore_runner.run_id, "twice")
     answer_card = feed.answer_card(session.explore_runner.run_id, "twice")
-    assert answer_card.add_label == "Add to this report"
+    assert answer_card.primary_action == "Add to this report"
     result = await feed.actions.invoke("add_to_dashboard", feed._placement(card))
     assert result == "Added twice to the report."
     editor = app._editor
@@ -205,7 +191,7 @@ async def test_explore_on_an_open_report_adds_the_answer_as_a_block(store, monke
         "twice",
     ]
     answer_card.refresh()
-    assert answer_card.placed == "In this report"
+    assert answer_card.status_label == "In this report"
     assert not feed.add_target.dialog.open
 
 

@@ -10,14 +10,13 @@ from __future__ import annotations
 
 import base64
 import html
+import logging
 import typing as t
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import panel as pn
-import panel_material_ui as pmui
 import param
-from panel.custom import JSComponent
 from panel.viewable import Viewer
 
 from panel_flowdash.admin.access import (
@@ -35,7 +34,12 @@ from panel_flowdash.admin.form import (
     settings_loader,
     settings_schema,
 )
+from panel_flowdash.admin.kit import toolbar
+from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, KINDS, REPORT_KIND
+from panel_flowdash.document_title import APP_TITLE
 from panel_flowdash.favicon import (
+    IMAGE_SUFFIXES,
+    MAX_ICON_BYTES,
     given_icon,
     image_uri,
     is_image,
@@ -47,10 +51,14 @@ from panel_flowdash.history import BURST_SECONDS, HISTORY_MAX_BYTES
 from panel_flowdash.project import (
     _FILE_LOCK,
     Project,
-    ProjectError,
     ProjectSection,
     register_section,
 )
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, CompiledJSComponent
+from panel_flowdash.ui.text import escape_markdown, text_typography
+from panel_flowdash.ui.tokens import SURFACE_CARD
+
+logger = logging.getLogger(__name__)
 
 _MB = 2**20
 
@@ -58,6 +66,13 @@ _MB = 2**20
 def _admin_entry(name: str, app: t.Any) -> str:
     identity = getattr(app, "_identity", None)
     return namespaced_entry(name, signed_in=bool(identity and identity.oauth_user))
+
+
+def _edit_workspace(mode: str) -> str | None:
+    if mode == "dashboard":
+        app = current_app()
+        return "split" if app is not None and app.editor_options.get("split") else "layout"
+    return "dataflow" if mode == "wiring" else None
 
 
 def _home_options() -> dict[str, t.Any]:
@@ -68,6 +83,39 @@ def _home_options() -> dict[str, t.Any]:
         for dashboard in sorted(dashboards, key=lambda d: d.title.lower()):
             options[dashboard.title] = dashboard.asset_id
     return options
+
+
+#: The kinds of asset Admin can turn off, by their key in ``general``.
+ASSET_KIND_KEYS = {"chats": CHAT_KIND, "dashboards": DASHBOARD_KIND, "reports": REPORT_KIND}
+
+
+def _keep_a_kind(key: str) -> Callable[[bool, t.Any], str | None]:
+    def check(value: bool, section) -> str | None:
+        values = section.value or {}
+        if any(values.get(name, True) is not False for name in ASSET_KIND_KEYS):
+            return None
+        # Said once, at the first kind turned off.
+        first = next(name for name in ASSET_KIND_KEYS if name in values)
+        return "Keep at least one kind of asset on." if key == first else None
+
+    return check
+
+
+def _kind_setting(key: str, label: str, description: str) -> Setting:
+    return Setting(key, label, description, default=True, validate=_keep_a_kind(key))
+
+
+def asset_kinds(project: Project | None) -> frozenset[str]:
+    """Return the kinds of asset the project file's ``general`` section leaves on, by default all.
+
+    A kind that is off is hidden everywhere: its pages, menus and the
+    assistant's ways of making one. Its assets are kept.
+    """
+    general = (project.get("general") if project is not None else None) or {}
+    kinds = frozenset(
+        kind for key, kind in ASSET_KIND_KEYS.items() if general.get(key, True) is not False
+    )
+    return kinds or frozenset(KINDS)
 
 
 GENERAL_GROUPS = (
@@ -89,6 +137,18 @@ GENERAL_GROUPS = (
         ),
     ),
     Group(
+        "Assets",
+        (
+            _kind_setting("chats", "Chats", "Questions asked on Home, kept to reread."),
+            _kind_setting("dashboards", "Dashboards", "Tiles wired from components."),
+            _kind_setting("reports", "Reports", "Documents of text and outputs."),
+        ),
+        description=(
+            "What people can make and open. Turning a kind off hides it everywhere and "
+            "keeps its assets, so turning it on again brings them back."
+        ),
+    ),
+    Group(
         "Dashboards",
         (
             Setting(
@@ -99,7 +159,7 @@ GENERAL_GROUPS = (
                 options={"Dataflow": "dataflow", "Layout": "layout", "Split": "split"},
                 default="dataflow",
                 target="editor_options.mode",
-                from_target={"wiring": "dataflow", "dashboard": "layout", "split": "split"}.get,
+                from_target=_edit_workspace,
             ),
             Setting(
                 "home_dashboard",
@@ -196,7 +256,7 @@ GENERAL_GROUPS = (
         ),
     ),
     Group(
-        "Explore and the assistant",
+        "Ask and Explore",
         (
             Setting(
                 "explore",
@@ -210,7 +270,7 @@ GENERAL_GROUPS = (
             ),
             Setting(
                 "agent_palette",
-                "Assistant may run commands",
+                "Ask may run commands",
                 "Give the agent the command palette, e.g. to open or refresh a dashboard.",
                 default=True,
                 target="agent_palette",
@@ -380,7 +440,8 @@ THEME_GROUPS = (
                 "Title",
                 "In the top bar and the browser tab.",
                 kind="text",
-                default="FlowDash",
+                default=None,
+                allow_none=True,
                 target="title",
             ),
             Setting(
@@ -419,7 +480,7 @@ def _font_stack(name: str) -> str:
 
 # How a setting's value becomes its target parameter's value; others are used as they are.
 CONVERT: dict[str, Callable[[t.Any], t.Any]] = {
-    "edit_workspace": {"dataflow": "wiring", "layout": "dashboard", "split": "split"}.get,
+    "edit_workspace": {"dataflow": "wiring", "layout": "dashboard", "split": "dashboard"}.get,
     "live_values": lambda value: "none" if value == "off" else value,
     "history_max_mb": lambda value: None if value is None else int(value * _MB),
     "explore": lambda value: False if value == "read_only" else None,
@@ -458,21 +519,34 @@ def project_overrides(project: Project | None, in_code: Callable[[str], bool]) -
                 value = resolve_image(value, _project_directory(project))
                 if value is None:
                     continue
+            if (
+                key == "edit_workspace"
+                and value == "split"
+                and not in_code("editor_options.split")
+            ):
+                overrides["editor_options.split"] = True
             overrides[setting.target] = CONVERT.get(key, lambda v: v)(value)
     return overrides
 
 
-def project_admins(project: Project | None, fresh: bool = False) -> list[str]:
+def project_admins(
+    project: Project | None, fresh: bool = False, strict: bool = False
+) -> list[str]:
     """Return the entries of the project file's ``general.admins`` (see `access.entry_matches`).
 
     With *fresh*, the file is read again rather than the loaded copy used.
-    A section the loader rejects names no one.
+    A section the loader rejects names no one, or raises when *strict*:
+    deciding whether admins exist must not take an unreadable file for none.
     """
     if project is None:
         return []
     try:
-        general = current_section(project, "general") if fresh else project.get("general")
-    except ProjectError:
+        general = (
+            current_section(project, "general", strict=strict) if fresh else project.get("general")
+        )
+    except Exception:
+        if strict:
+            raise
         return []
     return list((general or {}).get("admins") or [])
 
@@ -488,24 +562,43 @@ def add_admin(project: Project, user: str) -> None:
 
 
 def claim_admin(
-    project: Project, user: str | None, token: str, admin_groups: t.Iterable[str] = ()
+    project: Project,
+    user: str | None,
+    token: str,
+    admin_groups: t.Iterable[str] = (),
+    *,
+    other_admins: t.Callable[[], bool] | None = None,
 ) -> str:
     """Make *user*, a ``general.admins`` entry, an admin with the admin *token*; return how it went.
 
     ``"claimed"`` when the token was valid and *user* is now recorded (or,
     for no user, admin for the session only), ``"invalid"`` for a wrong or
-    already used token, and ``"taken"`` when the project already has admins
+    already used token, ``"taken"`` when the project already has admins
     or admin groups and the server was not started to add one
-    (``--admin-link``). Checking, using the token and recording the user
-    happen under one lock, so of two claims at once only one succeeds. A
-    write that fails raises after the token was used.
+    (``--admin-link``), and ``"unreadable"`` when an admin source can't be
+    read, the token left unused. *admin_groups* may be a callable reading
+    them, and *other_admins* tells whether admins exist outside the project
+    file (``FLOWDASH_ADMINS``, the user directory); either raising refuses
+    the claim. Checking, using the token and recording the user happen
+    under one lock, so of two claims at once only one succeeds. A write
+    that fails raises after the token was used.
     """
     with _FILE_LOCK:
         if not check_token(token):
             return "invalid"
-        if (list(admin_groups) or project_admins(project, fresh=True)) and not (
-            adding_admins_allowed()
-        ):
+        try:
+            # Every source is read before deciding, so one that can't be is never skipped,
+            # and --admin-link (`adding_admins_allowed`) overrides admins, not unreadability.
+            found = [
+                bool(list(admin_groups() if callable(admin_groups) else admin_groups)),
+                bool(project_admins(project, fresh=True, strict=True)),
+                other_admins is not None and bool(other_admins()),
+            ]
+            taken = any(found)
+        except Exception:
+            logger.exception("Could not read the admins; refusing the admin link")
+            return "unreadable"
+        if taken and not adding_admins_allowed():
             return "taken"
         if not consume_token(token):
             return "invalid"
@@ -522,12 +615,10 @@ def font_href(font_family: str | None) -> str | None:
     return f"https://fonts.googleapis.com/css2?family={family}&display=swap"
 
 
-class FontLoader(JSComponent):
+class FontLoader(CompiledJSComponent):
     """Adds a font's stylesheet to the document head, where its font faces apply page-wide."""
 
     href = param.String(default=None, allow_None=True)
-
-    _esm = "sections_font_loader.js"
 
 
 # ---------------------------------------------------------------------------
@@ -535,36 +626,6 @@ class FontLoader(JSComponent):
 # ---------------------------------------------------------------------------
 
 _BARS = (18, 30, 24, 38, 48, 42, 70, 60, 44, 30, 54, 66)
-
-_PREVIEW_CSS = """
-:host { width: 100%; }
-.previews { display: flex; flex-direction: column; gap: 16px; }
-.app { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden;
-  background: var(--bg); color: var(--text); font-family: var(--font); }
-.top { display: flex; align-items: center; gap: 8px; padding: 8px 12px;
-  border-bottom: 1px solid var(--line); font-size: 13px; }
-.top b { font-weight: 600; white-space: nowrap; }
-.top .crumb { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.top .search { margin-left: auto; width: 120px; height: 18px; border-radius: 9px; background: var(--fill); }
-.body { display: flex; }
-.rail { width: 44px; display: flex; flex-direction: column; align-items: center; gap: 12px;
-  padding: 12px 0; border-right: 1px solid var(--line); }
-.rail i { display: block; width: 10px; height: 10px; border-radius: 2px; background: var(--muted); opacity: .7; }
-.rail .on { width: 26px; height: 14px; border-radius: 7px; background: var(--tint);
-  display: flex; align-items: center; justify-content: center; }
-.rail .on i { background: var(--primary); opacity: 1; }
-.main { flex: 1; padding: 10px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.card { border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 8px; background: var(--paper); }
-.kpi small { display: block; font-size: 8px; letter-spacing: .6px; color: var(--muted); text-transform: uppercase; }
-.kpi span { font-size: 15px; }
-.actions { display: flex; gap: 6px; margin-bottom: 8px; }
-.btn { font-size: 9px; padding: 3px 7px; border-radius: var(--radius); border: 1px solid var(--primary);
-  color: var(--link); white-space: nowrap; }
-.btn.fill { background: var(--primary); color: #fff; }
-.chart { display: flex; align-items: flex-end; gap: 6px; height: 72px; }
-.chart b { flex: 1; background: var(--primary); border-radius: min(var(--radius), 3px) min(var(--radius), 3px) 0 0; }
-"""
 
 
 def _rgb(color: str) -> list[int]:
@@ -655,7 +716,7 @@ def preview_html(
         apps.append(
             f'<div class="app {scheme}" style="{html.escape(style)}">'
             f'<div class="top"><b>{html.escape(title)}</b>'
-            '<span class="crumb">Dashboards \u203a Fleet Overview</span><span class="search"></span></div>'
+            '<span class="crumb">Home \u203a Fleet Overview</span><span class="search"></span></div>'
             '<div class="body"><div class="rail"><i></i><span class="on"><i></i></span><i></i></div>'
             '<div class="main"><div class="kpis">'
             '<div class="card kpi"><small>Turbines</small><span>71,790</span></div>'
@@ -671,10 +732,16 @@ def preview_html(
 class ThemePreview(Viewer):
     """A mini app in the theme the form's controls describe, in light and dark."""
 
-    def __init__(self, form_values: Callable[[], Mapping[str, t.Any]], project: Project):
+    def __init__(
+        self,
+        form_values: Callable[[], Mapping[str, t.Any]],
+        project: Project,
+        app_name: str = APP_TITLE,
+    ):
         super().__init__()
         self._values = form_values
-        self._schemes = pmui.RadioButtonGroup(
+        self._app_name = app_name
+        self._schemes = pn.ui.RadioButtonGroup(
             options={"Both": "both", "Light": "light", "Dark": "dark"},
             value="both",
             button_style="contained",
@@ -682,11 +749,11 @@ class ThemePreview(Viewer):
             size="small",
             margin=0,
         )
-        self._html = pn.pane.HTML(
-            "", sizing_mode="stretch_width", margin=0, stylesheets=[_PREVIEW_CSS]
+        self._html = AssetHTML(
+            "", sizing_mode="stretch_width", margin=0, stylesheets=[AssetSheet("admin-theme")]
         )
         where = Path(project.path).name if project.path else "the project file"
-        self._note = pmui.Typography(
+        self._note = text_typography(
             f"Saved to {where} under theme. Pages opened after saving use it; "
             "values set in code win.",
             variant="caption",
@@ -694,14 +761,13 @@ class ThemePreview(Viewer):
             margin=(12, 0, 0, 0),
         )
         self._schemes.param.watch(lambda _event: self.refresh(), "value")
-        self._layout = pmui.Paper(
-            pn.Row(
-                pmui.Typography("Preview", variant="subtitle1", sx={"fontWeight": 500}, margin=0),
+        self._layout = pn.ui.Paper(
+            toolbar(
+                pn.ui.Typography("Preview", variant="subtitle1", sx={"fontWeight": 500}, margin=0),
                 pn.layout.HSpacer(),
                 self._schemes,
                 margin=(0, 0, 12, 0),
-                sizing_mode="stretch_width",
-                styles={"align-items": "center"},
+                styles={"flex-wrap": "nowrap"},
             ),
             self._html,
             self._note,
@@ -709,7 +775,7 @@ class ThemePreview(Viewer):
             margin=(16, 0, 0, 0),
             sizing_mode="stretch_width",
             styles={"flex": "1 1 420px", "min-width": "0", "max-width": "520px"},
-            sx={"p": 2},
+            sx={"p": 2, "bgcolor": SURFACE_CARD},
             css_classes=["flowdash-theme-preview"],
         )
         self.refresh()
@@ -719,7 +785,7 @@ class ThemePreview(Viewer):
         values = self._values()
         scheme = self._schemes.value
         self._html.object = preview_html(
-            title=values.get("title") or "FlowDash",
+            title=values.get("title") or self._app_name,
             primary=values.get("primary_color") or PRIMARY,
             font=_font_stack(values.get("font_family") or "Roboto"),
             radius=int(values.get("border_radius") or 0),
@@ -734,8 +800,6 @@ class ThemePreview(Viewer):
 # ---------------------------------------------------------------------------
 # The favicon
 # ---------------------------------------------------------------------------
-
-_FAVICON_TYPES = (".png", ".svg", ".ico", ".jpg", ".jpeg", ".gif", ".webp")
 
 
 class FaviconTools(Viewer):
@@ -752,35 +816,36 @@ class FaviconTools(Viewer):
         self._preview = pn.pane.HTML(
             "", margin=0, sizing_mode="stretch_width", css_classes=["flowdash-favicon-preview"]
         )
-        self._upload = pmui.FileInput(
+        self._upload = pn.ui.FileInput(
             label="Upload",
-            accept=",".join(_FAVICON_TYPES),
+            accept=",".join(IMAGE_SUFFIXES),
+            max_file_size=MAX_ICON_BYTES,
             icon="upload_file",
             variant="outlined",
             size="small",
             margin=0,
         )
-        self._generate = pmui.Button(
+        self._generate = pn.ui.Button(
             label="Generate from logo",
             icon="auto_fix_high",
             variant="outlined",
             size="small",
             margin=0,
         )
-        self._message = pmui.Typography("", variant="caption", visible=False, margin=0)
+        self._message = pn.ui.Typography(
+            "", variant="caption", disable_math=True, visible=False, margin=0
+        )
         self._upload.param.watch(self._on_upload, "value")
         self._generate.on_click(self._on_generate)
         for key in ("favicon", "logo"):
             form.widget(key).param.watch(lambda _event: self.refresh(), "value")
         form.param.watch(lambda _event: self.refresh(), "editable")
         self._layout = pn.Column(
-            pn.Row(
+            toolbar(
                 self._preview,
                 self._upload,
                 self._generate,
-                margin=0,
-                sizing_mode="stretch_width",
-                styles={"align-items": "center", "gap": "8px", "flex-wrap": "wrap"},
+                styles={"gap": "8px"},
             ),
             self._message,
             margin=(0, 0, 12, 0),
@@ -815,7 +880,7 @@ class FaviconTools(Viewer):
         )
         self._preview.object = (
             '<div style="display:flex;align-items:center;gap:12px;min-height:32px">'
-            f'{image}<span style="font-size:13px;opacity:.7">{html.escape(where)}</span></div>'
+            f'{image}<span style="font-size:var(--fd-text-md, 0.8125rem);opacity:.7">{html.escape(where)}</span></div>'
         )
         locked = not self._form.editable or "favicon" in self._form.locks
         self._upload.disabled = locked or self._directory is None
@@ -823,20 +888,36 @@ class FaviconTools(Viewer):
 
     def _say(self, message: str, error: bool = True):
         self._message.param.update(
-            object=message,
+            object=escape_markdown(message),
             visible=bool(message),
             sx={"color": "error.main" if error else "text.secondary"},
         )
 
+    def _may_write(self):
+        form = self._form
+        return (
+            form.editable
+            and "favicon" not in form.locks
+            and (form._app is None or form._app._still_admin())
+        )
+
     def _on_upload(self, event):
+        if not self._may_write():
+            return
         content, name = event.new, self._upload.filename or ""
         if not content or self._directory is None:
             return
         if isinstance(content, str):
-            content = base64.b64decode(content.split(",", 1)[-1])
+            # Base64 holds three bytes in four characters; an oversize upload is not decoded.
+            content = content.split(",", 1)[-1]
+            if len(content) <= (MAX_ICON_BYTES + 2) // 3 * 4:
+                content = base64.b64decode(content)
+        if len(content) > MAX_ICON_BYTES:
+            self._say(f"{name} is larger than {MAX_ICON_BYTES // 1024**2} MB.")
+            return
         suffix = Path(name).suffix.lower()
-        if suffix not in _FAVICON_TYPES or not is_image(content, suffix):
-            self._say(f"{name} is not an image; use one of {', '.join(_FAVICON_TYPES)}.")
+        if suffix not in IMAGE_SUFFIXES or not is_image(content, suffix):
+            self._say(f"{name} is not an image; use one of {', '.join(IMAGE_SUFFIXES)}.")
             return
         target = f"favicon{suffix}"
         try:
@@ -848,6 +929,8 @@ class FaviconTools(Viewer):
         self._form.widget("favicon").value = target
 
     def _on_generate(self, _event=None):
+        if not self._may_write():
+            return
         logo = self._resolve("logo")
         if not logo or self._directory is None:
             return
@@ -886,7 +969,12 @@ def general_settings(project: Project, editable: bool) -> SettingsForm:
 def theme_settings(project: Project, editable: bool) -> SettingsForm:
     """Build the Theme section of the admin view, with its live preview."""
     holder: dict[str, SettingsForm] = {}
-    preview = ThemePreview(lambda: holder["form"].values if "form" in holder else {}, project)
+    app = current_app()
+    # Without a title in the file, the app is named by the server or its default_title.
+    app_name = app._fallback_title() if app is not None else APP_TITLE
+    preview = ThemePreview(
+        lambda: holder["form"].values if "form" in holder else {}, project, app_name
+    )
     form = SettingsForm(
         project,
         "theme",
@@ -895,6 +983,7 @@ def theme_settings(project: Project, editable: bool) -> SettingsForm:
         columns=1,
         aside=preview,
         below={"favicon": FaviconTools},
+        placeholders={"title": app_name},
     )
     holder["form"] = form
     for key in ("primary_color", "font_family", "border_radius", "title"):
@@ -931,7 +1020,7 @@ THEME = ProjectSection(
 #: The AI section, where admins set up the models.
 AI_SECTION = "ai"
 
-BUILTIN_SECTIONS = ("general", "theme", AI_SECTION, "permissions", "mcp")
+BUILTIN_SECTIONS = ("general", "users", "theme", AI_SECTION, "permissions", "mcp")
 
 for _section in (GENERAL, THEME):
     register_section(_section)

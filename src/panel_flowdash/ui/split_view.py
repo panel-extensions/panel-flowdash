@@ -2,14 +2,14 @@
 
 The two panes sit in a panel-splitjs ``HSplit``. Dragging the gutter resizes
 them, and the sizes are remembered for the browser in local storage, together
-with whether the editor was last in the Split tab and where the code panel
+with the view chosen for each dashboard and where the inspector
 was docked. Collapsing a pane, with the
 gutter's buttons or by dragging it to the edge, falls back to the tab of the
 pane that is left: collapsing the grid leaves the Dataflow tab, collapsing the
 canvas the Layout tab, and the split keeps its last sizes for next time.
 
-:class:`SplitEvents` reports when the canvas pane changed size, so the canvas
-can fit its view to the new width.
+:class:`SplitEvents` lets the canvas refit in Split and when it returns to
+the full Dataflow pane.
 """
 
 from __future__ import annotations
@@ -20,19 +20,22 @@ import typing as t
 
 import panel as pn
 import param
-from panel.custom import JSComponent
 from panel.viewable import Viewer
 from panel_splitjs import HSplit
 
-from panel_flowdash.ui.sidecar import SIDECAR_MAX_WIDTH, SIDECAR_MIN_WIDTH, SIDECAR_WIDTH
+from panel_flowdash.ui.compiled import AssetSheet, CompiledJSComponent, stylesheet
+from panel_flowdash.ui.sidecar import (
+    BOTTOM_HEIGHT,
+    CONTENT_MIN_WIDTH,
+    SIDECAR_MIN_WIDTH,
+    SIDECAR_WIDTH,
+)
+from panel_flowdash.ui.tokens import BREAKPOINTS
 
 STORAGE_KEY = "panel-flowdash.editor.split"
 
 # panel-splitjs draws the divider in --panel-border-color, which stays light in the dark theme.
-GUTTER_CSS = """
-.gutter > .divider { --color: var(--mui-palette-divider, var(--panel-border-color)); }
-.gutter::after { background-color: var(--mui-palette-text-disabled, var(--panel-border-color)); }
-"""
+GUTTER_CSS = AssetSheet("split-gutter").text()
 
 
 def storage_key() -> str:
@@ -50,6 +53,14 @@ def storage_key() -> str:
 
 
 DEFAULT_SIZES = (55.0, 45.0)
+
+# Budget a Desktop width for the two panes (658 px canvas, 535 px scaled grid)
+# and a sidecar width on each side for the palette and rail, and the inspector.
+SPLIT_BREAKPOINT = BREAKPOINTS["lg"] + 2 * SIDECAR_WIDTH
+EDIT_VIEWS = ("dataflow", "layout", "split")
+
+#: The narrowest width the report pane takes when docked beside the canvas, letting the canvas shrink first.
+REPORT_MIN_WIDTH = 540
 
 #: The width of the Ask panel docked left of a dashboard, until the person drags it.
 ASK_WIDTH = 480
@@ -71,7 +82,9 @@ _COLLAPSED = 5.0
 class SplitPreferences(param.Parameterized):
     """What the editor remembers about the Split tab for a browser."""
 
-    split = param.Boolean(default=False, doc="Whether the editor was last in the Split tab.")
+    split = param.Boolean(default=False, doc="Whether a standalone canvas was last in Split.")
+
+    edit_views = param.Dict(default={}, doc="Explicit edit view choices by asset id.")
 
     sizes = param.NumericTuple(
         default=DEFAULT_SIZES,
@@ -79,10 +92,17 @@ class SplitPreferences(param.Parameterized):
         doc="Widths of the canvas and the grid pane in percent of the split.",
     )
 
+    bottom_height = param.Integer(
+        default=BOTTOM_HEIGHT,
+        bounds=(SIDECAR_MIN_WIDTH, None),
+        doc="The height of the inspector below the workspace.",
+    )
+
+    # Keep the existing browser key for the dock preference.
     code_dock = param.Selector(
-        default="bottom",
+        default="sidecar",
         objects=["bottom", "sidecar"],
-        doc="Where the code panel is docked: under the canvas or in the sidecar's Spec tab.",
+        doc="Where the inspector is docked: below the workspace or on its right.",
     )
 
     spec_view = param.Selector(
@@ -99,7 +119,7 @@ class SplitPreferences(param.Parameterized):
 
     sidecar_width = param.Integer(
         default=SIDECAR_WIDTH,
-        bounds=(SIDECAR_MIN_WIDTH, SIDECAR_MAX_WIDTH),
+        bounds=(SIDECAR_MIN_WIDTH, None),
         doc="The width of the editor's sidecar, set by dragging its left edge.",
     )
 
@@ -124,8 +144,10 @@ class SplitPreferences(param.Parameterized):
         return json.dumps(
             {
                 "split": self.split,
+                "edit_views": self.edit_views,
                 "sizes": list(self.sizes),
                 "code_dock": self.code_dock,
+                "bottom_height": self.bottom_height,
                 "spec_view": self.spec_view,
                 "spec_text": self.spec_text,
                 "sidecar_width": self.sidecar_width,
@@ -151,6 +173,16 @@ class SplitPreferences(param.Parameterized):
         update: dict[str, t.Any] = {}
         if isinstance(stored.get("split"), bool):
             update["split"] = stored["split"]
+        views = stored.get("edit_views")
+        if isinstance(views, dict):
+            valid_views = {
+                key: view
+                for key, view in views.items()
+                if isinstance(key, str) and view in EDIT_VIEWS
+            }
+            if valid_views:
+                # Keep any tab chosen while the first storage read was in flight.
+                update["edit_views"] = valid_views | self.edit_views
         sizes = valid_sizes(stored.get("sizes"))
         if sizes is not None:
             update["sizes"] = sizes
@@ -162,9 +194,10 @@ class SplitPreferences(param.Parameterized):
             update["spec_view"] = stored["spec_view"]
         if stored.get("spec_text") in self.param.spec_text.objects:
             update["spec_text"] = stored["spec_text"]
-        width = stored.get("sidecar_width")
-        if isinstance(width, int) and not isinstance(width, bool):
-            update["sidecar_width"] = max(SIDECAR_MIN_WIDTH, min(SIDECAR_MAX_WIDTH, width))
+        for key in ("sidecar_width", "bottom_height"):
+            size = stored.get(key)
+            if isinstance(size, int) and not isinstance(size, bool):
+                update[key] = max(SIDECAR_MIN_WIDTH, size)
         if isinstance(stored.get("palette_open"), bool):
             update["palette_open"] = stored["palette_open"]
         width = stored.get("ask_width")
@@ -201,6 +234,34 @@ def valid_sizes(sizes: t.Any) -> tuple[float, float] | None:
     return left, right
 
 
+def sizes_for_min_right(
+    sizes: tuple[float, float],
+    available: int | None,
+    min_right: int,
+    *,
+    min_left: int = CONTENT_MIN_WIDTH,
+    gutter: int = 8,
+) -> tuple[float, float]:
+    """Return *sizes* widened on the right so the right pane gets at least *min_right* px.
+
+    The left pane shrinks first down to *min_left* px; when *available* is unknown or
+    the right pane already meets *min_right*, *sizes* is returned unchanged.
+    """
+    if available is None or min_right <= 0:
+        return sizes
+    usable = available - gutter
+    if usable <= 0:
+        return sizes
+    needed = 100.0 * min_right / usable
+    cap = 100.0 * max(0, usable - min_left) / usable
+    target_right = min(max(sizes[1], min(needed, cap)), 90.0)
+    if target_right <= sizes[1]:
+        return sizes
+    right = round(target_right, 2)
+    left = round(100.0 - right, 2)
+    return left, right
+
+
 def is_collapsed(collapsed: int | None, sizes: t.Any) -> int | None:
     """Return which pane (0 left, 1 right) the split shows collapsed, or None."""
     if collapsed in (0, 1):
@@ -213,7 +274,7 @@ def is_collapsed(collapsed: int | None, sizes: t.Any) -> int | None:
     return None
 
 
-class LocalPreference(JSComponent):
+class LocalPreference(CompiledJSComponent):
     """Keeps :attr:`value` in the browser's local storage under :attr:`key`.
 
     When it renders it sends what is stored to *on_load*; afterwards every
@@ -238,8 +299,6 @@ class LocalPreference(JSComponent):
         default=None, allow_None=True, doc="Width of the browser window in pixels."
     )
 
-    _esm = "split_view_local_preference.js"
-
     def __init__(self, on_load: t.Callable[[str | None], None] | None = None, **params):
         params.setdefault("height", 0)
         params.setdefault("margin", 0)
@@ -253,14 +312,12 @@ class LocalPreference(JSComponent):
             self.on_load(value if isinstance(value, str) else None)
 
 
-class SplitEvents(JSComponent):
-    """Reports when the canvas pane is shown or the window resized.
+class SplitEvents(CompiledJSComponent):
+    """Request a refit in Split or when Dataflow remounts with a saved viewport.
 
-    Placed in the canvas pane, the component calls *on_resize* once the pane
-    has its size and whenever the window changes width, but not when a panel
-    beside the split opens or closes, so the canvas does not move under the
-    pointer. :attr:`pane_size` follows every size change of the pane. It
-    takes no space on the page.
+    The component calls *on_resize* once the canvas pane has its size and
+    whenever the window changes width. Opening or closing a side panel only
+    updates :attr:`pane_size`, so the canvas does not move under the pointer.
     """
 
     active = param.Boolean(default=False, doc="Whether resizes are reported.")
@@ -268,8 +325,6 @@ class SplitEvents(JSComponent):
     pane_size = param.List(
         default=[], item_type=(int, float), doc="Width and height of the canvas pane in pixels."
     )
-
-    _esm = "split_view_split_events.js"
 
     def __init__(self, on_resize: t.Callable[[], None] | None = None, **params):
         params.setdefault("height", 0)
@@ -323,10 +378,12 @@ class SplitView(Viewer):
             snap_size=80,
             gutter_size=8,
             sizing_mode="stretch_both",
-            stylesheets=[GUTTER_CSS],
+            stylesheets=[stylesheet("split-gutter")],
             margin=0,
         )
         self.split.param.watch(self._on_split_changed, ["sizes", "collapsed"])
+        # Programmatic floor sizes applied for a narrow report pane, kept separate from preferences.
+        self._floor_sizes: tuple[float, float] | None = None
         self.events = SplitEvents(on_resize=on_resize)
         # Applied once: a re-render must not pull in what another tab stored since.
         self.loaded = False
@@ -341,8 +398,10 @@ class SplitView(Viewer):
             self._store,
             [
                 "split",
+                "edit_views",
                 "sizes",
                 "code_dock",
+                "bottom_height",
                 "spec_view",
                 "spec_text",
                 "sidecar_width",
@@ -356,24 +415,64 @@ class SplitView(Viewer):
         split = self.split
         collapsed = is_collapsed(split.collapsed, split.sizes)
         if collapsed is not None:
+            self._floor_sizes = None
             if self.on_collapse is not None:
                 self.on_collapse(collapsed)
             return
         sizes = valid_sizes(split.sizes)
-        if sizes is None or sizes == self.preferences.sizes:
+        if sizes is None:
+            return
+        if (
+            self._floor_sizes is not None
+            and abs(sizes[0] - self._floor_sizes[0]) < 1.0
+            and abs(sizes[1] - self._floor_sizes[1]) < 1.0
+        ):
+            return
+        self._floor_sizes = None
+        if sizes == self.preferences.sizes:
             return
         self.preferences.sizes = sizes
         split.expanded_sizes = sizes
         if self.on_resize is not None:
             self.on_resize()
 
-    def show(self, left: list, right: list):
-        """Put *left* (the canvas) and *right* (the grid and its controls) in the panes."""
-        self.left[:] = [*left, self.events]
-        self.right[:] = right
+    def apply_min_right(self, available: int | None, min_right: int):
+        """Ensure the right pane gets at least *min_right* px without overwriting stored preferences."""
+        if self.split.collapsed is not None:
+            return
+        base = self.preferences.sizes
+        target = sizes_for_min_right(base, available, min_right, gutter=self.split.gutter_size)
+        self._floor_sizes = target if target != base else None
+        if self.split.sizes != target or self.split.expanded_sizes != target:
+            self.split.param.update(sizes=target, expanded_sizes=target)
+
+    def show(
+        self,
+        left: list,
+        right: list,
+        *,
+        scroll: t.Literal["both-auto", "y-auto", "x-auto", "both", "x", "y"] | bool = "both-auto",
+    ):
+        """Put *left* (the canvas) and *right* (the open view) in the panes."""
+        if self.right.scroll != scroll:
+            self.right.scroll = scroll
+        new_left = [*left, self.events]
+        if list(self.left) != new_left:
+            self.left[:] = new_left
+        new_right = list(right)
+        if list(self.right) != new_right:
+            self.right[:] = new_right
+
+    def clear(self):
+        """Empty both panes while the split is not on screen."""
+        if self.left.objects:
+            self.left[:] = []
+        if self.right.objects:
+            self.right[:] = []
 
     def restore(self):
         """Open both panes at the remembered sizes, e.g. after one was collapsed."""
+        self._floor_sizes = None
         sizes = self.preferences.sizes
         self.split.param.update(collapsed=None, sizes=sizes, expanded_sizes=sizes)
 

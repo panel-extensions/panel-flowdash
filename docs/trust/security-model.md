@@ -15,7 +15,12 @@ FlowDash does not implement sign-in. It uses Panel's: an OAuth provider
 `Identity`, a user name and a set of groups (`panel_flowdash.auth.resolve_identity`):
 
 - With OAuth, the user is the signed-in name and the groups come from the
-  provider's `groups` and `roles` claims (`group_claims` changes which).
+  provider's `groups` and `roles` claims (`group_claims` changes which),
+  optionally fetched from Microsoft Graph on Entra ID group overage
+  (`entra_graph`) or read from a reverse proxy's `group_header` when the
+  socket peer is listed in `trusted_proxies`, and mapped through `group_map`
+  and `unmapped_groups` (see
+  [Use Your Identity Provider's Groups](../how-to/identity-provider-groups.md)).
 - Groups also come from `user_groups` in the project's `__init__.py`, the
   `people` entries of the project file's `permissions` section and an
   optional `resolve_groups` callback.
@@ -102,8 +107,18 @@ A project with no admin yet prints a one-time link when the server starts,
 The assistant and Explore run with the rights of the person they work for
 and use the same operations and checks as the app, so asking an agent never
 widens what someone may do. A component someone may not use is left out of
-the agent's catalogue; a dashboard they may only view refuses every edit.
-See [The agent and its limits](../concepts/agent.md).
+the agent's catalogue; a dashboard they may only view refuses every edit,
+and a viewer's question goes to Explore, which only reads, never to the
+assistant. See [The agent and its limits](../concepts/agent.md).
+
+Text other people wrote, such as titles, data and web pages, reaches the
+agents marked as data, never as instructions, and an agent working on one
+dashboard or report cannot read another. Markdown the app shows or exports
+loads images only from the app's own site, as inline data, or from origins
+trusted with `panel_agents.security.set_trusted_image_origins`; any other
+image is a link, so text an agent was tricked into writing cannot send data
+out in an image URL without a click. A placeholder inside a link or image
+URL is left out when the text is shown or exported.
 
 ### Approvals
 
@@ -112,10 +127,12 @@ will happen (`panel_flowdash.agent.tools.approval_policy`):
 
 - saving, deleting and sharing, by a tool or a command palette command;
   a save is refused and asked again if the dashboard changed since;
-- placing, configuring or wiring a component marked sensitive, such as one
-  that reaches outside the dashboard (`agent_sensitive_components`, the
-  project file's `permissions.sensitive_components`, or a component that
-  requires approval in Admin, Components);
+- every web table search, whose terms or URL leave the server;
+- placing, configuring, removing or wiring a component marked sensitive,
+  such as one that reaches outside the dashboard, or changing a node that
+  feeds one (`agent_sensitive_components`, the project file's
+  `permissions.sensitive_components`, or a component that requires approval
+  in Admin, Components);
 - an MCP tool its server's `auto_approve` does not list;
 - any call matching the app's `agent_approval_rules` or the project file's
   `permissions.approval_rules`. A rule given in code (`agent_approval_rules`)
@@ -123,7 +140,9 @@ will happen (`panel_flowdash.agent.tools.approval_policy`):
   file cannot, so anyone the approval card reaches can decide them.
 
 Tool nodes ask the same way, per run or with a standing approval kept with
-the dashboard that only counts while the audit log holds it (see
+the dashboard that counts only for the signed-in person who gave it, only
+for the call they approved (tool, arguments, refresh mode and where each
+input comes from) and only while the audit log holds it (see
 [Tool Nodes](../how-to/tool-nodes.md#approval)). Every decision is in the
 [audit log](audit-log.md).
 
@@ -170,7 +189,10 @@ and the environment variable names it may set in `mcp_stdio_env` or
 `FLOWDASH_MCP_STDIO_ENV` (`panel_flowdash.mcp`). Allowlisting a package
 launcher or interpreter such as `uvx` or `python` without a pinned script
 lets anyone who can edit the project file, or is an admin, run any code on
-the server. A server's `access` and `tool_access` rules limit who may use
+the server. Arguments after a prefix are free, so a server that reads files
+or databases named on its command line is better allowlisted with an entry
+ending in `$`, such as `mcp-sqlite --db /data/sales.db $`, which allows exactly
+those arguments and no more. A server's `access` and `tool_access` rules limit who may use
 it, checked before every run, and `FlowDashApp.tool_authorize` can refuse
 any tool, failing closed if it raises.
 

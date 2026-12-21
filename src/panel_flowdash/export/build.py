@@ -46,6 +46,7 @@ from panel_flowdash.export.document import (
     Table,
     Text,
 )
+from panel_flowdash.ui.tokens import WIDTH
 from panel_flowdash.value_text import is_plain, object_label, redact_secrets, safe_str
 
 if t.TYPE_CHECKING:
@@ -111,13 +112,13 @@ class Page:
 
 _MM = 1 / 25.4
 
-#: The column each format lays blocks out in: HTML's ``main``, 860 px less 32 px of padding
-#: either side; a PDF's A4 page less the 16 mm and 18 mm margins of the HTML's ``@page`` rule;
+#: The column each format lays blocks out in: HTML's ``main``, the reading width inside its
+#: gutters; a PDF's A4 page less the 16 mm and 18 mm margins of the HTML's ``@page`` rule;
 #: a Word file's Letter page less python-docx's 1.25 in and 1 in margins, the width
 #: :data:`panel_flowdash.export.docx.CHART_WIDTH` pictures are drawn at. Markdown and
 #: notebooks are read on screen, as the HTML is.
 PAGES = {
-    "html": Page((860 - 2 * 32) / PX_PER_INCH, None, 144),
+    "html": Page(WIDTH["reading"] / PX_PER_INCH, None, 144),
     "pdf": Page((210 - 2 * 16) * _MM, (297 - 2 * 18) * _MM, 200),
     "docx": Page(8.5 - 2 * 1.25, 11 - 2 * 1, 200),
 }
@@ -218,6 +219,10 @@ class ExportContext:
         block.node = self.node
         return block
 
+    def failed(self) -> Placeholder:
+        """Mark a failed output without exposing the backend error in the report."""
+        return Placeholder(FAILED_TEXT, node=self.node)
+
     def table(self, frame: t.Any, caption: str = "") -> Table | Placeholder:
         """Return the first :attr:`max_rows` rows of a DataFrame as a :class:`Table`."""
         block = table_block(frame, self.max_rows, caption=caption)
@@ -278,26 +283,45 @@ def cell_text(value: t.Any, years: bool | None = None) -> str:
 
 
 def _frame(value: t.Any, rows: int) -> tuple[t.Any, int] | None:
-    """Return the first *rows* rows of a table-like *value* as pandas, with its length."""
-    try:
-        import pandas as pd
-    except ImportError:
+    """Return the first *rows* rows of a table-like or Queryable *value* as a Narwhals frame, with total length."""
+    import narwhals as nw
+
+    from panel_flowdash.queryable import NarwhalsQueryable, queryable_frame, try_as_queryable
+
+    if hasattr(value, "to_frame") and not isinstance(value, (nw.DataFrame, nw.LazyFrame)):
+        if any(
+            c.__name__ == "Series" and c.__module__.startswith("pandas")
+            for c in type(value).__mro__
+        ):
+            value = value.to_frame()
+    q = try_as_queryable(value)
+    if q is None:
         return None
-    if isinstance(value, pd.Series):
-        value = value.to_frame()
-    if isinstance(value, pd.DataFrame):
-        return value.head(rows), len(value)
-    # Polars, Arrow and other frames that convert themselves.
-    if callable(getattr(value, "to_pandas", None)) and callable(getattr(value, "head", None)):
+    try:
+        head = queryable_frame(q, limit=rows)
+    except Exception:
+        return None
+    total = len(head)
+    if isinstance(q, NarwhalsQueryable):
         try:
-            return value.head(rows).to_pandas(), len(value)
+            frame = q.frame
+            if isinstance(frame, nw.LazyFrame):
+                frame = frame.select(nw.len()).collect()
+                total = int(frame.item())
+            else:
+                total = len(frame)
         except Exception:
-            return None
-    return None
+            total = len(head)
+    elif hasattr(value, "__len__"):
+        try:
+            total = len(value)
+        except Exception:
+            total = len(head)
+    return head, total
 
 
 def table_block(value: t.Any, max_rows: int = MAX_ROWS, caption: str = "") -> Table | Placeholder:
-    """Return a DataFrame's first *max_rows* rows as a :class:`Table`, or a Placeholder if it is none."""
+    """Return a DataFrame or Queryable's first *max_rows* rows as a :class:`Table`, or a Placeholder."""
     if value is None:
         return Placeholder(EMPTY_TEXT)
     frame = _frame(value, max_rows)
@@ -305,16 +329,29 @@ def table_block(value: t.Any, max_rows: int = MAX_ROWS, caption: str = "") -> Ta
         return Placeholder(f"A {type(value).__name__} is not a table, so it is not included.")
     head, total = frame
     columns = [safe_str(c) for c in head.columns]
-    years = [
-        head.iloc[:, i].dtype.kind in "iuf"
-        and all(_year(v) for v in head.iloc[:, i].dropna().tolist())
-        and head.iloc[:, i].notna().any()
-        for i in range(head.shape[1])
-    ]
-    rows = [
-        [cell_text(v, y) for v, y in zip(row, years, strict=True)]
-        for row in head.itertuples(index=False, name=None)
-    ]
+    years = []
+    col_lists = []
+    for c in head.columns:
+        series = head[c]
+        vals = series.to_list()
+        col_lists.append(vals)
+        non_null = [
+            v for v in vals if v is not None and not (isinstance(v, float) and math.isnan(v))
+        ]
+        years.append(
+            bool(series.dtype.is_numeric())
+            and str(series.dtype) != "Boolean"
+            and bool(non_null)
+            and all(_year(v) for v in non_null)
+        )
+    rows = (
+        [
+            [cell_text(v, y) for v, y in zip(row, years, strict=True)]
+            for row in zip(*col_lists, strict=True)
+        ]
+        if col_lists
+        else []
+    )
     return Table(columns=columns, rows=rows, total_rows=total, caption=caption)
 
 
@@ -413,29 +450,24 @@ def _sized(spec: dict) -> dict:
 
 
 def _inline_frames(value: t.Any) -> t.Any:
-    """Return *value* with each DataFrame in it as the records vl-convert reads, as Lumen's charts hold them.
+    """Return *value* with each Narwhals frame or Queryable in it as JSON-safe records for vl-convert.
 
-    Polars, Arrow and other frames that convert themselves to pandas are
-    read too. Dates become ISO strings, missing values null, and any other
-    object its text.
+    Works natively across pandas, Polars, PyArrow, DuckDB, and Queryable
+    inputs without materializing pandas. Dates become ISO strings, missing
+    values null, and any other object its text.
     """
-    import json
-
     if isinstance(value, dict):
         return {k: _inline_frames(v) for k, v in value.items()}
     if isinstance(value, list):
         return [_inline_frames(v) for v in value]
-    if not hasattr(value, "columns"):
+    from panel_flowdash.queryable import try_as_queryable
+
+    q = try_as_queryable(value)
+    if q is None:
         return value
-    try:
-        import pandas as pd
-    except ImportError:
-        return value
-    if not isinstance(value, pd.DataFrame) and callable(getattr(value, "to_pandas", None)):
-        value = value.to_pandas()
-    if not isinstance(value, pd.DataFrame):
-        return value
-    return json.loads(value.to_json(orient="records", date_format="iso", default_handler=str))
+    from panel_flowdash.views.base import frame_to_records
+
+    return frame_to_records(q.to_frame())
 
 
 def _is_vega(spec: dict) -> bool:
@@ -798,6 +830,8 @@ class _Builder:
                 if editor._tile_box(item).kind == "kpi":
                     blocks = _kpi_from(blocks)
         for b in blocks:
+            if isinstance(b, Heading) and instance_id not in self.compact_groups:
+                continue
             if getattr(b, "node", None) is None and hasattr(b, "node"):
                 b.node = name
         if (warning := editor.provenance_warning(instance_id)) is not None:
@@ -810,7 +844,8 @@ class _Builder:
             if isinstance(last, (Chart, Table, Image)) and not last.caption:
                 last.caption = caption
             else:
-                blocks.append(Text(f"*{markdown_text(caption)}*"))
+                node = name if instance_id in self.compact_groups else None
+                blocks.append(Text(f"*{markdown_text(caption)}*", node=node))
         return blocks
 
     def _shows_table(self, item: dict, block: t.Mapping) -> bool:
@@ -826,10 +861,19 @@ class _Builder:
         return None
 
     def build(self) -> ExportDocument:
-        from panel_flowdash.report import block_kind, group_members, report_blocks, turn_outputs
+        from panel_flowdash.report import (
+            block_kind,
+            compact_groups,
+            group_members,
+            report_blocks,
+            turn_outputs,
+        )
 
         editor = self.editor
         resolved = report_blocks(editor)
+        self.compact_groups = (
+            compact_groups(editor, resolved, static=True) if self.format in (None, "html") else {}
+        )
         body = {b["node"] for b in resolved.blocks if "node" in b}
         filters = [iid for iid in resolved.filters if iid not in body]
         self.used.update(filters)
@@ -882,7 +926,10 @@ class _Builder:
                 add(self.turn(turn, turn_outputs))
         close()
         return ExportDocument(
-            title=resolved.title, provenance=self.provenance(filters), blocks=top
+            title=resolved.title,
+            provenance=self.provenance(filters),
+            blocks=top,
+            compact_groups={self.names[iid]: group for iid, group in self.compact_groups.items()},
         )
 
     def turn(self, turn, turn_outputs) -> list[Block]:

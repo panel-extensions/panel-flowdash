@@ -1,7 +1,7 @@
 """The chat page's chrome: the chat bar, the "In this chat" outline and the composer's scope chip.
 
 A chat is read, not edited like a dashboard, so it has none of a dashboard's
-chrome (Dashboard | Report, Edit, Refresh, full screen). Its bar holds the
+chrome (Edit, Refresh, full screen). Its bar holds the
 editable title, how many answers it has and when it was last asked, Make a
 dashboard and an overflow menu; on a phone it is a back button, the title and
 the menu. The outline lists the chat's answers to the right of the reading
@@ -15,28 +15,40 @@ import typing as t
 from datetime import UTC, datetime
 
 import panel as pn
-import panel_material_ui as pmui
 import param
+from panel.custom import Child
 from panel.viewable import Viewer
+from panel_splitjs import HSplit
 
 from panel_flowdash.home import DataChip
-from panel_flowdash.ui.dashboard_bar import PHONE_BREAKPOINT
+from panel_flowdash.ui.chips import chip_sx
+from panel_flowdash.ui.compiled import AssetSheet, CompiledJSComponent, stylesheet
+from panel_flowdash.ui.menus import menu_stylesheets
 from panel_flowdash.ui.text import escape_markdown
+from panel_flowdash.ui.tokens import BREAKPOINTS, WIDTH, px
 
 #: The width of the chat page's reading column, in pixels.
-READING_WIDTH = 960
+READING_WIDTH = WIDTH["reading"]
 
-#: Below this window width the outline is left out, as the column needs the room: the
-#: rail (80), the reading column and the outline with its margins (264) need about 1300.
-OUTLINE_BREAKPOINT = 1400
+#: Below this window width the outline is left out, as the column needs the room.
+#: From here up the column keeps at least 850 px beside the rail (80) and the
+#: outline with its margins (264), and its full width from about 1350.
+OUTLINE_BREAKPOINT = BREAKPOINTS["lg"]
 
-_ON_PHONE_ONLY = (
-    f"@media (min-width: {PHONE_BREAKPOINT}px) {{ :host {{ display: none !important; }} }}"
-)
-_OFF_PHONE = (
-    f"@media (max-width: {PHONE_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
-)
-_OUTLINE_CSS = f"@media (max-width: {OUTLINE_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
+
+# A scope chip's look on a MenuButton: chip_sx's hover and icon rules target
+# MUI Chip classes, so the Button's are spelled out here.
+_SCOPE_CHIP_SX = chip_sx("scope", selected=True)
+_SCOPE_SX = {
+    **{k: v for k, v in _SCOPE_CHIP_SX.items() if not k.startswith("&")},
+    "textTransform": "none",
+    "py": 0,
+    "px": px(4),
+    "minWidth": 0,
+    "& .MuiButton-startIcon": {"color": "text.secondary", "mr": px(2), "ml": f"-{px(2)}"},
+    "& .MuiButton-startIcon > *": {"fontSize": "1.25rem"},
+    "&:hover, &.Mui-focusVisible": _SCOPE_CHIP_SX["&.MuiChip-clickable:hover, &.Mui-focusVisible"],
+}
 
 _OVERFLOW_SX = {
     "minWidth": 0,
@@ -44,10 +56,6 @@ _OVERFLOW_SX = {
     "& .MuiButton-startIcon": {"m": 0},
     "& .MuiButton-endIcon": {"display": "none"},
 }
-
-_BAR_CSS = """
-:host { border-bottom: 1px solid var(--mui-palette-divider); box-sizing: border-box; }
-"""
 
 
 def answers_meta(
@@ -80,7 +88,7 @@ class ChatBar(Viewer):
 
     def __init__(
         self,
-        make: pmui.Button,
+        make: pn.ui.Button,
         on_rename: t.Callable[[str], t.Any] | None = None,
         on_menu: t.Callable[[dict], t.Any] | None = None,
         on_back: t.Callable[[], t.Any] | None = None,
@@ -90,23 +98,23 @@ class ChatBar(Viewer):
         self._on_rename = on_rename
         self._on_back = on_back
         self.make = make
-        self.back = pmui.IconButton(
+        self.back = pn.ui.IconButton(
             icon="arrow_back",
             description="Back to chats",
             size="small",
             margin=(0, 4, 0, 0),
-            stylesheets=[_ON_PHONE_ONLY],
+            stylesheets=[stylesheet("phone-only")],
             css_classes=["fd-chat-back"],
         )
         self.back.on_click(lambda _event: self._on_back and self._on_back())
-        self.heading = pmui.Typography(
+        self.heading = pn.ui.Typography(
             "",
             variant="subtitle1",
             disable_math=True,
             margin=0,
             sx={
                 "fontWeight": 500,
-                "fontSize": "1.05rem",
+                "fontSize": "var(--fd-title-sm, 1rem)",
                 "whiteSpace": "nowrap",
                 "overflow": "hidden",
                 "textOverflow": "ellipsis",
@@ -116,20 +124,20 @@ class ChatBar(Viewer):
             styles={"flex": "0 1 auto", "min-width": "0"},
             css_classes=["fd-chat-title"],
         )
-        self.rename = pmui.IconButton(
+        self.rename = pn.ui.IconButton(
             icon="edit",
             description="Rename the chat",
             size="small",
             margin=(0, 4),
             sx={
                 "color": "text.secondary",
-                "& .MuiSvgIcon-root, & .material-icons": {"fontSize": 16},
+                "& .MuiSvgIcon-root, & .material-icons": {"fontSize": "1rem"},
             },
-            stylesheets=[_OFF_PHONE],
+            stylesheets=[stylesheet("off-phone")],
             css_classes=["fd-chat-rename"],
         )
         self.rename.on_click(lambda _event: self.start_rename())
-        self.field = pmui.TextInput(
+        self.field = pn.ui.TextInput(
             visible=False,
             size="small",
             margin=0,
@@ -138,16 +146,26 @@ class ChatBar(Viewer):
             css_classes=["fd-chat-title-field"],
         )
         self.field.param.watch(self._renamed, "enter_pressed")
-        self.note = pmui.Typography(
+        # Phone keyboards can swallow Enter mid-word, so the field has a visible confirm.
+        self.save_title = pn.ui.IconButton(
+            icon="check",
+            description="Save the title",
+            size="small",
+            margin=(0, 4),
+            visible=False,
+            css_classes=["fd-chat-title-save"],
+        )
+        self.save_title.on_click(self._renamed)
+        self.note = pn.ui.Typography(
             "",
             variant="caption",
             margin=(0, 8),
             align="center",
             sx={"color": "text.secondary", "whiteSpace": "nowrap"},
-            stylesheets=[_OFF_PHONE],
+            stylesheets=[stylesheet("off-phone")],
             css_classes=["fd-chat-meta"],
         )
-        self.menu = pmui.MenuButton(
+        self.menu = pn.ui.MenuButton(
             label="",
             icon="more_vert",
             variant="text",
@@ -157,14 +175,16 @@ class ChatBar(Viewer):
             sx=_OVERFLOW_SX,
             description="More chat actions",
             css_classes=["fd-chat-menu"],
+            stylesheets=menu_stylesheets(),
         )
         if on_menu is not None:
             self.menu.on_click(on_menu)
-        make.stylesheets = [*make.stylesheets, _OFF_PHONE]
+        make.stylesheets = [*make.stylesheets, stylesheet("off-phone")]
         self._layout = pn.Row(
             self.back,
             self.heading,
             self.field,
+            self.save_title,
             self.rename,
             self.note,
             pn.layout.HSpacer(),
@@ -173,35 +193,37 @@ class ChatBar(Viewer):
             margin=0,
             align="center",
             min_width=0,
-            styles={"padding": "10px 16px 10px 28px", "align-items": "center"},
+            styles={"padding": f"{px(4)} {px(5)} {px(4)} {px(6)}", "align-items": "center"},
             sizing_mode="stretch_width",
             css_classes=["fd-chat-bar"],
-            stylesheets=[_BAR_CSS],
+            stylesheets=[stylesheet("chat-bar")],
         )
         self._sync()
 
     @param.depends("title", "meta", "editable", watch=True)
     def _sync(self):
         self.heading.object = escape_markdown(self.title)
-        self.note.object = self.meta
+        self.note.object = escape_markdown(self.meta)
         self.rename.visible = (
             self.editable and self._on_rename is not None and not self.field.visible
         )
 
     def start_rename(self):
-        """Swap the title for a field to type the new one in; Enter keeps it."""
+        """Swap the title for a field to type the new one in; Enter or the check keeps it."""
         if not self.editable or self._on_rename is None:
             return
         self.field.value = self.title
         self.field.visible = True
+        self.save_title.visible = True
         self.heading.visible = False
         self.rename.visible = False
 
     def _renamed(self, _event):
         title = (self.field.value_input or self.field.value or "").strip()
         self.field.visible = False
+        self.save_title.visible = False
         self.heading.visible = True
-        if title and title != self.title and self._on_rename is not None:
+        if title and title != self.title and self.editable and self._on_rename is not None:
             self._on_rename(title)
         self._sync()
 
@@ -213,6 +235,8 @@ class ChatBar(Viewer):
 class ChatOutline(Viewer):
     """The chat's answers, listed to the right of the reading column, with the one in view marked."""
 
+    folded = param.Boolean(default=False, doc="Give the inspector the outline's space.")
+
     items = param.List(default=[], doc="Dicts with a ``label``, an ``icon`` and a ``key``.")
 
     active = param.Integer(default=None, allow_None=True, doc="The index of the answer in view.")
@@ -220,10 +244,10 @@ class ChatOutline(Viewer):
     def __init__(self, on_pick: t.Callable[[dict], t.Any] | None = None, **params):
         super().__init__(**params)
         self._on_pick = on_pick
-        self.list = pmui.MenuList(items=[], dense=True, margin=0, sizing_mode="stretch_width")
+        self.list = pn.ui.MenuList(items=[], dense=True, margin=0, sizing_mode="stretch_width")
         self.list.param.watch(self._picked, "active")
         self._layout = pn.Column(
-            pmui.Typography(
+            pn.ui.Typography(
                 "In this chat",
                 variant="overline",
                 margin=(0, 0, 4, 12),
@@ -234,12 +258,12 @@ class ChatOutline(Viewer):
             margin=(24, 16, 0, 8),
             visible=False,
             css_classes=["fd-chat-outline"],
-            stylesheets=[_OUTLINE_CSS],
+            stylesheets=[stylesheet("hide-below-lg")],
         )
         self._syncing = False
         self._sync()
 
-    @param.depends("items", "active", watch=True)
+    @param.depends("items", "active", "folded", watch=True)
     def _sync(self):
         self._syncing = True
         try:
@@ -255,7 +279,7 @@ class ChatOutline(Viewer):
                 self.list.active = active
         finally:
             self._syncing = False
-        self._layout.visible = len(self.items) > 1
+        self._layout.visible = not self.folded and len(self.items) > 1
 
     def _picked(self, event):
         if self._syncing or event.new is None:
@@ -272,6 +296,63 @@ class ChatOutline(Viewer):
         return self._layout
 
 
+class ComposerAction(CompiledJSComponent):
+    """Keep Enter on a host control from also submitting the composer's draft."""
+
+    control = Child(doc="The host's control next to the scope chip.")
+
+
+class ChatInspector(CompiledJSComponent):
+    """One host view, in the split on desktop and a modal sheet on a narrow screen."""
+
+    body = Child(doc="The slot for the current view.")
+
+    opened = param.Boolean(default=False, doc="Whether the inspector is showing.")
+
+    title = param.String(default="", doc="The visible and accessible name of the inspector.")
+
+    _revision = param.Integer(default=0)
+
+    _asset_stylesheets = (AssetSheet("chat-inspector"),)
+
+    def __init__(self, row, close, **params):
+        super().__init__(
+            body=pn.ui.Column(sizing_mode="stretch_both", min_width=0, margin=0),
+            sizing_mode="stretch_both",
+            margin=0,
+            **params,
+        )
+        self._close = close
+        # Keep both children mounted even while closed. Moving the feed from a
+        # row into a split would re-create the composer and reset the chat log.
+        self.split = HSplit(
+            row,
+            self,
+            sizes=(62, 38),
+            min_size=(420, 300),
+            sizing_mode="stretch_both",
+            margin=0,
+            css_classes=["fd-chat-split"],
+            stylesheets=[stylesheet("split-gutter"), stylesheet("chat-split")],
+        )
+
+    def _cleanup(self, root=None):
+        super()._cleanup(root)
+        # Navigating away or retiring a session removes the page without
+        # necessarily loading a different asset into the editor.
+        if not self._models and self.opened:
+            self._close()
+
+    def _handle_msg(self, msg):
+        if not self.opened:
+            return
+        if msg == "close":
+            self._close()
+        elif isinstance(msg, int) and not isinstance(msg, bool):
+            left = max(10, min(90, msg))
+            self.split.sizes = (left, 100 - left)
+
+
 class ScopeChip(Viewer):
     """The chat's scope in its composer: the data it reads, and a menu to add or take some out."""
 
@@ -286,7 +367,7 @@ class ScopeChip(Viewer):
     def __init__(self, on_change: t.Callable[[list[DataChip]], t.Any] | None = None, **params):
         super().__init__(**params)
         self._on_change = on_change
-        self.button = pmui.MenuButton(
+        self.button = pn.ui.MenuButton(
             label="",
             icon="dataset",
             variant="outlined",
@@ -294,6 +375,7 @@ class ScopeChip(Viewer):
             size="small",
             margin=0,
             css_classes=["fd-chat-scope"],
+            stylesheets=menu_stylesheets(),
         )
         self.button.on_click(self._picked)
         self._sync()
@@ -318,14 +400,12 @@ class ScopeChip(Viewer):
         self.button.visible = bool(scope or self.offered)
         self.button.param.update(
             label=label,
+            icon=scope[0].icon if len(scope) == 1 and scope[0].icon else "dataset",
             items=items,
             description=f"This chat reads: {label}. Change what it reads",
             disabled=not items,
             sx={
-                "textTransform": "none",
-                "borderRadius": "16px",
-                "height": 30,
-                "py": 0,
+                **_SCOPE_SX,
                 **(
                     {
                         "boxShadow": "0 0 0 2px var(--mui-palette-primary-main)",

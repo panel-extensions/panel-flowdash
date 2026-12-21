@@ -12,25 +12,37 @@ from panel.tests.util import wait_until
 pytest.importorskip("pydantic_ai")
 
 from pydantic_ai import Agent
-from pydantic_ai.models.function import FunctionModel
 
 from panel_flowdash import DataAction, DataChip, MemoryAssetStore, register
 from panel_flowdash.agent.assistant import create_explore_agent
 from panel_flowdash.agent.tools import FlowDashDeps
 from panel_flowdash.ai import UsageLedger
 from panel_flowdash.app import FlowDashApp
-from panel_flowdash.asset_store import CHAT_KIND
+from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.home import chat_scope
 from panel_flowdash.ui.chat_page import READING_WIDTH
+from panel_flowdash.ui.tokens import GUTTER
+from tests._helpers.ui.shell import _model
 
-from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, wait_for_page
+from .util import (
+    DASHBOARD_LOAD_TIMEOUT,
+    brightness,
+    serve_component,
+    shown_background,
+    wait_for_page,
+)
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
-pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+pytestmark = [
+    pytest.mark.ui,
+    pytest.mark.filterwarnings("ignore:reference already known"),
+    pytest.mark.xdist_group(__name__),
+    pytest.mark.usefixtures("shared_server"),
+]
 
 
 @register(page=False, component=True, title="Note")
@@ -41,13 +53,6 @@ def note(config):
 COMPONENTS = {"Test/note": note}
 
 CHIPS = [DataChip("duckdb:turbines", "turbines", "Wind"), DataChip("csv:prices", "prices")]
-
-
-def _model():
-    async def stream(messages, info):
-        yield "There are 12 turbines."
-
-    return FunctionModel(stream_function=stream, model_name="answering")
 
 
 def _suggest(chips):
@@ -88,6 +93,9 @@ def test_asking_on_home_starts_a_chat_listed_under_chats(page, ledger):
 
     chips = page.locator(".flowdash-home-chips")
     expect(chips.get_by_text("turbines", exact=True)).to_be_visible()
+    expect(page.locator("header.MuiAppBar-root").get_by_role("button", name="Ask")).to_have_count(
+        0
+    )
     expect(chips.get_by_text("Add a file", exact=True)).to_be_visible()
     suggestions = page.locator(".flowdash-home-suggestions")
     expect(suggestions.get_by_text("What data is there?")).to_be_visible()
@@ -120,30 +128,92 @@ def test_asking_on_home_starts_a_chat_listed_under_chats(page, ledger):
     expect(card.get_by_text(re.compile(r"^turbines · just now"))).to_be_visible()
 
 
-@pytest.mark.filterwarnings("ignore:The /dashboards route:FutureWarning")
-def test_home_is_ask_and_browse_is_its_own_destination(page, ledger):
+def test_home_is_ask_browse_redirects_and_dashboards_opens_its_page(page, ledger):
     store = MemoryAssetStore()
     store.create_asset(resolve_identity().user, "Fleet overview")
+    store.create_asset(resolve_identity().user, "Board deck", kind=REPORT_KIND)
     _serve(page, store)
 
     expect(page.locator(".flowdash-home-composer")).to_be_visible()
-    expect(page.locator(".flowdash-home-switch")).to_have_count(0)
+    expect(page.locator(".flowdash-home-switch")).to_be_visible()
     cards = page.locator(".flowdash-dashboard-card")
     expect(cards).to_have_count(0)
 
+    # Browse lives in Home's Ask | Browse switch; the rail has Dashboards, Chats and Reports.
     nav = page.get_by_role("navigation")
-    nav.get_by_role("button", name="Browse", exact=True).click()
-    wait_until(lambda: urlparse(page.url).path == "/browse", page, timeout=10000)
-    expect(cards.get_by_text("Fleet overview", exact=True)).to_be_visible()
+    expect(nav.get_by_role("button", name="Browse", exact=True)).to_have_count(0)
+    expect(nav.get_by_role("button", name="Home", exact=True)).to_be_visible()
+    assets = nav.get_by_role("group", name="Assets")
+    expect(assets.get_by_role("button")).to_have_text(
+        [re.compile("Dashboards$"), re.compile("Chats$"), re.compile("Reports$")]
+    )
+
+    # Legacy /browse bookmark redirects to /?view=browse.
+    page.goto(urlparse(page.url)._replace(path="/browse").geturl())
+    wait_for_page(page)
+    wait_until(
+        lambda: urlparse(page.url).path == "/" and urlparse(page.url).query == "view=browse",
+        page,
+        timeout=10000,
+    )
+    expect(cards.locator(".title").get_by_text("Fleet overview", exact=True)).to_be_visible()
+    expect(cards.locator(".title").get_by_text("Board deck", exact=True)).to_be_visible()
     expect(page.locator(".flowdash-home-composer")).to_have_count(0)
 
-    page.goto(urlparse(page.url)._replace(path="/").geturl())
-    wait_for_page(page)
+    nav.get_by_role("button", name="Home", exact=True).click()
+    wait_until(
+        lambda: urlparse(page.url).path == "/" and urlparse(page.url).query == "",
+        page,
+        timeout=10000,
+    )
     expect(page.locator(".flowdash-home-composer")).to_be_visible()
 
+    # /dashboards opens the Dashboards asset page directly (only dashboards, no redirect).
     page.goto(urlparse(page.url)._replace(path="/dashboards").geturl())
     wait_for_page(page)
-    expect(cards.get_by_text("Fleet overview", exact=True)).to_be_visible()
+    wait_until(
+        lambda: urlparse(page.url).path == "/dashboards" and urlparse(page.url).query == "",
+        page,
+        timeout=10000,
+    )
+    expect(page.locator(".flowdash-browse-header h1")).to_have_text("Dashboards")
+    expect(cards.locator(".title").get_by_text("Fleet overview", exact=True)).to_be_visible()
+    expect(cards.locator(".title").get_by_text("Board deck", exact=True)).to_have_count(0)
+
+
+@pytest.mark.parametrize("width", [1440, 390])
+def test_the_home_switch_shows_browse_and_a_reload_keeps_it(page, ledger, width):
+    store = MemoryAssetStore()
+    store.create_asset(resolve_identity().user, "Fleet overview")
+    store.create_asset(resolve_identity().user, "Board deck", kind=REPORT_KIND)
+    _serve(page, store)
+    page.set_viewport_size({"width": width, "height": 844})
+    switch = page.locator(".flowdash-home-switch")
+    cards = page.locator(".flowdash-dashboard-card")
+
+    switch.get_by_role("button", name="Browse").click()
+    expect(cards).to_have_count(2)
+    expect(page.locator(".flowdash-browse-header h1")).to_have_text("Browse")
+    expect(page.locator(".flowdash-browse-kind-report")).to_be_visible()
+    expect(page.locator(".flowdash-home-composer")).to_have_count(0)
+    wait_until(lambda: urlparse(page.url).query == "view=browse", page, timeout=10000)
+    # Home stays the rail's destination and the breadcrumb's root: the switch is no segment.
+    expect(page.locator("nav.MuiBreadcrumbs-root")).not_to_contain_text("Browse")
+    if width > 600:
+        rail = page.get_by_role("navigation").get_by_role("button", name="Home", exact=True)
+        expect(rail).to_have_attribute("aria-current", "page")
+
+    page.reload()
+    wait_for_page(page)
+    expect(cards).to_have_count(2)
+    expect(switch.get_by_role("button", name="Browse")).to_have_attribute("aria-pressed", "true")
+
+    switch.get_by_role("button", name="Ask").click()
+    expect(page.locator(".flowdash-home-composer")).to_be_visible()
+    wait_until(lambda: urlparse(page.url).query == "", page, timeout=10000)
+    page.reload()
+    wait_for_page(page)
+    expect(page.locator(".flowdash-home-composer")).to_be_visible()
 
 
 async def _suggest_slowly(chips):
@@ -195,8 +265,8 @@ def test_a_slow_sync_suggestion_hook_does_not_block_the_page(page, ledger):
 
     # The hook is still blocked, yet the page answers the rail.
     nav = page.get_by_role("navigation")
-    nav.get_by_role("button", name="Browse", exact=True).click()
-    expect(page.locator(".flowdash-dashboard-card").get_by_text("Fleet overview")).to_be_visible()
+    nav.get_by_role("button", name="Reports", exact=True).click()
+    expect(page.locator(".flowdash-browse-header h1")).to_have_text("Reports")
     nav.get_by_role("button", name="Home", exact=True).click()
     release.set()
     expect(suggestions.get_by_text("Sync about turbines?")).to_be_visible()
@@ -239,8 +309,9 @@ def test_the_landing_holds_the_chips_and_picker_in_the_composer(page, ledger, sc
     expect(composer.get_by_text("turbines · 2 tables")).to_be_visible()
     expect(composer.get_by_text("windfarm · 1 table")).to_be_visible()
     expect(composer.get_by_role("button", name=re.compile("^Model:"))).to_be_visible()
+    # The page's reading column, with a gutter either side.
     ask = page.locator(".flowdash-home-ask").bounding_box()
-    assert abs(ask["width"] - READING_WIDTH) <= 1
+    assert abs(ask["width"] - (READING_WIDTH + 2 * GUTTER["wide"])) <= 1
 
     suggestions = page.locator(".flowdash-home-suggestions")
     card = suggestions.get_by_role("button", name=re.compile("most turbines"))
@@ -252,6 +323,19 @@ def test_the_landing_holds_the_chips_and_picker_in_the_composer(page, ledger, sc
     expect(
         page.locator(".flowdash-home-data").get_by_text("turbines: 72,357 rows")
     ).to_be_visible()
+
+    # The composer, the suggestions and Your data are cards, lighter than the page in
+    # dark mode. Their backgrounds ease in after the scheme is applied on load.
+    page_bg = shown_background(page.locator("body"))
+    raised = [
+        composer.locator(".MuiOutlinedInput-root").first,
+        card,
+        page.locator(".flowdash-home-data .MuiPaper-root").first,
+    ]
+    first = raised[0]
+    wait_until(lambda: all(shown_background(s) == shown_background(first) for s in raised), page)
+    lift = brightness(shown_background(first)) - brightness(page_bg)
+    assert lift > 5 if scheme == "dark" else lift == 0
 
     card.click()
     wait_until(lambda: urlparse(page.url).path.startswith("/asset/"), page, timeout=10000)
@@ -354,6 +438,53 @@ def test_a_source_chip_picks_some_of_its_tables(page, ledger, scheme):
     )
 
 
+def test_picking_a_table_keeps_the_source_menu_and_its_items_in_place(page, ledger):
+    _sources(page)
+    page.set_viewport_size({"width": 1440, "height": 900})
+    luad = page.locator(".flowdash-home-composer .flowdash-home-source").filter(has_text="luad")
+    luad.click()
+    tables = page.locator(".flowdash-home-source-tables")
+    expect(tables.get_by_text("cells", exact=True)).to_be_visible()
+    boxes = []
+
+    def opened():
+        boxes.append(tables.bounding_box())
+        return len(boxes) > 1 and boxes[-1] == boxes[-2]
+
+    wait_until(opened, page)
+    # Remember the menu's nodes, then sample the menu every frame while a table is picked.
+    tables.evaluate(
+        """menu => {
+            const frames = [];
+            window.flkMenu = {menu, items: [...menu.querySelectorAll('li')], frames};
+            const sample = () => {
+                const {x, y, width, height} = menu.getBoundingClientRect();
+                frames.push({connected: menu.isConnected, x, y, width, height});
+                if (frames.length < 30) requestAnimationFrame(sample);
+            };
+            requestAnimationFrame(sample);
+        }"""
+    )
+    tables.get_by_text("cells", exact=True).click()
+    expect(luad).to_have_text(re.compile("luad · 10 of 11 tables"))
+    wait_until(lambda: page.evaluate("window.flkMenu.frames.length") >= 30, page, timeout=15000)
+
+    same_menu, same_items, frames = tables.evaluate(
+        """menu => {
+            const {items, frames} = window.flkMenu;
+            const now = [...menu.querySelectorAll('li')];
+            return [
+                menu === window.flkMenu.menu,
+                now.length === items.length && now.every((li, i) => li === items[i]),
+                frames,
+            ];
+        }"""
+    )
+    assert same_menu and same_items
+    assert frames[0]["connected"] and frames[0]["width"] > 0
+    assert all(frame == frames[0] for frame in frames)
+
+
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_the_send_button_sits_on_the_footer_row(page, ledger, scheme):
     page.emulate_media(color_scheme=scheme)
@@ -374,6 +505,33 @@ def test_the_send_button_sits_on_the_footer_row(page, ledger, scheme):
         edge["y"] + edge["height"] - (send.bounding_box()["y"] + send.bounding_box()["height"])
         < 16
     )
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_the_composer_footer_is_scope_chips_and_the_model_pill(page, ledger, scheme):
+    page.emulate_media(color_scheme=scheme)
+    _sources(page, agent_models=["test", "openai:b"])
+    page.set_viewport_size({"width": 1440, "height": 900})
+
+    composer = page.locator(".flowdash-home-composer")
+    source = composer.locator(".flowdash-home-source .MuiChip-root").first
+    table = composer.locator(".flowdash-home-chip .MuiChip-root").first
+    add = composer.locator(".flowdash-home-add-data .MuiChip-root").first
+    picker = composer.get_by_role("button", name=re.compile("^Model:"))
+    expect(picker).to_be_visible()
+
+    def look(locator):
+        return locator.evaluate(
+            "el => { const s = getComputedStyle(el); const r = el.getBoundingClientRect();"
+            " return [r.height, s.backgroundColor, parseFloat(s.borderTopLeftRadius)] }"
+        )
+
+    # The data chips and the model pill share one tonal neutral background.
+    wait_until(lambda: len({look(chip)[1] for chip in (source, table, picker)}) == 1, page)
+    for height, _, radius in [look(chip) for chip in (source, table, picker, add)]:
+        assert abs(height - 28) <= 1
+        assert radius >= 14
+    assert look(add)[1] in ("rgba(0, 0, 0, 0)", "transparent")
 
 
 def test_on_a_phone_the_source_chips_wrap_above_the_send_button(page, ledger):

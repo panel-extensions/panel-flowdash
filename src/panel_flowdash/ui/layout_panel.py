@@ -1,30 +1,27 @@
-"""The dashboard sections of the sidecar, shown while nothing is selected.
-
-They are the screen size the tiles are arranged for and the placed components
-that have no tile on the dashboard; "Arrange for" is shown in the Layout tab
-only. The options of one tile are in the sidecar's Tile tab, see
-:mod:`panel_flowdash.ui.tile_options`.
-"""
+"""The screen size picker above the grid and the list of components off it."""
 
 from __future__ import annotations
 
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
+from panel_flowdash.auto_layout import band_widths
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, CompiledJSComponent, stylesheet
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tile_bands import (
     BASE,
     CUSTOM,
+    band_labels,
     band_names,
     band_sources,
     band_summary,
     base_band,
 )
 from panel_flowdash.ui.tile_layout import GRID, move_buttons, off_grid, update_tile
+from panel_flowdash.ui.tokens import SURFACE_CARD, m
 
 if t.TYPE_CHECKING:
     from panel.viewable import Viewable
@@ -33,74 +30,24 @@ if t.TYPE_CHECKING:
 
 _SECTION_SX = {"color": "text.secondary", "fontWeight": 500}
 
-
-_ICON_CSS = """
-span { font-family: "Material Icons"; font-size: 18px; line-height: 1;
-  font-feature-settings: "liga"; color: var(--mui-palette-text-secondary); }
-"""
-
-
-# Applied to the tile grid. TileGrid hides its handles outside edit mode, and
-# the Split tab hides them too, so only the grid in the Layout tab shows them. The handles are faint icons by
-# default; here every tile gets a dashed frame, a drag pill at the top and a
-# resize grip in the corner that stay visible. The tiles keep the padding they
-# have in view mode, where TileGrid draws no card, so content does not move
-# when the dashboard switches between arranging and viewing.
-GRID_EDIT_CSS = """
-:host {
-  --tile-padding: 0px;
-}
-.muuri-grid:not(.muuri-no-handles) .muuri-grid-item {
-  outline: 1px dashed var(--mui-palette-divider, rgba(127, 127, 127, 0.5));
-  outline-offset: 2px;
-}
-.muuri-grid:not(.muuri-no-handles) .muuri-grid-item:hover {
-  outline: 2px solid var(--mui-palette-primary-main, #0072b5);
-}
-.muuri-handle { opacity: 0.7 !important; }
-.muuri-grid-item:hover .muuri-handle, .muuri-handle:focus { opacity: 1 !important; }
-.muuri-handle.drag {
-  top: 4px;
-  left: calc(50% - 18px);
-  width: 36px;
-  height: 16px;
-  padding: 2px 9px;
-  box-sizing: border-box;
-  border-radius: 8px;
-  -webkit-mask-image: none;
-  mask-image: none;
-  color: var(--mui-palette-text-secondary, rgba(0, 0, 0, 0.6));
-  background: radial-gradient(circle, currentColor 1.2px, transparent 1.6px) center / 6px 6px
-      repeat content-box,
-    var(--mui-palette-action-selected, rgba(127, 127, 127, 0.16));
-}
-.muuri-handle.resize {
-  width: 18px;
-  height: 18px;
-  bottom: 2px;
-  right: 2px;
-  background-color: var(--mui-palette-primary-main, #0072b5);
-}
-.muuri-grid:not(.muuri-no-handles) .muuri-grid-item.muuri-selected {
-  outline: 2px solid var(--mui-palette-primary-main, #0072b5);
-  outline-offset: 5px;
-}
-:host(.fd-unframed-band) .muuri-grid.muuri-constrained { box-shadow: none; }
-:host(.fd-split-preview) .muuri-handle { display: none !important; }
-:host(.fd-split-preview) .muuri-grid .muuri-grid-item:not(:hover):not(.muuri-selected) { outline: none; }
-"""
-
-
 # The components off the grid listed at most, so a large dashboard's list stays quick to build.
 MAX_OFF_GRID = 20
 
 
-def _caption(text: str, **kwargs) -> pmui.Typography:
-    return pmui.Typography(text, variant="caption", sx={"color": "text.secondary"}, **kwargs)
+def _caption(text: str, **kwargs) -> pn.ui.Typography:
+    return text_typography(text, variant="caption", sx={"color": "text.secondary"}, **kwargs)
 
 
-def _heading(text: str, margin=(16, 0, 8, 0)) -> pmui.Typography:
-    return pmui.Typography(text, variant="subtitle2", margin=margin, sx=_SECTION_SX)
+def _heading(text: str, margin=(16, 0, 8, 0)) -> pn.ui.Typography:
+    return text_typography(text, variant="subtitle2", margin=margin, sx=_SECTION_SX)
+
+
+class LayoutScale(CompiledJSComponent):
+    """Fit the editable grid to its pane without changing the selected screen width."""
+
+    screen_width = param.Number(
+        default=None, allow_None=True, doc="The band's layout width in pixels."
+    )
 
 
 class LayoutPanel(Viewer):
@@ -114,46 +61,81 @@ class LayoutPanel(Viewer):
 
     editor = param.Parameter(doc="The FlowDash editor whose tile grid is arranged.")
 
-    visible = param.Boolean(
-        default=True, doc="Whether the Layout tab, which arranges the tiles, is shown."
-    )
+    visible = param.Boolean(default=True, doc="Whether tiles can be arranged in Layout or Split.")
 
     def __init__(self, **params):
         super().__init__(**params)
         self._syncing = False
         self._listed: list[OffGrid] | None = None
-        self.band_select = pmui.RadioButtonGroup(
-            options={}, size="small", sizing_mode="stretch_width", margin=(0, 0, 8, 0)
+        self.band_select = pn.ui.RadioButtonGroup(
+            label="Screen size being arranged",
+            stylesheets=[".MuiFormLabel-root { display: none; }"],
+            options={},
+            size="small",
+            margin=0,
+            sx={
+                "flexWrap": "wrap",
+                "& .MuiToggleButton-root": {
+                    "width": "auto",
+                    "textTransform": "none",
+                    "px": 1,
+                    "py": 0.5,
+                },
+            },
         )
-        self.band_summary = _caption("", margin=0)
-        self.reset_band_button = pmui.Button(
+        self.band_summary = pn.ui.Tooltip(
+            self.band_select,
+            title="",
+            describe_child=True,
+            enter_delay=500,
+            margin=0,
+            css_classes=["fd-passive"],
+            stylesheets=[stylesheet("bar-actions")],
+        )
+        self.split_preview = pn.ui.Toggle(
+            label="Preview",
+            icon="visibility",
+            icon_size="18px",
+            size="small",
+            margin=0,
+            description="Preview the dashboard at the pane's width",
+            sx={"textTransform": "none", "gap": "4px", "py": "2px", "px": 1},
+        )
+        self.split_bar = pn.Row(
+            _caption(
+                "Pane width", margin=0, align="center", visible=self.split_preview.param.value
+            ),
+            pn.HSpacer(),
+            self.split_preview,
+            sizing_mode="stretch_width",
+            margin=(4, 8),
+        )
+        self.reset_band_button = pn.ui.Button(
             label="Reset to automatic",
             icon="restart_alt",
             variant="text",
             size="small",
-            margin=(4, 0, 0, 0),
+            margin=0,
             sx={"textTransform": "none"},
         )
-        self._bands = pn.Column(
-            _heading("Arrange for", margin=(0, 0, 8, 0)),
-            self.band_select,
+        self.scale = LayoutScale(margin=0, height=20, css_classes=["fd-layout-scale"])
+        self.arrange_section = pn.FlexBox(
             self.band_summary,
+            self.scale,
             self.reset_band_button,
+            align_items="center",
+            gap="8px",
+            justify_content="center",
             margin=0,
             sizing_mode="stretch_width",
             css_classes=["fd-arrange-for"],
+            stylesheets=[stylesheet("controls")],
         )
         self.band_select.param.watch(self._on_band_selected, "value")
         self.reset_band_button.on_click(self._on_reset_band)
         self._off_grid = pn.Column(margin=0, sizing_mode="stretch_width")
         self.off_grid_section = pn.Column(
             _heading("Not on the dashboard"),
-            _caption(
-                "Placed components without a tile: those shown beside the dashboard "
-                "and hidden tiles, such as the data sources the assistant left off. "
-                "Show a hidden one to put it back.",
-                margin=(0, 0, 8, 0),
-            ),
             self._off_grid,
             margin=0,
             sizing_mode="stretch_width",
@@ -164,11 +146,6 @@ class LayoutPanel(Viewer):
         self.editor._tile_grid.param.watch(lambda _event: self.sync_bands(), "responsive_layouts")
         self.editor._view_controls.param.watch(self._on_layout, "placed")
         self.sync_bands()
-
-    @property
-    def arrange_section(self) -> Viewable:
-        """The band picker, shown only when the grid has more than one band."""
-        return self._bands
 
     def _on_layout(self, _event):
         if self.editor.editable and not self._syncing and self._shown():
@@ -208,8 +185,9 @@ class LayoutPanel(Viewer):
             )
         finally:
             self._syncing = False
-        self._bands.visible = len(names) > 1
-        self.band_summary.object = band_summary(names, sources)
+        widths = band_widths(grid.breakpoints, band_labels(grid.breakpoints))
+        self.scale.screen_width = widths.get(grid.preview_band)
+        self.band_summary.title = band_summary(names, sources)
         self.reset_band_button.visible = sources.get(band) == CUSTOM
 
     def band_hint(self) -> str:
@@ -240,6 +218,7 @@ class LayoutPanel(Viewer):
     def refresh(self):
         """Re-read the components off the grid, listing the first :data:`MAX_OFF_GRID`."""
         listed = off_grid(self.editor)
+        self.off_grid_section.visible = self.visible and (bool(listed) or self.editor._phone)
         if listed == self._listed and self._off_grid.objects:
             return
         self._listed = listed
@@ -255,11 +234,11 @@ class LayoutPanel(Viewer):
         self._off_grid[:] = rows or [_caption("Every placed component has a tile.")]
 
     def _off_grid_row(self, entry: OffGrid) -> Viewable:
-        icon = pn.pane.HTML(
+        icon = AssetHTML(
             f'<span aria-hidden="true">{"visibility_off" if entry.hidden else "tune"}</span>',
             width=20,
-            margin=(2, 10, 0, 0),
-            stylesheets=[_ICON_CSS],
+            margin=m(t=1, r=4),
+            stylesheets=[AssetSheet("layout-icon")],
         )
         objects: list[Viewable] = [
             icon,
@@ -271,7 +250,7 @@ class LayoutPanel(Viewer):
             ),
         ]
         if entry.restorable:
-            show = pmui.Button(
+            show = pn.ui.Button(
                 label="Show",
                 icon="visibility",
                 variant="text",
@@ -287,12 +266,12 @@ class LayoutPanel(Viewer):
                 i for i in self.editor._tile_items if i["instance_id"] == entry.instance_id
             )
             objects += move_buttons(self.editor, item, areas=[GRID], margin=0)
-        return pmui.Paper(
+        return pn.ui.Paper(
             pn.Row(*objects, margin=0, sizing_mode="stretch_width", align="center"),
             variant="outlined",
             margin=(0, 0, 8, 0),
             sizing_mode="stretch_width",
-            sx={"px": 1.5, "py": 1},
+            sx={"px": 1.5, "py": 1, "bgcolor": SURFACE_CARD},
         )
 
     def show_tile(self, instance_id: str):
@@ -305,7 +284,7 @@ class LayoutPanel(Viewer):
         self.refresh()
 
     def __panel__(self):
-        """Render the sections, as the sidecar does while nothing is selected."""
+        """Show the components off the grid in the phone's Layout sheet."""
         return pn.Column(
-            self._bands, self.off_grid_section, margin=(0, 16, 16, 16), sizing_mode="stretch_width"
+            self.off_grid_section, margin=(0, 16, 16, 16), sizing_mode="stretch_width"
         )

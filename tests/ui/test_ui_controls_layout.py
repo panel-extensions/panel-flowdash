@@ -1,11 +1,12 @@
 """UI tests for the dashboard controls in the left panel and in the Split tab."""
 
-import panel_material_ui as pmui
+import panel as pn
 import pytest
 from panel.tests.util import wait_until
 
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
+from panel_flowdash.ui._material import Reveal
 
 from .util import serve_component
 
@@ -20,12 +21,12 @@ pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference alrea
 # Views are laid out for a tile, which most fill with stretch_both.
 @register(page=False, component=True, sidebar=True, title="State")
 def state_select(config):
-    return pmui.Select(label="State", options=["TX", "CA"], sizing_mode="stretch_both")
+    return pn.ui.Select(label="State", options=["TX", "CA"], sizing_mode="stretch_both")
 
 
 @register(page=False, component=True, sidebar=True, title="Project")
 def project_select(config):
-    return pmui.Select(label="Project", options=["Alpha", "Beta"], sizing_mode="stretch_both")
+    return pn.ui.Select(label="Project", options=["Alpha", "Beta"], sizing_mode="stretch_both")
 
 
 @register(page=False, component=True, title="Note")
@@ -35,12 +36,12 @@ def note(config):
 
 @register(page=False, component=True, title="Comment")
 def comment_input(config):
-    return pmui.TextInput(label="Comment", sizing_mode="stretch_width")
+    return pn.ui.TextInput(label="Comment", sizing_mode="stretch_width")
 
 
 @register(page=False, component=True, sidebar=True, title="City")
 def city_autocomplete(config):
-    return pmui.AutocompleteInput(
+    return pn.ui.AutocompleteInput(
         label="City", options=["Austin", "Boston"], min_characters=0, sizing_mode="stretch_both"
     )
 
@@ -87,8 +88,10 @@ def test_split_puts_left_controls_above_the_grid(page):
     page.set_viewport_size({"width": 1024, "height": 860})
     editor = _editor()
     serve_component(page, editor)
-    page.get_by_role("button", name="Split").click()
-    wait_until(lambda: editor.mode == "split", page, timeout=8000)
+    page.get_by_role("button", name="Layout").click()
+    wait_until(lambda: editor.mode == "dashboard", page, timeout=8000)
+    page.get_by_role("button", name="Show the dataflow beside").click()
+    wait_until(lambda: editor._is_split, page, timeout=8000)
     expect(page.locator(".gutter")).to_be_visible()
 
     expect(page.locator(".fd-controls-panel")).to_be_hidden()
@@ -107,8 +110,10 @@ def test_switching_to_left_in_the_split_keeps_the_controls(page):
     editor = _editor()
     editor.settings.controls_position = "top"
     serve_component(page, editor)
-    page.get_by_role("button", name="Split").click()
-    wait_until(lambda: editor.mode == "split", page, timeout=8000)
+    page.get_by_role("button", name="Layout").click()
+    wait_until(lambda: editor.mode == "dashboard", page, timeout=8000)
+    page.get_by_role("button", name="Show the dataflow beside").click()
+    wait_until(lambda: editor._is_split, page, timeout=8000)
     expect(page.locator(".fd-controls-bar")).to_be_visible()
 
     editor.settings.controls_position = "left"
@@ -247,12 +252,12 @@ def test_escape_leaves_the_sidebar_open_on_a_desktop(page):
 @register(page=False, component=True, title="Table")
 def table_tile(config):
     mark = "target" if config.name == "t1" else "plain"
-    return pmui.Paper("Table header", sizing_mode="stretch_both", css_classes=[mark])
+    return pn.ui.Paper("Table header", sizing_mode="stretch_both", css_classes=[mark])
 
 
 def test_a_tile_scrolled_into_view_in_the_split_stops_below_the_sticky_controls(page):
     from panel_flowdash.agent.ops import DashboardOps
-    from panel_flowdash.ui.settled_scroll import SettledScroll
+    from panel_flowdash.ui.controls_bar import STICKY_CLASS
 
     page.set_viewport_size({"width": 1100, "height": 760})
     editor = _editor({"Test/table": table_tile})
@@ -260,11 +265,13 @@ def test_a_tile_scrolled_into_view_in_the_split_stops_below_the_sticky_controls(
     for i in range(5):
         editor.add_component("Test/table", instance_id=f"t{i}")
         ops.place_tile(f"t{i}", height=420)
-    scroll = SettledScroll()
+    scroll = Reveal(settled=True, sticky_class=STICKY_CLASS)
     editor._view.append(scroll)
     serve_component(page, editor)
-    page.get_by_role("button", name="Split").click()
-    wait_until(lambda: editor.mode == "split", page, timeout=8000)
+    page.get_by_role("button", name="Layout").click()
+    wait_until(lambda: editor.mode == "dashboard", page, timeout=8000)
+    page.get_by_role("button", name="Show the dataflow beside").click()
+    wait_until(lambda: editor._is_split, page, timeout=8000)
     bar = page.locator(".fd-controls-bar")
     expect(bar).to_be_visible()
     target = page.locator(".target").first
@@ -272,7 +279,7 @@ def test_a_tile_scrolled_into_view_in_the_split_stops_below_the_sticky_controls(
     # From the end of the grid, so the tile scrolls up to the top of the pane.
     page.locator(".plain").last.scroll_into_view_if_needed()
     page.wait_for_timeout(500)
-    scroll.scroll_to("target")
+    scroll.scroll_to("target", highlight=False, block="nearest")
 
     def below_bar():
         bar_box, box = bar.bounding_box(), target.bounding_box()

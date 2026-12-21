@@ -5,24 +5,26 @@ from __future__ import annotations
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
 from panel_flowdash.home import DataChip
+from panel_flowdash.ui.chips import chip as role_chip, chip_sx, style_chip
+from panel_flowdash.ui.tokens import px
 
 #: From this many tables on, the popover has a search box.
 SEARCH_FROM = 9
 
-# The chip ends in a drop-down arrow, as it opens a list.
-_CHIP_SX = {
+# The chip ends in a chevron, as it opens a list.
+_CARET_SX = {
     "&::after": {
-        "content": '"arrow_drop_down"',
+        "content": '"expand_more"',
         "fontFamily": '"Material Icons"',
-        "fontSize": "18px",
+        "fontSize": "1rem",
         "lineHeight": 1,
-        "marginRight": "4px",
-        "marginLeft": "-4px",
+        "marginRight": px(3),
+        "marginLeft": f"-{px(2)}",
+        "color": "text.secondary",
     },
 }
 
@@ -90,15 +92,9 @@ class SourceChip(Viewer):
     def __init__(self, on_change: t.Callable[[list[str]], None] | None = None, **params):
         super().__init__(**params)
         self._on_change = on_change
-        self.chip = pmui.Chip(
-            label="",
-            size="small",
-            margin=0,
-            sx=_CHIP_SX,
-            css_classes=["flowdash-home-source"],
-        )
+        self.chip = role_chip("", "scope", selected=True, css_classes=["flowdash-home-source"])
         self.chip.param.watch(self._toggle_popup, "clicks")
-        self.search = pmui.TextInput(
+        self.search = pn.ui.TextInput(
             placeholder="Search tables",
             size="small",
             sizing_mode="stretch_width",
@@ -107,7 +103,7 @@ class SourceChip(Viewer):
             css_classes=["flowdash-home-source-search"],
         )
         self.search.param.watch(self._on_search, "value_input")
-        self.menu = pmui.MenuList(
+        self.menu = pn.ui.MenuList(
             items=[],
             dense=True,
             highlight=False,
@@ -118,7 +114,7 @@ class SourceChip(Viewer):
             css_classes=["flowdash-home-source-tables"],
             on_click=self._on_item,
         )
-        self.popup = pmui.Popup(
+        self.popup = pn.ui.Popup(
             self.search,
             self.menu,
             anchor_origin={"horizontal": "left", "vertical": "bottom"},
@@ -210,11 +206,13 @@ class SourceChip(Viewer):
             for chip in shown
         ]
         with pn.io.hold():
-            self.chip.param.update(
+            style_chip(
+                self.chip,
+                "scope",
+                selected=lit or not self.narrowed,
                 label=source_label(self.group, len(ids) if unpicked else count, len(ids)),
                 icon="check" if lit else "storage",
-                variant="filled" if lit else "outlined",
-                color="primary" if lit else "default",
+                sx={**chip_sx("scope", selected=lit or not self.narrowed), **_CARET_SX},
             )
             self.menu.items = items
             self.search.visible = len(ids) >= SEARCH_FROM

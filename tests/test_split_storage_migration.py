@@ -3,7 +3,7 @@
 import panel as pn
 
 from panel_flowdash.ui.split_view import STORAGE_KEY
-from tests.test_split_preferences_storage import _editor
+from tests._helpers.layout import _editor
 
 
 def test_an_app_with_a_path_reads_the_old_key_as_its_legacy_key(monkeypatch):

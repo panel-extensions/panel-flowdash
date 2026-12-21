@@ -26,7 +26,7 @@ from pydantic_ai.toolsets import WrapperToolset
 from typing_extensions import TypedDict
 
 from .steps import REFUSAL_PREFIXES
-from .tools import ToolText
+from .tool_calls import ToolText
 
 MISSING = (
     "The assistant's code mode needs pydantic-ai-harness with Monty: "
@@ -105,7 +105,8 @@ RESULT_TYPES: dict[str, type] = {
 
 #: The dashboard tools a script can call. The rest stay tool calls: those that store,
 #: delete, share or export, which the user approves with what they will store as the
-#: model last saw it, the report's tools and making a dashboard from a template.
+#: model last saw it, the report's tools, those that make, move to or go to another
+#: asset, the picture of the dashboard and the web tables.
 CODE_MODE_TOOLS = (
     "list_components",
     "get_dashboard",
@@ -113,16 +114,35 @@ CODE_MODE_TOOLS = (
     *RESULT_TYPES,
 )
 
-INSTRUCTIONS = """
-Work in code mode: build or change a dashboard with run_code, in as few calls as you can.
-One script can add the nodes, connect them, set their config, lay out the tiles and
-validate the result. The dashboard functions take keyword arguments and return a dict:
-"message" is what a tool call would have said, and the edit functions add "node",
-"problems" and "warnings" from the node's config check. A refused or failed call raises
-an exception that stops the script unless you catch it; the edits made before it stay.
-Saving, deleting, sharing, exporting, templates and the report stay tool calls: call
-save_dashboard on its own, after the script, when the user asked to save.
-""".strip()
+
+def instructions(names: t.Collection[str]) -> str:
+    """Return what the model is told about code mode in a run offering the script tools *names*."""
+    steps = [
+        step
+        for name, step in (
+            ("add_node", "add the nodes"),
+            ("connect", "connect them"),
+            ("set_config", "set their config"),
+            ("place_tile", "lay out the tiles"),
+            ("validate_dashboard", "validate the result"),
+        )
+        if name in names
+    ]
+    example = f"One script can {', '.join(steps)}.\n" if steps else ""
+    return (
+        "Work in code mode: call the dashboard functions from run_code, in as few calls as you can.\n"
+        f"{example}"
+        "The functions take keyword arguments and return a dict: "
+        '"message" is what a tool\ncall would have said, and edits of a node add "node", '
+        '"problems" and "warnings" from\nits config check. A refused or failed call raises an '
+        "exception that stops the script\nunless you catch it; the edits made before it stay.\n"
+        "Tools that are not functions in run_code stay tool calls: call them on their own,\n"
+        "outside scripts, and save only after the script that made the changes."
+    )
+
+
+#: What the model is told in a run offering every script tool.
+INSTRUCTIONS = instructions(CODE_MODE_TOOLS)
 
 
 def script_result(value: t.Any) -> t.Any:
@@ -191,41 +211,27 @@ def code_mode(
 
 @dataclass
 class ScriptApprovals(AbstractCapability[t.Any]):
-    """Shows the approvals a script's calls wait for, so the user can decide them mid-script.
+    """Shows the approvals a script's calls wait for without a delay.
 
-    panel-agents' runner resolves approvals inside the run and learns of
-    them from the run's event stream. A call a script makes waits inside
-    the ``run_code`` call, whose events are only streamed once it returns,
-    so the request is put on the runner's state here instead. Calls the
-    model made itself are left to the stream.
+    panel-agents' runner shows a request once the run's event stream has
+    reported it. A call a script makes waits inside the ``run_code`` call,
+    whose events are only streamed once it returns, so the runner would wait
+    out its own timeout first. The request is handed to the stream here
+    instead. Calls the model made itself are left to the stream.
     """
 
     runner: t.Any = None
 
     async def handle_deferred_tool_calls(self, ctx: RunContext[t.Any], *, requests):
-        runner = self.runner
-        state = runner.state
+        stream = self.runner._stream
         made = _model_calls(ctx)
-        policy = runner.approval_policy
-        from panel_agents import events as ev
-
         for call in requests.approvals:
-            if call.tool_call_id in made or call.tool_call_id in state.approvals:
-                continue
-            args = runner._validated.get(call.tool_call_id, call.args_as_dict())
-            tool_def = runner._tool_defs.get(call.tool_name)
-            rule = policy.rule_for(call.tool_name, args) if policy is not None else None
-            state.apply(
-                ev.ApprovalRequested(
-                    tool_call_id=call.tool_call_id,
-                    tool_name=call.tool_name,
-                    args=args,
-                    schema=tool_def.parameters_json_schema if tool_def else None,
-                    description=tool_def.description if tool_def else None,
-                    labels=dict(rule.labels) if rule is not None and rule.labels else None,
-                    run_id=runner.run_id,
+            if call.tool_call_id not in made:
+                stream._requested[call.tool_call_id] = stream.approval_request(
+                    call, requests.metadata
                 )
-            )
+        async with stream.requests_changed:
+            stream.requests_changed.notify_all()
         return None
 
 
@@ -254,6 +260,7 @@ __all__ = [
     "ScriptApprovals",
     "ScriptResults",
     "code_mode",
+    "instructions",
     "script_result",
     "uses_code_mode",
 ]

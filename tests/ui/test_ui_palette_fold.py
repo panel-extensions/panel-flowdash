@@ -11,8 +11,8 @@ from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.split_view import STORAGE_KEY
+from tests._helpers.ui.phone import PHONE
 
-from .test_ui_phone import PHONE
 from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, stable_box
 
 pytest.importorskip("playwright")
@@ -44,11 +44,14 @@ def _serve_editor(page, width=1400):
 
     def factory():
         editor = FlowDash(
-            COMPONENTS, notifications=False, include_builtin_components=False, user="alice"
+            COMPONENTS,
+            notifications=False,
+            include_builtin_components=False,
+            user="alice",
+            mode="wiring",
         )
         editor.new_dashboard("Fold")
         editor.add_component("Test/note", instance_id="first")
-        editor.mode = "wiring"
         editors.append(editor)
         return editor
 
@@ -184,7 +187,7 @@ def _serve_app(page, width):
         return app
 
     path = f"/asset/{model.asset_id}"
-    serve_component(page, {"/asset/[^/]+": factory}, suffix=f"{path}?edit=true")
+    serve_component(page, {"/asset/[^/]+": factory}, suffix=f"{path}?edit=true&view=dataflow")
     page.get_by_role("button", name="Done").wait_for(timeout=DASHBOARD_LOAD_TIMEOUT)
     return apps
 
@@ -195,7 +198,7 @@ def test_the_command_palette_opens_the_folded_palette_and_focuses_its_search(pag
     expect(_button(page, SHOW)).to_be_visible()
     wait_until(lambda: not apps[0]._editor._palette_drawer.open, page)
 
-    page.keyboard.press("Control+k")
+    page.keyboard.press("ControlOrMeta+k")
     combobox = page.get_by_role("combobox", name="Search dashboards, components and actions")
     combobox.press_sequentially("show components")
     expect(page.get_by_role("option").first).to_contain_text(SHOW)

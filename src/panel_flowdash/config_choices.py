@@ -58,8 +58,9 @@ class Choices:
         Whether only these values are allowed. With ``False`` the field
         suggests them while accepting other text.
     types
-        A short type name per value, e.g. ``{"year": "integer"}`` for columns,
-        shown beside each value.
+        A short type name per value, e.g. ``{"year": "integer"}`` for columns.
+        A column type, see :func:`~panel_flowdash.ui.column_types.column_type`,
+        is shown as an icon before the value, any other name beside it.
     schema
         The JSON schema of a field that holds a mapping, e.g. a Tool node's
         arguments, for a form with one input per property.
@@ -71,18 +72,29 @@ class Choices:
     schema: dict[str, t.Any] | None = None
 
     def labelled(self) -> dict[str, t.Any]:
-        """Return the options as ``{label: value}``, each label showing the value's type if known."""
+        """Return the options as ``{label: value}``, each label showing the value's type if known.
+
+        Add ``stylesheet("column-icon")`` from :mod:`panel_flowdash.ui.compiled` to
+        the widget's stylesheets to mute the icons.
+        """
         if isinstance(self.options, dict):
             return dict(self.options)
         types = self.types or {}
-        return {
-            f"{value} ({types[value]})" if types.get(value) else str(value): value
-            for value in self.options
-        }
+        return {_typed_label(value, types.get(value)): value for value in self.options}
 
     def values(self) -> list[t.Any]:
         """Return the values, without labels."""
         return list(self.options.values() if isinstance(self.options, dict) else self.options)
+
+
+def _typed_label(value: t.Any, type_name: str | None) -> str:
+    from panel_flowdash.ui.column_types import column_label, known_type
+
+    if not type_name:
+        return str(value)
+    if known_type(type_name) is None:
+        return f"{value} ({type_name})"
+    return column_label(value, type_name)
 
 
 def as_choices(value: t.Any) -> Choices | None:
@@ -99,6 +111,13 @@ def as_choices(value: t.Any) -> Choices | None:
 
 
 def _dtype_name(dtype: t.Any) -> str:
+    # pandas extension dtypes (geometry, period, PyArrow lists and structs) all
+    # have kind "O", and PyArrow dates kind "M": their names say more.
+    name = str(dtype)
+    if type(dtype).__name__ == "CategoricalDtype":
+        return "categorical"
+    if name.startswith(("date32", "date64")):
+        return "date"
     kind = getattr(dtype, "kind", None)
     if kind == "b":
         return "boolean"
@@ -106,9 +125,13 @@ def _dtype_name(dtype: t.Any) -> str:
         return "integer"
     if kind in ("f", "c"):
         return "number"
-    if kind in ("M", "m"):
+    if kind == "M":
         return "datetime"
-    return "string" if kind in ("O", "U", "S") or str(dtype) == "string" else str(dtype)
+    if kind == "m":
+        return "duration"
+    if kind in ("U", "S") or name == "object" or type(dtype).__name__ == "StringDtype":
+        return "string"
+    return name
 
 
 def columns_of(value: t.Any, port_type: str | None = None) -> list[tuple[str, str | None]] | None:
@@ -132,9 +155,15 @@ def columns_of(value: t.Any, port_type: str | None = None) -> list[tuple[str, st
             for item in listed
         ]
     columns, dtypes = getattr(value, "columns", None), getattr(value, "dtypes", None)
-    if columns is None or dtypes is None:
-        return None
-    return [(str(name), _dtype_name(dtype)) for name, dtype in zip(columns, dtypes, strict=False)]
+    if columns is not None and dtypes is not None:
+        return [
+            (str(name), _dtype_name(dtype)) for name, dtype in zip(columns, dtypes, strict=False)
+        ]
+    from panel_flowdash.queryable import try_as_queryable
+
+    if (queryable := try_as_queryable(value)) is not None:
+        return [(name, meta.kind or meta.dtype) for name, meta in queryable.schema().items()]
+    return None
 
 
 def column_choices(value: t.Any, port_type: str | None = None) -> Choices | None:

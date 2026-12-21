@@ -4,8 +4,10 @@ import panel as pn
 import pytest
 from bokeh.document import Document
 
+from panel_flowdash.asset_store import AssetItem, AssetModel
 from panel_flowdash.editor import FlowDash
-from tests.test_ui_layout_tab import CHART, FILTER, MAP, ChartView, MapView, StateFilter
+from panel_flowdash.ui.tile_layout import SIDEBAR, move_to_area
+from tests._helpers.layout import CHART, FILTER, MAP, ChartView, MapView, StateFilter
 
 COMPONENTS = {MAP: MapView, CHART: ChartView, FILTER: StateFilter}
 
@@ -26,7 +28,7 @@ def _grid_pane(editor) -> list:
 class TestControlsInTheSplit:
     def test_left_controls_sit_above_the_grid_in_the_split(self):
         editor = _editor(controls_position="left")
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         controls = editor._view_controls
         pane = _grid_pane(editor)
         assert controls._row in pane and controls._row.visible
@@ -36,7 +38,7 @@ class TestControlsInTheSplit:
 
     def test_switching_to_left_in_the_split_keeps_the_controls(self):
         editor = _editor()
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
         editor.settings.controls_position = "left"
         controls = editor._view_controls
         assert controls._row in _grid_pane(editor)
@@ -45,19 +47,24 @@ class TestControlsInTheSplit:
 
     def test_leaving_the_split_restores_the_left_panel(self):
         editor = _editor(controls_position="left")
-        editor.mode = "split"
-        editor.mode = "dashboard"
+        editor.param.update(mode="dashboard", split=True)
+        editor.split = False
         controls = editor._view_controls
         assert editor._workspace_area.objects[0] is controls._left_row
         assert controls._panel.visible and not controls._row.visible
+        assert editor._layout_panel.arrange_section in controls.__panel__()
         assert editor._tile_grid in controls._grid_slot
 
     def test_switching_position_in_the_dashboard_tab_lays_out_again(self):
         editor = _editor(mode="dashboard")
+        controls = editor._view_controls
         editor.settings.controls_position = "left"
-        assert editor._workspace_area.objects[0] is editor._view_controls._left_row
+        assert editor._workspace_area.objects[0] is controls._left_row
+        assert controls.__panel__() in controls._grid_slot
+        assert controls.__panel__() not in editor._workspace_area
         editor.settings.controls_position = "top"
-        assert editor._workspace_area.objects[0] is editor._view_controls._row
+        assert editor._workspace_area.objects[0] is controls.__panel__()
+        assert editor._workspace_area.objects.count(controls.__panel__()) == 1
 
 
 @pytest.mark.parametrize("position", ["top", "left"])
@@ -86,6 +93,15 @@ def test_tiles_keep_their_models_across_mode_changes(position):
         assert models() == before, change
 
 
+def test_controls_can_sync_before_the_layout_panel_exists(monkeypatch):
+    editor = _editor(mode="dashboard")
+    controls = editor._view_controls
+    monkeypatch.delattr(editor, "_layout_panel")
+    controls.sync()
+    assert controls.__panel__().objects == [controls._row]
+    assert controls._row.visible
+
+
 def test_the_controls_follow_controls_bar_and_fullscreen_changed_in_one_update():
     editor = _editor(mode="dashboard")
     controls = editor._view_controls
@@ -109,7 +125,7 @@ class TestHoldingTheControls:
             assert editor._tile_grid in controls._grid_slot
             assert editor._workspace_area.objects[0] is controls._left_row
         assert controls.grid_placed
-        assert editor._workspace_area.objects[0] is controls._row
+        assert editor._workspace_area.objects[0] is controls.__panel__()
         assert len(controls._grid_slot) == 0
 
     def test_a_sidebar_refilled_while_held_leaves_the_grid_where_it_was(self):
@@ -130,7 +146,7 @@ class TestHoldingTheControls:
                 editor.settings.controls_position = "top"
             assert not controls.grid_placed
             assert editor._workspace_area.objects[0] is controls._left_row
-        assert editor._workspace_area.objects[0] is controls._row
+        assert editor._workspace_area.objects[0] is controls.__panel__()
 
     def test_the_grid_is_placed_even_when_the_held_edits_raise(self):
         editor = _editor(mode="dashboard", controls_position="left")
@@ -139,12 +155,17 @@ class TestHoldingTheControls:
             editor.settings.controls_position = "top"
             raise RuntimeError
         assert controls.grid_placed
-        assert editor._workspace_area.objects[0] is controls._row
+        assert editor._workspace_area.objects[0] is controls.__panel__()
 
 
 def test_a_viewer_of_a_split_workspace_gets_a_sidebar_added_after_the_grid():
     editor = FlowDash(
-        COMPONENTS, notifications=False, mode="split", editable=False, controls_position="left"
+        COMPONENTS,
+        notifications=False,
+        mode="dashboard",
+        split=True,
+        editable=False,
+        controls_position="left",
     )
     for component in (MAP, CHART):
         editor.add_component(component)
@@ -153,3 +174,42 @@ def test_a_viewer_of_a_split_workspace_gets_a_sidebar_added_after_the_grid():
     editor.add_component(FILTER)
     assert editor._workspace_area.objects[0] is controls._left_row
     assert editor._tile_grid in controls._grid_slot
+
+
+def test_items_in_the_top_bar_keep_a_widgets_side_margin_from_their_view_or_wrapper():
+    editor = FlowDash(notifications=False)
+    ids = ("kpi", "select", "heading", "slider")
+    editor.load_model(
+        AssetModel(
+            asset_id="d1",
+            user_id="alice",
+            title="Atlas",
+            items=[
+                AssetItem(instance_id="kpi", component_id="Widgets/KPI"),
+                AssetItem(instance_id="select", component_id="Widgets/Select"),
+                AssetItem(instance_id="heading", component_id="Text/Heading"),
+                AssetItem(instance_id="slider", component_id="Widgets/Slider"),
+            ],
+            tile_layout=[{"instance_id": iid, "area": "top"} for iid in ids],
+        )
+    )
+    editor.mode = "dashboard"
+    wrappers = editor._view_controls._wrappers
+    kpi, select, heading, slider = (wrappers[iid] for iid in ids)
+    # A KPI has no margin of its own, so its wrapper keeps the select's 10 px
+    # beside it and narrows by as much. A heading's 12 px margin is 2 px more,
+    # so its wrapper pulls it back by 2, and a slider's 20 px by 10.
+    assert (kpi.margin, kpi.width) == ((0, 10, 0, 10), 220)
+    assert (select.margin, select.width) == ((0, 0, 0, 0), 240)
+    assert (heading.margin, heading.width) == ((0, -2, 0, -2), 244)
+    assert (slider.margin, slider.width) == ((0, -10, 0, -10), 260)
+    # The drag handle moves with the wrapper's margin, so it stays as far before every item's content.
+    assert [w[0].styles for w in (kpi, select, slider)] == [
+        {"left": "-16px"},
+        {"left": "-6px"},
+        {"left": "4px"},
+    ]
+
+    move_to_area(editor, "kpi", SIDEBAR)
+    assert wrappers["kpi"].margin == 0
+    assert wrappers["kpi"][0].styles == {}

@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import typing as t
-
 import param
-from panel.custom import JSComponent
+
+from panel_flowdash.ui.compiled import AssetSheet, CompiledJSComponent
 
 
-class DockHandle(JSComponent):
+class DockHandle(CompiledJSComponent):
     """A bar dragged to resize the layout holding it, which reports its new :attr:`size`.
 
     A horizontal bar sits on top of a layout docked under the page and sets
@@ -20,6 +19,7 @@ class DockHandle(JSComponent):
     within ``max_ratio`` of the window as the window narrows, and comes back
     as the window widens again.
 
+    It takes no room in the layout: the bar lies over the layout's edge.
     The bar is a separator reporting the layout's size, and with
     :attr:`region` it names the layout as a region it controls.
     """
@@ -31,6 +31,14 @@ class DockHandle(JSComponent):
     min_size = param.Integer(default=160)
 
     max_size = param.Integer(default=None, allow_None=True, doc="The largest size, if any.")
+
+    reserve = param.Integer(
+        default=None,
+        allow_None=True,
+        doc="""
+        Leave this many pixels of the containing layout free instead of
+        limiting the dock to a share of the window.""",
+    )
 
     label = param.String(default="Resize the code panel", doc="The bar's accessible name.")
 
@@ -59,22 +67,10 @@ class DockHandle(JSComponent):
         docked to the left, which grows as the bar is dragged right.""",
     )
 
-    _stylesheets: t.ClassVar[list[str]] = [
-        """
-        :host { cursor: row-resize; }
-        :host(.fd-dock-vertical) { cursor: col-resize; }
-        .fd-dock-handle { height: 7px; display: flex; align-items: center; justify-content: center;
-          touch-action: none; outline: none; }
-        .fd-dock-handle.vertical { height: 100%; width: 7px; }
-        .fd-dock-handle::after { content: ""; width: 32px; height: 3px; border-radius: 2px;
-          background: var(--mui-palette-divider, rgba(0, 0, 0, 0.2)); }
-        .fd-dock-handle.vertical::after { width: 3px; height: 32px; }
-        .fd-dock-handle:hover::after, .fd-dock-handle:focus-visible::after, .fd-dock-handle.dragging::after {
-          background: var(--mui-palette-primary-main, #0072b5); }
-        """
-    ]
-
-    _esm = "dock_handle.js"
+    # The host takes no room in its layout, so the panel's content starts at its
+    # border; the bar straddles that border, a few pixels either side, and shows
+    # a line in the theme's primary color on hover, focus or drag.
+    _asset_stylesheets = (AssetSheet("dock-handle"),)
 
     def __init__(self, **params):
         super().__init__(**params)

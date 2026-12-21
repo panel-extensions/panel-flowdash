@@ -12,8 +12,8 @@ import typing as t
 from functools import partial
 
 import panel as pn
-import panel_material_ui as pmui
 
+from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tile_layout import (
     AREA_ICONS,
     AREA_NAMES,
@@ -85,11 +85,11 @@ def size_hints(spec: ComponentSpec | None) -> str:
     return ("Size hints: " + ", ".join(parts) + ".") if parts else ""
 
 
-def _caption(text: str, **kwargs) -> pmui.Typography:
-    return pmui.Typography(text, variant="caption", sx={"color": "text.secondary"}, **kwargs)
+def _caption(text: str, **kwargs) -> pn.ui.Typography:
+    return text_typography(text, variant="caption", sx={"color": "text.secondary"}, **kwargs)
 
 
-def _update_select(select: pmui.Select, options: dict, value) -> bool:
+def _update_select(select: pn.ui.Select, options: dict, value) -> bool:
     """Set a select's options and value if they changed, returning whether the options did.
 
     The grid sends its layout again on every selection and resize; setting the
@@ -125,21 +125,21 @@ class TileOptions:
         self._syncing = False
         self._area: str | None = None
         self._releases: list[t.Callable[[], None]] = []
-        self.show_switch = pmui.Switch(label="Show on dashboard", margin=(4, 0, 4, 0))
-        self.width_select = pmui.Select(
+        self.show_switch = pn.ui.Switch(label="Show on dashboard", margin=(4, 0, 4, 0))
+        self.width_select = pn.ui.Select(
             label="Width",
             options=width_options(),
             sizing_mode="stretch_width",
             margin=(8, 4, 8, 0),
         )
-        self.height_select = pmui.Select(
+        self.height_select = pn.ui.Select(
             label="Height",
             options={"Automatic": AUTO},
             value=AUTO,
             sizing_mode="stretch_width",
             margin=(8, 0, 8, 4),
         )
-        self.frame_select = pmui.Select(
+        self.frame_select = pn.ui.Select(
             label="Frame",
             options={"Default": FRAME_DEFAULT},
             value=FRAME_DEFAULT,
@@ -152,7 +152,7 @@ class TileOptions:
                 style(widget)
         self.size_hint = _caption("", margin=(0, 0, 4, 0))
         self.band_hint = _caption("", margin=(0, 0, 4, 0), css_classes=["fd-tile-band-hint"])
-        self.arrange_button = pmui.Button(
+        self.arrange_button = pn.ui.Button(
             label="Arrange tiles",
             icon="dashboard",
             variant="text",
@@ -160,14 +160,16 @@ class TileOptions:
             margin=(12, 0, 0, 0),
             sx={"textTransform": "none"},
         )
-        self.arrange_button.on_click(lambda _event: setattr(editor, "mode", "dashboard"))
+        self.arrange_button.on_click(
+            lambda _event: editor.param.update(surface="workspace", mode="dashboard", split=False)
+        )
         # One button per area, shown for the areas the component can move to. They
         # and the rest of the tab are kept across moves, as the browser drops the
         # focus asked for a button it has not rendered yet.
-        self._move_buttons: dict[str, pmui.Button] = {}
+        self._move_buttons: dict[str, pn.ui.Button] = {}
         for area in AREAS:
             # Without a tooltip: a button with one cannot be given the focus.
-            button = pmui.Button(
+            button = pn.ui.Button(
                 label=f"Move to {AREA_NAMES[area]}",
                 icon=AREA_ICONS[area],
                 variant="text",
@@ -181,7 +183,20 @@ class TileOptions:
         self._moves = pn.FlexBox(*self._move_buttons.values(), margin=0, gap="0px 16px")
         self._elsewhere = _caption("", margin=(12, 0, 0, 0))
         # A switch for each global filter, off where the view opts out of it.
-        self._filter_switches: dict[str, pmui.Switch] = {}
+        self._filter_switches: dict[tuple[str, str | None], pn.ui.Switch] = {}
+        config = editor._dataflow_graph.get_config_state(instance_id)
+        self._selection_mode = None
+        if config is not None and "filter_selections" in config.param:
+            self._selection_mode = pn.ui.Switch(
+                label=config.param.filter_selections.label,
+                value=config.filter_selections,
+                margin=0,
+            )
+            self._selection_mode.param.watch(
+                partial(self._on_filter, "selection-mode", None), "value"
+            )
+            watcher = config.param.watch(self._on_changed, "filter_selections")
+            self._releases.append(partial(config.param.unwatch, watcher))
         self.filters = pn.Column(margin=(12, 0, 0, 0), sizing_mode="stretch_width", visible=False)
         self.layout = pn.Column(
             margin=0, sizing_mode="stretch_width", css_classes=["fd-tile-options"]
@@ -194,8 +209,8 @@ class TileOptions:
             (editor._tile_grid, ["layout", "objects", "responsive_layouts", "preview_band"]),
             (editor.settings, ["tile_cards"]),
             (editor._view_controls, ["placed"]),
-            (editor, ["mode"]),
-            (editor._global_filters, ["filters"]),
+            (editor._layout_panel, ["visible"]),
+            (editor._global_filters, ["filters", "selections"]),
         ):
             watcher = owner.param.watch(self._on_changed, names)
             self._releases.append(partial(owner.param.unwatch, watcher))
@@ -251,13 +266,13 @@ class TileOptions:
         self._elsewhere.object = (
             ""
             if on_grid
-            else f"This component is shown in the {AREA_NAMES.get(area, 'sidebar')} of the "
+            else f"This component is shown in the {escape_markdown(AREA_NAMES.get(area, 'sidebar'))} of the "
             "dashboard rather than as a tile."
         )
         self._elsewhere.visible = not on_grid
         for widget in self._grid_options:
             widget.visible = on_grid
-        self.arrange_button.visible = on_grid and self.editor.mode != "dashboard"
+        self.arrange_button.visible = on_grid and not self.editor._layout_panel.visible
         targets = move_targets(self.editor, self.item)
         for target, button in self._move_buttons.items():
             button.visible = target in targets
@@ -288,54 +303,70 @@ class TileOptions:
         columns = to_columns(width) if isinstance(width, (int, float)) else AUTO
         if self.width_select.value != columns:
             self.width_select.value = columns
-        height = entry.get("height", ((spec and spec.default_size) or {}).get("height"))
-        low = ((spec and spec.min_size) or {}).get("height", 0)
-        high = ((spec and spec.max_size) or {}).get("height", float("inf"))
-        choices = {h for h in HEIGHTS if low <= h <= high}
-        if isinstance(height, (int, float)):
-            height = round(height)
-            choices.add(height)
+        if editor._follows_content(self.instance_id):
+            # The grid sizes the tile to its view, whatever height it is given.
+            _update_select(self.height_select, {"Fits its content": AUTO}, AUTO)
+            self.height_select.disabled = True
         else:
-            height = AUTO
-        heights = {"Automatic": AUTO, **{f"{h} px": h for h in sorted(choices)}}
-        _update_select(self.height_select, heights, height)
+            height = entry.get("height", ((spec and spec.default_size) or {}).get("height"))
+            low = ((spec and spec.min_size) or {}).get("height", 0)
+            high = ((spec and spec.max_size) or {}).get("height", float("inf"))
+            choices = {h for h in HEIGHTS if low <= h <= high}
+            if isinstance(height, (int, float)):
+                height = round(height)
+                choices.add(height)
+            else:
+                height = AUTO
+            heights = {"Automatic": AUTO, **{f"{h} px": h for h in sorted(choices)}}
+            _update_select(self.height_select, heights, height)
+            self.height_select.disabled = False
         frames = frame_choices(editor, self.instance_id)
         if _update_select(self.frame_select, frames, frame_value(entry)):
             # The browser shows the label of the value, which changing only the options does not resend.
             self.frame_select.param.trigger("value")
-        self.size_hint.object = size_hints(spec)
+        self.size_hint.object = escape_markdown(size_hints(spec))
         self.size_hint.visible = bool(self.size_hint.object)
-        band = editor._layout_panel.band_hint() if editor.mode == "dashboard" else ""
-        self.band_hint.object = band
+        arranging = editor._layout_panel.visible
+        band = editor._layout_panel.band_hint() if arranging else ""
+        self.band_hint.object = escape_markdown(band)
         self.band_hint.visible = bool(band)
-        self.arrange_button.visible = editor.mode != "dashboard"
+        self.arrange_button.visible = not arranging
 
     def _sync_filters(self):
         """Show a switch per global filter, on unless this view opts out of it."""
         from panel_flowdash.global_filters import filter_label
 
-        filters = self.editor._global_filters.filters
+        state = self.editor._global_filters
+        entries = {("filter", f["column"]): f for f in state.filters}
+        if state.selection_sources and state.can_link(self.instance_id):
+            entries.update({("selection", g.get("group")): g for g in state.selections or [{}]})
         switches = []
-        for entry in filters:
-            column = entry["column"]
-            switch = self._filter_switches.get(column)
+        for key, entry in entries.items():
+            kind, name = key
+            switch = self._filter_switches.get(key)
             if switch is None:
-                switch = self._filter_switches[column] = pmui.Switch(
-                    margin=(0, 0, 0, 0), css_classes=["fd-tile-filter-switch"]
+                switch = self._filter_switches[key] = pn.ui.Switch(
+                    margin=0, css_classes=[f"fd-tile-{kind}-switch"]
                 )
-                switch.param.watch(partial(self._on_filter, column), "value")
-            switch.label = f"Filtered by {filter_label(entry)}"
+                switch.param.watch(partial(self._on_filter, kind, name), "value")
+            if kind == "filter":
+                switch.label = f"Filtered by {filter_label(entry)}"
+            else:
+                switch.label = f"Linked selections: {name}" if name else "Linked selections"
             switch.value = self.instance_id not in entry.get("exclude", ())
             switches.append(switch)
-        self._filter_switches = {
-            c: w
-            for c, w in self._filter_switches.items()
-            if any(f["column"] == c for f in filters)
-        }
+        self._filter_switches = {k: self._filter_switches[k] for k in entries}
+        links = [s for (kind, _), s in self._filter_switches.items() if kind == "selection"]
+        if links and self._selection_mode is not None:
+            config = self.editor._dataflow_graph.get_config_state(self.instance_id)
+            self._selection_mode.param.update(
+                value=config.filter_selections, disabled=not any(s.value for s in links)
+            )
+            switches.append(self._selection_mode)
         objects = []
         if switches:
             objects = [
-                pmui.Typography("Global filters", variant="subtitle2", margin=(0, 0, 2, 0)),
+                pn.ui.Typography("Global filters", variant="subtitle2", margin=(0, 0, 2, 0)),
                 *switches,
                 _caption(
                     "Turn a filter off for a view that should always show every row, "
@@ -343,16 +374,24 @@ class TileOptions:
                     margin=(2, 0, 0, 0),
                 ),
             ]
-        if [o for o in self.filters if isinstance(o, pmui.Switch)] != switches:
+        if [o for o in self.filters if isinstance(o, pn.ui.Switch)] != switches:
             self.filters[:] = objects
         self.filters.visible = bool(switches)
 
-    def _on_filter(self, column: str, event):
+    def _on_filter(self, kind: str, name: str | None, event):
         if self._syncing:
             return
         self._syncing = True
         try:
-            self.editor.exclude_from_filter(column, self.instance_id, excluded=not event.new)
+            if kind == "selection-mode":
+                self.editor._apply_config_patch(self.instance_id, {"filter_selections": event.new})
+            elif kind == "selection":
+                self.editor.exclude_from_selections(
+                    self.instance_id, excluded=not event.new, group=name
+                )
+                self._sync_filters()
+            else:
+                self.editor.exclude_from_filter(name, self.instance_id, excluded=not event.new)
         finally:
             self._syncing = False
 

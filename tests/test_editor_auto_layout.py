@@ -8,97 +8,19 @@ import yaml
 
 pytest.importorskip("pydantic_ai")
 
-from panel_flowdash import FlowDash, register
+from panel_flowdash import FlowDash
 from panel_flowdash.agent import DashboardOps
 from panel_flowdash.agent.tools import dashboard_toolset
 from panel_flowdash.ui.node_card import CARD_WIDTH, NodeCard
-
-from .test_agent_ops import COMPONENTS
-from .test_agent_tools import _runner
+from tests._helpers.agent import _runner
+from tests._helpers.editor_auto_layout import (
+    EXTRA,
+    GRAPH,
+    _tiles,
+)
+from tests._helpers.editors import COMPONENTS
 
 os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
-
-
-@register(
-    page=False,
-    component=True,
-    title="Pick",
-    tags=["widget"],
-    provides=[{"key": "value", "type": "int"}],
-    default_size={"width": 360, "height": 90},
-)
-def pick(config):
-    config.value = 2
-    return "pick"
-
-
-@register(
-    page=False,
-    component=True,
-    title="Headline",
-    requires=[{"key": "value", "type": "int", "required": False}],
-    default_size={"width": 280, "height": 130},
-)
-def headline(config):
-    return "headline"
-
-
-@register(
-    page=False,
-    component=True,
-    title="Chart",
-    tags=["view", "chart"],
-    requires=[{"key": "value", "type": "int", "required": False}],
-    default_size={"width": 560, "height": 320},
-)
-def chart(config):
-    return "chart"
-
-
-@register(
-    page=False,
-    component=True,
-    title="Table",
-    tags=["view", "table"],
-    requires=[{"key": "value", "type": "int", "required": False}],
-    default_size={"width": 560, "height": 360},
-)
-def table(config):
-    return "table"
-
-
-@register(
-    page=False,
-    component=True,
-    title="Combine",
-    provides=[{"key": "out", "type": "int"}],
-    requires=[
-        {"key": "value", "type": "int", "required": False},
-        {"key": "factor", "type": "int", "required": False},
-    ],
-)
-def combine(config):
-    return "combine"
-
-
-VIEWS = {"V/headline": headline, "V/chart": chart, "V/table": table}
-EXTRA = {"T/pick": pick, "T/combine": combine, **VIEWS}
-
-GRAPH = [
-    ("add_node", {"component": "V/chart", "name": "trend"}),
-    ("add_node", {"component": "T/number", "name": "source"}),
-    ("add_node", {"component": "V/headline", "name": "kpi"}),
-    ("add_node", {"component": "T/pick", "name": "factor"}),
-    ("add_node", {"component": "T/combine", "name": "combined"}),
-    ("add_node", {"component": "V/table", "name": "rows"}),
-    ("add_node", {"component": "V/chart", "name": "split"}),
-    ("connect", {"source": "source.value", "target": "combined.value"}),
-    ("connect", {"source": "factor.value", "target": "combined.factor"}),
-    ("connect", {"source": "combined.out", "target": "kpi.value"}),
-    ("connect", {"source": "combined.out", "target": "trend.value"}),
-    ("connect", {"source": "combined.out", "target": "split.value"}),
-    ("connect", {"source": "combined.out", "target": "rows.value"}),
-]
 
 
 @pytest.fixture
@@ -140,10 +62,6 @@ def _overlaps(editor):
         if ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah:
             found.append((a, b))
     return found
-
-
-def _tiles(editor):
-    return sorted(editor.layout, key=lambda e: e.get("index", 0))
 
 
 class TestCanvas:
@@ -497,9 +415,6 @@ class TestTools:
         names = set(dashboard_toolset().tools)
         assert {"arrange_canvas", "arrange_tiles"} <= names
         assert set(dashboard_toolset(["arrange_tiles"]).tools) == {"arrange_tiles"}
-        # The former name still selects the tool until 0.2.0.
-        with pytest.warns(DeprecationWarning, match="'arrange_layout' dashboard tool.*0\\.2\\.0"):
-            assert set(dashboard_toolset(["arrange_layout"]).tools) == {"arrange_tiles"}
 
     async def test_an_agent_builds_a_laid_out_dashboard(self, ops):
         runner = _runner(ops, *GRAPH, ("arrange_canvas", {}), ("arrange_tiles", {}))

@@ -2,7 +2,7 @@ let counter = 0
 // The close function of the note open now, so that opening another closes it.
 let current = null
 
-function render({ model, el }) {
+export function render({ model, el }) {
   const id = `fd-warning-detail-${++counter}`
   const button = document.createElement("button")
   button.type = "button"
@@ -123,4 +123,3 @@ function render({ model, el }) {
   sync()
   model.on(["label", "detail", "icon"], sync)
 }
-export default { render }

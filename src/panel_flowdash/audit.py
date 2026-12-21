@@ -9,14 +9,18 @@ the model and its tokens), and ``"data_access"`` entries from
 a source: the source and the table, never the rows. ``"review"`` entries are
 a person's verdict on a decision a gate held for review (see
 :mod:`panel_flowdash.gate_nodes`), and ``"source"`` entries an admin testing,
-connecting, editing, checking or disconnecting a source in the admin view's
-Sources section (see :mod:`panel_flowdash.sources`). ``"project"`` entries
-are a project exported or imported (see :mod:`panel_flowdash.project_archive`).
+connecting, editing, checking, refreshing or disconnecting a source in the
+admin view's Sources section (see :mod:`panel_flowdash.sources`). ``"project"``
+entries are a project exported or imported (see
+:mod:`panel_flowdash.project_archive`).
 ``"comment"`` entries are a comment posted, edited, deleted, resolved or
 reopened (see :mod:`panel_flowdash.comments`): the action, the comment and
 whom it mentions, never its text. ``"feedback"`` entries are a person rating a
 chat's answer, and an admin reviewing or exporting ratings (see
-:mod:`panel_flowdash.feedback`).
+:mod:`panel_flowdash.feedback`). ``"schedule"`` entries are an admin adding,
+changing, pausing or deleting a scheduled report or alert, and
+``"delivery"`` entries each time one is sent, with how many people got it
+(see :mod:`panel_flowdash.schedules`).
 
 Arguments are copied with their credentials masked, as FlowDash masks them in
 specs and errors, and long values are cut short, so no secret and no full
@@ -67,7 +71,10 @@ KINDS = {
     "source": "Source",
     "project": "Project",
     "feedback": "Feedback",
+    "schedule": "Schedule",
+    "delivery": "Delivery",
     "comment": "Comment",
+    "access": "Access",
 }
 
 #: The columns of an exported log, in order.
@@ -124,6 +131,13 @@ def _secret_env_values() -> list[str]:
     return sorted(values, key=len, reverse=True)
 
 
+def _redact_text(value: str, env_values: list[str]) -> str:
+    text = _SECRET_VALUE.sub("***", redact_secrets(value))
+    for secret in env_values:
+        text = text.replace(secret, "***")
+    return text
+
+
 def redact(value: t.Any, depth: int = 0, _env: list[str] | None = None) -> t.Any:
     """Return a copy of *value* safe to log: secrets masked, long text cut short.
 
@@ -147,9 +161,7 @@ def redact(value: t.Any, depth: int = 0, _env: list[str] | None = None) -> t.Any
         items = [redact(v, depth + 1, _env) for v in list(value)[:50]]
         return [*items, "…"] if len(value) > 50 else items
     if isinstance(value, str):
-        text = _SECRET_VALUE.sub("***", redact_secrets(value))
-        for secret in _env:
-            text = text.replace(secret, "***")
+        text = _redact_text(value, _env)
         return text if len(text) <= MAX_TEXT else text[: MAX_TEXT - 1] + "…"
     if value is None or isinstance(value, (bool, int, float)):
         return value
@@ -166,10 +178,12 @@ class AuditTrail:
     *sink* is a JSON Lines file to append to, a callable receiving each
     entry, or None to keep entries in memory only. The last
     ``MEMORY_SIZE`` entries are kept in memory too, which is what
-    `entries` lists when the sink is not a file.
+    `entries` lists when the sink is not a file. With ``max_bytes`` set,
+    rotate a full file before the next write, keeping one backup as ``.1``.
     """
 
-    def __init__(self, sink: AuditSink | None = None):
+    def __init__(self, sink: AuditSink | None = None, *, max_bytes: int | None = None):
+        self.max_bytes = max_bytes
         self.sink = sink
         self.path = Path(sink) if isinstance(sink, (str, os.PathLike)) else None
         self._memory: deque[dict[str, t.Any]] = deque(maxlen=MEMORY_SIZE)
@@ -181,9 +195,15 @@ class AuditTrail:
         *,
         person: str | None,
         asset: Mapping[str, t.Any] | None = None,
+        strict: bool = False,
         **fields: t.Any,
     ) -> dict[str, t.Any]:
-        """Append an entry of *kind* by *person* on *asset* (its ``id``, ``title`` and ``kind``)."""
+        """Append an entry of *kind* by *person* on *asset* (its ``id``, ``title`` and ``kind``).
+
+        An entry that can't be written is logged and kept in memory; with
+        *strict*, `OSError` is raised then too, for a caller that tells the
+        person.
+        """
         asset = asset or {}
         entry = {
             "time": fields.pop("time", None) or _now(),
@@ -196,19 +216,28 @@ class AuditTrail:
         }
         with self._lock:
             self._memory.append(entry)
-            self._write(entry)
+        written = self._write(entry)
+        if strict and written is False:
+            raise OSError("The audit entry couldn't be written")
         return entry
 
-    def _write(self, entry: dict[str, t.Any]):
+    def _write(self, entry: dict[str, t.Any]) -> bool:
+        """Write *entry* to the sink; False when that failed, which is logged."""
         sink = self.sink
         if sink is None:
-            return
+            return True
         try:
             if self.path is not None:
                 line = (json.dumps(entry, default=str) + "\n").encode("utf-8")
                 # Other processes serving the project append to the same file;
                 # the lock keeps their lines whole where appends are not atomic.
                 with file_lock(self.path.with_name(self.path.name + ".lock")):
+                    if (
+                        self.max_bytes
+                        and self.path.exists()
+                        and self.path.stat().st_size >= self.max_bytes
+                    ):
+                        self.path.replace(self.path.with_name(self.path.name + ".1"))
                     with self.path.open("ab+") as f:
                         # A line left without its newline by a crash or a full disk
                         # is closed first, so it doesn't swallow this entry too.
@@ -222,6 +251,8 @@ class AuditTrail:
         except Exception:
             # Logging must never end an agent run or a query.
             logger.exception("Could not write an audit entry")
+            return False
+        return True
 
     def entries(self, limit: int | None = None) -> list[dict[str, t.Any]]:
         """Return the entries, oldest first: the file's, or those kept in memory.
@@ -234,11 +265,26 @@ class AuditTrail:
             return memory[-limit:] if limit else memory
         if not self.path.is_file():
             return []
-        with self._lock, self.path.open(encoding="utf-8") as f:
+        try:
+            log = self.path.open("rb")
+        except FileNotFoundError:
+            return []
+        with log as f:
+            if limit:
+                remaining = limit + 1
+                pos = f.seek(0, os.SEEK_END)
+                while pos and remaining > 0:
+                    size = min(pos, 65536)
+                    pos -= size
+                    f.seek(pos)
+                    remaining -= f.read(size).count(b"\n")
+                f.seek(pos)
+                if pos:
+                    f.readline()
             # A line without its newline is still being written by another process;
             # the next write closes one a crash left behind.
             lines = deque(
-                (line for line in f if line.strip() and line.endswith("\n")),
+                (line for line in f if line.strip() and line.endswith(b"\n")),
                 maxlen=limit or None,
             )
         entries = []

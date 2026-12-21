@@ -1,18 +1,16 @@
 """Tool nodes: binding arguments to inputs, approval per run, the audit log, caps and the cache."""
 
 import asyncio
-import getpass
 
+import numpy as np
 import pandas as pd
-import param
 import pytest
-from panel.viewable import Viewer
 
 pytest.importorskip("panel_agents")
 
 from panel_agents import ApprovalRule
 
-from panel_flowdash import register, tool_node
+from panel_flowdash import tool_node
 from panel_flowdash.ai import ModelEntry, UsageLedger
 from panel_flowdash.audit import AuditTrail
 from panel_flowdash.editor import FlowDash
@@ -28,37 +26,7 @@ from panel_flowdash.tool_node import (
     function_schema,
     register_tool,
 )
-
-ME = getpass.getuser()
-TOOL = "Tools/Tool"
-
-
-@register(
-    page=False, component=True, title="Genes", provides=[{"key": "rows", "type": "DataFrame"}]
-)
-class Genes(Viewer):
-    """Publishes a few genes, all of them or one subtype's."""
-
-    subtype = param.String(default="All")
-
-    @param.output(param.DataFrame)
-    @param.depends("subtype")
-    def rows(self):
-        df = pd.DataFrame({"gene": ["EGFR", "KRAS", "MET"], "kind": ["a", "b", "a"]})
-        return df if self.subtype == "All" else df[df.kind == self.subtype]
-
-    def __panel__(self):
-        return "genes"
-
-
-class Calls:
-    def __init__(self):
-        self.args = []
-
-    def count(self, data: pd.DataFrame, label: str = "n") -> pd.DataFrame:
-        """Count the rows of each kind."""
-        self.args.append({"data": data, "label": label})
-        return data.groupby("kind").size().rename(label).reset_index()
+from tests._helpers.tool_node import ME, TOOL, Calls, Genes, _service, _tools
 
 
 @pytest.fixture(autouse=True)
@@ -73,42 +41,6 @@ def clear_cache():
 @pytest.fixture
 def calls():
     return Calls()
-
-
-def _tools(calls, approval=False, **extra):
-    tools = {
-        "count": NodeTool(
-            "count",
-            calls.count,
-            "Count rows",
-            "Count the rows of each kind.",
-            function_schema(calls.count),
-            result="table",
-            approval=approval,
-        )
-    }
-    for name, func in extra.items():
-        tools[name] = NodeTool(name, func, name, "", function_schema(func))
-    return tools
-
-
-def _service(tools, audited=None, rules=(), asset="dash", trail=None, **params):
-    trail = trail if trail is not None else AuditTrail()
-
-    def audit(kind, **fields):
-        entry = trail.record(kind, person=ME, asset={"id": asset}, **fields)
-        audited.append(entry)
-        return entry
-
-    return ToolService(
-        tools=tools,
-        approval_rules=lambda: list(rules),
-        user=ME,
-        audit=audit if audited is not None else None,
-        history=trail.entries if audited is not None else None,
-        asset=lambda: asset,
-        **params,
-    )
 
 
 def _editor(service, **config):
@@ -193,12 +125,199 @@ def test_register_tool_adds_a_tool_every_session_offers():
     assert ToolService().info("greet") is None
 
 
-def test_the_cache_key_follows_the_tool_and_the_tables_contents():
+def test_the_stored_key_follows_the_tool_and_the_tables_contents():
     df = pd.DataFrame({"a": [1, 2]})
     key = call_key("count", {"data": df})
     assert key == call_key("count", {"data": df.copy()})
     assert key != call_key("count", {"data": df.assign(a=[1, 3])})
     assert key != call_key("other", {"data": df})
+
+
+def test_arrow_chunk_boundaries_do_not_change_the_stored_key():
+    pa = pytest.importorskip("pyarrow")
+    rows = pa.table({"n": [1, 2]})
+    chunks = pa.concat_tables([rows.slice(0, 1), rows.slice(1)])
+    assert call_key("rows", {"data": rows}) == call_key("rows", {"data": chunks})
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars", "pyarrow", "narwhals"])
+async def test_frame_contents_determine_staleness_in_one_node(backend):
+    module = pytest.importorskip(backend)
+
+    def frame(values):
+        data = {"n": values}
+        if backend == "narwhals":
+            return module.from_native(pd.DataFrame(data))
+        return module.table(data) if backend == "pyarrow" else module.DataFrame(data)
+
+    def rows(data):
+        return len(data)
+
+    service = _service({"rows": NodeTool("rows", rows, "Rows")})
+    editor, _, node = _editor(service, tool="rows", arguments={"data": "{{ value }}"})
+    tool = _tool(editor, node)
+    values = [0] * 2001
+    tool.value = frame(values)
+    assert (await tool.run()).value == len(values)
+    tool.value = frame(values)
+    assert not tool.stale
+    for number in (1, 2):
+        values[1000] = number
+        tool.value = frame(values)
+        assert tool.stale
+    assert not tool_node._CACHE
+
+
+async def test_a_frame_without_a_content_export_can_run_but_has_no_reusable_key():
+    pl = pytest.importorskip("polars")
+    frame = pl.DataFrame({"n": [object()]}, schema={"n": pl.Object})
+    service = _service({"rows": NodeTool("rows", lambda data: len(data), "Rows")})
+    editor, _, node = _editor(service, tool="rows", arguments={"data": "{{ value }}"})
+    tool = _tool(editor, node)
+    tool.value = frame
+    assert (await tool.run()).value == 1
+    assert not tool.stale
+    assert call_key("rows", {"data": frame}, service.scope("rows")) != tool.key()
+    tool.value = frame.clone()
+    assert tool.stale
+
+
+@pytest.mark.filterwarnings("default:.*LazyFrame")
+@pytest.mark.parametrize("kind", ["object", "polars", "narwhals"])
+def test_an_address_in_repr_cannot_outlive_the_input_revision(kind):
+    """Treat schema warnings as warnings: an exception would itself force a new key."""
+    value = object()
+    if kind != "object":
+        value = pytest.importorskip("polars").DataFrame({"n": [1]}).lazy()
+        if kind == "narwhals":
+            value = pytest.importorskip("narwhals").from_native(value)
+    args = {"data": value}
+    assert call_key("rows", args, input_token="a") != call_key("rows", args, input_token="b")
+
+
+@pytest.mark.parametrize("kind", ["object", "array", "pandas", "polars"])
+async def test_identical_repr_does_not_keep_an_old_result_fresh(kind):
+    class Reading:
+        def __init__(self, number):
+            self.number = number
+
+        def __repr__(self):
+            return "Reading(...)"
+
+    def value(number):
+        if kind == "object":
+            return Reading(number)
+        values = np.zeros(2001, dtype=int)
+        values[1000] = number
+        return values if kind == "array" else pytest.importorskip(kind).Series(values)
+
+    def read(data):
+        return data.number if kind == "object" else int(data[1000])
+
+    service = _service({"read": NodeTool("read", read, "Read")})
+    editor, _, node = _editor(service, tool="read", arguments={"data": "{{ value }}"})
+    tool = _tool(editor, node)
+    tool.value = value(1)
+    assert (await tool.run()).value == 1
+    assert not tool.stale
+    tool.value = value(2)
+    assert tool.stale
+    assert (await tool.run()).value == 2
+
+
+@pytest.mark.parametrize("kind", ["array", "series", "polars"])
+async def test_large_inputs_run_in_each_editor(kind):
+    def middle(data):
+        return int(data[1000, 0] if kind == "polars" else data[1000])
+
+    tools = {"middle": NodeTool("middle", middle, "Middle")}
+    for number in (1, 2):
+        values = np.zeros(2001, dtype=int)
+        values[1000] = number
+        if kind == "series":
+            values = pd.Series(values)
+        elif kind == "polars":
+            values = pytest.importorskip("polars").DataFrame({"n": values})
+        editor, _, node = _editor(
+            _service(tools), tool="middle", arguments={"data": "{{ value }}"}
+        )
+        tool = _tool(editor, node)
+        tool.value = values
+        assert tool.result is None
+        assert (await tool.run()).value == number
+    assert not tool_node._CACHE
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pd.DataFrame({"n": [1]}),
+        pd.Timestamp("2026-01-01"),
+        np.float64(1.0),
+        (1, 2),
+        {1: "number"},
+        [float("nan")],
+        {"nested": [float("inf")]},
+    ],
+)
+async def test_non_json_inputs_never_share_even_when_equal(value):
+    calls = []
+
+    def count(data):
+        calls.append(data)
+        return len(calls)
+
+    for expected in (1, 2):
+        service = _service({"count": NodeTool("count", count, "Count")})
+        editor, _, node = _editor(service, arguments={"data": "{{ value }}"})
+        tool = _tool(editor, node)
+        tool.value = value
+        assert (await tool.run()).value == expected
+
+
+async def test_only_identical_ordered_json_arguments_share_between_editors():
+    calls = []
+
+    def count(**kwargs):
+        calls.append(kwargs)
+        return len(calls)
+
+    async def run(arguments, expected, *, hit=False):
+        service = _service({"count": NodeTool("count", count, "Count")})
+        editor, _, node = _editor(service, arguments=arguments)
+        tool = _tool(editor, node)
+        assert tool.result == (expected if hit else None)
+        assert (await tool.run()).value == expected
+
+    nested = {"a": None, "b": [True, 1, 2.5]}
+    await run({"name": "one", "data": [nested]}, 1)
+    await run({"name": "one", "data": [nested.copy()]}, 1, hit=True)
+    await run({"data": [nested], "name": "one"}, 2)
+    await run({"name": "one", "data": [dict(reversed(nested.items()))]}, 3)
+    await run({"name": "one", "data": [[["a", None], ["b", [True, 1, 2.5]]]]}, 4)
+    await run({"name": "two", "data": [nested]}, 5)
+
+
+async def test_context_tools_share_only_for_the_exact_tool_and_model_users():
+    calls = []
+
+    def who(ctx):
+        calls.append(ctx.person)
+        return len(calls)
+
+    async def run(user, person):
+        service = _service(
+            {"who": NodeTool("who", who, "Who")}, user=user, models=ModelService(user=person)
+        )
+        editor, _, node = _editor(service, tool="who", arguments={})
+        return (await _tool(editor, node).run()).value
+
+    assert await run("alice", "A") == 1
+    assert await run("alice", "A") == 1
+    assert await run("alice", "a") == 2
+    assert await run("alice ", "a") == 3
+    assert await run("alice ", None) == 4
+    assert await run("alice ", "") == 5
 
 
 async def test_running_publishes_the_table_and_audits_the_call(calls):
@@ -229,8 +348,10 @@ async def test_a_change_of_input_marks_the_result_stale_until_it_runs_again(call
     await tool.run()
     assert not tool.stale and list(tool.table["n"]) == [2]
     editor._component_instances[source].subtype = "All"
-    # The first call's result is cached, so going back reuses it without calling.
-    assert not tool.stale and len(calls.args) == 2
+    # A DataFrame has a stored key, but going back cannot retrieve it from the shared cache.
+    assert tool.stale and len(calls.args) == 2
+    await tool.run()
+    assert not tool.stale and list(tool.table["n"]) == [2, 1] and len(calls.args) == 3
 
 
 async def test_the_result_kind_picks_the_port_the_result_goes_to(calls):
@@ -243,13 +364,24 @@ async def test_the_result_kind_picks_the_port_the_result_goes_to(calls):
 
 
 async def test_running_again_calls_the_tool_even_with_a_cached_result(calls):
-    editor, _source, node = _editor(_service(_tools(calls)))
+    def size(kinds):
+        calls.args.append(kinds)
+        return len(kinds)
+
+    editor, source, node = _editor(
+        _service(_tools(calls, size=size)), tool="size", arguments={"kinds": "{{ data.kind }}"}
+    )
     tool = _tool(editor, node)
     await tool.run()
     await tool.run()
     assert len(calls.args) == 1
+    editor._component_instances[source].subtype = "a"
+    await tool.run()
+    assert tool.result == 2
+    editor._component_instances[source].subtype = "All"
+    assert not tool.stale and tool.result == 3 and len(calls.args) == 2
     await tool.run(force=True)
-    assert len(calls.args) == 2
+    assert len(calls.args) == 3
 
 
 async def test_on_change_runs_again_once_the_inputs_settle(calls, monkeypatch):
@@ -260,6 +392,58 @@ async def test_on_change_runs_again_once_the_inputs_settle(calls, monkeypatch):
     editor._component_instances[source].subtype = "b"
     await _until(lambda: not tool.stale and tool.table is not None and len(tool.table) == 1)
     assert len(calls.args) == 2
+
+
+@pytest.mark.parametrize("refresh", ["manual", "on_change"])
+@pytest.mark.parametrize("disconnect", [False, True])
+async def test_input_changes_during_tool_call(calls, monkeypatch, refresh, disconnect):
+    monkeypatch.setattr(asyncio, "sleep", _fast_sleep(asyncio.sleep))
+    service = _service(_tools(calls))
+    call = service.call
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def delayed(*args, **kwargs):
+        started.set()
+        await release.wait()
+        return await call(*args, **kwargs)
+
+    monkeypatch.setattr(service, "call", delayed)
+    editor, source, node = _editor(service, refresh=refresh)
+    tool = _tool(editor, node)
+    task = tool._task if refresh == "on_change" else asyncio.create_task(tool.run())
+    await asyncio.wait_for(started.wait(), 3)
+    if disconnect:
+        editor.disconnect_input(node, "data")
+    else:
+        editor._component_instances[source].subtype = "b"
+    release.set()
+    await task
+    if disconnect:
+        assert tool.key() is None and not tool.stale and tool.table is None
+    elif refresh == "manual":
+        assert tool.stale and tool.table is None
+    else:
+        await _until(lambda: tool.table is not None)
+        assert len(calls.args) == 2
+        assert list(tool.table["kind"]) == ["b"] and not tool.stale
+
+
+@pytest.mark.parametrize("remove", [False, True])
+async def test_tool_refresh_after_held_load_or_removal(calls, monkeypatch, remove):
+    monkeypatch.setattr(asyncio, "sleep", _fast_sleep(asyncio.sleep))
+    editor, _, node = _editor(_service(_tools(calls)), refresh="on_change")
+    task = _tool(editor, node)._task
+    if remove:
+        editor.remove_component(node)
+        await asyncio.gather(task, return_exceptions=True)
+        assert not calls.args
+    else:
+        task.cancel()
+        with editor.holding_inputs():
+            editor.load_model(editor.to_model())
+        await editor.settle_held_inputs()
+        await _until(lambda: _tool(editor, node).table is not None)
+        assert len(calls.args) == 1
 
 
 def _fast_sleep(sleep):
@@ -387,7 +571,7 @@ async def test_someone_the_rule_does_not_name_cannot_approve(calls):
     card = tool._card
     assert not card.permitted and card._approve.disabled
     # A standing approval written into the spec does not stand in for the named approvers.
-    assert not tool._standing_button.visible
+    assert tool._standing_button is None
     with pytest.raises(PermissionError):
         card.state.resolve_approval(card.request.tool_call_id, True, user=ME)
     tool.arguments = {"data": "{{ data }}", "label": "other"}
@@ -523,8 +707,7 @@ def _mcp_app(store, monkeypatch, **mcp):
     fastmcp = pytest.importorskip("fastmcp")
     pytest.importorskip("pydantic_ai")
     from panel_flowdash.mcp import MCPServerConfig
-
-    from .test_agent_tools import _app
+    from tests._helpers.agent import _app
 
     posted = []
     server = fastmcp.FastMCP("slack")
@@ -672,9 +855,42 @@ def test_the_agent_cannot_write_a_standing_approval(calls, edit):
     assert _tool(editor, node).standing is None
 
 
+@pytest.mark.parametrize("policy", ["viewer", "always", "rule"])
+async def test_cache_hit_requires_run_rights_and_approval(calls, policy):
+    rules = [ApprovalRule("count")] if policy == "rule" else []
+    service = _service(_tools(calls), rules=rules)
+    config = {"approval": "always"} if policy == "always" else {}
+    editor, _, node = _editor(service, arguments={"data": "{{ data.kind }}"}, **config)
+    tool = _tool(editor, node)
+    editor.read_only = policy == "viewer"
+    tool_node._CACHE.put(
+        service.shared_key(tool.tool, tool._bind()[0]),
+        ToolResult(
+            tool="count", key=tool.key(), kind="text", at="2026-12-06T10:00:00", value="cached"
+        ),
+    )
+    tool._check()
+    assert tool._result is None
+    if policy == "viewer":
+        assert await tool.run() is None
+        assert "Only people who may edit" in tool.message
+    else:
+        run = asyncio.create_task(tool.run())
+        await _until(lambda: tool.waiting or run.done())
+        assert tool.waiting
+        tool._drop_approval()
+        assert await run is None
+    assert tool._result is None and not calls.args
+
+
 async def test_cached_mcp_results_are_not_shared_between_projects():
-    def node(project_key):
-        service = ToolService(tools={}, project_key=project_key)
+    def node(project_key, user="alice"):
+        from panel_flowdash.mcp import MCPServerConfig
+
+        server = MCPServerConfig(name="db", url="https://db.example.org", auto_approve=("query",))
+        service = ToolService(
+            tools={}, project_key=project_key, user=user, mcp_servers=lambda: [server]
+        )
         editor = FlowDash(
             notifications=False, include_builtin_components=True, context={CONTEXT_KEY: service}
         )
@@ -685,11 +901,13 @@ async def test_cached_mcp_results_are_not_shared_between_projects():
 
     first = node("project-a")
     key = first.key()
-    tool_node.remember(
+    tool_node._CACHE.put(
+        first.service.shared_key(first.tool, first.arguments),
         ToolResult(
             tool="mcp_db__query", key=key, kind="text", at="2026-12-06T10:00:00", value="a's rows"
-        )
+        ),
     )
+    assert node("project-a", "bob").text == ""
     second = node("project-b")
     assert second.key() != key
     assert second._result is None and second.text == ""
@@ -762,3 +980,299 @@ async def test_an_mcp_server_withdrawn_from_nodes_is_not_offered(monkeypatch):
     app, _posted = _mcp_app(MemoryAssetStore(), monkeypatch, offered_to=("assistant",))
     service = app._editor.context[CONTEXT_KEY]
     assert await service.discover() == {}
+
+
+async def _approve_standing(tool):
+    run = asyncio.ensure_future(tool.run())
+    await _until(lambda: tool.waiting and tool._card is not None)
+    tool._standing_button.param.trigger("clicks")
+    await run
+
+
+async def test_a_standing_approval_counts_only_for_the_person_who_gave_it(calls):
+    trail = AuditTrail()
+    editor, source, node = _editor(
+        _service(_tools(calls, approval=True), [], trail=trail), refresh="when_shown"
+    )
+    tool = _tool(editor, node)
+    await _approve_standing(tool)
+
+    # Someone else running the node is asked: the tool would run with their account.
+    bob = _service(_tools(calls, approval=True), [], trail=trail, user="bob")
+    editor.context[CONTEXT_KEY] = bob
+    _tool(editor, source).subtype = "a"
+    tool._shown.shown = True
+    await _until(lambda: tool.waiting and tool._card is not None)
+    assert len(calls.args) == 1
+    tool._drop_approval()
+
+
+async def test_a_standing_approval_lapses_once_the_call_is_edited(calls):
+    editor, _source, node = _editor(_service(_tools(calls, approval=True), []))
+    tool = _tool(editor, node)
+    await _approve_standing(tool)
+    tool.arguments = {"data": "{{ data }}", "label": "other"}
+    run = asyncio.ensure_future(tool.run())
+    await _until(lambda: tool.waiting)
+    tool._drop_approval()
+    assert await run is None and len(calls.args) == 1
+    # The call approved, with new inputs reaching its arguments, runs without asking.
+    tool.arguments = {"data": "{{ data }}"}
+    editor._component_instances[_source].subtype = "a"
+    await tool.run(force=True)
+    assert len(calls.args) == 2 and not tool.waiting
+
+
+async def test_a_node_asking_every_run_offers_no_standing_approval(calls):
+    audited = []
+    editor, _source, node = _editor(_service(_tools(calls), audited), approval="always")
+    tool = _tool(editor, node)
+    run = asyncio.ensure_future(tool.run())
+    await _until(lambda: tool.waiting and tool._card is not None)
+    assert tool._standing_button is None and len(tool._approval_holder) == 1
+    tool._card.request._flowdash_standing = True
+    tool._card.approve()
+    await run
+    assert tool.standing is None and not audited[0].get("standing")
+
+
+async def test_a_host_tools_cached_result_is_not_reused_for_someone_else(calls):
+    editor, _source, node = _editor(_service(_tools(calls)))
+    await _tool(editor, node).run()
+    other, _source, other_node = _editor(_service(_tools(calls), user="bob"))
+    result = await _tool(other, other_node).run()
+    assert len(calls.args) == 2 and result.by == "bob"
+
+
+async def test_discovery_does_not_connect_to_an_mcp_server_the_person_may_not_use(monkeypatch):
+    from panel_flowdash.asset_store import MemoryAssetStore
+    from panel_flowdash.auth import Permission
+
+    app, _posted = _mcp_app(
+        MemoryAssetStore(), monkeypatch, access=Permission.from_spec(allow_groups=["ops"])
+    )
+    service = app._editor.context[CONTEXT_KEY]
+    connected = []
+    connect = service.connect
+    service.connect = lambda config: connected.append(config.name) or connect(config)
+    assert await service.discover() == {}
+    assert connected == [] and service.info("mcp_slack__post_message") is None
+
+
+class _Listed:
+    def __init__(self):
+        self.name = "create_issue"
+        self.description = "Open an issue."
+        self.inputSchema = {"type": "object", "properties": {"title": {"type": "string"}}}
+
+
+class _Connection:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return None
+
+    async def list_tools(self):
+        return [_Listed()]
+
+
+def _not_connected(config):
+    raise RuntimeError(f"Connect {config.name} to use its tools.")
+
+
+async def test_an_oauth_servers_tools_are_listed_for_each_person_alone():
+    from panel_flowdash.mcp import MCPServerConfig, OAuthConfig
+
+    config = MCPServerConfig(
+        name="github", transport="http", url="https://mcp.invalid/mcp", auth=OAuthConfig()
+    )
+    alice = ToolService(
+        tools={}, mcp_servers=lambda: [config], connect=lambda c: _Connection(), user="alice"
+    )
+    bob = ToolService(tools={}, mcp_servers=lambda: [config], connect=_not_connected, user="bob")
+    assert set(await alice.discover()) == {"mcp_github__create_issue"}
+    assert await bob.discover() == {} and bob.info("mcp_github__create_issue") is None
+
+
+async def test_a_shared_mcp_servers_tools_are_listed_once_for_everyone():
+    from panel_flowdash.mcp import MCPServerConfig
+
+    config = MCPServerConfig(name="github", transport="http", url="https://mcp.invalid/mcp")
+    alice = ToolService(
+        tools={}, mcp_servers=lambda: [config], connect=lambda c: _Connection(), user="alice"
+    )
+    bob = ToolService(tools={}, mcp_servers=lambda: [config], connect=_not_connected, user="bob")
+    await alice.discover()
+    assert set(await bob.discover()) == {"mcp_github__create_issue"}
+
+
+async def test_a_standing_approval_lapses_once_an_input_is_rewired(calls):
+    editor, source, node = _editor(_service(_tools(calls, approval=True), []))
+    tool = _tool(editor, node)
+    await _approve_standing(tool)
+    await tool.run(force=True)
+    assert len(calls.args) == 2
+
+    other = editor.add_component("Demo/genes", position=(0, 200))
+    editor.disconnect(source, "rows", node, "data")
+    editor.connect(other, "rows", node, "data")
+    assert not tool._standing_for("count") and not tool._revoke_button.visible
+    run = asyncio.ensure_future(tool.run(force=True))
+    await _until(lambda: tool.waiting)
+    tool._drop_approval()
+    assert await run is None and len(calls.args) == 2
+
+    # Wired back as approved, it runs without asking again.
+    editor.disconnect(other, "rows", node, "data")
+    editor.connect(source, "rows", node, "data")
+    await tool.run(force=True)
+    assert len(calls.args) == 3 and not tool.waiting
+
+
+async def test_a_standing_approval_lapses_once_the_node_runs_by_itself(calls):
+    editor, _source, node = _editor(_service(_tools(calls, approval=True), []))
+    tool = _tool(editor, node)
+    await _approve_standing(tool)
+    tool.refresh = "when_shown"
+    run = asyncio.ensure_future(tool.run(force=True))
+    await _until(lambda: tool.waiting)
+    tool._drop_approval()
+    assert await run is None and len(calls.args) == 1
+
+
+async def test_a_standing_approval_from_before_it_covered_the_call_asks_again(calls):
+    trail, audited = AuditTrail(), []
+    service = _service(_tools(calls, approval=True), audited, trail=trail)
+    editor, _source, node = _editor(service)
+    tool = _tool(editor, node)
+    entry = service.audit(
+        "approval",
+        source="tool_node",
+        node=tool._node_name(),
+        tool="count",
+        decision="approved",
+        decided_by=ME,
+        standing=True,
+    )
+    tool.standing = {"tool": "count", "by": ME, "at": entry["time"]}
+    assert not tool._revoke_button.visible
+    run = asyncio.ensure_future(tool.run())
+    await _until(lambda: tool.waiting)
+    tool._drop_approval()
+    assert await run is None and not calls.args
+
+
+async def test_no_one_signed_in_gets_no_standing_approval(calls):
+    trail, audited = AuditTrail(), []
+    service = _service(_tools(calls, approval=True), audited, trail=trail, user=None)
+    editor, _source, node = _editor(service)
+    tool = _tool(editor, node)
+    run = asyncio.ensure_future(tool.run())
+    await _until(lambda: tool.waiting and tool._card is not None)
+    assert tool._standing_button is None
+    tool._card.request._flowdash_standing = True
+    tool._card.approve()
+    await run
+    assert tool.standing is None and not audited[0].get("standing")
+
+    # Nor does a grant recorded for no one count for the next anonymous session.
+    entry = service.audit(
+        "approval",
+        source="tool_node",
+        node=tool._node_name(),
+        tool="count",
+        decision="approved",
+        decided_by=None,
+        standing=True,
+        config=tool._call_config(),
+    )
+    tool.standing = {"tool": "count", "by": None, "at": entry["time"], "config": entry["config"]}
+    assert tool._standing_grant(service) is None
+
+
+async def test_revoking_is_offered_only_to_the_person_whose_approval_it_is(calls):
+    trail = AuditTrail()
+    editor, _source, node = _editor(_service(_tools(calls, approval=True), [], trail=trail))
+    tool = _tool(editor, node)
+    await _approve_standing(tool)
+    assert tool._revoke_button.visible
+    editor.context[CONTEXT_KEY] = _service(
+        _tools(calls, approval=True), [], trail=trail, user="bob"
+    )
+    tool._update_view()
+    assert not tool._revoke_button.visible
+
+
+async def test_an_oauth_servers_tools_are_not_listed_for_no_one():
+    from panel_flowdash.mcp import MCPServerConfig, OAuthConfig
+
+    config = MCPServerConfig(
+        name="github", transport="http", url="https://mcp.invalid/mcp", auth=OAuthConfig()
+    )
+    connected = []
+
+    def connect(c):
+        connected.append(c.name)
+        return _Connection()
+
+    first = ToolService(tools={}, mcp_servers=lambda: [config], connect=connect, user=None)
+    second = ToolService(tools={}, mcp_servers=lambda: [config], connect=connect, user="")
+    assert await first.discover() == {} and await second.discover() == {}
+    assert connected == [] and not tool_node._MCP_TOOLS
+
+
+def test_clearing_a_servers_check_forgets_its_listed_tools():
+    from panel_flowdash.mcp import clear_mcp_check
+
+    infos = {"mcp_gh__create_issue": tool_node.ToolInfo("mcp_gh__create_issue", "gh")}
+    for user in ("alice", "carol"):
+        tool_node._MCP_TOOLS[("", "gh", user)] = dict(infos)
+    tool_node._MCP_TOOLS[("elsewhere", "gh", "alice")] = dict(infos)
+
+    clear_mcp_check("gh", user="alice")
+    assert set(tool_node._MCP_TOOLS) == {("", "gh", "carol"), ("elsewhere", "gh", "alice")}
+    clear_mcp_check("gh")
+    assert set(tool_node._MCP_TOOLS) == {("elsewhere", "gh", "alice")}
+
+
+async def test_a_failed_listing_logs_no_credentials(caplog):
+    from panel_flowdash.mcp import MCPServerConfig
+
+    config = MCPServerConfig(name="github", transport="http", url="https://mcp.invalid/mcp")
+    secret = "ghp_" + "a1B2c3D4e5" * 4
+
+    def connect(c):
+        raise RuntimeError(f"401 for Authorization: Bearer {secret}")
+
+    service = ToolService(tools={}, mcp_servers=lambda: [config], connect=connect)
+    with caplog.at_level("WARNING", logger=tool_node.logger.name):
+        assert await service.discover() == {}
+    assert "github" in caplog.text and secret not in caplog.text
+
+
+def _in_memory_table(backend: str, data: dict):
+    if backend == "narwhals":
+        return pytest.importorskip("narwhals").from_native(pd.DataFrame(data))
+    module = pytest.importorskip(backend)
+    return module.table(data) if backend == "pyarrow" else module.DataFrame(data)
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars", "pyarrow", "narwhals"])
+def test_an_in_memory_table_of_any_backend_is_sent_shown_and_stored_as_rows(backend):
+    frame = _in_memory_table(backend, {"n": [1, 2]})
+    assert tool_node._json_ready({"data": frame}) == {"data": [{"n": 1}, {"n": 2}]}
+    assert tool_node.shown_arguments({"data": frame}) == {
+        "data": "(a table of 2 rows; columns: n)"
+    }
+    assert tool_node.result_kind(frame) == "table"
+    result = ToolResult(tool="t", key="k", kind="table", at="now", value=frame)
+    assert result.to_data()["value"] == {"columns": ["n"], "index": [0, 1], "data": [[1], [2]]}
+
+    service = _service({"rows": NodeTool("rows", len, "Rows")})
+    editor, _, node = _editor(service, tool="rows", arguments={"data": "{{ value }}"})
+    tool = _tool(editor, node)
+    tool._use(result)
+    assert isinstance(tool.table, pd.DataFrame)
+    assert tool.table["n"].tolist() == [1, 2]
+    assert tool._body_objects()

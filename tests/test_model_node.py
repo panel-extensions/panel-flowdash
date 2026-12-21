@@ -1,20 +1,22 @@
 """Model nodes: the answer cache, staleness, refresh policies, spend limits and who may run them."""
 
 import asyncio
+import datetime as dt
 import getpass
+from decimal import Decimal
+from types import SimpleNamespace
 
 import pandas as pd
 import panel as pn
-import param
 import pytest
-from panel.viewable import Viewer
 
 pytest.importorskip("pydantic_ai")
 
-from pydantic_ai.messages import ModelResponse, TextPart
+from pydantic_ai.messages import ModelRequestAttempt, ModelResponse, TextPart
 from pydantic_ai.models.function import FunctionModel
+from pydantic_ai.usage import RequestUsage
 
-from panel_flowdash import model_node, register
+from panel_flowdash import model_node
 from panel_flowdash.ai import ModelEntry, UsageLedger
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.model_node import (
@@ -26,43 +28,10 @@ from panel_flowdash.model_node import (
     cache_key,
 )
 from panel_flowdash.report import render_report_text
+from tests._helpers.model_node import MODEL, Calls, Genes
 
 ME = getpass.getuser()
 COST = 0.01
-MODEL = "Models/Model"
-
-
-@register(
-    page=False, component=True, title="Genes", provides=[{"key": "rows", "type": "DataFrame"}]
-)
-class Genes(Viewer):
-    """Publishes a few genes, all of them or one subtype's."""
-
-    subtype = param.String(default="All")
-
-    @param.output(param.DataFrame)
-    @param.depends("subtype")
-    def rows(self):
-        df = pd.DataFrame(
-            {"gene": ["EGFR", "KRAS", "MET"], "hr": [1.28, 1.35, 1.41], "kind": ["a", "b", "a"]}
-        )
-        return df if self.subtype == "All" else df[df.kind == self.subtype]
-
-    def __panel__(self):
-        return "genes"
-
-
-class Calls:
-    """A FunctionModel that answers with the number of its call and what it was sent."""
-
-    def __init__(self):
-        self.messages: list[str] = []
-
-    def __call__(self, messages, info):
-        self.messages.append(messages[-1].parts[-1].content)
-        self.settings = info.model_settings
-        return ModelResponse(parts=[TextPart(f"Answer {len(self.messages)}.")])
-
 
 REAL_RESPONSE_COST = model_node.response_cost
 REAL_ESTIMATE_COST = model_node.estimate_cost
@@ -175,6 +144,19 @@ def test_the_message_shares_as_much_of_the_table_as_the_sharing_level_allows():
     assert "EGFR" not in schema
     nothing = build_message(prompt, {"data": df}, "none")
     assert "EGFR" not in nothing and "hr (float64)" not in nothing
+
+
+@pytest.mark.parametrize("backend", ["polars", "pyarrow", "narwhals"])
+def test_an_in_memory_table_of_any_backend_is_shared_like_a_pandas_one(backend):
+    data = {"gene": ["EGFR", "KRAS"], "hr": [1.28, 1.35]}
+    if backend == "narwhals":
+        frame = pytest.importorskip("narwhals").from_native(pd.DataFrame(data))
+    else:
+        module = pytest.importorskip(backend)
+        frame = module.table(data) if backend == "pyarrow" else module.DataFrame(data)
+    sample = build_message("Rank {{ data }}", {"data": frame}, "sample")
+    assert "2 rows; columns: gene (" in sample and "hr (float64)" in sample
+    assert "EGFR,1.28" in sample and "Aggregates" in sample
 
 
 @pytest.mark.parametrize("spec", [ALTAIR_SPEC, PLOTLY_SPEC], ids=["altair", "plotly"])
@@ -398,6 +380,9 @@ def test_the_app_gives_its_editor_the_models_and_the_ledger(tmp_path, monkeypatc
     assert service.entries["fn:luna"].person_limit == 2
     assert service.ledger is app._usage_ledger()
     assert service.label("fn:luna") == "Luna"
+    (tmp_path / PROJECT_FILE).write_text("ai:\n  models: [{id: 'fn:luna', person_limit: 1}]\n")
+    app._refresh_models()
+    assert service.entries["fn:luna"].person_limit == 1
 
 
 def test_the_node_is_a_builtin_component():
@@ -542,9 +527,45 @@ async def test_an_anonymous_viewer_cannot_spend_under_a_per_person_limit(calls):
     assert calls.messages == []
 
 
-def test_the_cost_of_a_response_is_priced_from_its_usage():
-    from pydantic_ai.usage import RequestUsage
+@pytest.mark.parametrize("limit", ["monthly_limit", "person_limit"])
+@pytest.mark.parametrize(("price", "expected"), [(None, 0.75), (Decimal("0.25"), 1.0)])
+async def test_billed_attempts_count_towards_limits(tmp_path, monkeypatch, limit, price, expected):
+    monkeypatch.setattr(model_node, "response_cost", REAL_RESPONSE_COST)
 
+    def respond(messages, info):
+        attempt = ModelRequestAttempt(
+            model_name="fn:luna",
+            outcome="rejected",
+            timestamp=dt.datetime.now(dt.UTC),
+            duration=dt.timedelta(seconds=1),
+            usage=RequestUsage(cost=Decimal("0.75")),
+        )
+        return ModelResponse(
+            parts=[TextPart("Answer")], usage=RequestUsage(cost=price), failed_attempts=[attempt]
+        )
+
+    path = tmp_path / "usage.json"
+    service = _service(respond, ledger=UsageLedger(path), **{limit: 1.0})
+    service.ledger.add("fn:luna", 0.25, user=ME)
+    answer = await service.ask("fn:luna", "", "Question")
+
+    assert answer.cost == expected
+    ledger = UsageLedger(path)
+    assert ledger.spent("fn:luna") == ledger.person_spent("fn:luna", ME) == 0.25 + expected
+    assert service.plan("fn:luna")[0] is None
+
+
+def test_a_negative_retry_cost_cannot_reduce_the_total(monkeypatch):
+    monkeypatch.setattr(model_node, "response_cost", REAL_RESPONSE_COST)
+    messages = [
+        ModelResponse(parts=[], usage=RequestUsage(cost=Decimal(price)))
+        for price in ("1", "-0.25")
+    ]
+    with pytest.raises(ValueError, match="non-negative"):
+        model_node.result_cost(SimpleNamespace(new_messages=lambda: messages))
+
+
+def test_the_cost_of_a_response_is_priced_from_its_usage():
     pytest.importorskip("genai_prices")
     response = ModelResponse(
         parts=[TextPart("x")],

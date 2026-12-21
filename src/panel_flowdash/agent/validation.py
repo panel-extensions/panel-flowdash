@@ -10,10 +10,12 @@ from dataclasses import dataclass
 
 import param
 
+from panel_flowdash.asset_store import legacy_selection_edge
+from panel_flowdash.component_aliases import component_aliases
 from panel_flowdash.component_spec import ComponentSpec
 from panel_flowdash.dataflow_engine import _is_list_port, connection_type
 from panel_flowdash.input_literals import check_literal
-from panel_flowdash.port_types import port_types_compatible
+from panel_flowdash.port_types import conversion
 from panel_flowdash.settings import DashboardSettings
 from panel_flowdash.transforms import parse_transform
 from panel_flowdash.value_text import error_text
@@ -81,7 +83,7 @@ class _Checker:
         self.restricted_edges = None if restricted_edges is None else list(restricted_edges)
         self.specs = specs
         self.settings_class = settings_class
-        self.aliases = dict(aliases or {})
+        self.aliases = component_aliases(specs) if aliases is None else aliases
         self.singletons = set(singletons)
         self.issues: list[Issue] = []
 
@@ -309,6 +311,9 @@ class _Checker:
             path = f"edges[{i}]"
             source, source_port = split_ref(edge["from"], f"{path}.from")
             target, target_port = split_ref(edge["to"], f"{path}.to")
+            target_spec = self.spec_for(components[target])
+            if legacy_selection_edge(target_spec, source_port, target_port):
+                continue
             key = (source, source_port, target, target_port)
             if key in seen:
                 self.error(path, f"Duplicate of an earlier edge {edge['from']} -> {edge['to']}.")
@@ -329,13 +334,11 @@ class _Checker:
                 # A stored connection with a hidden port: the input it feeds is taken.
                 graph[source].add(target)
                 if target_port is not None and self.restricted_edges is None:
-                    target_spec = self.spec_for(components[target])
                     port = target_spec.resolve_name(target_port) if target_spec else target_port
                     hidden[(target, port)] = path
                 continue
             graph[source].add(target)
             source_spec = self.spec_for(components[source])
-            target_spec = self.spec_for(components[target])
             output = input_ = None
             if source_spec is not None:
                 output = next(
@@ -384,7 +387,7 @@ class _Checker:
                 continue
             incoming[(target, input_.name)].append(path)
             expected = connection_type(input_)
-            if not transform and not port_types_compatible(output.type, expected):
+            if not transform and conversion(output.type, expected) is None:
                 self.error(
                     path,
                     f"Type mismatch: output '{source_port}' of '{source}' produces "
@@ -503,6 +506,9 @@ class _Checker:
                         f"{path}.width",
                         f"is a percentage of the row, between 0 and 100, got {width}.",
                     )
+                cap = tile.get("max_width")
+                if cap is not None and cap <= 0:
+                    self.error(f"{path}.max_width", f"must be a positive pixel width, got {cap}.")
                 height = tile.get("height")
                 if height is not None and height <= 0:
                     self.error(f"{path}.height", f"must be a positive pixel height, got {height}.")
@@ -539,7 +545,8 @@ def validate_dashboard(
     settings_class
         The class of the dashboard settings.
     aliases
-        Former component ids mapped to current ones.
+        Former component ids mapped to current ones. Defaults to the aliases
+        declared by the supplied specs.
     controls
         The ids of the components shown in the controls bar rather than as tiles.
     singletons
@@ -559,9 +566,28 @@ def validate_dashboard(
         Empty when the dashboard is valid. Only issues with severity
         ``"error"`` stop it from loading as written.
     """
-    checker = _Checker(
-        specs, settings_class, aliases, singletons, restricted_nodes, restricted_edges
+    doc, issues = check_structure(data)
+    if issues:
+        return issues
+    return check_semantics(
+        doc,
+        specs,
+        settings_class=settings_class,
+        aliases=aliases,
+        controls=controls,
+        singletons=singletons,
+        restricted_nodes=restricted_nodes,
+        restricted_edges=restricted_edges,
     )
+
+
+def check_structure(data: str | bytes | dict) -> tuple[dict, list[Issue]]:
+    """Parse a dashboard and check its shape: the format line, every key and the type of every value.
+
+    Returns the document and an empty list, or the first problem found. The
+    other checks read the document as mappings, so they run only on a
+    document that passes this one.
+    """
     try:
         doc = parse_yaml(data) if isinstance(data, (str, bytes)) else data
         if not is_dashboard_yaml(doc):
@@ -570,7 +596,25 @@ def validate_dashboard(
             )
         dashboard_from_dict(doc)
     except DashboardYAMLError as exc:
-        return [Issue(exc.path, exc.reason)]
+        return {}, [Issue(exc.path, exc.reason)]
+    return doc, []
+
+
+def check_semantics(
+    doc: dict,
+    specs: t.Mapping[str, ComponentSpec],
+    *,
+    settings_class: type[DashboardSettings] = DashboardSettings,
+    aliases: t.Mapping[str, str] | None = None,
+    controls: t.Collection[str] = (),
+    singletons: t.Collection[str] = (),
+    restricted_nodes: t.Collection[str] | None = None,
+    restricted_edges: t.Collection[dict] | None = None,
+) -> list[Issue]:
+    """Check a document that passed :func:`check_structure` against the components, see :func:`validate_dashboard`."""
+    checker = _Checker(
+        specs, settings_class, aliases, singletons, restricted_nodes, restricted_edges
+    )
     checker.check_settings(doc.get("settings") or {})
     checker.check_nodes(doc.get("nodes") or {})
     checker.check_parameters(doc)
@@ -581,4 +625,4 @@ def validate_dashboard(
     return checker.issues
 
 
-__all__ = ["Issue", "validate_dashboard"]
+__all__ = ["Issue", "check_semantics", "check_structure", "validate_dashboard"]

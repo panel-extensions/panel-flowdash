@@ -1,0 +1,704 @@
+"""Playwright UI tests for built-in Views/DeckGL and Views/Grid over Queryables."""
+
+from __future__ import annotations
+
+import os
+from io import BytesIO
+from pathlib import Path
+
+import numpy as np
+import panel as pn
+import param
+import polars as pl
+import pytest
+from panel.viewable import Viewer
+
+from panel_flowdash.agent.ops import DashboardOps
+from panel_flowdash.editor import FlowDash
+from panel_flowdash.registry import register
+from panel_flowdash.views.deckgl import BASEMAPS, DECKGL_ID, DeckGL, WebGLGuard
+from panel_flowdash.views.grid import GRID_ID
+
+from .util import serve_component, stable_box, wait_until
+
+pytest.importorskip("playwright")
+expect = pytest.importorskip("playwright.sync_api").expect
+
+pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+
+
+def _check_lasso_toggle(page, check, filtered=False):
+    page.locator(".vega-embed canvas, .vega-embed svg.marks").first.wait_for(timeout=15000)
+
+    def check_chart(active):
+        wait_until(lambda: page.evaluate(check, [active, filtered]), page, timeout=10000)
+
+    check_chart(False)
+    for active in (True, False):
+        page.get_by_text("Lasso", exact=True).click()
+        check_chart(active)
+
+
+@pytest.mark.parametrize("filtered", [False, True])
+@pytest.mark.parametrize(
+    "projected,geometry",
+    [
+        (False, {"type": "poly", "x": [-1, -1, 6], "y": [-1, 6, -1]}),
+        (True, {"type": "poly", "x": [-1, -1, 6], "y": [-1, 6, -1]}),
+        (False, {"type": "poly", "x": [0, 3, 1.5, 1.5], "y": [1.5, 1.5, 3, 0]}),
+    ],
+    ids=["resident", "projected", "figure-eight"],
+)
+def test_lasso_updates_resident_charts_and_clears_in_place(page, projected, geometry, filtered):
+    xr = pytest.importorskip("xarray")
+    pytest.importorskip("holoviews")
+    from panel_flowdash import Predicate, Selection, from_geometry
+    from panel_flowdash.views import DeckGL, Grid, VegaLite
+
+    points = pl.DataFrame({"x": list(range(5)), "y": list(range(5))})
+    chart = VegaLite(
+        data=points,
+        spec={
+            "mark": "point",
+            "encoding": {
+                axis: {"field": axis, "type": "quantitative"}
+                for axis in (("x",) if projected else ("x", "y"))
+            },
+        },
+    )
+    deck = DeckGL(
+        data=points,
+        spec={
+            "mapStyle": None,
+            "layers": [
+                {"@@type": "ScatterplotLayer", "getPosition": "@@=[x, y]", "getRadius": 10000}
+            ],
+        },
+    )
+    grid = Grid(
+        data=xr.Dataset(
+            {"z": (("y", "x"), np.arange(25).reshape(5, 5))},
+            coords={"x": np.arange(5), "y": np.arange(5)},
+        )
+    )
+    for view in (chart, deck, grid):
+        view.filter_selections = filtered
+    button = pn.widgets.Toggle(label="Lasso")
+
+    def brush(event):
+        lasso = from_geometry(geometry, "x", "y", source="map")
+        other = Selection((Predicate("x", "gt", 0),), source="other")
+        for view in (chart, deck, grid):
+            assert not view.__flowdash_apply_selections__([lasso, other] if event.new else [])
+
+    button.param.watch(brush, "value")
+    serve_component(
+        page, pn.Column(button, pn.Row(chart, deck, grid, height=350, sizing_mode="stretch_width"))
+    )
+    check = """async ([active, filtered]) => {
+      const models = [...Bokeh.documents[0].all_models]
+      const map = models.find(m => m.type.endsWith('DeckGLPlot'))
+      const mask = models.find(m => m.type === 'ColumnDataSource' && m.data.left)
+      const model = models.find(m => m.type.endsWith('VegaPlot'))
+      const view = Bokeh.index.find_one_by_id(model.id)?.vega_view
+      if (!view || !map || !mask) return false
+      window.chartView ??= view
+      const svg = new DOMParser().parseFromString(await view.toSVG(), 'image/svg+xml')
+      const marks = [...svg.querySelectorAll('.role-mark [aria-label]')]
+      const count = marks.filter(m => +(m.getAttribute('opacity') ?? 1) > 0.25).length
+      if (active && filtered) {
+        return view === window.chartView && marks.length === 2 && count === 2 &&
+          map.layers.length === 1 && map.layers[0].data.length === 2 &&
+          mask.data.alpha.length > 0 && mask.data.alpha.every(a => a === 1)
+      }
+      return view === window.chartView && marks.length === 5 && map.layers[0].data.length === 5 &&
+        (active ? count === 2 && mask.data.left.length > 0 && map.layers[1]?.data.length === 2
+                : count === 5 && mask.data.left.length === 0 && map.layers.length === 1)
+    }"""
+    _check_lasso_toggle(page, check, filtered)
+
+
+def test_lasso_alone_dims_the_full_line_behind_the_selected_segment(page):
+    from panel_flowdash import from_geometry
+    from panel_flowdash.views import VegaLite
+
+    chart = VegaLite(
+        data=pl.DataFrame({"x": range(5), "y": range(5)}),
+        spec={
+            "mark": "line",
+            "encoding": {axis: {"field": axis, "type": "quantitative"} for axis in ("x", "y")},
+        },
+    )
+    lasso = from_geometry({"type": "poly", "x": [-1, -1, 6], "y": [-1, 6, -1]}, "x", "y")
+    button = pn.widgets.Toggle(label="Lasso")
+
+    def brush(event):
+        chart.__flowdash_apply_selections__([lasso] if event.new else [])
+
+    button.param.watch(brush, "value")
+    serve_component(page, pn.Column(button, chart))
+    check = """async ([active]) => {
+      const model = [...Bokeh.documents[0].all_models].find(m => m.type.endsWith('VegaPlot'))
+      const view = Bokeh.index.find_one_by_id(model.id)?.vega_view
+      if (!view) return false
+      const svg = new DOMParser().parseFromString(await view.toSVG(), 'image/svg+xml')
+      const [base, selected] = svg.querySelectorAll('.role-mark path')
+      return +base.getAttribute('opacity') === (active ? 0.25 : 0) &&
+        base.getAttribute('d').split('L').length === 5 &&
+        selected.getAttribute('d').split('L').length === (active ? 3 : 5)
+    }"""
+    _check_lasso_toggle(page, check)
+
+
+@pytest.mark.parametrize("filtered", [False, True])
+def test_brush_updates_resident_map_and_grid_without_resending_data(page, filtered):
+    xr = pytest.importorskip("xarray")
+    pytest.importorskip("holoviews")
+    from panel_flowdash.views import DeckGL, Grid, VegaLite
+
+    points = pl.DataFrame({"x": list(range(10)), "y": list(range(10))})
+    source = VegaLite(
+        data=points,
+        spec={
+            "mark": "point",
+            "params": [{"name": "brush", "select": {"type": "interval", "encodings": ["x"]}}],
+            "encoding": {
+                "x": {"field": "x", "type": "quantitative"},
+                "y": {"field": "y", "type": "quantitative"},
+            },
+        },
+    )
+    source._node_id = "points"
+    deck = DeckGL(
+        filter_selections=filtered,
+        data=points,
+        spec={
+            "mapStyle": None,
+            "layers": [
+                {"@@type": "ScatterplotLayer", "getPosition": "@@=[x, y]", "getRadius": 10000}
+            ],
+        },
+    )
+    grid = Grid(
+        filter_selections=filtered,
+        data=xr.Dataset(
+            {"z": (("y", "x"), np.arange(100).reshape(10, 10))},
+            coords={"x": np.arange(10), "y": np.arange(10)},
+        ),
+    )
+
+    def brush(event):
+        for chart in (deck, grid):
+            chart.__flowdash_apply_selections__([event.new])
+
+    requests = []
+    page.on("request", lambda request: requests.append(request.url))
+    source.param.watch(brush, "selection")
+    serve_component(page, pn.Row(source, deck, grid, height=350, sizing_mode="stretch_width"))
+    canvas = page.locator(".vega-embed canvas, .vega-embed svg.marks").first
+    canvas.wait_for(state="visible", timeout=15000)
+    box = stable_box(canvas, page)
+    y = box["y"] + box["height"] / 2
+    page.mouse.move(box["x"] + box["width"] * 0.3, y)
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] * 0.7, y, steps=6)
+    page.mouse.up()
+    page.wait_for_function(
+        """filtered => {
+      const models = [...Bokeh.documents[0].all_models]
+      const map = models.find(m => m.type.endsWith('DeckGLPlot'))
+      const mask = models.find(m => m.type === 'ColumnDataSource' && m.data.left)
+      if (filtered) {
+        const plot = models.find(m => m.type.endsWith('Figure'))
+        const count = map.layers[0].data.length
+        return map.layers.length === 1 && count > 0 && count < 10 &&
+          mask.data.alpha.length && mask.data.alpha.every(a => a === 1) &&
+          plot.x_range.end - plot.x_range.start === count
+      }
+      return map.layers.length === 2 && map.layers[0].data.length === 10 &&
+        map.layers[1].data.length > 0 && map.layers[1].data.length < 10 && mask.data.left.length > 0
+    }""",
+        arg=filtered,
+        timeout=10000,
+    )
+    assert len(deck._pane.object["layers"]) == 1
+    (mask,) = grid._masks
+    assert not len(mask.data["left"])
+    page.mouse.click(box["x"] + box["width"] * 0.85, y)
+    page.wait_for_function(
+        """() => {
+      const models = [...Bokeh.documents[0].all_models]
+      const map = models.find(m => m.type.endsWith('DeckGLPlot'))
+      const plot = models.find(m => m.type.endsWith('Figure'))
+      const mask = models.find(m => m.type === 'ColumnDataSource' && m.data.left)
+      return map.layers.length === 1 && map.layers[0].data.length === 10 &&
+        !mask.data.left.length && plot.x_range.end - plot.x_range.start === 10
+    }""",
+        timeout=10000,
+    )
+    bundles = [url for url in requests if "/panel-flowdash/Selection.bundle.js?v=" in url]
+    assert len(bundles) == 1
+    (update,) = mask.js_property_callbacks["change:tags"]
+    assert bundles[0].endswith(update.args["url"])
+
+
+@pytest.mark.skipif(
+    not os.environ.get("FLOWDASH_DATASHADER_BUNDLE"),
+    reason="requires the datashader-js deck.gl build",
+)
+@pytest.mark.parametrize("mode", ["resident", "server"])
+def test_datashaded_map_brush_and_legend(page, mode):
+    from PIL import Image
+
+    from panel_flowdash.views import DeckGL
+
+    rng = np.random.default_rng(42)
+    n = 4000
+    points = pl.DataFrame(
+        {
+            "lon": np.repeat([-10, 10], n) + rng.normal(size=2 * n),
+            "lat": rng.normal(size=2 * n),
+            "kind": ["Cargo"] * n + ["Tanker"] * n,
+        }
+    )
+    deck = DeckGL(
+        data=points,
+        spec={
+            "mapStyle": None,
+            "initialViewState": {"longitude": 0, "latitude": 0, "zoom": 3},
+            "layers": [
+                {
+                    "@@type": "DatashaderLayer",
+                    "getPosition": "@@=[lon, lat]",
+                    "key": "kind",
+                    "category": "kind",
+                    "mode": mode,
+                }
+            ],
+        },
+    )
+    assert not deck._error
+    errors = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    serve_component(page, pn.ui.Column(deck, width=800, height=440))
+    wait_until(lambda: deck._points.ready, page, timeout=10000)
+    canvas = page.locator("canvas[data-selection-tool]").first
+    box = stable_box(canvas, page)
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+    def cloud_strengths():
+        rgb = np.asarray(Image.open(BytesIO(canvas.screenshot())).convert("RGB"))
+        return [np.ptp(half, axis=2).sum() for half in np.array_split(rgb[50:-50], 2, axis=1)]
+
+    wait_until(lambda: all(cloud_strengths()), page)
+    unbrushed = cloud_strengths()
+
+    def highlighted(side):
+        # Compare each cloud with itself since the two hues differ in chroma.
+        strength = cloud_strengths()
+        other = 1 - side
+        return (
+            strength[side] >= 0.8 * unbrushed[side]
+            and 0 < strength[other] < 0.7 * unbrushed[other]
+        )
+
+    page.get_by_text("Cargo", exact=True).click()
+    wait_until(lambda: highlighted(0), page)
+    assert deck.selection.fields == ["kind"]
+    assert deck._points.data.mask.count() == n
+    page.get_by_text("Box", exact=True).click()
+    expect(canvas).to_have_attribute("data-selection-tool", "box")
+    page.mouse.move(x, y - 90)
+    page.mouse.down()
+    page.mouse.move(x + 210, y + 90, steps=8)
+    page.mouse.up()
+    wait_until(lambda: highlighted(1), page)
+    assert deck.selection.fields == ["lon", "lat"]
+    assert deck._points.data.mask.count() == n
+    page.get_by_text("Lasso", exact=True).click()
+    expect(canvas).to_have_attribute("data-selection-tool", "lasso")
+    page.mouse.move(x - 200, y - 80)
+    page.mouse.down()
+    for dx, dy in [(-20, -80), (-20, 80), (-200, 80), (-200, -80)]:
+        page.mouse.move(x + dx, y + dy, steps=6)
+    page.mouse.up()
+    wait_until(lambda: highlighted(0), page)
+    assert deck.selection.predicates[0].op == "within"
+    assert deck._points.data.mask.count() == n
+    page.get_by_text("Clear", exact=True).click()
+    wait_until(lambda: deck.selection.empty, page)
+    page.get_by_text("Pan", exact=True).click()
+    expect(canvas).to_have_attribute("data-selection-tool", "pan")
+    page.mouse.click(x + 112, y)
+    wait_until(lambda: deck.selection.fields == ["kind"], page)
+    assert deck.selection.predicates[0].values == ("Tanker",)
+    assert not errors
+
+
+@pytest.mark.skipif(
+    not os.environ.get("FLOWDASH_DATASHADER_BUNDLE"),
+    reason="requires the datashader-js deck.gl build",
+)
+def test_large_categorical_server_map_draws_at_device_scale_2(new_cached_context):
+    """A maximised six-category map on a Retina screen draws inside the aggregate budget."""
+    from PIL import Image
+
+    from panel_flowdash.views._points import _AGGREGATE_CELLS
+
+    rng = np.random.default_rng(7)
+    n = 6000
+    points = pl.DataFrame(
+        {
+            "lon": rng.uniform(-60, 60, n),
+            "lat": rng.uniform(-40, 40, n),
+            "kind": [f"Kind {i % 6}" for i in range(n)],
+        }
+    )
+    deck = DeckGL(
+        data=points,
+        spec={
+            "mapStyle": None,
+            "initialViewState": {"longitude": 0, "latitude": 0, "zoom": 1.5},
+            "layers": [
+                {
+                    "@@type": "DatashaderLayer",
+                    "getPosition": "@@=[lon, lat]",
+                    "category": "kind",
+                    "mode": "server",
+                }
+            ],
+        },
+    )
+    assert not deck._error
+    data = deck._points.data
+    assert len(data.categories) == 6
+    sizes, refused, aggregate = [], [], data.aggregate
+
+    def spy(request, overlay):
+        sizes.append((request["width"], request["height"]))
+        try:
+            return aggregate(request, overlay)
+        except ValueError as exc:
+            refused.append(str(exc))
+            raise
+
+    data.aggregate = spy
+    context = new_cached_context(viewport={"width": 1500, "height": 900}, device_scale_factor=2)
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    serve_component(page, pn.ui.Column(deck, width=1440, height=840))
+    wait_until(lambda: deck._points.ready, page, timeout=10000)
+    canvas = page.locator("canvas[data-selection-tool]").first
+    box = stable_box(canvas, page)
+    # The device-pixel viewport alone would exceed the budget.
+    assert box["width"] * box["height"] * 4 * 6 > _AGGREGATE_CELLS
+
+    def chroma():
+        rgb = np.asarray(Image.open(BytesIO(canvas.screenshot())).convert("RGB"))
+        return np.ptp(rgb, axis=2).sum()
+
+    wait_until(lambda: len(sizes) and chroma() > 0, page)
+    assert not refused
+    assert all(w * h * 6 <= _AGGREGATE_CELLS for w, h in sizes)
+    w, h = sizes[-1]
+    assert w / h == pytest.approx(box["width"] / box["height"], rel=0.02)
+    assert not errors
+
+
+@pytest.mark.skipif(
+    not os.environ.get("FLOWDASH_DATASHADER_BUNDLE"),
+    reason="requires the datashader-js deck.gl build",
+)
+@pytest.mark.parametrize("mode", ["resident", "server"])
+def test_lasso_projected_climate_records(page, mode):
+    """The Cartesian map draws station years and filters a KPI by their original IDs."""
+    from PIL import Image
+
+    data = Path(__file__).parents[2] / "examples/climate/_data/annual.parquet"
+    records = pl.read_parquet(data).with_row_index("record")
+
+    @register(component=True, page=False, provides=[{"key": "data", "type": "Queryable"}])
+    class Climate(Viewer):
+        data = param.Parameter(default=records)
+
+        def __panel__(self):
+            return pn.ui.Markdown("Climate")
+
+    editor = FlowDash({"Test/Climate": Climate}, notifications=False)
+    ops = DashboardOps(editor)
+    try:
+        ops.add_node("Test/Climate", {}, name="climate")
+        ops.add_node(
+            "Data/EmbedAndProject",
+            {
+                "row_key": "record",
+                "columns": ["hot_days", "frost_days", "warm_nights"],
+                "method": "pca",
+            },
+            name="projection",
+        )
+        ops.connect("climate.data", "projection.data")
+        layer = {
+            "@@type": "DatashaderLayer",
+            "coordinates": "cartesian",
+            "getPosition": "@@=[x, y]",
+            "category": "region",
+            "mode": mode,
+        }
+        ops.add_node(DECKGL_ID, {"spec": {"layers": [layer]}}, name="map")
+        ops.connect("projection.projected", "map.data")
+        ops.add_node(
+            "Widgets/KPI",
+            {"column": "year", "aggregation": "count", "label": "Station years"},
+            name="count",
+        )
+        ops.connect("climate.data", "count.data")
+        deck = editor._component_instances[ops._instance("map")]
+        count = editor._component_instances[ops._instance("count")]
+        assert not deck._error
+        errors = []
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        serve_component(
+            page,
+            pn.ui.Column(
+                count,
+                deck,
+                width=770,
+                height=530,
+            ),
+        )
+        expect(page.get_by_text("Exploratory", exact=False)).to_be_visible()
+        number = page.locator(".fd-kpi-value")
+        expect(number).to_have_text(f"{len(records):,}")
+        canvas = page.locator("canvas[data-selection-tool]").first
+        box = stable_box(canvas, page)
+        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+        def chroma():
+            rgb = np.asarray(Image.open(BytesIO(canvas.screenshot())).convert("RGB"))
+            return np.ptp(rgb, axis=2).sum()
+
+        wait_until(lambda: chroma() > 0, page)
+        before = chroma()
+        page.get_by_text("Lasso", exact=True).click()
+        expect(canvas).to_have_attribute("data-selection-tool", "lasso")
+        page.mouse.move(x, y - 135)
+        page.mouse.down()
+        for dx, dy in [(-210, -135), (-210, 135), (0, 135), (0, -135)]:
+            page.mouse.move(x + dx, y + dy, steps=6)
+        page.mouse.up()
+        wait_until(lambda: deck.selection.fields == ["record"], page)
+        selected = len(deck.selection.predicates[0].values)
+        assert 0 < selected < len(records)
+        expect(number).to_have_text(f"{selected:,}")
+        wait_until(lambda: 0 < chroma() < before * 0.95, page)
+        page.get_by_text("Clear", exact=True).click()
+        expect(number).to_have_text(f"{len(records):,}")
+        page.get_by_text("Pan", exact=True).click()
+        expect(canvas).to_have_attribute("data-selection-tool", "pan")
+        zoom = deck._pane.object["initialViewState"]["zoom"]
+        page.mouse.move(x, y)
+        page.mouse.wheel(0, -200)
+        wait_until(lambda: deck._pane.view_state.get("zoom", zoom) > zoom, page)
+        assert not errors
+    finally:
+        editor.dispose()
+
+
+@pytest.mark.parametrize(
+    "supported,attempts,available",
+    [
+        ("webgl2", ["webgl2"], True),
+        ("webgl", ["webgl2", "webgl"], True),
+        (None, ["webgl2", "webgl"], False),
+        ("throw", ["webgl2"], False),
+    ],
+)
+def test_deckgl_guards_share_and_release_the_probe_context(page, supported, attempts, available):
+    """Map guards share one capability check without keeping a WebGL context alive."""
+    result = page.evaluate(
+        """async ([source, supported]) => {
+            const {render} = await import('data:text/javascript,' + encodeURIComponent(source))
+            const attempts = []
+            let live = 0
+            HTMLCanvasElement.prototype.getContext = function(kind) {
+                attempts.push(kind)
+                if (supported === 'throw') throw new Error('WebGL disabled')
+                if (kind !== supported) return null
+                live++
+                return {getExtension: name => name === 'WEBGL_lose_context'
+                    ? {loseContext: () => live--} : null}
+            }
+            const guards = Array.from({length: 3}, () => {
+                const model = {}
+                const el = render({model})
+                return [model.available, el.style.display]
+            })
+            return {attempts, live, guards}
+        }""",
+        [WebGLGuard._esm.read_text(encoding="utf-8"), supported],
+    )
+    assert result["live"] == 0
+    assert result["attempts"] == attempts
+    assert result["guards"] == [[available, "none" if available else "block"]] * 3
+
+
+@pytest.mark.parametrize("coordinates", ["cartesian", "lnglat"])
+def test_point_map_without_webgl2(page, monkeypatch, coordinates):
+    """A WebGL 1 browser gets a message instead of a failed deck.gl device."""
+    monkeypatch.setattr(
+        "panel_flowdash.views._points._layer_module", lambda _: "data:text/javascript,"
+    )
+    page.add_init_script("""
+        const getContext = HTMLCanvasElement.prototype.getContext
+        HTMLCanvasElement.prototype.getContext = function(kind, ...args) {
+            return kind === 'webgl2' ? null : getContext.call(this, kind, ...args)
+        }
+    """)
+    errors = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    layer = {"@@type": "DatashaderLayer", "coordinates": coordinates, "getPosition": "@@=[x, y]"}
+    view = DeckGL(data=pl.DataFrame({"x": [1], "y": [2]}), spec={"layers": [layer]})
+    serve_component(page, pn.ui.Column(view, width=500, height=400))
+    expect(page.get_by_text("Point maps require WebGL 2.")).to_be_visible()
+    assert not errors
+
+
+def test_geographic_point_map_without_webgl(page, monkeypatch):
+    """Without any WebGL only the tile's WebGL guard reports the requirement."""
+    monkeypatch.setattr(
+        "panel_flowdash.views._points._layer_module", lambda _: "data:text/javascript,"
+    )
+    page.add_init_script("""
+        const getContext = HTMLCanvasElement.prototype.getContext
+        HTMLCanvasElement.prototype.getContext = function(kind, ...args) {
+            return kind.startsWith('webgl') ? null : getContext.call(this, kind, ...args)
+        }
+    """)
+    errors = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    layer = {"@@type": "DatashaderLayer", "coordinates": "lnglat", "getPosition": "@@=[x, y]"}
+    view = DeckGL(data=pl.DataFrame({"x": [1], "y": [2]}), spec={"layers": [layer]})
+    serve_component(page, pn.ui.Column(view, width=500, height=400))
+    expect(page.get_by_text("deck.gl maps require WebGL.", exact=False)).to_be_visible()
+    expect(page.get_by_text("Point maps require WebGL 2.")).to_have_count(0)
+    assert not errors
+
+
+def test_deckgl_and_grid_views_render_with_queryable_filters(page):
+    xr = pytest.importorskip("xarray")
+    pytest.importorskip("holoviews")
+
+    lazy_pts = pl.DataFrame(
+        {
+            "state": ["TX", "CA"],
+            "lon": [-97.7, -118.2],
+            "lat": [30.3, 34.1],
+            "capacity": [150.0, 200.0],
+        }
+    ).lazy()
+    ds = xr.Dataset(
+        {
+            "temp": (
+                ["y", "x"],
+                np.arange(20, dtype=float).reshape(4, 5),
+                {"long_name": "Temperature"},
+            )
+        },
+        coords={"y": np.linspace(0.0, 3.0, 4), "x": np.linspace(0.0, 4.0, 5)},
+    )
+
+    @register(
+        page=False,
+        component=True,
+        title="Points Source",
+        provides=[{"key": "data", "type": "Queryable"}],
+    )
+    class PointsSource(Viewer):
+        @param.output("data", param.Parameter)
+        def data_out(self):
+            return lazy_pts
+
+        def __panel__(self):
+            return pn.pane.Str("pts")
+
+    @register(
+        page=False,
+        component=True,
+        title="Grid Source",
+        provides=[{"key": "data", "type": "Dataset"}],
+    )
+    class GridSource(Viewer):
+        @param.output("data", param.Parameter)
+        def data_out(self):
+            return ds
+
+        def __panel__(self):
+            return pn.pane.Str("grid")
+
+    editor = FlowDash(
+        {"Test/Points": PointsSource, "Test/Grid": GridSource},
+        notifications=False,
+    )
+    ops = DashboardOps(editor)
+    ops.add_node("Test/Points", {}, name="pts")
+    ops.add_node("Test/Grid", {}, name="grid_src")
+    ops.add_node(
+        DECKGL_ID,
+        {
+            "spec": {
+                "mapStyle": None,
+                "layers": [
+                    {
+                        "@@type": "ScatterplotLayer",
+                        "getPosition": "@@=[lon, lat]",
+                        "getRadius": 10000,
+                    }
+                ],
+            }
+        },
+        name="map",
+    )
+    ops.add_node(
+        DECKGL_ID,
+        {"spec": {"layers": [{"@@type": "ScatterplotLayer", "getPosition": "@@=[lon, lat]"}]}},
+        name="themed_map",
+    )
+    ops.connect("pts.data", "themed_map.data")
+    ops.add_node(
+        GRID_ID,
+        {"spec": {"variable": "temp", "x": "x", "y": "y", "title": "Temperature Field"}},
+        name="grid_view",
+    )
+    ops.connect("pts.data", "map.data")
+    ops.connect("grid_src.data", "grid_view.data")
+    editor.set_filters([{"column": "state", "label": "State", "value": ["TX"]}])
+    map_inst = editor._component_instances[ops._instance("map")]
+    grid_inst = editor._component_instances[ops._instance("grid_view")]
+    assert map_inst._error == "", f"map error: {map_inst._error}"
+    assert grid_inst._error == "", f"grid error: {grid_inst._error}"
+    page_errors: list[str] = []
+    page.on("pageerror", lambda err: page_errors.append(str(err)))
+    themed_inst = editor._component_instances[ops._instance("themed_map")]
+    editor.mode = "dashboard"
+    serve_component(page, pn.ui.Page(main=[editor], theme_toggle=True, dark_theme=False))
+
+    # Grid view renders Bokeh canvas and DeckGL mounts without error alert or page errors
+    expect(page.locator(".bk-Canvas").first).to_be_visible(timeout=20000)
+    assert page.locator(".flowdash-tile").count() >= 3
+    deck_canvases = (
+        "els => els.filter(c => c.getRootNode().host?.className === "
+        "'bk-panel-models-deckgl-DeckGLPlot').length"
+    )
+    wait_until(
+        lambda: page.locator("canvas").evaluate_all(deck_canvases) >= 2, page, timeout=20000
+    )
+    assert len(map_inst._pane.object["layers"][0]["data"]) == 1
+    wait_until(lambda: themed_inst._pane.object["mapStyle"] == BASEMAPS["light"], page)
+    page.get_by_role("button", name="Toggle theme").filter(visible=True).first.click()
+    wait_until(lambda: themed_inst._pane.object["mapStyle"] == BASEMAPS["dark"], page)
+    assert page.locator(".alert-danger").count() == 0
+    assert not page_errors, f"Unexpected page errors: {page_errors}"
+    # Grid has no 'state' column, so GlobalFilters reports State as unapplied
+    expect(page.get_by_text("Not filtered by State")).to_be_visible(timeout=20000)

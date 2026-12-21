@@ -1,0 +1,3 @@
+:host, [id^="flexbox-"] {
+  display: contents !important;
+}

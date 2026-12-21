@@ -28,11 +28,11 @@ project file's ``permissions.approval_rules``), tools registered with
 this dashboard" keeps the approval with the dashboard, for this tool, until
 someone revokes it. Every call, approval and denial goes to the audit log.
 
-As for a Model node, the result is stored with the dashboard and cached by
-the tool and its arguments, and the refresh policy decides what happens when
-the inputs change. A run has a time cap, and a host tool that takes a ``ctx``
-argument is given a :class:`~panel_flowdash.decisions.DecisionContext` that
-counts and audits its model calls and stops it at the node's cost cap.
+The result is stored with the dashboard. Calls with plain JSON arguments
+can also share a result across sessions. The refresh policy decides what
+happens when the inputs change. A run has a time cap, and a host tool that
+takes a ``ctx`` argument is given a :class:`~panel_flowdash.decisions.DecisionContext`
+that counts and audits its model calls and stops it at the node's cost cap.
 """
 
 from __future__ import annotations
@@ -49,14 +49,19 @@ import logging
 import re
 import time
 import typing as t
+import uuid
 import weakref
-from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from decimal import Decimal
+from enum import Enum
+from pathlib import PosixPath, PurePosixPath, PureWindowsPath, WindowsPath
 
+import narwhals as nw
+import numpy as np
 import panel as pn
-import panel_material_ui as pmui
 import param
+from narwhals.dependencies import is_pandas_dataframe, is_polars_dataframe, is_pyarrow_table
 from panel.viewable import Viewer
 
 from panel_flowdash.model_node import (
@@ -64,12 +69,15 @@ from panel_flowdash.model_node import (
     ModelNodeVisibility,
     ModelRefused,
     ModelService,
+    _AutoRefresh,
     dollars,
 )
+from panel_flowdash.queryable import is_table, pandas_table
 from panel_flowdash.registry import register
 from panel_flowdash.ui.choice_widgets import ARGUMENTS_WIDGET
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.text import escape_markdown, markdown_pane
-from panel_flowdash.util import is_failure
+from panel_flowdash.util import ResultCache, is_failure
 
 if t.TYPE_CHECKING:
     from panel_flowdash.mcp import MCPServerConfig
@@ -258,8 +266,20 @@ class ToolInfo:
     server: str | None = None
 
 
-#: The tools of each MCP server as last listed, by project scope and server name.
-_MCP_TOOLS: dict[tuple[str, str], dict[str, ToolInfo]] = {}
+#: The tools of each MCP server as last listed, by project scope, server name and,
+#: for a server each person connects to with their own account (OAuth), the person.
+_MCP_TOOLS: dict[tuple[str, str, str], dict[str, ToolInfo]] = {}
+
+
+def clear_mcp_tools(server_name: str, project_key: str = "", user: str | None = None) -> None:
+    """Forget the tools listed from *server_name* in the project, so they are listed again.
+
+    With *user*, only that person's listing of an OAuth server goes;
+    without, every listing of the server does.
+    """
+    for key in list(_MCP_TOOLS):
+        if key[:2] == (project_key, server_name) and (user is None or key[2] == user):
+            _MCP_TOOLS.pop(key, None)
 
 
 def _mcp_infos(config: MCPServerConfig, tools: Sequence[t.Any]) -> dict[str, ToolInfo]:
@@ -287,14 +307,10 @@ def _mcp_infos(config: MCPServerConfig, tools: Sequence[t.Any]) -> dict[str, Too
 # --------------------------------------------------------------------------
 
 
-def _is_frame(value: t.Any) -> bool:
-    return hasattr(value, "columns") and hasattr(value, "dtypes") and hasattr(value, "to_dict")
-
-
 def _json_ready(value: t.Any) -> t.Any:
     """Return *value* as JSON can carry it: a table as records, a series as a list."""
-    if _is_frame(value):
-        return json.loads(value.to_json(orient="records", date_format="iso"))
+    if is_table(value):
+        return json.loads(pandas_table(value).to_json(orient="records", date_format="iso"))
     if hasattr(value, "tolist") and callable(value.tolist):
         return value.tolist()
     if isinstance(value, Mapping):
@@ -315,7 +331,8 @@ def shown_arguments(args: Mapping[str, t.Any]) -> dict[str, t.Any]:
     """
 
     def shown(value: t.Any) -> t.Any:
-        if _is_frame(value):
+        if is_table(value):
+            value = pandas_table(value)
             columns = ", ".join(str(c) for c in list(value.columns)[:_SHOWN_ITEMS])
             more = ", …" if len(value.columns) > _SHOWN_ITEMS else ""
             return f"(a table of {len(value):,} rows; columns: {columns}{more})"
@@ -335,7 +352,8 @@ def shown_arguments(args: Mapping[str, t.Any]) -> dict[str, t.Any]:
 def _lookup(value: t.Any, key: str | None) -> t.Any:
     if key is None or value is None:
         return value
-    if _is_frame(value):
+    if is_table(value):
+        value = pandas_table(value)
         if key not in value.columns:
             raise ToolRefused(f"The table has no column `{key}`.")
         return value[key].tolist()
@@ -396,35 +414,80 @@ def wired_ports(arguments: Mapping[str, t.Any]) -> dict[str, str]:
 
 
 def _fingerprint(value: t.Any) -> t.Any:
-    if _is_frame(value):
-        try:
-            import pandas as pd
+    if isinstance(value, nw.LazyFrame):
+        raise TypeError("A lazy plan does not identify its data")
+    if isinstance(value, nw.DataFrame):
+        value = value.to_native()
+    if is_polars_dataframe(value) or is_pyarrow_table(value):
+        # IPC includes the column names and types, even for an empty table.
+        buffer = io.BytesIO()
+        if is_polars_dataframe(value):
+            value.write_ipc(buffer)
+        else:
+            import pyarrow.ipc as ipc
 
-            digest = hashlib.sha256(
-                pd.util.hash_pandas_object(value, index=True).values.tobytes()
-            ).hexdigest()
-        except Exception:
-            digest = hashlib.sha256(value.to_csv().encode()).hexdigest()
+            with ipc.new_stream(buffer, value.schema) as writer:
+                writer.write_table(value.combine_chunks())
+        return {"frame": hashlib.sha256(buffer.getbuffer()).hexdigest()}
+    if is_pandas_dataframe(value):
+        import pandas as pd
+
+        rows = pd.util.hash_pandas_object(value, index=True)
+        digest = hashlib.sha256(rows.values.tobytes()).hexdigest()
         return {"frame": digest, "columns": [str(c) for c in value.columns]}
-    return repr(value)
+
+    # Other reprs can omit data or identify an object by a reusable address.
+    kind = type(value)
+    if kind in (dt.date, dt.datetime, dt.time, dt.timedelta, Decimal, uuid.UUID, bytes, complex):
+        return repr(value)
+    if kind in (PurePosixPath, PureWindowsPath, PosixPath, WindowsPath):
+        return repr(value)
+    if isinstance(value, Enum) and kind.__repr__ is Enum.__repr__:
+        return repr(value)
+    if (
+        isinstance(value, np.generic)
+        and kind is value.dtype.type
+        and not isinstance(value, np.void)
+    ):
+        return repr(value)
+    raise TypeError("No stable fingerprint for this tool input")
 
 
-def call_key(tool: str, args: Mapping[str, t.Any], scope: str = "") -> str:
-    """Return the key a call's result is cached and stored under: a hash of the tool and its arguments.
+def call_key(
+    tool: str, args: Mapping[str, t.Any], scope: str = "", *, input_token: str | None = None
+) -> str:
+    """Return the key stored with a call's result in the dashboard.
 
-    *scope* tells apart calls whose result depends on more than these, such
-    as the project whose MCP server answers them.
+    *scope* tells apart calls whose result depends on more than the tool
+    and arguments, such as the project whose MCP server answers them.
+    If an argument cannot be fingerprinted, reuse the key only within
+    the input revision named by *input_token*, or not at all if omitted.
     """
     call = {"tool": tool, "args": args, **({"scope": scope} if scope else {})}
-    text = json.dumps(call, sort_keys=True, default=_fingerprint)
+    try:
+        text = json.dumps(call, sort_keys=True, default=_fingerprint)
+    except Exception:  # cleanup: ignore[blind-except] Frame export errors vary by backend.
+        text = json.dumps([tool, scope, input_token or uuid.uuid4().hex])
     return hashlib.sha256(text.encode()).hexdigest()[:32]
+
+
+def _ordered_json(value: t.Any) -> t.Any:
+    """Keep dict order observable to the tool, without confusing a dict with a list of pairs."""
+    kind = type(value)
+    if value is None or kind is str or kind is bool or kind is int or kind is float:
+        return value
+    if kind is list:
+        return [_ordered_json(item) for item in value]
+    if kind is dict and all(type(k) is str for k in value):
+        return {"items": [(k, _ordered_json(v)) for k, v in value.items()]}
+    raise TypeError("Not plain JSON data")
 
 
 def result_kind(value: t.Any, declared: str = "auto") -> str:
     """Return the kind of a tool's *value*: the *declared* one, or as told from the value."""
     if declared != "auto":
         return declared
-    if _is_frame(value):
+    if is_table(value):
         return "table"
     if isinstance(value, str):
         return "text"
@@ -443,9 +506,9 @@ def _is_image(value: t.Any) -> bool:
 
 
 def as_table(value: t.Any) -> t.Any:
-    """Return *value* as a DataFrame, None when it cannot be one."""
-    if _is_frame(value):
-        return value
+    """Return *value* as a pandas table, None when it cannot be one."""
+    if is_table(value):
+        return pandas_table(value)
     try:
         import pandas as pd
 
@@ -572,23 +635,7 @@ class ToolResult:
         return " · ".join(parts)
 
 
-_CACHE: OrderedDict[str, ToolResult] = OrderedDict()
-
-
-def cached(key: str) -> ToolResult | None:
-    """Return the result cached under *key* in this process, None if there is none."""
-    result = _CACHE.get(key)
-    if result is not None:
-        _CACHE.move_to_end(key)
-    return result
-
-
-def remember(result: ToolResult) -> None:
-    """Cache *result* under its key for the nodes of every session of this process."""
-    _CACHE[result.key] = result
-    _CACHE.move_to_end(result.key)
-    while len(_CACHE) > _CACHE_SIZE:
-        _CACHE.popitem(last=False)
+_CACHE: ResultCache[str, ToolResult] = ResultCache(_CACHE_SIZE)
 
 
 # --------------------------------------------------------------------------
@@ -611,6 +658,10 @@ class ToolService:
     connect
         Returns a new, not yet entered connection to an MCP server (a
         pydantic-ai ``MCPToolset``), with the app's stdio and secret policies.
+    server_allowed
+        Called with an MCP server's config; False keeps the server from this
+        person: it is neither connected to nor listed. None allows every
+        server.
     authorize
         Called with a tool's name; False keeps the tool from this person,
         e.g. the MCP server's or tool's access rules and the app's
@@ -634,13 +685,14 @@ class ToolService:
         Returns the id of the dashboard open in the session, as the audit
         log names it.
     project_key
-        Scopes the tools listed from MCP servers, and their cached results,
-        to the project.
+        Scopes the tools listed from MCP servers, and the cached results, to
+        the project.
     """
 
     tools: Mapping[str, NodeTool] | None = None
     mcp_servers: Callable[[], Sequence[MCPServerConfig]] | None = None
     connect: Callable[[MCPServerConfig], t.Any] | None = None
+    server_allowed: Callable[[MCPServerConfig], bool] | None = None
     authorize: Callable[[str], bool] | None = None
     approval_rules: Callable[[], Sequence[t.Any]] | None = None
     models: ModelService | None = None
@@ -651,10 +703,27 @@ class ToolService:
     project_key: str = ""
 
     def scope(self, name: str) -> str:
-        """Return what the result of a call to the tool *name* depends on beyond its arguments."""
-        from panel_flowdash.mcp import is_mcp_tool
+        """Return what the result of a call to the tool *name* depends on beyond its arguments.
 
-        return self.project_key if is_mcp_tool(name) else ""
+        A tool may answer each person differently (their own account, their
+        own data), so one person's result is never handed to another.
+        """
+        return json.dumps((self.project_key, self.user))
+
+    def shared_key(self, name: str, args: Mapping[str, t.Any]) -> str | None:
+        """Share plain JSON calls only within a project and for matching callers.
+
+        Use both user IDs even for tools without ``ctx`` so sharing never
+        depends on whether a tool declares a context parameter.
+        """
+        try:
+            # A missing model service gives a tool no ctx, even for an anonymous user.
+            models = [self.models.user] if self.models is not None else []
+            call = _ordered_json([name, self.project_key, self.user, models, args])
+            text = json.dumps(call, allow_nan=False, ensure_ascii=False, separators=(",", ":"))
+            return hashlib.sha256(text.encode()).hexdigest()
+        except (TypeError, ValueError, OverflowError, RuntimeError):
+            return None
 
     def asset_id(self) -> str | None:
         """Return the id of the dashboard open in the session, None if unknown."""
@@ -677,7 +746,30 @@ class ToolService:
         except Exception:
             logger.exception("Could not read the MCP servers for Tool nodes")
             return {}
-        return {c.name: c for c in configs if c.offered("nodes")}
+        return {c.name: c for c in configs if c.offered("nodes") and self._server_allowed(c)}
+
+    def _server_allowed(self, config: MCPServerConfig) -> bool:
+        if self.server_allowed is None:
+            return True
+        try:
+            return bool(self.server_allowed(config))
+        except Exception:
+            logger.exception("Authorizing MCP server %r failed; denying it", config.name)
+            return False
+
+    def _listing(self, config: MCPServerConfig) -> tuple[str, str, str] | None:
+        """Return the key of *config*'s tools in :data:`_MCP_TOOLS`.
+
+        None for an OAuth server when no one is signed in: its tools are
+        those of a person's own account, so they are neither listed nor kept.
+        """
+        if not config.is_oauth:
+            return (self.project_key, config.name, "")
+        return (self.project_key, config.name, self.user) if self.user else None
+
+    def _listed(self, config: MCPServerConfig | None) -> Mapping[str, ToolInfo]:
+        key = self._listing(config) if config is not None else None
+        return _MCP_TOOLS.get(key, {}) if key is not None else {}
 
     def allowed(self, name: str) -> bool:
         """Whether this person may call the tool *name*."""
@@ -702,8 +794,8 @@ class ToolService:
             )
             for name, tool in self._host().items()
         }
-        for server in self._servers():
-            tools.update(_MCP_TOOLS.get((self.project_key, server), {}))
+        for config in self._servers().values():
+            tools.update(self._listed(config))
         return {name: info for name, info in tools.items() if self.allowed(name)}
 
     def info(self, name: str) -> ToolInfo | None:
@@ -722,8 +814,8 @@ class ToolService:
             from panel_flowdash.mcp import parse_mcp_tool_name
 
             parsed = parse_mcp_tool_name(name)
-            listed = _MCP_TOOLS.get((self.project_key, parsed[0]), {}) if parsed else {}
-            info = listed.get(name)
+            config = self._servers().get(parsed[0]) if parsed else None
+            info = self._listed(config).get(name)
         return info if info is not None and self.allowed(name) else None
 
     async def discover(self, timeout: float | None = None) -> dict[str, ToolInfo]:
@@ -732,13 +824,18 @@ class ToolService:
         A server that cannot be reached is skipped, and asked again next time.
         """
         servers = [
-            c for name, c in self._servers().items() if (self.project_key, name) not in _MCP_TOOLS
+            c
+            for c in self._servers().values()
+            if (key := self._listing(c)) is not None and key not in _MCP_TOOLS
         ]
         if servers and self.connect is not None:
             await asyncio.gather(*(self._list(c, timeout) for c in servers))
         return self.offered()
 
     async def _list(self, config: MCPServerConfig, timeout: float | None) -> None:
+        key = self._listing(config)
+        if key is None:
+            return
         try:
             connection = self.connect(config)
             async with connection:
@@ -746,9 +843,13 @@ class ToolService:
                     connection.list_tools(), timeout=timeout or config.timeout
                 )
         except Exception as exc:
-            logger.warning("Could not list the tools of MCP server %r: %s", config.name, exc)
+            from panel_flowdash.value_text import error_text
+
+            logger.warning(
+                "Could not list the tools of MCP server %r: %s", config.name, error_text(exc)
+            )
             return
-        _MCP_TOOLS[(self.project_key, config.name)] = _mcp_infos(config, tools)
+        _MCP_TOOLS[key] = _mcp_infos(config, tools)
 
     def approval_rule(self, name: str, args: Mapping[str, t.Any]) -> t.Any:
         """Return the rule that makes a call to *name* with *args* need approval, None if none does."""
@@ -866,13 +967,27 @@ def app_tool_service(app: t.Any, models: ModelService | None = None) -> ToolServ
     def connect(config):
         from panel_flowdash.agent.mcp import _create_raw_toolset
 
+        oauth_manager = (
+            app._oauth_manager() if config.is_oauth and hasattr(app, "_oauth_manager") else None
+        )
         return _create_raw_toolset(
             config,
             allowed_stdio=app._allowed_stdio_commands(),
             allowed_stdio_env=app._allowed_stdio_env(),
             allowed_secret_env=app._allowed_secret_env_vars(),
             directory=directory(),
+            identity=getattr(app, "_identity", None),
+            oauth_manager=oauth_manager,
         )
+
+    def is_admin() -> bool:
+        # Admin status is read fresh, so a demoted admin loses what it allowed at once.
+        if hasattr(app, "_authorize_admin"):
+            return app._authorize_admin(fresh=True)
+        return bool(getattr(app, "is_admin", False))
+
+    def server_allowed(config) -> bool:
+        return mcp_server_authorized(config, app._identity, is_admin=is_admin())
 
     def authorize(name: str) -> bool:
         parsed = parse_mcp_tool_name(name)
@@ -880,16 +995,7 @@ def app_tool_service(app: t.Any, models: ModelService | None = None) -> ToolServ
             config = {c.name: c for c in servers()}.get(parsed[0])
             if config is None:
                 return False
-            # Admin status is read fresh, so a demoted admin loses what it allowed at once.
-            is_admin = (
-                app._authorize_admin(fresh=True)
-                if hasattr(app, "_authorize_admin")
-                else bool(getattr(app, "is_admin", False))
-            )
-            identity = app._identity
-            if not mcp_server_authorized(config, identity, is_admin=is_admin):
-                return False
-            if not mcp_tool_authorized(config, parsed[1], identity, is_admin=is_admin):
+            if not mcp_tool_authorized(config, parsed[1], app._identity, is_admin=is_admin()):
                 return False
         return app._tool_authorized(name)
 
@@ -907,6 +1013,7 @@ def app_tool_service(app: t.Any, models: ModelService | None = None) -> ToolServ
     return ToolService(
         mcp_servers=servers,
         connect=connect,
+        server_allowed=server_allowed,
         authorize=authorize,
         approval_rules=rules,
         models=models,
@@ -938,27 +1045,11 @@ async def _tool_choices(config: Mapping[str, t.Any], inputs: Mapping[str, t.Any]
     return choices
 
 
-_CSS = """
-:host { --fd-tool: #00897b; }
-:host(.fd-tool-node) { border-left: 3px solid var(--fd-tool); padding-left: 12px;
-  max-height: 100%; overflow-y: auto; }
-.fd-tool-caption { color: var(--mui-palette-text-secondary, #666); font-size: 0.75rem; }
-.fd-tool-caption .fd-tool-mark { color: var(--fd-tool); }
-.fd-tool-stale {
-  align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; border-radius: 6px;
-  background: color-mix(in srgb, var(--mui-palette-warning-main, #ed6c02) 12%, transparent);
-  color: var(--mui-palette-warning-dark, #b45309); font-size: 0.875rem;
-}
-.fd-tool-note { color: var(--mui-palette-text-secondary, #666); font-size: 0.8125rem; }
-.fd-tool-note.fd-tool-error { color: var(--mui-palette-error-main, #d32f2f); }
-.fd-tool-log { margin: 4px 0 0; padding: 0; list-style: none; font-size: 0.75rem;
-  color: var(--mui-palette-text-secondary, #666); }
-.fd-tool-log li { padding: 1px 0; }
-.fd-tool-log .fd-denied { color: var(--mui-palette-error-main, #d32f2f); }
-"""
-
 _APPROVAL_LABELS = {"approve": "Approve and run", "approved": "Approved"}
 _ids = itertools.count()
+
+#: The node's input ports.
+_INPUTS = ("data", "context", "value")
 
 
 @register(
@@ -1007,7 +1098,7 @@ _ids = itertools.count()
     ],
     default_size={"height": 340},
 )
-class Tool(Viewer):
+class Tool(_AutoRefresh, Viewer):
     """A call to a tool with arguments from the node's config and inputs, its result published by kind."""
 
     data = param.Parameter(default=None, doc="A table an argument may take with `{{ data }}`.")
@@ -1091,7 +1182,10 @@ class Tool(Viewer):
         default=None,
         allow_None=True,
         precedence=-1,
-        doc="An approval of every call of the tool on this dashboard: the tool, who and when.",
+        doc=(
+            "A person's approval of every call of the tool on this dashboard, for themselves "
+            "alone: the tool, who, when and a hash of the call it covers."
+        ),
         metadata={"flowdash": {"two_way": True, "agent": False}},
     )
 
@@ -1118,8 +1212,6 @@ class Tool(Viewer):
         editor = current_dashboard()
         self._editor = None if editor is None else weakref.ref(editor)
         self._result = ToolResult.from_data(self.output)
-        self._task: asyncio.Task | None = None
-        self._calling = False
         self._key: str | None = None
         self._approval: tuple[t.Any, t.Any, asyncio.Future] | None = None
         self._card = self._standing_button = None
@@ -1130,7 +1222,7 @@ class Tool(Viewer):
         self._build_view()
         if self._result is not None:
             self._publish(self._result)
-        self._check()
+        self._inputs_changed()
 
     @property
     def service(self) -> ToolService | None:
@@ -1192,24 +1284,37 @@ class Tool(Viewer):
 
     def _call_key(self, args: Mapping[str, t.Any]) -> str:
         service = self.service
-        return call_key(self.tool, args, service.scope(self.tool) if service is not None else "")
+        scope = service.scope(self.tool) if service is not None else ""
+        return call_key(self.tool, args, scope, input_token=self._input_token)
 
-    def _node_name(self) -> str | None:
+    def _instance_id(self) -> str | None:
+        """Return the node's id in the editor, None outside one."""
         editor = self._editor() if self._editor is not None else None
         if editor is None:
             return None
         for instance_id, instance in getattr(editor, "_component_instances", {}).items():
             if instance is self:
-                try:
-                    from panel_flowdash.agent.yaml_format import node_names
-                except ImportError:
-                    return instance_id
-                return node_names(editor._tile_items).get(instance_id) or instance_id
+                return instance_id
         return None
 
+    def _node_name(self) -> str | None:
+        instance_id = self._instance_id()
+        if instance_id is None:
+            return None
+        try:
+            from panel_flowdash.agent.yaml_format import node_names
+        except ImportError:
+            return instance_id
+        return node_names(self._editor()._tile_items).get(instance_id) or instance_id
+
     @param.depends("data", "context", "value", "tool", "arguments", watch=True)
+    def _inputs_changed(self):
+        self._input_token = uuid.uuid4().hex
+        self._check()
+
     def _check(self):
         """Use the result of the current call if there is one, else mark it stale and maybe run."""
+        self._cancel_pending()
         self._key = key = self.key()
         if self._approval is not None and self._approval[1] != key:
             self._drop_approval()
@@ -1218,9 +1323,10 @@ class Tool(Viewer):
         elif self._result is not None and self._result.key == key:
             self.stale = False
         elif (
-            (hit := cached(key)) is not None
+            self.can_run
             and self.service is not None
             and self.service.allowed(self.tool)
+            and (hit := self._cached(self.service, self._bind()[0])) is not None
         ):
             self._use(hit)
         else:
@@ -1250,21 +1356,13 @@ class Tool(Viewer):
         if event.new and self.refresh == "when_shown" and (self.stale or self._result is None):
             self._schedule(0)
 
-    def _schedule(self, delay: float):
-        if not self.can_run or self.service is None or self._calling:
-            return
-        if self._task is not None and not self._task.done():
-            self._task.cancel()
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return
-        self._task = loop.create_task(self._debounced(delay))
+    async def _refresh(self):
+        if self._key is not None and self._key == self.key():
+            await self.run()
 
-    async def _debounced(self, delay: float):
-        if delay:
-            await asyncio.sleep(delay)
-        await self.run()
+    def dispose(self):
+        super().dispose()
+        self._drop_approval()
 
     def _use(self, result: ToolResult, store: bool = True):
         self._result = result
@@ -1307,23 +1405,33 @@ class Tool(Viewer):
         the result, or None when the node may not run or the call was denied
         or failed, with the reason in ``message``.
         """
-        if self._calling:
+        if self._calling or self._disposed:
             return None
+        self._cancel_pending()
+        key = self.key()
         self._calling = True
         try:
             return await self._run(force)
         except ToolRefused as exc:
-            self.message = str(exc)
+            if not self._disposed:
+                self.message = str(exc)
             return None
         finally:
             self._calling = False
             self.param.update(running=False, waiting=False)
-            if self.key() != self._key:
+            if not self._disposed and self.key() != key:
                 self._check()
+                if self._key is not None and self._result is None:
+                    self.stale = True
             else:
                 self._update_view()
 
-    async def _run(self, force: bool) -> ToolResult:
+    def _cached(self, service, args):
+        if self.approval == "always" or service.approval_rule(self.tool, args) is not None:
+            return None
+        return _CACHE.get(service.shared_key(self.tool, args))
+
+    async def _run(self, force: bool) -> ToolResult | None:
         service = self.service
         if service is None:
             raise ToolRefused("No tools are configured for this app.")
@@ -1337,7 +1445,7 @@ class Tool(Viewer):
         if missing:
             raise ToolRefused(f"Connect {', '.join(missing)}: an argument takes it.")
         key = self._call_key(args)
-        if not force and (hit := cached(key)) is not None:
+        if not force and (hit := self._cached(service, args)) is not None:
             self._use(hit)
             return hit
         info = self._info()
@@ -1350,13 +1458,18 @@ class Tool(Viewer):
             key = self._call_key(args)
         if info is not None and (problem := _missing_required(info.schema, args)):
             raise ToolRefused(problem)
+        if self._disposed:
+            return None
         args = await self._approve(service, args, key)
+        if self._disposed or key != self.key():
+            return None
         self.param.update(running=True, message="")
         ctx = None
         if service.models is not None:
             ctx = service.models.decision_context(
                 self._node_name(), self.cost_cap, self.tool, who="The tool"
             )
+        cache_key = service.shared_key(self.tool, args)
         started = time.monotonic()
         try:
             value = await service.call(self.tool, args, timeout=self.timeout, ctx=ctx)
@@ -1391,7 +1504,9 @@ class Tool(Viewer):
             by=service.user,
             cost=ctx.spent if ctx is not None and ctx.calls else None,
         )
-        remember(result)
+        if self._disposed or key != self.key():
+            return None
+        _CACHE.put(cache_key, result)
         self._use(result)
         return result
 
@@ -1400,19 +1515,73 @@ class Tool(Viewer):
     # ----------------------------------------------------------------------
 
     def _standing_for(self, tool: str) -> bool:
+        """Whether the node holds a standing approval of *tool* that still covers its call."""
         standing = self.standing or {}
-        return bool(standing) and standing.get("tool") == tool
+        return (
+            bool(standing)
+            and standing.get("tool") == tool
+            and standing.get("config") == self._call_config()
+        )
+
+    def _wiring(self) -> list[tuple[t.Any, ...]] | None:
+        """Return where the node's inputs come from: its incoming edges and literal inputs.
+
+        None when the node is not in an editor, so nothing can be said of them.
+        """
+        instance_id = self._instance_id()
+        if instance_id is None:
+            return None
+        edges = sorted(
+            (
+                (e["target_port"], e["source"], e["source_port"], e["transform"])
+                for e in self._editor()._dataflow_graph.edges
+                if e["target"] == instance_id
+            ),
+            key=lambda edge: json.dumps(edge, sort_keys=True, default=str),
+        )
+        wired = {edge[0] for edge in edges}
+        literal = [
+            (port, "literal", getattr(self, port))
+            for port in _INPUTS
+            if port not in wired and getattr(self, port) is not None
+        ]
+        return [*edges, *literal]
+
+    def _call_config(self) -> str:
+        """Return a hash of what the node calls and when.
+
+        It covers the tool, its arguments as written (placeholders and all),
+        the refresh mode and where each input comes from, so a standing
+        approval covers the values flowing in along the approved wiring but
+        lapses once someone edits the call, rewires an input or lets it run
+        by itself.
+        """
+        spec = json.dumps(
+            {
+                "tool": self.tool,
+                "arguments": self.arguments or {},
+                "refresh": self.refresh,
+                "wiring": self._wiring(),
+            },
+            sort_keys=True,
+            default=str,
+        )
+        return hashlib.sha256(spec.encode()).hexdigest()[:32]
 
     def _standing_grant(self, service: ToolService) -> Mapping[str, t.Any] | None:
         """Return the audit entry that granted the node's standing approval, None if there is none.
 
         The spec's ``standing`` only says which grant to look for: anyone who
         writes the spec could forge it, so a grant counts only when the audit
-        log records a person approving this tool on this node of this
-        dashboard at that time, not revoked since.
+        log records the person calling now approving this call (the tool
+        with these arguments) on this node of this dashboard at that time,
+        not revoked since. One person's standing approval never runs a tool
+        for another, who may be connected to it with their own account.
         """
         standing = self.standing or {}
-        if not self._standing_for(self.tool) or service.history is None:
+        if not service.user or not self._standing_for(self.tool) or service.history is None:
+            return None
+        if standing.get("by") != service.user:
             return None
         name, asset = self._node_name(), service.asset_id()
         if name is None or asset is None:
@@ -1437,7 +1606,8 @@ class Tool(Viewer):
                 decision == "approved"
                 and entry.get("standing") is True
                 and entry.get("time") == standing.get("at")
-                and entry.get("decided_by") == standing.get("by")
+                and entry.get("decided_by") == service.user
+                and entry.get("config") == standing.get("config")
             ):
                 grant = entry
             elif decision == "revoked" and grant is not None:
@@ -1451,9 +1621,13 @@ class Tool(Viewer):
         rule = service.approval_rule(self.tool, args)
         if rule is None and self.approval != "always":
             return args
-        # A rule naming who may approve asks them every time: the dashboard's
-        # standing approval, which any editor can write into its spec, does not count.
-        standing_ok = self.approval != "always" and (rule is None or rule.approvers is None)
+        # A rule naming who may approve asks them every time: a standing
+        # approval, which any editor can write into the spec, does not count.
+        standing_ok = (
+            bool(service.user)
+            and self.approval != "always"
+            and (rule is None or rule.approvers is None)
+        )
         if standing_ok and (grant := self._standing_grant(service)) is not None:
             self._audit(
                 "approval",
@@ -1471,6 +1645,7 @@ class Tool(Viewer):
         call_id = f"tool-node-{next(_ids)}"
         info = self._info()
         shown_args = shown_arguments(args)
+        config = self._call_config()
         user = service.user
 
         def check(request, who, final, approved):
@@ -1512,7 +1687,7 @@ class Tool(Viewer):
             if self._approval is not None and self._approval[2] is future:
                 self._approval = None
             self._hide_approval()
-        standing = getattr(request, "_flowdash_standing", False)
+        standing = standing_ok and getattr(request, "_flowdash_standing", False)
         entry = self._audit(
             "approval",
             tool=self.tool,
@@ -1520,6 +1695,7 @@ class Tool(Viewer):
             decided_by=request.user,
             reason=request.reason,
             standing=standing or None,
+            config=config if standing else None,
             args=shown_args,
         )
         if status != "approved":
@@ -1534,7 +1710,12 @@ class Tool(Viewer):
             why = f": {request.reason}" if request.reason else "."
             raise ToolRefused(f"Denied{who}{why}")
         if standing and entry is not None:
-            self.standing = {"tool": self.tool, "by": request.user, "at": entry.get("time")}
+            self.standing = {
+                "tool": self.tool,
+                "by": request.user,
+                "at": entry.get("time"),
+                "config": config,
+            }
         return args
 
     def _drop_approval(self):
@@ -1556,13 +1737,17 @@ class Tool(Viewer):
             require_reason="deny",
         )
         card._edit_toggle.visible = False
-        standing = pmui.Button(
-            label="Approve for this dashboard",
+        self._card, self._standing_button = card, None
+        self._approval_holder[:] = [card]
+        self._approval_holder.visible = True
+        if not standing_ok:
+            return
+        standing = pn.ui.Button(
+            label="Approve for me on this dashboard",
             variant="text",
             size="small",
             margin=(0, 4),
             disabled=not card.permitted,
-            visible=standing_ok,
         )
 
         def approve_standing(_event):
@@ -1570,9 +1755,8 @@ class Tool(Viewer):
             card.approve()
 
         standing.on_click(approve_standing)
-        self._card, self._standing_button = card, standing
-        self._approval_holder[:] = [card, standing]
-        self._approval_holder.visible = True
+        self._standing_button = standing
+        self._approval_holder.append(standing)
 
     def _hide_approval(self):
         self._card = self._standing_button = None
@@ -1595,7 +1779,7 @@ class Tool(Viewer):
 
     def _build_view(self):
         self._stale_text = pn.pane.HTML("", margin=0, sizing_mode="stretch_width")
-        self._stale_button = pmui.Button(
+        self._stale_button = pn.ui.Button(
             label="Run again",
             icon="refresh",
             variant="outlined",
@@ -1610,15 +1794,17 @@ class Tool(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             css_classes=["fd-tool-stale"],
-            stylesheets=[_CSS],
+            stylesheets=[stylesheet("tool-result")],
         )
         self._approval_holder = pn.Column(margin=0, sizing_mode="stretch_width", visible=False)
-        self._progress = pmui.LinearProgress(
+        self._progress = pn.ui.LinearProgress(
             variant="indeterminate", visible=False, sizing_mode="stretch_width", margin=0
         )
         self._body = pn.Column(margin=0, sizing_mode="stretch_width")
-        self._caption = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", stylesheets=[_CSS])
-        self._run_button = pmui.Button(
+        self._caption = AssetHTML(
+            "", margin=0, sizing_mode="stretch_width", stylesheets=[AssetSheet("tool-result")]
+        )
+        self._run_button = pn.ui.Button(
             label="Run",
             icon="play_arrow",
             variant="text",
@@ -1626,15 +1812,19 @@ class Tool(Viewer):
             margin=0,
             on_click=self._on_run,
         )
-        self._revoke_button = pmui.Button(
+        self._revoke_button = pn.ui.Button(
             label="Revoke approval",
             variant="text",
             size="small",
             margin=0,
             on_click=lambda _e: self.revoke(),
         )
-        self._note = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", stylesheets=[_CSS])
-        self._log = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", stylesheets=[_CSS])
+        self._note = AssetHTML(
+            "", margin=0, sizing_mode="stretch_width", stylesheets=[AssetSheet("tool-result")]
+        )
+        self._log = AssetHTML(
+            "", margin=0, sizing_mode="stretch_width", stylesheets=[AssetSheet("tool-result")]
+        )
         self._view = pn.Column(
             self._stale_bar,
             self._approval_holder,
@@ -1653,7 +1843,7 @@ class Tool(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             css_classes=["fd-tool-node"],
-            stylesheets=[_CSS],
+            stylesheets=[stylesheet("tool-result")],
         )
         self._shown_value = None
         self._update_view()
@@ -1735,14 +1925,13 @@ class Tool(Viewer):
             if entry.get("kind") == "approval":
                 decision = entry.get("decision", "")
                 who = entry.get("decided_by") or entry.get("person") or "someone"
-                standing = (
-                    " for this dashboard"
-                    if entry.get("standing") or entry.get("by_standing")
-                    else ""
-                )
+                standing = entry.get("standing") or entry.get("by_standing")
                 reason = f": {entry['reason']}" if entry.get("reason") else ""
                 cls = ' class="fd-denied"' if decision == "denied" else ""
-                text = f"{when} {decision.capitalize()}{standing} by {who}{reason}"
+                if standing and decision == "approved":
+                    text = f"{when} Approved for {who} on this dashboard{reason}"
+                else:
+                    text = f"{when} {decision.capitalize()} by {who}{reason}"
             else:
                 status = entry.get("status", "")
                 cls = ' class="fd-denied"' if status in ("failed", "denied") else ""
@@ -1779,7 +1968,11 @@ class Tool(Viewer):
             label="Run" if result is None else "Run again",
             disabled=self.running or self.waiting,
         )
-        self._revoke_button.visible = can_run and self._standing_for(self.tool)
+        self._revoke_button.visible = (
+            can_run
+            and self._standing_for(self.tool)
+            and (self.standing or {}).get("by") == self._who()
+        )
         self._progress.visible = self.running
         classes = "fd-tool-note fd-tool-error" if self.message else "fd-tool-note"
         self._note.object = (

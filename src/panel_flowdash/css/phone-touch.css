@@ -1,0 +1,6 @@
+@media (max-width: 599.95px) {
+  .MuiButtonBase-root, .MuiTabs-root {
+    min-width: 44px !important;
+    min-height: 44px !important;
+  }
+}

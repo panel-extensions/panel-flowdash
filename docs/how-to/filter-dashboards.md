@@ -1,11 +1,11 @@
 # Filter Dashboards
 
-A dashboard can filter its views in two ways. **Global filters** sit in a bar
-above the tiles and filter every view whose data has the filtered column, with
-no wiring. **Filter nodes** are ordinary nodes on the canvas that filter what
-they feed, for one view or a group of views, for filters driven by a chart's
-selection, or for side-by-side comparisons such as this year against last
-year. Both can apply to the same view: it gets the global filters and its own.
+**Global filters** sit in a bar above the tiles and filter every view whose
+data has the filtered column. A [chart selection](link-selections.md)
+highlights matching rows on all linked charts and filters tables, KPIs and
+text to those rows. Neither needs wiring.
+Use **Filter nodes** to filter a particular branch of the dataflow, for
+example to compare this year's sales with last year's side by side.
 
 ---
 
@@ -46,10 +46,12 @@ which keeps the corner free so a long heading wraps beside the notes rather
 than running under them:
 
 ```python
+import panel as pn
+
 from panel_flowdash import VIEW_HEADING_CLASS, VIEW_HEADING_STYLESHEET
 
 heading = pn.Column(
-    pmui.Typography(title, variant="subtitle2"),
+    pn.ui.Typography("Sales by region", variant="subtitle2"),
     css_classes=[VIEW_HEADING_CLASS],
     stylesheets=[VIEW_HEADING_STYLESHEET],
 )
@@ -134,6 +136,13 @@ class SalesTable(Viewer):
         return pn.widgets.Tabulator(self._rows)
 ```
 
+`__flowdash_columns__()` may also return a mapping of each column to its type,
+e.g. `{"region": "string", "year": "integer", "product": None}`, so the Add
+filter menu and the filters show each column's type icon. A type is anything
+FlowDash reads a column type from: a dtype, a type name such as `"number"`,
+`"float64"` or `"VARCHAR"`, or None where the component does not know it,
+which shows the name without an icon.
+
 Only the filters on a column the component declares reach it, and none it
 opted out of. `__flowdash_apply_filters__` is called again whenever that set
 changes, including with an empty mapping when the last one goes. A predicate
@@ -149,6 +158,9 @@ filtered. If `__flowdash_apply_filters__` raises, every filter it was handed
 counts as not applied.
 
 ```python
+from panel.viewable import Viewer
+
+
 class SalesTable(Viewer):
     ...
 
@@ -164,15 +176,46 @@ query it was handed has run, calls `request_filters` to have its columns read
 again and its filters handed over anew:
 
 ```python
+import param
+from panel.viewable import Viewer
+
 from panel_flowdash import request_filters
 
 
 class SalesTable(Viewer):
-    ...
+    table = param.String(default="sales")
 
     @param.depends("table", watch=True)
     def _on_table(self):
         request_filters(self)
+```
+
+FlowDash's built-in views (VegaLite, Table, Grid, DeckGL) are filter targets
+over their `data` input and push the predicates into it through its
+`Queryable.apply_filters`. An input that filters on more columns than it
+returns, for example a query summing rows it can filter before it sums them,
+tells the view so with two optional methods: `filterable_columns()` names every
+column a filter on it may use, and `filter_values(column)` returns the values a
+`select` filter offers, or the `(min, max)` a `range` filter spans: a pair for an
+integer, number, date or datetime column, the distinct values for any other. A chart of
+a total over such an input then offers its dimensions to the filter bar, and a
+filter on one of them changes the total:
+
+```python
+class SummedSales:
+    """A Queryable of total sales, filtered on the rows it sums."""
+
+    def filterable_columns(self):
+        return ["total", "region", "year"]
+
+    def filter_values(self, column):
+        values = self.rows[column]
+        if column == "year":
+            return values.min(), values.max()
+        return values.drop_duplicates().sort_values().tolist()
+
+    def apply_filters(self, predicates):
+        ...  # filter the rows, then sum them
 ```
 
 A `select` filter offers and keeps at most 1000 values

@@ -12,7 +12,6 @@ from pathlib import Path
 
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 
 from panel_flowdash import VIEW_HEADING_CLASS, VIEW_HEADING_STYLESHEET
 
@@ -177,7 +176,7 @@ class Vega(pn.pane.Vega):
 def vega(spec, **params):
     """A Vega-Lite pane filling its tile; *spec* may be a reference returning a spec or None."""
     spec = full_spec(spec) if isinstance(spec, dict) else pn.bind(full_spec, spec)
-    return Vega(spec, sizing_mode="stretch_both", min_height=160, margin=(0, 10, 6, 10), **params)
+    return Vega(spec, sizing_mode="stretch_both", min_height=160, margin=(8, 0, 0, 0), **params)
 
 
 def _static(view: dict) -> dict:
@@ -202,12 +201,10 @@ def export_spec(spec, width=600, height=320):
 
 def heading(text, caption=None):
     """A compact heading drawn by the component itself; arguments may be references."""
-    parts = [pmui.Typography(text, variant="subtitle2", margin=(4, 10, 0, 10))]
+    parts = [pn.ui.Typography(text, variant="subtitle2", margin=0)]
     if caption is not None:
         parts.append(
-            pmui.Typography(
-                caption, variant="caption", sx={"color": "text.secondary"}, margin=(0, 10)
-            )
+            pn.ui.Typography(caption, variant="caption", sx={"color": "text.secondary"}, margin=0)
         )
     return pn.Column(
         *parts,
@@ -221,6 +218,6 @@ def heading(text, caption=None):
 
 def message(text, **params):
     """A muted line shown when there is nothing to draw."""
-    return pmui.Typography(
-        text, variant="body2", sx={"color": "text.secondary"}, margin=10, **params
+    return pn.ui.Typography(
+        text, variant="body2", sx={"color": "text.secondary"}, margin=(8, 0, 0, 0), **params
     )

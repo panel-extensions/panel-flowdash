@@ -14,16 +14,16 @@ import io
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
 from panel_flowdash.admin.form import current_app
-from panel_flowdash.admin.kit import caption
+from panel_flowdash.admin.kit import caption, toolbar
 from panel_flowdash.audit import KINDS, MEMORY_SIZE, to_csv
 from panel_flowdash.feedback import RATINGS
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
 from panel_flowdash.ui.data_table import DataTable
+from panel_flowdash.ui.text import escape_markdown
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -82,12 +82,36 @@ def describe(entry: t.Mapping[str, t.Any]) -> str:
         if entry.get("note"):
             text += f": “{entry['note']}”"
         return text
+    if kind == "schedule":
+        return " · ".join(
+            str(p) for p in (entry.get("action") or "changed", entry.get("when")) if p
+        )
+    if kind == "delivery":
+        count = entry.get("recipients") or 0
+        text = f"{entry.get('status') or 'sent'} via {entry.get('channel') or 'a channel'}"
+        text += f" to {count} recipient{'' if count == 1 else 's'}"
+        if entry.get("skipped"):
+            text += f", {entry['skipped']} skipped"
+        if entry.get("action") == "manual":
+            text += " · sent now"
+        if entry.get("error"):
+            text += f": {entry['error']}"
+        return text
+    if kind == "access":
+        return " · ".join(str(p) for p in (entry.get("target"), entry.get("details")) if p)
     if kind == "source":
         text = f"{entry.get('action') or 'changed'} {entry.get('source') or ''}".strip()
         if entry.get("status") == "failed":
             text += " · failed"
         return text
     return ""
+
+
+def _tool(entry: t.Mapping[str, t.Any]) -> str:
+    """Return the tool an entry is about, or what was done for a sign-in or user management entry."""
+    if entry.get("kind") == "access":
+        return str(entry.get("action") or "")
+    return str(entry.get("tool") or "")
 
 
 AUDIT_COLUMNS = [
@@ -122,7 +146,7 @@ class AuditAdmin(Viewer):
         self._app: FlowDashApp | None = current_app()
         self._entries: list[dict[str, t.Any]] = []
         self._selects = {
-            name: pmui.Select(
+            name: pn.ui.Select(
                 label=label,
                 options={"All": ALL},
                 value=ALL,
@@ -139,7 +163,7 @@ class AuditAdmin(Viewer):
         }
         for name, widget in self._selects.items():
             widget.link(self, value=name, bidirectional=True)
-        self._since = pmui.Select(
+        self._since = pn.ui.Select(
             label="Time",
             options=SINCE,
             value=0,
@@ -148,14 +172,14 @@ class AuditAdmin(Viewer):
             css_classes=["flowdash-audit-since"],
         )
         self._since.link(self, value="since", bidirectional=True)
-        self._refresh = pmui.Button(
+        self._refresh = pn.ui.Button(
             label="Refresh",
             icon="refresh",
             variant="text",
             margin=0,
             on_click=lambda _e: self.refresh(),
         )
-        self._download = pmui.FileDownload(
+        self._download = pn.ui.FileDownload(
             callback=self._csv_file,
             filename="audit.csv",
             label="Export CSV",
@@ -165,18 +189,17 @@ class AuditAdmin(Viewer):
             css_classes=["flowdash-audit-export"],
         )
         self._count = caption("", styles={"white-space": "nowrap"})
-        self._alert = pmui.Alert(
+        self._alert = pn.ui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
-        toolbar = pn.Row(
+        filters = toolbar(
             *self._selects.values(),
             self._since,
             pn.layout.HSpacer(),
             self._refresh,
             self._download,
             margin=(0, 0, 16, 0),
-            sizing_mode="stretch_width",
-            styles={"gap": "8px", "align-items": "center", "flex-wrap": "wrap"},
+            styles={"gap": "8px"},
         )
         self._table = DataTable(
             columns=AUDIT_COLUMNS,
@@ -187,7 +210,7 @@ class AuditAdmin(Viewer):
         where = self._where()
         self._layout = pn.Column(
             self._alert,
-            toolbar,
+            filters,
             self._table,
             pn.Row(self._count, margin=(8, 0, 0, 0)),
             caption(where, margin=(4, 0, 0, 0)),
@@ -232,16 +255,18 @@ class AuditAdmin(Viewer):
     def _update_options(self):
         values: dict[str, dict[str, str]] = {name: {} for name in self._selects}
         for entry in self._entries:
-            if entry.get("person"):
-                values["person"][str(entry["person"])] = str(entry["person"])
+            # `filtered` matches a person as actor or target, so both can be picked.
+            for key in ("person", "target"):
+                if entry.get(key):
+                    values["person"][str(entry[key])] = str(entry[key])
             if entry.get("asset"):
                 values["asset"][str(entry.get("asset_title") or entry["asset"])] = str(
                     entry["asset"]
                 )
             if entry.get("kind"):
                 values["kind"][KINDS.get(entry["kind"], entry["kind"])] = str(entry["kind"])
-            if entry.get("tool"):
-                values["tool"][str(entry["tool"])] = str(entry["tool"])
+            if _tool(entry):
+                values["tool"][_tool(entry)] = _tool(entry)
         for name, widget in self._selects.items():
             options = {
                 "All": ALL,
@@ -257,13 +282,14 @@ class AuditAdmin(Viewer):
         since = dt.datetime.now(dt.UTC) - dt.timedelta(hours=self.since) if self.since else None
         kept = []
         for entry in reversed(self._entries if entries is None else entries):
-            if self.person and entry.get("person") != self.person:
+            # A sign-in or user management entry is about its target as much as its actor.
+            if self.person and self.person not in (entry.get("person"), entry.get("target")):
                 continue
             if self.asset and entry.get("asset") != self.asset:
                 continue
             if self.kind and entry.get("kind") != self.kind:
                 continue
-            if self.tool and entry.get("tool") != self.tool:
+            if self.tool and _tool(entry) != self.tool:
                 continue
             if since is not None:
                 when = _parse(entry.get("time"))
@@ -288,7 +314,7 @@ class AuditAdmin(Viewer):
                         "secondary": entry.get("asset_kind") if asset else None,
                     },
                     "kind": {"label": KINDS.get(kind, str(kind))},
-                    "tool": {"text": entry.get("tool") or "", "code": True},
+                    "tool": {"text": _tool(entry), "code": kind != "access"},
                     "details": {"text": describe(entry), "title": describe(entry)},
                 }
             )
@@ -301,7 +327,7 @@ class AuditAdmin(Viewer):
             shown = f"Showing the latest {SHOWN} of {shown}"
         if total > SHOWN or len(self._entries) >= MEMORY_SIZE:
             shown += "; Export CSV has them all."
-        self._count.object = shown
+        self._count.object = escape_markdown(shown)
 
     def _csv_file(self) -> io.StringIO:
         if not self._allowed():

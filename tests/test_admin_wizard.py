@@ -7,7 +7,6 @@ import logging
 from types import SimpleNamespace
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 
 from panel_flowdash import ai as ai_module, project as project_module
@@ -21,7 +20,7 @@ from panel_flowdash.admin.wizard import (
     project_is_new,
 )
 from panel_flowdash.app import FlowDashApp
-from panel_flowdash.asset_store import AssetStore, MemoryAssetStore
+from panel_flowdash.asset_store import AssetStore
 from panel_flowdash.auth import AuthConfig
 from panel_flowdash.project import PROJECT_FILE, ProjectSection, load_project
 from panel_flowdash.secret_store import (
@@ -31,19 +30,10 @@ from panel_flowdash.secret_store import (
     fernet_key,
     resolve_secret,
 )
-
-ADMINS = AuthConfig(
-    user_groups={getpass.getuser(): frozenset({"admins"})}, admin_groups=frozenset({"admins"})
-)
+from tests._helpers.admin import ADMINS, admin_app as _app
+from tests._helpers.fakes import FakeLocation
 
 SECRET = "sk-wizard-secret-0123456789abcdef"
-
-
-@pytest.fixture
-def sections(monkeypatch):
-    monkeypatch.setattr(project_module, "_SECTIONS", dict(project_module._SECTIONS))
-    monkeypatch.setattr(project_module, "_entry_points_loaded", True)
-    return project_module._SECTIONS
 
 
 @pytest.fixture
@@ -60,14 +50,9 @@ def secret_key(monkeypatch, tmp_path):
     monkeypatch.setattr("panel_flowdash.secret_store._keyring", lambda: (None, ()))
 
 
-def _app(tmp_path, **params):
-    params.setdefault("auth_config", ADMINS)
-    return FlowDashApp(registry={}, project_dir=tmp_path, store=MemoryAssetStore(), **params)
-
-
 def _at(monkeypatch, pathname):
     """Make ``pn.state.location`` a browser at *pathname*."""
-    monkeypatch.setattr(type(pn.state), "location", SimpleNamespace(pathname=pathname, search=""))
+    monkeypatch.setattr(type(pn.state), "location", FakeLocation(pathname=pathname, search=""))
 
 
 def _wizard(app) -> SetupWizard:
@@ -113,21 +98,17 @@ class TestFirstVisit:
         (tmp_path / PROJECT_FILE).write_text("general:\n  admins: [ana]\n  autosave: false\n")
         assert not project_is_new(project)
 
-    @pytest.mark.parametrize("path", ["/", "/dashboards"])
+    @pytest.mark.parametrize("path", ["/", "/browse"])
     def test_an_admin_s_first_visit_to_a_new_project_opens_the_wizard(
         self, tmp_path, sections, monkeypatch, path
     ):
         app = _app(tmp_path)
         assert app._is_admin and app._wizard_due
         visited = []
-        app._navigate_to = visited.append
+        app._navigate_to = lambda path, search="", replace=False: visited.append((path, replace))
         _at(monkeypatch, path)
-        if path == "/dashboards":
-            with pytest.warns(FutureWarning, match="/dashboards route"):
-                asyncio.run(app._load_page_layout())
-        else:
-            asyncio.run(app._load_page_layout())
-        assert visited == ["/admin/setup"] and not app._wizard_due
+        asyncio.run(app._load_page_layout())
+        assert visited == [("/admin/setup", True)] and not app._wizard_due
 
     def test_the_wizard_opens_only_on_the_first_visit(self, tmp_path, sections):
         ai_module.ledger_for(tmp_path).see(getpass.getuser())
@@ -357,6 +338,7 @@ class TestSecrets:
         assert ("add", "        encrypted: (stored encrypted)") in wizard.diff()
         assert not key_file.exists()
         assert wizard.finish()
+        assert ai._key.value == "" and ai._key.value_input == "" and ai._pending_key is None
         assert key_file.exists()
         text = _file(tmp_path)
         assert SECRET not in text and "pending" not in text
@@ -374,6 +356,7 @@ class TestSecrets:
         ai._key.value = SECRET
         _go(wizard, "Review")
         wizard.cancel()
+        assert ai._key.value == "" and ai._key.value_input == "" and ai._pending_key is None
         assert not (tmp_path / "keys" / "secret.key").exists()
         assert _file(tmp_path) is None
 
@@ -449,7 +432,7 @@ class TestSecrets:
 class _LimitsStep(WizardStep):
     def __init__(self, project):
         super().__init__(project, title="Limits", heading="Row limits")
-        self.rows = pmui.IntInput(value=1000, label="Rows")
+        self.rows = pn.ui.IntInput(value=1000, label="Rows")
 
     def changes(self):
         return {"limits": {"rows": self.rows.value}}

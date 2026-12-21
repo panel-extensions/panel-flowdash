@@ -18,30 +18,35 @@ This:
 3. Builds the component registry and specs
 4. Opens the asset store, `my_project/assets.db` unless the project defines a
    [`store`](#custom-dashboard-store)
-5. Serves the app on `http://0.0.0.0:5006`
+5. Serves the app on port 5006. Open `http://localhost:5006` locally. To
+   listen only on the local machine, pass `--address 127.0.0.1`.
 
 The homepage (`/`) shows Browse, the launcher, unless the project sets a
 [home dashboard](#homepage-dashboard) or [Ask on the homepage](#ask-on-the-homepage),
-in which case Browse moves to `/browse`. Browse lists every asset the person
+in which case Browse opens at `/?view=browse` (and `/browse` redirects there).
+Browse lists every asset the person
 may open, dashboards, [reports](persist-dashboards.md#reports) and, with
-[chats](#sidebar-sections) on, their chats, as cards with a thumbnail of the
-tile layout, when it was last edited and by whom, and how it is shared. It
-has a kind filter showing how many there are of each, an owner filter
-(Anyone, Me, Shared with me), a search, sorting by last edit or name, a grid
-or list view and **New**: a blank dashboard, a blank report, a dashboard from
-a template, or an imported file. Each card's menu offers only what your
-access allows: open, edit, rename, duplicate, share, download or delete.
-Below the assets are the project's code pages. An empty project shows its
-first steps and the templates.
+[chats](#sidebar-sections) on, their chats. Its header names the page, counts
+the assets and holds **New**: a blank dashboard, a blank report, a chat, a
+dashboard from a template, or an imported file. Under it, the toolbar has a
+search, kind chips showing how many there are of each, an owner filter
+(Anyone, Me, Shared with me) when the list holds both your assets and
+others', sorting by last edit or name, and a grid or list view. Cards show a
+thumbnail of the asset, its kind, when it was last edited and, when owners
+or sharing differ between cards, who owns it and how it is shared. A card
+opens on click; its ⋮ menu offers only what your access allows: edit,
+rename, duplicate, share, download or delete. Below the assets are the
+project's code pages. An empty project says so in one line, with New where
+it always is.
 
-![The FlowDash launcher with its dashboard cards](../assets/images/launcher.png)
+![Browse showing the three dashboards and two pages of Wind Energy Explorer](../assets/images/launcher.png)
 
 ---
 
 ## CLI options
 
 ```bash
-flowdash serve <directory> [options]
+flowdash serve --help
 ```
 
 Every option is listed in the [Command Line reference](../reference/generated/cli.md).
@@ -125,9 +130,9 @@ and an error is logged asking you to configure the dashboard by id, so that
 nobody can replace the homepage by creating a dashboard with the same title.
 Prefer an id whenever users can create dashboards. If it cannot be found, or
 the current user is not authorized to view it, the homepage falls back to the
-launcher grid. With a home dashboard, Browse moves to `/browse`, which the
-Browse rail entry and the breadcrumb open. `/dashboards` shows it too until
-0.2.0, so older links keep working meanwhile.
+launcher grid. With a home dashboard, Browse opens at `/?view=browse`, which the
+breadcrumb and command palette open, and `/browse` redirects there so older
+links keep working. `/dashboards` opens the Dashboards asset page.
 
 ---
 
@@ -136,9 +141,12 @@ Browse rail entry and the breadcrumb open. `/dashboards` shows it too until
 `FlowDashApp(home="explore")` (or `home = "explore"` in `__init__.py`) makes the
 homepage a place to ask about the project's data. Home shows a composer
 holding the data as chips and the Explore view's model picker, suggested
-questions as cards, the person's recent chats and a "Your data" card. Browse,
-the launcher, is its own rail destination at `/browse`, so Home and Browse are
-never the same page. `home="explore"` turns on [chats](#sidebar-sections).
+questions as cards, the person's recent chats and a "Your data" card. An
+**Ask | Browse** switch at the top of Home shows Browse, every asset with the
+kind chips, in place of Ask; the choice is in the URL (`/?view=browse`), so a
+reload or a shared link keeps it, and `/browse` redirects there. Without a
+model Home shows Browse with no switch.
+`home="explore"` turns on [chats](#sidebar-sections).
 
 Asking makes a chat named after the question and continues on its Explore view
 at `/asset/<id>`, where the question is asked. Hooks fill the page; without
@@ -195,8 +203,7 @@ A chat reads as one document: a column 960 pixels wide, centred, with the
 composer pinned at its foot. Above it, the chat's own bar has its title
 (the pencil renames it), how many answers it has and when it was last asked,
 **Make a dashboard** and a menu with Rename, what was made from the chat and
-Delete chat. A chat has none of a dashboard's chrome: no Dashboard | Report
-switch, Edit, Refresh or full screen. On a phone the bar is a back button,
+Delete chat. A chat has none of a dashboard's chrome: no Edit, Refresh or full screen. On a phone the bar is a back button,
 the title and the menu, which then also offers Make a dashboard.
 
 Each question is a bubble with its time, and follow-ups stack below it as
@@ -248,6 +255,51 @@ for reaching the session's UI or state. The steps of an earlier
 session's answers are not stored, so a reopened chat shows its questions and
 answers without them.
 
+#### Show a view beside an answer
+
+To let someone inspect a source or attach a file without leaving the chat,
+configure the session's `ExploreFeed` before displaying it. For example, in
+an app factory, after creating `app`:
+
+```python
+import panel as pn
+
+feed = app.editor.explore_feed
+attach = pn.ui.IconButton(icon="attach_file", aria_label="Attach file", margin=0)
+
+
+def choose_file(event):
+    picker = pn.ui.FileInput(sizing_mode="stretch_width")
+    feed.open_inspector(picker, title="Attach file")
+
+
+attach.on_click(choose_file)
+feed.configure_chat(inspector=True, composer_action=attach)
+```
+
+The host handles the file and decides what goes into the next question.
+`composer_action` accepts a Panel control and appears only in writable chats.
+Either option works on its own. For example, a notice action can call
+`feed.open_inspector(view, title="Source")` without adding a composer button.
+If you set up the controls in `configure_layout`, check `if not feed.chat_configured:`
+first. The hook runs on every navigation, but the controls belong to the session.
+
+The inspector takes the outline's place. Drag the divider or focus it and
+use the arrow keys to resize. In a narrow window the same view opens in a
+modal sheet. Tap outside the sheet to dismiss it. In either layout, use
+**Close inspector**, press Escape inside the view, or call `feed.close_inspector()`.
+
+With `inspector=True`, pass `on_open(view)` and `on_close()` to `configure_chat`
+to track replacements and release resources. Leaving the chat, ending the
+session or calling `ChatPolicyApp.clear_private_chat()` with a chat policy
+clears the view. Check access before showing content, including after any
+asynchronous work.
+
+`DataChip` also accepts an optional host-defined `kind` and Material `icon`,
+for example `DataChip("may", "May", kind="file", icon="description")`.
+Both follow the chip in the chat's scope. A single selected chip shows its
+icon in the composer. Older chips keep the default data icon.
+
 ### From a chat to dashboards and reports
 
 A chat's answers are not on any dashboard or report until someone adds them.
@@ -256,7 +308,7 @@ On a chat's answer, **Add to…** asks where to, in three groups: New
 most recently changed dashboards they may edit, and their recent reports
 they may edit. The chat remembers the last pick (in its settings, under
 `add_target`) and offers it first next time. The answer is copied the same
-way Add to dashboard copies it inside a dashboard's own Explore view, with
+way **Add to this dashboard** copies it inside a dashboard's own Explore view, with
 the nodes it is built from, reusing those the target already has, and the
 target is saved at once. On a dashboard the answer gets a tile; on a report
 it gets a block at the end of the report document. The card then offers
@@ -283,7 +335,7 @@ answer whose component is gone or fails to load says so on its card.
 You can also run FlowDash without the entry point script:
 
 ```bash
-python -m panel_flowdash.command serve my_project/
+python -m panel_flowdash serve my_project/
 ```
 
 ---
@@ -340,20 +392,38 @@ optional, and a name that is missing or set to `None` keeps its default:
 `agent`, `agent_approval_rules`, `agent_authorize`, `agent_model`,
 `agent_model_settings`, `agent_models`, `agent_sensitive_components`,
 `agent_starters`, `breakpoints`, `chats`, `component_libraries`,
-`configure_layout`, `controls_position`, `data_chips`, `editor_class`,
+`configure_layout`, `controls_position`, `data_chips`, `database_url`, `deliveries`,
+`editor_class`,
 `editor_options`, `header_layout`, `home`, `home_dashboard`,
 `include_builtin_components`, `mcp_secret_env_vars`, `mcp_servers`,
 `mcp_stdio_commands`, `mcp_stdio_env`, `nav_variant`, `notifications`,
-`page_options`, `propagate_failures`, `sections`, `settings_class`,
-`suggest_questions`, `title`, `tool_authorize` and `trusted_proxies`.
+`page_options`, `propagate_failures`, `schedule_reports`, `sections`, `settings_class`,
+`suggest_questions`, `title`, `tool_authorize`, `trusted_proxies` and
+`user_groups_of`.
 
 `store` is read too, see [Custom dashboard store](#custom-dashboard-store), and
-so are the authorization names `group_claims`, `user_groups`, `resolve_groups`,
-`admin_groups` and `default_allow`, see
+so are the authorization names `group_claims`, `group_map`, `unmapped_groups`,
+`entra_graph`, `group_header`, `user_groups`, `resolve_groups`, `admin_groups`
+and `default_allow`, see
 [Manage Permissions](manage-permissions.md#project-level-configuration). Any
 other `FlowDashApp` parameter, such as `comments`, `audit_sink`, `data_overview`
 or `explore_agent`, is not read from `__init__.py`: set it on `FlowDashApp` or
 `FlowDashApp.build_routes(...)` in an app you serve yourself.
+
+Serve `build_routes` on every subpath, with the trailing-slash redirect:
+
+```python
+import panel as pn
+
+from panel_flowdash.app import FlowDashApp
+from panel_flowdash.routing import trailing_slash_redirect
+
+pn.serve(
+    FlowDashApp.build_routes("my_project"),
+    subpaths=True,
+    extra_patterns=[trailing_slash_redirect()],
+)
+```
 
 ```python
 # my_project/__init__.py
@@ -497,6 +567,29 @@ sign-in. Basic auth with a JSON file of users and passwords does count. The
 link works from wherever it is opened, so it is also safe behind a proxy;
 treat it like a password until it has been used.
 
+### Turning kinds of asset off
+
+Under Admin, General, **Assets** has a switch for each kind of asset:
+chats, dashboards and reports, all on by default. At least one stays on.
+Turning a kind off hides it everywhere for pages opened afterwards, and at
+once for the admin who saved it: its rail destination, its chip on Browse,
+its entry in New menus and the breadcrumb's menus, and the assistant's ways
+of making one, such as the chat's Dashboard or Report choice, **New
+report** under an answer's Add to, **Create report from this dashboard** and the
+template tools. Without chats Home has nothing to ask with, so it shows
+Browse without the Ask | Browse switch. A link to the kind's page, such as
+`/reports`, or to one of its assets goes to Home, which says the kind is
+turned off.
+
+The assets themselves are kept: turning the kind on again lists them as
+before. The switches are stored in the project file, so they can also be
+set there:
+
+```yaml
+general:
+  reports: false
+```
+
 ---
 
 ## Serving a package
@@ -551,26 +644,57 @@ package="catalogue")`.
 ## Navigation
 
 By default (`nav_variant="rail"`) the app shows a navigation rail on the left
-with **Home**, **Browse** (the launcher), **Reports**, **Components**, **Pages**
+with **Home**, **Dashboards**, **Reports**, **Components**, **Pages**
 (a menu of the code pages the user may open), **Admin** for project admins and
 **Help**, the item for the current route highlighted; [sidebar
-sections](#sidebar-sections) add more. Collapse the rail with its button,
+sections](#sidebar-sections) add more (and **Chats** sits between Dashboards
+and Reports when on). Collapse the rail with its button,
 <kbd>Ctrl</kbd>+<kbd>\</kbd> (<kbd>⌘</kbd>+<kbd>\</kbd> on macOS) or
 *Collapse navigation* in the command palette; FlowDash remembers the choice for
-the person's next visit. The top bar shows where you are as a breadcrumb, for
-example *Browse › Sales*, where the dashboard title opens a switcher listing
-every dashboard the user can see, or *Home › Components* on other routes. On
-screens narrower than 600 px the rail moves into the page's side drawer, which
-the menu button in the top bar opens, above any sidebar content of the page.
+the person's next visit. On screens narrower than 600 px the rail moves into
+the page's side drawer, which the menu button in the top bar opens, above any
+sidebar content of the page.
+
+### The breadcrumb
+
+The top bar shows where you are as a breadcrumb starting at the top-level
+destination: *Dashboards › Sales* for a dashboard, *Reports › Board deck* for a
+report, *Admin › Permissions* in the admin view or *Pages › About the Data* for
+a code page. Home itself has no trail, since the logo and the rail already go
+there. Every routed label is a link, so <kbd>⌘</kbd>/<kbd>Ctrl</kbd>-click or a
+middle click opens it in a new tab. The first segment opens a menu of the app's
+top-level destinations (matching the rail's order, without Home or Help) to
+switch between them, and an item's segment opens a menu of its siblings: a
+dashboard lists the dashboards, a report the reports and a chat the chats, each
+most recently edited first, and an admin section the admin sections in the side
+nav's groups. The current row is marked; a menu of more than 8 rows opens with
+a search field.
+
+The breadcrumb is one tab stop. <kbd>←</kbd> and <kbd>→</kbd> move between its
+segments, <kbd>Enter</kbd> follows one and <kbd>↓</kbd> or <kbd>Space</kbd>
+opens its menu. In a menu <kbd>↑</kbd>, <kbd>↓</kbd>, <kbd>Home</kbd> and
+<kbd>End</kbd> move, typing searches (or jumps to the first match in a short
+menu), <kbd>Enter</kbd> opens the row, <kbd>Esc</kbd> closes it and
+<kbd>←</kbd>/<kbd>→</kbd> move to the neighbouring segment's menu.
+
+When the bar runs out of room the trail gives way in steps: middle segments
+shorten to 8 characters, then fold into one *…* segment whose menu lists them,
+then the current segment truncates, and finally the trail switches to its
+compact form *‹ current*. Full names stay in tooltips and menus. On
+screens narrower than 600 px, and in edit mode where the bar holds the editor's
+tools, the trail uses that compact form directly: *‹* goes up one level and the
+current segment opens its sibling menu. Full screen and kiosk links have no
+breadcrumb.
 
 With the default `header_layout="compact"` the top bar is the dashboard's
 header too, so there is a single row above the tiles. Next to the title it shows an info button holding the
 dashboard's description and a health chip ("9/9 up to date", or the number of
 failed and waiting tiles), which opens the pipeline and a Show issues action.
-On the right it has the Dashboard/Report switch, Ask, Edit, Refresh with the
+Next to those sits a chip linking to the report made from the dashboard, if
+there is one. On the right it has Ask, Edit, Refresh with the
 auto-refresh period (its tooltip says when the dashboard was last refreshed),
 Full screen and a menu of further actions. In edit mode the same row holds
-the save state, the Dashboard/Report switch, the Dataflow/Layout/Split tabs, Ask,
+the save state, **Dataflow**, **Layout**, **Show the dataflow beside**, Ask,
 Settings, Share (for admins), Discard, Save and Done. The search field
 shrinks to an icon button on a dashboard unless the window is very wide.
 
@@ -613,7 +737,7 @@ them in the app:
 
 | Key | Action |
 |---|---|
-| <kbd>R</kbd> | Refresh the dashboard |
+| <kbd>R</kbd> | Refresh the dashboard, in edit mode or when its settings let viewers refresh it |
 | <kbd>E</kbd> | Edit the dashboard, for users who may edit it |
 | <kbd>F</kbd> | Show the dashboard in full screen, or leave it |
 | <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>\</kbd> | Collapse or show the navigation rail |
@@ -629,7 +753,7 @@ them in the app:
 ### Full screen
 
 To present a dashboard, or show it on a wall display, open it in full screen
-with the full screen button next to *Refresh*, *Full screen* in
+with the full screen button in the dashboard bar, *Full screen* in
 the command palette, or <kbd>F</kbd>. The tiles and the controls bar
 then fill the screen, reflowed to its size, without the top bar, the
 navigation rail or the dashboard bar. Moving the pointer, a tap or a key press
@@ -656,7 +780,7 @@ mode needs. <kbd>F</kbd> then switches to real full screen, and
 
 When `nav_variant="rail"` (the default), the navigation rail and narrow-screen
 drawer render registered `SidebarSection` entries in ascending `order`,
-starting with the built-in Browse section (`id="dashboards"`, `order=0`).
+alongside the built-in Dashboards and Reports sections (and Chats when on).
 Sidebar sections do not appear in the legacy `left`, `right`, or `menubar`
 variants. Pass additional sections via `FlowDashApp(sections=[...])`, define
 `sections = [...]` in the project's `__init__.py`, or call `app.add_section(...)`
@@ -715,24 +839,71 @@ Data catalog) links directly to `/<route>` in the rail and drawer. Pass routed
 sections to `FlowDashApp.build_routes(sections=...)` or define `sections` in
 the project's `__init__.py` so direct loads and browser reloads resolve; a
 routed section added later with `app.add_section()` works for in-session
-navigation only and returns 404 on reload. Section items are cached per
-refresh; call `app.refresh_sections(section_id=None)` (or `ctx.refresh()`)
-after changing them. Every field, the reserved ids and routes, and the
+navigation only and returns 404 on reload. A section with a navigation of its
+own, such as a list of its pages beside the content, should keep one page per
+session and have `view` update it for the path and return it again: FlowDash
+keeps a page it is handed again mounted, so moving between the section's paths
+swaps only what changed instead of drawing the whole page anew. Between its own
+paths a section gets no loading placeholder either, so a slow `view` should show
+its progress in the page. Section items are cached per refresh; call
+`app.refresh_sections(section_id=None)` (or `ctx.refresh()`) after changing
+them.
+
+The breadcrumb names a routed section by its `label`, linked to its landing
+route, and an item from `items` after it. A section with places of its own
+below its route, say a Data section with sources, tables and metrics, names
+them with `crumbs(ctx, path, query)`, which gets the path below `/<route>` and
+the query string and returns the segments that follow the section's, the
+current page last. Give a segment `items` to let it switch between its
+siblings:
+
+```python
+from panel_flowdash import BreadcrumbItem, BreadcrumbSegment
+
+
+def data_crumbs(ctx, path, query):
+    pages = [
+        BreadcrumbItem("Tables", "/data", icon="table_chart", meta="11"),
+        BreadcrumbItem("Metrics", "/data/metrics", icon="functions", meta="6"),
+    ]
+    if not path.startswith("metrics"):
+        return [BreadcrumbSegment("Tables", "/data", "table_chart", pages)]
+    trail = [BreadcrumbSegment("Metrics", "/data/metrics", "functions", pages)]
+    if name := path.partition("/")[2]:
+        metrics = [BreadcrumbItem(m.title, f"/data/metrics/{m.name}") for m in list_metrics()]
+        trail.append(BreadcrumbSegment(name, f"/data/metrics/{name}", "functions", metrics))
+    return trail
+
+
+data = SidebarSection(
+    id="data", label="Data", icon="storage", route="data", view=data_view, crumbs=data_crumbs
+)
+```
+
+The row whose `url` is its segment's own is marked as the current one, and
+rows with a `group` are listed under that heading. Every field, the reserved ids and routes, and the
 `SidebarContext` members are in the [Host Hooks reference](../reference/generated/hooks.md#sidebar).
 
-`FlowDashApp(chats=True)` adds a built-in Chats section (`id="chats"`) after
-Home and before Browse. Clicking it opens `/chats`: Browse with only the
-signed-in person's chats, each card showing its latest question, a glimpse of
-its latest answer, the data it is scoped to, how many answers it keeps and
-when it last changed, with Rename and Delete in its menu. A chat opens at
+A built-in Dashboards section (`id="dashboards"`, `order=0`) appears in the rail
+right after Home. Clicking it opens `/dashboards`, the same page as Browse with
+only dashboards listed and no kind chips, where **New dashboard** makes a blank
+dashboard and its arrow offers **From a template** (when templates are enabled)
+and **Import a file**. A dashboard opens at `/asset/<id>`.
+
+`FlowDashApp(chats=True)` adds a built-in Chats section (`id="chats"`, `order=1`)
+in the rail after Dashboards. Clicking it opens `/chats`: the same page as Browse
+with only the signed-in person's chats and no kind chips or owner filter,
+each card showing its latest question, a glimpse of its latest answer, the
+data it is scoped to, how many answers it keeps and when it last changed,
+with Rename and Delete in its menu. **New chat** goes to Home to ask. A chat opens at
 `/asset/<id>` on the Explore view. Chats are private to their owner and never
 shared, see [Chats](persist-dashboards.md#chats). The section is off by
 default, so plain FlowDash shows no Chats entry.
 
-A built-in Reports section (`id="reports"`) follows Browse whenever Browse is
-in the rail. Clicking it opens `/reports`, Browse with only the
-[reports](persist-dashboards.md#reports) the person may open, where New makes
-one. A report opens at `/asset/<id>` on the report editor.
+A built-in Reports section (`id="reports"`, `order=2`) appears in the rail by
+default after Dashboards and Chats. Clicking it opens `/reports`, the same page with only the
+[reports](persist-dashboards.md#reports) the person may open, where
+**New report** makes one and its arrow imports one from a file. A report opens at `/asset/<id>` on the report editor.
 
 ---
 
@@ -745,7 +916,7 @@ them differently depending on which page is being served, define a
 
 ```python
 # my_project/__init__.py
-import panel_material_ui as pmui
+import panel as pn
 
 
 def configure_layout(app, content, route):
@@ -757,7 +928,7 @@ def configure_layout(app, content, route):
       route   - the current pathname, e.g. "/", "/components", "/asset/<id>"
     """
     if route.startswith("/asset/"):
-        app.sidebar = [pmui.Typography("Dashboard tools", variant="overline")]
+        app.sidebar = [pn.ui.Typography("Dashboard tools", variant="overline")]
         app.contextbar = []
     else:
         app.sidebar = []
@@ -777,7 +948,7 @@ in the contextbar is there when the user wants it rather than taking space on
 every page. Set `app.contextbar_open` in the hook only to open it deliberately.
 
 The `route` argument distinguishes the built-in routes (`/` for the homepage,
-`/browse` for the launcher when the homepage is something else, `/components` for the component gallery,
+including `/?view=browse`, `/components` for the component gallery,
 `/asset/<id>` for a saved dashboard, report or chat) from page routes
 (`/<Section>/<name>`). Use `content` when the sidebar needs to reach into
 the rendered view itself.

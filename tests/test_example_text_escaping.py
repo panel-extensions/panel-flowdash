@@ -2,15 +2,19 @@
 
 import importlib.util
 from pathlib import Path
-from types import SimpleNamespace
 
 import pandas as pd
 import panel as pn
+import param
 
 from panel_flowdash.ui.text import escape_markdown
 
 EXAMPLES = Path(__file__).parent.parent / "examples"
 TRICKY = "<b>Tex</b>as *now* $$x$$"
+
+
+class Config(param.Parameterized):
+    category = param.String()
 
 
 def _load(relative: str):
@@ -23,7 +27,7 @@ def _load(relative: str):
 
 def test_category_display_escapes_the_category():
     display = _load("simple_dataflow/Components/display.py")
-    pane = display.app(SimpleNamespace(category=TRICKY))
+    pane = display.app(Config(category=TRICKY))
     assert pane.object == f"## Selected: {escape_markdown(TRICKY)}"
 
 

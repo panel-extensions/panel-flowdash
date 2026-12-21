@@ -4,7 +4,7 @@ import pytest
 from panel.tests.util import wait_until
 
 from panel_flowdash.editor import FlowDash
-from tests.test_code_field import COMPONENTS
+from tests._helpers.code_field import COMPONENTS
 from tests.ui.util import serve_component
 
 pytest.importorskip("playwright")
@@ -71,6 +71,7 @@ def _saved_editor():
         notifications=False,
         include_builtin_components=False,
         store=MemoryAssetStore(),
+        mode="wiring",
     )
     editor.new_dashboard("Queries")
     return editor

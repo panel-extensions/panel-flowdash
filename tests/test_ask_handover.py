@@ -10,22 +10,10 @@ from pydantic_ai import Agent
 from pydantic_ai.messages import ModelRequest, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 
-from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.highlight import TILE_CLASSES
-
-from .test_exploration import _agent, _exploring, _open as _seeded
-from .test_explore_runner import _adding, _gated, _open, _until
-
-
-@pytest.fixture(autouse=True)
-def no_model(monkeypatch):
-    monkeypatch.delenv("FLOWDASH_AGENT_MODEL", raising=False)
-    monkeypatch.delenv("FLOWDASH_AGENT_MODELS", raising=False)
-
-
-@pytest.fixture
-def store():
-    return MemoryAssetStore()
+from panel_flowdash.ui._material import Reveal
+from tests._helpers.exploration import _agent, _exploring, _open as _seeded
+from tests._helpers.explore_runner import _adding, _gated, _open, _until
 
 
 def _nodes(editor):
@@ -191,7 +179,7 @@ async def test_on_a_phone_the_tile_stays_in_sight_until_the_assistant_is_asked_f
         store, monkeypatch, agent=_adding("drawn"), explore_agent=_exploring("explored")
     )
     session, editor = app._agent_session, app._editor
-    editor._dashboard_bar._phone_query.phone = True
+    editor._dashboard_bar.breakpoint = "xs"
     # On a phone Ask in view mode is the Explore view itself.
     card = await _ask(app, surface="explore")
     await _add(app, card)
@@ -213,7 +201,7 @@ async def test_undo_on_a_phone_returns_to_the_explore_view(store, monkeypatch):
         store, monkeypatch, agent=_adding("drawn"), explore_agent=_exploring("explored")
     )
     editor = app._editor
-    editor._dashboard_bar._phone_query.phone = True
+    editor._dashboard_bar.breakpoint = "xs"
     await _add(app, await _ask(app, surface="explore"))
     app._agent_session.handover.undo()
     assert not editor.editable and editor.surface == "explore" and _nodes(editor) == ["base"]
@@ -224,7 +212,7 @@ async def test_going_elsewhere_in_edit_mode_keeps_the_person_there(store, monkey
         store, monkeypatch, agent=_adding("drawn"), explore_agent=_exploring("explored")
     )
     editor = app._editor
-    editor._dashboard_bar._phone_query.phone = True
+    editor._dashboard_bar.breakpoint = "xs"
     await _add(app, await _ask(app, surface="explore"))
     editor.surface = "report"
     app._on_dashboard_bar_mode("view")
@@ -255,13 +243,18 @@ async def test_the_notice_is_centred_over_the_page_beside_the_drawer(store, monk
 
 async def test_the_added_tile_is_scrolled_into_view(store, monkeypatch):
     sent = []
-    monkeypatch.setattr(
-        "panel_flowdash.ui.settled_scroll.SettledScroll._send_msg",
-        lambda self, msg: sent.append(msg),
-    )
+    monkeypatch.setattr(Reveal, "_send_msg", lambda self, msg: sent.append(msg))
     await _add_from_the_dock(store, monkeypatch)
     assert sent == [
-        {"css_class": TILE_CLASSES["add"], "timeout": 3000, "sticky_class": "fd-controls-sticky"}
+        {
+            "css_class": TILE_CLASSES["add"],
+            "highlight": False,
+            "focus": False,
+            "block": "nearest",
+            "settled": True,
+            "timeout": 3000,
+            "sticky_class": "fd-controls-sticky",
+        }
     ]
 
 
@@ -270,7 +263,7 @@ async def test_a_failed_add_stays_where_it_was_asked(store, monkeypatch):
         store, monkeypatch, agent=_adding("drawn"), explore_agent=_exploring("explored")
     )
     session, editor = app._agent_session, app._editor
-    editor._dashboard_bar._phone_query.phone = True
+    editor._dashboard_bar.breakpoint = "xs"
     card = await _ask(app, surface="explore")
     feed = editor.explore_feed
 
@@ -317,11 +310,11 @@ async def test_undo_keeps_the_unsaved_flag_of_another_add_made_meanwhile(store, 
     gate, checks = asyncio.Event(), []
     check = ExplorationOps._check
 
-    async def slow_check(self, exploration, plan):
+    async def slow_check(self, exploration, plan, node, shown=(), target=None):
         checks.append(plan)
         if len(checks) == 1:
             await gate.wait()
-        return await check(self, exploration, plan)
+        return await check(self, exploration, plan, node, shown, target)
 
     monkeypatch.setattr(ExplorationOps, "_check", slow_check)
     # Both adds start in view mode, with nothing unsaved.
@@ -422,7 +415,7 @@ async def test_a_wait_after_leaving_the_explore_view_shows_on_the_notice(store, 
         explore_agent=_exploring("explored"),
     )
     session, editor = app._agent_session, app._editor
-    editor._dashboard_bar._phone_query.phone = True
+    editor._dashboard_bar.breakpoint = "xs"
     card = await _ask(app, surface="explore")
     editor.editable = True
     drawer = asyncio.ensure_future(session.runner.run("A please"))

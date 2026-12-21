@@ -16,10 +16,11 @@ from numbers import Number
 
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
+from panel_flowdash.port_types import convert_value, table_conversion
+from panel_flowdash.queryable import ColumnMeta, NarwhalsQueryable, as_queryable, is_queryable
 from panel_flowdash.transforms import (
     TRANSFORMS,
     Filter,
@@ -27,8 +28,11 @@ from panel_flowdash.transforms import (
     Transform,
     parse_transform,
 )
+from panel_flowdash.ui.column_types import column_label
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.node_card import port_label
 from panel_flowdash.ui.text import escape_markdown, text_typography
+from panel_flowdash.ui.tokens import SURFACE_CARD, m, notice_sx, px
 from panel_flowdash.util import is_failure
 from panel_flowdash.value_text import error_text
 
@@ -72,14 +76,6 @@ _SYMBOLS = {">=": "≥", "<=": "≤", "!=": "≠"}
 
 _CHOOSE = "Choose a column"
 
-_BADGE_CSS = """
-.fd-step-badge { display: flex; align-items: center; justify-content: center;
-  width: 22px; height: 22px; border-radius: 50%; font-size: 12px; font-weight: 600;
-  background: var(--mui-palette-action-selected, rgba(127, 127, 127, 0.2));
-  color: var(--mui-palette-text-primary, inherit); }
-.fd-step-badge.fd-error { background: var(--mui-palette-error-main, #d32f2f);
-  color: var(--mui-palette-error-contrastText, #fff); }
-"""
 
 _SHAPE_SX = {
     "color": "text.secondary",
@@ -99,6 +95,8 @@ def describe(value: t.Any) -> str:
     if isinstance(value, pd.DataFrame):
         rows, cols = value.shape
         return f"DataFrame · {rows:,} rows × {cols} cols"  # noqa: RUF001
+    if _is_lazy_table(value):
+        return f"Query · {len(as_queryable(value).schema())} cols"
     if isinstance(value, pd.Series):
         return f"Series · {len(value):,} values"
     if isinstance(value, (list, tuple)):
@@ -121,9 +119,25 @@ def _plural(count: int, noun: str) -> str:
     return f"{count:,} {noun}{'' if count == 1 else 's'}"
 
 
+def _is_lazy_table(value: t.Any) -> bool:
+    return not isinstance(value, pd.DataFrame) and not is_failure(value) and is_queryable(value)
+
+
+def _table_columns(value: t.Any) -> dict[str, t.Any] | None:
+    """Return the types of a table's columns by name, or None if *value* is no table.
+
+    A Queryable answers from its schema, so its rows are never fetched.
+    """
+    if isinstance(value, pd.DataFrame):
+        return {str(column): dtype for column, dtype in value.dtypes.items()}
+    if _is_lazy_table(value):
+        return dict(as_queryable(value).schema())
+    return None
+
+
 def kind(value: t.Any) -> str:
     """Name the kind of a value in plain words, e.g. 'a table' or 'a number'."""
-    if isinstance(value, pd.DataFrame):
+    if isinstance(value, pd.DataFrame) or _is_lazy_table(value):
         return "a table"
     if isinstance(value, pd.Series):
         return "a Series"
@@ -153,6 +167,14 @@ def shape(value: t.Any, previous: t.Any = None) -> str:
         if isinstance(previous, pd.DataFrame) and previous.shape[1] == cols:
             return _plural(rows, "row")
         return f"{_plural(rows, 'row')}, {_plural(cols, 'column')}"
+    if isinstance(value, NarwhalsQueryable) and not value.is_lazy:
+        rows, cols = len(value.frame), len(value.schema())
+        if _is_lazy_table(previous) and len(as_queryable(previous).schema()) == cols:
+            return _plural(rows, "row")
+        return f"{_plural(rows, 'row')}, {_plural(cols, 'column')}"
+    if _is_lazy_table(value):
+        # Counting the rows of a query would run it.
+        return f"query, {_plural(len(as_queryable(value).schema()), 'column')}"
     if isinstance(value, pd.Series):
         return f"Series of {_plural(len(value), 'value')}"
     if isinstance(value, (list, tuple)):
@@ -177,10 +199,22 @@ def needs(cls: type[Transform], value: t.Any) -> str | None:
         return None
     need = _NEEDS.get(cls.op)
     reason = f"Needs {need}" if need else f"Cannot follow {kind(value)}"
-    if isinstance(value, pd.DataFrame) and "column" in TRANSFORMS and len(value.columns):
-        if cls.accepts(value.iloc[:, 0]):
-            reason += f"; add {TRANSFORMS['column'].label} first"
+    first = _first_column(value)
+    if first is not None and "column" in TRANSFORMS and cls.accepts(first):
+        reason += f"; add {TRANSFORMS['column'].label} first"
     return reason
+
+
+def _first_column(value: t.Any) -> pd.Series | None:
+    """Return a table's first column, an empty stand-in of its type for a Queryable."""
+    if isinstance(value, pd.DataFrame):
+        return value.iloc[:, 0] if len(value.columns) else None
+    if _is_lazy_table(value):
+        meta = next(iter(as_queryable(value).schema().values()), None)
+        if meta is None:
+            return None
+        return pd.Series(dtype=float if _is_numeric(meta) else object)
+    return None
 
 
 def step_detail(step: Transform) -> str:
@@ -230,7 +264,7 @@ def missing_argument(step: Transform, value: t.Any) -> str | None:
     if "column" in step.arguments() and not step.column:
         if step.op == "column":
             return "Choose a column to apply this step."
-        if isinstance(value, pd.DataFrame):
+        if isinstance(value, pd.DataFrame) or _is_lazy_table(value):
             return "Choose a column to apply this step."
     return None
 
@@ -248,10 +282,13 @@ class StepCheck:
 
 
 def _column_error(step: Transform, value: t.Any) -> tuple[str, str | None] | None:
-    if "column" not in step.arguments() or not isinstance(value, pd.DataFrame):
+    if "column" not in step.arguments():
+        return None
+    columns = _table_columns(value)
+    if columns is None:
         return None
     column = step.column
-    names = [str(c) for c in value.columns]
+    names = list(columns)
     if not column or column in names:
         return None
     closest = difflib.get_close_matches(column, names, n=1, cutoff=0.5)
@@ -300,9 +337,24 @@ def _value_text(value: t.Any) -> str:
     return str(value)
 
 
-def _coerce(text: str, series: pd.Series | None) -> t.Any:
+def _column_of(value: t.Any, name: str | None) -> pd.Series | ColumnMeta | None:
+    """Return the column *name* of a table, as a Queryable's schema entry when it is one."""
+    if isinstance(value, pd.DataFrame):
+        return value[name] if name in value else None
+    if name and _is_lazy_table(value):
+        return as_queryable(value).schema().get(name)
+    return None
+
+
+def _is_numeric(column: pd.Series | ColumnMeta | None) -> bool:
+    if isinstance(column, ColumnMeta):
+        return column.kind in ("integer", "number")
+    return column is not None and pd.api.types.is_numeric_dtype(column)
+
+
+def _coerce(text: str, column: pd.Series | ColumnMeta | None) -> t.Any:
     """Read a typed value as a number when it filters a numeric column."""
-    if series is None or not pd.api.types.is_numeric_dtype(series):
+    if not _is_numeric(column):
         return text
     try:
         number = float(text)
@@ -311,13 +363,13 @@ def _coerce(text: str, series: pd.Series | None) -> t.Any:
     return int(number) if number.is_integer() else number
 
 
-def _filter_value(text: str, comparison: str, series: pd.Series | None) -> t.Any:
+def _filter_value(text: str, comparison: str, column: pd.Series | ColumnMeta | None) -> t.Any:
     if comparison == "in":
-        return [_coerce(item.strip(), series) for item in text.split(",") if item.strip()] or None
-    return _coerce(text, series) if text.strip() else None
+        return [_coerce(item.strip(), column) for item in text.split(",") if item.strip()] or None
+    return _coerce(text, column) if text.strip() else None
 
 
-def _caption(text: str, **kwargs) -> pmui.Typography:
+def _caption(text: str, **kwargs) -> pn.ui.Typography:
     kwargs.setdefault("sx", {"color": "text.secondary"})
     return text_typography(text, variant="caption", **kwargs)
 
@@ -344,6 +396,9 @@ class TransformEditor(Viewer):
         self._owner = owner
         self._edge_id = edge_id
         self._steps: list[Transform] = []
+        # The leading ``as`` step of an edge from a former output's form, kept
+        # but not shown; steps the user adds replace it, as they take a table.
+        self._form: list[dict[str, t.Any]] = []
         # Steps shown expanded, by identity, so expansion follows a moved step.
         self._expanded: set[int] = set()
         self._rejection: str | None = None
@@ -371,9 +426,14 @@ class TransformEditor(Viewer):
     # Loading
     # ------------------------------------------------------------------
 
-    def _applied(self) -> list[dict[str, t.Any]]:
+    def _stored(self) -> list[dict[str, t.Any]]:
         key = self._key
         return (self._owner.graph.get_edge_transform(*key) if key else None) or []
+
+    def _applied(self) -> list[dict[str, t.Any]]:
+        """Return the edge's steps without the ``as`` step of a former form."""
+        stored = self._stored()
+        return stored[1:] if stored and stored[0].get("op") == "as" else stored
 
     @property
     def has_draft(self) -> bool:
@@ -388,6 +448,8 @@ class TransformEditor(Viewer):
     def reset(self):
         """Show the transform applied to the edge, dropping any draft."""
         self._loaded = True
+        stored = self._stored()
+        self._form = stored[:1] if stored and stored[0].get("op") == "as" else []
         self._base = self._applied()
         self._steps = parse_transform(self._base)
         self._expanded = set()
@@ -443,9 +505,27 @@ class TransformEditor(Viewer):
         return failed
 
     def _source_value(self):
+        if self._form and self._steps:
+            return self._table_input()
         key = self._key
         expr = self._owner.graph.get_edge_expression(*key, stage=0) if key else None
         return None if expr is None else expr.rx.value
+
+    def _table_input(self):
+        """Return the source's output as the table steps receive, None where it is none."""
+        key = self._key
+        if key is None:
+            return None
+        state = self._owner.graph.get_state(key[0])
+        value = getattr(state, key[1], None) if state is not None else None
+        port = self._owner._port_spec(key[0], key[1], output=True)
+        chain = table_conversion(port.type if port is not None else None, "Queryable")
+        if not chain or value is None or is_failure(value):
+            return value
+        try:
+            return convert_value(value, chain, self._owner._component_instances.get(key[0]))
+        except Exception:
+            return None
 
     def _target_title(self) -> str:
         key = self._key
@@ -488,26 +568,29 @@ class TransformEditor(Viewer):
             rows.append(
                 _caption(
                     f"Add a step to reshape the value before it reaches {self._target_title()}.",
-                    margin=(4, 0, 8, 0),
+                    margin=m(t=2, b=3),
                 )
             )
         if self.issue:
             rows.append(self._consequence(rejected=failed is None))
-        last = checks[-1].after if checks else value
+        if checks:
+            last = checks[-1].after
+        else:
+            last = self._table_input() if self._form else value
         rows += self._add_section(last, blocked=failed is not None)
         self._body[:] = rows
 
     @staticmethod
-    def _shape_line(text: str) -> pmui.Typography:
-        return text_typography(text, variant="caption", sx=_SHAPE_SX, margin=(0, 0, 0, 0))
+    def _shape_line(text: str) -> pn.ui.Typography:
+        return text_typography(text, variant="caption", sx=_SHAPE_SX, margin=0)
 
-    def _consequence(self, rejected: bool) -> pmui.Paper:
-        revert = pmui.Button(
+    def _consequence(self, rejected: bool) -> pn.ui.Paper:
+        revert = pn.ui.Button(
             label="Revert to the applied steps",
             variant="text",
             size="small",
             color="error",
-            margin=(4, 0, 0, 0),
+            margin=m(t=2),
             sx={"textTransform": "none", "px": 0},
         )
         revert.on_click(lambda _event: self.reset())
@@ -518,43 +601,43 @@ class TransformEditor(Viewer):
             _caption(
                 f"Not applied yet. {self._target_title()} keeps its last value until this "
                 "is fixed.",
-                margin=(2, 0, 0, 0),
+                margin=m(t=1),
                 sx={"color": "error.main"},
             )
         )
-        return pmui.Paper(
+        return pn.ui.Paper(
             *lines,
             revert,
-            variant="outlined",
+            elevation=0,
             sizing_mode="stretch_width",
-            margin=(8, 0, 0, 0),
-            sx={"p": 1, "borderColor": "error.main"},
+            margin=m(t=3),
+            sx={**notice_sx("error"), "p": px(3)},
         )
 
     def _badge(self, index: int, error: bool) -> pn.pane.HTML:
         css = "fd-step-badge fd-error" if error else "fd-step-badge"
-        return pn.pane.HTML(
+        return AssetHTML(
             f'<div class="{css}">{index + 1}</div>',
             width=22,
             height=22,
-            margin=(5, 8, 0, 0),
-            stylesheets=[_BADGE_CSS],
+            margin=m(t=2, r=3),
+            stylesheets=[AssetSheet("transform-step")],
         )
 
-    def _step_card(self, index: int, step: Transform, check: StepCheck) -> pmui.Paper:
+    def _step_card(self, index: int, step: Transform, check: StepCheck) -> pn.ui.Paper:
         expanded = id(step) in self._expanded
         detail = step_detail(step)
-        title = pmui.Typography(
+        title = pn.ui.Typography(
             f"**{escape_markdown(step.label)}** {escape_markdown(detail)}".rstrip(),
             disable_math=True,
             variant="body2",
-            margin=(6, 4, 0, 0),
+            margin=m(t=2, r=2),
             sizing_mode="stretch_width",
             sx={"overflowWrap": "anywhere"},
         )
 
         def button(icon, description, action, disabled=False):
-            widget = pmui.IconButton(
+            widget = pn.ui.IconButton(
                 icon=icon, description=description, size="small", margin=0, disabled=disabled
             )
             widget.on_click(lambda _event: action())
@@ -590,34 +673,37 @@ class TransformEditor(Viewer):
                     check.error
                     + (f" Did you mean {check.suggestion}?" if check.suggestion else ""),
                     variant="body2",
-                    margin=(4, 0, 0, 0),
+                    margin=m(t=2),
                     sx={"color": "error.main"},
                 )
             )
             if check.suggestion:
-                use = pmui.Button(
+                use = pn.ui.Button(
                     label=f"Use {check.suggestion}",
                     variant="outlined",
                     size="small",
                     color="error",
-                    margin=(6, 0, 2, 0),
+                    margin=m(t=3, b=1),
                     sx={"textTransform": "none"},
                 )
                 use.on_click(lambda _event: self._set_argument(index, "column", check.suggestion))
                 content.append(use)
         elif check.missing:
-            content.append(_caption(check.missing, margin=(4, 0, 0, 0)))
-        return pmui.Paper(
+            content.append(_caption(check.missing, margin=m(t=2)))
+        return pn.ui.Paper(
             *content,
             variant="outlined",
             sizing_mode="stretch_width",
-            margin=(2, 0),
+            margin=m(y=1),
             sx={
-                "px": 1,
-                "py": 0.5,
+                "px": px(3),
+                "py": px(2),
+                "bgcolor": SURFACE_CARD,
+                "borderRadius": 2,
                 "borderColor": "error.main" if check.error else "divider",
                 "borderWidth": 2 if check.error else 1,
             },
+            css_classes=["fd-transform-step"],
         )
 
     def _argument_widget(self, index: int, step: Transform, name: str, value):
@@ -630,68 +716,74 @@ class TransformEditor(Viewer):
             "sizing_mode": "stretch_width",
             "margin": (4, 0),
         }
-        if name == "column":
-            if not isinstance(value, pd.DataFrame):
+        if name in ("column", "by"):
+            dtypes = _table_columns(value)
+            if dtypes is None:
                 return None
-            names = [str(column) for column in value.columns]
+            names = list(dtypes)
             if current and current not in names:
                 names.append(current)
             # An explicit empty choice, as a select would otherwise show the
             # first column although none is chosen yet.
             empty = None if parameter.allow_None else ""
-            options = {_CHOOSE: empty, **{name: name for name in names}}
-            widget = pmui.Select(options=options, value=current or empty, **common)
+            options = {_CHOOSE: empty, **{column_label(n, dtypes.get(n)): n for n in names}}
+            widget = pn.ui.Select(
+                options=options,
+                value=current or empty,
+                stylesheets=[stylesheet("column-icon")],
+                **common,
+            )
         elif isinstance(step, Filter) and name == "value":
-            widget = pmui.TextInput(
+            widget = pn.ui.TextInput(
                 value=_value_text(current),
                 placeholder="comma separated" if step.comparison == "in" else "",
                 **common,
             )
         elif isinstance(parameter, param.Selector):
-            widget = pmui.Select(options=list(parameter.objects), value=current, **common)
+            widget = pn.ui.Select(options=list(parameter.objects), value=current, **common)
         elif isinstance(parameter, param.Boolean):
-            widget = pmui.Switch(value=current, label=label, margin=(4, 0))
+            widget = pn.ui.Switch(value=current, label=label, margin=m(y=2))
         elif isinstance(parameter, param.Integer):
             start = (parameter.bounds or (None, None))[0]
-            widget = pmui.IntInput(value=current, start=start, **common)
+            widget = pn.ui.IntInput(value=current, start=start, **common)
         else:
-            widget = pmui.TextInput(value=_value_text(current), **common)
+            widget = pn.ui.TextInput(value=_value_text(current), **common)
         widget.param.watch(lambda event: self._set_argument(index, name, event.new), "value")
         return widget
 
     def _add_section(self, value, blocked: bool) -> list[t.Any]:
         """Build the Add step button and, while it is open, every step with what it needs."""
-        add = pmui.Button(
+        add = pn.ui.Button(
             label="Add step",
             icon="add",
             variant="outlined",
             size="small",
             disabled=blocked,
-            margin=(12, 0, 0, 0),
+            margin=m(t=4),
             sx={"textTransform": "none"},
         )
         add.on_click(lambda _event: self._toggle_adding())
         objects: list[t.Any] = [add]
         if blocked:
-            objects.append(_caption("Fix the flagged step to add more.", margin=(4, 0, 0, 0)))
+            objects.append(_caption("Fix the flagged step to add more.", margin=m(t=2)))
         elif self._adding:
             objects.append(self._operations(value))
         return objects
 
-    def _operations(self, value) -> pmui.Paper:
+    def _operations(self, value) -> pn.ui.Paper:
         items = []
         for cls in TRANSFORMS.values():
             reason = needs(cls, value)
             doc = (cls.__doc__ or "").strip().splitlines()
             description = _DESCRIPTIONS.get(cls.op) or (doc[0].rstrip(".") if doc else "")
-            option = pmui.Button(
+            option = pn.ui.Button(
                 label=cls.label or cls.op,
                 icon=_ICONS.get(cls.op, "tune"),
                 variant="text",
                 size="small",
                 disabled=reason is not None,
                 sizing_mode="stretch_width",
-                margin=(4, 0, 0, 0),
+                margin=m(t=2),
                 sx={"justifyContent": "flex-start", "textTransform": "none"},
             )
             option.on_click(lambda _event, op=cls.op: self._add(op))
@@ -699,16 +791,23 @@ class TransformEditor(Viewer):
                 option,
                 _caption(
                     reason or description,
-                    margin=(0, 0, 4, 34),
+                    margin=m(b=2, l=6),
                     sx={"color": "text.disabled" if reason else "text.secondary"},
                 ),
             ]
-        return pmui.Paper(
+        # In the flow of the inspector, so outlined rather than raised.
+        return pn.ui.Paper(
             *items,
-            elevation=3,
+            variant="outlined",
             sizing_mode="stretch_width",
-            margin=(4, 0, 0, 0),
-            sx={"py": 0.5, "px": 1},
+            margin=m(t=2),
+            sx={
+                "py": px(2),
+                "px": px(3),
+                "bgcolor": SURFACE_CARD,
+                "borderRadius": 2,
+            },
+            css_classes=["fd-transform-operations"],
         )
 
     # ------------------------------------------------------------------
@@ -748,19 +847,16 @@ class TransformEditor(Viewer):
     def _set_argument(self, index: int, name: str, new):
         step = self._steps[index]
         value = check_steps(self._steps, self._source_value())[index].before
-        series = None
-        if isinstance(step, Filter) and isinstance(value, pd.DataFrame) and step.column in value:
-            series = value[step.column]
+        column = _column_of(value, step.column) if isinstance(step, Filter) else None
         try:
             if isinstance(step, Filter) and name == "value":
-                new = _filter_value(new, step.comparison, series)
+                new = _filter_value(new, step.comparison, column)
             elif isinstance(step, Filter) and name == "comparison":
-                step.value = _filter_value(_value_text(step.value), new, series)
-            elif isinstance(step, Filter) and name == "column" and isinstance(value, pd.DataFrame):
-                if new in value and step.value is not None:
-                    step.value = _filter_value(
-                        _value_text(step.value), step.comparison, value[new]
-                    )
+                step.value = _filter_value(_value_text(step.value), new, column)
+            elif isinstance(step, Filter) and name == "column":
+                picked = _column_of(value, new)
+                if picked is not None and step.value is not None:
+                    step.value = _filter_value(_value_text(step.value), step.comparison, picked)
             setattr(step, name, new)
         except Exception as exc:
             self._rejection = f"{step.label}: {error_text(exc)}"
@@ -779,8 +875,9 @@ class TransformEditor(Viewer):
             steps = [
                 s.to_dict() for s, c in zip(self._steps, checks, strict=True) if not c.missing
             ]
-            if steps != self._applied():
-                result = self._owner.set_edge_transform(*key, steps)
+            stored = steps or self._form
+            if stored != self._stored():
+                result = self._owner.set_edge_transform(*key, stored)
                 if result is not True:
                     self._rejection = self._explain(checks)
             if self._rejection is None and len(steps) == len(self._steps):

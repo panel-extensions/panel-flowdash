@@ -1,0 +1,1 @@
+:host { --pmui-paper: var(--fd-frame-surface, var(--mui-palette-background-paper, #fff)); }

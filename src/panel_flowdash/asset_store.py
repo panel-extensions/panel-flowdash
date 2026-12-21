@@ -5,6 +5,7 @@ from __future__ import annotations
 import collections
 import copy
 import functools
+import hashlib
 import inspect
 import json
 import logging
@@ -17,26 +18,23 @@ import time
 import uuid
 import weakref
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from panel_flowdash._deprecated import (
-    add_legacy_methods,
-    module_getattr,
-    old_names,
-    renamed_kwarg,
-    warn_renamed,
-)
+from panel_flowdash._deprecated import warn_deprecated
 from panel_flowdash.auth import Identity, Permission, can_administer, can_edit, is_authorized
-from panel_flowdash.global_filters import decode_filters
+from panel_flowdash.global_filters import check_selections, decode_filters
 from panel_flowdash.groups import DashboardGroup, decode_groups
 from panel_flowdash.parameters import DashboardParameter, decode_parameters
 from panel_flowdash.report import decode_report
-from panel_flowdash.turns import AssetTurn, decode_turns
+from panel_flowdash.turns import AssetTurn, _clone_turn, decode_turns
+
+if TYPE_CHECKING:
+    from panel_flowdash.component_spec import ComponentSpec
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +63,7 @@ MODEL_VERSION = 4
 MALFORMED_ERRORS = (KeyError, TypeError, ValueError, AttributeError, RecursionError)
 
 
-def decode_settings(value: Any) -> dict[str, Any]:
+def decode_settings(value: Any, *, _copy: bool = True) -> dict[str, Any]:
     """Return a private copy of stored dashboard settings, which may be missing (None).
 
     Raises TypeError unless they are a mapping with string keys. Settings are
@@ -76,13 +74,18 @@ def decode_settings(value: Any) -> dict[str, Any]:
         return {}
     if not isinstance(value, dict) or not all(isinstance(key, str) for key in value):
         raise TypeError(f"settings must be a mapping, not {type(value).__name__}")
-    return copy.deepcopy(value)
+    if not value:
+        return {}
+    return copy.deepcopy(value) if _copy else value
 
 
 DASHBOARD_KIND = "dashboard"
 CHAT_KIND = "chat"
 REPORT_KIND = "report"
 KINDS = (DASHBOARD_KIND, CHAT_KIND, REPORT_KIND)
+
+#: The largest dashboard file, a JSON export or the YAML format, an import reads.
+MAX_DASHBOARD_FILE_BYTES = 10_000_000
 
 
 def blank_report() -> dict[str, Any]:
@@ -167,12 +170,6 @@ class AssetConflictError(AssetStoreError):
         self.current = current
         super().__init__("This dashboard was changed in another session since you opened it.")
 
-    @property
-    def dashboard_id(self) -> str:
-        """Deprecated alias of :attr:`asset_id`."""
-        warn_renamed("AssetConflictError.dashboard_id", "asset_id")
-        return self.asset_id
-
 
 def check_revision(dashboard: AssetModel, stored: int | None) -> int:
     """Return the revision to store *dashboard* at, given the *stored* one.
@@ -188,6 +185,101 @@ def check_revision(dashboard: AssetModel, stored: int | None) -> int:
     return max(stored or 0, expected or 0) + 1
 
 
+def normalize_description(value: Any) -> str:
+    """Normalize a node description to a single stripped line, or ``""``."""
+    if not isinstance(value, str):
+        return ""
+    return " ".join(value.splitlines()).strip()
+
+
+def decode_output_schema(value: Any) -> dict[str, list[dict[str, str]]]:
+    """Return a clean copy of a stored ``{port: [{"name", "type"}]}`` schema mapping."""
+    if not isinstance(value, dict):
+        return {}
+    out: dict[str, list[dict[str, str]]] = {}
+    for port, cols in value.items():
+        if not isinstance(port, str) or not isinstance(cols, list):
+            continue
+        parsed = [
+            {"name": col["name"], "type": col["type"]}
+            for col in cols
+            if isinstance(col, dict)
+            and isinstance(col.get("name"), str)
+            and isinstance(col.get("type"), str)
+        ]
+        if parsed:
+            out[port] = parsed
+    return out
+
+
+def extract_frame_schema(value: Any) -> list[dict[str, str]] | None:
+    """Extract ``[{"name": ..., "type": ...}]`` from a dataframe-like *value*, or None.
+
+    Uses ``narwhals`` when available (supporting pandas, polars, pyarrow, duckdb
+    and lazy frames without collecting data), falling back to ``pandas`` dtypes.
+    Returns None for non-dataframe values or frames with no columns.
+    """
+    if value is None or isinstance(
+        value, (str, bytes, bytearray, int, float, bool, dict, list, tuple, set, frozenset)
+    ):
+        return None
+    try:
+        import narwhals as nw
+    except ImportError:
+        nw = None
+    if nw is not None:
+        try:
+            wrapped = nw.from_native(value, pass_through=True)
+            if isinstance(wrapped, (nw.DataFrame, nw.LazyFrame)):
+                schema = (
+                    wrapped.collect_schema()
+                    if hasattr(wrapped, "collect_schema")
+                    else wrapped.schema
+                )
+                cols = [{"name": str(col), "type": str(dtype)} for col, dtype in schema.items()]
+                return cols or None
+        except Exception:
+            pass
+    try:
+        import pandas as pd
+    except ImportError:
+        pd = None
+    if pd is not None and isinstance(value, pd.DataFrame):
+        cols = [{"name": str(col), "type": str(dtype)} for col, dtype in value.dtypes.items()]
+        return cols or None
+    return None
+
+
+#: Fixed namespace for deriving deterministic node uids when loading nodes saved
+#: without one: ``uuid5(NODE_UID_NAMESPACE, f"{asset_id}\0{instance_id}")``.
+NODE_UID_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://panel-flowdash.holoviz.org/node-uid")
+
+
+def default_node_uid(asset_id: str, instance_id: str) -> str:
+    """Return the deterministic fallback uid for *instance_id* inside *asset_id*."""
+    return str(uuid.uuid5(NODE_UID_NAMESPACE, f"{asset_id}\x00{instance_id}"))
+
+
+def new_node_uid() -> str:
+    """Return a fresh globally unique node uid (UUIDv4)."""
+    return str(uuid.uuid4())
+
+
+def _decode_copied_from(value: Any) -> dict[str, str] | None:
+    """Return a validated ``{"asset": ..., "uid": ...}`` copy-provenance dict, or None."""
+    if value is None:
+        return None
+    if (
+        isinstance(value, dict)
+        and isinstance(value.get("asset"), str)
+        and value["asset"]
+        and isinstance(value.get("uid"), str)
+        and value["uid"]
+    ):
+        return {"asset": value["asset"], "uid": value["uid"]}
+    return None
+
+
 @dataclass
 class AssetItem:
     """A component instance on the dashboard.
@@ -196,6 +288,11 @@ class AssetItem:
     Grid layout (widths, heights, visibility) lives in AssetModel.tile_layout.
     origin is the id of the turn that created the item, see AssetModel.turns.
     inputs holds literal values of unconnected inputs, by port; a connection wins over them.
+    description is an optional one-line description of what the node computes or shows.
+    output_schema caches ``{port: [{"name", "type"}]}`` for dataframe-like outputs after a run.
+    uid is a globally unique, stable id per node (uuid4 for new nodes, deterministic
+    uuid5 on load for nodes persisted without one).
+    copied_from records ``{"asset": asset_id, "uid": uid}`` when copied from another node.
     """
 
     instance_id: str
@@ -207,15 +304,23 @@ class AssetItem:
     inputs: dict[str, Any] = field(default_factory=dict)
     preview_output: str | None = None
     collapsed: bool = False
+    description: str = ""
+    output_schema: dict[str, list[dict[str, str]]] = field(default_factory=dict)
+    uid: str = field(default_factory=new_node_uid)
+    copied_from: dict[str, str] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        data = {
+        data: dict[str, Any] = {
             "instance_id": self.instance_id,
             "component_id": self.component_id,
             "x": self.x,
             "y": self.y,
             "config": self.config,
         }
+        if self.uid:
+            data["uid"] = self.uid
+        if self.copied_from is not None:
+            data["copied_from"] = copy.deepcopy(self.copied_from)
         if self.origin is not None:
             data["origin"] = self.origin
         if self.inputs:
@@ -224,10 +329,16 @@ class AssetItem:
             data["preview_output"] = self.preview_output
         if self.collapsed:
             data["collapsed"] = True
+        if self.description:
+            data["description"] = self.description
+        if self.output_schema:
+            data["output_schema"] = copy.deepcopy(self.output_schema)
         return data
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> AssetItem:
+    def from_dict(
+        cls, data: dict[str, Any], *, asset_id: str | None = None, _copy: bool = True
+    ) -> AssetItem:
         origin = data.get("origin")
         inputs = data.get("inputs")
         if inputs is not None and (
@@ -236,18 +347,30 @@ class AssetItem:
             raise TypeError(f"inputs must be a mapping, not {type(inputs).__name__}")
         preview_output = data.get("preview_output")
         collapsed = data.get("collapsed", False)
+        instance_id = data["instance_id"]
+        raw_uid = data.get("uid")
+        if isinstance(raw_uid, str) and raw_uid:
+            uid = raw_uid
+        elif asset_id is not None:
+            uid = default_node_uid(asset_id, instance_id)
+        else:
+            uid = new_node_uid()
         return cls(
-            instance_id=data["instance_id"],
+            instance_id=instance_id,
             component_id=data["component_id"],
             x=data.get("x", 0),
             y=data.get("y", 0),
             config=data.get("config", {}),
             origin=origin if isinstance(origin, str) else None,
-            inputs=copy.deepcopy(inputs or {}),
+            inputs=(copy.deepcopy(inputs) if _copy else inputs) if inputs else {},
             preview_output=(
                 preview_output if isinstance(preview_output, str) and preview_output else None
             ),
             collapsed=collapsed if isinstance(collapsed, bool) else False,
+            description=normalize_description(data.get("description")),
+            output_schema=decode_output_schema(data.get("output_schema")),
+            uid=uid,
+            copied_from=_decode_copied_from(data.get("copied_from")),
         )
 
 
@@ -273,14 +396,36 @@ class AssetEdge:
         return data
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> AssetEdge:
+    def from_dict(cls, data: dict[str, Any], *, _copy: bool = True) -> AssetEdge:
+        transform = data.get("transform")
         return cls(
             source=data["source"],
             source_port=data["source_port"],
             target=data["target"],
             target_port=data["target_port"],
-            transform=copy.deepcopy(data.get("transform") or []),
+            transform=(copy.deepcopy(transform) if _copy else transform) if transform else [],
         )
+
+
+def legacy_selection_edge(
+    target: ComponentSpec | str | None, source_port: str | None, target_port: str | None
+) -> bool:
+    """Identify saved view links now supplied by the default selection group."""
+    if source_port != "selection" or target_port != "filter_selection":
+        return False
+    if isinstance(target, str):
+        # AssetModel has no registry. Leave custom components for the editor to resolve.
+        return target in (
+            "Views/VegaLite",
+            "Views/Table",
+            "Views/Grid",
+            "Views/DeckGL",
+            "Views/Perspective",
+        )
+    if target is None or "view" not in target.tags:
+        return False
+    port = target.resolve_name(target_port)
+    return not any(p.name == port for p in target.inputs)
 
 
 @dataclass
@@ -317,6 +462,9 @@ class AssetModel:
     filters: list[dict[str, Any]] = field(default_factory=list)
     # Bumped by the store on every save; None saves without a conflict check.
     revision: int | None = None
+    # When the store first created the dashboard (UTC), filled in by the store
+    # on load. Not part of the dashboard's content, so not serialized or compared.
+    created_at: datetime | None = field(default=None, compare=False)
     # When the store last wrote the dashboard (UTC), filled in by the store on
     # load. Not part of the dashboard's content, so not serialized or compared.
     updated_at: datetime | None = field(default=None, compare=False)
@@ -327,22 +475,161 @@ class AssetModel:
     # The asset this one was made from, e.g. the dashboard a standalone report
     # was cloned from; a link back only, nothing is shared with it.
     source: str | None = None
+    selections: list[dict[str, Any]] = field(default_factory=list)
+    # Store-only identity and optimistic checks, never part of a portable graph.
+    _creation_id: str | None = field(default=None, compare=False, repr=False)
+    _expected_metadata: tuple | None = field(default=None, compare=False, repr=False)
+
+    def _metadata(self):
+        return self.user_id, self.title, self.permission, self._creation_id
+
+    def _check_metadata(self, metadata):
+        if self._expected_metadata is not None and self._expected_metadata != (metadata or ()):
+            raise AssetConflictError(self.asset_id, self.revision, self.revision)
+
+    def __post_init__(self) -> None:  # noqa: D105
+        if any(edge.target_port == "filter_selection" for edge in self.edges):
+            components = {item.instance_id: item.component_id for item in self.items}
+            self.edges = [
+                edge
+                for edge in self.edges
+                if not legacy_selection_edge(
+                    components.get(edge.target, ""), edge.source_port, edge.target_port
+                )
+            ]
+        for item in self.items:
+            if not item.uid:
+                item.uid = default_node_uid(self.asset_id, item.instance_id)
 
     @property
     def dashboard_id(self) -> str:
         """Deprecated alias of :attr:`asset_id`."""
-        warn_renamed("AssetModel.dashboard_id", "asset_id")
+        warn_deprecated("AssetModel.dashboard_id", "asset_id")
         return self.asset_id
-
-    @dashboard_id.setter
-    def dashboard_id(self, value: str) -> None:
-        warn_renamed("AssetModel.dashboard_id", "asset_id")
-        self.asset_id = value
 
     @property
     def owner(self) -> str:
         """The owner principal: the creating user, unless an admin gave it to someone else."""
         return self.user_id
+
+    def protected_turns(self) -> list[AssetTurn]:
+        """Return chat markers in stored order, including ones no host recognizes."""
+        if self.kind != CHAT_KIND:
+            return []
+        return [turn for turn in self.turns if turn.protected is not None]
+
+    def nodes(self) -> list[AssetItem]:
+        """Return a shallow list of this model's nodes, in stored order."""
+        return list(self.items)
+
+    def node(self, instance_id: str) -> AssetItem | None:
+        """Return the node with *instance_id*, or None if it is not present."""
+        return next((item for item in self.items if item.instance_id == instance_id), None)
+
+    def node_by_uid(self, uid: str) -> AssetItem | None:
+        """Return the node with globally unique *uid*, or None if it is not present."""
+        return next((item for item in self.items if item.uid == uid), None)
+
+    def all_edges(self) -> list[AssetEdge]:
+        """Return a shallow list of this model's edges, in stored order."""
+        return list(self.edges)
+
+    def edges_into(self, instance_id: str) -> list[AssetEdge]:
+        """Return every edge whose target is *instance_id*, in stored order."""
+        return [edge for edge in self.edges if edge.target == instance_id]
+
+    def edges_from(self, instance_id: str) -> list[AssetEdge]:
+        """Return every edge whose source is *instance_id*, in stored order."""
+        return [edge for edge in self.edges if edge.source == instance_id]
+
+    def upstream(self, ids: str | Iterable[str]) -> set[str]:
+        """Return *ids* and every node of this model that feeds one of them, directly or not."""
+        sources: dict[str, set[str]] = {}
+        for edge in self.edges:
+            sources.setdefault(edge.target, set()).add(edge.source)
+        found = {ids} if isinstance(ids, str) else set(ids)
+        pending = list(found)
+        while pending:
+            for source in sources.get(pending.pop(), ()):
+                if source not in found:
+                    found.add(source)
+                    pending.append(source)
+        return found
+
+    def downstream(self, ids: str | Iterable[str]) -> set[str]:
+        """Return *ids* and every node of this model fed by them, directly or not."""
+        targets: dict[str, set[str]] = {}
+        for edge in self.edges:
+            targets.setdefault(edge.source, set()).add(edge.target)
+        found = {ids} if isinstance(ids, str) else set(ids)
+        pending = list(found)
+        while pending:
+            for target in targets.get(pending.pop(), ()):
+                if target not in found:
+                    found.add(target)
+                    pending.append(target)
+        return found
+
+    def add_node(self, item: AssetItem) -> AssetItem:
+        """Append *item* to this model's nodes, raising ValueError if its instance id already exists."""
+        if self.node(item.instance_id) is not None:
+            raise ValueError(
+                f"Node {item.instance_id!r} already exists in model {self.asset_id!r}."
+            )
+        if not item.uid:
+            item.uid = default_node_uid(self.asset_id, item.instance_id)
+        self.items.append(item)
+        return item
+
+    def remove_node(self, instance_id: str) -> AssetItem | None:
+        """Remove the node with *instance_id* and any edges touching it; return the item, or None."""
+        removed: AssetItem | None = None
+        kept: list[AssetItem] = []
+        for item in self.items:
+            if removed is None and item.instance_id == instance_id:
+                removed = item
+            else:
+                kept.append(item)
+        if removed is None:
+            return None
+        self.items = kept
+        if not any(item.instance_id == instance_id for item in kept):
+            self.edges = [
+                edge
+                for edge in self.edges
+                if edge.source != instance_id and edge.target != instance_id
+            ]
+        return removed
+
+    def replace_nodes(
+        self,
+        nodes: Iterable[AssetItem],
+        edges: Iterable[AssetEdge] | None = None,
+    ) -> None:
+        """Replace this model's nodes, and optionally its edges when *edges* is given."""
+        new_items = list(nodes)
+        for item in new_items:
+            if not item.uid:
+                item.uid = default_node_uid(self.asset_id, item.instance_id)
+        self.items = new_items
+        if edges is not None:
+            self.edges = list(edges)
+
+    def add_edge(self, edge: AssetEdge) -> AssetEdge:
+        """Append *edge* to this model's edges and return it."""
+        self.edges.append(edge)
+        return edge
+
+    def remove_edge(self, source: str, source_port: str, target: str, target_port: str) -> bool:
+        """Remove any edge matching *(source, source_port, target, target_port)*; return whether any was removed."""
+        before = len(self.edges)
+        self.edges = [
+            edge
+            for edge in self.edges
+            if (edge.source, edge.source_port, edge.target, edge.target_port)
+            != (source, source_port, target, target_port)
+        ]
+        return len(self.edges) < before
 
     def to_dict(self) -> dict[str, Any]:
         data = {
@@ -366,6 +653,8 @@ class AssetModel:
         # Left out without one, so dashboards without a report are written as before.
         if self.report is not None:
             data["report"] = copy.deepcopy(self.report)
+        if self.selections:
+            data["selections"] = copy.deepcopy(self.selections)
         if self.filters:
             data["filters"] = copy.deepcopy(self.filters)
         if self.kind != DASHBOARD_KIND:
@@ -377,6 +666,12 @@ class AssetModel:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> AssetModel:
         """Read a model from its dict, including one written before the rename with ``dashboard_id``."""
+        sections = {name: decode(data.get(name), False) for name, decode in _SECTIONS.items()}
+        return cls._from_dict(data, sections)
+
+    @classmethod
+    def _from_dict(cls, data: Mapping[str, Any], sections: Mapping[str, Any]) -> AssetModel:
+        """Read a model from its dict, with its optional *sections* already decoded."""
         if "asset_id" not in data and "dashboard_id" in data:
             data = {**data, "asset_id": data["dashboard_id"]}
         # These are compared and hashed by every access check, so a wrong type
@@ -389,36 +684,85 @@ class AssetModel:
             user_id=data["user_id"],
             title=data["title"],
             version=_migrated(data.get("version", 1)),
-            items=[AssetItem.from_dict(i) for i in data.get("items", [])],
+            items=[
+                AssetItem.from_dict(i, asset_id=data["asset_id"]) for i in data.get("items", [])
+            ],
             edges=[AssetEdge.from_dict(e) for e in data.get("edges", [])],
             tile_layout=data.get("tile_layout", []),
             breakpoints=data.get("breakpoints", []),
             responsive_layouts=data.get("responsive_layouts", {}),
             reference_width=data.get("reference_width"),
             permission=Permission.from_dict(data.get("permission")),
-            settings=decode_settings(data.get("settings")),
-            turns=decode_turns(data.get("turns")),
-            parameters=decode_parameters(data.get("parameters")),
-            groups=decode_groups(data.get("groups")),
-            report=decode_report(data.get("report")),
-            filters=decode_filters(data.get("filters")),
             revision=_decode_revision(data.get("revision")),
             kind=decode_kind(data.get("kind")),
             source=decode_source(data.get("source")),
+            **sections,
         )
 
 
-_dataclass_init = AssetModel.__init__
+#: The optional sections of a stored dashboard and how each is decoded. Damage
+#: to one drops just that section, with a warning, not the whole dashboard.
+_SECTIONS: dict[str, Callable[[Any, bool], Any]] = {
+    "settings": lambda value, fresh: decode_settings(value, _copy=not fresh),
+    "turns": lambda value, fresh: decode_turns(value),
+    "parameters": lambda value, fresh: decode_parameters(value, _copy=not fresh),
+    "groups": lambda value, fresh: decode_groups(value),
+    "report": lambda value, fresh: decode_report(value),
+    "filters": lambda value, fresh: decode_filters(value),
+    "selections": lambda value, fresh: check_selections(value),
+}
+OPTIONAL_SECTIONS = tuple(_SECTIONS)
+#: How SQLite stores each section's default value, which needs no parsing.
+_SECTION_DEFAULTS = {
+    "settings": "{}",
+    "turns": "[]",
+    "parameters": "{}",
+    "groups": "[]",
+    "report": "null",
+    "filters": "[]",
+    "selections": "[]",
+}
 
 
-def _init_asset_model(self: AssetModel, *args: Any, **kwargs: Any) -> None:
-    renamed_kwarg(kwargs, where="AssetModel")
-    _dataclass_init(self, *args, **kwargs)
+def decode_sections(
+    sections: Mapping[str, Any],
+    warn: Callable[[str, BaseException], None],
+    *,
+    fresh: bool = False,
+) -> dict[str, Any]:
+    """Decode a stored dashboard's optional *sections*, by name, leaving out malformed ones.
+
+    Each malformed section is reported as ``warn(name, exc)``. With *fresh*
+    the values were just parsed and nothing else holds them, so they are not
+    copied.
+    """
+    decoded = {}
+    for name, value in sections.items():
+        try:
+            decoded[name] = _SECTIONS[name](value, fresh)
+        except MALFORMED_ERRORS as exc:
+            warn(name, exc)
+    return decoded
 
 
-_init_asset_model.__doc__ = _dataclass_init.__doc__
-_init_asset_model.__signature__ = inspect.signature(_dataclass_init)  # type: ignore[attr-defined]
-AssetModel.__init__ = _init_asset_model  # type: ignore[method-assign]
+def decode_model(fields: Any, warn: Callable[[str, BaseException], None]) -> AssetModel:
+    """Read a model from its stored dict, dropping malformed optional sections.
+
+    Raises one of :data:`MALFORMED_ERRORS` when a required part is malformed.
+    Only once the rest of the model has decoded is each dropped section
+    reported as ``warn(name, exc)``, so a skipped dashboard is logged as
+    skipped rather than as missing a section.
+    """
+    if not isinstance(fields, dict):
+        raise TypeError("Expected a JSON object.")
+    optional = {name: fields[name] for name in OPTIONAL_SECTIONS if name in fields}
+    dropped: list[tuple[str, BaseException]] = []
+    model = AssetModel._from_dict(
+        fields, decode_sections(optional, lambda name, exc: dropped.append((name, exc)))
+    )
+    for name, exc in dropped:
+        warn(name, exc)
+    return model
 
 
 def _migrated(version: Any) -> int:
@@ -453,7 +797,13 @@ def _decode_revision(value: Any) -> int | None:
 
 
 #: The store methods that change what is derived from the stored assets, such as their lineage.
-CHANGING_METHODS = ("save_asset", "delete_asset", "rename_asset", "set_owner")
+CHANGING_METHODS = (
+    "save_asset",
+    "delete_asset",
+    "delete_asset_unless_discussed",
+    "rename_asset",
+    "set_owner",
+)
 
 
 #: How many recent changes a store remembers by asset id, so what is derived
@@ -462,11 +812,17 @@ _CHANGES_KEPT = 64
 _changes_lock = threading.Lock()
 
 
+def shared_store(store: BaseAssetStore) -> BaseAssetStore:
+    """Return the underlying store for caches shared by all session views."""
+    return getattr(store, "_shared_store", store)
+
+
 def changed(store: BaseAssetStore, asset_id: str | None = None) -> None:
     """Note that *store*'s assets changed, so what is derived from them is worked out again.
 
     With *asset_id*, only that asset changed; without it, any may have.
     """
+    store = shared_store(store)
     with _changes_lock:
         generation = getattr(store, "_lineage_generation", 0) + 1
         changes = getattr(store, "_lineage_changes", None)
@@ -482,6 +838,7 @@ def recent_changes(store: BaseAssetStore, since: int) -> tuple[int, set[str] | N
     The ids are None when a change named no asset or is too old to be
     remembered, so every asset has to be read again.
     """
+    store = shared_store(store)
     with _changes_lock:
         generation = getattr(store, "_lineage_generation", 0)
         changes = [
@@ -549,9 +906,8 @@ class BaseAssetStore(ABC):
     """
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
-        """Map a subclass's overrides of the pre-rename method names onto the new ones."""
+        """Track changes made by storage backends for the lineage index."""
         super().__init_subclass__(**kwargs)
-        add_legacy_methods(cls)
         for name in CHANGING_METHODS:
             if name in cls.__dict__:
                 setattr(cls, name, _noting_changes(cls.__dict__[name]))
@@ -576,6 +932,16 @@ class BaseAssetStore(ABC):
         """
         return not self.random_ids or _RANDOM_ID.fullmatch(asset_id) is None
 
+    def save_dashboard(self, dashboard: AssetModel) -> None:
+        """Use :meth:`save_asset` instead."""
+        warn_deprecated(f"{type(self).__name__}.save_dashboard", "save_asset")
+        self.save_asset(dashboard)
+
+    def delete_dashboard(self, user_id: str, asset_id: str) -> bool:
+        """Use :meth:`delete_asset` instead."""
+        warn_deprecated(f"{type(self).__name__}.delete_dashboard", "delete_asset")
+        return self.delete_asset(user_id, asset_id)
+
     @abstractmethod
     def save_asset(self, dashboard: AssetModel) -> None:
         """Insert or update a dashboard.
@@ -586,6 +952,10 @@ class BaseAssetStore(ABC):
         the stored revision. Renaming a dashboard or changing its permission
         does not change its revision.
         """
+
+    def _restore_metadata(self, model: AssetModel) -> None:
+        """Restore timestamps and legacy revision zero after a move, if supported."""
+        return None
 
     @abstractmethod
     def _load_any(self, asset_id: str) -> AssetModel | None:
@@ -598,6 +968,26 @@ class BaseAssetStore(ABC):
     @abstractmethod
     def delete_asset(self, user_id: str, asset_id: str) -> bool:
         """Delete a dashboard owned by *user_id*. Returns whether one was removed."""
+
+    def delete_asset_unless_discussed(
+        self, user_id: str, asset_id: str, expected_revision: int | None = None
+    ) -> bool:
+        """Delete a dashboard owned by *user_id* unless it has comment threads.
+
+        With *expected_revision*, a dashboard saved since is kept. Returns
+        whether one was removed. Stores that can check and delete
+        in one transaction override this, so a comment written meanwhile is
+        never deleted unseen.
+        """
+        with _memory_comments_lock:
+            document = self.load_comments(asset_id) or {}
+            if any(not c.get("thread") for c in document.get("comments") or []):
+                return False
+            if expected_revision is not None:
+                model = self._load_any(asset_id)
+                if model is None or model.revision != expected_revision:
+                    return False
+            return self.delete_asset(user_id, asset_id)
 
     @abstractmethod
     def rename_asset(self, user_id: str, asset_id: str, new_title: str) -> bool:
@@ -785,8 +1175,9 @@ class BaseAssetStore(ABC):
         """
         owned: list[AssetModel] = []
         shared: list[AssetModel] = []
+        user_names = identity.user_names
         for model in self.all_assets(kind):
-            if model.owner in identity.user_names:
+            if model.owner in user_names:
                 owned.append(model)
             elif may_view(model, identity, default_allow=default_allow):
                 shared.append(model)
@@ -828,14 +1219,23 @@ class BaseAssetStore(ABC):
         """
         model = self._load_any(ref)
         if model is not None:
-            return model
-        match = self._pick_titled(
-            [m for m in self.all_assets(DASHBOARD_KIND) if m.title == ref],
-            identity,
-            default_allow,
-        )
+            return self._viewable(model, identity, default_allow)
+        match = self._pick_titled(self._titled(ref), identity, default_allow)
         # Listings may hand out shared, cached models; return a private copy.
         return None if match is None else self._load_any(match.asset_id)
+
+    @staticmethod
+    def _viewable(
+        model: AssetModel, identity: Identity | None, default_allow: bool
+    ) -> AssetModel | None:
+        """Return *model* if *identity* may open it or none is given (trusted code), else None."""
+        if identity is None or may_view(model, identity, default_allow=default_allow):
+            return model
+        return None
+
+    def _titled(self, title: str) -> list[AssetModel]:
+        """Return all candidates so ambiguity can be checked across stores."""
+        return [m for m in self.all_assets(DASHBOARD_KIND) if m.title == title]
 
     @staticmethod
     def _pick_titled(
@@ -944,18 +1344,38 @@ class MemoryAssetStore(BaseAssetStore):
     def save_asset(self, dashboard: AssetModel) -> None:
         with self._lock:
             stored = self._dashboards.get(dashboard.asset_id)
+            dashboard._check_metadata(stored._metadata() if stored else None)
             revision = check_revision(dashboard, None if stored is None else stored.revision)
-            self._dashboards[dashboard.asset_id] = copy.deepcopy(dashboard)
+            saved = copy.deepcopy(dashboard)
+            saved._expected_metadata = None
+            for item in saved.items:
+                if not item.uid:
+                    item.uid = default_node_uid(saved.asset_id, item.instance_id)
+            now = datetime.now(UTC)
+            self._dashboards[dashboard.asset_id] = saved
             self._dashboards[dashboard.asset_id].revision = revision
             if stored is not None:
-                # Like the SQLite store, saving keeps the owner; only set_owner changes it.
+                # Like the SQLite store, saving keeps the owner and creation time.
                 self._dashboards[dashboard.asset_id].user_id = stored.user_id
-            self._dashboards[dashboard.asset_id].updated_at = datetime.now(UTC)
+                self._dashboards[dashboard.asset_id].created_at = stored.created_at
+            elif self._dashboards[dashboard.asset_id].created_at is None:
+                self._dashboards[dashboard.asset_id].created_at = now
+            self._dashboards[dashboard.asset_id].updated_at = now
             # Re-inserting moves the dashboard to the front of the recency order.
             if dashboard.asset_id in self._order:
                 self._order.remove(dashboard.asset_id)
             self._order.insert(0, dashboard.asset_id)
+            created_at = self._dashboards[dashboard.asset_id].created_at
         dashboard.revision = revision
+        if dashboard.created_at is None:
+            dashboard.created_at = created_at
+
+    def _restore_metadata(self, model: AssetModel) -> None:
+        with self._lock:
+            saved = self._dashboards[model.asset_id]
+            saved.revision = model.revision
+            saved.created_at = model.created_at or saved.created_at
+            saved.updated_at = model.updated_at or saved.updated_at
 
     def _load_any(self, asset_id: str) -> AssetModel | None:
         model = self._dashboards.get(asset_id)
@@ -1128,6 +1548,116 @@ def _close_all(connections: list[_OpenConnection], lock: threading.Lock) -> None
         connections.clear()
 
 
+_ROW_CACHE_MAX = 512
+_ROW_CACHE_MAX_BYTES = 8 * 1024 * 1024
+_EMPTY_PERMISSION = Permission()
+
+
+def _row_fingerprint(row: sqlite3.Row) -> tuple[bytes, int]:
+    """Return a 16-byte row digest and summed raw byte length for cache validation."""
+    hasher = hashlib.blake2b(digest_size=16)
+    raw_bytes = 0
+    for val in row:
+        if type(val) is str:
+            encoded = val.encode("utf-8", "surrogatepass")
+            raw_bytes += len(encoded)
+            hasher.update(b"s")
+            hasher.update(len(encoded).to_bytes(8, "little"))
+            hasher.update(encoded)
+        elif val is None:
+            hasher.update(b"n")
+        elif type(val) is bytes:
+            raw_bytes += len(val)
+            hasher.update(b"b")
+            hasher.update(len(val).to_bytes(8, "little"))
+            hasher.update(val)
+        else:
+            encoded = str(val).encode("utf-8")
+            raw_bytes += len(encoded)
+            hasher.update(b"o")
+            hasher.update(len(encoded).to_bytes(8, "little"))
+            hasher.update(encoded)
+    return hasher.digest(), raw_bytes
+
+
+def _clone_json(value: Any) -> Any:
+    """Copy a JSON-decoded dict/list tree without copy.deepcopy memo overhead."""
+    kind = type(value)
+    if kind is dict:
+        return {k: (_clone_json(v) if type(v) in (dict, list) else v) for k, v in value.items()}
+    if kind is list:
+        return [_clone_json(v) if type(v) in (dict, list) else v for v in value]
+    return value
+
+
+def _clone_item(item: AssetItem) -> AssetItem:
+    cloned = AssetItem.__new__(AssetItem)
+    d = item.__dict__.copy()
+    cfg = d["config"]
+    d["config"] = _clone_json(cfg) if cfg else ({} if type(cfg) is dict else cfg)
+    inp = d["inputs"]
+    d["inputs"] = _clone_json(inp) if inp else {}
+    cf = d["copied_from"]
+    if cf is not None:
+        d["copied_from"] = cf.copy()
+    schema = d["output_schema"]
+    d["output_schema"] = _clone_json(schema) if schema else {}
+    cloned.__dict__ = d
+    return cloned
+
+
+def _clone_edge(edge: AssetEdge) -> AssetEdge:
+    cloned = AssetEdge.__new__(AssetEdge)
+    d = edge.__dict__.copy()
+    tr = d["transform"]
+    d["transform"] = _clone_json(tr) if tr else ([] if type(tr) is list else tr)
+    cloned.__dict__ = d
+    return cloned
+
+
+def _clone_parameter(param: DashboardParameter) -> DashboardParameter:
+    cloned = DashboardParameter.__new__(DashboardParameter)
+    d = param.__dict__.copy()
+    if d["expects"] is not None:
+        d["expects"] = _clone_json(d["expects"])
+    cloned.__dict__ = d
+    return cloned
+
+
+def _clone_group(group: DashboardGroup) -> DashboardGroup:
+    cloned = DashboardGroup.__new__(DashboardGroup)
+    d = group.__dict__.copy()
+    d["nodes"] = list(d["nodes"])
+    cloned.__dict__ = d
+    return cloned
+
+
+def _clone_asset_model(model: AssetModel) -> AssetModel:
+    """Return a caller-isolated copy of a cached AssetModel template."""
+    cloned = AssetModel.__new__(AssetModel)
+    d = model.__dict__.copy()
+    d["items"] = [_clone_item(item) for item in d["items"]]
+    d["edges"] = [_clone_edge(edge) for edge in d["edges"]]
+    d["tile_layout"] = _clone_json(d["tile_layout"])
+    d["responsive_layouts"] = _clone_json(d["responsive_layouts"])
+    settings = d["settings"]
+    d["settings"] = _clone_json(settings) if settings else {}
+    for key in ("filters", "selections"):
+        d[key] = _clone_json(d[key]) if d[key] else []
+    bp = d["breakpoints"]
+    d["breakpoints"] = list(bp) if type(bp) is list else _clone_json(bp)
+    turns = d["turns"]
+    d["turns"] = [_clone_turn(turn) for turn in turns] if turns else []
+    params = d["parameters"]
+    d["parameters"] = {k: _clone_parameter(v) for k, v in params.items()} if params else {}
+    groups = d["groups"]
+    d["groups"] = [_clone_group(g) for g in groups] if groups else []
+    if d["report"] is not None:
+        d["report"] = _clone_json(d["report"])
+    cloned.__dict__ = d
+    return cloned
+
+
 class AssetStore(BaseAssetStore):
     """SQLite-backed store for dashboard models.
 
@@ -1144,6 +1674,11 @@ class AssetStore(BaseAssetStore):
         self._connections: list[_OpenConnection] = []
         self._lock = threading.Lock()
         self._warned: set[tuple[Any, Any]] = set()
+        self._row_cache: collections.OrderedDict[str, tuple[bytes, AssetModel, int]] = (
+            collections.OrderedDict()
+        )
+        self._row_cache_bytes = 0
+        self._cache_lock = threading.Lock()
         weakref.finalize(self, _close_all, self._connections, self._lock)
         self._init_db()
 
@@ -1151,6 +1686,15 @@ class AssetStore(BaseAssetStore):
         """Close the connections this process opened; later calls reopen them."""
         _close_all(self._connections, self._lock)
         self._local = threading.local()
+        with self._cache_lock:
+            self._row_cache.clear()
+            self._row_cache_bytes = 0
+
+    def _invalidate_cache(self, asset_id: str) -> None:
+        with self._cache_lock:
+            removed = self._row_cache.pop(asset_id, None)
+            if removed is not None:
+                self._row_cache_bytes -= removed[2]
 
     def _connection(self) -> sqlite3.Connection:
         conn = getattr(self._local, "conn", None)
@@ -1182,7 +1726,7 @@ class AssetStore(BaseAssetStore):
         try:
             yield conn
             conn.commit()
-        except Exception:
+        except BaseException:
             conn.rollback()
             raise
 
@@ -1225,6 +1769,7 @@ class AssetStore(BaseAssetStore):
                 ("groups_json", "TEXT NOT NULL DEFAULT '[]'"),
                 ("report_json", "TEXT NOT NULL DEFAULT 'null'"),
                 ("filters_json", "TEXT NOT NULL DEFAULT '[]'"),
+                ("selections_json", "TEXT NOT NULL DEFAULT '[]'"),
                 ("kind", "TEXT NOT NULL DEFAULT 'dashboard'"),
                 ("source_json", "TEXT NOT NULL DEFAULT 'null'"),
                 ("revision", "INTEGER NOT NULL DEFAULT 0"),
@@ -1312,6 +1857,11 @@ class AssetStore(BaseAssetStore):
     def replace_history(self, asset_id: str, records: list[dict[str, Any]]) -> None:
         with self._get_conn() as conn:
             conn.execute("DELETE FROM asset_history WHERE asset_id = ?", (asset_id,))
+            if (
+                conn.execute("SELECT 1 FROM assets WHERE asset_id = ?", (asset_id,)).fetchone()
+                is None
+            ):
+                return
             conn.executemany(
                 "INSERT INTO asset_history (asset_id, record_json) VALUES (?, ?)",
                 [(asset_id, json.dumps(record)) for record in records],
@@ -1331,6 +1881,11 @@ class AssetStore(BaseAssetStore):
             if not conn.in_transaction:
                 # Taken before reading, so no other connection appends in between.
                 conn.execute("BEGIN IMMEDIATE")
+            if (
+                conn.execute("SELECT 1 FROM assets WHERE asset_id = ?", (asset_id,)).fetchone()
+                is None
+            ):
+                return []
             rows = conn.execute(
                 "SELECT record_json FROM asset_history WHERE asset_id = ? ORDER BY seq",
                 (asset_id,),
@@ -1419,13 +1974,16 @@ class AssetStore(BaseAssetStore):
     ) -> AssetModel | None:
         model = self._load_any(ref)
         if model is not None:
-            return model
+            return self._viewable(model, identity, default_allow)
+        return self._pick_titled(self._titled(ref), identity, default_allow)
+
+    def _titled(self, title: str) -> list[AssetModel]:
         with self._get_conn() as conn:
             rows = conn.execute(
                 "SELECT * FROM assets WHERE title = ? AND kind = ? ORDER BY updated_at DESC",
-                (ref, DASHBOARD_KIND),
+                (title, DASHBOARD_KIND),
             ).fetchall()
-        return self._pick_titled(self._rows_to_models(rows), identity, default_allow)
+        return self._rows_to_models(rows)
 
     def set_permission(self, asset_id: str, permission: Permission) -> bool:
         """Persist a new permission set on a dashboard. Returns success."""
@@ -1434,6 +1992,8 @@ class AssetStore(BaseAssetStore):
                 "UPDATE assets SET permission_json = ?, updated_at = datetime('now') WHERE asset_id = ?",
                 (json.dumps(permission.to_dict()), asset_id),
             )
+        if cursor.rowcount > 0:
+            self._invalidate_cache(asset_id)
         return cursor.rowcount > 0
 
     def save_asset(self, dashboard: AssetModel) -> None:
@@ -1455,6 +2015,7 @@ class AssetStore(BaseAssetStore):
             "groups_json": json.dumps([group.to_dict() for group in dashboard.groups]),
             "report_json": json.dumps(dashboard.report),
             "filters_json": json.dumps(dashboard.filters),
+            "selections_json": json.dumps(dashboard.selections),
             "kind": dashboard.kind,
             "source_json": json.dumps(dashboard.source),
         }
@@ -1466,9 +2027,20 @@ class AssetStore(BaseAssetStore):
                 (dashboard.asset_id,),
             )
             row = conn.execute(
-                "SELECT revision FROM assets WHERE asset_id = ?",
+                "SELECT revision, user_id, title, permission_json FROM assets WHERE asset_id = ?",
                 (dashboard.asset_id,),
             ).fetchone()
+            if dashboard._expected_metadata is not None:
+                dashboard._check_metadata(
+                    None
+                    if row is None
+                    else (
+                        row["user_id"],
+                        row["title"],
+                        Permission.from_dict(json.loads(row["permission_json"])),
+                        None,
+                    )
+                )
             revision = check_revision(dashboard, None if row is None else row["revision"])
             if row is None:
                 names = ["asset_id", "user_id", *columns, "revision"]
@@ -1484,7 +2056,27 @@ class AssetStore(BaseAssetStore):
                     "updated_at = datetime('now') WHERE asset_id = ?",
                     (*columns.values(), revision, dashboard.asset_id),
                 )
+        self._invalidate_cache(dashboard.asset_id)
         dashboard.revision = revision
+
+    def _restore_metadata(self, model: AssetModel) -> None:
+        def timestamp(value):
+            if value and value.tzinfo:
+                value = value.astimezone(UTC).replace(tzinfo=None)
+            return value.isoformat(" ") if value else None
+
+        with self._get_conn() as conn:
+            conn.execute(
+                "UPDATE assets SET created_at = coalesce(?, created_at), "
+                "updated_at = coalesce(?, updated_at), revision = coalesce(?, revision) WHERE asset_id = ?",
+                (
+                    timestamp(model.created_at or model.updated_at),
+                    timestamp(model.updated_at),
+                    model.revision,
+                    model.asset_id,
+                ),
+            )
+        self._invalidate_cache(model.asset_id)
 
     def delete_asset(self, user_id: str, asset_id: str) -> bool:
         with self._get_conn() as conn:
@@ -1495,6 +2087,33 @@ class AssetStore(BaseAssetStore):
             if cursor.rowcount > 0:
                 conn.execute("DELETE FROM asset_history WHERE asset_id = ?", (asset_id,))
                 conn.execute("DELETE FROM asset_comments WHERE asset_id = ?", (asset_id,))
+        if cursor.rowcount > 0:
+            self._invalidate_cache(asset_id)
+        return cursor.rowcount > 0
+
+    def delete_asset_unless_discussed(
+        self, user_id: str, asset_id: str, expected_revision: int | None = None
+    ) -> bool:
+        with self._get_conn() as conn:
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT document_json FROM asset_comments WHERE asset_id = ?", (asset_id,)
+            ).fetchone()
+            document = _decode_comments(row["document_json"] if row else None)
+            if any(not c.get("thread") for c in document.get("comments") or []):
+                return False
+            query = "DELETE FROM assets WHERE asset_id = ? AND user_id = ?"
+            params: tuple = (asset_id, user_id)
+            if expected_revision is not None:
+                query += " AND revision = ?"
+                params += (expected_revision,)
+            cursor = conn.execute(query, params)
+            if cursor.rowcount > 0:
+                conn.execute("DELETE FROM asset_history WHERE asset_id = ?", (asset_id,))
+                conn.execute("DELETE FROM asset_comments WHERE asset_id = ?", (asset_id,))
+        if cursor.rowcount:
+            self._invalidate_cache(asset_id)
         return cursor.rowcount > 0
 
     def set_owner(self, asset_id: str, owner: str) -> bool:
@@ -1502,6 +2121,8 @@ class AssetStore(BaseAssetStore):
             cursor = conn.execute(
                 "UPDATE assets SET user_id = ? WHERE asset_id = ?", (owner, asset_id)
             )
+        if cursor.rowcount > 0:
+            self._invalidate_cache(asset_id)
         return cursor.rowcount > 0
 
     def rename_asset(self, user_id: str, asset_id: str, new_title: str) -> bool:
@@ -1510,6 +2131,8 @@ class AssetStore(BaseAssetStore):
                 "UPDATE assets SET title = ?, updated_at = datetime('now') WHERE asset_id = ? AND user_id = ?",
                 (new_title, asset_id, user_id),
             )
+        if cursor.rowcount > 0:
+            self._invalidate_cache(asset_id)
         return cursor.rowcount > 0
 
     def _rows_to_models(self, rows: list[sqlite3.Row]) -> list[AssetModel]:
@@ -1517,144 +2140,138 @@ class AssetStore(BaseAssetStore):
 
     def _decode(self, row: sqlite3.Row) -> AssetModel | None:
         """Decode one row, or log (once per revision) and return None if it is malformed."""
+        asset_id = row["asset_id"]
+        row_digest: bytes | None = None
+        row_bytes = 0
+        if isinstance(asset_id, str):
+            row_digest, row_bytes = _row_fingerprint(row)
+            with self._cache_lock:
+                cached = self._row_cache.get(asset_id)
+                if cached is not None and cached[0] == row_digest:
+                    self._row_cache.move_to_end(asset_id)
+                    template = cached[1]
+                else:
+                    template = None
+            if template is not None:
+                return _clone_asset_model(template)
         try:
-            return self._row_to_model(row)
+            model = self._row_to_model(row)
         except MALFORMED_ERRORS as exc:
-            key = (row["asset_id"], row["updated_at"])
+            key = (asset_id, row["updated_at"])
             if key not in self._warned:
                 self._warned.add(key)
-                logger.warning("Skipping malformed dashboard row %r (%r)", row["asset_id"], exc)
+                logger.warning("Skipping malformed dashboard row %r (%r)", asset_id, exc)
             return None
+        if isinstance(asset_id, str) and row_digest is not None:
+            cached_model = False
+            with self._cache_lock:
+                prev = self._row_cache.pop(asset_id, None)
+                if prev is not None:
+                    self._row_cache_bytes -= prev[2]
+                if row_bytes <= _ROW_CACHE_MAX_BYTES and _ROW_CACHE_MAX > 0:
+                    self._row_cache[asset_id] = (row_digest, model, row_bytes)
+                    self._row_cache_bytes += row_bytes
+                    while (
+                        len(self._row_cache) > _ROW_CACHE_MAX
+                        or self._row_cache_bytes > _ROW_CACHE_MAX_BYTES
+                    ):
+                        _, (_, _, evicted_bytes) = self._row_cache.popitem(last=False)
+                        self._row_cache_bytes -= evicted_bytes
+                    cached_model = True
+            if cached_model:
+                return _clone_asset_model(model)
+        return model
 
     def _row_to_model(self, row: sqlite3.Row) -> AssetModel:
-        items = json.loads(row["items_json"])
-        keys = row.keys()
-        edges_raw = row["edges_json"] if "edges_json" in keys else "[]"
-        tile_layout_raw = row["tile_layout_json"] if "tile_layout_json" in keys else "[]"
-        breakpoints_raw = row["breakpoints_json"] if "breakpoints_json" in keys else "[]"
-        responsive_raw = (
-            row["responsive_layouts_json"] if "responsive_layouts_json" in keys else "{}"
-        )
-        permission_raw = row["permission_json"] if "permission_json" in keys else "{}"
-        reference_raw = row["reference_width_json"] if "reference_width_json" in keys else "null"
-        edges = json.loads(edges_raw)
-        tile_layout = json.loads(tile_layout_raw)
-        breakpoints = json.loads(breakpoints_raw)
-        responsive_layouts = json.loads(responsive_raw)
-        permission = Permission.from_dict(json.loads(permission_raw))
         for key in ("asset_id", "user_id", "title"):
             if not isinstance(row[key], str):
                 raise TypeError(f"{key} must be a string, not {type(row[key]).__name__}")
-        return AssetModel(
-            asset_id=row["asset_id"],
+        asset_id = row["asset_id"]
+        keys = set(row.keys())
+        items_raw = row["items_json"]
+        items = [] if items_raw == "[]" else json.loads(items_raw)
+        edges_raw = row["edges_json"] if "edges_json" in keys else "[]"
+        edges = [] if edges_raw == "[]" else json.loads(edges_raw)
+        tile_layout_raw = row["tile_layout_json"] if "tile_layout_json" in keys else "[]"
+        tile_layout = [] if tile_layout_raw == "[]" else json.loads(tile_layout_raw)
+        breakpoints_raw = row["breakpoints_json"] if "breakpoints_json" in keys else "[]"
+        breakpoints = [] if breakpoints_raw == "[]" else json.loads(breakpoints_raw)
+        responsive_raw = (
+            row["responsive_layouts_json"] if "responsive_layouts_json" in keys else "{}"
+        )
+        responsive_layouts = {} if responsive_raw == "{}" else json.loads(responsive_raw)
+        permission_raw = row["permission_json"] if "permission_json" in keys else "{}"
+        permission = (
+            _EMPTY_PERMISSION
+            if permission_raw == "{}"
+            else Permission.from_dict(json.loads(permission_raw))
+        )
+        reference_raw = row["reference_width_json"] if "reference_width_json" in keys else "null"
+        reference_width = None if reference_raw == "null" else json.loads(reference_raw)
+        sections, dropped = self._row_sections(row, keys)
+        model = AssetModel(
+            asset_id=asset_id,
             user_id=row["user_id"],
             title=row["title"],
             version=_migrated(row["version"]),
-            items=[AssetItem.from_dict(i) for i in items],
-            edges=[AssetEdge.from_dict(e) for e in edges],
+            items=[AssetItem.from_dict(i, asset_id=asset_id, _copy=False) for i in items],
+            edges=[AssetEdge.from_dict(e, _copy=False) for e in edges],
             tile_layout=tile_layout,
             breakpoints=breakpoints,
             responsive_layouts=responsive_layouts,
-            reference_width=json.loads(reference_raw),
+            reference_width=reference_width,
             permission=permission,
-            settings=self._row_settings(row) if "settings_json" in keys else {},
-            turns=self._row_turns(row) if "turns_json" in keys else [],
-            parameters=self._row_parameters(row) if "parameters_json" in keys else {},
-            groups=self._row_groups(row) if "groups_json" in keys else [],
-            report=self._row_report(row) if "report_json" in keys else None,
-            filters=self._row_filters(row) if "filters_json" in keys else [],
+            **sections,
             revision=row["revision"] if "revision" in keys else 0,
+            created_at=_parse_sqlite_time(row["created_at"]) if "created_at" in keys else None,
             updated_at=_parse_sqlite_time(row["updated_at"]),
             kind=decode_kind(row["kind"]) if "kind" in keys else DASHBOARD_KIND,
             source=self._row_source(row) if "source_json" in keys else None,
         )
+        for name, exc in dropped:
+            self._warn_section(row, name, exc)
+        return model
 
     @staticmethod
     def _row_source(row: sqlite3.Row) -> str | None:
+        raw = row["source_json"]
+        if raw == "null":
+            return None
         try:
-            return decode_source(json.loads(row["source_json"]))
+            return decode_source(json.loads(raw))
         except ValueError:
             return None
 
-    def _row_settings(self, row: sqlite3.Row) -> dict[str, Any]:
-        """Decode a row's settings, or log (once per revision) and drop them if malformed."""
-        try:
-            return decode_settings(json.loads(row["settings_json"]))
-        except MALFORMED_ERRORS as exc:
-            key = (row["asset_id"], row["updated_at"], "settings")
-            if key not in self._warned:
-                self._warned.add(key)
-                logger.warning(
-                    "Ignoring malformed settings of dashboard %r (%r)", row["asset_id"], exc
-                )
-            return {}
+    def _row_sections(
+        self, row: sqlite3.Row, keys: set[str]
+    ) -> tuple[dict[str, Any], list[tuple[str, BaseException]]]:
+        """Decode a row's optional sections, returning them and the malformed ones left out."""
+        dropped: list[tuple[str, BaseException]] = []
+        parsed = {}
+        for name in OPTIONAL_SECTIONS:
+            column = f"{name}_json"
+            if column not in keys:
+                continue
+            text = row[column]
+            if text is None or text == "null" or text == _SECTION_DEFAULTS[name]:
+                continue
+            try:
+                parsed[name] = json.loads(text)
+            except MALFORMED_ERRORS as exc:
+                dropped.append((name, exc))
+        sections = decode_sections(
+            parsed, lambda name, exc: dropped.append((name, exc)), fresh=True
+        )
+        return sections, dropped
 
-    def _row_turns(self, row: sqlite3.Row) -> list[AssetTurn]:
-        """Decode a row's turns, or log (once per revision) and drop them if malformed."""
-        try:
-            return decode_turns(json.loads(row["turns_json"]))
-        except MALFORMED_ERRORS as exc:
-            key = (row["asset_id"], row["updated_at"], "turns")
-            if key not in self._warned:
-                self._warned.add(key)
-                logger.warning(
-                    "Ignoring malformed turns of dashboard %r (%r)", row["asset_id"], exc
-                )
-            return []
-
-    def _row_parameters(self, row: sqlite3.Row) -> dict[str, DashboardParameter]:
-        """Decode a row's parameters, or log (once per revision) and drop them if malformed."""
-        try:
-            return decode_parameters(json.loads(row["parameters_json"]))
-        except MALFORMED_ERRORS as exc:
-            key = (row["asset_id"], row["updated_at"], "parameters")
-            if key not in self._warned:
-                self._warned.add(key)
-                logger.warning(
-                    "Ignoring malformed parameters of dashboard %r (%r)", row["asset_id"], exc
-                )
-            return {}
-
-    def _row_groups(self, row: sqlite3.Row) -> list[DashboardGroup]:
-        """Decode a row's groups, or log (once per revision) and drop them if malformed."""
-        try:
-            return decode_groups(json.loads(row["groups_json"]))
-        except MALFORMED_ERRORS as exc:
-            key = (row["asset_id"], row["updated_at"], "groups")
-            if key not in self._warned:
-                self._warned.add(key)
-                logger.warning(
-                    "Ignoring malformed groups of dashboard %r (%r)", row["asset_id"], exc
-                )
-            return []
-
-    def _row_report(self, row: sqlite3.Row) -> dict[str, Any] | None:
-        """Decode a row's report, or log (once per revision) and drop it if malformed."""
-        try:
-            return decode_report(json.loads(row["report_json"]))
-        except MALFORMED_ERRORS as exc:
-            key = (row["asset_id"], row["updated_at"], "report")
-            if key not in self._warned:
-                self._warned.add(key)
-                logger.warning(
-                    "Ignoring malformed report of dashboard %r (%r)", row["asset_id"], exc
-                )
-            return None
-
-    def _row_filters(self, row: sqlite3.Row) -> list[dict[str, Any]]:
-        """Decode a row's global filters, or log (once per revision) and drop them if malformed."""
-        try:
-            return decode_filters(json.loads(row["filters_json"]))
-        except MALFORMED_ERRORS as exc:
-            key = (row["asset_id"], row["updated_at"], "filters")
-            if key not in self._warned:
-                self._warned.add(key)
-                logger.warning(
-                    "Ignoring malformed filters of dashboard %r (%r)", row["asset_id"], exc
-                )
-            return []
-
-
-add_legacy_methods(BaseAssetStore)
-
-__getattr__ = module_getattr(__name__, old_names(globals()))
+    def _warn_section(self, row: sqlite3.Row, name: str, exc: BaseException) -> None:
+        """Log (once per revision) that a row's malformed *name* section was dropped."""
+        key = (row["asset_id"], row["updated_at"], name)
+        if key not in self._warned:
+            self._warned.add(key)
+            logger.warning(
+                "Ignoring malformed %s of dashboard %r (%s)",
+                name,
+                row["asset_id"],
+                type(exc).__name__,
+            )

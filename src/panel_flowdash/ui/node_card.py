@@ -18,15 +18,13 @@ import typing as t
 from functools import partial
 
 import param
-from panel.custom import JSComponent
 from panel.io.state import set_curdoc
-from panel.pane import HTML
 from panel.viewable import Viewer
 
 from panel_flowdash.port_types import port_type_color, port_types_compatible
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, CompiledJSComponent
 from panel_flowdash.ui.node_preview import (
-    CHART_COLOR,
-    PREVIEW_CSS,
+    HEIGHTS,
     PREVIEW_HOOK,
     Coalescer,
     Preview,
@@ -49,6 +47,7 @@ if t.TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "CARD_HEADER_HEIGHT",
     "CARD_WIDTH",
     "NodeCard",
     "card_height",
@@ -59,7 +58,8 @@ __all__ = [
 ]
 
 CARD_WIDTH = 260
-_HEADER_HEIGHT = 44
+#: The height of a card's header, which a collapsed card is all of.
+CARD_HEADER_HEIGHT = 44
 _PORTS_PAD = 4
 _PORT_ROW_HEIGHT = 22
 _SUMMARY_HEIGHT = 34
@@ -85,263 +85,12 @@ STATUS_TEXT = {
     "skipped": "Skipped",
 }
 
-_CARD_CSS = (
-    """
-:host {
-  display: block;
-  width: 100%;
-  height: 100%;
-  box-sizing: border-box;
-  --fd-text: var(--mui-palette-text-primary, var(--panel-on-background-color, #1f1f1f));
-  --fd-muted: var(--mui-palette-text-secondary, rgba(127, 127, 127, 0.95));
-  --fd-divider: var(--mui-palette-divider, rgba(127, 127, 127, 0.22));
-  --fd-primary: var(--mui-palette-primary-text, var(--mui-palette-primary-main, var(--panel-primary-color, #0072b5)));
-  --fd-surface: var(--mui-palette-action-hover, rgba(127, 127, 127, 0.08));
-  --fd-hover: var(--mui-palette-action-selected, rgba(127, 127, 127, 0.14));
-  --fd-chip-bg: var(--mui-palette-action-hover, rgba(127, 127, 127, 0.12));
-  --fd-card-bg: var(--mui-palette-background-paper, var(--panel-background-color, #ffffff));
-  --fd-viz-1: """
-    + CHART_COLOR
-    + """;
-  --fd-viz-1-soft: rgba(42, 157, 143, 0.18);
-}
-.fd-card {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  color: var(--fd-text);
-  font-size: 12px;
-  line-height: 16px;
-}
-.fd-card-action {
-  pointer-events: auto;
-  cursor: pointer;
-}
-.fd-ms {
-  font-family: "Material Icons";
-  font-style: normal;
-  font-weight: normal;
-  line-height: 1;
-  font-feature-settings: "liga";
-  -webkit-font-smoothing: antialiased;
-  display: inline-block;
-  vertical-align: middle;
-  user-select: none;
-}
-.fd-head {
-  height: 44px;
-  flex: none;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 8px 0 10px;
-  border-bottom: 1px solid var(--fd-divider);
-}
-.fd-card.fd-collapsed .fd-head {
-  border-bottom: 0;
-}
-.fd-icon {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  overflow: hidden;
-  font-family: "Material Icons";
-  font-size: 18px;
-  line-height: 1;
-  color: var(--fd-primary);
-  font-feature-settings: "liga";
-  -webkit-font-smoothing: antialiased;
-}
-.fd-title-block {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-}
-.fd-title {
-  font-family: "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12.5px;
-  font-weight: 500;
-  line-height: 16px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.fd-subtitle {
-  color: var(--fd-muted);
-  font-size: 11px;
-  line-height: 14px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.fd-dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--mui-palette-success-main, #2e7d32);
-}
-.fd-waiting .fd-dot { background: var(--mui-palette-warning-main, #ed6c02); }
-.fd-pending .fd-dot {
-  background: var(--mui-palette-info-main, #0288d1);
-  animation: fd-pulse 1.2s ease-in-out infinite;
-}
-@keyframes fd-pulse { 50% { opacity: 0.35; } }
-@media (prefers-reduced-motion: reduce) { .fd-pending .fd-dot { animation: none; } }
-.fd-stale-mark {
-  flex: none;
-  font-family: "Material Icons";
-  font-size: 15px;
-  line-height: 1;
-  font-feature-settings: "liga";
-  -webkit-font-smoothing: antialiased;
-  color: var(--mui-palette-warning-main, #ed6c02);
-}
-.fd-failed .fd-dot { background: var(--mui-palette-error-main, #d32f2f); }
-.fd-unavailable .fd-dot { background: var(--fd-muted); }
-.fd-collapse-btn,
-.fd-edit-btn {
-  flex: none;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--fd-muted);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 0.72;
-}
-.fd-collapse-btn:hover,
-.fd-edit-btn:hover {
-  background: var(--fd-hover);
-  color: var(--fd-text);
-  opacity: 1;
-}
-.fd-collapse-btn .fd-ms { font-size: 16px; }
-.fd-edit-btn {
-  opacity: 0;
-}
-.fd-edit-btn .fd-ms { font-size: 15px; }
-.fd-card:hover .fd-edit-btn,
-.fd-edit-btn:focus-visible,
-:host-context(.react-flow__node.selected) .fd-edit-btn {
-  opacity: 0.72;
-}
-.fd-card .fd-edit-btn:hover { opacity: 1; }
-.fd-ports {
-  flex: none;
-  padding: 4px 0;
-  border-bottom: 1px solid var(--fd-divider);
-  box-sizing: border-box;
-}
-.fd-port {
-  height: 22px;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 12px;
-  font-size: 12px;
-  line-height: 22px;
-  white-space: nowrap;
-  overflow: hidden;
-  color: var(--fd-text);
-}
-.fd-port.fd-out {
-  justify-content: flex-end;
-}
-.fd-port.fd-card-action:hover {
-  background: var(--fd-surface);
-}
-.fd-port.fd-pv-on .fd-name {
-  color: var(--fd-primary);
-  font-weight: 500;
-}
-.fd-eye {
-  font-size: 14px;
-  color: var(--fd-primary);
-  flex: none;
-}
-.fd-name {
-  color: var(--fd-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.fd-popt {
-  color: var(--fd-muted);
-  font-size: 10.5px;
-  font-style: italic;
-  flex: none;
-}
-.fd-port-more {
-  color: var(--fd-muted);
-  font-size: 11.5px;
-  gap: 4px;
-  padding: 0 10px;
-}
-.fd-port-more .fd-ms {
-  font-size: 15px;
-  flex: none;
-}
-.fd-summary {
-  margin: 6px 8px;
-  height: 22px;
-  line-height: 22px;
-  padding: 0 8px;
-  border-radius: 6px;
-  background: var(--fd-surface);
-  color: var(--fd-muted);
-  font-size: 11px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  box-sizing: border-box;
-}
-.fd-failed .fd-summary { color: var(--mui-palette-error-main, #d32f2f); }
-.fd-skipped {
-  outline: 1.5px dashed var(--fd-muted);
-  outline-offset: -1.5px;
-  border-radius: inherit;
-  background-image: repeating-linear-gradient(
-    135deg, transparent 0 6px, color-mix(in srgb, var(--fd-muted) 10%, transparent) 6px 7px);
-}
-.fd-skipped .fd-dot { background: var(--fd-muted); }
-.fd-skipped .fd-title-block, .fd-skipped .fd-icon, .fd-skipped .fd-preview,
-.fd-skipped .fd-summary { opacity: 0.55; }
-.fd-skip-badge {
-  margin: 0 8px 4px;
-  padding: 1px 8px;
-  border-radius: 10px;
-  align-self: flex-start;
-  max-width: calc(100% - 16px);
-  box-sizing: border-box;
-  font-size: 10.5px;
-  line-height: 16px;
-  color: var(--fd-text);
-  background: color-mix(in srgb, var(--fd-muted) 18%, transparent);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-"""
-    + PREVIEW_CSS
-)
-
 
 def card_height(n_inputs: int, n_outputs: int, *, extra_rows: int = 0) -> int:
     """Return the height of an expanded card without a preview."""
     rows = n_inputs + extra_rows + n_outputs
     ports_h = (2 * _PORTS_PAD + rows * _PORT_ROW_HEIGHT) if rows else 0
-    return _HEADER_HEIGHT + ports_h + _SUMMARY_HEIGHT
+    return CARD_HEADER_HEIGHT + ports_h + _SUMMARY_HEIGHT
 
 
 def port_offsets(count: int) -> list[float]:
@@ -353,7 +102,7 @@ def port_tops(
     n_inputs: int, n_outputs: int, *, extra_rows: int = 0
 ) -> tuple[list[float], list[float]]:
     """Return the vertical centres of stacked input and output rows, in px from the card top."""
-    start = _HEADER_HEIGHT + _PORTS_PAD
+    start = CARD_HEADER_HEIGHT + _PORTS_PAD
     tops_in = [start + (i + 0.5) * _PORT_ROW_HEIGHT for i in range(n_inputs)]
     out_offset = n_inputs + extra_rows
     tops_out = [start + (out_offset + j + 0.5) * _PORT_ROW_HEIGHT for j in range(n_outputs)]
@@ -365,9 +114,9 @@ def _collapsed_top(index: int, count: int) -> float:
 
     Handles closer than a handle's size would overlap, so past that they share one point.
     """
-    spacing = _HEADER_HEIGHT / (count + 1)
+    spacing = CARD_HEADER_HEIGHT / (count + 1)
     if spacing < _COLLAPSED_HANDLE_SPACING:
-        return _HEADER_HEIGHT / 2
+        return CARD_HEADER_HEIGHT / 2
     return spacing * (index + 1)
 
 
@@ -423,7 +172,7 @@ def select_preview_output(
     return spec.outputs[0]
 
 
-class CardBridge(JSComponent):
+class CardBridge(CompiledJSComponent):
     """Relays clicks on the actions inside card HTML and styles each card's handles.
 
     Handle positions are not set here: they are CSS variables in each node's
@@ -437,8 +186,6 @@ class CardBridge(JSComponent):
     def __init__(self, *, on_action: t.Callable[[dict], None] | None = None, **params):
         self._on_action = on_action
         super().__init__(**params)
-
-    _esm = "node_card_card_bridge.js"
 
     def _handle_msg(self, data: t.Any) -> None:
         if callable(self._on_action) and isinstance(data, dict):
@@ -542,19 +289,19 @@ class NodeCard(Viewer):
     title = param.String(default="")
 
     def __init__(self, *, on_layout: t.Callable[[], None] | None = None, **params):
-        # Called when the handles move or change style. It is not a parameter,
-        # so the card's repr never shows what it calls.
+        # Called when the handles move or change style, or the card's height changes.
+        # It is not a parameter, so the card's repr never shows what it calls.
         self._on_layout = on_layout
         super().__init__(**params)
         self._preview: Preview | None = None
         # The shorter preview the card shrinks to once its value has settled.
         self._fitted: Preview | None = None
-        self._pane = HTML(
+        self._pane = AssetHTML(
             width=CARD_WIDTH,
             height=self.base_height,
             margin=0,
             sizing_mode="fixed",
-            stylesheets=[_CARD_CSS],
+            stylesheets=[AssetSheet("node-card"), AssetSheet("chart-preview")],
         )
         self._render_lock = threading.RLock()
         self._generation = 0
@@ -589,7 +336,7 @@ class NodeCard(Viewer):
     def base_height(self) -> int:
         """The card's height without a preview, set by its collapsed state and visible ports."""
         if self.collapsed:
-            return _HEADER_HEIGHT
+            return CARD_HEADER_HEIGHT
         visible_in, _, has_fold_row = self._partition_inputs()
         return card_height(len(visible_in), len(self.outputs), extra_rows=1 if has_fold_row else 0)
 
@@ -597,18 +344,26 @@ class NodeCard(Viewer):
     def height(self) -> int:
         """The card's current height, including the preview shown."""
         if self.collapsed:
-            return _HEADER_HEIGHT
+            return CARD_HEADER_HEIGHT
         if self._preview is None:
             return self.base_height
         rows = self._visible_row_count()
         ports_h = (2 * _PORTS_PAD + rows * _PORT_ROW_HEIGHT) if rows else 0
-        extra = 10 if self._preview.kind == "value" else 0
-        return _HEADER_HEIGHT + ports_h + self._preview.height + extra
+        # The value row keeps the summary line's margins, so the card stays as tall.
+        extra = _SUMMARY_HEIGHT - HEIGHTS["value"] if self._preview.kind == "value" else 0
+        return CARD_HEADER_HEIGHT + ports_h + self._preview.height + extra
 
     @property
     def preview(self) -> Preview | None:
         """The preview the card shows, if any."""
         return self._preview
+
+    def handle_top(self, handle: str) -> float | None:
+        """Return how far below the card's top *handle* is, as the card was last drawn."""
+        handles = getattr(self, "_last_handles", None)
+        if handles is None:
+            handles = self.handle_layout()[0]
+        return (handles.get(handle) or {}).get("top")
 
     def handle_layout(self) -> tuple[dict[str, dict[str, t.Any]], dict[str, str]]:
         """Return handle metadata (for JS sync) and CSS variable overrides (for ``node['style']``)."""
@@ -649,7 +404,7 @@ class NodeCard(Viewer):
 
         visible_in, folded_in, has_fold_row = self._partition_inputs()
         folded_names = {p["name"] for p in folded_in}
-        start = _HEADER_HEIGHT + _PORTS_PAD
+        start = CARD_HEADER_HEIGHT + _PORTS_PAD
         row_index: dict[str, int] = {}
         k = 0
         for port in visible_in:
@@ -903,7 +658,7 @@ class NodeCard(Viewer):
         changes = {k: v for k, v in changes.items() if getattr(self._pane, k) != v}
         if changes:
             self._pane.param.update(**changes)
-        if handles != getattr(self, "_last_handles", None):
+        if handles != getattr(self, "_last_handles", None) or "height" in changes:
             self._last_handles = handles
             if self._on_layout is not None:
                 self._on_layout()

@@ -5,8 +5,8 @@ from panel.tests.util import wait_until
 
 from panel_flowdash import FlowDash, MemoryAssetStore
 from panel_flowdash.asset_store import AssetEdge, AssetItem
+from tests._helpers.connect_restricted_input import COMPONENTS
 
-from ..test_connect_restricted_input import COMPONENTS
 from .util import center, serve_component, stable_box
 
 pytest.importorskip("playwright")
@@ -32,6 +32,7 @@ def test_dragging_onto_an_input_a_restricted_component_feeds_is_refused(page):
         user="alice",
         authorize_component=lambda entry: entry.app_id != "T/secret",
         dashboard=model.asset_id,
+        mode="wiring",
     )
     serve_component(page, editor)
 

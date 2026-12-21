@@ -3,14 +3,13 @@
 import re
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 from panel.tests.util import wait_until
 
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.groups import group_node_id
-from tests.test_ui_inspector import ROWS, TABLE, TABLE_COMPONENTS
+from tests._helpers.tables import ROWS, TABLE, TABLE_COMPONENTS
 from tests.ui.util import serve_component, stable_box
 
 pytest.importorskip("playwright")
@@ -136,7 +135,7 @@ def test_ungroup_from_the_inspector_keeps_the_nodes(page):
 
 def _serve(page, editor):
     """Serve *editor* with a button to undo, which a bare editor lacks."""
-    undo = pmui.Button(label="Undo for test")
+    undo = pn.ui.Button(label="Undo for test")
     undo.on_click(lambda _event: editor.undo(whole_runs=False))
     serve_component(page, pn.Column(undo, editor, sizing_mode="stretch_both"))
 

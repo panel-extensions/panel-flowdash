@@ -1,14 +1,20 @@
 """Tests for the Filter by selection node."""
 
+from types import SimpleNamespace
+
 import pandas as pd
 import panel as pn
 import param
 import pytest
+import yaml
 from panel.viewable import Viewer
 
 from panel_flowdash import SELECTION_TYPE, FlowDash, Predicate, Selection, register
 from panel_flowdash.agent import DashboardOps, OperationError
+from panel_flowdash.agent.yaml_format import DashboardYAMLError, dashboard_from_yaml
+from panel_flowdash.asset_store import AssetModel
 from panel_flowdash.selection import EMPTY, SelectionFilter
+from panel_flowdash.views import DeckGL, Table, register_view
 
 FILTER = "Data/FilterBySelection"
 
@@ -48,6 +54,376 @@ def node(ops, name):
 
 def filtered(ops):
     return ops.editor.graph.get_state(ops._instance("brushed")).filtered
+
+
+@register_view()
+class CustomTable(Table):
+    pass
+
+
+@register_view(requires=[{"key": "filter_selection", "type": SELECTION_TYPE, "required": False}])
+class SelectionInput(Table):
+    filter_selection = param.ClassSelector(class_=Selection, default=None, allow_None=True)
+
+
+@pytest.fixture
+def linked():
+    components = {
+        "Test/Rows": Rows,
+        "Test/CustomTable": CustomTable,
+        "Test/SelectionInput": SelectionInput,
+    }
+    editor = FlowDash(components, notifications=False, user="alice")
+    ops = DashboardOps(editor)
+    ops.add_node("Test/Rows", {}, name="rows")
+    for name in ("a", "b", "c"):
+        spec = {
+            "params": [{"name": "brush", "select": {"type": "interval", "encodings": ["x"]}}],
+            "mark": "point",
+            "encoding": {
+                "x": {"field": "price", "type": "quantitative"},
+                "y": {"field": "category", "type": "nominal"},
+            },
+        }
+        ops.add_node("Views/VegaLite", {"spec": spec}, name=name)
+        ops.connect("rows.data", f"{name}.data")
+    ops.add_node("Views/Table", {}, name="table")
+    ops.connect("rows.data", "table.data")
+    yield ops
+    editor.dispose()
+
+
+def prices(ops, name):
+    return node(ops, name)._last_frame["price"].to_list()
+
+
+def ranges(ops, name):
+    return node(ops, name)._pane.brushes["values"][0]
+
+
+def test_projected_lasso_round_trip(linked, monkeypatch):
+    """Send key predicates back to the original rows, intersect peer brushes and clear."""
+    pytest.importorskip("datashader_rs")
+    pytest.importorskip("panel_deckgl")
+    monkeypatch.setattr(
+        "panel_flowdash.views._points._layer_module", lambda _: "data:text/javascript,"
+    )
+    linked.add_node("Data/EmbedAndProject", {"row_key": "price", "method": "pca"}, name="project")
+    linked.connect("rows.data", "project.data")
+    linked.add_node("Views/DeckGL", {}, name="map")
+    linked.connect("project.projected", "map.data")
+    linked.add_node("Widgets/KPI", {"column": "price", "aggregation": "sum"}, name="kpi")
+    linked.connect("rows.data", "kpi.data")
+    view = node(linked, "map")
+    assert not view._error
+    assert view._pane.object["views"][0]["@@type"] == "OrthographicView"
+    assert view._pane.object["mapStyle"] is None
+    assert view.spec == DeckGL.default_spec(view.data.schema())
+    points = view._points
+    x, y = view.data.projection.position
+    frame = view.data.to_native()
+    a, b = frame.loc[0, [x, y]]
+    polygon = [[a - 0.1, b - 0.1], [a + 0.1, b - 0.1], [a + 0.1, b + 0.1], [a - 0.1, b + 0.1]]
+    points._message(
+        SimpleNamespace(
+            msg={
+                "kind": "geometry",
+                "geometry": {"type": "polygon", "polygon": polygon},
+                "bounds": [-2, -2, 2, 2],
+                "size": [400, 400],
+            }
+        )
+    )
+    assert view.selection == Selection((Predicate("price", "in", [5, 35]),), view.node_id())
+    assert prices(linked, "table") == [5, 35]
+    assert node(linked, "kpi")._resolved_value() == 40
+    assert prices(linked, "a") == FRAME.price.tolist()
+    assert node(linked, "a")._pane.brushes["values"] == [[[5, 35]]]
+    node(linked, "a")._pane.selection.brush = {"price": [10, 30]}
+    assert view._points is points and points.data.mask.count() == 0
+    assert not prices(linked, "table")
+    points._publish(Selection())
+    assert points.data.mask.to_indices().tolist() == [1, 2]
+    assert prices(linked, "table") == [15, 25]
+    node(linked, "a")._pane.selection.brush = None
+    assert points.data.mask is None
+    assert node(linked, "kpi")._resolved_value() == 80
+    points._message(
+        SimpleNamespace(
+            msg={
+                "kind": "geometry",
+                "geometry": {"type": "box", "x_range": [10, 12], "y_range": [10, 12]},
+            }
+        )
+    )
+    assert not view.selection.empty
+    assert not prices(linked, "table")
+    assert points.data.mask.count() == 0
+
+
+def test_each_brush_highlights_every_chart_and_filters_the_table(linked):
+    table = node(linked, "table")._rendered
+    for name in ("a", "b", "c"):
+        chart = node(linked, name)
+        pane = chart._pane
+        pane.selection.brush = {"price": [10, 30]}
+        assert chart._pane is pane
+        assert not chart.selection.empty
+        for other in ("a", "b", "c"):
+            assert prices(linked, other) == FRAME.price.tolist()
+            assert ranges(linked, other) == [[10, 30]]
+        assert prices(linked, "table") == [15, 25]
+        assert node(linked, "table")._rendered is table
+        assert table.value.price.tolist() == [15, 25]
+        pane.selection.brush = None
+        assert prices(linked, "table") == FRAME.price.tolist()
+        assert not ranges(linked, name)
+    pd.testing.assert_frame_equal(node(linked, "rows").data, FRAME)
+
+
+def test_chart_filters_other_brushes_and_keeps_its_own_highlight(linked):
+    chart = node(linked, "b")
+    pane = chart._pane
+    node(linked, "a")._pane.selection.brush = {"price": [10, 30]}
+    pane.selection.brush = {"price": [0, 20]}
+    linked.set_config("b", {"filter_selections": True})
+    assert chart._pane is pane
+    assert pane.filters["values"] == [[[10, 30]]]
+    assert ranges(linked, "b") == [[0, 20]]
+    assert ranges(linked, "a") == [[10, 30], [0, 20]]
+    assert prices(linked, "table") == [15]
+    assert prices(linked, "b") == FRAME.price.tolist()
+    saved = linked.get_dashboard()
+    assert yaml.safe_load(saved)["nodes"]["b"]["config"]["filter_selections"] is True
+    linked.editor.exclude_from_selections("b")
+    assert not pane.filters["active"][0] and not ranges(linked, "b")
+    linked.editor.import_dashboard(saved)
+    node(linked, "a")._pane.selection.brush = {"price": [20, 40]}
+    assert node(linked, "b")._pane.filters["values"] == [[[20, 40]]]
+    assert not ranges(linked, "b")
+
+
+def test_switching_back_to_highlight_restores_bin_totals(linked):
+    chart = node(linked, "b")
+    chart.spec = {
+        "mark": "bar",
+        "encoding": {
+            "x": {"field": "category", "type": "nominal"},
+            "y": {"aggregate": "count", "type": "quantitative"},
+        },
+    }
+    pane = chart._pane
+    node(linked, "a")._pane.selection.brush = {"price": [10, 30]}
+    linked.set_config("b", {"filter_selections": True})
+    assert chart._last_frame["__total"].sum() == 2
+    linked.set_config("b", {"filter_selections": False})
+    assert chart._last_frame["__total"].sum() == len(FRAME)
+    assert chart._last_frame["__selected"].sum() == 2
+    assert chart._pane is pane
+
+
+def test_brush_cancels_only_affected_reads_before_filtering(linked, monkeypatch):
+    filters = linked.editor._global_filters
+    linked.editor.exclude_from_selections("c")
+    cancelled = []
+
+    class Queries:
+        pending_nodes = ("table", "c")
+        cancel = staticmethod(cancelled.append)
+
+    monkeypatch.setattr(filters, "queries", Queries())
+    before_filtering = []
+    table = node(linked, "table")
+    apply = table._apply_effective_filters
+
+    def record(q):
+        before_filtering.append(cancelled.copy())
+        return apply(q)
+
+    monkeypatch.setattr(table, "_apply_effective_filters", record)
+    node(linked, "a")._pane.selection.brush = {"price": [10, 30]}
+    assert before_filtering == [["table"]]
+
+
+def test_brushes_intersect_with_each_other_and_a_global_filter(linked):
+    linked.editor.set_filters([{"column": "price", "value": [5, 25]}])
+    a, b = (node(linked, name)._pane for name in ("a", "b"))
+    a.selection.brush = {"price": [0, 20]}
+    b.selection.brush = {"price": [10, 40]}
+    for name in ("a", "b", "c"):
+        assert prices(linked, name) == [5, 15, 25]
+        assert ranges(linked, name) == [[0, 20], [10, 40]]
+    assert prices(linked, "table") == [15]
+    a.selection.brush = {"price": [20, 30]}
+    assert prices(linked, "table") == [25]
+    b.selection.brush = None
+    assert ranges(linked, "b") == [[20, 30]]
+
+
+def test_layered_chart_keeps_its_rows_with_a_visible_fallback_hint(linked):
+    chart = node(linked, "b")
+    chart.spec = {"layer": [{"mark": "point", "encoding": chart.spec["encoding"]}]}
+    node(linked, "a")._pane.selection.brush = {"price": [10, 30]}
+    assert prices(linked, "b") == FRAME.price.tolist()
+    assert "Not highlighted" in linked.editor._global_filters.shown_notes("b")[1]
+    node(linked, "a")._pane.selection.brush = None
+    assert not linked.editor._global_filters.shown_notes("b")[1]
+
+
+def test_layered_chart_filters_peers_without_a_highlight_warning(linked):
+    chart = node(linked, "b")
+    chart.spec = {"layer": [{"mark": "point", "encoding": chart.spec["encoding"]}]}
+    pane = chart._pane
+    linked.set_config("b", {"filter_selections": True})
+    node(linked, "a")._pane.selection.brush = {"price": [10, 30]}
+    assert pane.filters["values"] == [[[10, 30]]]
+    assert not linked.editor._global_filters.shown_notes("b")[1]
+    linked.set_config("b", {"filter_selections": False})
+    assert not pane.filters["active"][0]
+    assert "Not highlighted" in linked.editor._global_filters.shown_notes("b")[1]
+    assert chart._pane is pane
+    node(linked, "a").selection = Selection((Predicate("depth", "ge", 1),))
+    linked.set_config("b", {"filter_selections": True})
+    _, hint, detail = linked.editor._global_filters.shown_notes("b")
+    assert hint == "Not filtered by a selection"
+    assert "depth" in detail
+
+
+@pytest.mark.parametrize(("field", "reason"), [("depth", "no column"), ("category", "range")])
+def test_unapplied_selection_names_the_source_and_reason(linked, field, reason):
+    node(linked, "a").selection = Selection((Predicate(field, "range", (0, 1)),))
+    _, hint, detail = linked.editor._global_filters.shown_notes("table")
+    assert hint == "Not filtered by a selection"
+    assert reason in detail
+    _, hint, detail = linked.editor._global_filters.shown_notes("b")
+    assert hint == "Not highlighted by a selection"
+    assert reason in detail
+    linked.set_config("b", {"filter_selections": True})
+    _, hint, detail = linked.editor._global_filters.shown_notes("b")
+    assert hint == "Not filtered by a selection"
+    assert reason in detail
+    assert prices(linked, "table") == FRAME.price.tolist()
+    node(linked, "a").selection = EMPTY
+    assert not linked.editor._global_filters.shown_notes("table")[1]
+
+
+def test_selection_groups_round_trip_without_brush_values(linked):
+    doc = yaml.safe_load(linked.get_dashboard())
+    assert "selections" not in doc
+    doc["selections"] = [
+        {"group": "left", "exclude": ["c", "table"]},
+        {"group": "right", "exclude": ["a", "b"]},
+    ]
+    linked.replace_yaml(yaml.safe_dump(doc), revision=linked.revision())
+    node(linked, "a")._pane.selection.brush = {"price": [10, 30]}
+    assert ranges(linked, "b") == [[10, 30]]
+    assert not ranges(linked, "c")
+    assert prices(linked, "c") == prices(linked, "table") == FRAME.price.tolist()
+    node(linked, "c")._pane.selection.brush = {"price": [0, 10]}
+    assert prices(linked, "table") == [5]
+    assert prices(linked, "a") == FRAME.price.tolist()
+    saved = linked.get_dashboard()
+    assert yaml.safe_load(saved)["selections"] == doc["selections"]
+    linked.editor.import_dashboard(saved)
+    assert prices(linked, "b") == prices(linked, "table") == FRAME.price.tolist()
+    node(linked, "a")._pane.selection.brush = {"price": [10, 30]}
+    assert ranges(linked, "b") == [[10, 30]]
+    assert prices(linked, "table") == FRAME.price.tolist()
+
+
+def test_legacy_view_selection_edges_become_group_links(linked):
+    doc = yaml.safe_load(linked.get_dashboard())
+    doc["edges"].append({"from": "a.selection", "to": "table.filter_selection"})
+    linked.replace_yaml(yaml.safe_dump(doc), revision=linked.revision())
+    assert "filter_selection" not in linked.get_dashboard()
+    assert all(
+        p.name != "filter_selection" for p in linked.editor.component_specs["Views/Table"].inputs
+    )
+    node(linked, "a")._pane.selection.brush = {"price": [10, 30]}
+    assert prices(linked, "table") == [15, 25]
+
+
+def test_migration_respects_registered_view_inputs(linked):
+    linked.add_node("Test/CustomTable", {}, name="custom")
+    linked.connect("rows.data", "custom.data")
+    linked.add_node("Test/SelectionInput", {}, name="sink")
+    doc = yaml.safe_load(linked.get_dashboard())
+    for target in ("custom", "sink"):
+        doc["edges"].append({"from": "a.selection", "to": f"{target}.filter_selection"})
+    text = yaml.safe_dump(doc)
+    editor = linked.editor
+    data = dashboard_from_yaml(text, specs=editor.component_specs)
+    assert [e["target"] for e in data["edges"] if e["target_port"] == "filter_selection"] == [
+        "sink"
+    ]
+    linked.replace_yaml(text, revision=linked.revision())
+    assert "custom.filter_selection" not in linked.get_dashboard()
+    assert "sink.filter_selection" in linked.get_dashboard()
+
+    saved = dashboard_from_yaml(text)
+    model = AssetModel.from_dict({**saved, "asset_id": "legacy", "user_id": "alice"})
+    editor.load_model(model)
+    assert not editor._unresolved_edges
+    assert [e.target for e in model.edges if e.target_port == "filter_selection"] == ["sink"]
+    node(linked, "a")._pane.selection.brush = {"price": [10, 30]}
+    assert prices(linked, "custom") == [15, 25]
+    assert node(linked, "sink").filter_selection == node(linked, "a").selection
+
+
+def test_saved_legacy_edge_is_removed_without_touching_data_edges(linked):
+    data = linked.editor.export_dashboard()
+    data["edges"].append(
+        {
+            "source": "a",
+            "source_port": "selection",
+            "target": "table",
+            "target_port": "filter_selection",
+        }
+    )
+    model = AssetModel.from_dict({**data, "asset_id": "legacy", "user_id": "alice"})
+    linked.editor.load_model(model)
+    assert len(model.edges) == 4
+    node(linked, "a")._pane.selection.brush = {"price": [10, 30]}
+    assert prices(linked, "table") == [15, 25]
+
+
+def test_excluding_a_chart_stops_both_directions_and_is_undoable(linked):
+    editor = linked.editor
+    editor.exclude_from_selections("a")
+    node(linked, "a")._pane.selection.brush = {"price": [0, 10]}
+    assert prices(linked, "b") == FRAME.price.tolist()
+    node(linked, "b")._pane.selection.brush = {"price": [10, 30]}
+    assert not ranges(linked, "a")
+    assert prices(linked, "table") == [15, 25]
+    editor.undo(whole_runs=False)
+    assert not editor.selections
+    node(linked, "b")._pane.selection.brush = {"price": [0, 10]}
+    assert ranges(linked, "a") == [[0, 10], [0, 10]]
+
+
+def test_removing_a_chart_releases_its_selection(linked):
+    chart = node(linked, "a")
+    chart._pane.selection.brush = {"price": [10, 30]}
+    assert prices(linked, "table") == [15, 25]
+    linked.remove_node("a")
+    assert prices(linked, "table") == FRAME.price.tolist()
+    chart.selection = Selection((Predicate("price", "ge", 30),))
+    assert prices(linked, "table") == FRAME.price.tolist()
+
+
+@pytest.mark.parametrize(
+    "groups",
+    [
+        [{"exclude": ["missing"]}],
+        [{"exclude": "a"}],
+        [{"group": " "}],
+        [{"group": "x"}, {"group": "x"}],
+        [{"value": {}}],
+    ],
+)
+def test_invalid_selection_groups_are_rejected(groups):
+    with pytest.raises(DashboardYAMLError, match="selections"):
+        dashboard_from_yaml(yaml.safe_dump({"flowdash": 1, "nodes": {}, "selections": groups}))
 
 
 def test_without_a_selection_every_row_passes():

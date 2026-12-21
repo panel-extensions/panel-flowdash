@@ -19,11 +19,12 @@ whose components it builds on. The agent also needs the `agent` extra, which add
 pip install "panel-flowdash[agent]" "pydantic-ai-slim[openai]"
 ```
 
-Name the model in the environment and serve the project as usual:
+Set your provider key and model before starting the server. Replace the
+example values with your own:
 
 ```bash
-export OPENAI_API_KEY=...
-export FLOWDASH_AGENT_MODEL=openai:<model>
+export OPENAI_API_KEY="your-api-key"
+export FLOWDASH_AGENT_MODEL="openai:gpt-6-luna"
 flowdash serve my_project/
 ```
 
@@ -32,8 +33,8 @@ needs its client; for [OpenRouter](https://openrouter.ai), for example:
 
 ```bash
 pip install "panel-flowdash[agent]" "pydantic-ai-slim[openrouter]"
-export OPENROUTER_API_KEY=...
-export FLOWDASH_AGENT_MODEL=openrouter:anthropic/<model>
+export OPENROUTER_API_KEY="your-api-key"
+export FLOWDASH_AGENT_MODEL="openrouter:openai/gpt-6-luna"
 ```
 
 An admin can also add providers, keys and models in the browser, under Admin, AI
@@ -62,7 +63,7 @@ or repeat `--agent-model` on the command line (it also takes a comma-separated l
 which overrides the project's `agent_model`, `agent_models` and an `agent` model string:
 
 ```bash
-flowdash serve my_project/ --agent-model "openai:<model>=Fast" --agent-model anthropic:<model>
+flowdash serve my_project/ --agent-model "openai:<model>=Fast" --agent-model "anthropic:<model>"
 ```
 
 or set `agent_models` in the project's `__init__.py` (or on `FlowDashApp`), where a
@@ -140,13 +141,16 @@ instructions is sent with each request. `create_agent` takes three options for t
 - `tools`: the names of the dashboard tools to offer, e.g. `["set_config",
   "remove_node"]`. It selects tools; approvals and the user's rights apply as before.
 - `default_instructions=False`: leave out the instructions about the YAML format and
-  how to work on a dashboard, which name every dashboard tool. The agent still gets
-  the rules about saving, refusals and untrusted text after your own `instructions`,
-  and, when it is offered `replace_dashboard`, the rule to keep the `# revision:`
-  line of the YAML `get_dashboard` returns, which `replace_dashboard` needs.
+  how to work on a dashboard. The agent still gets the rules about saving, refusals
+  and untrusted text after your own `instructions`, and the rules the tools it is
+  offered need: to keep the `# revision:` line of the YAML `get_dashboard` returns
+  for `replace_dashboard`, to title with `set_title`, to filter with `add_filter`
+  and how to write a report with `edit_report` or `set_report`. Either way the
+  instructions of each run name only the dashboard tools that run is offered, and
+  the command palette only while the session offers its tools.
 - `catalogue`: `"full"` (the default), `"compact"` for component ids and titles only,
   or `"none"`. Without `list_components` and with `"none"` the agent cannot discover
-  components. The full catalogue takes up to 12,000 characters; past that it lists
+  components. The full catalogue takes up to 13,500 characters; past that it lists
   only ids and titles. To keep a large library under it, give components with a long
   `description` a short `summary` in `@register(summary=...)`: the catalogue lists
   the summary, and `list_components` returns the full description. FlowDash's own
@@ -166,6 +170,29 @@ agent = create_agent(
 )
 ```
 
+Tools of your own that read or change the open dashboard should run the way the
+dashboard tools do: refused once the person has switched to another dashboard,
+waiting for another request's edits before they change it, recorded as the agent's
+edits, and with refusals (`PermissionError`, `NotApplied`) reported to the model
+rather than retried. Name them in a `DashboardToolCalls` capability, those that
+change the dashboard as `editing`, or wrap each function with
+`guarded(func, lock=True, listen=True)` before adding it to a toolset with
+`sequential=True`. Either way an editing call runs on its own rather than alongside
+the model's other calls of the step, and calls on an Explore answer take turns, so a
+failed edit takes back only its own copies. To run your own code this way outside a
+tool function, call `run_tool_call(deps, call, run_id=ctx.run_id, ...)`: without
+`run_id`, the call belongs to the run the request is already pinned to.
+
+```python
+from panel_flowdash.agent import DashboardToolCalls
+
+agent = create_agent(
+    "anthropic:<model>",
+    toolsets=[my_data_tools],
+    capabilities=[DashboardToolCalls(["describe_table"], editing=["add_chart"])],
+)
+```
+
 An agent passed as `agent=` runs on its own model, so it leaves out the models of
 `agent_models` and of the project file's `ai` section. To build your own agents on
 those models instead, pass factories. FlowDash calls `agent_factory(model, choice)`
@@ -176,8 +203,8 @@ a request runs on it. `explore_agent_factory` does the same for the Explore view
 otherwise gets the default Explore agent on the same model:
 
 ```python
-from panel_flowdash import FlowDashApp
 from panel_flowdash.agent import create_agent, create_explore_agent
+from panel_flowdash.app import FlowDashApp
 
 
 def build_assistant(model, choice):
@@ -214,19 +241,69 @@ request with the error. A model string given as `agent` names the default model 
 with a factory; passing a factory together with a ready-made agent (or `False`) as `agent`,
 or any explicit `explore_agent` with `explore_agent_factory`, raises a `ValueError`.
 
+### Add tools to both agents
+
+To give the agents more tools, such as those of a data library, you don't need a
+factory. `agent_toolsets` takes pydantic-ai toolsets taking `FlowDashDeps`, and
+FlowDash adds them to every run of the assistant and of the Explore agent, however
+those are built: its defaults, a factory's, or one passed as `agent`.
+`agent_instructions` adds text to both:
+
+```python
+from pydantic_ai import FunctionToolset
+
+from panel_flowdash.agent import AgentTools
+from panel_flowdash.app import FlowDashApp
+
+FlowDashApp.build_routes(
+    "my_project/",
+    agent_toolsets=[
+        AgentTools(
+            FunctionToolset([describe_cells, add_cell_map]),
+            instructions="Use describe_cells before placing a cell map.",
+            places={"add_cell_map": "Cells/map"},
+        ),
+    ],
+    agent_instructions="The data is a single-cell atlas.",
+)
+```
+
+A plain toolset goes to every run of both agents. Each run has a profile: `chat` (a
+chat or the Ask home), `explore` (questions about the open dashboard or report),
+`dashboard_edit`, `report_edit` and `report_insert` (inserting at one place in a
+report). `AgentTools` adds instructions that are given only where the toolset is
+offered, `surfaces` naming the profiles to offer it in, e.g. `("dashboard_edit",)`
+for a filter control only a dashboard has. Use `("chat", "explore")` for both kinds of
+questions. In `places`, name the component each tool places. Calling a tool that places
+a sensitive component needs the person's approval, as `add_node` of it does.
+A tool may place a sensitive component only if it declares it there: the operations
+refuse any other sensitive component it tries to place, or to bring in by replacing
+the dashboard's YAML, so an undeclared placement never skips the approval.
+The tools act through `ctx.deps.ops`, which in Explore keeps the dashboard and earlier
+answers as they are, so a tool must not reach the app or the editor some other way.
+A tool of a toolset a factory adds itself can follow the profiles too, with
+`prepare=offered_in("dashboard_edit")`, and `ctx.deps.profile` names the run's.
+FlowDash's own tools follow `PROFILE_TOOLS`: editing a report offers no tile, filter
+bar or new-dashboard tools, inserting into a report only those that write there, and
+a dashboard is offered the report tools only while it has a report of its own or
+shows it. A toolset with a tool the agent has already, e.g. one a factory adds itself, is left
+out for that agent, and of two extension toolsets offering a tool of one name, the
+second is left out with a warning. A [component library](register-components.md#components-from-an-installed-library)
+can offer its tools the same way with `__flowdash_agent_tools__`.
+
 ---
 
 ## What the agent can do
 
-The robot button in the top bar opens the assistant: a drawer beside the page with
-the chat, the versions of the dashboard the agent published and the calls waiting for
-approval. It stays open while you move between dashboards. On a dashboard, **Ask** in
-edit mode opens the same drawer, and with the default `nav_variant="rail"` it takes the
-robot button's place; closing the drawer
-turns Ask off, and Done closes it. The command palette
-(Ctrl+K) also offers "Ask the assistant" for whatever you typed; a question asked
-while the agent is busy is sent once it is done. In full screen, a call waiting for
-approval shows a notice whose Review button leaves full screen and opens the drawer.
+Choose **Ask** on Home to start a project chat. On a dashboard or report,
+**Ask** shows which asset you're working with. **Explore** answers without changing
+it. Switch to **Edit** to make changes, review versions and approve tool calls.
+Each asset has its own conversation in this session. Return to an asset to pick
+up where you left off.
+
+The command palette (Ctrl+K) also offers **Ask** for whatever you typed.
+In full screen, a call waiting for approval shows a notice whose **Review**
+button leaves full screen and opens the drawer.
 The chat names each finished step in the dashboard's terms ("Connect filter to map",
 "Change kpi: label") and folds it away. A step a tool refused stays open as failed,
 with the reason and whether a later call of the same tool on the same node, dashboard
@@ -243,14 +320,18 @@ unsaved-changes review work as for the user's own edits. The nodes and tiles the
 agent added (green) or changed (amber) during a request stay outlined until the next
 request or until the user leaves edit mode.
 
-- **Read**: list the components and dashboards, get a dashboard as YAML, validate
+- **Read**: list the components, get the open asset as YAML, validate
   YAML and preview a dashboard without showing it, getting each node's status and
   small samples of its outputs.
 - **Edit**: add and remove nodes, change config, connect and disconnect ports, set
   edge transforms, lay out tiles, change settings, or replace the whole dashboard
   with YAML.
-- **Drive the page**: run any command the command palette offers at that moment,
-  such as opening a dashboard, refreshing or switching to view mode.
+- **Drive the page**: run commands within this workspace, such as refreshing or
+  switching to view mode. The agent can't use the palette to open another asset.
+- **Create a report from a dashboard** or the other way round: review the
+  `create_asset` request before leaving. Approval creates and opens the new
+  asset, copying the graph and views unless you asked to start blank. Save or
+  discard outstanding edits first.
 - **Store**: save, delete and share dashboards, each only after the user approves
   the call. The save approval lists what is stored and calls out changes of who can
   see the dashboard's data. If the agent changes the dashboard between asking and
@@ -304,7 +385,7 @@ the titles of their palette presets: "What's in Wind Turbines?", "Add a table of
 State Population". A dashboard from a template is not offered to add a table. Nothing
 is loaded to write them, though a new dashboard waits for the palette presets its
 components load. Where the drawer would cover the canvas, as on a phone, it stays
-closed and the questions wait in it until you open the assistant from the More actions
+closed and the questions wait in it until you choose **Ask** from the More actions
 menu. A component added to a new dashboard from the component gallery opens it
 without the assistant.
 
@@ -330,12 +411,13 @@ def agent_starters(context):
 
 ### Ask and Explore
 
-**Ask** in a dashboard's top bar, next to the Dashboard/Report switch and Edit, opens
+**Ask** in a dashboard's top bar, next to Edit, opens
 the Explore feed left of the dashboard or the report, which stay on screen beside it.
 Drag its right edge to resize it, from 320 pixels to half the window; the width is
 remembered by the browser, and the feed keeps to half the window as the window narrows.
-In edit mode Ask opens the assistant's drawer instead, resized within the same bounds and
-kept to half the window as it narrows.
+In edit mode Ask opens the assistant's drawer instead. In **Ask**, choose
+**Explore** to ask about the data or **Edit** to change the open dashboard
+or report. The label above the conversation tells you which one you are working on.
 Edit mode starts with Ask as view mode left it, and Done gives view mode back its own
 Ask: the feed comes back if it was open before, whatever happened to the assistant
 meanwhile, and opening the assistant in edit mode or from the command palette never
@@ -365,7 +447,7 @@ made?**. While the feed is shown the drawer stays closed, and an approval the Ex
 agent asks for is answered in the feed. An approval waiting on the surface out of sight
 shows a notice whose Review button brings it back, and leaving Explore with an approval
 of the drawer's pending opens the drawer on it. People who may only view the dashboard get the feed
-without the question box and without **Add to dashboard**.
+without the question box or the option to add answers.
 
 In the feed, and on a chat's page, an approval shows the tool (for an MCP tool, its server
 and name), why the project asks, and the arguments, with an argument that names one of the
@@ -395,7 +477,7 @@ their nodes changes a copy of it, and of the earlier nodes it is built from, nam
 a dashboard node it is built on changed or was removed since, and keeps showing that
 node's last output once it is removed. Answers last as long as the session.
 
-**Add to dashboard** on an answer's card copies the answer and the nodes it is built from
+**Add to this dashboard** on an answer's card copies the answer and the nodes it is built from
 onto the dashboard, connected to the dashboard nodes it reads. A node the dashboard
 already has, with the same component, config and inputs, is reused, and a name the
 dashboard uses for another node gets a `_2` suffix. Only the answer's tile is placed on
@@ -403,7 +485,7 @@ the grid. The copy is one turn of the Explore request, with its question, and on
 Undo; the card then says "On dashboard as `name`", and **Show** goes to the dashboard and
 marks the tile. When the dashboard shows that answer already, nothing is added and the
 card says "Already on dashboard as `name`". A failed addition takes back what it wrote.
-On a standalone report the button reads **Add to report**: the answer's nodes go into the
+On a standalone report the button reads **Add to this report**: the answer's nodes go into the
 report's graph the same way, and a block showing the answer is appended to the end of the
 report document; the card then says "In report as `name`". The component palette does the
 same on a report, so a component added there is shown as a block at the end.
@@ -417,7 +499,7 @@ history on, a notice offers **Undo**, which takes the add back in one step and r
 view mode, where Ask shows the card again, until the dashboard changes again; while an
 agent's request runs it waits. Other unsaved changes, such as a second add made
 meanwhile, keep the dashboard in edit mode. On a phone, where the drawer covers
-the page, the tile stays in sight and the notice's **Assistant** opens the drawer. Done
+the page, the tile stays in sight and the notice's **Ask** opens the drawer. Done
 returns to the view the answer was added from.
 
 Only one request at a time edits the dashboard: a request takes it at its first edit and
@@ -436,7 +518,11 @@ dashboard, as a record of how it was made.
 
 ### Report
 
-The assistant writes the dashboard's report, the document the **Report** view shows,
+Choose **Ask** between blocks to insert text and views at that position. This
+request doesn't use the side panel's conversation. From the side panel, new
+views go at the end of the report. Data sources stay on the Dataflow canvas.
+
+The agent writes the report, the document the **Report** view shows,
 with these tools: `get_report` returns its blocks as YAML, each numbered by its index,
 `report_text` returns it as a reader sees it, in Markdown with the `{{ node.port }}`
 placeholders filled in, `edit_report` inserts, updates, moves and removes blocks by
@@ -579,12 +665,15 @@ sometimes:
 - Components run as soon as they are placed, with the user's rights. If a component's
   config can reach outside the dashboard (a SQL source, a URL fetch, an expression),
   list it in `agent_sensitive_components`. Then each of these needs the user's
-  approval: placing it with a tool or from the command palette, changing its config,
-  connecting or transforming an edge into one of its inputs, and previewing or
-  loading YAML that adds, removes or renames one or changes its component, config or
-  incoming edges. YAML that leaves every such node as it is on the canvas runs without
-  asking, however its values are written. Former ids of a renamed component (its
-  `aliases`) count as the component.
+  approval: placing it with a tool or from the command palette; changing the config
+  of, removing, or connecting, disconnecting or transforming an edge into one of
+  these nodes or a node feeding one, directly or through other nodes; and previewing
+  or loading YAML that adds, removes or renames such a node or changes its component,
+  config or incoming edges. YAML that leaves every such node as it is on the canvas
+  runs without asking, however its values are written. Former ids of a renamed
+  component (its `aliases`) count as the component.
+- Every web table search needs the user's approval, since its query or URL leaves
+  the server, and each request counts toward the project's monthly limit.
 
 ---
 
@@ -592,13 +681,18 @@ sometimes:
 
 The operations are plain Python, so they also work without the default agent or
 without a page. `DashboardOps` edits through any `FlowDash` editor with that
-editor's rights:
+editor's rights. Run this example from the repository root. Unlike
+`flowdash serve`, `FlowDash()` doesn't run the project's `__init__.py`. Importing
+[Wind Energy Explorer](../examples/wind-energy.md) registers its `Turbines` and
+`StatePopulation` port types and loads the example dashboards into its store.
 
 ```python
-from panel_flowdash import FlowDash
+from panel_flowdash import FlowDash, resolve_identity
 from panel_flowdash.agent import DashboardOps
 
-editor = FlowDash("my_project/", store="assets.db", user="alice")
+from examples import wind_energy
+
+editor = FlowDash("examples/wind_energy", store=wind_energy.store, user=resolve_identity().user)
 ops = DashboardOps(editor)
 # Refuses while the editor has unsaved changes, unless discard=True.
 ops.open_dashboard("wind-overview")
@@ -625,7 +719,7 @@ and a name another node has is refused with a free variant suggested.
 
 Tools of your own can read the dashboard through the same rights: `ops.nodes()` lists
 each node's name and component, `ops.node_config(name)` returns a copy of a node's
-config, and `ops.node_output("total_capacity.value")` the live value of an output,
+config, and `ops.node_output("filter.filtered")` the live value of an output,
 which must not be changed in place. A node that waits for an input or whose input
 failed raises `OutputUnavailable` with its `status`, as `preview` reports it; a
 dashboard tool that raises it reports it to the model instead of ending the run.

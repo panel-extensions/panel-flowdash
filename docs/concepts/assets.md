@@ -36,10 +36,13 @@ describes the Python model.
 
 ## How assets relate
 
-A dashboard can carry a report of its own, which reads the dashboard's
-graph. **Make a standalone report** copies the nodes that report uses, and
-everything upstream of them, into a new report asset that is independent
-from then on and links back to the dashboard it came from.
+**Create report from this dashboard**, in a dashboard's menu, copies the
+dashboard's whole graph into a new report asset, seeded with the dashboard's
+charts and sections (or empty), which is independent from then on and links
+back to the dashboard it came from. **Create dashboard from this report** does
+the reverse, laying out the report's charts as tiles. Each node of the copy
+records the node it was copied from, and the two assets link to each other
+from a chip next to the title and the menu's Related section.
 
 A chat never shows its answers to anyone else. **Add to…** copies an answer,
 with the nodes it is built from, onto a dashboard or report the person may

@@ -6,57 +6,13 @@ import pytest
 
 pytest.importorskip("pydantic_ai")
 
-from pydantic_ai import Agent
 
-from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.exploration import OperationError
-from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.asset_store import CHAT_KIND, AssetItem, Permission
 from panel_flowdash.auth import Identity
 from panel_flowdash.home import ADD_TARGET_SETTING, MADE_SETTING
-
-from .test_agent_tools import _app, scripted
-
-
-@pytest.fixture(autouse=True)
-def no_model(monkeypatch):
-    monkeypatch.delenv("FLOWDASH_AGENT_MODEL", raising=False)
-    monkeypatch.delenv("FLOWDASH_AGENT_MODELS", raising=False)
-
-
-@pytest.fixture
-def store():
-    return MemoryAssetStore()
-
-
-def _agent(*calls):
-    return Agent(scripted(*calls), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()])
-
-
-# One request answering with two different outputs built on one number.
-_TWO_ANSWERS = _agent(
-    ("add_node", {"component": "T/number", "name": "n"}),
-    ("add_node", {"component": "T/doubler", "name": "twice"}),
-    ("connect", {"source": "n.value", "target": "twice.value"}),
-    ("add_node", {"component": "T/scaled", "name": "again", "config": {"factor": 3}}),
-    ("connect", {"source": "n.value", "target": "again.value"}),
-)
-
-
-async def _chat(store, monkeypatch, explore_agent=_TWO_ANSWERS, user="alice"):
-    """Open a chat of *user*'s and ask one question in it; return the app and the run."""
-    chat = store.create_asset(user, "Wind speeds", kind=CHAT_KIND)
-    app = _app(
-        store, monkeypatch, user=user, agent=_agent(), explore_agent=explore_agent, chats=True
-    )
-    app._load_dashboard_sync(chat.asset_id)
-    session = app._agent_session
-    await session.explore_runner.run("How windy is it?")
-    return app, session.explore_runner.run_id
-
-
-def _nodes(model):
-    return sorted(item.instance_id for item in model.items)
+from tests._helpers.agent import _app
+from tests._helpers.chat_to_dashboard import _TWO_ANSWERS, _agent, _card, _chat, _feed, _nodes
 
 
 async def test_the_targets_are_own_then_shared_dashboards_with_the_last_pick_first(
@@ -219,20 +175,6 @@ async def test_saving_the_chat_after_adding_keeps_what_it_remembers(store, monke
     chat = store._load_any(app._editor.dashboard.asset_id)
     assert chat.kind == CHAT_KIND
     assert chat.settings[ADD_TARGET_SETTING] == model.asset_id
-
-
-def _card(feed, run, node):
-    feed.sync()
-    return next(a for a in feed.state.artifacts if a.artifact_id == f"explore:{run}:{node}")
-
-
-async def _feed(store, monkeypatch):
-    app, run = await _chat(store, monkeypatch)
-    feed = app._editor.explore_feed
-    feed.shown = True
-    opened = []
-    monkeypatch.setattr(app, "_request_navigation", lambda path, *_: opened.append(path))
-    return app, run, feed, opened
 
 
 async def test_a_chats_add_to_dashboard_asks_where_and_offers_to_open_it(store, monkeypatch):
@@ -420,7 +362,7 @@ async def test_a_read_only_session_copies_no_answer_from_a_dashboard_hiding_outp
     assert feed._answer_placement((run, "twice")) is None
     target = next(t for t in feed._add_targets() if t.asset_id == mine.asset_id)
     await feed._add_answer((run, "twice"), target)
-    assert "Nothing was added" in feed.snackbar.text.object
+    assert "Nothing was added" in feed.snackbar._text.object
     assert _nodes(store._load_any(mine.asset_id)) == []
     # Once the dashboard lets viewers inspect its outputs, a copy is theirs to take.
     app._editor.settings.viewers_can_inspect = True

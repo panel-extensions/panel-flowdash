@@ -643,14 +643,12 @@ _NOT_TABLE_VIEWS = ("kpi", "indicator", "metric")
 
 
 def is_table_type(port_type: str | None) -> bool:
-    """Whether a port of *port_type* carries a table: a DataFrame or a type registered as one."""
-    from panel_flowdash.port_types import port_types_compatible
+    """Whether a port of *port_type* carries a table: a DataFrame, a type registered as one or converting to one."""
+    from panel_flowdash.port_types import port_types_compatible, table_conversion
 
     # A port taking any value, e.g. a plain param.Parameter, fits a number as well.
-    return (
-        port_type is not None
-        and port_types_compatible(port_type, "DataFrame")
-        and not port_types_compatible(port_type, "Number")
+    return table_conversion(port_type) is not None and not port_types_compatible(
+        port_type, "Number"
     )
 
 
@@ -809,7 +807,11 @@ async def data_columns(
     if not isinstance(outputs, dict):
         return None
     sample = outputs.get(binding.port) if binding.port else next(iter(outputs.values()), None)
-    if not isinstance(sample, dict) or sample.get("type") != "DataFrame":
+    if (
+        not isinstance(sample, dict)
+        or sample.get("type") == "failure"
+        or not isinstance(sample.get("columns"), dict)
+    ):
         return None
     return dict(sample.get("columns") or {})
 

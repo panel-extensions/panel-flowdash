@@ -70,8 +70,10 @@ def test_the_shell_follows_the_system_scheme_until_the_user_toggles(page):
 
     page.emulate_media(color_scheme="light")
     wait_until(lambda: _dark(apps) is False, page)
+    _expect_body(page, LIGHT_BODY)
     page.emulate_media(color_scheme="dark")
     wait_until(lambda: _dark(apps) is True, page)
+    _expect_body(page, DARK_BODY)
 
     _toggle(page).click()
     wait_until(lambda: _dark(apps) is False, page)

@@ -1,0 +1,3 @@
+.maplibregl-ctrl-top-right, .mapboxgl-ctrl-top-right {
+  top: var(--fd-map-controls-top, 0px);
+}

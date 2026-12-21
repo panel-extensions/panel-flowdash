@@ -61,6 +61,8 @@ its kind and the time:
 | Source | An admin testing, connecting, updating, checking or disconnecting a data source |
 | Project | An admin exporting or importing the whole project |
 | Feedback | A person rating a chat's answer, and an admin reviewing or exporting ratings |
+| Schedule | An admin adding, changing, pausing, resuming or deleting a scheduled report or alert, or changing the email settings |
+| Delivery | A scheduled report or alert sent, or sent now: the channel, the status and how many got it |
 
 Arguments are kept with their credentials masked and long values cut short.
 Tool results and data rows are never logged. Admins read the log in Admin,

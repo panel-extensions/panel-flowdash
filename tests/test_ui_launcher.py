@@ -4,8 +4,6 @@ import json
 import sys
 from datetime import UTC, datetime, timedelta
 
-import panel as pn
-import param
 import pytest
 
 from panel_flowdash import register
@@ -13,6 +11,7 @@ from panel_flowdash.app import ASSET_ROUTE_PREFIX, FlowDashApp
 from panel_flowdash.asset_store import (
     CHAT_KIND,
     REPORT_KIND,
+    AssetConflictError,
     AssetEdge,
     AssetItem,
     AssetModel,
@@ -43,12 +42,7 @@ from panel_flowdash.ui.launcher import (
 NOW = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
 
 
-class FakeLocation(param.Parameterized):
-    pathname = param.String(default="/")
-    search = param.String(default="")
-
-
-def _create_project(tmp_path):
+def _create_launcher_project(tmp_path):
     section = tmp_path / "Analytics"
     section.mkdir()
     (section / "__init__.py").write_text("")
@@ -73,18 +67,8 @@ def _create_project(tmp_path):
 
 
 @pytest.fixture
-def location():
-    previous = pn.state._location
-    pn.state._location = FakeLocation()
-    try:
-        yield pn.state._location
-    finally:
-        pn.state._location = previous
-
-
-@pytest.fixture
 async def app(tmp_path, location):
-    _create_project(tmp_path)
+    _create_launcher_project(tmp_path)
     sys.path.insert(0, str(tmp_path))
     try:
         yield FlowDashApp(
@@ -199,7 +183,10 @@ class TestCopyDashboard:
     def test_copies_contents_under_new_identity(self):
         store = MemoryAssetStore()
         source = store.create_asset("alice", "Sales")
-        source.items = [AssetItem(instance_id="n1", component_id="A/source")]
+        source.items = [
+            AssetItem(instance_id="n1", component_id="A/source"),
+            AssetItem(instance_id="n2", component_id="A/view"),
+        ]
         source.edges = [AssetEdge("n1", "out", "n2", "in")]
         source.tile_layout = [{"instance_id": "n1", "width": 50, "height": 300}]
         source.settings = {"refresh_period": 5}
@@ -212,7 +199,12 @@ class TestCopyDashboard:
         assert copy.asset_id != source.asset_id
         assert (stored.user_id, stored.title) == ("bob", "X")
         assert stored.permission == Permission()
-        assert stored.items == source.items
+        assert [(i.instance_id, i.component_id, i.config) for i in stored.items] == [
+            (i.instance_id, i.component_id, i.config) for i in source.items
+        ]
+        for copied_item, orig_item in zip(stored.items, source.items, strict=True):
+            assert copied_item.uid != orig_item.uid
+            assert copied_item.copied_from == {"asset": source.asset_id, "uid": orig_item.uid}
         assert stored.edges == source.edges
         assert stored.tile_layout == source.tile_layout
         assert stored.settings == source.settings
@@ -224,6 +216,22 @@ class TestCopyDashboard:
         copy = copy_dashboard(store, source, "alice", "Sales copy")
         assert copy.asset_id == "sales-copy"
         assert store.load_asset("alice", "sales-copy").title == "Sales copy"
+
+    def test_copy_conflict_preserves_a_replacement_at_the_same_slug(self, tmp_path, monkeypatch):
+        store = JSONFolderAssetStore(tmp_path / "dashboards")
+        source = store.create_asset("alice", "Sales")
+        save = store.save_asset
+
+        def replace_before_save(model):
+            store.delete_asset("alice", model.asset_id)
+            replacement = store.create_asset("alice", "Sales Copy")
+            assert replacement.asset_id == model.asset_id
+            save(model)
+
+        monkeypatch.setattr(store, "save_asset", replace_before_save)
+        with pytest.raises(AssetConflictError):
+            copy_dashboard(store, source, "alice", "Sales copy")
+        assert store.load_asset("alice", "sales-copy").title == "Sales Copy"
 
     def test_failed_save_leaves_no_empty_dashboard(self):
         class FailingStore(MemoryAssetStore):
@@ -559,10 +567,8 @@ class TestLauncher:
         theirs = _dashboard(app, "Theirs", owner="maya", items=["Analytics/chart"])
         _dashboard(app, "Empty one")
         launcher = app._build_launcher()
-        assert {item["meta"] for item in launcher._browser.items} == {
-            "Edited just now by you",
-            "Edited just now by maya",
-        }
+        # Who owns it has its own row; the meta line says what and when.
+        assert {item["meta"] for item in launcher._browser.items} == {"Edited just now"}
         item = _item(launcher, theirs.asset_id)
         assert (item["kind_label"], item["kind_icon"], item["initials"]) == (
             "Dashboard",
@@ -596,8 +602,8 @@ class TestLauncher:
     async def test_admin_menu(self, app):
         _dashboard(app, "Mine")
         menu = _menu(app._build_launcher())
+        # The card itself opens, so its menu has no Open.
         assert _labels(menu) == [
-            "Open",
             "Edit",
             "Rename",
             "Duplicate",
@@ -608,12 +614,11 @@ class TestLauncher:
             "Delete",
         ]
         assert [entry["label"] for entry in menu if entry and entry.get("color")] == ["Delete"]
-        assert menu[0] == {"label": "Open", "action": "Open", "icon": "visibility"}
 
     async def test_viewer_menu(self, app):
         _dashboard(app, "Theirs", owner="maya")
         menu = _menu(app._build_launcher())
-        assert _labels(menu) == ["Open", "Duplicate", "Download as file", "Download as YAML"]
+        assert _labels(menu) == ["Duplicate", "Download as file", "Download as YAML"]
         assert not [entry for entry in menu if entry.get("color")]
 
     async def test_nav_menus_have_no_dividers(self, app):
@@ -627,7 +632,6 @@ class TestLauncher:
         _dashboard(app, "Theirs", owner="maya")
         app._can_edit_dashboard = lambda dashboard: True
         assert _labels(_menu(app._build_launcher())) == [
-            "Open",
             "Edit",
             "Duplicate",
             "Download as file",
@@ -638,9 +642,16 @@ class TestLauncher:
         model = _dashboard(app, "Mine")
         app._load_page_layout = lambda: None
         launcher = app._build_launcher()
-        _pick(launcher, model.asset_id, "Open")
+        launcher._browser._handle_msg({"type": "open", "id": model.asset_id})
         assert location.pathname == f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
         assert location.search == ""
+
+    async def test_opening_an_asset_not_listed_does_nothing(self, app, location):
+        app._load_page_layout = lambda: None
+        launcher = app._build_launcher()
+        location.pathname = "/browse"
+        launcher._browser._handle_msg({"type": "open", "id": "missing"})
+        assert location.pathname == "/browse"
 
     async def test_menu_open_navigates(self, app, location):
         model = _dashboard(app, "Mine")
@@ -681,6 +692,12 @@ class TestLauncher:
         assert "Overview" in html
         assert "Chart" not in html
 
+    async def test_pages_section_appears_only_on_browse_not_reports_or_chats(self, app):
+        _dashboard(app, "Mine")
+        assert _section(app._build_launcher(), "flowdash-launcher-pages") is not None
+        assert _section(app._reports_page(), "flowdash-launcher-pages") is None
+        assert _section(app._chats_page(), "flowdash-launcher-pages") is None
+
     async def test_components_are_not_on_browse(self, app):
         _dashboard(app, "One", items=["Analytics/chart"])
         launcher = app._build_launcher()
@@ -690,38 +707,26 @@ class TestLauncher:
 class TestEmptyState:
     async def test_first_run(self, app):
         launcher = app._build_launcher()
-        empty = _section(launcher, "flowdash-launcher-empty")
-        assert empty[0].object == "Nothing here yet"
-        steps = empty[2]
-        assert [step[1].label for step in steps] == ["New dashboard", "New report"]
-        assert steps[0][1].variant == "contained"
+        browser = launcher._browser
+        # The page says so in one line; New stays in the header, so there are no buttons.
+        assert browser.items == []
+        assert browser.empty == {
+            "icon": "space_dashboard",
+            "title": "No assets yet",
+            "text": "Dashboards and reports you and your team make show up here.",
+        }
+        assert _section(launcher, "flowdash-launcher-empty") is None
         assert _section(launcher, "flowdash-launcher-components") is None
         assert _section(launcher, "flowdash-launcher-pages") is not None
-        # The toolbar stays, so New is in the same place before and after.
-        assert launcher._layout[0] is launcher._browser
-        assert launcher._browser.show_cards is False
+        assert launcher._layout[0] is browser
+        assert _labels(browser.new_items)[:2] == ["Dashboard", "Report"]
 
-    async def test_first_run_offers_ask_with_the_ask_home(self, app, location):
+    async def test_first_run_names_chats_with_the_ask_home(self, app):
         app.home = "explore"
-        app._load_page_layout = lambda: None
         launcher = app._build_launcher()
-        steps = _section(launcher, "flowdash-launcher-empty")[2]
-        assert [step[1].label for step in steps] == ["Go to Ask", "New dashboard", "New report"]
-        went = []
-        app._request_navigation = went.append
-        steps[0][1].clicks += 1
-        assert went == ["/"]
-
-    async def test_first_run_lists_the_templates(self, app):
-        launcher = app._build_launcher()
-        empty = _section(launcher, "flowdash-launcher-empty")
-        assert empty[3].object == "Or start from a template"
-        cards = list(empty[4])
-        assert cards and all("flowdash-template-card" in c.css_classes for c in cards)
-        cards[0][0].clicks += 1
-        assert app._dialog.open is True
-        assert app._template_picker.visible is True
-        assert app._template_picker.template is not None
+        assert launcher._browser.empty["text"] == (
+            "Dashboards, reports and chats you and your team make show up here."
+        )
 
     async def test_new_dashboard_opens_create_dialog(self, app):
         launcher = app._build_launcher()
@@ -754,13 +759,20 @@ class TestEmptyState:
         _new(launcher, "Import a file")
         assert launcher._import_dialog.open is True
 
+    async def test_browse_names_itself_and_offers_every_kind(self, app):
+        _dashboard(app, "Mine")
+        launcher = app._build_launcher()
+        browser = launcher._browser
+        assert (browser.title, browser.new_label, browser.new_primary) == ("Browse", "New", "")
+        assert browser.show_kinds
+        assert browser.columns == ["kind", "owner", "edited", "sharing"]
+        assert launcher._layout.styles["max-width"].startswith("calc(var(--fd-width-wide")
+
     async def test_first_dashboard_replaces_empty_state(self, app):
         launcher = app._build_launcher()
         _dashboard(app, "First")
         app._refresh_sidebar_dashboards()
         assert _card_titles(launcher) == ["First"]
-        assert launcher._browser.show_cards is True
-        assert not [o for o in launcher._layout if "flowdash-launcher-empty" in o.css_classes]
 
 
 class TestDuplicate:
@@ -769,7 +781,11 @@ class TestDuplicate:
         launcher = app._build_launcher()
         _pick(launcher, source.asset_id, "Duplicate")
         (copy,) = [m for m in app.store.list_assets(app._user_id) if m.title == "Sales copy"]
-        assert copy.items == source.items
+        assert [(i.instance_id, i.component_id, i.config) for i in copy.items] == [
+            (i.instance_id, i.component_id, i.config) for i in source.items
+        ]
+        assert copy.items[0].uid != source.items[0].uid
+        assert copy.items[0].copied_from == {"asset": source.asset_id, "uid": source.items[0].uid}
         assert sorted(_card_titles(launcher)) == ["Sales", "Sales copy"]
 
     async def test_duplicate_twice_numbers_the_copy(self, app):

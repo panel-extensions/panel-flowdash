@@ -38,17 +38,17 @@ vl-convert, Word through python-docx).
 
 ## The dashboards
 
-**Global Overview** opens on 2023. The Year and Metric controls in the sidebar
-drive everything: four KPIs with the change from the year before, a world map
+**Global Overview** opens on 2023. The Year and Metric controls in the bar above
+the tiles drive everything: four KPIs with the change from the year before, a world map
 and a ranking coloured and sorted by the metric, and a table of the largest
 CO₂ cuts since 2010. Click countries on the map (shift-click for several) and
 the trend chart narrows to them; click bars in the ranking and the electricity
-mix narrows to those countries. The Continent filter above the tiles filters
+mix narrows to those countries. The Continent filter in the same bar filters
 every view whose data has a continent. The dashboard has two parameters,
 `first_year` and `year`, and an authored report whose prose is filled from
 the tables, including a `#each` list of the five largest cuts.
 
-**Country Profile** picks one country in the sidebar and shows its CO₂ per
+**Country Profile** picks one country in the bar above the tiles and shows its CO₂ per
 person, low-carbon share and carbon intensity, its electricity generation by
 source, the trend and its rows. It was created from the *Country profile*
 template in `templates/` through **New dashboard**, binding the data to
@@ -96,7 +96,7 @@ energy_transition/
     logo.svg
     _energy/            shared data loading, metric definitions and chart helpers
     Sources/            Country Energy & CO₂
-    Controls/           Year, Metric, Country (sidebar controls)
+    Controls/           Year, Metric, Country (controls in the bar above the tiles)
     Transforms/         Year Snapshot, Totals per Year, Change Between Years, Pick Country
     Views/              World Map, Ranking, Trend, Electricity Mix, Country Table
     Explore/            About the Data (page)

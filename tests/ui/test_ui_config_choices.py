@@ -6,7 +6,7 @@ from panel.tests.util import wait_until
 
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
-from tests.test_config_choices import COMPONENTS
+from tests._helpers.config_choices import COMPONENTS
 from tests.ui.util import serve_component
 
 pytest.importorskip("playwright")
@@ -34,11 +34,15 @@ def test_a_column_field_offers_the_columns_of_its_input(page):
     expect(column).to_have_text("Not set", timeout=8000)
     column.click()
     listbox = page.get_by_role("listbox")
-    for label in ("Not set", "state (string)", "capacity (number)"):
-        expect(listbox.get_by_text(label, exact=True)).to_be_visible()
-    listbox.get_by_text("year (integer)", exact=True).click()
+    expect(listbox.get_by_text("Not set", exact=True)).to_be_visible()
+    for label, icon in (("state", "text_fields"), ("capacity", "numbers")):
+        option = listbox.get_by_role("option", name=label, exact=True)
+        expect(option.locator(".MuiIcon-root")).to_have_text(icon)
+    listbox.get_by_role("option", name="year", exact=True).click()
     wait_until(lambda: editor._component_instances[pick].column == "year", timeout=8000)
-    expect(page.get_by_role("combobox", name="Column", exact=True)).to_have_text("year (integer)")
+    column = page.get_by_role("combobox", name="Column", exact=True)
+    expect(column).to_contain_text("year")
+    expect(column.locator(".MuiIcon-root")).to_have_text("numbers")
     assert editor._tile_items[1]["config"]["column"] == "year"
 
     page.get_by_role("combobox", name="Column", exact=True).click()

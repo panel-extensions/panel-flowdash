@@ -1,7 +1,6 @@
 """UI tests for full screen: the page behind the dashboard is inert while it is shown."""
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 from panel.tests.util import wait_until
 
@@ -23,14 +22,14 @@ ANSWERS = []
 
 @register(page=False, component=True, title="Note")
 def note(config):
-    ask = pmui.Button(label="Ask")
+    ask = pn.ui.Button(label="Ask")
     ask.on_click(lambda _e: confirm("Sure?", on_confirm=lambda _e: ANSWERS.append("yes")))
-    return pn.Column("note tile", pmui.Button(label="Tile button"), ask)
+    return pn.Column("note tile", pn.ui.Button(label="Tile button"), ask)
 
 
 @register(page=False, component=True, title="Picker", sidebar=True)
 def picker(config):
-    return pmui.Select(label="Pick", options=["a", "b", "c"])
+    return pn.ui.Select(label="Pick", options=["a", "b", "c"])
 
 
 COMPONENTS = {"Test/note": note, "Test/picker": picker}
@@ -171,7 +170,7 @@ def test_menus_selects_and_dialogs_work_in_full_screen(page):
     # restores the focus, which would take it from a palette opened before.
     expect(confirm).to_have_count(0)
 
-    page.keyboard.press("Control+k")
+    page.keyboard.press("ControlOrMeta+k")
     palette = page.get_by_role("combobox", name="Search")
     expect(palette).to_be_focused()
     page.keyboard.press("Escape")

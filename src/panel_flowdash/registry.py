@@ -29,15 +29,29 @@ def _name_list(value: Any) -> list[str]:
     return list(value)
 
 
-def _port_aliases(value: Any) -> dict[str, str]:
-    """Validate a mapping of former port names to current ones."""
+def _port_aliases(value: Any) -> dict[str, str | tuple[str, str]]:
+    """Validate a mapping of former port names to current ones, or to a current output and a type."""
     if value is None:
         return {}
-    if not isinstance(value, dict) or not all(
-        isinstance(k, str) and isinstance(v, str) for k, v in value.items()
-    ):
-        raise TypeError(f"port_aliases must map old port names to new ones, got {value!r}.")
-    return dict(value)
+    if not isinstance(value, dict):
+        raise TypeError(f"port_aliases must be a dict, got {value!r}.")
+    aliases: dict[str, str | tuple[str, str]] = {}
+    for old, new in value.items():
+        if isinstance(old, str) and isinstance(new, str):
+            aliases[old] = new
+        elif (
+            isinstance(old, str)
+            and isinstance(new, (list, tuple))
+            and len(new) == 2
+            and all(isinstance(part, str) for part in new)
+        ):
+            aliases[old] = (new[0], new[1])
+        else:
+            raise TypeError(
+                "port_aliases must map old port names to new ones, or to (output, type) "
+                f"pairs, got {old!r}: {new!r}."
+            )
+    return aliases
 
 
 def _framed(value: Any) -> bool | None:
@@ -73,6 +87,7 @@ class PanelAppMetadata:
     min_size: dict[str, Any] | None = None
     max_size: dict[str, Any] | None = None
     framed: bool | None = None
+    fit_content: bool = False
     singleton: bool = False
     provides: list[str] = field(default_factory=list)
     requires: list[Any] = field(default_factory=list)
@@ -89,7 +104,7 @@ class PanelAppMetadata:
     # Former component ids and former port names, so dashboards saved before a
     # rename still resolve.
     aliases: list[str] = field(default_factory=list)
-    port_aliases: dict[str, str] = field(default_factory=dict)
+    port_aliases: dict[str, str | tuple[str, str]] = field(default_factory=dict)
     allow_users: list[str] = field(default_factory=list)
     allow_groups: list[str] = field(default_factory=list)
     deny_users: list[str] = field(default_factory=list)
@@ -160,6 +175,7 @@ def register(
     min_size: dict[str, Any] | None = None,
     max_size: dict[str, Any] | None = None,
     framed: bool | None = None,
+    fit_content: bool = False,
     singleton: bool = False,
     provides: list[str] | None = None,
     requires: list[Any] | None = None,
@@ -174,7 +190,7 @@ def register(
     palette_presets: Callable | None = None,
     handles_failures: list[str] | None = None,
     aliases: list[str] | None = None,
-    port_aliases: dict[str, str] | None = None,
+    port_aliases: dict[str, str | tuple[str, str]] | None = None,
     allow_users: list[str] | None = None,
     allow_groups: list[str] | None = None,
     deny_users: list[str] | None = None,
@@ -232,6 +248,15 @@ def register(
         and ``None`` (the default) to follow the dashboard's "Frame tiles"
         setting. A tile's own frame option, set in the Layout tab, takes
         precedence over it.
+    fit_content : bool
+        Size the component's dashboard tile to its content in every band,
+        whatever height it was given, e.g. for a KPI or a heading whose
+        content is short and changes height with the width it gets. The
+        grid measures the tile again whenever its content changes size, and
+        the stored height is kept in the saved layout. It does not apply
+        while the view stretches its height to the tile. Without it a tile
+        takes its stored height, or follows its content when it has none,
+        unless its view has a fixed pixel ``height`` of its own.
     singleton : bool
         Allow only one instance of the component on a dashboard.
     provides : list, optional
@@ -320,7 +345,13 @@ def register(
     port_aliases : dict, optional
         Former port or config names mapped to current ones (e.g.
         ``{"ticker": "symbol"}``), so a saved dashboard that references the
-        old names still loads after a rename.
+        old names still loads after a rename. A former output that was
+        another form of a current one maps to the output and the type it
+        had, e.g. ``{"value": ("result", "Number")}``: edges from it convert
+        the output to that type (see
+        :func:`~panel_flowdash.port_types.register_converter`), and reading
+        it, e.g. as ``{{ node.value }}`` in a report, gives the output in
+        that type.
     allow_users : list of str, optional
         Users allowed to open the page, matched against the OAuth login or
         the system user. When only allow rules are present the identity must
@@ -365,6 +396,7 @@ def register(
             min_size=min_size,
             max_size=max_size,
             framed=_framed(framed),
+            fit_content=bool(fit_content),
             singleton=singleton,
             provides=list(provides or []),
             requires=list(requires or []),
@@ -617,6 +649,7 @@ _LITERAL_KEYS = {
     "min_size",
     "max_size",
     "framed",
+    "fit_content",
     "allow_users",
     "allow_groups",
     "deny_users",
@@ -809,6 +842,7 @@ def build_registry(project_dir: Path, *, package: str | None = None) -> dict[str
                 min_size=kwargs.get("min_size"),
                 max_size=kwargs.get("max_size"),
                 framed=_scanned(_framed, kwargs.get("framed"), module_path, "framed"),
+                fit_content=bool(kwargs.get("fit_content", False)),
                 singleton=bool(kwargs.get("singleton", False)),
                 provides=list(kwargs.get("provides") or []),
                 requires=list(kwargs.get("requires") or []),

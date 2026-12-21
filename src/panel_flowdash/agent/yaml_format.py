@@ -17,9 +17,28 @@ import typing as t
 
 import yaml
 
-from panel_flowdash.asset_store import DASHBOARD_KIND, KINDS, MODEL_VERSION, AssetModel
+from panel_flowdash.asset_store import (
+    DASHBOARD_KIND,
+    KINDS,
+    MAX_DASHBOARD_FILE_BYTES,
+    MODEL_VERSION,
+    AssetEdge,
+    AssetModel,
+    default_node_uid,
+    legacy_selection_edge,
+    normalize_description,
+)
 from panel_flowdash.auto_layout import NodeBox, arrange_graph
-from panel_flowdash.global_filters import FILTER_KEYS, FilterError, check_filters, map_filters
+from panel_flowdash.component_aliases import component_aliases, resolve_edge
+from panel_flowdash.component_spec import ComponentSpec
+from panel_flowdash.global_filters import (
+    FILTER_KEYS,
+    SELECTION_KEYS,
+    FilterError,
+    check_filters,
+    check_selections,
+    map_filters,
+)
 from panel_flowdash.groups import DashboardGroup, GroupError, check_group_id
 from panel_flowdash.parameters import DashboardParameter, ParameterError, check_name
 from panel_flowdash.report import (
@@ -49,6 +68,7 @@ TOP_LEVEL_KEYS = (
     "settings",
     "parameters",
     "filters",
+    "selections",
     "turns",
     "groups",
     "nodes",
@@ -58,6 +78,9 @@ TOP_LEVEL_KEYS = (
 )
 NODE_KEYS = (
     "component",
+    "description",
+    "uid",
+    "copied_from",
     "origin",
     "group",
     "config",
@@ -70,7 +93,7 @@ GROUP_KEYS = ("label", "collapsed")
 TURN_KEYS = ("id", "actor", "at", "run", "question", "summary", "status")
 EDGE_KEYS = ("from", "to", "transform")
 LAYOUT_KEYS = ("tiles", "reference_width", "breakpoints", "responsive")
-TILE_KEYS = ("node", "width", "height", "visible", "framed", "area")
+TILE_KEYS = ("node", "width", "max_width", "height", "visible", "framed", "area")
 # The report's keys, and those of its blocks: one kind key, the keys of that
 # kind and the keys every block may have, see panel_flowdash.report.
 REPORT_BLOCK_KEYS = {kind: (kind, *keys, *COMMON_BLOCK_KEYS) for kind, keys in BLOCK_KEYS.items()}
@@ -86,6 +109,8 @@ EXTENSION_PREFIX = "x-"
 # Limits on the text a dashboard is read from.
 MAX_SIZE = 1_000_000
 MAX_DEPTH = 32
+# A JSON export also holds each node's position and size, so it may be larger.
+MAX_EXPORT_SIZE = MAX_DASHBOARD_FILE_BYTES
 
 # The component a file names for a node the exporting user may not use.
 RESTRICTED_COMPONENT = "flowdash:restricted"
@@ -253,7 +278,11 @@ def _position(item: dict) -> list:
 
 
 def dashboard_to_dict(
-    source: t.Any, restricted_edges: t.Iterable[dict] = (), *, questions: bool = True
+    source: t.Any,
+    restricted_edges: t.Iterable[dict] = (),
+    *,
+    questions: bool = True,
+    asset_id: str | None = None,
 ) -> dict:
     """Return the YAML document for a dashboard export, as plain data.
 
@@ -273,6 +302,13 @@ def dashboard_to_dict(
     questions
         False leaves out the questions the turns record.
     """
+    if asset_id is None:
+        if isinstance(source, AssetModel):
+            asset_id = source.asset_id
+        elif hasattr(source, "dashboard") and getattr(source, "dashboard", None) is not None:
+            asset_id = source.dashboard.asset_id
+        elif isinstance(source, dict) and isinstance(source.get("asset_id"), str):
+            asset_id = source["asset_id"]
     data = _export_dict(source)
     if hasattr(source, "export_dashboard") and not restricted_edges:
         restricted_edges = editor_restricted_edges(source)
@@ -297,6 +333,8 @@ def dashboard_to_dict(
         doc["parameters"] = parameters
     if filters := map_filters(data.get("filters"), names):
         doc["filters"] = filters
+    if selections := map_filters(data.get("selections"), names):
+        doc["selections"] = selections
     turns = [
         {key: turn[key] for key in TURN_KEYS if turn.get(key) is not None}
         for turn in data.get("turns") or []
@@ -321,6 +359,21 @@ def dashboard_to_dict(
     assert len(set(names.values())) == len(items), "two items share an instance id"
     for item in items:
         node: dict[str, t.Any] = {"component": item["component_id"]}
+        if item.get("description"):
+            node["description"] = item["description"]
+        uid = item.get("uid")
+        if isinstance(uid, str) and uid:
+            if asset_id is None or uid != default_node_uid(asset_id, item["instance_id"]):
+                node["uid"] = uid
+        copied_from = item.get("copied_from")
+        if (
+            isinstance(copied_from, dict)
+            and isinstance(copied_from.get("asset"), str)
+            and copied_from["asset"]
+            and isinstance(copied_from.get("uid"), str)
+            and copied_from["uid"]
+        ):
+            node["copied_from"] = {"asset": copied_from["asset"], "uid": copied_from["uid"]}
         if item.get("origin") in turn_ids:
             node["origin"] = item["origin"]
         if item["instance_id"] in membership:
@@ -420,7 +473,11 @@ _Dumper.add_representer(str, _represent_str)
 
 
 def dashboard_to_yaml(
-    source: t.Any, restricted_edges: t.Iterable[dict] = (), *, questions: bool = True
+    source: t.Any,
+    restricted_edges: t.Iterable[dict] = (),
+    *,
+    questions: bool = True,
+    asset_id: str | None = None,
 ) -> str:
     """Write a dashboard export as YAML text.
 
@@ -436,9 +493,20 @@ def dashboard_to_yaml(
         The stored edges touching restricted items, see :func:`dashboard_to_dict`.
     questions
         False leaves out the questions the turns record.
+    asset_id
+        When known (or inferred from an :class:`AssetModel` or editor), a
+        node's ``uid`` is omitted if it equals the deterministic default for
+        ``(asset_id, instance_id)``.
     """
+    return dict_to_yaml(
+        dashboard_to_dict(source, restricted_edges, questions=questions, asset_id=asset_id)
+    )
+
+
+def dict_to_yaml(doc: dict) -> str:
+    """Write a document :func:`dashboard_to_dict` returned as YAML text, as :func:`dashboard_to_yaml` does."""
     return yaml.dump(
-        dashboard_to_dict(source, restricted_edges, questions=questions),
+        doc,
         Dumper=_Dumper,
         sort_keys=False,
         allow_unicode=True,
@@ -618,8 +686,10 @@ def read_dashboard_text(text: str | bytes) -> t.Any:
     ------
     ValueError
         With "Not valid JSON" when the text is neither JSON nor a YAML-format
-        dashboard, or the :class:`DashboardYAMLError` of a YAML-format dashboard.
+        dashboard, or the :class:`DashboardYAMLError` of a YAML-format dashboard
+        or of text longer than ``MAX_EXPORT_SIZE``.
     """
+    _check_size(text, MAX_EXPORT_SIZE)
     try:
         data = json.loads(text)
     except RecursionError as exc:
@@ -653,11 +723,11 @@ def read_dashboard_text(text: str | bytes) -> t.Any:
     return data
 
 
-def _check_size(text: str | bytes):
-    if len(text) > MAX_SIZE:
+def _check_size(text: str | bytes, limit: int = MAX_SIZE):
+    if len(text) > limit:
         unit = "bytes" if isinstance(text, bytes) else "characters"
         raise DashboardYAMLError(
-            "document", f"Too large: {len(text):,} {unit}, at most {MAX_SIZE:,}."
+            "document", f"Too large: {len(text):,} {unit}, at most {limit:,}."
         )
 
 
@@ -808,7 +878,7 @@ def _layout_entries(
             _fail(f"{tile_path}.node", f"names no node: {name!r}.")
         _unknown_keys(tile, keys, tile_path)
         entry = {k: copy.deepcopy(v) for k, v in tile.items() if k in keys and k != "node"}
-        for key in ("width", "height"):
+        for key in ("width", "max_width", "height"):
             if key in entry and entry[key] is not None:
                 _number(entry[key], f"{tile_path}.{key}")
         if entry.get("framed", False) is None:
@@ -825,7 +895,12 @@ def _layout_entries(
     return entries
 
 
-def dashboard_from_dict(doc: dict, *, base: AssetModel | dict | None = None) -> dict:
+def dashboard_from_dict(
+    doc: dict,
+    *,
+    base: AssetModel | dict | None = None,
+    specs: t.Mapping[str, ComponentSpec] | None = None,
+) -> dict:
     """Convert a parsed YAML document into a dashboard export dict.
 
     Raises :class:`DashboardYAMLError` if the document is not structurally a
@@ -841,6 +916,8 @@ def dashboard_from_dict(doc: dict, *, base: AssetModel | dict | None = None) -> 
         The dashboard (model or export) the document was exported from. Node
         names that :func:`node_names` gives its items map back to their
         instance ids, so loading an edited export keeps every node's identity.
+    specs
+        When supplied, resolve former component ids and edge port names.
     """
     doc = _mapping(doc, "document")
     version = doc.get("flowdash")
@@ -872,6 +949,16 @@ def dashboard_from_dict(doc: dict, *, base: AssetModel | dict | None = None) -> 
             else list(base.get("items") or [])
         )
     known = {name: iid for iid, name in node_names(base_items).items()}
+    base_uids = {
+        item["instance_id"]: item["uid"]
+        for item in base_items
+        if isinstance(item.get("uid"), str) and item["uid"]
+    }
+    base_copied_from = {
+        item["instance_id"]: copy.deepcopy(item["copied_from"])
+        for item in base_items
+        if isinstance(item.get("copied_from"), dict)
+    }
 
     nodes = _mapping(doc.get("nodes"), "nodes")
     ids: dict[str, str] = {}
@@ -937,6 +1024,7 @@ def dashboard_from_dict(doc: dict, *, base: AssetModel | dict | None = None) -> 
         n for n, node in nodes.items() if _mapping(node, f"nodes.{n}").get("position") is None
     ]
     auto = _auto_positions(list(nodes), wiring) if unplaced else {}
+    aliases = component_aliases(specs) if specs else {}
     items = []
     for name, node in nodes.items():
         path = f"nodes.{name}"
@@ -944,7 +1032,7 @@ def dashboard_from_dict(doc: dict, *, base: AssetModel | dict | None = None) -> 
         _unknown_keys(node, NODE_KEYS, path)
         component = node.get("component")
         if not isinstance(component, str) or not component:
-            _fail(f"{path}.component", "is required and names a component, e.g. 'Views/kpi'.")
+            _fail(f"{path}.component", "is required and names a component id from the catalogue.")
         config = _mapping(node.get("config"), f"{path}.config")
         _json_value(config, f"{path}.config")
         inputs = _mapping(node.get("inputs"), f"{path}.inputs")
@@ -958,11 +1046,32 @@ def dashboard_from_dict(doc: dict, *, base: AssetModel | dict | None = None) -> 
         y = _number(position[1], f"{path}.position")
         item = {
             "instance_id": ids[name],
-            "component_id": component,
+            "component_id": aliases.get(component, component),
             "x": x,
             "y": y,
             "config": copy.deepcopy(config),
         }
+        uid = node.get("uid")
+        if uid is not None:
+            if not isinstance(uid, str) or not uid:
+                _fail(f"{path}.uid", f"must be a non-empty string, got {uid!r}.")
+            item["uid"] = uid
+        elif ids[name] in base_uids:
+            item["uid"] = base_uids[ids[name]]
+        copied_from = node.get("copied_from")
+        if copied_from is not None:
+            cf = _mapping(copied_from, f"{path}.copied_from")
+            _unknown_keys(cf, ("asset", "uid"), f"{path}.copied_from")
+            for key in ("asset", "uid"):
+                val = cf.get(key)
+                if not isinstance(val, str) or not val:
+                    _fail(
+                        f"{path}.copied_from.{key}",
+                        f"must be a non-empty string, got {val!r}.",
+                    )
+            item["copied_from"] = {"asset": cf["asset"], "uid": cf["uid"]}
+        elif ids[name] in base_copied_from:
+            item["copied_from"] = copy.deepcopy(base_copied_from[ids[name]])
         if inputs:
             item["inputs"] = copy.deepcopy(inputs)
         preview_output = node.get("preview_output")
@@ -984,12 +1093,31 @@ def dashboard_from_dict(doc: dict, *, base: AssetModel | dict | None = None) -> 
             if origin not in turn_ids:
                 _fail(f"{path}.origin", f"names no turn: {origin!r}.")
             item["origin"] = origin
+        description = node.get("description")
+        if description is not None:
+            if not isinstance(description, str):
+                _fail(f"{path}.description", f"must be a string, got {description!r}.")
+            cleaned_description = normalize_description(description)
+            if cleaned_description:
+                item["description"] = cleaned_description
         items.append(item)
 
+    if specs:
+        by_node = {item["instance_id"]: specs.get(item["component_id"]) for item in items}
+        edges = [
+            resolve_edge(
+                AssetEdge.from_dict(edge), by_node[edge["source"]], by_node[edge["target"]]
+            ).to_dict()
+            for edge in edges
+            if not legacy_selection_edge(
+                by_node[edge["target"]], edge["source_port"], edge["target_port"]
+            )
+        ]
     parameters = _parameters(doc.get("parameters"), ids)
     groups = _groups(doc.get("groups"), nodes, ids)
     report = _report(doc.get("report"), ids, {group["id"] for group in groups}, turn_ids)
-    filters = _filters(doc.get("filters"), ids)
+    filters = _filters(doc, ids, "filters", FILTER_KEYS, check_filters)
+    selections = _filters(doc, ids, "selections", SELECTION_KEYS, check_selections)
 
     layout = _mapping(doc.get("layout"), "layout")
     _unknown_keys(layout, LAYOUT_KEYS, "layout")
@@ -1021,6 +1149,7 @@ def dashboard_from_dict(doc: dict, *, base: AssetModel | dict | None = None) -> 
         "groups": groups,
         **({"report": report} if report is not None else {}),
         **({"filters": filters} if filters else {}),
+        **({"selections": selections} if selections else {}),
         **({"kind": kind} if kind not in (None, DASHBOARD_KIND) else {}),
     }
 
@@ -1074,20 +1203,27 @@ def _groups(value: t.Any, nodes: dict, ids: dict[str, str]) -> list[dict]:
     return [group.to_dict() for group in groups.values()]
 
 
-def _filters(value: t.Any, ids: dict[str, str]) -> list[dict]:
-    """Check the global filters of a document and return them as stored, views by instance id."""
+def _filters(
+    doc: dict,
+    ids: dict[str, str],
+    key: str,
+    keys: tuple[str, ...],
+    check: t.Callable[[t.Any], list[dict]],
+) -> list[dict]:
+    """Check filters or selection groups and map exclusions to instance ids."""
+    value = doc.get(key)
     if value is None:
         return []
-    for i, entry in enumerate(_sequence(value, "filters")):
-        _unknown_keys(_mapping(entry, f"filters[{i}]"), FILTER_KEYS, f"filters[{i}]")
+    for i, entry in enumerate(_sequence(value, key)):
+        _unknown_keys(_mapping(entry, f"{key}[{i}]"), keys, f"{key}[{i}]")
     try:
-        filters = check_filters(value)
+        filters = check(value)
     except FilterError as exc:
         _fail(exc.key, exc.reason)
     for i, entry in enumerate(filters):
         for name in entry.get("exclude", ()):
             if name not in ids:
-                _fail(f"filters[{i}].exclude", f"names no node: {name!r}.")
+                _fail(f"{key}[{i}].exclude", f"names no node: {name!r}.")
     return map_filters(filters, ids)
 
 
@@ -1136,7 +1272,12 @@ def _turns(value: t.Any) -> list[dict]:
     return turns
 
 
-def dashboard_from_yaml(text: str | bytes, *, base: AssetModel | dict | None = None) -> dict:
+def dashboard_from_yaml(
+    text: str | bytes,
+    *,
+    base: AssetModel | dict | None = None,
+    specs: t.Mapping[str, ComponentSpec] | None = None,
+) -> dict:
     """Read YAML text into the dashboard export dict that importing a file takes.
 
     Pass the result to :meth:`~panel_flowdash.editor.FlowDash.import_dashboard`,
@@ -1149,6 +1290,8 @@ def dashboard_from_yaml(text: str | bytes, *, base: AssetModel | dict | None = N
     base
         The dashboard the text was exported from, so node names map back to its
         instance ids, see :func:`dashboard_from_dict`.
+    specs
+        When supplied, resolve former component ids and edge port names.
 
     Raises
     ------
@@ -1156,7 +1299,7 @@ def dashboard_from_yaml(text: str | bytes, *, base: AssetModel | dict | None = N
         If *text* is not a dashboard in the YAML format. The message names the
         offending key.
     """
-    return dashboard_from_dict(parse_yaml(text), base=base)
+    return dashboard_from_dict(parse_yaml(text), base=base, specs=specs)
 
 
 __all__ = [

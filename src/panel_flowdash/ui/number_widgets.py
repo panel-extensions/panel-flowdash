@@ -13,20 +13,25 @@ literal did, so existing dashboards load unchanged.
 
 from __future__ import annotations
 
+import itertools
 import math
 import re
 import typing as t
+import unicodedata
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.widgets.base import CompositeWidget
+
+from panel_flowdash.transforms import format_spec_bound_problem
+from panel_flowdash.ui.text import escape_markdown, text_typography
 
 FORMAT_WIDGET = "format"
 THRESHOLDS_WIDGET = "thresholds"
 
 _EXAMPLE = 1234.5678
 _FRACTION = 0.1234
+_ALIGNS = ("<", ">", "=", "^")
 
 #: The formats offered by name, with the spec each stands for.
 FORMAT_PRESETS = {
@@ -55,8 +60,8 @@ _CUSTOM_LABEL = "Custom"
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 # The colors "Add threshold" cycles through.
 _NEXT_COLORS = ("error", "warning", "success", "info", "primary", "secondary")
-# What the KPI accepts as a color besides a theme name, as widgets._css_color does.
-_CSS_COLOR = re.compile(r"^(#[0-9a-fA-F]{3,8}|[a-zA-Z]{3,24}|(rgb|hsl)a?\([0-9\s.,%/+-]{1,40}\))$")
+# A CSS color FlowDash passes on into styles besides a theme name; use with fullmatch.
+CSS_COLOR = re.compile(r"#[0-9a-fA-F]{3,8}|[a-zA-Z]{3,24}|(rgb|hsl)a?\([0-9\s.,%/+-]{1,40}\)")
 
 _LABEL_SX = {"color": "text.secondary"}
 
@@ -73,6 +78,8 @@ def format_example(spec: str) -> str:
     sample = _sample(spec)
     if not spec:
         return f"{sample:,.2f}"
+    if (problem := format_spec_bound_problem(spec)) is not None:
+        raise ValueError(problem)
     return format(sample, spec)
 
 
@@ -80,18 +87,45 @@ def format_problem(spec: t.Any) -> str | None:
     """Return why *spec* is no format for a number, in words, or None if it is one."""
     if not isinstance(spec, str):
         return "A number format is text, e.g. ',.2f' or '.1%'."
+    if (problem := format_spec_bound_problem(spec)) is not None:
+        return problem
+    if _formats(spec):
+        return None
+    # A currency symbol before or after the format, as in d3's "$,.0f", is text the format
+    # cannot hold; one followed by an align character is a fill and the problem lies elsewhere.
+    core = spec.strip()
+    head = "".join(itertools.takewhile(_is_currency, core))
+    tail = "".join(itertools.takewhile(_is_currency, reversed(core)))
+    if core[len(head) : len(head) + 1] in _ALIGNS:
+        head = ""
+    if head or tail:
+        rest = core[len(head) : len(core) - len(tail)].strip()
+        hint = f"put the currency symbol in the {'prefix' if head else 'suffix'}"
+        if rest and _formats(rest):
+            hint += f" and use {rest!r} as the format"
+        return f"{spec!r} is not a number format; {hint}."
+    return f"{spec!r} is not a number format; try e.g. ',.2f', '.1%' or ',d'."
+
+
+def _is_currency(char: str) -> bool:
+    return unicodedata.category(char) == "Sc"
+
+
+def _formats(spec: str) -> bool:
+    if format_spec_bound_problem(spec) is not None:
+        return False
     try:
         format(_sample(spec), spec)
     except (TypeError, ValueError):
-        return f"{spec!r} is not a number format; try e.g. ',.2f', '.1%' or ',d'."
-    return None
+        return False
+    return True
 
 
 def color_problem(color: t.Any) -> str | None:
     """Return why *color* is no threshold color, or None if the KPI can show it."""
     if isinstance(color, str):
         name = color.strip()
-        if name.lower() in {*THEME_COLORS.values(), *_ALIASES} or _CSS_COLOR.match(name):
+        if name.lower() in {*THEME_COLORS.values(), *_ALIASES} or CSS_COLOR.fullmatch(name):
             return None
     return (
         f"{color!r} is not a color; use a theme color (primary, secondary, success, "
@@ -139,7 +173,7 @@ def _label(text: str, description: str | None) -> pn.Row:
         value=description or "", margin=(0, 0, 0, 4), visible=bool(description)
     )
     return pn.Row(
-        pmui.Typography(text, variant="caption", sx=_LABEL_SX, margin=(0, 0, 2, 0)),
+        text_typography(text, variant="caption", sx=_LABEL_SX, margin=(0, 0, 2, 0)),
         tooltip,
         margin=0,
     )
@@ -157,7 +191,7 @@ class FormatInput(CompositeWidget):
         The field's doc, shown as a tooltip beside its name.""",
     )
 
-    _composite_type: t.ClassVar[type] = pmui.Column
+    _composite_type: t.ClassVar[type] = pn.ui.Column
 
     def __init__(self, **params):
         super().__init__(**params)
@@ -165,7 +199,7 @@ class FormatInput(CompositeWidget):
         options = {
             f"{label} ({format_example(spec)})": spec for label, spec in FORMAT_PRESETS.items()
         }
-        self._preset = pmui.Select(
+        self._preset = pn.ui.Select(
             label=self.label or "",
             description=self.description,
             options={**options, "Custom": _CUSTOM},
@@ -173,14 +207,14 @@ class FormatInput(CompositeWidget):
             margin=0,
             css_classes=["fd-format-preset"],
         )
-        self._custom = pmui.TextInput(
+        self._custom = pn.ui.TextInput(
             label="Format spec",
             placeholder="e.g. ,.3f",
             sizing_mode="stretch_width",
             margin=(8, 0, 0, 0),
             css_classes=["fd-format-custom"],
         )
-        self._note = pmui.Typography("", variant="caption", margin=(2, 0, 0, 0))
+        self._note = pn.ui.Typography("", variant="caption", margin=(2, 0, 0, 0))
         self._preset.param.watch(self._picked, "value")
         self._custom.param.watch(self._typed, "value")
         self.param.watch(lambda _event: self._show(), "value")
@@ -210,10 +244,12 @@ class FormatInput(CompositeWidget):
         problem = format_problem(spec)
         if problem:
             self._note.param.update(
-                object=problem, styles={"color": "var(--mui-palette-error-main)"}
+                object=escape_markdown(problem), styles={"color": "var(--mui-palette-error-main)"}
             )
         else:
-            self._note.param.update(object=f"Shows like {format_example(spec)}", styles={})
+            self._note.param.update(
+                object=escape_markdown(f"Shows like {format_example(spec)}"), styles={}
+            )
         self._note.visible = self._custom.visible
 
     def _picked(self, event):
@@ -257,14 +293,14 @@ class ThresholdsInput(CompositeWidget):
         The field's doc, shown as a tooltip beside its name.""",
     )
 
-    _composite_type: t.ClassVar[type] = pmui.Column
+    _composite_type: t.ClassVar[type] = pn.ui.Column
 
     def __init__(self, **params):
         super().__init__(**params)
         self._syncing = False
         self._label = _label(self.label or "", self.description)
         self._rows: list = []
-        self._add = pmui.Button(
+        self._add = pn.ui.Button(
             label="Add threshold",
             icon="add",
             variant="text",
@@ -272,7 +308,7 @@ class ThresholdsInput(CompositeWidget):
             margin=(2, 0, 0, 0),
             css_classes=["fd-thresholds-add"],
         )
-        self._hint = pmui.Typography(
+        self._hint = pn.ui.Typography(
             "The number takes the color of the lowest limit it does not exceed.",
             variant="caption",
             sx=_LABEL_SX,
@@ -280,7 +316,9 @@ class ThresholdsInput(CompositeWidget):
         )
         self._add.on_click(self._append)
         self.param.watch(self._on_value, "value")
-        self.param.watch(lambda event: setattr(self._label[0], "object", event.new or ""), "label")
+        self.param.watch(
+            lambda event: setattr(self._label[0], "object", escape_markdown(event.new)), "label"
+        )
         self._composite.margin = (5, 10)
         self._render()
 
@@ -314,8 +352,8 @@ class ThresholdsInput(CompositeWidget):
         cells = [cell for row in self._rows for cell in row]
         self._composite[:] = [self._label, *cells, self._add, self._hint]
 
-    def _remove_button(self, index: int) -> pmui.IconButton:
-        remove = pmui.IconButton(
+    def _remove_button(self, index: int) -> pn.ui.IconButton:
+        remove = pn.ui.IconButton(
             icon="close",
             description="Remove this threshold",
             size="small",
@@ -335,7 +373,7 @@ class ThresholdsInput(CompositeWidget):
 
     def _unreadable(self, index: int, entry: t.Any) -> tuple[pn.Row]:
         """Show a stored entry that is no ``[limit, color]`` pair, so it can be removed."""
-        note = pmui.Typography(
+        note = text_typography(
             f"Can't read {entry!r}; the KPI ignores it.",
             variant="caption",
             sx=_LABEL_SX,
@@ -363,8 +401,8 @@ class ThresholdsInput(CompositeWidget):
         finally:
             self._syncing = False
 
-    def _row(self, index: int, limit: t.Any, color: t.Any) -> tuple[pn.Row, pmui.ColorPicker]:
-        number = pmui.FloatInput(
+    def _row(self, index: int, limit: t.Any, color: t.Any) -> tuple[pn.Row, pn.ui.ColorPicker]:
+        number = pn.ui.FloatInput(
             label="Up to",
             value=float(limit),
             # Whole numbers without decimals, e.g. 90 rather than 90.0.
@@ -384,7 +422,7 @@ class ThresholdsInput(CompositeWidget):
             # A color the dropdown does not offer stays as it is until changed.
             options = {str(color): color, **options}
         options[_CUSTOM_LABEL] = _CUSTOM
-        select = pmui.Select(
+        select = pn.ui.Select(
             label="Color",
             options=options,
             value=color,
@@ -392,7 +430,7 @@ class ThresholdsInput(CompositeWidget):
             margin=(0, 8, 0, 0),
             css_classes=["fd-threshold-color"],
         )
-        picker = pmui.ColorPicker(
+        picker = pn.ui.ColorPicker(
             label="Custom color",
             value=color if isinstance(color, str) and _HEX.match(color) else "#888888",
             sizing_mode="stretch_width",

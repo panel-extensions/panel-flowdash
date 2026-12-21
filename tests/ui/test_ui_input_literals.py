@@ -3,7 +3,7 @@
 import pytest
 from panel.tests.util import wait_until
 
-from tests.test_input_literals import _editor
+from tests._helpers.input_literals import _editor
 from tests.ui.util import serve_component
 
 pytest.importorskip("playwright")

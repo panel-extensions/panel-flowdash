@@ -1,13 +1,8 @@
 """Tests for editing edge transforms in the inspector: steps, shapes, drafts and issues."""
 
-import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
-import param
 import pytest
-from panel.viewable import Viewer
 
-from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.transform_editor import (
     TransformEditor,
@@ -19,51 +14,7 @@ from panel_flowdash.transform_editor import (
 from panel_flowdash.transforms import TRANSFORMS, parse_transform
 from panel_flowdash.ui.status_bar import canvas_issues, select_on_canvas
 from panel_flowdash.ui.text import escape_markdown
-
-TURBINES = pd.DataFrame(
-    {
-        "state": ["TX", "TX", "CA", "IA"],
-        "p_year": [2001, 2008, 2012, 2019],
-        "t_cap": [1500, 2300, 3000, 2500],
-    }
-)
-
-
-@register(
-    page=False,
-    component=True,
-    title="Turbines",
-    provides=[{"key": "turbines", "type": "DataFrame"}],
-)
-class Turbines(Viewer):
-    frame = param.DataFrame(default=TURBINES)
-
-    @param.output(param.DataFrame)
-    @param.depends("frame")
-    def turbines(self):
-        return self.frame
-
-    def __panel__(self):
-        return "turbines"
-
-
-@register(page=False, component=True, title="Chart")
-class Chart(Viewer):
-    rows = param.DataFrame(default=None, allow_None=True)
-
-    def __panel__(self):
-        return "chart"
-
-
-@register(page=False, component=True, title="Total")
-class Total(Viewer):
-    total = param.Number(default=0)
-
-    def __panel__(self):
-        return "total"
-
-
-COMPONENTS = {"Test/turbines": Turbines, "Test/chart": Chart, "Test/total": Total}
+from tests._helpers.edge_inspector import COMPONENTS, TURBINES
 
 
 def _edge(transform=None, target=("Test/chart", "rows")):
@@ -77,7 +28,7 @@ def _edge(transform=None, target=("Test/chart", "rows")):
 
 
 def _texts(viewable):
-    return [str(t.object) for t in viewable.select(pmui.Typography)]
+    return [str(t.object) for t in viewable.select(pn.ui.Typography)]
 
 
 def _chip(editor, edge_id):
@@ -146,7 +97,7 @@ class TestEdgeInspector:
         editor, key, _, _ = _edge()
         button = next(
             b
-            for b in editor._inspector._body.select(pmui.IconButton)
+            for b in editor._inspector._body.select(pn.ui.IconButton)
             if b.description == "Remove connection"
         )
         button.clicks += 1
@@ -171,12 +122,12 @@ class TestEdgeInspector:
         _, _, _, view = _edge(
             [{"op": "filter", "column": "p_year", "comparison": ">=", "value": 2005}]
         )
-        assert not view._body.select(pmui.TextInput)
+        assert not view._body.select(pn.ui.TextInput)
         assert f"**Filter rows** {escape_markdown('p_year ≥ 2005')}" in _texts(view._body)
         assert escape_markdown("Out: 3 rows") in _texts(view._body)
 
         view._toggle(0)
-        (value,) = view._body.select(pmui.TextInput)
+        (value,) = view._body.select(pn.ui.TextInput)
         assert value.value == "2005"
 
     async def test_new_filter_is_not_applied_until_complete(self):
@@ -199,19 +150,21 @@ class TestEdgeInspector:
         _, _, _, view = _edge()
         view._toggle_adding()
         buttons = {
-            b.label: b for b in view._body.select(pmui.Button) if b.label in {"Aggregate", "Round"}
+            b.label: b
+            for b in view._body.select(pn.ui.Button)
+            if b.label in {"Aggregate", "Round"}
         }
         assert buttons["Aggregate"].disabled
         assert buttons["Round"].disabled
         texts = _texts(view._body)
         assert "Needs a Series or list; add Column first" in texts
-        labels = [b.label for b in view._body.select(pmui.Button)]
+        labels = [b.label for b in view._body.select(pn.ui.Button)]
         assert all(cls.label in labels for cls in TRANSFORMS.values())
 
         view._add("column")
         view._set_argument(0, "column", "t_cap")
         view._toggle_adding()
-        aggregate = next(b for b in view._body.select(pmui.Button) if b.label == "Aggregate")
+        aggregate = next(b for b in view._body.select(pn.ui.Button) if b.label == "Aggregate")
         assert not aggregate.disabled
 
     async def test_invalid_step_is_flagged_with_a_suggestion(self):
@@ -225,7 +178,7 @@ class TestEdgeInspector:
         assert view.issue == "Sort step"
         assert "danger" in _chip(editor, edge_id)["style"]["stroke"]
 
-        use = next(b for b in view._body.select(pmui.Button) if b.label == "Use t_cap")
+        use = next(b for b in view._body.select(pn.ui.Button) if b.label == "Use t_cap")
         use.clicks += 1
         assert view.issue is None
         assert "danger" not in _chip(editor, edge_id)["style"]["stroke"]
@@ -269,7 +222,7 @@ class TestEdgeInspector:
         assert view._steps[0].column == "t_capacity"
 
         revert = next(
-            b for b in view._body.select(pmui.Button) if b.label == "Revert to the applied steps"
+            b for b in view._body.select(pn.ui.Button) if b.label == "Revert to the applied steps"
         )
         revert.clicks += 1
         assert view._steps[0].column == "t_cap"

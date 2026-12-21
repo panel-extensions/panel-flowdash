@@ -5,7 +5,6 @@ import re
 
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from panel.io.notifications import NotificationArea
@@ -21,27 +20,19 @@ from panel_flowdash.placeholders import Placeholder, broken_edges_panel, placeho
 from panel_flowdash.ui.inspect_sheet import dataframe_preview, facts, sheet_header
 from panel_flowdash.ui.pipeline import Stage, _stage_chip
 from panel_flowdash.ui.states import access_denied, dashboard_not_found, page_not_found
-from panel_flowdash.ui.text import code_block, escape_markdown, text_typography
+from panel_flowdash.ui.text import code_block, escape_markdown, text_alert, text_typography
 from panel_flowdash.ui.tile_layout import OffGrid
 from panel_flowdash.ui.waiting import WaitingPlaceholder
 from panel_flowdash.util import notify
+from tests._helpers.escaping import _inner_html
 
 PAYLOAD = "Q3 <img src=x onerror=\"document.title='pwned'\"> *draft*"
 ENTITY_PAYLOAD = "&lt;img src=x onerror=alert(1)&gt;"
 
 
-def _inner_html(pane) -> str:
-    """The HTML the browser inserts for *pane*, after the one decode its model applies."""
-    if isinstance(pane, pmui.Alert):
-        sent = pane._process_param_change({"object": pane.object})["object"]
-    else:
-        sent = pane._transform_object(pane.object)["object"]
-    return html.unescape(sent)
-
-
 def _panes(viewable):
     return pn.panel(viewable).select(
-        lambda obj: isinstance(obj, (pn.pane.Markdown, pn.pane.HTML, pmui.Alert))
+        lambda obj: isinstance(obj, (pn.pane.Markdown, pn.pane.HTML, pn.ui.Alert))
     )
 
 
@@ -100,6 +91,16 @@ class TestEscapeMarkdown:
         typography = text_typography(holder.param.value.rx.pipe(str.upper))
         holder.value = "<b>x</b>"
         assert typography.object == "&lt;B&gt;X&lt;/B&gt;"
+
+    def test_alert_follows_reactive_text(self):
+        class Holder(param.Parameterized):
+            value = param.String(default="a")
+
+        holder = Holder()
+        alert = text_alert(holder.param.value)
+        assert alert.object == "a"
+        holder.value = "<b>x</b>"
+        assert alert.object == "&lt;b&gt;x&lt;/b&gt;"
 
     def test_code_block_cannot_be_closed_by_its_text(self):
         pane = pn.pane.Markdown(code_block(f"```\n{PAYLOAD}\n````"))
@@ -180,6 +181,8 @@ class TestStatesAndPlaceholders:
         placeholder = WaitingPlaceholder()
         placeholder.show(["Company"], PAYLOAD)
         _assert_shown_as_text(placeholder.headline)
+        placeholder.show(["Company"], waiting_on=[PAYLOAD])
+        _assert_shown_as_text(placeholder.hint)
 
 
 class TestApp:

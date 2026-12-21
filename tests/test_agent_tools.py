@@ -1,153 +1,57 @@
 """The dashboard tools driven by a scripted model: artifacts, approvals and the user's rights."""
 
 import asyncio
+import json
 import os
 import re
+from types import SimpleNamespace
+from unittest.mock import patch
 
-import param
 import pytest
 import yaml
 
 pytest.importorskip("pydantic_ai")
 
-from panel_agents import RunState, events as ev
+from panel_agents import RunState
 from panel_agents.adapters.pydantic_ai import AgentRunner
 from panel_agents.artifacts import diff
-from pydantic_ai import Agent
+from pydantic_ai import Agent, FunctionToolset, ModelRetry, ToolReturn
+from pydantic_ai.exceptions import UnexpectedModelBehavior
 from pydantic_ai.messages import (
-    ModelRequest,
     ModelResponse,
-    RetryPromptPart,
     TextPart,
     ToolCallPart,
-    ToolReturnPart,
 )
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+from pydantic_ai.tools import ToolDefinition
 
-from panel_flowdash import MemoryAssetStore, register
-from panel_flowdash.agent import DashboardOps, OperationError
+from panel_flowdash.agent import DashboardOps, NotApplied, OperationError, OutputUnavailable
 from panel_flowdash.agent.live import LiveDashboardOps
+from panel_flowdash.agent.ops import NothingChanged
+from panel_flowdash.agent.tool_calls import DashboardToolCalls, guarded, run_tool_call
 from panel_flowdash.agent.tools import (
     ARTIFACT_KIND,
     FlowDashDeps,
+    _describe_save,
     _duration,
     approval_policy,
     dashboard_toolset,
+    save_dashboard,
 )
-from panel_flowdash.app import FlowDashApp
-from panel_flowdash.auth import AuthConfig, Identity
-from panel_flowdash.component_library import normalize_components
-
-from .test_agent_ops import COMPONENTS, _editor
+from panel_flowdash.auth import Identity
+from tests._helpers.agent import (
+    FETCHED,
+    WITH_FETCH,
+    _app,
+    _resolve,
+    _results,
+    _runner,
+    responses,
+    scripted,
+)
+from tests._helpers.editors import _editor
 
 os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
-
-FETCHED = []
-
-
-class FetchConfig(param.Parameterized):
-    url = param.String(default="")
-
-
-@register(
-    page=False,
-    component=True,
-    title="Fetch",
-    config_schema=FetchConfig,
-    aliases=["Old/fetch"],
-    provides=[{"key": "out", "type": "str"}],
-    requires=[{"key": "url", "type": "str", "required": False}],
-)
-def fetch(config, instance_config):
-    FETCHED.append(instance_config.url)
-    return "fetch"
-
-
-@register(page=False, component=True, title="Text", provides=[{"key": "text", "type": "str"}])
-def text(config):
-    config.text = "http://y"
-    return "text"
-
-
-class QueryConfig(param.Parameterized):
-    sql = param.String(default="")
-    limit = param.Integer(default=10)
-
-
-@register(
-    page=False,
-    component=True,
-    title="Query",
-    config_schema=QueryConfig,
-    aliases=["Old/query"],
-    port_aliases={"query": "sql", "source": "table"},
-    provides=[{"key": "rows", "type": "str"}],
-    requires=[{"key": "table", "type": "str", "required": False}],
-)
-def query(config, instance_config):
-    return "query"
-
-
-class SourceConfig(param.Parameterized):
-    value = param.String(default="FROM_A")
-
-
-@register(
-    page=False,
-    component=True,
-    title="Source A",
-    config_schema=SourceConfig,
-    provides=[{"key": "text", "type": "str"}],
-)
-def source_a(config, instance_config):
-    config.text = instance_config.value
-    return "a"
-
-
-@register(page=False, component=True, title="Source B", provides=[{"key": "text", "type": "str"}])
-def source_b(config):
-    config.text = "FROM_B"
-    return "b"
-
-
-class SinkConfig(param.Parameterized):
-    n = param.Number(default=0)
-    options = param.Dict(default={})
-
-
-@register(
-    page=False,
-    component=True,
-    title="Sink",
-    config_schema=SinkConfig,
-    requires=[
-        {"key": "table", "type": "str", "required": False},
-        {"key": "tables", "type": "str", "multiple": True, "required": False},
-    ],
-)
-def sink(config, instance_config):
-    return "sink"
-
-
-WITH_FETCH = {
-    **COMPONENTS,
-    "T/fetch": fetch,
-    "T/text": text,
-    "T/query": query,
-    "P/srca": source_a,
-    "P/srcb": source_b,
-    "P/sink": sink,
-}
-
-
-def _results(messages):
-    return [
-        p
-        for m in messages
-        if isinstance(m, ModelRequest)
-        for p in m.parts
-        if isinstance(p, (ToolReturnPart, RetryPromptPart))
-    ]
 
 
 def added(index):
@@ -157,110 +61,6 @@ def added(index):
         return re.search(r"'([^']+)'", results[index]).group(1) + f".{port}"
 
     return name
-
-
-def responses(*steps):
-    """A model making each step's calls in one response, then reporting the tool results."""
-
-    def model(messages, info):
-        done = sum(isinstance(m, ModelResponse) for m in messages)
-        if done < len(steps):
-            return ModelResponse(
-                parts=[
-                    ToolCallPart(name, args, tool_call_id=f"call-{done}-{i}")
-                    for i, (name, args) in enumerate(steps[done])
-                ]
-            )
-        contents = [
-            r.content if isinstance(r, ToolReturnPart) else r.model_response()
-            for r in _results(messages)
-        ]
-        return ModelResponse(parts=[TextPart("Done: " + " | ".join(map(str, contents)))])
-
-    async def stream(messages, info):
-        for i, part in enumerate(model(messages, info).parts):
-            if isinstance(part, TextPart):
-                yield part.content
-            else:
-                yield {
-                    i: DeltaToolCall(
-                        name=part.tool_name,
-                        json_args=part.args_as_json_str(),
-                        tool_call_id=part.tool_call_id,
-                    )
-                }
-
-    return FunctionModel(model, stream_function=stream)
-
-
-def scripted(*calls):
-    """A model that makes *calls*, one per step, then reports the last tool result.
-
-    A call's args may be a callable taking the contents of the earlier tool
-    results, for args that depend on them, such as node names.
-    """
-
-    def model(messages, info):
-        results = _results(messages)
-        if len(results) < len(calls):
-            name, args = calls[len(results)]
-            if callable(args):
-                args = args([str(r.content) for r in results])
-            return ModelResponse(
-                parts=[ToolCallPart(name, args, tool_call_id=f"call-{len(results) + 1}")]
-            )
-        last = results[-1]
-        content = last.content if isinstance(last, ToolReturnPart) else last.model_response()
-        return ModelResponse(parts=[TextPart(f"Done: {content}")])
-
-    async def stream(messages, info):
-        for i, part in enumerate(model(messages, info).parts):
-            if isinstance(part, TextPart):
-                yield part.content
-            else:
-                yield {
-                    i: DeltaToolCall(
-                        name=part.tool_name,
-                        json_args=part.args_as_json_str(),
-                        tool_call_id=part.tool_call_id,
-                    )
-                }
-
-    return FunctionModel(model, stream_function=stream)
-
-
-def _runner(ops, *calls):
-    agent = Agent(scripted(*calls), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()])
-    # The editor's edit history publishes a version per edit into its state.
-    return AgentRunner(
-        agent,
-        ops.editor.edit_history.state,
-        deps=FlowDashDeps(ops),
-        approval_policy=approval_policy(),
-    )
-
-
-def _resolve(state, approved):
-    def callback(event):
-        if isinstance(event, ev.ApprovalRequested):
-            asyncio.get_running_loop().call_soon(
-                lambda: state.resolve_approval(event.tool_call_id, approved=approved)
-            )
-
-    state.subscribe(callback)
-
-
-@pytest.fixture
-def store():
-    return MemoryAssetStore()
-
-
-@pytest.fixture
-def ops(store):
-    editor = _editor(store)
-    editor.new_dashboard("Mine")
-    yield DashboardOps(editor)
-    editor.dispose()
 
 
 async def test_a_request_publishes_one_applied_version_with_a_semantic_diff(ops):
@@ -291,8 +91,8 @@ async def test_a_request_publishes_one_applied_version_with_a_semantic_diff(ops)
 async def test_list_components_describes_several_components_in_one_call(ops):
     runner = _runner(ops, ("list_components", {"components": ["T/number", "T/doubler", "T/nope"]}))
     output = await runner.run("What do these take?")
-    assert '"component": "T/number"' in output and '"component": "T/doubler"' in output
-    assert '"component": "T/scaled"' not in output
+    listed = json.loads(output.removeprefix("Done: ").splitlines()[0])
+    assert [entry["component"] for entry in listed] == ["T/number", "T/doubler"]
     assert output.endswith("No component T/nope you may place.")
 
 
@@ -368,17 +168,83 @@ async def test_reverting_a_version_restores_the_dashboard(ops):
     assert [i["component_id"] for i in ops.editor._tile_items] == ["T/number", "T/scaled"]
 
 
-def _app(store, monkeypatch, user="alice", components=COMPONENTS, **params):
-    identity = Identity(user=user, oauth_user=user)
-    monkeypatch.setattr("panel_flowdash.app.resolve_identity", lambda _config: identity)
-    return FlowDashApp(
-        registry=normalize_components(components),
-        store=store,
-        auth_config=AuthConfig(),
-        notifications=False,
-        include_builtin_components=False,
-        **params,
-    )
+async def test_reports_only_app_does_not_store_a_dashboard(store, monkeypatch):
+    app = _app(store, monkeypatch)
+    monkeypatch.setattr(app, "_kind_on", lambda kind: kind == "report")
+    with pytest.raises(PermissionError):
+        await LiveDashboardOps(app).new_dashboard_async()
+    assert not store.all_assets(None)
+
+
+async def test_save_reviews_all_nodes_when_the_stored_copy_was_deleted(ops, store):
+    node = ops.add_node("T/number")
+    asset_id = ops.save()
+    assert store.delete_asset("alice", asset_id)
+    ctx = SimpleNamespace(deps=FlowDashDeps(ops), run_id="run", run_step=1)
+
+    tool = await _describe_save(ctx, ToolDefinition(name="save_dashboard"))
+    assert f"Added {node} (T/number)" in tool.description
+    assert save_dashboard(ctx) == f"Saved dashboard '{asset_id}'."
+    assert [item.component_id for item in store._load_any(asset_id).items] == ["T/number"]
+
+
+async def test_an_inaccessible_stored_copy_is_not_treated_as_deleted(ops, store):
+    ops.add_node("T/number")
+    ctx = SimpleNamespace(deps=FlowDashDeps(ops), run_id="run", run_step=1)
+    saved = store._load_any(ops.editor.dashboard.asset_id)
+    saved.title = "Private"
+    store.save_asset(saved)
+    ops.editor.authorize_dashboard = lambda model, access: model.title != "Private"
+
+    await _describe_save(ctx, ToolDefinition(name="save_dashboard"))
+    with pytest.raises(NotApplied, match="review"):
+        save_dashboard(ctx)
+    assert not store._load_any(ops.editor.dashboard.asset_id).items
+
+
+@pytest.mark.parametrize("error", [OSError, PermissionError])
+async def test_a_failed_review_cannot_authorize_saving(ops, store, error):
+    ops.add_node("T/number")
+    deps = FlowDashDeps(ops)
+    ctx = SimpleNamespace(deps=deps, run_id="run", run_step=1)
+    tool = ToolDefinition(name="save_dashboard")
+    await _describe_save(ctx, tool)
+    ctx.run_step += 1
+    with patch.object(store, "_load_any", side_effect=error("unavailable")):
+        await _describe_save(ctx, tool)
+    with pytest.raises(NotApplied, match="review"):
+        save_dashboard(ctx)
+    assert not store._load_any(ops.editor.dashboard.asset_id).items
+
+
+async def test_review_uses_the_current_stored_dashboard_without_reparsing(ops, store):
+    ctx = SimpleNamespace(deps=FlowDashDeps(ops), run_id="run", run_step=1)
+    tool = ToolDefinition(name="save_dashboard")
+    saved = store._load_any(ops.editor.dashboard.asset_id)
+    with patch.object(yaml, "safe_load", wraps=yaml.safe_load) as parse:
+        first = await _describe_save(ctx, tool)
+        saved.title = "Changed elsewhere"
+        store.save_asset(saved)
+        ctx.run_step += 1
+        second = await _describe_save(ctx, tool)
+    assert not parse.called
+    assert "Renamed" not in first.description and "Renamed to Mine" in second.description
+    with pytest.raises(NotApplied, match="another session"):
+        save_dashboard(ctx)
+    assert store._load_any(saved.asset_id).title == "Changed elsewhere"
+
+
+async def test_save_conflict_is_not_applied(ops, monkeypatch):
+    from panel_flowdash.asset_store import AssetStoreError
+
+    def conflict():
+        raise AssetStoreError("Changed elsewhere")
+
+    monkeypatch.setattr(ops.editor, "save", conflict)
+    runner = _runner(ops, ("save_dashboard", {}))
+    _resolve(runner.state, True)
+    await runner.run("Save")
+    assert "not applied" in str(runner.state.tool_calls["call-1"].result).lower()
 
 
 async def test_live_edits_switch_the_app_to_edit_mode(store, monkeypatch):
@@ -642,6 +508,10 @@ class TestSensitiveComponents:
         policy = approval_policy(sensitive_components=["T/query"], ops=ops)
         return ops, policy, yaml.safe_load(ops.get_dashboard())
 
+    async def test_preset_requires_approval(self, wired):
+        _, policy, _ = wired
+        assert policy.requires_approval("run_command", {"command": "preset:prod:T/query"})
+
     @staticmethod
     def _asks(policy, doc, tool="replace_dashboard"):
         text = doc if isinstance(doc, str) else yaml.safe_dump(doc, sort_keys=False)
@@ -692,6 +562,9 @@ class TestSensitiveComponents:
                 lambda d: d["nodes"]["f"].update(config={"sql": "SELECT 2"}), id="config"
             ),
             pytest.param(lambda d: d["nodes"]["f"].pop("config"), id="config-to-default"),
+            pytest.param(
+                lambda d: d["nodes"]["g"].update(inputs={"table": "orders"}), id="literal-input"
+            ),
             pytest.param(lambda d: d["edges"].pop(0), id="disconnect"),
             pytest.param(lambda d: d["edges"][0].update({"from": "f.rows"}), id="rewire"),
             pytest.param(
@@ -1157,3 +1030,196 @@ class TestTurns:
 )
 def test_an_edit_wait_is_named_in_seconds_under_a_minute(seconds, text):
     assert _duration(seconds) == text
+
+
+# The lifecycle every call on the open asset goes through, FlowDash's tools and an
+# extension's alike: run_tool_call, and its function and capability adapters.
+ADAPTERS = ["guarded", "capability"]
+
+
+def _extension(adapter, model, read, edit, *, retries=0):
+    """An agent with an extension's *read* and *edit* tool, run by *adapter*."""
+    toolset = FunctionToolset(max_retries=retries)
+    capabilities = []
+    if adapter == "guarded":
+        toolset.add_function(guarded(read), takes_ctx=True, name="read")
+        toolset.add_function(guarded(edit, lock=True, listen=True), takes_ctx=True, name="edit")
+    else:
+        toolset.add_function(read, takes_ctx=True, name="read")
+        toolset.add_function(edit, takes_ctx=True, name="edit")
+        capabilities.append(DashboardToolCalls(["read"], editing=["edit"]))
+    return Agent(model, deps_type=FlowDashDeps, toolsets=[toolset], capabilities=capabilities)
+
+
+def _read(ctx):
+    return "Read."
+
+
+@pytest.mark.parametrize("adapter", ADAPTERS)
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        (NotApplied("The chart stays in the grid."), "Not applied: The chart stays in the grid."),
+        (PermissionError("Only editors may."), "Refused: Only editors may."),
+        (
+            OutputUnavailable("sc", "waiting", "no rows"),
+            "Not available: 'sc' is waiting: no rows",
+        ),
+        (NothingChanged("The title is already Sales."), "The title is already Sales."),
+    ],
+    ids=["not-applied", "refused", "unavailable", "nothing-changed"],
+)
+async def test_refusals_are_results_that_use_no_retries(ops, adapter, error, said):
+    def edit(ctx):
+        raise error
+
+    # Two refused calls in one step and a third in the next, with no retries to spend.
+    model = responses([("edit", {}), ("edit", {})], [("edit", {})])
+    agent = _extension(adapter, model, _read, edit, retries=0)
+    result = await agent.run("Edit", deps=FlowDashDeps(ops))
+    assert result.output.count(said) == 3
+
+
+@pytest.mark.parametrize("adapter", ADAPTERS)
+async def test_a_mistake_is_sent_back_until_the_retries_run_out(ops, adapter):
+    calls = []
+
+    def edit(ctx):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OperationError("No port 'valu'; did you mean 'value'?")
+        return "Edited."
+
+    model = responses([("edit", {})], [("edit", {})])
+    result = await _extension(adapter, model, _read, edit, retries=1).run(
+        "Edit", deps=FlowDashDeps(ops)
+    )
+    assert "did you mean 'value'" in result.output and "Edited." in result.output
+    calls.clear()
+    with pytest.raises(UnexpectedModelBehavior, match="max retries"):
+        await _extension(adapter, model, _read, edit, retries=0).run(
+            "Edit", deps=FlowDashDeps(ops)
+        )
+
+
+@pytest.mark.parametrize("adapter", ADAPTERS)
+async def test_only_editing_calls_wait_to_edit_and_are_heard(ops, adapter, monkeypatch, caplog):
+    deps = FlowDashDeps(ops)
+    waits, heard = [], []
+
+    async def wait_to_edit(run_id=None):
+        waits.append(run_id)
+
+    monkeypatch.setattr(deps, "wait_to_edit", wait_to_edit)
+
+    def broken(before, after):
+        raise RuntimeError("listener bug")
+
+    deps.edit_listeners.extend([broken, lambda before, after: heard.append(after)])
+
+    def edit(ctx):
+        ctx.deps.ops.add_node("T/number", name="n")
+        return "Added n."
+
+    # A read and an edit in one step, then a read alone.
+    model = responses([("read", {}), ("edit", {})], [("read", {})])
+    result = await _extension(adapter, model, _read, edit).run("Add", deps=deps)
+    assert "Added n." in result.output and result.output.count("Read.") == 2
+    assert len(waits) == 1
+    # The failing listener is logged and the next one still hears the edit, once.
+    assert len(heard) == 1 and "n:" in heard[0]
+    assert "An edit listener failed" in caplog.text
+
+
+@pytest.mark.parametrize("ending", ["cancelled", "failed"])
+async def test_a_call_that_does_not_finish_takes_back_what_it_changed(ops, monkeypatch, ending):
+    steps = []
+    ops.begin_call = lambda: steps.append("begin")
+    ops.abort_call = lambda: steps.append("abort")
+    ops.take_notes = lambda: steps.append("notes")
+    monkeypatch.setattr(ops.editor.edit_history, "flush", lambda: steps.append("flush"))
+
+    async def work():
+        raise asyncio.CancelledError if ending == "cancelled" else OperationError("No node x.")
+
+    expected = asyncio.CancelledError if ending == "cancelled" else ModelRetry
+    with pytest.raises(expected):
+        await run_tool_call(FlowDashDeps(ops), work, run_id="r1", lock=True, listen=True)
+    assert steps == ["begin", "abort", "flush"]
+
+
+async def test_notes_keep_the_type_of_a_result(ops):
+    ops.take_notes = lambda: "Copied 's2' as 's2_2'."
+    deps = FlowDashDeps(ops)
+    typed = ToolReturn(return_value="Set factor.", metadata={"artifacts": [1]})
+    result = await run_tool_call(deps, lambda: typed, run_id="r1")
+    assert isinstance(result, ToolReturn) and result.metadata == {"artifacts": [1]}
+    assert result.return_value == "Set factor. Copied 's2' as 's2_2'."
+    result = await run_tool_call(deps, lambda: {"rows": 2}, run_id="r1")
+    assert result.endswith("Copied 's2' as 's2_2'.") and json.loads(result.split(" Copied")[0])
+
+
+async def test_a_pin_that_moves_while_waiting_refuses_the_edit(store, monkeypatch):
+    first = store.create_asset("alice", "First")
+    second = store.create_asset("alice", "Second")
+    app = _app(store, monkeypatch)
+    app._load_dashboard_sync(first.asset_id)
+    deps = FlowDashDeps(LiveDashboardOps(app))
+    deps.start_request()
+
+    async def wait_to_edit(run_id=None):
+        app._load_dashboard_sync(second.asset_id)
+
+    monkeypatch.setattr(deps, "wait_to_edit", wait_to_edit)
+    ran = []
+    result = await run_tool_call(deps, lambda: ran.append(1), run_id="r1", lock=True)
+    assert result.startswith("Refused:") and "switched to another dashboard" in result
+    assert not ran
+
+
+def test_the_capability_takes_no_dashboard_tool():
+    with pytest.raises(ValueError, match="set_config already run"):
+        DashboardToolCalls(["lookup"], editing=["set_config"])
+    with pytest.raises(TypeError):
+        DashboardToolCalls("lookup")
+
+
+def test_the_lifecycle_is_public():
+    import panel_flowdash.agent as agent
+
+    assert agent.DashboardToolCalls is DashboardToolCalls
+    assert agent.guarded is guarded and agent.run_tool_call is run_tool_call
+
+
+@pytest.mark.parametrize("lock", [False, True], ids=["read", "edit"])
+async def test_a_call_without_its_run_keeps_the_pin_of_the_run_already_pinned(
+    store, monkeypatch, lock
+):
+    first = store.create_asset("alice", "First")
+    second = store.create_asset("alice", "Second")
+    app = _app(store, monkeypatch)
+    app._load_dashboard_sync(first.asset_id)
+    deps = FlowDashDeps(LiveDashboardOps(app))
+    ran = []
+    # No start_request: a built-in tool's call pins the run, then a direct call joins it.
+    assert deps.check_pin("the-run") is None
+    assert await run_tool_call(deps, lambda: ran.append(1) or "Ran.", lock=lock) == "Ran."
+    app._load_dashboard_sync(second.asset_id)
+    assert deps.check_pin("the-run").startswith("Refused:")
+    # The refusal sticks for a direct call that names no run, and for the run's next tool call.
+    result = await run_tool_call(deps, lambda: ran.append(2), lock=lock)
+    assert result.startswith("Refused:") and "switched to another dashboard" in result
+    assert deps.check_pin("the-run").startswith("Refused:")
+    assert ran == [1]
+
+
+async def test_the_capability_runs_editing_tools_on_their_own(ops):
+    seen = {}
+
+    def model(messages, info):
+        seen.update({tool.name: tool.sequential for tool in info.function_tools})
+        return ModelResponse(parts=[TextPart("ok")])
+
+    agent = _extension("capability", FunctionModel(model), _read, _read)
+    await agent.run("Hi", deps=FlowDashDeps(ops))
+    assert seen == {"read": False, "edit": True}

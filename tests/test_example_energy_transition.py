@@ -178,3 +178,26 @@ def test_point_selection_survives_new_data(project):
     pane.selection.pick = [{"a": 1}]
     pane.object = {**pane.object, "data": {"values": [{"a": 2}]}}
     assert pane.selection.pick == []
+
+
+def test_overview_kpis_follow_their_content_and_the_layout_saves_as_stored(editor):
+    editor.load("energy-overview")
+    editor.mode = "dashboard"
+    stored = editor.to_model()
+    grid = editor._tile_grid
+    kpis = {"kpi_co2", "kpi_per_capita", "kpi_low_carbon", "kpi_countries"}
+
+    for layout in (grid.layout, *grid.responsive_layouts.values()):
+        heights = dict(zip(editor._grid_ids, (e.get("height") for e in layout), strict=False))
+        assert {k for k, h in heights.items() if h is None and k in kpis} == kpis
+        assert heights["map"] is not None and heights["trend"] is not None
+    # Saved as the file stores it: the KPIs keep their heights in the base layout and the band.
+    doc = dashboard_from_yaml((EXAMPLE / "_dashboards" / "energy-overview.yaml").read_text())
+
+    def heights(layout):
+        return {e["instance_id"]: e.get("height") for e in layout}
+
+    assert heights(stored.tile_layout) == heights(doc["tile_layout"])
+    assert {band: heights(layout) for band, layout in stored.responsive_layouts.items()} == {
+        band: heights(layout) for band, layout in doc["responsive_layouts"].items()
+    }

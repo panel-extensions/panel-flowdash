@@ -5,37 +5,13 @@ import pytest
 pytest.importorskip("pydantic_ai")
 
 from panel_agents import ModelChoice
-from pydantic_ai.models.function import FunctionModel
 
 from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.assistant import create_agent, create_explore_agent
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import AuthConfig, Identity
 from panel_flowdash.project import PROJECT_FILE
-
-
-@pytest.fixture(autouse=True)
-def no_model(monkeypatch):
-    for name in ("FLOWDASH_AGENT_MODEL", "FLOWDASH_AGENT_MODELS"):
-        monkeypatch.delenv(name, raising=False)
-
-
-class Factory:
-    """Records what FlowDash asked for and builds an agent whose model answers with its id."""
-
-    def __init__(self, create=create_agent):
-        self.calls = []
-        self.answered = []
-        self._create = create
-
-    def __call__(self, model, choice):
-        self.calls.append((model, choice.id, choice.label))
-
-        async def stream(messages, info, model_id=choice.id):
-            self.answered.append(model_id)
-            yield "ok"
-
-        return self._create(FunctionModel(stream_function=stream))
+from tests._helpers.agent import Factory
 
 
 def _app(tmp_path, monkeypatch, ai="", user="ana", groups=(), **params):

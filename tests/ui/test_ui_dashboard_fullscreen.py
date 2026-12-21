@@ -1,6 +1,6 @@
 """UI tests for showing a whole dashboard in full screen."""
 
-import panel_material_ui as pmui
+import panel as pn
 import pytest
 from panel.tests.util import wait_until
 
@@ -9,7 +9,7 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 
-from .util import serve_component, stable_box
+from .util import edit_button, serve_component, stable_box
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -26,7 +26,7 @@ def note(config):
 
 @register(page=False, component=True, title="Name field")
 def name_field(config):
-    return pmui.TextInput(label="Name", placeholder="Type a name")
+    return pn.ui.TextInput(label="Name", placeholder="Type a name")
 
 
 COMPONENTS = {"Test/note": note, "Test/name_field": name_field}
@@ -64,7 +64,7 @@ def _native(page) -> bool:
 def _presenting(page, app):
     """Wait until the dashboard alone fills the viewport, the app's chrome out of sight."""
     wait_until(lambda: app._editor.fullscreen, page, timeout=10000)
-    expect(page.get_by_role("button", name="Refresh")).to_be_hidden()
+    expect(edit_button(page)).to_be_hidden()
     expect(page.get_by_role("button", name="Exit full screen")).to_be_attached()
     viewport = page.viewport_size
     wait_until(
@@ -81,7 +81,7 @@ def _presenting(page, app):
 
 def _restored(page, app):
     wait_until(lambda: not app._editor.fullscreen, page, timeout=10000)
-    expect(page.get_by_role("button", name="Refresh")).to_be_visible()
+    expect(edit_button(page)).to_be_visible()
     expect(page.locator("[data-pmui-fullscreen]")).to_have_count(0)
     wait_until(lambda: not _native(page), page)
 
@@ -149,7 +149,7 @@ def test_f_is_ignored_while_typing(page):
 
 def test_command_palette_entry(page):
     app = _serve(page)
-    page.keyboard.press("Control+k")
+    page.keyboard.press("ControlOrMeta+k")
     search = page.get_by_role("combobox", name="Search dashboards, components and actions")
     search.press_sequentially("full screen")
     expect(page.get_by_role("option").first).to_contain_text("Full screen")
@@ -157,7 +157,7 @@ def test_command_palette_entry(page):
     wait_until(lambda: _native(page), page)
     _presenting(page, app)
     # The palette opens inside the full screen element, so it can be seen and typed in.
-    page.keyboard.press("Control+k")
+    page.keyboard.press("ControlOrMeta+k")
     search = page.get_by_role("combobox", name="Search dashboards, components and actions")
     expect(search).to_be_visible()
     expect(search).to_be_focused()

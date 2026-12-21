@@ -8,6 +8,7 @@ from panel.viewable import Viewer
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.tile_layout import update_tile
+from tests._helpers.ui.tile_fill import CHART, FIXED, SPEC, ContainerChart
 
 from .util import serve_component
 
@@ -15,30 +16,12 @@ pytest.importorskip("playwright")
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
-SPEC = {
-    "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
-    "data": {"values": [{"x": "A", "y": 3}, {"x": "B", "y": 5}, {"x": "C", "y": 2}]},
-    "mark": "bar",
-    "encoding": {
-        "x": {"field": "x", "type": "nominal"},
-        "y": {"field": "y", "type": "quantitative"},
-    },
-}
-
-
-@register(component=True, page=False, title="Container chart")
-class ContainerChart(Viewer):
-    def __panel__(self):
-        return pn.pane.Vega({**SPEC, "width": "container", "height": "container"})
-
 
 @register(component=True, page=False, title="Fixed chart")
 class FixedChart(Viewer):
     def __panel__(self):
         return pn.pane.Vega({**SPEC, "width": 200, "height": 150})
 
-
-CHART, FIXED = "Demo/container_chart", "Demo/fixed_chart"
 
 # The space a tile keeps around its view: the body's margins, the header
 # above it and Vega's padding and axes inside the chart.
@@ -92,10 +75,10 @@ def test_container_chart_fills_its_tile_and_follows_resizes(page, editable):
     assert wider["width"] > before["width"] * 1.5
     assert wider["height"] > before["height"] + 100
 
+    # The chart still fills the tile before the resize observer scales the grid.
     page.set_viewport_size({"width": 1000, "height": 900})
+    wait_until(lambda: _boxes(page, editor, chart_id)[1]["width"] < wider["width"] - 200, page)
     wait_until(lambda: _fills(page, editor, chart_id), page, timeout=10000)
-    _, narrower = _boxes(page, editor, chart_id)
-    assert narrower["width"] < wider["width"] - 200
 
 
 def test_chart_with_a_fixed_size_keeps_it_in_its_tile(page):

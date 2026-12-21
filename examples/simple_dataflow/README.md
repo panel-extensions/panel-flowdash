@@ -12,6 +12,6 @@ Three components that can be wired together in the dashboard editor:
 flowdash serve examples/simple_dataflow/
 ```
 
-Open the Components route, add the selector and display to the canvas,
+Create a dashboard from **New dashboard**, add the selector and display,
 then draw an edge from the selector's `category` output to the display's
 `category` input.

@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import typing as t
 
+import panel as pn
+
+from panel_flowdash.ui.compiled import AssetSheet, stylesheet
+
 from .diff import DashboardChange, dashboard_changes
 
 if t.TYPE_CHECKING:
@@ -33,27 +37,7 @@ _NODE_STYLES = {
 #: tile's visible edge with its radius (the tile's 12px in view mode) and
 #: moves and resizes with it. It is a pseudo-element above the content, since
 #: a view that fills the tile would cover an inset shadow.
-GRID_CSS = """
-.muuri-grid-item:has(> * > .fd-agent-added) {
-  --fd-agent-outline: var(--mui-palette-success-main, #2e7d32);
-}
-.muuri-grid-item:has(> * > .fd-agent-changed) {
-  --fd-agent-outline: var(--mui-palette-warning-main, #ed6c02);
-}
-.muuri-grid-item:has(> * > :is(.fd-agent-added, .fd-agent-changed))::after {
-  border: 2px solid var(--fd-agent-outline);
-  border-radius: inherit;
-  box-sizing: border-box;
-  content: "";
-  inset: 0;
-  pointer-events: none;
-  position: absolute;
-  z-index: 30;
-}
-.muuri-no-card .muuri-grid-item:has(> * > :is(.fd-agent-added, .fd-agent-changed))::after {
-  border-radius: 12px;
-}
-"""
+GRID_CSS = AssetSheet("changed-tiles").text()
 
 
 def changed_nodes(changes: t.Iterable[DashboardChange]) -> dict[str, str]:
@@ -122,8 +106,9 @@ class ChangeHighlighter:
             # Tiles are built when the grid is (re)built, possibly after the edit.
             self._grids.add(id(editor))
             editor._tile_grid.param.watch(lambda e, ed=editor: self._sync_tiles(ed), "objects")
-            if GRID_CSS not in editor._tile_grid.stylesheets:
-                editor._tile_grid.stylesheets = [*editor._tile_grid.stylesheets, GRID_CSS]
+            highlight = stylesheet("changed-tiles")
+            if highlight not in editor._tile_grid.stylesheets:
+                editor._tile_grid.stylesheets = [*editor._tile_grid.stylesheets, highlight]
             editor.param.watch(lambda e, ed=editor: self._on_editable(ed, e.new), "editable")
             editor.param.watch(
                 lambda e, ed=editor: self._on_load(ed), "dashboard", onlychanged=False
@@ -182,6 +167,8 @@ class ChangeHighlighter:
         if editor._hydrating and not editor._history_quiet:
             self._forget(editor)
 
+    # The marks, the canvas sent again and the tiles change in one message.
+    @pn.io.hold()
     def _on_edit(self, before: str | None, after: str):
         current = self.session.app._current_dashboard
         asset_id = current.asset_id if current is not None else None

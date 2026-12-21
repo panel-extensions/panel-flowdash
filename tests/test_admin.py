@@ -10,7 +10,6 @@ import types
 from types import SimpleNamespace
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 from panel.command.serve import Serve as PanelServe
 
@@ -23,28 +22,11 @@ from panel_flowdash.admin import (
     is_admin,
 )
 from panel_flowdash.app import FlowDashApp
-from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.auth import AuthConfig, Identity
 from panel_flowdash.command.serve import Serve
 from panel_flowdash.project import PROJECT_FILE, ProjectSection, load_project
 from panel_flowdash.ui.states import EmptyState
-
-ADMINS = AuthConfig(
-    user_groups={getpass.getuser(): frozenset({"admins"})}, admin_groups=frozenset({"admins"})
-)
-
-
-@pytest.fixture
-def sections(monkeypatch):
-    """Give each test its own copy of the section registry, with the built-in sections."""
-    monkeypatch.setattr(project_module, "_SECTIONS", dict(project_module._SECTIONS))
-    monkeypatch.setattr(project_module, "_entry_points_loaded", True)
-    return project_module._SECTIONS
-
-
-def _app(tmp_path, **params):
-    params.setdefault("auth_config", ADMINS)
-    return FlowDashApp(registry={}, project_dir=tmp_path, store=MemoryAssetStore(), **params)
+from tests._helpers.admin import admin_app as _app
 
 
 def _admin(app, section=None) -> AdminPage:
@@ -233,9 +215,9 @@ class TestWhoIsAdmin:
 
 
 class TestSections:
-    def test_lists_general_and_theme_first(self, tmp_path, sections):
+    def test_lists_general_users_and_theme_first(self, tmp_path, sections):
         page = _admin(_app(tmp_path))
-        assert list(page.sections)[:2] == ["general", "theme"]
+        assert list(page.sections)[:3] == ["general", "users", "theme"]
         assert page.section == "general"
         assert isinstance(page.view("general"), SettingsForm)
 
@@ -248,7 +230,7 @@ class TestSections:
         self, tmp_path, sections, monkeypatch
     ):
         def limits_view(project, editable):
-            return pmui.Typography(f"Limits {editable}")
+            return pn.ui.Typography(f"Limits {editable}")
 
         module = types.ModuleType("fd_admin_ext")
         module.LIMITS = ProjectSection(
@@ -278,6 +260,7 @@ class TestSections:
         page = _admin(_app(tmp_path))
         assert list(page.sections) == [
             "general",
+            "users",
             "theme",
             "ai",
             "permissions",
@@ -287,6 +270,7 @@ class TestSections:
             "components",
             "transfer",
             "feedback",
+            "schedules",
             "sources",
             "limits",
         ]
@@ -331,7 +315,7 @@ class TestRoundTrip:
 
         app = _app(tmp_path)
         assert app._editor.history_limit == 100
-        assert app._editor.mode == "split"
+        assert (app._editor.mode, app._editor.split) == ("dashboard", True)
         theme_config = app._page.theme_config
         assert theme_config["palette"]["primary"] == {"main": "#006D77"}
         assert theme_config["shape"] == {"borderRadius": 8}
@@ -471,6 +455,19 @@ class TestValidation:
 
 
 class TestLocked:
+    @pytest.mark.parametrize(
+        ("mode", "split", "expected"),
+        [
+            ("dashboard", True, "split"),
+            ("dashboard", False, "layout"),
+            ("wiring", True, "dataflow"),
+        ],
+    )
+    def test_locked_edit_workspace(self, tmp_path, sections, mode, split, expected):
+        app = _app(tmp_path, editor_options={"mode": mode, "split": split})
+        general = _admin(app).view("general")
+        assert general._locked_values["edit_workspace"] == expected
+
     def test_settings_given_in_code_are_read_only_with_their_source(self, tmp_path, sections):
         (tmp_path / PROJECT_FILE).write_text("general:\n  home_dashboard: other\n")
         app = _app(
@@ -684,3 +681,61 @@ async def test_switching_admin_sections_keeps_the_docked_page_mounted(
     # A new wrapper around the same page would make the browser mount it anew.
     assert drawer._layout.objects == docked
     assert app._nav_row.objects == nav_row
+
+
+def test_a_toolbar_centres_its_items_and_keeps_its_own_styles(served_stylesheets):
+    from panel_flowdash.admin.kit import heading, toolbar
+
+    row = toolbar(
+        pn.pane.HTML("a"), pn.ui.Button(label="b"), styles={"gap": "8px"}, margin=(0, 0, 16, 0)
+    )
+    assert "/assets/admin-center.css" in row.stylesheets
+    assert row.styles == {"align-items": "center", "flex-wrap": "wrap", "gap": "8px"}
+    assert row.margin == (0, 0, 16, 0)
+    assert row.sizing_mode == "stretch_width"
+    assert row.min_width == 0
+    # A heading's aside, such as a caption or a button, sits on the heading's line.
+    assert "/assets/admin-center.css" in heading("Models", pn.pane.HTML("note")).stylesheets
+
+
+def test_admin_page_and_toolbars_do_not_inherit_child_min_widths(tmp_path):
+    from bokeh.document import Document
+
+    from panel_flowdash.admin.kit import toolbar
+    from panel_flowdash.admin.page import AdminPage, admin_sections
+
+    from .fake_sources import FakeRegistry
+
+    # Wrapping toolbars must not sum fixed-width children into a Bokeh min_width floor.
+    filters = toolbar(*(pn.ui.Select(options=["a"], width=170) for _ in range(5)))
+    assert filters.get_root(Document()).min_width == 0
+
+    # No section's content sets a min-width floor wider than a phone.
+    app = _app(tmp_path, source_registry=FakeRegistry())
+    admin_page = AdminPage(app, app._settings_project())
+    for section in admin_sections():
+        admin_page.show(section.name)
+        root = admin_page._body.get_root(Document())
+        floors = {
+            type(model).__name__: model.min_width
+            for model in root.references()
+            if (getattr(model, "min_width", None) or 0) > 390
+        }
+        assert floors == {}, section.name
+
+
+def test_docked_admin_page_keeps_zero_min_width_for_every_section(tmp_path):
+    pytest.importorskip("pydantic_ai")
+    from bokeh.document import Document
+
+    from panel_flowdash.admin.page import admin_sections
+
+    from .fake_sources import FakeRegistry
+
+    app = _app(tmp_path, agent_models=["test"], source_registry=FakeRegistry())
+    admin_page = app._admin_view(f"{ADMIN_ROUTE}/general")
+    docked = app._nav_content(admin_page)
+    for section in admin_sections():
+        admin_page.show(section.name)
+        root = pn.panel(docked).get_root(Document())
+        assert root.min_width == 0, section.name

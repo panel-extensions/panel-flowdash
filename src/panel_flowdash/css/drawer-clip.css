@@ -1,0 +1,2 @@
+/* Let the resize handle extend past the edge without exposing the sliding paper. */
+div:has(> .MuiDrawer-root) { overflow: clip !important; overflow-clip-margin: 4px; }

@@ -51,6 +51,10 @@ class StepText:
         Empty derives it from the tool's label.
     sql
         The SQL the step ran, if any: the step then links to its answer's SQL.
+    failed
+        What the step could not do, for a step that failed, was denied or
+        stopped, e.g. ``"Couldn't read the metric sales"``. Empty derives it
+        from the tool's label, e.g. ``"Couldn't read the dashboard"``.
     """
 
     title: str
@@ -58,6 +62,7 @@ class StepText:
     summary: str = ""
     running: str = ""
     sql: str = ""
+    failed: str = ""
 
 
 #: A tool's description: a :class:`StepText`, a title, or a callable taking the
@@ -84,15 +89,36 @@ def _add_node(args: dict, _result: t.Any) -> StepText:
     section = component.split("/")[0].lower() if "/" in component else ""
     name = args.get("name")
     detail = f"as {name}" if name else ""
+    what = _component(args)
     if sql := _sql(args):
-        return StepText("Ran a query", detail, running="Running a query", sql=sql)
+        return StepText(
+            "Ran a query",
+            detail,
+            running="Running a query",
+            sql=sql,
+            failed="Couldn't run the query",
+        )
     if section in ("sources", "source"):
-        return StepText(f"Looked at {_component(args)}", detail, f"looked at {_component(args)}")
+        return StepText(
+            f"Looked at {what}", detail, f"looked at {what}", failed=f"Couldn't look at {what}"
+        )
     if section in ("views", "view", "charts"):
-        return StepText(f"Drew {_component(args)}", detail, "drew a chart")
+        return StepText(f"Drew {what}", detail, "drew a chart", failed=f"Couldn't draw {what}")
     if section in ("transforms", "transform"):
-        return StepText(f"Shaped the data with {_component(args)}", detail, "shaped the data")
-    return StepText(f"Added {_component(args)}", detail, f"added {_component(args)}")
+        return StepText(
+            f"Shaped the data with {what}",
+            detail,
+            "shaped the data",
+            failed=f"Couldn't shape the data with {what}",
+        )
+    return StepText(f"Added {what}", detail, f"added {what}", failed=f"Couldn't add {what}")
+
+
+def _viewed(args: dict) -> str:
+    """Return what view_dashboard pictured, as its chrome label names it."""
+    if args.get("node"):
+        return f"tile {args['node']}"
+    return f"the {args.get('view') or 'dashboard'}"
 
 
 #: FlowDash's tools in plain words, by tool name.
@@ -104,6 +130,13 @@ STEP_TEXT: dict[str, Describer] = {
         "Looked at the data", summary="looked at the data", running="Looking at the data"
     ),
     "validate_dashboard": StepText("Checked the answer", running="Checking the answer"),
+    "view_dashboard": lambda a, _r: StepText(
+        f"Looked at {_viewed(a)}",
+        summary="looked at the dashboard",
+        running=f"Looking at {_viewed(a)}",
+    ),
+    "search_web_tables": StepText("Searched for web tables", running="Looking for web tables"),
+    "add_web_table": lambda _args, result: StepText("Added a web table", str(result or "")),
     "add_node": _add_node,
     "set_config": lambda a, _r: StepText(
         f"Changed {a.get('name') or 'a node'}",
@@ -177,8 +210,13 @@ def describe(call: ToolCallState) -> StepText:
         text = StepText(text)
     if text is None:
         text = StepText(_label(call))
-    if not text.running:
-        text = replace(text, running=_label(call))
+    if not text.running or not text.failed:
+        label = _label(call)
+        text = replace(
+            text,
+            running=text.running or label,
+            failed=text.failed or f"Couldn't {label[:1].lower()}{label[1:]}",
+        )
     return text
 
 

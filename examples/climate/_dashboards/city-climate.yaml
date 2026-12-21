@@ -1,0 +1,186 @@
+flowdash: 1
+title: Is my city warming?
+settings:
+  description: Compare weather stations across Europe and North America. Choose a city or leave the filters clear to see all stations together.
+  tile_titles: false
+  tile_cards: true
+  header_layout: compact
+groups:
+  averages: {label: Average city year}
+  temperature: {label: Temperature records}
+nodes:
+  climate:
+    component: Sources/climate
+    position: [0, 200]
+  anomaly:
+    component: Widgets/KPI
+    group: averages
+    position: [400, 0]
+    config: {label: Temperature, caption: vs 1961–1990, column: anomaly, aggregation: mean, format: +.2f, suffix: ' °C', delta: none}
+  hot:
+    component: Widgets/KPI
+    group: averages
+    position: [400, 150]
+    config: {label: Hot days / year, caption: High ≥ 30 °C, column: hot_days, aggregation: mean, format: .1f, delta: none}
+  warm:
+    component: Widgets/KPI
+    group: averages
+    position: [400, 300]
+    config: {label: Warm nights / year, caption: Low ≥ 20 °C, column: warm_nights, aggregation: mean, format: .1f, delta: none}
+  frost:
+    component: Widgets/KPI
+    group: averages
+    position: [400, 450]
+    config: {label: Frost days / year, caption: Low < 0 °C, column: frost_days, aggregation: mean, format: .1f, delta: none}
+  key:
+    component: Text/Heading
+    position: [0, 0]
+    config:
+      text: Warming per decade, 1961–2025
+      size: Section
+      subtitle: Blue below 0.25 °C · Orange 0.25 to 0.39 °C · Red 0.40 °C and up. Zoom in to inspect nearby stations.
+  map:
+    component: Views/DeckGL
+    group: temperature
+    position: [830, 0]
+    config:
+      spec:
+        initialViewState: {longitude: -49, latitude: 45, zoom: 0.56}
+        layers:
+          - '@@type': ScatterplotLayer
+            getPosition: '@@=[lon, lat]'
+            getFillColor: '@@=trend < 0.25 ? [38, 129, 184] : trend < 0.4 ? [246, 157, 48] : [208, 55, 74]'
+            getRadius: 5
+            radiusUnits: pixels
+            stroked: true
+            getLineColor: [255, 255, 255]
+            lineWidthMinPixels: 1
+            pickable: true
+        tooltip: {text: "{city} · {country}\n{trend} °C per decade\n{name}"}
+  years:
+    component: Views/VegaLite
+    group: temperature
+    position: [830, 260]
+    config:
+      spec:
+        title: {text: Annual temperature, subtitle: '°C above or below the 1961–1990 mean', anchor: start}
+        mark: {type: bar, tooltip: true}
+        encoding:
+          x: {field: year, type: ordinal, axis: {title: null, labelAngle: 0, labelOverlap: greedy, labelSeparation: 16, ticks: false}}
+          y: {field: anomaly, aggregate: mean, type: quantitative, title: °C}
+          color:
+            field: anomaly
+            aggregate: mean
+            type: quantitative
+            scale: {domain: [-2, 0, 2], range: ['#22649D', '#B4C7CC', '#D43C4F'], clamp: true, interpolate: rgb}
+            legend: null
+          tooltip:
+            - {field: year, type: ordinal, title: Year}
+            - {field: anomaly, aggregate: mean, type: quantitative, format: +.2f, title: Change (°C)}
+  heat:
+    component: Views/VegaLite
+    group: temperature
+    position: [1240, 0]
+    config:
+      spec:
+        title: {text: Hot days and warm nights, subtitle: Average count per station, anchor: start}
+        transform:
+          - {fold: [hot_days, warm_nights], as: [measure, days]}
+          - {calculate: "datum.measure === 'hot_days' ? 'Days ≥ 30 °C' : 'Nights ≥ 20 °C'", as: threshold}
+        mark: {type: line, strokeWidth: 2.5, point: {size: 12, filled: true}}
+        encoding:
+          x: {field: year, type: quantitative, scale: {zero: false, nice: false}, axis: {title: null, format: d, tickCount: 6, tickMinStep: 1, grid: false}}
+          y: {field: days, aggregate: mean, type: quantitative, title: null}
+          color:
+            field: threshold
+            type: nominal
+            scale: {range: ['#E06937', '#378BB7']}
+            legend: {title: null, orient: bottom, direction: horizontal}
+          tooltip:
+            - {field: year, type: ordinal, title: Year}
+            - {field: threshold, type: nominal, title: Threshold}
+            - {field: days, aggregate: mean, type: quantitative, format: .1f, title: Count}
+  months:
+    component: Views/VegaLite
+    group: temperature
+    position: [1240, 260]
+    config:
+      spec:
+        title: {text: 'Which months stand out?', subtitle: '°C relative to the same month in 1961–1990', anchor: start}
+        mark: rect
+        encoding:
+          x: {field: year, type: ordinal, axis: {title: null, labelAngle: 0, labelOverlap: greedy, labelSeparation: 16, ticks: false}}
+          y: {field: month, type: ordinal, axis: {title: null, labelExpr: "timeFormat(datetime(2000, datum.value - 1, 1), '%b')"}}
+          color:
+            field: anomaly
+            aggregate: mean
+            type: quantitative
+            scale: {domain: [-3, 0, 3], range: ['#22649D', '#F6F2E9', '#D43C4F'], clamp: true, interpolate: rgb}
+            legend: {title: °C, orient: bottom, direction: horizontal}
+          tooltip:
+            - {field: year, type: ordinal, title: Year}
+            - {field: month, type: ordinal, title: Month}
+            - {field: anomaly, aggregate: mean, type: quantitative, format: +.2f, title: Change (°C)}
+edges:
+  - {from: climate.annual, to: anomaly.data}
+  - {from: climate.annual, to: hot.data}
+  - {from: climate.annual, to: warm.data}
+  - {from: climate.annual, to: frost.data}
+  - {from: climate.stations, to: map.data}
+  - {from: climate.annual, to: years.data}
+  - {from: climate.annual, to: heat.data}
+  - {from: climate.monthly, to: months.data}
+filters:
+  - {column: region, label: Region, widget: select}
+  - {column: city, label: City, widget: select}
+  - {column: year, label: Period, widget: range, exclude: [map]}
+layout:
+  tiles:
+    - {node: anomaly, width: 25, height: 110}
+    - {node: hot, width: 25, height: 110}
+    - {node: warm, width: 25, height: 110}
+    - {node: frost, width: 25, height: 110}
+    - {node: key, width: 100, height: 62, framed: false}
+    - {node: map, width: 40, height: 280}
+    - {node: years, width: 60, height: 280}
+    - {node: heat, width: 50, height: 280}
+    - {node: months, width: 50, height: 280}
+    - {node: climate, visible: false}
+  reference_width: 1200
+  responsive:
+    xs:
+      - {node: anomaly, width: 50, height: 110}
+      - {node: hot, width: 50, height: 110}
+      - {node: warm, width: 50, height: 110}
+      - {node: frost, width: 50, height: 110}
+      - {node: key, width: 100, height: 100}
+      - {node: map, width: 100, height: 260}
+      - {node: years, width: 100, height: 280}
+      - {node: heat, width: 100, height: 300}
+      - {node: months, width: 100, height: 310}
+report:
+  title: How much warmer have our cities got?
+  blocks:
+    - text: |
+        Across **{{ climate.summary.cities }} cities**, the years 2011–2025 averaged **{{ climate.summary.anomaly:.2f }} °C warmer** than 1961–1990. Each station counts once, regardless of the size of the city.
+
+        The bars compare each year with the local baseline. A blue year in Phoenix can still be hotter than a red year in Helsinki. Use the filters to explore individual cities in the charts. The text compares the full sample.
+    - node: years
+      height: 280
+    - heading: What changed after sunset?
+    - text: |
+        A warm night here means the minimum stayed at or above 20 °C. Across the full sample, the average station recorded **{{ climate.summary.warm_nights:.1f }} more warm nights** a year in 2011–2025 than in 1961–1990. Days reaching 30 °C increased by {{ climate.summary.hot_days:.1f }} a year, while days with a low below freezing fell by {{ climate.summary.fewer_frost_days:.1f }}.
+    - node: heat
+      height: 280
+    - heading: The largest shifts
+    - text: |
+        These stations had the biggest differences between the two periods. Compare the change in nights with the change in days:
+
+        {{#each climate.stations limit=3}}
+        - **{{ .city }}**: {{ .anomaly:+.2f }} °C, {{ .warm_nights:+.1f }} warm nights and {{ .hot_days:+.1f }} hot days per year.
+        {{/each}}
+
+        The monthly chart compares January with earlier Januaries, February with earlier Februaries, and so on. Look down a column to see whether a warm year came from a few unusually warm months or from warmth across the seasons.
+    - node: months
+    - text: |
+        **Reading the record.** These are unadjusted NOAA GHCN-Daily observations from one station near each city. Station moves, changes in instruments and urban growth can all affect the readings. The cities were chosen for long records, not to represent the two continents. City names from GeoNames (CC BY 4.0).

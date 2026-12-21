@@ -13,6 +13,7 @@ import typing as t
 import panel as pn
 
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
 
 if t.TYPE_CHECKING:
     from panel_flowdash.lineage import AssetUse
@@ -41,25 +42,6 @@ _NODES_SHOWN = 4
 
 #: How many uses the list names before saying how many more.
 _USES_SHOWN = 8
-
-_CSS = """
-.fd-what-breaks { font: 400 0.875rem/1.45 Roboto, sans-serif; color: var(--mui-palette-text-primary); }
-.fd-what-breaks .head { font-weight: 500; margin-bottom: 4px; }
-.fd-what-breaks ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.fd-what-breaks li { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.fd-what-breaks .mi { font-family: 'Material Icons'; font-size: 18px; line-height: 1; align-self: center;
-  color: var(--mui-palette-text-secondary); font-style: normal; font-weight: normal;
-  -webkit-font-feature-settings: 'liga'; font-feature-settings: 'liga'; }
-.fd-what-breaks .title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fd-what-breaks .nodes, .fd-what-breaks .muted, .fd-what-breaks .effect {
-  color: var(--mui-palette-text-secondary); }
-.fd-what-breaks .nodes { font-family: ui-monospace, monospace; font-size: 0.8125rem;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fd-what-breaks .effect { margin-top: 6px; }
-.fd-asset-lineage .section + .section { margin-top: 10px; }
-.fd-asset-lineage .head { font-size: 0.75rem; letter-spacing: 0.4px; text-transform: uppercase;
-  color: var(--mui-palette-text-secondary); }
-"""
 
 
 def _esc(value: t.Any) -> str:
@@ -153,7 +135,7 @@ def what_breaks_pane(**params) -> pn.pane.HTML:
     params.setdefault("sizing_mode", "stretch_width")
     params.setdefault("visible", False)
     css_classes = ["fd-what-breaks-pane", *params.pop("css_classes", [])]
-    return pn.pane.HTML("", stylesheets=[_CSS], css_classes=css_classes, **params)
+    return AssetHTML("", stylesheets=[AssetSheet("lineage")], css_classes=css_classes, **params)
 
 
 def show(pane: pn.pane.HTML, markup: str) -> None:

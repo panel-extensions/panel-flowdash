@@ -12,7 +12,8 @@ from __future__ import annotations
 import typing as t
 
 import param
-from panel.custom import JSComponent
+
+from panel_flowdash.ui.compiled import CompiledJSComponent
 
 if t.TYPE_CHECKING:
     from collections.abc import Callable
@@ -20,7 +21,7 @@ if t.TYPE_CHECKING:
 REFUSAL = "Charts and tables stay on the grid"
 
 
-class TileDrag(JSComponent):
+class TileDrag(CompiledJSComponent):
     """Watches drags of tiles and of the components beside the grid, and reports drops.
 
     ``tiles`` and ``controls`` map the keys the dragged elements carry on the
@@ -54,7 +55,8 @@ class TileDrag(JSComponent):
 
     refusal = param.String(default=REFUSAL, doc="The hint on targets a component may not go to.")
 
-    _esm = "tile_drag.js"
+    # Only the server decides these: a browser enabling drags or adding areas is ignored.
+    _server_only: t.ClassVar[frozenset[str]] = frozenset({"enabled", "areas"})
 
     def __init__(
         self,
@@ -70,6 +72,10 @@ class TileDrag(JSComponent):
         self._on_move = on_move
         self._on_refuse = on_refuse
         self._on_release = on_release
+
+    def _process_property_change(self, props: dict[str, t.Any]) -> dict[str, t.Any]:
+        props = super()._process_property_change(props)
+        return {k: v for k, v in props.items() if k not in self._server_only}
 
     def _handle_msg(self, msg):
         if not isinstance(msg, dict) or not self.enabled:

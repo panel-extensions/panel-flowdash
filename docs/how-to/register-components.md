@@ -97,6 +97,12 @@ A `source`, `transform`, `view` or `widget` tag overrides this, for example
 for a data source whose inputs only tune the query:
 
 ```python
+import panel as pn
+import param
+
+from panel_flowdash import register
+
+
 @register(component=True, title="Wind Turbines Source", icon="storage", tags=["source"])
 class WindTurbines(pn.viewable.Viewer):
     n_rows = param.Integer(default=1000)
@@ -159,6 +165,10 @@ components beside the project's: the controls and views below under the
 `Widgets/` id prefix, the text views under `Text/`, the
 [Filter by selection](link-selections.md) node, the [Model and gate
 nodes](model-nodes.md) under `Models/` and the [Tool node](tool-nodes.md).
+[Sources/WebTable](web-tables.md) publishes a saved snapshot on its
+`table` DataFrame output. Editors can search and refresh from the inspector
+when the project enables web access.
+
 The inputs of the widgets are optional: a control uses its configured options
 or bounds until something is wired to them.
 
@@ -385,12 +395,12 @@ on FlowDash's preview worker thread, where a short query may block. If it raises
 the error is logged and the default preview is shown. Function components
 have no instance and so no hook.
 
-### Showing what defines a component in the code panel
+### Showing what defines a component in the Spec tab
 
-The code panel, under the canvas or in the sidecar's Spec tab, edits a node's
-code or spec field. A component
-without one, such as a data source configured by a name, can show what defines
-it instead, read only, by defining `__flowdash_definition__`:
+The inspector's Spec tab edits a node's code or spec field. You can dock the
+inspector on the right or below the canvas. A component without a code or spec
+field, such as a data source configured by name, can show a read-only definition
+instead by implementing `__flowdash_definition__`:
 
 ```python
 class FileSource(pn.viewable.Viewer):
@@ -549,7 +559,6 @@ A component that needs a modal, such as a confirmation before saving or a detail
 
 ```python
 import panel as pn
-import panel_material_ui as pmui
 from panel_flowdash import register
 from panel_flowdash.util import confirm, open_dialog
 
@@ -566,8 +575,8 @@ def editor(config):
         open_dialog("Details", pn.Column(...))
 
     return pn.Row(
-        pmui.Button(label="Save", on_click=ask_to_save),
-        pmui.Button(label="Details", on_click=show_details),
+        pn.ui.Button(label="Save", on_click=ask_to_save),
+        pn.ui.Button(label="Details", on_click=show_details),
     )
 ```
 
@@ -639,9 +648,9 @@ the default is recorded with it, and when an input arrives on its own the
 default is recorded as a config edit once the session's current event is
 handled.
 
-`FlowDash.code_panel_node` holds the id of the node the code panel shows, under
-the canvas or in the sidecar's Spec tab, or `None`; bind to `editor.param.code_panel_node` to, say, hide
-an "Edit spec" button of yours while the panel already shows the node.
+`FlowDash.code_panel_node` holds the id of the node shown in the Spec tab, or
+`None`. Bind to `editor.param.code_panel_node` to hide an "Edit spec" button
+while the tab already shows that node.
 
 The reason belongs to the creation of that one node: a node the component adds
 while it is created is `"new"` again, and placements in other sessions and
@@ -786,7 +795,12 @@ flowdash serve my_project/ --component-library my_library
 ```
 
 ```python
-FlowDashApp(project_dir="my_project/", component_libraries=["my_library"])
+from panel_flowdash import AssetStore
+from panel_flowdash.app import FlowDashApp
+
+app = FlowDashApp(
+    project_dir="my_project", store=AssetStore("my_project/assets.db"), component_libraries=["my_library"]
+)
 ```
 
 Each entry is a module name or `module:attribute`. A module offers what its
@@ -826,6 +840,23 @@ saved dashboards load. The same goes for
 must not name an id or former id of another component, and its id must not be
 another component's former id. To resolve a clash, give the library's
 components other ids through a mapping, for example `"my_library:COMPONENTS"`.
+
+A library can also give the AI agents tools for its components. Its
+`__flowdash_agent_tools__` holds `AgentTools`, toolsets, a list of them, or a
+function without arguments returning them, which keeps importing the library free
+of pydantic-ai; FlowDash calls it once and offers the tools to the assistant and the
+Explore agent of every app that serves the library (see
+[Add tools to both agents](enable-the-agent.md#add-tools-to-both-agents)):
+
+```python
+# my_library/__init__.py
+def __flowdash_agent_tools__():
+    from panel_flowdash.agent import AgentTools
+
+    from .agent import revenue_toolset
+
+    return AgentTools(revenue_toolset(), places={"add_revenue_chart": "Revenue/chart"})
+```
 
 `flowdash serve` puts the project directory first on `sys.path`, so a module in
 the project with the same name as a library, such as `my_project/my_library.py`,

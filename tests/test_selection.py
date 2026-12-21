@@ -1,11 +1,16 @@
 """Tests for plot selections: the value, the Vega and HoloViews adapters and linking an output."""
 
+import asyncio
 import datetime as dt
 import gc
+import threading
 import time
 import weakref
 from types import SimpleNamespace
+from unittest.mock import Mock
 
+import duckdb
+import numpy as np
 import pandas as pd
 import panel as pn
 import param
@@ -15,10 +20,14 @@ from panel.viewable import Viewer
 from panel_flowdash import (
     SELECTION_TYPE,
     FlowDash,
+    NarwhalsQueryable,
+    Polygon,
     Predicate,
     Selection,
     SelectionLink,
+    VegaLite,
     current_node_id,
+    from_geometry,
     from_holoviews,
     from_vega,
     link_selection,
@@ -26,7 +35,9 @@ from panel_flowdash import (
     selection as selection_module,
 )
 from panel_flowdash.port_types import port_types_compatible
+from panel_flowdash.queryable import _duckdb_lock
 from panel_flowdash.selection import DEBOUNCE, EMPTY
+from panel_flowdash.selection_queries import SelectionQueries
 
 FRAME = pd.DataFrame(
     {
@@ -79,9 +90,9 @@ def test_open_ended_range():
 @pytest.mark.parametrize(
     "kwargs, error",
     [
-        ({"op": "like", "values": ("a",)}, "op is 'range' or 'in'"),
+        ({"op": "like", "values": ("a",)}, "Unsupported predicate op"),
         ({"op": "range", "values": (1, 2, 3)}, r"takes \(start, end\)"),
-        ({"op": "range", "values": (1, 2), "closed": "right"}, "closed on 'both' ends"),
+        ({"op": "range", "values": (1, 2), "closed": "invalid"}, "closed on 'both'"),
     ],
 )
 def test_invalid_predicates_are_refused(kwargs, error):
@@ -392,7 +403,130 @@ def test_holoviews_selection1d_on_a_continuous_key_selects_by_position():
     assert from_holoviews(_stream("Selection1D", index=[1]), curve).index == (1,)
 
 
-def test_holoviews_lasso_is_unsupported():
+def test_holoviews_lasso_simplifies_in_screen_space_without_reading_rows(monkeypatch):
+    hv = pytest.importorskip("holoviews")
+    points = hv.Points([(1, 2), (3, 4)], kdims=["lon", "lat"])
+    monkeypatch.setattr(points, "dframe", lambda: pytest.fail("read source rows"))
+    stream = hv.streams.Lasso(source=points)
+    assert from_holoviews(stream).empty
+    stream.event(geometry=np.array([(0, 0), (1, 0.2), (2, 0), (2, 50), (0, 50)]))
+    selection = from_holoviews(stream, viewport=((0, 2), (0, 100), 200, 200))
+    assert selection.fields == ["lon", "lat"]
+    assert selection.predicates[0].op == "within"
+    assert len(selection.predicates[0].values[0].rings[0]) == 5
+    assert (
+        len(
+            from_holoviews(stream, viewport=((0, 2), (0, 10), 200, 200))
+            .predicates[0]
+            .values[0]
+            .rings[0]
+        )
+        == 6
+    )
+    stream.event(geometry=None)
+    assert from_holoviews(stream).empty
+    bounds = hv.streams.BoundsXY(source=points, bounds=(2, 4, 1, 3))
+    assert from_holoviews(bounds).fields == ["lon", "lat"]
+    xy = hv.streams.SelectionXY(source=points, x_selection=(1, 2), y_selection=["A", "B"])
+    assert from_holoviews(xy).predicates == (
+        Predicate("lon", "range", (1, 2)),
+        Predicate("lat", "in", ("A", "B")),
+    )
+
+
+@pytest.mark.parametrize("bounds", [(None, None), (0, 2000)])
+def test_link_stream_simplifies_lasso_without_viewport(monkeypatch, bounds):
+    hv = pytest.importorskip("holoviews")
+    points = hv.Points([(0, 0), (1, 1), (2, 2)]).redim.range(x=bounds, y=bounds)
+    monkeypatch.setattr(points, "dframe", lambda: pytest.fail("read source rows"))
+    stream = hv.streams.Lasso(source=points)
+    link = SelectionLink().link_stream(stream)
+    angles = np.linspace(0, 2 * np.pi, 1200, endpoint=False)
+    radius = 200 + 16 * np.sin(3 * angles + 1) + 8 * np.sin(11 * angles)
+    pixels = 200 + radius[:, None] * np.column_stack((np.cos(angles), np.sin(angles)))
+    stream.event(geometry=np.round(pixels) * 0.005)
+    (predicate,) = link.value.predicates
+    (ring,) = predicate.values[0].rings
+    assert 8 < len(ring) - 1 < 100
+    assert predicate.mask(points.data).tolist() == [False, True, False]
+
+
+def test_lasso_ignores_declared_datetime_range():
+    hv = pytest.importorskip("holoviews")
+    dates = pd.date_range("2020-01-01", periods=2)
+    points = hv.Points((dates, [0, 1])).redim.range(x=tuple(dates))
+    path = np.array([(1.5779e12, 1), (1.5781e12, 1), (1.5780e12, 5)])
+    stream = hv.streams.Lasso(source=points, geometry=path)
+    (predicate,) = from_holoviews(stream).predicates
+    assert predicate.fields == ("x", "y")
+    assert predicate.values[0].bounds == (1.5779e12, 1, 1.5781e12, 5)
+    invalid = from_holoviews(stream, viewport=(tuple(dates), (0, 5), 500, 300))
+    assert invalid.unsupported.startswith("Invalid lasso:")
+
+
+@pytest.mark.parametrize("ys", [[1, 1, 1], [1, 2, 3]])
+def test_straight_lasso_clears_selection(ys):
+    event = {"type": "poly", "x": [1, 2, 3], "y": ys}
+    assert from_geometry(event, "x", "y", source="map") == Selection(source="map")
+
+
+def test_noisy_lasso_keeps_the_main_region():
+    angles = np.linspace(0, 2 * np.pi, 5000, endpoint=False)
+    path = 400 + 300 * np.column_stack((np.cos(angles), np.sin(angles)))
+    path += np.random.default_rng(5).normal(0, 0.3, path.shape)
+    selection = from_geometry({"type": "poly", "x": path[:, 0], "y": path[:, 1]}, "x", "y")
+    (predicate,) = selection.predicates
+    points = pd.DataFrame({"x": [400, 50], "y": [400, 400]})
+    assert predicate.mask(points).tolist() == [True, False]
+    pixel_area = np.prod(np.ptp(path, axis=0) / 200)
+    assert all(Polygon(ring).geometry.area >= pixel_area for ring in predicate.values[0].rings)
+
+
+@pytest.mark.parametrize("viewport", [None, ((0, 10), (0, 10), 400, 400)])
+def test_figure_eight_lasso_selects_both_lobes(viewport):
+    hv = pytest.importorskip("holoviews")
+    points = hv.Points([(1, 5), (9, 5), (5, 5), (5, 1)])
+    path = [(0, 0), (10, 10), (10, 0), (0, 10)]
+    stream = hv.streams.Lasso(source=points, geometry=np.array(path))
+    selection = from_holoviews(stream, viewport=viewport)
+    (predicate,) = selection.predicates
+    assert predicate.mask(points.data).tolist() == [True, True, False, False]
+    assert Selection.from_dict(selection.to_dict()) == selection
+    with pytest.raises(ValueError, match="cross"):
+        Polygon(path)
+
+
+@pytest.mark.parametrize("seed", [16, 37, 48])
+@pytest.mark.parametrize("skew", [False, True])
+def test_crossed_lasso_keeps_touching_lobes_in_data_coordinates(seed, skew):
+    path = np.random.default_rng(seed).normal(size=(100, 2)).cumsum(axis=0)
+    if skew:
+        path = path * [0.013, 1700] + [1e5, -3]
+    selection = from_geometry({"type": "poly", "x": path[:, 0], "y": path[:, 1]}, "x", "y")
+    assert not selection.unsupported
+    (predicate,) = selection.predicates
+    assert len(predicate.values[0].rings) > 1
+    assert Selection.from_dict(selection.to_dict()) == selection
+
+
+def test_datashader_geometry_uses_vertices_not_indices():
+    event = {
+        "mode": "replace",
+        "id": 4,
+        "geometry": {"type": "poly", "x": [0, 2, 0], "y": [0, 0, 3]},
+    }
+    selection = from_geometry(event, "x", "y", source="map")
+    assert selection.source == "map"
+    assert selection.predicates[0].values[0].bounds == (0, 0, 2, 3)
+    assert from_geometry(None, "x", "y").empty
+    rect = {"type": "rect", "x0": 5, "x1": 0, "y0": 10, "y1": 20}
+    assert from_geometry(rect, "x", "y").predicates == (
+        Predicate("x", "range", (0, 5)),
+        Predicate("y", "range", (10, 20)),
+    )
+
+
+def test_holoviews_lasso_without_dimensions_is_unsupported():
     selection = from_holoviews(_stream("Lasso", geometry=[[0, 0], [1, 1], [1, 0]]), None)
     with pytest.raises(ValueError, match="lasso"):
         selection.check_filterable()
@@ -473,6 +607,149 @@ def test_link_reports_only_the_latest_of_selections_made_while_one_is_reported()
     assert link.value == c
 
 
+@pytest.fixture
+def query_session(monkeypatch):
+    callbacks, timers, tasks, statuses = [], [], [], []
+    doc = Mock(
+        session_context=Mock(request=Mock(arguments={})),
+        add_next_tick_callback=callbacks.append,
+        add_timeout_callback=lambda cb, delay: timers.append((delay, cb)),
+    )
+    monkeypatch.setattr(pn.state, "execute", lambda run: tasks.append(asyncio.create_task(run())))
+    monkeypatch.setattr(type(pn.state), "curdoc", property(lambda self: doc))
+    editor = SimpleNamespace(_inspect_tiles={"chart": SimpleNamespace(set_status=statuses.append)})
+    return editor, callbacks, timers, tasks, statuses
+
+
+async def test_newest_query_wins_and_a_slow_query_shows_pending(query_session):
+    editor, callbacks, timers, tasks, statuses = query_session
+    results = []
+    started, interrupted = threading.Event(), threading.Event()
+    connection = SimpleNamespace(interrupt=interrupted.set)
+    source = SimpleNamespace(
+        frame=SimpleNamespace(implementation=SimpleNamespace(is_duckdb=lambda: True)),
+        to_native=lambda: SimpleNamespace(_con=connection),
+    )
+    queries = SelectionQueries()
+
+    def slow():
+        started.set()
+        interrupted.wait(timeout=5)
+        return "stale"
+
+    queries.submit(editor, "chart", source, slow, results.append)
+    assert await asyncio.to_thread(started.wait, 2)
+    delay, show = timers[0]
+    assert delay == 1000
+    show()
+    assert statuses == ["pending"]
+    queries.submit(editor, "chart", source, lambda: "skipped", results.append)
+    queries.submit(editor, "chart", source, lambda: "latest", results.append)
+    await asyncio.gather(*tasks)
+    assert interrupted.is_set()
+    for callback in callbacks:
+        callback()
+    assert statuses == ["pending", None]
+    assert results == ["latest"]
+
+
+async def test_cancelling_a_queued_read_does_not_interrupt_another_session(query_session):
+    editor, callbacks, _, tasks, _ = query_session
+    first, second = SelectionQueries(), SelectionQueries()
+    started, release = threading.Event(), threading.Event()
+    results = []
+    connection = Mock()
+    source = Mock(spec=NarwhalsQueryable)
+    source.frame.implementation.is_duckdb.return_value = True
+    source.to_native.return_value._con = connection
+
+    def slow():
+        started.set()
+        assert release.wait(5)
+        return "first"
+
+    first.submit(editor, "table", source, slow, results.append)
+    assert await asyncio.to_thread(started.wait, 2)
+    queued = Mock(return_value="second")
+    second.submit(editor, "table", source, queued, results.append)
+    await asyncio.wait(tasks, timeout=0.1)
+    second.cancel("table")
+    release.set()
+    await asyncio.gather(*tasks)
+    for callback in callbacks:
+        callback()
+    connection.interrupt.assert_not_called()
+    queued.assert_not_called()
+    assert results == ["first"]
+
+
+async def test_projected_lasso_queues_without_waiting_for_duckdb(query_session):
+    editor, callbacks, _, tasks, _ = query_session
+    editor._global_filters = SimpleNamespace(queries=SelectionQueries())
+    chart = VegaLite(
+        data=duckdb.sql("SELECT 1 AS x, 2 AS y"),
+        spec={"mark": "point", "encoding": {"x": {"field": "x", "type": "quantitative"}}},
+    )
+    chart._editor = lambda: editor
+    chart._node_id = "chart"
+    lasso = from_geometry({"type": "poly", "x": [0, 4, 0], "y": [0, 0, 4]}, "x", "y")
+    started, release = threading.Event(), threading.Event()
+
+    def hold_connection():
+        with _duckdb_lock(chart._last_queryable):
+            started.set()
+            return release.wait(2)
+
+    worker = asyncio.create_task(asyncio.to_thread(hold_connection))
+    try:
+        assert await asyncio.to_thread(started.wait, 2)
+        assert not chart.__flowdash_apply_selections__([lasso])
+    finally:
+        release.set()
+        released_by_caller = await worker
+        await asyncio.gather(*tasks)
+    assert released_by_caller
+    for callback in callbacks:
+        callback()
+    assert chart._pane.shapes == [{"op": "mask", "values": [True]}]
+
+
+async def test_chart_refresh_shares_a_duckdb_connection_with_a_linked_read(query_session):
+    editor, callbacks, _, tasks, _ = query_session
+    started, release = threading.Event(), threading.Event()
+    results = []
+
+    def block(value):
+        started.set()
+        assert release.wait(5)
+        return value
+
+    with duckdb.connect() as connection:
+        connection.create_function("block_read", block, ["INTEGER"], "INTEGER", side_effects=True)
+        source = NarwhalsQueryable(connection.sql("SELECT block_read(42) AS x"))
+        chart = VegaLite(
+            data=connection.sql("SELECT 1 AS x, 2 AS y"),
+            spec={"mark": "point", "encoding": {"x": {"field": "x", "type": "quantitative"}}},
+        )
+        queries = SelectionQueries()
+        queries.submit(editor, "table", source, source.to_frame, results.append)
+        assert await asyncio.to_thread(started.wait, 2)
+        # The refresh is synchronous, so the worker must finish without an event loop tick.
+        timer = threading.Timer(0.2, release.set)
+        timer.start()
+        try:
+            chart._refresh()
+        finally:
+            release.set()
+            timer.join()
+            await asyncio.gather(*tasks)
+        for callback in callbacks:
+            callback()
+        assert not chart._error
+        assert chart._last_frame["x"].to_list() == [1]
+        assert results[0]["x"].to_list() == [42]
+
+
 def test_link_vega_follows_the_pane_and_sets_its_debounce():
     pane = pn.pane.Vega(BRUSH)
     link = SelectionLink(source="chart").link_vega(pane)
@@ -507,9 +784,10 @@ def test_link_vega_clears_when_the_pane_gets_another_chart():
 def test_relinking_stops_following_the_old_pane():
     old, new = pn.pane.Vega(BRUSH), pn.pane.Vega(BRUSH)
     link = SelectionLink().link_vega(old)
+    old.selection.param.update(brush={"category": ["C"]})
     link.link_vega(new)
     old.selection.param.update(brush={"category": ["A"]})
-    assert link.value.empty
+    assert link.value.predicates == (Predicate("category", "in", ("C",)),)
     new.selection.param.update(brush={"category": ["B"]})
     assert link.value.predicates == (Predicate("category", "in", ("B",)),)
 
@@ -569,6 +847,8 @@ def test_link_selection_gives_a_component_a_selection_output_stamped_with_its_no
     assert sink.selection == Selection((Predicate("category", "in", ("A",)),), chart_id)
 
     chart.link.link_vega(pn.pane.Vega(BRUSH))
+    assert sink.selection == Selection((Predicate("category", "in", ("A",)),), chart_id)
+    chart.link.clear()
     assert sink.selection == Selection(source=chart_id)
 
 

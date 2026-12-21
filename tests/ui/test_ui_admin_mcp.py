@@ -68,6 +68,8 @@ def test_admin_adds_tests_and_removes_mcp_server_with_encrypted_token(
         allowed_stdio_env=(),
         allowed_secret_env=None,
         directory=None,
+        identity=None,
+        oauth_manager=None,
     ):
         return MCPServerCheck(
             True,

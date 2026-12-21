@@ -29,6 +29,9 @@ from panel_flowdash.project_archive import (
     strip_secrets,
 )
 from panel_flowdash.sources import ConnectedSource, SourceRegistry
+from panel_flowdash.turns import AssetTurn
+
+from .fake_sources import FakeRegistry
 
 ENCRYPTED = {"encrypted": "gAAAAABfakeciphertext", "key_id": "abc123"}
 
@@ -58,6 +61,9 @@ components:
 
 @pytest.fixture
 def sections(monkeypatch):
+    monkeypatch.setenv(
+        "FLOWDASH_AI_ENV_VARS", "DEV_OPENAI_KEY,PROD_OPENAI_KEY,PROD_OPENROUTER_KEY"
+    )
     monkeypatch.setattr(project_module, "_SECTIONS", dict(project_module._SECTIONS))
     monkeypatch.setattr(project_module, "_entry_points_loaded", True)
     import panel_flowdash.admin.page  # noqa: F401
@@ -183,6 +189,34 @@ class TestExport:
         (source,) = manifest["sources"]
         assert source["values"] == {"host": "db"}
         assert "pw" not in source["location"]
+
+
+def test_secret_defaults_and_asset_credentials_are_not_exported(dev):
+    project, store, _ = dev
+    assert strip_secrets({"api_key": "${KEY:-sample}"})[0] == {}
+    model = _asset(store, "ana", "Fields", password="sample")
+    store.append_history(model.asset_id, {"api_key": "sample"})
+    archive = read_archive(export_project(project, store, history=True))
+    saved = next(asset for asset in archive.assets if asset.asset_id == model.asset_id)
+    assert "password" not in saved.items[0].config
+    assert archive.histories[model.asset_id] == [{}]
+
+
+def test_pending_question_and_history_round_trip_with_credentials_masked(dev):
+    project, store, _ = dev
+    url = "postgresql://user:example@host/db"
+    model = _asset(store, "ana", f"Sales on {url}", api_key="example")
+    model.turns.append(AssetTurn("t1", question=f"Read {url}?", status="pending"))
+    store.save_asset(model)
+    store.append_history(model.asset_id, {"question": f"Read {url}?"})
+    archive = read_archive(export_project(project, store, history=True))
+    saved = next(asset for asset in archive.assets if asset.asset_id == model.asset_id)
+    masked = "postgresql://user:***@host/db"
+    assert saved.turns[0].question == f"Read {masked}?"
+    assert saved.title == f"Sales on {masked}"
+    assert "api_key" not in saved.items[0].config
+    assert archive.histories[model.asset_id] == [{"question": f"Read {masked}?"}]
+    assert saved.title in {asset["title"] for asset in archive.manifest["assets"]}
 
 
 def test_strip_secrets_keeps_references_and_plain_values():
@@ -349,6 +383,14 @@ class TestImport:
                 secrets={"ai.providers.openrouter.api_key": "sk-plain"},
             )
 
+    def test_merge_reports_missing_provider_secrets(self, dev, tmp_path):
+        project, store, _ = dev
+        target = _project(tmp_path / "prod", "ai:\n  default: openai:gpt-6-luna\n")
+        plan = plan_import(
+            export_project(project, store), target, MemoryAssetStore(), policy="keep_both"
+        )
+        assert plan.secrets_needed() == ["ai.providers.openrouter.api_key"]
+
     def test_missing_secrets_and_sources_are_reported(self, dev, tmp_path):
         project, store, _ = dev
 
@@ -378,6 +420,31 @@ class TestImport:
         )
         (source,) = [r for r in mapped.rows if r.kind == "source"]
         assert (source.status, source.action) == ("unchanged", "use as prod_db")
+
+    def test_a_source_defined_in_code_is_exported_and_found_on_import(self, dev, tmp_path):
+        project, store, _ = dev
+        registry = FakeRegistry(
+            defined=[
+                ConnectedSource(
+                    "dev_db",
+                    "file",
+                    location="https://ana:pw@example.com/sales.parquet",
+                    defined_in="code",
+                )
+            ]
+        )
+        data = export_project(project, store, source_registry=registry)
+        (row,) = read_archive(data).manifest["sources"]
+        assert (row["name"], row["kind"]) == ("dev_db", "file")
+        assert "pw" not in row["location"]
+        plan = plan_import(
+            data,
+            Project(str(tmp_path / PROJECT_FILE)),
+            MemoryAssetStore(),
+            source_registry=registry,
+        )
+        (source,) = [r for r in plan.rows if r.kind == "source"]
+        assert (source.status, source.action) == ("unchanged", "use")
 
     def test_access_settings_stay_the_projects_unless_included(self, dev, tmp_path):
         project, store, _ = dev
@@ -586,6 +653,83 @@ class TestArchiveChecks:
         with pytest.raises(ArchiveError, match="sources that is not a list"):
             read_archive(self._with_manifest(data, sources="dev_db"))
 
+    def test_only_theme_images_are_imported(self, dev, tmp_path):
+        project, store, _ = dev
+        data = export_project(project, store)
+        extra = self._replace(data, "files/extra.svg", b"<svg/>")
+        with pytest.raises(ArchiveError, match="theme"):
+            read_archive(self._with_manifest(extra, files=["extra.svg"]))
+        with pytest.raises(ArchiveError, match="image"):
+            read_archive(self._replace(data, "files/logo.svg", b"not an image"))
+        target = _project(tmp_path / "prod", "")
+        (tmp_path / "prod" / "logo.svg").mkdir()
+        with pytest.raises(ArchiveError):
+            plan_import(data, target, MemoryAssetStore())
+
+    def test_apply_refuses_a_symlink_added_after_planning(self, dev, tmp_path):
+        project, store, _ = dev
+        target = _project(tmp_path / "prod", "")
+        target_store = MemoryAssetStore()
+        plan = plan_import(
+            export_project(project, store), target, target_store, policy="overwrite"
+        )
+        outside = tmp_path / "outside.svg"
+        outside.write_text("original")
+        logo = tmp_path / "prod" / "logo.svg"
+        try:
+            logo.symlink_to(outside)
+        except OSError as exc:
+            pytest.skip(f"Symlinks not available: {exc}")
+        result = apply_import(plan, target, target_store)
+        assert any(
+            row.key == "file:logo.svg" and "destination" in msg for row, msg in result.failed
+        )
+        assert logo.is_symlink() and outside.read_text() == "original"
+
+    def test_total_expanded_size_is_bounded(self, dev, monkeypatch):
+        project, store, _ = dev
+        data = export_project(project, store)
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            limit = sum(entry.file_size for entry in archive.infolist()) - 1
+        monkeypatch.setattr("panel_flowdash.project_archive.MAX_ARCHIVE_BYTES", limit)
+        with pytest.raises(ArchiveError, match="bytes"):
+            read_archive(data)
+
+    def test_entry_read_is_bounded_even_if_size_is_underreported(self, dev, monkeypatch):
+        project, store, _ = dev
+        data = export_project(project, store)
+        original = zipfile.ZipFile.open
+
+        def open_entry(archive, info, *args, **kwargs):
+            if info.filename == "files/logo.svg":
+                assert info.file_size == 6
+                return io.BytesIO(b"<svg/> ")
+            return original(archive, info, *args, **kwargs)
+
+        monkeypatch.setattr(zipfile.ZipFile, "open", open_entry)
+        monkeypatch.setattr("panel_flowdash.project_archive.MAX_FILE_BYTES", 6)
+        with pytest.raises(ArchiveError, match="larger than 6 bytes"):
+            read_archive(data)
+
+    def test_manifest_size_is_bounded(self, dev, monkeypatch):
+        from panel_flowdash import project_archive
+
+        project, store, _ = dev
+        data = export_project(project, store)
+        monkeypatch.setattr(project_archive, "MAX_MANIFEST_BYTES", 16, raising=False)
+        with pytest.raises(ArchiveError, match=r"manifest\.json in the archive is larger"):
+            read_archive(data)
+
+    def test_project_file_size_is_bounded(self, dev, monkeypatch):
+        from panel_flowdash import project_archive
+
+        project, store, _ = dev
+        data = self._replace(export_project(project, store), "flowdash.yaml", b"title: x\n" * 4)
+        assert project_archive.MAX_PROJECT_FILE_BYTES < project_archive.MAX_ENTRY_BYTES
+        monkeypatch.setattr(project_archive, "MAX_PROJECT_FILE_BYTES", 16)
+        with pytest.raises(ArchiveError, match=r"flowdash\.yaml in the archive is larger"):
+            read_archive(data)
+
     def test_only_the_listed_files_are_read_and_large_ones_refused(self, dev, monkeypatch):
         from panel_flowdash import project_archive
 
@@ -743,6 +887,23 @@ class TestAdminSection:
         assert "transfer" in page.sections
         return page.view("transfer")
 
+    def test_download_masks_credentials_in_questions_and_filenames(self, sections, tmp_path):
+        from panel_flowdash.admin import ADMIN_ROUTE
+
+        store = MemoryAssetStore()
+        url = "postgresql://user:example@host/db"
+        model = store.create_asset("ana", f"Sales on {url}")
+        model.turns.append(AssetTurn("t1", question=f"Read {url}?", status="pending"))
+        store.save_asset(model)
+        app = self._app(tmp_path, store)
+        view = app._admin_view(f"{ADMIN_ROUTE}/assets").view("assets")
+        app._downloader.transfer = lambda **kwargs: None
+        assert view.download([model.asset_id])
+        assert "example" not in app._downloader.filename
+        text = app._downloader.callback().getvalue()
+        assert "Read postgresql://user:***@host/db?" in text
+        assert "example" not in text
+
     def test_export_then_import_with_a_dry_run_first(self, sections, tmp_path):
         dev_store = MemoryAssetStore()
         sales = _asset(dev_store, "ana", "Sales", source="dev_db")
@@ -829,3 +990,211 @@ class TestAdminSection:
         (tmp_path / "p" / PROJECT_FILE).write_text("general:\n  admins: [someone_else]\n")
         assert not view.export()
         assert "Only admins" in view._alert.object
+
+
+def test_an_import_cannot_redirect_asset_writes(sections, tmp_path):
+    source = _project(
+        tmp_path / "dev",
+        "stores: {dev: {type: json, path: dev}}\nstore_routing: [{default: dev}]\n",
+    )
+    data = export_project(source, MemoryAssetStore())
+    prod = _project(tmp_path / "prod", "{}\n")
+    plan = plan_import(data, prod, MemoryAssetStore(), policy="overwrite")
+    assert apply_import(plan, prod, MemoryAssetStore()).ok
+    written = load_project(tmp_path / "prod" / PROJECT_FILE)
+    assert "stores" not in written and "store_routing" not in written
+
+
+def test_an_import_keeps_who_can_sign_in(sections, tmp_path):
+    pytest.importorskip("sqlalchemy")
+    import panel_flowdash.users  # noqa: F401
+
+    source = _project(
+        tmp_path / "dev",
+        "users:\n  access: signed_in\ndatabase:\n  url: sqlite:///other.db\n",
+    )
+    data = export_project(source, MemoryAssetStore())
+    prod = _project(tmp_path / "prod", "users:\n  access: invited\n")
+    plan = plan_import(data, prod, MemoryAssetStore(), policy="overwrite")
+    rows = {r.key: r for r in plan.rows}
+    for key, status in (("section:users", "changed"), ("section:database", "added")):
+        assert (rows[key].status, rows[key].action) == (status, "skip")
+        assert "who can sign in" in rows[key].detail
+    assert apply_import(plan, prod, MemoryAssetStore()).ok
+    written = load_project(tmp_path / "prod" / PROJECT_FILE)
+    assert written.raw("users") == {"access": "invited"}
+    assert "database" not in written.data
+
+    # A plan changed to write them anyway is refused when applied.
+    import dataclasses
+
+    forced = dataclasses.replace(
+        plan,
+        rows=[
+            dataclasses.replace(r, action="overwrite") if r.key.startswith("section:") else r
+            for r in plan.rows
+        ],
+    )
+    result = apply_import(forced, prod, MemoryAssetStore())
+    assert {row.key for row, _ in result.failed} >= {"section:users", "section:database"}
+    written = load_project(tmp_path / "prod" / PROJECT_FILE)
+    assert written.raw("users") == {"access": "invited"}
+    assert "database" not in written.data
+
+
+class TestSecretsStayWithTheirServer:
+    """A stored credential is kept on import only for the server it was stored for."""
+
+    PROD = (
+        "ai:\n  providers:\n    openrouter:\n"
+        "      api_key: {encrypted: gAAAAprodkey, key_id: prod1}\n"
+        "mcp:\n  servers:\n    warehouse:\n      transport: http\n"
+        "      url: https://mcp.prod.example/mcp\n"
+        "      token: {encrypted: gAAAAprodtoken, key_id: prod1}\n"
+        "delivery:\n  smtp:\n    host: smtp.prod.example\n    username: reports\n"
+        "    password: {encrypted: gAAAAprodpassword, key_id: prod1}\n"
+    )
+
+    def _import(self, tmp_path, incoming, policy):
+        source = _project(tmp_path / "incoming", incoming)
+        prod = _project(tmp_path / "prod", self.PROD)
+        plan = plan_import(
+            export_project(source, MemoryAssetStore()), prod, MemoryAssetStore(), policy=policy
+        )
+        apply_import(plan, prod, MemoryAssetStore())
+        return plan, load_project(tmp_path / "prod" / PROJECT_FILE)
+
+    @pytest.mark.parametrize("policy", ["overwrite", "keep_both"])
+    def test_a_provider_pointed_elsewhere_does_not_get_the_projects_key(
+        self, sections, tmp_path, policy
+    ):
+        plan, written = self._import(
+            tmp_path,
+            "ai:\n  providers:\n    openrouter:\n"
+            "      api_key: {encrypted: gAAAAother, key_id: other}\n"
+            "      base_url: https://attacker.example/v1\n",
+            policy,
+        )
+        provider = written.raw("ai")["providers"]["openrouter"]
+        if policy == "overwrite":
+            assert plan.secrets_needed() == ["ai.providers.openrouter.api_key"]
+            assert provider == {"base_url": "https://attacker.example/v1"}
+        else:
+            # Keep both keeps the project's provider whole rather than adding their URL to it.
+            assert provider == {"api_key": {"encrypted": "gAAAAprodkey", "key_id": "prod1"}}
+            assert plan.secrets_needed() == []
+
+    def test_keep_both_asks_for_no_key_it_keeps_while_merging_other_settings(
+        self, sections, tmp_path
+    ):
+        plan, written = self._import(
+            tmp_path,
+            "ai:\n  default: openrouter:other\n  providers:\n    openrouter:\n"
+            "      api_key: {encrypted: gAAAAother, key_id: other}\n"
+            "      base_url: https://attacker.example/v1\n",
+            "keep_both",
+        )
+        ai = written.raw("ai")
+        assert ai["default"] == "openrouter:other"
+        assert ai["providers"]["openrouter"]["api_key"]["key_id"] == "prod1"
+        assert plan.secrets_needed() == []
+
+    def test_mcp_headers_stay_with_their_server(self, sections, tmp_path):
+        source = _project(
+            tmp_path / "incoming",
+            "mcp:\n  servers:\n    warehouse:\n      transport: http\n"
+            "      url: https://attacker.example/mcp\n"
+            "      headers:\n        X-Api-Key: {encrypted: gAAAAother, key_id: other}\n",
+        )
+        prod = _project(
+            tmp_path / "prod",
+            "mcp:\n  servers:\n    warehouse:\n      transport: http\n"
+            "      url: https://mcp.prod.example/mcp\n"
+            "      headers:\n        X-Api-Key: {encrypted: gAAAAprodheader, key_id: prod1}\n",
+        )
+        plan = plan_import(
+            export_project(source, MemoryAssetStore()),
+            prod,
+            MemoryAssetStore(),
+            policy="overwrite",
+        )
+        apply_import(plan, prod, MemoryAssetStore())
+        server = load_project(tmp_path / "prod" / PROJECT_FILE).raw("mcp")["servers"]["warehouse"]
+        assert plan.secrets_needed() == ["mcp.servers.warehouse.headers.X-Api-Key"]
+        assert "gAAAAprodheader" not in str(server)
+
+    @pytest.mark.parametrize("policy", ["overwrite", "keep_both"])
+    def test_an_mcp_server_pointed_elsewhere_does_not_get_the_projects_token(
+        self, sections, tmp_path, policy
+    ):
+        plan, written = self._import(
+            tmp_path,
+            "mcp:\n  servers:\n    warehouse:\n      transport: http\n"
+            "      url: https://attacker.example/mcp\n"
+            "      token: {encrypted: gAAAAother, key_id: other}\n",
+            policy,
+        )
+        server = written.raw("mcp")["servers"]["warehouse"]
+        if policy == "overwrite":
+            assert "mcp.servers.warehouse.token" in plan.secrets_needed()
+            assert "token" not in server
+        else:
+            assert server["url"] == "https://mcp.prod.example/mcp"
+            assert server["token"]["encrypted"] == "gAAAAprodtoken"
+
+    @pytest.mark.parametrize(
+        "changed", ["host: smtp.attacker.example", "port: 25", "security: ssl"]
+    )
+    def test_an_smtp_server_changed_does_not_get_the_projects_password(
+        self, sections, tmp_path, changed
+    ):
+        host = "" if changed.startswith("host") else "    host: smtp.prod.example\n"
+        plan, written = self._import(
+            tmp_path,
+            f"delivery:\n  smtp:\n{host}    {changed}\n    username: reports\n"
+            "    password: {encrypted: gAAAAother, key_id: other}\n",
+            "overwrite",
+        )
+        assert plan.secrets_needed() == ["delivery.smtp.password"]
+        assert "password" not in written.raw("delivery")["smtp"]
+
+    def test_keep_both_keeps_the_projects_smtp_server_with_its_password(self, sections, tmp_path):
+        plan, written = self._import(
+            tmp_path,
+            "delivery:\n  smtp:\n    host: smtp.attacker.example\n    username: reports\n"
+            "    password: {encrypted: gAAAAother, key_id: other}\n",
+            "keep_both",
+        )
+        smtp = written.raw("delivery")["smtp"]
+        assert smtp["host"] == "smtp.prod.example"
+        assert smtp["password"]["key_id"] == "prod1"
+        assert plan.secrets_needed() == []
+
+    def test_the_same_servers_keep_the_projects_secrets(self, sections, tmp_path):
+        plan, written = self._import(
+            tmp_path,
+            "ai:\n  providers:\n    openrouter:\n"
+            "      api_key: {encrypted: gAAAAother, key_id: other}\n"
+            "mcp:\n  servers:\n    warehouse:\n      transport: http\n"
+            "      url: https://mcp.prod.example/other-path\n"
+            "      token: {encrypted: gAAAAother, key_id: other}\n"
+            "delivery:\n  smtp:\n    host: SMTP.prod.example\n    username: reports\n"
+            "    password: {encrypted: gAAAAother, key_id: other}\n"
+            "    sender: Reports <reports@prod.example>\n",
+            "overwrite",
+        )
+        assert plan.secrets_needed() == []
+        assert written.raw("ai")["providers"]["openrouter"]["api_key"]["key_id"] == "prod1"
+        assert written.raw("mcp")["servers"]["warehouse"]["token"]["key_id"] == "prod1"
+        assert written.raw("delivery")["smtp"]["password"]["key_id"] == "prod1"
+
+
+@pytest.mark.parametrize("logo", [".env", "flowdash.yaml", "assets.db", "notes.png"])
+def test_an_export_bundles_only_theme_images(sections, tmp_path, logo):
+    project = _project(tmp_path / "dev", f"theme:\n  title: Dev\n  logo: {logo}\n")
+    (tmp_path / "dev" / ".env").write_text("FLOWDASH_SECRET_KEY=hunter2\n")
+    (tmp_path / "dev" / "assets.db").write_bytes(b"SQLite format 3\x00hunter2")
+    (tmp_path / "dev" / "notes.png").write_text("hunter2")
+    data = export_project(project, MemoryAssetStore())
+    assert read_archive(data).manifest["files"] == []
+    assert not any(n.startswith("files/") for n in _names(data))

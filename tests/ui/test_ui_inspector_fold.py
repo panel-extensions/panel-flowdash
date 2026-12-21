@@ -12,19 +12,18 @@ from pydantic_ai import Agent
 from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.auth import resolve_identity
+from panel_flowdash.ui.command_palette import PLACEHOLDER
 from panel_flowdash.ui.sidecar import SHARED_SLOT_BELOW
-from panel_flowdash.ui.split_view import ASSISTANT_WIDTH
+from tests._helpers.agent import scripted
+from tests._helpers.ui.shell import _serve_app
 
-from ..test_agent_tools import scripted
-from .test_ui_shell import _serve_app
-from .util import ask_button, open_assistant
+from .util import ask_button, open_assistant, stable_box
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
-# The narrowest box of a text of four or more characters below the top bar and
-# right of *left*, leaving out icon ligatures.
-_NARROWEST_TEXT = """(left) => {
-  const roots = [document]
+# Measure only the inspector. The closed Ask drawer still has text boxes offscreen.
+_NARROWEST_TEXT = """(sidecar) => {
+  const roots = [sidecar.shadowRoot || sidecar]
   for (let i = 0; i < roots.length; i++) {
     for (const el of roots[i].querySelectorAll("*")) {
       if (el.shadowRoot) roots.push(el.shadowRoot)
@@ -39,7 +38,7 @@ _NARROWEST_TEXT = """(left) => {
       const range = document.createRange()
       range.selectNodeContents(node)
       const box = range.getBoundingClientRect()
-      if (box.width === 0 || box.left < left || box.top < 64) continue
+      if (box.width === 0) continue
       if (node.parentElement.closest(".material-icons, .MuiIcon-root")) continue
       if (narrowest === null || box.width < narrowest.width) narrowest = {text, width: box.width}
     }
@@ -58,17 +57,21 @@ def test_inspector_text_is_not_squeezed_after_folding_beside_the_assistant(page)
     dash = store.create_asset(resolve_identity().user, "Wind fleet").asset_id
     apps = []
     agent = Agent(scripted(), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()])
-    _serve_app(page, store, f"/asset/{dash}?edit=true", apps, agent=agent)
+    _serve_app(page, store, f"/asset/{dash}?edit=true&view=dataflow", apps, agent=agent)
     inspector = apps[0]._editor._inspector
 
     open_assistant(page)
     wait_until(lambda: inspector.collapsed, page, timeout=10000)
-    apps[0]._editor.add_component("Test/note")
-    page.wait_for_timeout(1000)
+    page.keyboard.press("ControlOrMeta+k")
+    search = page.get_by_role("combobox", name=PLACEHOLDER)
+    search.press_sequentially("note")
+    page.get_by_role("option", name="Note Add to this dashboard").click()
+    expect(page.locator(".react-flow__node")).to_have_count(1)
     ask_button(page).click()
     wait_until(lambda: not inspector.collapsed, page, timeout=10000)
-    expect(page.get_by_text("Issues", exact=True)).to_be_visible()
-    page.wait_for_timeout(500)
+    sidecar = page.locator(".fd-sidecar")
+    expect(sidecar.get_by_text("Issues", exact=True)).to_be_visible()
+    stable_box(sidecar, page)
 
-    narrowest = page.evaluate(_NARROWEST_TEXT, _WIDTH - ASSISTANT_WIDTH)
+    narrowest = sidecar.evaluate(_NARROWEST_TEXT)
     assert narrowest["width"] >= 30, narrowest

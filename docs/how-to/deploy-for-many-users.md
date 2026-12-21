@@ -147,6 +147,10 @@ Behind any proxy:
 - Serve under a path with `--prefix /dashboards` and proxy that path.
 - With OAuth, give every process the same `--cookie-secret` and
   `--oauth-encryption-key`, so a cookie one process set is valid in the others.
+  To let in only invited people, see
+  [Sign In with Google and Invite People](sign-in-and-invite.md).
+  For Okta, Microsoft Entra ID and SAML proxy group mapping, see
+  [Use Your Identity Provider's Groups](identity-provider-groups.md).
 
 ---
 
@@ -316,6 +320,7 @@ the server runs can miss them or copy a torn page. Use SQLite's online
 backup, which is safe while every process keeps writing:
 
 ```bash
+mkdir -p backups
 sqlite3 my_project/assets.db ".backup 'backups/assets-$(date +%F).db'"
 ```
 
@@ -324,7 +329,9 @@ or, without the `sqlite3` command:
 ```python
 import sqlite3
 from contextlib import closing
+from pathlib import Path
 
+Path("backups").mkdir(exist_ok=True)
 with (
     closing(sqlite3.connect("my_project/assets.db")) as source,
     closing(sqlite3.connect("backups/assets.db")) as target,

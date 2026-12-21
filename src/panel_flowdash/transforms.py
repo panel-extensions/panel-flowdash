@@ -16,6 +16,15 @@ import typing as t
 import pandas as pd
 import param
 
+from panel_flowdash.queryable import (
+    NarwhalsQueryable,
+    Predicate,
+    as_queryable,
+    is_queryable,
+    lazy_method,
+    queryable_frame,
+    to_pandas_frame,
+)
 from panel_flowdash.util import is_failure
 
 TRANSFORMS: dict[str, type[Transform]] = {}
@@ -25,8 +34,25 @@ class StepInputError(TypeError):
     """Raised when a step is applied to a kind of value it does not accept."""
 
 
-def _is_frame(value) -> bool:
-    return isinstance(value, pd.DataFrame)
+def _as_pandas(value):
+    return value if isinstance(value, pd.DataFrame) else to_pandas_frame(value)
+
+
+def _lazy(value):
+    """Return a table that is not a pandas DataFrame as a Queryable, None for a pandas one.
+
+    The steps push their work down into a Queryable instead of fetching every
+    row, so a lazy source only computes the rows the step returns.
+    """
+    return None if isinstance(value, pd.DataFrame) else as_queryable(value)
+
+
+def _require(q, *columns: str | None) -> None:
+    """Raise KeyError for the first of *columns* that *q* lacks, as pandas does."""
+    schema = q.schema()
+    for column in columns:
+        if column not in schema:
+            raise KeyError(column)
 
 
 def _is_sequence(value) -> bool:
@@ -116,6 +142,37 @@ class Transform(param.Parameterized):
         return {"op": self.op, **{name: getattr(self, name) for name in self.arguments()}}
 
 
+class As(Transform):
+    """Convert the output to a port type, for an input that does not say which type it takes.
+
+    Only meaningful as the first step of an edge: the dataflow graph turns
+    it into the converters from the output's type, see
+    :func:`~panel_flowdash.port_types.register_converter`. An edge into a
+    typed input converts without it. A dashboard saved when the output had
+    a port of that type, e.g. a SQL node's ``value``, loads with this step
+    on edges into untyped inputs, so they keep receiving that form.
+    """
+
+    op = "as"
+    label = "As"
+
+    type = param.String(default="", doc="The port type the output is converted to.")
+
+    @classmethod
+    def accepts(cls, value) -> bool:
+        # Never offered as a step to add; the graph applies it.
+        return False
+
+    def __call__(self, value):
+        return value
+
+    def apply(self, value):
+        return value
+
+    def summary(self) -> str:
+        return f"as {self.type}"
+
+
 class Column(Transform):
     """Select a single column of a DataFrame."""
 
@@ -126,14 +183,20 @@ class Column(Transform):
 
     @classmethod
     def accepts(cls, value) -> bool:
-        return _is_frame(value)
+        return is_queryable(value)
 
     def apply(self, value):
-        return _detached(value[self.column])
+        q = _lazy(value)
+        if q is None:
+            return _detached(value[self.column])
+        _require(q, self.column)
+        return queryable_frame(q, columns=[self.column])[self.column].to_pandas()
 
     def summary(self) -> str:
         return self.column
 
+
+_PREDICATE_OPS = {"==": "eq", "!=": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge", "in": "in"}
 
 _COMPARISONS: dict[str, t.Callable[[t.Any, t.Any], t.Any]] = {
     "==": operator.eq,
@@ -151,6 +214,11 @@ class Filter(Transform):
 
     Without a value every row is kept, so a filter that was just added to an
     edge does not empty it before a value has been entered.
+
+    On a Queryable the comparison becomes a :class:`Predicate` the source
+    applies, so a lazy source stays lazy; as with global filters, ``!=`` then
+    drops missing values too. A comparison the source cannot apply falls back
+    to comparing the fetched rows.
     """
 
     op = "filter"
@@ -162,12 +230,29 @@ class Filter(Transform):
 
     @classmethod
     def accepts(cls, value) -> bool:
-        return _is_frame(value)
+        return is_queryable(value)
 
     def apply(self, value):
+        q = _lazy(value)
+        if q is not None:
+            if self.value is None:
+                return q
+            _require(q, self.column)
+            filtered = self._push_down(q)
+            if filtered is not None:
+                return filtered
+        frame = _as_pandas(value)
         if self.value is None:
-            return _detached(value)
-        return value[_COMPARISONS[self.comparison](value[self.column], self.value)]
+            return _detached(frame)
+        return frame[_COMPARISONS[self.comparison](frame[self.column], self.value)]
+
+    def _push_down(self, q):
+        try:
+            predicate = Predicate(self.column, _PREDICATE_OPS[self.comparison], self.value)
+        except ValueError:
+            return None
+        filtered, unapplied = q.apply_filters([predicate])
+        return None if unapplied else filtered
 
     def summary(self) -> str:
         return f"{self.column} {self.comparison} {self.value!r}"
@@ -184,11 +269,17 @@ class Sort(Transform):
 
     @classmethod
     def accepts(cls, value) -> bool:
-        return _is_frame(value) or _is_sequence(value)
+        return is_queryable(value) or _is_sequence(value)
 
     def apply(self, value):
-        if _is_frame(value):
-            return value.sort_values(self.column, ascending=self.ascending)
+        if is_queryable(value):
+            q = _lazy(value)
+            if q is not None:
+                _require(q, self.column)
+                sorter = lazy_method(q, "sorted")
+                if sorter is not None:
+                    return sorter([(self.column, not self.ascending)])
+            return _as_pandas(value).sort_values(self.column, ascending=self.ascending)
         if isinstance(value, pd.Series):
             return value.sort_values(ascending=self.ascending)
         return sorted(value, reverse=not self.ascending)
@@ -208,11 +299,13 @@ class Head(Transform):
 
     @classmethod
     def accepts(cls, value) -> bool:
-        return _is_frame(value) or _is_sequence(value)
+        return is_queryable(value) or _is_sequence(value)
 
     def apply(self, value):
         if isinstance(value, (pd.DataFrame, pd.Series)):
             return _detached(value.head(self.n))
+        if is_queryable(value):
+            return NarwhalsQueryable(as_queryable(value).to_frame(limit=self.n))
         return list(value[: self.n])
 
     def summary(self) -> str:
@@ -265,10 +358,19 @@ class Group(Transform):
 
     @classmethod
     def accepts(cls, value) -> bool:
-        return _is_frame(value)
+        return is_queryable(value)
 
     def apply(self, value):
-        grouped = value.groupby(self.by, sort=False, dropna=True, observed=True)[self.column]
+        q = _lazy(value)
+        if q is None:
+            frame = value
+        else:
+            _require(q, self.by, self.column)
+            grouper = lazy_method(q, "grouped")
+            if grouper is not None:
+                return grouper(self.by, self.column, self.how, self.top)
+            frame = queryable_frame(q, columns=[self.by, self.column]).to_pandas()
+        grouped = frame.groupby(self.by, sort=False, dropna=True, observed=True)[self.column]
         totals = getattr(grouped, self.how)().sort_values(ascending=False)
         if self.top:
             totals = totals.head(self.top)
@@ -328,6 +430,32 @@ MAX_FORMAT_WIDTH = 1000
 MAX_FORMAT_PRECISION = 100
 
 
+def format_spec_bound_problem(spec: str) -> str | None:
+    """Return why *spec* asks for more padding or digits than a format may, or None."""
+    match = _STANDARD_SPEC.match(spec)
+    if match is None:
+        return None
+    if _exceeds(match["width"], MAX_FORMAT_WIDTH):
+        return f"Format spec width {_number(match['width'])} exceeds the maximum of {MAX_FORMAT_WIDTH}."
+    if _exceeds(match["precision"], MAX_FORMAT_PRECISION):
+        return (
+            f"Format spec precision {_number(match['precision'])} exceeds the maximum of "
+            f"{MAX_FORMAT_PRECISION}."
+        )
+    return None
+
+
+def _exceeds(digits: str | None, limit: int) -> bool:
+    # Python refuses to read more than 4,300 digits as a number, so compare lengths first.
+    digits = (digits or "").lstrip("0")
+    return len(digits) > len(str(limit)) or (bool(digits) and int(digits) > limit)
+
+
+def _number(digits: str) -> str:
+    digits = digits.lstrip("0") or "0"
+    return digits if len(digits) <= 20 else f"of {len(digits):,} digits"
+
+
 class FormatSpec(param.String):
     """A format spec whose width and precision are bounded."""
 
@@ -335,19 +463,8 @@ class FormatSpec(param.String):
         super()._validate_value(val, allow_None)
         if val is None:
             return
-        match = _STANDARD_SPEC.match(val)
-        if match is None:
-            return
-        width, precision = match["width"], match["precision"]
-        if width and int(width) > MAX_FORMAT_WIDTH:
-            raise ValueError(
-                f"Format spec width {int(width)} exceeds the maximum of {MAX_FORMAT_WIDTH}."
-            )
-        if precision and int(precision) > MAX_FORMAT_PRECISION:
-            raise ValueError(
-                f"Format spec precision {int(precision)} exceeds the maximum of "
-                f"{MAX_FORMAT_PRECISION}."
-            )
+        if (problem := format_spec_bound_problem(val)) is not None:
+            raise ValueError(problem)
 
 
 class Format(Transform):
@@ -399,8 +516,9 @@ def apply_transform(steps: t.Iterable[Transform], value):
 
 
 def summarize_transform(steps: t.Iterable[Transform], max_length: int = 40) -> str | None:
-    """Describe *steps* in a few words, or return None for an empty transform."""
-    text = " › ".join(step.summary() for step in steps)  # noqa: RUF001
+    """Describe *steps* in a few words, or return None for an empty transform or only an ``as`` step."""
+    # The ``as`` step of a former output's form converts, as typed edges do unsaid.
+    text = " › ".join(step.summary() for step in steps if not isinstance(step, As))  # noqa: RUF001
     if not text:
         return None
     return text if len(text) <= max_length else text[: max_length - 1] + "…"

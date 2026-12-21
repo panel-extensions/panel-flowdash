@@ -345,3 +345,13 @@ def test_scan_reads_a_components_summary(tmp_path):
     )
     (entry,) = build_registry(tmp_path).values()
     assert entry.metadata.summary == "Rows."
+
+
+def test_the_palette_follows_a_context_changed_in_place_once_triggered(editor):
+    editor.context["sources"]["stock"] = ["parts"]
+    assert "parts (stock)" not in [item["label"] for item in _items(editor)]
+    editor.param.trigger("context")
+    assert "parts (stock)" in [item["label"] for item in _items(editor)]
+    editor.context["sources"].pop("stock")
+    editor.param.trigger("context")
+    assert "parts (stock)" not in [item["label"] for item in _items(editor)]

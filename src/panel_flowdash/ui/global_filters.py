@@ -20,39 +20,64 @@ import datetime as dt
 import logging
 import typing as t
 import weakref
+from collections.abc import Mapping
+from contextlib import contextmanager
+from dataclasses import replace
 
+import narwhals as nw
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
+from panel_flowdash.config_choices import columns_of
 from panel_flowdash.dataflow_engine import exception_text
 from panel_flowdash.global_filters import (
     MAX_OPTIONS,
     FilterError,
-    FilterMismatch,
     accepts_filters,
     check_filters,
     check_value,
-    coerce_predicate,
     column_options,
-    column_span,
     comparable_span,
     filter_frame_checked,
     filter_label,
     frame_columns,
     hint_detail,
     hint_text,
+    needs_input_filtering,
     plain_value,
     predicate,
     resolve_view,
+    selection_predicates,
     skipped_filters,
+    skipped_selections,
     widget_for,
 )
-from panel_flowdash.port_types import normalize_port_type
-from panel_flowdash.selection import Predicate
-from panel_flowdash.ui.controls_bar import _INLINE, compact_inputs
+from panel_flowdash.port_types import column_reader, normalize_port_type
+from panel_flowdash.queryable import (
+    ColumnMeta,
+    NarwhalsQueryable,
+    Predicate,
+    Queryable,
+    _implements_queryable,
+    _port_adapts_queryable,
+    _to_datetime,
+    _to_number,
+    deliver_inputs,
+    is_queryable,
+    queryable_dataset,
+    queryable_span,
+    try_as_queryable,
+)
+from panel_flowdash.selection import Selection
+from panel_flowdash.selection_queries import SelectionQueries
+from panel_flowdash.ui.chips import chip as role_chip
+from panel_flowdash.ui.column_types import column_label, column_type
+from panel_flowdash.ui.compiled import stylesheet
+from panel_flowdash.ui.controls_bar import compact_inputs
+from panel_flowdash.ui.menus import menu_stylesheets
+from panel_flowdash.ui.multi_choice import OneLineMultiChoice
 
 logger = logging.getLogger(__name__)
 
@@ -60,18 +85,6 @@ _FILTER_WIDTH = 240
 
 # The port types of a number worked out upstream, such as a KPI shows.
 _NUMBER_TYPES = ("number", "int")
-
-# The remove button sits on the filter's top-right corner, so it reads as the filter's own.
-_REMOVE_CSS = """
-:host {
-  position: absolute;
-  right: 0;
-  top: -5px;
-  z-index: 2;
-  background: var(--mui-palette-background-default, #fff);
-  border-radius: 50%;
-}
-"""
 
 
 class GlobalFilters(param.Parameterized):
@@ -83,6 +96,8 @@ class GlobalFilters(param.Parameterized):
     filters = param.List(
         default=[], doc="The dashboard's filters, views they exclude by instance id."
     )
+
+    selections = param.List(default=[], doc="Linked selection groups, with exclusions by node id.")
 
     values = param.Dict(default={}, doc="The current value of each filter, by column.")
 
@@ -102,6 +117,11 @@ class GlobalFilters(param.Parameterized):
         self._editor = weakref.ref(editor)
         # The predicates handed to each view, by instance id.
         self._applied: dict[str, dict[str, Predicate]] = {}
+        self.queries = SelectionQueries()
+        self.selection_sources: set[str] = set()
+        self._published: dict[str, Selection] = {}
+        self._linked: dict[str, tuple[Selection, ...]] = {}
+        self._selection_errors: dict[str, dict[str, str]] = {}
         self._notes: dict[str, tuple] = {}
         # Why a filter could not be applied to an input of a view, by view, input and column.
         self._mismatched: dict[str, dict[str, dict[str, str]]] = {}
@@ -118,8 +138,84 @@ class GlobalFilters(param.Parameterized):
         self._active: dict[str, Predicate] = {}
         self._targets: set[str] = set()
         self._chips: dict[str, list[tuple[str, str]]] = {}
-        self.param.watch(lambda *_: self.apply(), ["filters", "values"])
+        self._hold_depth = 0
+        self._held_revision = False
+        self._held_chips = False
+        self._held_notes: set[str] = set()
+        self._held_bar_sync = False
+        self._syncing_bars_now = False
+        self._bars: weakref.WeakSet[FilterBar] = weakref.WeakSet()
+        self._batch_filter_cache: dict[t.Any, tuple[t.Any, t.Any, dict[str, str]]] | None = None
+        self._batch_items: dict[str, dict[str, t.Any]] | None = None
+        self.param.watch(lambda *_: self.apply(), ["filters", "values", "selections"])
         GlobalFilters._live.add(self)
+
+    @contextmanager
+    def hold(self):
+        """Coalesce filter-bar scans, tile notes, and shared input filtering across a batch load."""
+        outer = self._hold_depth == 0
+        self._hold_depth += 1
+        owns_cache = outer and self._batch_filter_cache is None
+        if owns_cache:
+            self._batch_filter_cache = {}
+            self._batch_items = None
+        try:
+            yield
+        except BaseException:
+            self._hold_depth -= 1
+            if outer:
+                self._held_chips = False
+                self._held_notes.clear()
+                self._held_revision = False
+                self._held_bar_sync = False
+            raise
+        else:
+            self._hold_depth -= 1
+            if owns_cache:
+                self._batch_filter_cache = None
+                self._batch_items = None
+            if outer:
+                self._flush_held()
+        finally:
+            if owns_cache:
+                self._batch_filter_cache = None
+                self._batch_items = None
+
+    def _flush_held(self):
+        editor = self.editor
+        had_chips = self._held_chips
+        pending_notes = list(self._held_notes)
+        had_rev = self._held_revision
+        had_bar = self._held_bar_sync
+        self._held_chips = False
+        self._held_notes.clear()
+        self._held_revision = False
+        self._held_bar_sync = False
+        if had_chips and editor is not None:
+            prev_shared = self.shared
+            self._syncing_bars_now = True
+            try:
+                self._sync_chips(list(self._targets))
+            finally:
+                self._syncing_bars_now = False
+            if self.shared != prev_shared:
+                had_bar = True
+        if pending_notes and editor is not None:
+            for iid in pending_notes:
+                if iid in self._targets or iid in self._notes:
+                    self._sync_notes(iid)
+        if had_bar:
+            if had_rev:
+                self._syncing_bars_now = True
+                try:
+                    self.revision += 1
+                finally:
+                    self._syncing_bars_now = False
+            for bar in list(self._bars):
+                bar._pending = False
+                bar.sync()
+        elif had_rev:
+            self.revision += 1
 
     @classmethod
     def request(cls, component) -> bool:
@@ -186,14 +282,64 @@ class GlobalFilters(param.Parameterized):
     def entry(self, column: str) -> dict | None:
         return next((f for f in self.filters if f["column"] == column), None)
 
-    def widget(self, entry: dict) -> str:
-        """Return the widget of *entry*: its own, or the one the type of its column gives."""
+    def widget(self, entry: dict, schemas: dict[str, ColumnMeta] | None = None) -> str:
+        """Return the widget of *entry*: its own, or the one the type of its column gives.
+
+        *schemas*, from :meth:`column_schemas`, saves reading the views' schemas again.
+        """
         if entry.get("widget"):
             return entry["widget"]
-        sample = next(
-            (f[entry["column"]] for f in self.frames() if entry["column"] in f.columns), None
-        )
-        return widget_for(entry, sample)
+        column = entry["column"]
+        meta = schemas.get(column) if schemas is not None else self.column_meta(column)
+        return widget_for(entry, meta)
+
+    def column_meta(self, column: str) -> ColumnMeta | None:
+        """Return what the first view's data holding *column* says of it, None if none does."""
+        for q, _ in self._unique_queryables():
+            schema = q.schema()
+            if column in schema:
+                return schema[column]
+        return None
+
+    def column_schemas(self) -> dict[str, ColumnMeta]:
+        """Return what the first view's data holding each column says of it, by column."""
+        schemas: dict[str, ColumnMeta] = {}
+        for q, _ in self._unique_queryables():
+            for column, meta in q.schema().items():
+                schemas.setdefault(column, meta)
+        return schemas
+
+    def column_types(self, schemas: dict[str, ColumnMeta] | None = None) -> dict[str, t.Any]:
+        """Return what tells the type of each column the views' data holds, by column.
+
+        That is its :class:`ColumnMeta` from *schemas* (see :meth:`column_schemas`), else
+        the type a view applying filters itself declares for it, as a SQL tile does for
+        the columns of its own result, else the type the ``columns`` reader of the port
+        type it arrives at gives, as for a view declaring only names from data that is no
+        Queryable, e.g. a pipeline.
+        """
+        types: dict[str, t.Any] = dict(self.column_schemas() if schemas is None else schemas)
+        undeclared = []
+        for iid in self.targets():
+            declared = self._declared_types(iid)
+            if declared is None:
+                undeclared.append(iid)
+                continue
+            for name, kind in declared.items():
+                types.setdefault(name, kind)
+        for iid in undeclared:
+            for port, value in self._port_values(iid):
+                if value is None or is_queryable(value) or column_reader(port.type) is None:
+                    continue
+                try:
+                    columns = columns_of(value, port.type) or []
+                except Exception as exc:
+                    logger.warning("Reading the column types of %r failed: %s", iid, exc)
+                    continue
+                for name, kind in columns:
+                    if kind:
+                        types.setdefault(name, kind)
+        return types
 
     def active(self) -> dict[str, Predicate]:
         """Return the predicates of the filters with a value, by column."""
@@ -224,31 +370,61 @@ class GlobalFilters(param.Parameterized):
             ids += [item["instance_id"] for item in tile_layout.area_items(editor, area)]
         return list(dict.fromkeys(ids))
 
+    def _tile_item(self, editor, instance_id: str) -> dict[str, t.Any] | None:
+        if editor is None:
+            return None
+        if self._batch_filter_cache is not None:
+            items = self._batch_items
+            if items is None or instance_id not in items:
+                items = self._batch_items = {i["instance_id"]: i for i in editor._tile_items}
+            return items.get(instance_id)
+        return next((i for i in editor._tile_items if i["instance_id"] == instance_id), None)
+
     def _inputs(self, instance_id: str) -> dict[str, t.Any]:
         """Return the values at the inputs of a node, as they arrive, before any global filter."""
+        return {port.name: value for port, value in self._port_values(instance_id)}
+
+    def _port_values(self, instance_id: str) -> list[tuple[t.Any, t.Any]]:
+        """Return each input port of a node with the value arriving at it."""
         editor = self.editor
         state = editor._dataflow_graph.get_state(instance_id)
-        item = next((i for i in editor._tile_items if i["instance_id"] == instance_id), None)
+        item = self._tile_item(editor, instance_id)
         spec = editor._component_specs.get(item["component_id"]) if item else None
         if state is None or spec is None:
-            return {}
-        return {p.name: getattr(state, p.name, None) for p in spec.inputs if p.name in state.param}
+            return []
+        return [(p, getattr(state, p.name, None)) for p in spec.inputs if p.name in state.param]
+
+    def _declare(self, instance_id: str) -> tuple[bool, t.Any]:
+        """Return whether a view declares its columns, and what ``__flowdash_columns__`` returned."""
+        instance = self.editor._component_instances.get(instance_id)
+        declare = getattr(instance, "__flowdash_columns__", None)
+        if not callable(declare):
+            return False, None
+        try:
+            return True, declare()
+        except Exception as exc:
+            logger.warning("__flowdash_columns__ of %r failed: %s", instance_id, exc)
+            return True, None
+
+    def _declared_types(self, instance_id: str) -> dict[str, t.Any] | None:
+        """Return the types a view gives the columns it declares, None if it names them only.
+
+        A column it gives no type (None) is left out.
+        """
+        _, declared = self._declare(instance_id)
+        if not isinstance(declared, Mapping):
+            return None
+        return {str(c): kind for c, kind in declared.items() if kind is not None}
 
     def columns(self, instance_id: str) -> set[str] | None:
         """Return the columns a view can be filtered on, None while it does not know them."""
-        instance = self.editor._component_instances.get(instance_id)
-        declare = getattr(instance, "__flowdash_columns__", None)
-        if callable(declare):
-            try:
-                declared = declare()
-            except Exception as exc:
-                logger.warning("__flowdash_columns__ of %r failed: %s", instance_id, exc)
-                return None
+        declares, declared = self._declare(instance_id)
+        if declares:
             return None if declared is None else {str(c) for c in declared}
-        frames = self._inputs(instance_id).values()
-        if not any(isinstance(v, pd.DataFrame) for v in frames):
+        values = list(self._inputs(instance_id).values())
+        if not any(is_queryable(v) for v in values):
             return None
-        return frame_columns(frames)
+        return frame_columns(values)
 
     def summarizes(self, instance_id: str) -> bool:
         """Return whether a view shows numbers worked out upstream, e.g. a KPI, rather than rows.
@@ -261,7 +437,7 @@ class GlobalFilters(param.Parameterized):
         instance = editor._component_instances.get(instance_id)
         if instance is None or accepts_filters(instance):
             return False
-        item = next((i for i in editor._tile_items if i["instance_id"] == instance_id), None)
+        item = self._tile_item(editor, instance_id)
         spec = editor._component_specs.get(item["component_id"]) if item else None
         graph = editor._dataflow_graph
         state = graph.get_state(instance_id)
@@ -270,7 +446,7 @@ class GlobalFilters(param.Parameterized):
         found = False
         for port in spec.inputs:
             value = getattr(state, port.name, None) if port.name in state.param else None
-            if isinstance(value, pd.DataFrame):
+            if is_queryable(value):
                 return False
             if (
                 value is not None
@@ -281,12 +457,20 @@ class GlobalFilters(param.Parameterized):
                 found = True
         return found
 
-    def frames(self) -> list[pd.DataFrame]:
-        """Return the DataFrames arriving at the views, unfiltered, to offer filter choices from."""
-        frames = []
+    def _unique_queryables(self) -> list[tuple[Queryable, int]]:
+        # Views sharing an upstream frame otherwise re-scan the same rows once per view.
+        by_id: dict[int, list[t.Any]] = {}
         for iid in self.targets():
-            frames += [v for v in self._inputs(iid).values() if isinstance(v, pd.DataFrame)]
-        return frames
+            for v in self._inputs(iid).values():
+                vid = id(v)
+                entry = by_id.get(vid)
+                if entry is not None:
+                    if entry[1] is not None:
+                        entry[2] += 1
+                    continue
+                q = try_as_queryable(v)
+                by_id[vid] = [v, q, 1]
+        return [(q, count) for _v, q, count in by_id.values() if q is not None]
 
     def _declared_values(self, column: str) -> list:
         """Return what the views filtering themselves report for *column*, see FilterTarget."""
@@ -307,7 +491,8 @@ class GlobalFilters(param.Parameterized):
 
     def options(self, column: str) -> list:
         """Return the values a select filter on *column* offers."""
-        options = dict.fromkeys(column_options(self.frames(), column))
+        unique_qs = [q for q, _ in self._unique_queryables()]
+        options = dict.fromkeys(column_options(unique_qs, column))
         for values in self._declared_values(column):
             options.update(dict.fromkeys(values))
         try:
@@ -322,7 +507,11 @@ class GlobalFilters(param.Parameterized):
         Views whose column cannot be compared with the others', e.g. text
         where most hold numbers, are left out.
         """
-        spans = [column_span([frame], column) for frame in self.frames()]
+        spans: list[tuple | None] = []
+        for q, count in self._unique_queryables():
+            s = queryable_span(q, column)
+            if s is not None:
+                spans.extend([s] * count)
         spans += [tuple(v) for v in self._declared_values(column) if len(v) == 2]
         return comparable_span(spans)
 
@@ -333,6 +522,60 @@ class GlobalFilters(param.Parameterized):
         for iid in self.targets():
             columns |= self.columns(iid) or set()
         return sorted(c for c in columns if c not in taken)
+
+    def publish(self, instance_id: str, selection: t.Any):
+        """Publish the current output, including for components that omit the source id."""
+        if isinstance(selection, Selection) and not selection.empty:
+            if selection.source != instance_id:
+                selection = replace(selection, source=instance_id)
+            self._published[instance_id] = selection
+        elif self._published.pop(instance_id, None) is None:
+            return
+        if instance_id not in self._targets:
+            return
+        # Interrupt superseded reads before preparing any new filter on the
+        # same connection, regardless of which tile receives the brush first.
+        for iid in self.queries.pending_nodes:
+            if self._selections_for(iid) != self._linked.get(iid, ()):
+                self.queries.cancel(iid)
+        for iid in self._targets:
+            instance = self.editor._component_instances.get(iid)
+            if instance is not None and self._update(iid, instance, self.predicates_for(iid)):
+                self._sync_notes(iid)
+
+    def can_link(self, iid: str) -> bool:
+        """Only views and selection producers participate, never upstream transforms."""
+        if iid in self.selection_sources:
+            return True
+        item = self._tile_item(self.editor, iid)
+        return item is not None and self.editor._node_role(item["component_id"]) == "view"
+
+    def _selections_for(self, iid: str) -> tuple[Selection, ...]:
+        if not self._published or iid not in self._targets or not self.can_link(iid):
+            return ()
+        return tuple(
+            sel
+            for source, sel in self._published.items()
+            if source in self._targets
+            and any(
+                iid not in group.get("exclude", ()) and source not in group.get("exclude", ())
+                for group in self.selections or [{}]
+            )
+        )
+
+    def _apply_selections(self, iid: str, instance, incoming: tuple[Selection, ...]):
+        self._selection_errors.pop(iid, None)
+        apply = getattr(instance, "__flowdash_apply_selections__", None)
+        if not callable(apply):
+            return
+        sources = [sel.source for sel in incoming]
+        try:
+            skipped = skipped_filters(apply(incoming), sources)
+        except Exception as exc:
+            logger.error("Applying selections to %r failed: %s", iid, exc)
+            skipped = dict.fromkeys(sources, f"failed: {exception_text(exc)}")
+        if skipped:
+            self._selection_errors[iid] = skipped
 
     def predicates_for(self, instance_id: str) -> dict[str, Predicate]:
         """Return the predicates a view gets now: the active filters it has not opted out of."""
@@ -346,12 +589,63 @@ class GlobalFilters(param.Parameterized):
         """Filter the DataFrames among *values*, noting the filters a view's column cannot take."""
         mismatched = self._mismatched.setdefault(instance_id, {})
         filtered = {}
+        editor = self.editor
+        instance = editor._component_instances.get(instance_id) if editor else None
+        item = self._tile_item(editor, instance_id)
+        spec = editor._component_specs.get(item["component_id"]) if item and editor else None
+        extra = (
+            selection_predicates(self._linked.get(instance_id, ()))
+            if needs_input_filtering(instance)
+            else ()
+        )
+        cache = self._batch_filter_cache
+        pred_key: tuple[Predicate, ...] | None = None
+        if cache is not None:
+            try:
+                pred_key = (*predicates.values(), *extra)
+                hash(pred_key)
+            except TypeError:
+                pred_key = None
         for name, value in values.items():
             try:
-                filtered[name], problems = filter_frame_checked(value, predicates)
+                # Sibling views sharing an upstream frame and predicates share the
+                # resulting filtered frame object, matching unfiltered inputs.
+                cached_entry = (
+                    cache.get((id(value), pred_key))
+                    if (cache is not None and pred_key is not None)
+                    else None
+                )
+                if cached_entry is not None and cached_entry[0] is value:
+                    _, filtered_val, problems = cached_entry
+                else:
+                    filtered_val, problems = filter_frame_checked(
+                        value, predicates, unwrap=False, selection_predicates=extra
+                    )
+                    if not _implements_queryable(value) and isinstance(
+                        filtered_val, NarwhalsQueryable
+                    ):
+                        filtered_val = (
+                            filtered_val.frame
+                            if isinstance(value, (nw.DataFrame, nw.LazyFrame))
+                            else filtered_val.to_native()
+                        )
+                    if cache is not None and pred_key is not None:
+                        cache[(id(value), pred_key)] = (value, filtered_val, problems)
+                if (
+                    not _implements_queryable(value)
+                    and _implements_queryable(filtered_val)
+                    and (
+                        getattr(filtered_val, "_cell_mask", None) is None
+                        or not _port_adapts_queryable(instance, name, spec)
+                    )
+                ):
+                    if (dataset := queryable_dataset(filtered_val)) is not None:
+                        filtered_val = dataset
+                filtered[name] = filtered_val
             except Exception as exc:
                 logger.error("Filtering input %r of %r failed: %s", name, instance_id, exc)
-                filtered[name], problems = value, {}
+                filtered[name] = value
+                problems = dict.fromkeys(predicates, "could not be filtered by the data source")
             if problems:
                 mismatched[name] = problems
             else:
@@ -375,12 +669,12 @@ class GlobalFilters(param.Parameterized):
         text, is left out for that view, whose tile then says so.
         """
         predicates = self._applied.get(instance_id)
-        if not predicates:
+        if not predicates and instance_id not in self._linked:
             return values
         instance = self.editor._component_instances.get(instance_id)
         if accepts_filters(instance):
             return values
-        return self._filtered(instance_id, values, predicates)
+        return self._filtered(instance_id, values, predicates or {})
 
     def inputs_changed(self, instance_id: str, names: t.Iterable[str]):
         """Note that new values arrived at a view's inputs, which may change its columns and notes.
@@ -388,22 +682,31 @@ class GlobalFilters(param.Parameterized):
         A view applying filters itself is asked for its columns again, since
         any input, e.g. a query, can change them.
         """
-        if not self.filters:
+        if not self.filters and instance_id not in self._linked:
             return
         instance = self.editor._component_instances.get(instance_id)
-        if accepts_filters(instance):
-            if self.columns(instance_id) != self._declared.get(instance_id):
-                self.refresh(instance_id)
+        if accepts_filters(instance) and self.columns(instance_id) != self._declared.get(
+            instance_id
+        ):
+            self.refresh(instance_id)
             return
         state = self.editor._dataflow_graph.get_state(instance_id)
         if state is None:
             return
-        if not any(isinstance(getattr(state, n, None), pd.DataFrame) for n in names):
+        if not any(is_queryable(getattr(state, n, None)) for n in names):
             # A number arriving at a KPI may give it the hint, or take it away.
             if instance_id in self._targets and (
                 instance_id in self._notes or self.summarizes(instance_id)
             ):
-                self._sync_notes(instance_id)
+                if self._hold_depth > 0:
+                    self._held_notes.add(instance_id)
+                else:
+                    self._sync_notes(instance_id)
+            return
+        if self._hold_depth > 0:
+            self._held_revision = True
+            if instance_id in self._targets:
+                self._held_notes.add(instance_id)
             return
         self.revision += 1
         if instance_id in self._targets:
@@ -424,15 +727,27 @@ class GlobalFilters(param.Parameterized):
         return reaching
 
     def _update(self, instance_id: str, instance, reaching: dict[str, Predicate], force=False):
-        if not force and reaching == self._applied.get(instance_id, {}):
-            return
+        incoming = self._selections_for(instance_id)
+        filters_changed = force or reaching != self._applied.get(instance_id, {})
+        linked_changed = incoming != self._linked.get(instance_id, ()) or (
+            force and bool(incoming)
+        )
+        if not filters_changed and not linked_changed:
+            return False
+        if incoming:
+            self._linked[instance_id] = incoming
+        else:
+            self._linked.pop(instance_id, None)
         if reaching:
             self._applied[instance_id] = reaching
         else:
             self._applied.pop(instance_id, None)
         self._handing.add(instance_id)
         try:
-            self._hand_over(instance_id, instance, reaching)
+            if filters_changed or needs_input_filtering(instance):
+                self._hand_over(instance_id, instance, reaching)
+            if linked_changed:
+                self._apply_selections(instance_id, instance, incoming)
         finally:
             self._handing.discard(instance_id)
         if instance_id in self._deferred:
@@ -446,24 +761,38 @@ class GlobalFilters(param.Parameterized):
                 )
             finally:
                 self._replaying.discard(instance_id)
+        return True
 
     def apply(self):
         """Hand every view the predicates that reach it now, and update the notes on its tile."""
         editor = self.editor
         if editor is None:
             return
-        self._active = self.active()
-        shown = self.targets()
-        targets = set(shown) if self.filters else set()
-        for iid, instance in list(editor._component_instances.items()):
-            self._update(iid, instance, self._reaching(iid, instance, targets))
-        for kept in (self._applied, self._reported, self._declared):
-            for iid in [i for i in kept if i not in editor._component_instances]:
-                del kept[iid]
-        self._targets = set(shown)
-        self._sync_chips(shown)
-        for iid in set(self._notes) | self._targets:
-            self._sync_notes(iid)
+        owns_cache = self._batch_filter_cache is None
+        if owns_cache:
+            self._batch_filter_cache = {}
+            self._batch_items = None
+        try:
+            self._active = self.active()
+            shown = self.targets()
+            self._targets = set(shown)
+            targets = self._targets if self.filters else set()
+            for iid, instance in list(editor._component_instances.items()):
+                self._update(iid, instance, self._reaching(iid, instance, targets))
+            for kept in (self._applied, self._reported, self._declared):
+                for iid in [i for i in kept if i not in editor._component_instances]:
+                    del kept[iid]
+            if self._hold_depth > 0:
+                self._held_chips = True
+                self._held_notes.update(set(self._notes) | self._targets)
+            else:
+                self._sync_chips(shown)
+                for iid in set(self._notes) | self._targets:
+                    self._sync_notes(iid)
+        finally:
+            if owns_cache:
+                self._batch_filter_cache = None
+                self._batch_items = None
 
     def refresh(self, instance_id: str):
         """Read a view's columns again and hand it the filters that reach it, even if unchanged."""
@@ -480,6 +809,12 @@ class GlobalFilters(param.Parameterized):
         targets = set(self._targets) if self.filters else set()
         self._update(instance_id, instance, self._reaching(instance_id, instance, targets), True)
         # New columns may offer new filter choices, chips and notes.
+        if self._hold_depth > 0:
+            self._held_revision = True
+            self._held_chips = True
+            if instance_id in self._targets or instance_id in self._notes:
+                self._held_notes.add(instance_id)
+            return
         self.revision += 1
         self._sync_chips(list(self._targets))
         if instance_id in self._targets or instance_id in self._notes:
@@ -502,21 +837,43 @@ class GlobalFilters(param.Parameterized):
         inputs = {
             name: value
             for name, value in self._inputs(instance_id).items()
-            if isinstance(value, pd.DataFrame) and name in instance.param
+            if is_queryable(value) and name in instance.param
         }
         if not inputs:
             self._mismatched.pop(instance_id, None)
             return
         values = self._filtered(instance_id, inputs, predicates)
+        item = self._tile_item(editor, instance_id)
+        spec = editor._component_specs.get(item["component_id"]) if item else None
+        delivered: dict[str, t.Any] = {}
+        for name, value in values.items():
+            try:
+                delivered[name] = deliver_inputs(instance, {name: value}, spec)[name]
+            except Exception as exc:
+                editor._report_input_error(instance_id, name, exc)
+        if not delivered:
+            return
         try:
-            instance.param.update(values)
+            instance.param.update(delivered)
         except Exception as exc:
-            name = next(iter(values))
-            editor._report_input_error(instance_id, name, exc)
+            if len(delivered) == 1:
+                name = next(iter(delivered))
+                editor._report_input_error(instance_id, name, exc)
+            else:
+                for name, value in delivered.items():
+                    try:
+                        setattr(instance, name, value)
+                    except Exception as err:
+                        editor._report_input_error(instance_id, name, err)
 
     def forget(self, instance_id: str):
         """Drop what is kept about a node that went away."""
         self._applied.pop(instance_id, None)
+        self.queries.cancel(instance_id)
+        self.selection_sources.discard(instance_id)
+        self._published.pop(instance_id, None)
+        self._linked.pop(instance_id, None)
+        self._selection_errors.pop(instance_id, None)
         self._notes.pop(instance_id, None)
         self._mismatched.pop(instance_id, None)
         self._reported.pop(instance_id, None)
@@ -604,7 +961,44 @@ class GlobalFilters(param.Parameterized):
                 )
                 hint = hint_text(self.filters, skipped)
                 detail = hint_detail(self.filters, skipped, mismatched, reported)
+            missed = self._selection_errors.get(instance_id, {})
+            linked = self._linked.get(instance_id)
+            if linked and needs_input_filtering(instance):
+                if summary:
+                    missed = {
+                        s.source: "this view shows a number worked out before the filters"
+                        for s in linked
+                    }
+                elif columns is not None:
+                    missed = skipped_selections(linked, self.mismatched(instance_id), columns)
+            fallback = getattr(instance, "highlight_fallback", None)
+            filter_peers = getattr(instance, "filter_selections", False)
+            if (
+                linked
+                and fallback
+                and (not filter_peers or any(s.source == instance_id for s in linked))
+            ):
+                hint = "; ".join(filter(None, (hint, "Not highlighted")))
+                detail = "; ".join(filter(None, (detail, fallback)))
+            skipped_by_action = {}
+            for source, reason in missed.items():
+                label = f"{self.editor.node_name(source)} selection"
+                highlight = getattr(instance, "highlight_selections", False) and not (
+                    filter_peers and source != instance_id
+                )
+                verb = "highlighted" if highlight else "filtered"
+                skipped_by_action.setdefault(verb, []).append(label)
+                detail = "; ".join(filter(None, (detail, f"{label}: {reason}")))
+            for verb, labels in skipped_by_action.items():
+                message = f"Not {verb} by {', '.join(labels)}"
+                hint = "; ".join(filter(None, (hint, message)))
         return chips, hint, detail
+
+    def refresh_selection_notes(self, instance_id: str, errors: Mapping[str, str]):
+        """Update skipped selections when a chart changes mode with a brush active."""
+        linked = self._linked.get(instance_id, ())
+        self._selection_errors[instance_id] = skipped_selections(linked, errors)
+        self._sync_notes(instance_id)
 
     def _sync_notes(self, instance_id: str):
         editor = self.editor
@@ -638,8 +1032,8 @@ class FilterBar(Viewer):
         self._widgets: dict[str, tuple[t.Any, pn.Column]] = {}
         self._syncing = False
         self._pending = False
-        self._chips: dict[tuple[str, str], pmui.Chip] = {}
-        self._add = pmui.MenuButton(
+        self._chips: dict[tuple[str, str], pn.ui.Chip] = {}
+        self._add = pn.ui.MenuButton(
             label="Add filter",
             icon="filter_alt",
             items=[],
@@ -649,14 +1043,16 @@ class FilterBar(Viewer):
             align="center",
             sx={"textTransform": "none"},
             css_classes=["fd-filter-add"],
+            stylesheets=[*menu_stylesheets(), stylesheet("column-icon")],
         )
         self._add.on_click(self._on_add)
         # Its widgets are laid out in the row of controls the bar is shown in.
         self._row = pn.FlexBox(
             margin=0,
             css_classes=["fd-filter-bar"],
-            stylesheets=[_INLINE],
+            stylesheets=[stylesheet("controls-inline")],
         )
+        self.filters._bars.add(self)
         self.filters.param.watch(self._on_filters, ["filters", "revision", "shared"])
         self.filters.param.watch(self._on_values, "values")
         self.sync()
@@ -671,6 +1067,14 @@ class FilterBar(Viewer):
 
     def _on_filters(self, *events):
         # New data arrives at every view in turn, so the choices are read again once for all.
+        if self.filters._syncing_bars_now:
+            return
+        if self.filters._hold_depth > 0:
+            if any(e.name in ("filters", "shared") for e in events):
+                self.filters._held_bar_sync = True
+            else:
+                self.filters._held_revision = True
+            return
         if any(e.name in ("filters", "shared") for e in events):
             self.sync()
             return
@@ -702,22 +1106,25 @@ class FilterBar(Viewer):
         state = self.filters
         objects = []
         live = set()
+        schemas = state.column_schemas()
+        types = state.column_types(schemas)
         for entry in state.filters:
             column = entry["column"]
             live.add(column)
-            kind = state.widget(entry)
-            key = (kind, filter_label(entry))
+            kind = state.widget(entry, schemas)
+            dtype = types.get(column)
+            key = (kind, filter_label(entry), column_type(dtype))
             cached = self._widgets.get(column)
             if cached is None or getattr(cached[0], "_fd_key", None) != key:
-                widget = self._make_widget(entry, kind)
+                widget = self._make_widget(entry, kind, dtype)
                 widget._fd_key = key
-                remove = pmui.IconButton(
+                remove = pn.ui.IconButton(
                     icon="close",
                     description=f"Remove the {filter_label(entry)} filter",
                     size="small",
                     margin=0,
                     css_classes=["fd-filter-remove"],
-                    stylesheets=[_REMOVE_CSS],
+                    stylesheets=[stylesheet("filter-remove")],
                 )
                 remove.on_click(lambda _event, c=column: self._remove(c))
                 wrapper = pn.Column(
@@ -726,7 +1133,9 @@ class FilterBar(Viewer):
                     margin=0,
                     width=_FILTER_WIDTH + 20,
                     styles={"position": "relative"},
-                    css_classes=["fd-filter"],
+                    css_classes=["fd-filter", "fd-control-full"],
+                    # On a phone a filter takes the row, as the controls beside it do.
+                    stylesheets=[stylesheet("control-row")],
                 )
                 cached = self._widgets[column] = (widget, wrapper)
             widget, wrapper = cached
@@ -744,7 +1153,7 @@ class FilterBar(Viewer):
         for column in [c for c in self._widgets if c not in live]:
             del self._widgets[column]
         available = state.available_columns() if self.editable else []
-        self._add.items = [{"label": c, "column": c} for c in available]
+        self._add.items = [self._add_item(column, types.get(column)) for column in available]
         self._add.visible = bool(available)
         if self._add.visible:
             objects.append(self._add)
@@ -753,18 +1162,22 @@ class FilterBar(Viewer):
             self._row[:] = objects
         self.has_content = bool(objects)
 
+    def _add_item(self, column: str, dtype: t.Any) -> dict:
+        """Return the Add filter menu's item for *column*, its type's icon before it."""
+        # No tooltip: MUI names a menu item by its tooltip while it shows, so
+        # moving through the menu would read out types instead of columns.
+        return {"label": column_label(column, dtype), "column": column}
+
     def _shared_chips(self, shared: list) -> list:
         """Return a chip for each Filter node feeding every view, reusing those already made."""
         chips = []
         for iid, title in shared:
             chip = self._chips.get((iid, title))
             if chip is None:
-                chip = self._chips[(iid, title)] = pmui.Chip(
-                    label=f"{title} · all views",
+                chip = self._chips[(iid, title)] = role_chip(
+                    f"{title} · all views",
+                    "value",
                     icon="filter_alt",
-                    color="default",
-                    size="small",
-                    variant="outlined",
                     description=f"Every view is filtered by {title}",
                     margin=(10, 10),
                     align="center",
@@ -774,29 +1187,33 @@ class FilterBar(Viewer):
         self._chips = {key: c for key, c in self._chips.items() if key in set(map(tuple, shared))}
         return chips
 
-    def _make_widget(self, entry: dict, kind: str):
-        label = filter_label(entry)
+    def _make_widget(self, entry: dict, kind: str, dtype: t.Any):
         column = entry["column"]
+        label = column_label(filter_label(entry), dtype)
         if kind == "range":
             span = self.filters.span(column)
             dates = span is not None and isinstance(span[0], (dt.date, pd.Timestamp))
-            cls = pmui.DateRangeSlider if dates else pmui.RangeSlider
+            cls = pn.ui.DateRangeSlider if dates else pn.ui.RangeSlider
             # A date slider needs its bounds from the start.
             bounds = {"start": span[0], "end": span[1], "value": span} if dates else {}
-            widget = cls(label=label, width=_FILTER_WIDTH, margin=(10, 10), size="small", **bounds)
+            widget = cls(
+                label=label, sizing_mode="stretch_width", margin=(10, 10), size="small", **bounds
+            )
             widget.param.watch(lambda event: self._on_widget(column, event), "value_throttled")
         else:
-            widget = pmui.MultiChoice(
+            widget = OneLineMultiChoice(
                 label=label,
                 placeholder="All",
                 max_items=MAX_OPTIONS,
-                width=_FILTER_WIDTH,
+                # As wide as its wrapper: a select's width, or the row on a phone.
+                sizing_mode="stretch_width",
                 # Material UI's own margin, as the selects among the controls have.
                 margin=(5, 10),
                 visual_size="small",
             )
             widget.param.watch(lambda event: self._on_widget(column, event), "value")
         widget.css_classes = [*widget.css_classes, "fd-filter-widget"]
+        widget.stylesheets = [*widget.stylesheets, stylesheet("column-icon")]
         compact_inputs(widget)
         return widget
 
@@ -824,7 +1241,7 @@ class FilterBar(Viewer):
             widget.options = list(dict.fromkeys([*options, *current]))
 
     def _show_value(self, widget, value):
-        if isinstance(widget, pmui.MultiChoice):
+        if isinstance(widget, pn.ui.MultiChoice):
             value = list(value or [])
             if widget.value != value:
                 widget.value = value
@@ -834,15 +1251,13 @@ class FilterBar(Viewer):
             return
         target = (start, end)
         if value is not None:
-            kind = "pydatetime" if isinstance(widget, pmui.DateRangeSlider) else "number"
             try:
-                bounds = coerce_predicate(
-                    Predicate("value", "range", tuple(value)),
-                    pd.Series([start], dtype=object)
-                    if kind == "pydatetime"
-                    else pd.Series([start]),
-                ).values
-            except (FilterMismatch, TypeError, ValueError):
+                lo, hi = value
+                if isinstance(widget, pn.ui.DateRangeSlider):
+                    bounds = (_to_datetime(lo, None), _to_datetime(hi, None))
+                else:
+                    bounds = (_to_number(lo), _to_number(hi))
+            except (TypeError, ValueError):
                 bounds = (None, None)
             target = tuple(
                 limit if bound is None else min(max(bound, start), end)
@@ -855,7 +1270,7 @@ class FilterBar(Viewer):
         if self._syncing:
             return
         value = event.new
-        if isinstance(event.obj, pmui.MultiChoice):
+        if isinstance(event.obj, pn.ui.MultiChoice):
             value = list(value or []) or None
         elif value is not None:
             lo, hi = value

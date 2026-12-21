@@ -43,6 +43,7 @@ import param
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
 from panel_flowdash.auth import can_edit
 from panel_flowdash.config_check import CheckResult
+from panel_flowdash.graph_ops import RenamedNode, RenameError, copy_nodes
 from panel_flowdash.home import ADD_TARGET_SETTING, MADE_SETTING, note_on_chat
 from panel_flowdash.turns import agent_edits
 from panel_flowdash.ui import tile_layout
@@ -51,7 +52,7 @@ from .ops import DashboardOps, NothingChanged, OperationError
 from .yaml_format import node_names
 
 if t.TYPE_CHECKING:
-    from panel_flowdash.asset_store import AssetModel
+    from panel_flowdash.asset_store import AssetItem, AssetModel
     from panel_flowdash.auth import Identity
     from panel_flowdash.editor import FlowDash
 
@@ -177,15 +178,20 @@ class Exploration:
         self.own_runs: set[str] = set()
         #: False when the chat's stored answers could not be loaded, so they are never overwritten.
         self.restored = True
+        self.protected_count = 0
         try:
             stored = self._stored_chat() if self.chat else None
             if stored is not None:
                 model = stored
+                # The agent's scratch editor and its tools see only public turns.
+                self.protected_count = len(stored.protected_turns())
+                if self.protected_count:
+                    model.turns = [turn for turn in stored.turns if turn.protected is None]
                 self.stored_runs = {turn.run for turn in stored.turns if turn.run}
             else:
                 model = source.to_model()
                 model.turns = []
-                for item in model.items:
+                for item in model.nodes():
                     item.origin = None
                     self.mirrors[item.instance_id] = Mirror(
                         item.instance_id,
@@ -315,6 +321,8 @@ class Exploration:
             if digest != mirror.config_hash:
                 ours[mirror.node]["config"] = copy.deepcopy(item.get("config") or {})
                 mirror.config_hash = digest
+            if ours[mirror.node].get("description", "") != item.get("description", ""):
+                ours[mirror.node]["description"] = item.get("description", "")
             if source.graph.get_state(mirror.source) is not mirror.state:
                 self._bind(mirror.node)
         taken = set(ours) | set(self.mirrors)
@@ -332,7 +340,14 @@ class Exploration:
                 node, instance_id, component, config_hash(component, item.get("config") or {})
             )
             try:
-                editor._place(component, node, copy.deepcopy(item.get("config") or {}))
+                editor._place(
+                    component,
+                    node,
+                    copy.deepcopy(item.get("config") or {}),
+                    description=item.get("description", ""),
+                    output_schema=item.get("output_schema"),
+                    uid=item.get("uid"),
+                )
             except Exception:
                 logger.exception("Could not mirror the dashboard node %s", instance_id)
                 self.mirrors.pop(node)
@@ -396,6 +411,47 @@ class Exploration:
             for iid in made
             if iid not in fed and self.editor._node_role(items[iid]["component_id"]) != "source"
         ]
+
+    def answer_nodes(self, run: str) -> list[str]:
+        """Return the nodes run *run* answers with, in the order they were placed.
+
+        They are its leaves, and the views and widgets it made that feed
+        another of its nodes, e.g. a map whose selection a query of the run
+        reads: the person works the map to change the answer, so it shows too.
+        """
+        made = self.made_by(run)
+        leaves = set(self.leaves(run))
+        fed = {e["source"] for e in self.editor.graph.edges if e["target"] in made}
+        items = self._items()
+        return [
+            iid
+            for iid in made
+            if iid in leaves
+            or (
+                iid in fed
+                and self.editor._node_role(items[iid]["component_id"]) in ("view", "widget")
+            )
+        ]
+
+    def linked(self, run: str, instance_id: str) -> list[str]:
+        """Return the answers of run *run* linked with *instance_id*, itself included.
+
+        Two answers are linked when one is built on the other, e.g. a summary
+        of what is selected on a map; answers that only read the same data
+        are not. Linked answers form a group, in the order the run placed them.
+        """
+        answers = self.answer_nodes(run)
+        if instance_id not in answers:
+            return [instance_id]
+        builds_on = {iid: set(self.upstream(iid)) & set(answers) for iid in answers}
+        group, queue = {instance_id}, [instance_id]
+        while queue:
+            node = queue.pop()
+            for other in answers:
+                if other not in group and (other in builds_on[node] or node in builds_on[other]):
+                    group.add(other)
+                    queue.append(other)
+        return [iid for iid in answers if iid in group]
 
     def upstream(self, instance_id: str) -> list[str]:
         """Return the nodes *instance_id* is built from, nearest first, stopping at live mirrors."""
@@ -618,7 +674,7 @@ class ExplorationOps(DashboardOps):
             answers = exploration.editor.to_model()
             _merge_chat_graph(answers, stored, exploration.known_runs())
             revision = stored.revision
-            stored.items, stored.edges = answers.items, answers.edges
+            stored.replace_nodes(answers.nodes(), answers.all_edges())
             stored.turns, stored.groups = answers.turns, answers.groups
             stored.tile_layout, stored.responsive_layouts = [], {}
             store.save_asset(stored)
@@ -642,7 +698,7 @@ class ExplorationOps(DashboardOps):
         names = node_names(exploration.editor._tile_items)
         items = exploration._items()
         answers = self._answers.setdefault(exploration.asset_id, {})
-        for node in exploration.leaves(run):
+        for node in exploration.answer_nodes(run):
             answers.setdefault(
                 (run, node),
                 Answer(run, node, names.get(node, node), items[node]["component_id"], question),
@@ -679,7 +735,8 @@ class ExplorationOps(DashboardOps):
     def _can_sample(self) -> bool:
         return self.dashboard._can_sample()
 
-    def _source_visible(self) -> bool:
+    def _source_visible(self, model: AssetModel | None = None) -> bool:
+        # *model* is the exploration canvas, not the dashboard whose rights apply.
         return self.dashboard._source_visible()
 
     def _refuse_mirror(self, instance_id: str, name: str):
@@ -723,59 +780,113 @@ class ExplorationOps(DashboardOps):
             return copies[instance_id]
         exploration = self.exploration()
         editor = exploration.editor
-        edges = editor.graph.edges
-        # The node and the earlier nodes it is built from, upstream first.
-        chain, queue = [instance_id], [instance_id]
-        while queue:
-            node = queue.pop(0)
-            for edge in edges:
-                source = edge["source"]
-                if edge["target"] == node and source not in chain and source not in copies:
-                    if self._earlier(source):
-                        chain.append(source)
-                        queue.append(source)
         items = exploration._items()
         names = node_names(editor._tile_items)
         taken = set(items) | set(exploration.mirrors)
+        source_model = editor.to_model()
+        for item in source_model.nodes():
+            item.inputs = copy.deepcopy(editor.graph.literals(item.instance_id))
+        # The earlier nodes the copy reads are copied with it, except data sources: a
+        # second node for the same data would be a second source of the same tables.
+        reuse = {
+            **copies,
+            **{
+                iid: iid
+                for iid, item in items.items()
+                if iid not in copies
+                and (
+                    not self._earlier(iid)
+                    or (
+                        iid != instance_id
+                        and editor._node_role(editor._resolve_component_id(item["component_id"]))
+                        == "source"
+                    )
+                )
+            },
+        }
+        preferred = {node: re.sub(r"_\d+$", "", names.get(node, node)) for node in items}
+        try:
+            copied = copy_nodes(
+                source_model,
+                [instance_id],
+                source_model,
+                reuse=reuse,
+                resolve_component=editor._resolve_component_id,
+                taken_names=taken,
+                preferred_names=preferred,
+                source_asset_id=exploration.asset_id,
+                record_provenance=exploration.chat and bool(exploration.asset_id),
+                renamed_config=editor._renamed_config,
+            )
+        except RenameError as exc:
+            raise OperationError(str(exc)) from None
+        created_ids = {item.instance_id for item in copied.items}
+        dst_to_src = {dst: src for src, dst in copied.id_map.items() if dst in created_ids}
+        chain = list(dst_to_src.values())
+        # The configs of this request's readers are worked out before anything is placed, so
+        # a hook that raises leaves nothing to take back.
+        new_names = {src: dst for dst, src in dst_to_src.items()}
+        readers = self._readers(exploration, chain, run)
+        models = {item.instance_id: item for item in source_model.nodes()}
+        renamed = {
+            src: RenamedNode(
+                new_names[src],
+                editor._resolve_component_id(models[src].component_id),
+                copy.deepcopy(models[src].config),
+                None,
+            )
+            for src in chain
+        }
+        reader_configs = {}
+        try:
+            for target in readers:
+                upstream = set(exploration.upstream(target))
+                reader_configs[target] = editor._renamed_config(
+                    models[target], target, {k: v for k, v in renamed.items() if k in upstream}
+                )
+        except RenameError as exc:
+            raise OperationError(str(exc)) from None
         made = []
-        for node in reversed(chain):
-            # A copy of a copy is named after the original: s2_3, not s2_2_2.
-            new = _free_name(re.sub(r"_\d+$", "", names.get(node, node)), taken)
-            taken.add(new)
-            item = items[node]
+        for new_item in copied.items:
+            node = dst_to_src[new_item.instance_id]
+            new = new_item.instance_id
             editor.add_component(
-                item["component_id"],
-                copy.deepcopy(item.get("config") or {}),
+                new_item.component_id,
+                copy.deepcopy(new_item.config),
                 instance_id=new,
                 arrange=True,
+                description=new_item.description or None,
+                uid=new_item.uid,
+                copied_from=new_item.copied_from,
             )
             copies[node] = new
             self._undo.append(lambda node=node, new=new: self._forget_copy(run, node, new))
             made.append((names.get(node, node), new))
-        for node in reversed(chain):
-            for edge in [e for e in edges if e["target"] == node]:
-                editor.connect(
-                    copies.get(edge["source"], edge["source"]),
-                    edge["source_port"],
-                    copies[node],
-                    edge["target_port"],
-                    edge.get("transform") or None,
-                )
-            literals = editor.graph.literals(node)
-            if literals:
-                editor._set_inputs(copies[node], literals)
+        for copied_edge in copied.edges:
+            editor.connect(
+                copied_edge.source,
+                copied_edge.source_port,
+                copied_edge.target,
+                copied_edge.target_port,
+                copied_edge.transform or None,
+            )
+        for new_item in copied.items:
+            if new_item.inputs:
+                editor._set_inputs(new_item.instance_id, new_item.inputs)
         # This request's own nodes that read an original read its copy now: within a
-        # request, an edit applies to the answer being built. Earlier answers keep theirs.
-        rewired = []
+        # request, an edit applies to the answer being built. Earlier answers keep theirs,
+        # and so do the copies just made, which already read the copies. Nodes that read
+        # one of those through another only follow its new name.
+        direct: dict[str, list[dict]] = {}
         for edge in list(editor.graph.edges):
-            target = edge["target"]
-            if (
-                edge["source"] in chain
-                and target not in copies.values()
-                and not exploration.is_mirror(target)
-                and exploration.run_of(target) == run
-            ):
-                self._rewire(edge, copies[edge["source"]])
+            if edge["source"] in chain and edge["target"] in readers:
+                direct.setdefault(edge["target"], []).append(edge)
+        rewired = []
+        for target in readers:
+            edges = direct.get(target, [])
+            config = reader_configs[target]
+            if edges or config is not None:
+                self._rewire(target, edges, copies, config)
                 rewired.append(names.get(target, target))
         listed = ", ".join(f"'{old}' as '{new}'" for old, new in made)
         note = (
@@ -788,17 +899,62 @@ class ExplorationOps(DashboardOps):
         self._notes.append(note)
         return copies[instance_id]
 
-    def _rewire(self, edge: dict, source: str):
-        """Feed *edge*'s target from *source* instead of the edge's own source, undoably."""
+    def _readers(self, exploration: Exploration, chain: list[str], run: str | None) -> list[str]:
+        """Return this request's nodes that read any of *chain*, directly or through each other.
+
+        An earlier answer's node ends the search, as it stays as it is.
+        """
         editor = self.editor
-        key = (edge["source"], edge["source_port"], edge["target"], edge["target_port"])
-        transform = edge.get("transform") or None
-        editor.disconnect(*key)
-        editor.connect(source, key[1], key[2], key[3], transform)
+        found: list[str] = []
+        queue = list(chain)
+        while queue:
+            node = queue.pop(0)
+            for edge in editor.graph.edges:
+                target = edge["target"]
+                if (
+                    edge["source"] == node
+                    and target not in found
+                    and target not in chain
+                    and not exploration.is_mirror(target)
+                    and exploration.run_of(target) == run
+                ):
+                    found.append(target)
+                    queue.append(target)
+        return found
+
+    def _rewire(
+        self,
+        target: str,
+        edges: list[dict],
+        copies: t.Mapping[str, str],
+        config: dict[str, t.Any] | None,
+    ):
+        """Feed *target* from the copies of the sources of *edges*, with *config* if given, undoably."""
+        editor = self.editor
+        item = next(i for i in editor._tile_items if i["instance_id"] == target)
+        before = copy.deepcopy(item.get("config") or {})
+        keys = [
+            (
+                e["source"],
+                copies[e["source"]],
+                e["source_port"],
+                e["target_port"],
+                e.get("transform") or None,
+            )
+            for e in edges
+        ]
+        for src, new, out, port, transform in keys:
+            editor.disconnect(src, out, target, port)
+            editor.connect(new, out, target, port, transform)
+        if config is not None:
+            editor._set_config(target, config)
 
         def undo():
-            editor.disconnect(source, key[1], key[2], key[3])
-            editor.connect(*key, transform)
+            if config is not None:
+                editor._set_config(target, before)
+            for src, new, out, port, transform in keys:
+                editor.disconnect(new, out, target, port)
+                editor.connect(src, out, target, port, transform)
 
         self._undo.append(undo)
 
@@ -854,20 +1010,39 @@ class ExplorationOps(DashboardOps):
                     f"The dashboard's node '{mirror.node}' is this source already; connect "
                     "from its outputs instead of adding it again."
                 )
-        if not self.allow_source(spec.component_id, resolved):
+        self._check_source(spec, resolved)
+        return spec, resolved
+
+    def _check_source(self, spec, config):
+        if not self.allow_source(spec.component_id, config):
             raise PermissionError(
                 f"'{spec.title}' with this config is a data source the dashboard does not "
                 "offer, which Explore cannot add. Use the dashboard's data or a source as the "
                 "host offers it, or ask the user to add it with the assistant."
             )
-        return spec, resolved
+
+    def _show_in_report(self, name: str) -> str:
+        # Explore works on a scratch copy; the report is only touched when the user adds an answer.
+        self.last_report_block = False
+        return name
 
     def _config_patch(self, name: str, config: dict[str, t.Any]):
         self._require_edit()
-        return super()._config_patch(self._editable(name), config)
+        iid, patch = super()._config_patch(self._editable(name), config)
+        item = self._item(iid)
+        cid = self.editor._resolve_component_id(item["component_id"])
+        if self.editor._node_role(cid) == "source":
+            self._check_source(
+                self.editor.component_specs[cid], {**(item.get("config") or {}), **patch}
+            )
+        return iid, patch
 
     def _inputs_patch(self, name: str, inputs: dict[str, t.Any]) -> dict[str, t.Any]:
         self._require_edit()
+        item = self._item(self._instance(name))
+        cid = self.editor._resolve_component_id(item["component_id"])
+        if inputs and self.editor._node_role(cid) == "source":
+            raise PermissionError("Explore cannot change the inputs of a data source.")
         return super()._inputs_patch(self._editable(name), inputs)
 
     def _set_inputs(self, name: str, inputs: dict[str, t.Any]) -> str:
@@ -1028,13 +1203,15 @@ class ExplorationOps(DashboardOps):
             if editor.dashboard is None or editor.dashboard.asset_id != current.asset_id:
                 raise OperationError("Another dashboard was opened; nothing was added.")
             names = target._names()
-            plan = self._plan(exploration, node)
-            leaf = plan.on_dashboard.get(node)
-            if not plan.create and leaf is not None and _placed(editor, leaf):
+            group = exploration.linked(run, node)
+            plan = self._plan(exploration, group)
+            shown = [plan.on_dashboard.get(iid) for iid in group]
+            if not plan.create and all(s is not None and _placed(editor, s) for s in shown):
                 # The dashboard shows this answer already: nothing to add, and nothing to undo.
+                leaf = plan.on_dashboard[node]
                 answer.added, answer.already = names[leaf], True
                 return names[leaf]
-            await self._check(exploration, plan)
+            await self._check(exploration, plan, node, group)
             if _open_id(editor) != asset_id:
                 raise OperationError(
                     "Another dashboard was opened while the answer was being checked, so it "
@@ -1047,7 +1224,7 @@ class ExplorationOps(DashboardOps):
                 try:
                     # The tile grid too is rebuilt once, as the writes end, within the turn.
                     with agent_edits(run, question), editor._holding_tile_grid():
-                        name = self._write(exploration, plan, node, asset_id)
+                        name = self._write(exploration, plan, node, asset_id, shown=group)
                 except BaseException:
                     if _open_id(editor) == asset_id:
                         # Its nodes were taken back, so the turn and the version would record nothing.
@@ -1058,22 +1235,31 @@ class ExplorationOps(DashboardOps):
         finally:
             if edit_lock is not None:
                 edit_lock.release(token)
-        answer.added, answer.already = name, False
+        names = target._names()
+        for iid in group:
+            linked = answer if iid == node else self.answer(asset_id, run, iid)
+            if linked is not None and plan.on_dashboard.get(iid) in names:
+                linked.added, linked.already = names[plan.on_dashboard[iid]], False
         return name
 
     def _plan(
-        self, exploration: Exploration, node: str, target: DashboardOps | None = None
+        self,
+        exploration: Exploration,
+        node: str | t.Sequence[str],
+        target: DashboardOps | None = None,
     ) -> _Plan:
         """Work out which nodes of an answer the dashboard has, and which to add under which names.
 
-        *target* is the operations on the dashboard to add to, by default the
-        open one. Another dashboard has none of the mirrored nodes, so they
-        are copied too.
+        *node* is the answer's node, or the nodes of linked answers added
+        together. *target* is the operations on the dashboard to add to, by
+        default the open one. Another dashboard has none of the mirrored
+        nodes, so they are copied too.
         """
         target = target or self.dashboard
         source = exploration.editor
         names = node_names(source._tile_items)
-        closure = [node, *exploration.upstream(node)]
+        shown = [node] if isinstance(node, str) else list(node)
+        closure = list(dict.fromkeys(iid for n in shown for iid in (n, *exploration.upstream(n))))
         live = (
             {
                 iid: exploration.mirrors[iid].source
@@ -1083,58 +1269,145 @@ class ExplorationOps(DashboardOps):
             if target is self.dashboard
             else {}
         )
-        copied = [iid for iid in closure if iid not in live]
-        incoming: dict[str, list[dict]] = {iid: [] for iid in copied}
-        for edge in source.graph.edges:
-            if edge["target"] in incoming:
-                incoming[edge["target"]].append(edge)
-        # Upstream first, so each node's inputs are on the dashboard before it.
-        order: list[str] = []
-        pending = list(reversed(copied))
-        while pending:
-            ready = next(
-                iid
-                for iid in pending
-                if all(e["source"] in order or e["source"] not in copied for e in incoming[iid])
-            )
-            pending.remove(ready)
-            order.append(ready)
-        on_dashboard = dict(live)
+        source_model = source.to_model()
+        for item in source_model.nodes():
+            item.inputs = copy.deepcopy(source._dataflow_graph.literals(item.instance_id))
+        target_model = target.editor.to_model()
+        placeholders = {i["instance_id"] for i in target.editor._tile_items if "placeholder" in i}
+        for item in target_model.nodes():
+            if item.instance_id not in placeholders:
+                item.inputs = copy.deepcopy(
+                    target.editor._dataflow_graph.literals(item.instance_id)
+                )
         taken = set(target._names().values()) | {
             i["instance_id"] for i in target.editor._tile_items
         }
-        create: list[tuple[str, str]] = []
-        ours = exploration._items()
-        for iid in order:
-            literals = source._dataflow_graph.literals(iid)
-            found = self._same_node(target, ours[iid], incoming[iid], literals, on_dashboard)
-            if found is not None:
-                on_dashboard[iid] = found
-                continue
-            name = _free_name(names.get(iid, iid), taken)
-            taken.add(name)
-            on_dashboard[iid] = name
-            create.append((iid, name))
-        return _Plan(create, incoming, on_dashboard)
+        copied = copy_nodes(
+            source_model,
+            shown,
+            target_model,
+            deduplicate=True,
+            reuse=live,
+            resolve_component=target.editor._resolve_component_id,
+            taken_names=taken,
+            preferred_names=names,
+            exclude_target_ids=placeholders,
+            source_asset_id=exploration.asset_id,
+            record_provenance=exploration.chat and bool(exploration.asset_id),
+            renamed_config=target.editor._renamed_config,
+        )
+        created_ids = {item.instance_id for item in copied.items}
+        dst_to_src = {dst: src for src, dst in copied.id_map.items() if dst in created_ids}
+        if not exploration.chat and exploration.asset_id:
+            source_uids = {item.instance_id: item.uid for item in source_model.nodes()}
+            for item in copied.items:
+                src_iid = dst_to_src[item.instance_id]
+                if (
+                    exploration.is_mirror(src_iid)
+                    and exploration.mirrors[src_iid].status == LIVE
+                    and source_uids.get(src_iid)
+                ):
+                    item.copied_from = {
+                        "asset": exploration.asset_id,
+                        "uid": source_uids[src_iid],
+                    }
+        create: list[tuple[str, str]] = [
+            (dst_to_src[item.instance_id], item.instance_id) for item in copied.items
+        ]
+        copied_by_source = {dst_to_src[item.instance_id]: item for item in copied.items}
+        incoming: dict[str, list[dict]] = {iid: [] for iid in copied_by_source}
+        for edge in source.graph.edges:
+            if edge["target"] in incoming:
+                incoming[edge["target"]].append(edge)
+        return _Plan(create, incoming, copied.id_map, copied_by_source)
 
-    async def _check(self, exploration: Exploration, plan: _Plan):
+    async def _check(
+        self,
+        exploration: Exploration,
+        plan: _Plan,
+        node: str,
+        shown: t.Sequence[str] = (),
+        target: DashboardOps | None = None,
+    ):
         """Run the config checks of the nodes *plan* creates, off the event loop, before any write.
 
-        Each is checked in the exploration, with the inputs it has there,
-        which are those it gets on the dashboard. A node its check refuses
-        refuses the whole answer, before anything is written.
+        A node its check refuses refuses the whole answer, before anything
+        is written. A node is checked in the exploration, with the inputs it
+        has there, which are those it gets on the dashboard. When the
+        dashboard names a node it reads differently, its written config
+        differs from the one the exploration can check, so the plan is
+        staged in a scratch copy of the dashboard and its nodes are checked
+        there, as they will be written. *node*, *shown* and *target* are as
+        for :meth:`_write` and :meth:`_plan`.
         """
         from panel_flowdash.config_check import check_node
 
         from .ops import _refuse_config
 
+        target = target or self.dashboard
+        if any(
+            plan.copied.get(iid) is not None and not self._same_names(exploration, plan, iid)
+            for iid, _ in plan.create
+        ):
+            await self._check_staged(exploration, plan, node, shown, target)
+            return
         source = exploration.editor
         results = await asyncio.gather(
             *(
-                check_node(source, iid, timeout=self.dashboard.check_timeout)
+                check_node(
+                    source,
+                    iid,
+                    copy.deepcopy(plan.copied[iid].config) if iid in plan.copied else None,
+                    timeout=self.dashboard.check_timeout,
+                )
                 for iid, _ in plan.create
             )
         )
+        for (_, name), problems in zip(plan.create, results, strict=True):
+            _refuse_config(f"'{name}' was not added", problems)
+
+    @staticmethod
+    def _same_names(exploration: Exploration, plan: _Plan, iid: str) -> bool:
+        """Whether every node *iid* reads keeps its name on the dashboard."""
+        return all(plan.on_dashboard.get(up, up) == up for up in exploration.upstream(iid))
+
+    async def _check_staged(
+        self,
+        exploration: Exploration,
+        plan: _Plan,
+        node: str,
+        shown: t.Sequence[str],
+        target: DashboardOps,
+    ):
+        """Write *plan* into a scratch copy of the dashboard and check what it created there."""
+        from panel_flowdash.config_check import check_node
+
+        from .ops import _refuse_config
+
+        live = target.editor
+        model = live.to_model()
+        placeholders = {i["instance_id"] for i in live._tile_items if "placeholder" in i}
+        for item in model.nodes():
+            if item.instance_id not in placeholders:
+                item.inputs = copy.deepcopy(live._dataflow_graph.literals(item.instance_id))
+        scratch = self.dashboard._scratch_editor()
+        scratch.store = live.store
+        try:
+            await scratch.load_model_async(model)
+            staged = DashboardOps(scratch)
+            self._write(exploration, plan, node, _open_id(scratch), staged, shown=shown)
+            results = await asyncio.gather(
+                *(
+                    check_node(
+                        scratch,
+                        plan.on_dashboard[iid],
+                        timeout=self.dashboard.check_timeout,
+                    )
+                    for iid, _ in plan.create
+                )
+            )
+        finally:
+            scratch.dispose()
         for (_, name), problems in zip(plan.create, results, strict=True):
             _refuse_config(f"'{name}' was not added", problems)
 
@@ -1145,8 +1418,12 @@ class ExplorationOps(DashboardOps):
         node: str,
         asset_id: str,
         target: DashboardOps | None = None,
+        shown: t.Sequence[str] = (),
     ) -> str:
         """Add the nodes *plan* creates and show the answer's tile, or remove them all on failure.
+
+        *shown* are the linked answers added with *node*, whose tiles show
+        too, in that order; *node*'s name on the dashboard is returned.
 
         The config checks ran before (see :meth:`_check`), so the writes skip
         them and run without yielding to the event loop: the person cannot
@@ -1169,10 +1446,22 @@ class ExplorationOps(DashboardOps):
         try:
             for iid, name in plan.create:
                 item = ours[iid]
-                config = copy.deepcopy(item.get("config") or {})
+                copied_item = plan.copied.get(iid)
+                # The copy's config, which follows the names the copy gives its nodes.
+                config = copy.deepcopy(
+                    copied_item.config if copied_item is not None else item.get("config") or {}
+                )
                 pinned()
                 spec, _ = target._new_node(item["component_id"], config)
-                added = target._place_node(spec, config, None, name)
+                added = target._place_node(
+                    spec,
+                    config,
+                    None,
+                    name,
+                    description=item.get("description") or None,
+                    uid=copied_item.uid if copied_item is not None else None,
+                    copied_from=copied_item.copied_from if copied_item is not None else None,
+                )
                 written.append(added)
                 for edge in plan.incoming[iid]:
                     upstream = target._names()[plan.on_dashboard[edge["source"]]]
@@ -1188,10 +1477,12 @@ class ExplorationOps(DashboardOps):
                     target._set_inputs(added, copy.deepcopy(literals))
             pinned()
             name = target._names()[plan.on_dashboard[node]]
-            if target.editor.is_report:
-                target.editor.show_in_report(plan.on_dashboard[node], label=f"Added {name}")
-            else:
-                target.place_tile(name, visible=True)
+            for iid in shown or (node,):
+                tile = target._names()[plan.on_dashboard[iid]]
+                if target.editor.is_report:
+                    target.editor.show_in_report(plan.on_dashboard[iid], label=f"Added {tile}")
+                else:
+                    target.place_tile(tile, visible=True)
         except BaseException:
             if _open_id(target.editor) == asset_id:
                 for added in reversed(written):
@@ -1246,10 +1537,15 @@ class ExplorationOps(DashboardOps):
             )
         return current
 
+    def target_kinds(self) -> tuple[str, ...]:
+        """Return the kinds an answer can be added to: dashboards and reports, those turned on."""
+        kinds = self.dashboard.editor.asset_kinds
+        return tuple(kind for kind in TARGET_KINDS if kind in kinds)
+
     def _may_add_to(self, model: AssetModel) -> bool:
         editor = self.dashboard.editor
         return (
-            model.kind in TARGET_KINDS
+            model.kind in self.target_kinds()
             and editor._dashboard_authorized(model, "view")
             and editor._dashboard_authorized(model, "edit")
         )
@@ -1287,7 +1583,7 @@ class ExplorationOps(DashboardOps):
             return []
         last = chat.settings.get(ADD_TARGET_SETTING) if chat is not None else None
         targets = []
-        for kind in TARGET_KINDS:
+        for kind in self.target_kinds():
             models = [
                 m
                 for m in store.all_assets(kind)
@@ -1331,7 +1627,11 @@ class ExplorationOps(DashboardOps):
         found = []
         for asset_id in chat.settings.get(MADE_SETTING) or []:
             model = store._load_any(asset_id)
-            if model is not None and editor._dashboard_authorized(model, "view"):
+            if (
+                model is not None
+                and editor._dashboard_authorized(model, "view")
+                and model.kind in editor.asset_kinds
+            ):
                 found.append(model)
         return found
 
@@ -1430,9 +1730,13 @@ class ExplorationOps(DashboardOps):
                 raise PermissionError(f"You may no longer change {saved.title}.")
             before.revision = current.revision
             store.save_asset(before)
-        answer = self.answer(chat.asset_id, run, node)
-        if answer is not None:
-            answer.added_to, answer.added_to_title, answer.added_to_kind = previous
+        exploration = self._explorations.get(chat.asset_id)
+        live = exploration is not None and node in exploration._items()
+        group = exploration.linked(run, node) if live else [node]
+        for iid in group:
+            answer = self.answer(chat.asset_id, run, iid)
+            if answer is not None:
+                answer.added_to, answer.added_to_title, answer.added_to_kind = previous
         if chat.kind != CHAT_KIND:
             return
         editor = self.dashboard.editor
@@ -1443,12 +1747,13 @@ class ExplorationOps(DashboardOps):
                 (stored.settings if stored is not None else chat.settings).get(ADDED_SETTING) or {}
             ).items()
         }
-        if previous[0] is None:
-            added.get(run, {}).pop(node, None)
-            if not added.get(run, True):
-                added.pop(run)
-        else:
-            added.setdefault(run, {})[node] = previous[0]
+        for iid in group:
+            if previous[0] is None:
+                added.get(run, {}).pop(iid, None)
+            else:
+                added.setdefault(run, {})[iid] = previous[0]
+        if not added.get(run, True):
+            added.pop(run)
         note_on_chat(editor, ADDED_SETTING, added)
 
     async def make_dashboard(
@@ -1522,29 +1827,55 @@ class ExplorationOps(DashboardOps):
         if created:
             if kind not in TARGET_KINDS:
                 raise OperationError(f"Answers cannot be added to a new {kind}.")
+            if kind not in self.target_kinds():
+                raise OperationError(f"{kind.capitalize()}s are turned off in this app.")
             title = " ".join((title or "").split()) or "Untitled"
             model = store.create_asset(
                 editor.user, _free_title(store, editor.user, title, kind), kind=kind
             )
         else:
             model = store._load_any(asset_id)
-            if model is None or not self._may_add_to(model):
-                noun = "report" if model is not None and model.kind == REPORT_KIND else "dashboard"
+            if model is None or not (
+                editor._dashboard_authorized(model, "view")
+                and editor._dashboard_authorized(model, "edit")
+            ):
+                noun = (
+                    "report"
+                    if model is not None
+                    and editor._dashboard_authorized(model, "view")
+                    and model.kind == REPORT_KIND
+                    else "dashboard"
+                )
                 raise PermissionError(f"You may not edit that {noun}, so nothing was added to it.")
+            if model.kind not in editor.asset_kinds:
+                raise OperationError(f"{model.kind.capitalize()}s are turned off in this app.")
+            if model.kind not in TARGET_KINDS:
+                raise PermissionError(
+                    "You may not edit that dashboard, so nothing was added to it."
+                )
         scratch = self.dashboard._scratch_editor()
         scratch.store = store
         try:
             await scratch.load_model_async(model)
             target = DashboardOps(scratch)
             names = []
+            # A linked answer is added with the first of its group, so each group is added once.
+            written: dict[tuple[str, str], str] = {}
             for answer in answers:
-                plan = self._plan(exploration, answer.node, target)
-                await self._check(exploration, plan)
+                if (answer.run, answer.node) in written:
+                    names.append(target._names()[written[answer.run, answer.node]])
+                    continue
+                group = exploration.linked(answer.run, answer.node)
+                plan = self._plan(exploration, group, target)
+                await self._check(exploration, plan, answer.node, group, target)
                 with agent_edits(answer.run, answer.question):
                     names.append(
-                        self._write(exploration, plan, answer.node, model.asset_id, target)
+                        self._write(
+                            exploration, plan, answer.node, model.asset_id, target, shown=group
+                        )
                     )
                 scratch.end_agent_turns(answer.run)
+                written.update({(answer.run, iid): plan.on_dashboard[iid] for iid in group})
             if arrange:
                 target.arrange_tiles()
             saved = scratch.save()
@@ -1554,11 +1885,19 @@ class ExplorationOps(DashboardOps):
             raise
         finally:
             scratch.dispose()
-        for answer in answers:
+        # The cards of the answers linked with those added show where they went too.
+        added = list(
+            {
+                (answer.run, iid): self._chat_answer(chat, answer.run, iid)
+                for answer in answers
+                for iid in exploration.linked(answer.run, answer.node)
+            }.values()
+        )
+        for answer in added:
             answer.added_to, answer.added_to_title = saved.asset_id, saved.title
             answer.added_to_kind = saved.kind
         if chat.kind == CHAT_KIND:
-            self._note_added(chat, answers, saved.asset_id)
+            self._note_added(chat, added, saved.asset_id)
         return saved, names
 
     def _note_added(self, chat: AssetModel, answers: list[Answer], asset_id: str):
@@ -1575,52 +1914,6 @@ class ExplorationOps(DashboardOps):
             added.setdefault(answer.run, {})[answer.node] = asset_id
         note_on_chat(editor, ADDED_SETTING, added)
 
-    @staticmethod
-    def _same_node(
-        target: DashboardOps,
-        item: dict,
-        edges: list[dict],
-        literals: dict[str, t.Any],
-        on_dashboard: dict[str, str],
-    ) -> str | None:
-        """Return the dashboard node with *item*'s component, config and inputs, if there is one.
-
-        Inputs are compared as a set, edges and literal values alike, since
-        the order they were made in does not change what the node computes.
-        """
-        from .tools import _dumps
-
-        editor = target.editor
-        component = editor._resolve_component_id(item["component_id"])
-        config = _dumps(item.get("config") or {})
-        wanted = {
-            (
-                on_dashboard.get(e["source"]),
-                e["source_port"],
-                e["target_port"],
-                _dumps(e.get("transform") or []),
-            )
-            for e in edges
-        } | {(None, None, port, _dumps(value)) for port, value in literals.items()}
-        for other in editor._tile_items:
-            if "placeholder" in other:
-                continue
-            if editor._resolve_component_id(other["component_id"]) != component:
-                continue
-            if _dumps(other.get("config") or {}) != config:
-                continue
-            inputs = {
-                (e["source"], e["source_port"], e["target_port"], _dumps(e.get("transform") or []))
-                for e in editor.graph.edges
-                if e["target"] == other["instance_id"]
-            } | {
-                (None, None, port, _dumps(value))
-                for port, value in editor.graph.literals(other["instance_id"]).items()
-            }
-            if inputs == wanted:
-                return other["instance_id"]
-        return None
-
 
 @dataclass
 class _Plan:
@@ -1630,6 +1923,8 @@ class _Plan:
     incoming: dict[str, list[dict]]
     #: Each node of the closure as the dashboard names it, or will once created.
     on_dashboard: dict[str, str]
+    #: Copied AssetItems (carrying fresh uid and copied_from) keyed by source instance id.
+    copied: dict[str, AssetItem] = field(default_factory=dict)
 
 
 def _open_id(editor: FlowDash) -> str | None:
@@ -1659,20 +1954,24 @@ def _merge_chat_graph(answers: AssetModel, stored: AssetModel, known: set[str]):
     made it, or such a node reads it and *answers* has no node by its name.
     A kept node whose name *answers* already uses is renamed.
     """
-    foreign = [turn for turn in stored.turns if turn.run and turn.run not in known]
+    foreign = [
+        turn
+        for turn in stored.turns
+        if turn.protected is not None or (turn.run and turn.run not in known)
+    ]
     if not foreign:
         return
     origins = {turn.id for turn in foreign}
-    stored_items = {item.instance_id: item for item in stored.items}
-    mine = {item.instance_id for item in answers.items}
+    stored_items = {item.instance_id: item for item in stored.nodes()}
+    mine = {item.instance_id for item in answers.nodes()}
     taken = set(mine)
     kept = [iid for iid, item in stored_items.items() if item.origin in origins]
     queue = list(kept)
     while queue:
         node = queue.pop()
-        for edge in stored.edges:
+        for edge in stored.edges_into(node):
             source = edge.source
-            if edge.target == node and source not in kept and source in stored_items:
+            if source not in kept and source in stored_items:
                 if source not in mine:
                     kept.append(source)
                     queue.append(source)
@@ -1684,13 +1983,13 @@ def _merge_chat_graph(answers: AssetModel, stored: AssetModel, known: set[str]):
     for iid in kept:
         item = copy.deepcopy(stored_items[iid])
         item.instance_id = renamed.get(iid, iid)
-        answers.items.append(item)
-    for edge in stored.edges:
+        answers.add_node(item)
+    for edge in stored.all_edges():
         if edge.target in kept and (edge.source in kept or edge.source in mine):
             edge = copy.deepcopy(edge)
             edge.source = renamed.get(edge.source, edge.source)
             edge.target = renamed.get(edge.target, edge.target)
-            answers.edges.append(edge)
+            answers.add_edge(edge)
     group_ids = {group.id for group in answers.groups}
     for group in stored.groups:
         if group.id not in group_ids and group.nodes and set(group.nodes) <= set(kept):

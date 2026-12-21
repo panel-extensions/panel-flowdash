@@ -32,7 +32,10 @@ for pages opened after it is saved.
 ```yaml
 general:
   admins: [local:philipp, auth:ana@example.com]  # who may open Admin, besides admin_groups
-  edit_workspace: split      # dataflow, layout or split (FlowDash.mode)
+  chats: true                # kinds of asset people may open and make; at least one stays on
+  dashboards: true
+  reports: false
+  edit_workspace: split      # dataflow, layout or split (FlowDash.mode and FlowDash.split)
   home_dashboard: fleet      # a dashboard id or title (home_dashboard)
   live_values: hover         # click, hover or off (popup_trigger)
   history: true
@@ -56,7 +59,19 @@ theme:
   title: Wind Energy Explorer
   logo: logo.svg             # a URL, or a path relative to the project file
   favicon: favicon.png       # the same; without one, it is made from the logo
+
+users:
+  access: invited            # invited, domains or signed_in (the default)
+  domains: [example.com]     # who gets in with access: domains
+  contact: Ana Ruiz <ana@example.com>   # named on the "not invited" page; defaults to the first admin
+  url: postgresql+psycopg://...         # where people and invites are kept; defaults to the database below
+  prefix: flowdash_          # starts the user directory's table names
 ```
+
+`users` sets who can sign in, see
+[Sign In with Google and Invite People](../how-to/sign-in-and-invite.md).
+Admin › Users saves the same settings to the user directory; a key set here
+wins and shows locked there.
 
 `database` names the database a deployment over several hosts keeps the
 assets, usage ledger and audit log in, see
@@ -68,6 +83,28 @@ It is not edited in the admin view, and `FLOWDASH_DATABASE_URL` or
 database:
   url: postgresql+psycopg://flowdash:${FLOWDASH_DB_PASSWORD}@db.internal/flowdash
   prefix: flowdash_          # optional, starts every table's name
+```
+
+`stores` names JSON folders, SQLite files and [object stores](../how-to/persist-dashboards.md#store-assets-in-a-bucket). The ordered `store_routing`
+rules choose where new assets go without changing who can open them. See
+[Choose a store by the creator's group](../how-to/persist-dashboards.md#choose-a-store-by-the-creators-group).
+
+`title` names the app in the top bar and in the browser tab, which shows
+the page open before it: "Cell atlas · Wind Energy Explorer" on an asset,
+"Theme · Admin · Wind Energy Explorer" in the admin view and just the title
+on the home page. The tab follows navigation, renames and a title saved in
+Admin › Theme without a reload. A `title` given in code wins over this one;
+without either, the title the app is served with (for example
+`pn.serve(routes, title=...)`) is used, and then the app's `default_title`,
+"FlowDash" unless code sets one. Admin › Theme shows that fallback greyed in
+an empty Title field. An empty `title` counts as none, so clearing it there
+brings back the fallback in the open session.
+
+An app built on FlowDash names itself with `default_title` rather than
+`title`, so the project file and Admin › Theme can still rename it:
+
+```python
+FlowDashApp.build_routes("my_project", default_title="Wind Platform")
 ```
 
 Without a `favicon`, the browser tab shows one made from the logo: an SVG
@@ -118,14 +155,25 @@ conflict, the permissions last read from it stay in force, and an app that
 has never read them denies access with an error page until it is fixed.
 
 The `permissions` section is layered under the app's `auth_config`:
-`default_allow` and `admin_groups` apply when the project's `__init__.py`
-does not set them, and the sensitive components and approval rules are
-added to `agent_sensitive_components` and `agent_approval_rules`.
+`default_allow`, `admin_groups`, `group_claims`, `group_map`,
+`unmapped_groups`, `entra_graph` and `group_header` apply when the project's
+`__init__.py` does not set them, and the sensitive components and approval rules
+are added to `agent_sensitive_components` and `agent_approval_rules`. See
+[Use Your Identity Provider's Groups](../how-to/identity-provider-groups.md) for
+Okta, Microsoft Entra ID and SAML examples.
 
 ```yaml
 permissions:
   default_allow: false                # dashboards nobody shared are private
   admin_groups: [admins]
+  group_claims: [groups, roles]       # OIDC claim keys for groups
+  group_map:                          # IdP group value -> FlowDash group(s)
+    "8b3c1c1a-4f9e-4c0d-9b2a-111111111111": analysts
+  unmapped_groups: drop               # pass (default) or drop
+  entra_graph:                        # optional: Entra ID >200-group overage
+    tenant_id: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee
+    client_id: 11111111-2222-3333-4444-555555555555
+    client_secret: ${ENTRA_GRAPH_CLIENT_SECRET}
   people:
     ana: {groups: [analysts]}         # added to the groups from code and sign-in
     priya: {assistant: false}         # no assistant for priya

@@ -10,17 +10,30 @@ import logging
 import re
 import typing as t
 import uuid
+from collections.abc import Mapping
+from dataclasses import dataclass
 
 import panel as pn
-import panel_material_ui as pmui
-from panel_agents import AgentDrawer, ModelChoice, RunState
+from panel.util import edit_readonly
+from panel_agents import AgentDrawer, ApprovalQueue, ModelChoice, RunState
 from panel_agents.adapters.pydantic_ai import ActionToolset, AgentRunner
-from panel_agents.events import RunStarted
+from panel_agents.events import RunError, RunStarted, ToolCallStart
+from pydantic_ai.capabilities import AbstractCapability
 
-from panel_flowdash.ai import ModelEntry, UsageLedger, model_choice, select_model
+from panel_flowdash.ai import (
+    ModelEntry,
+    UsageLedger,
+    model_choice,
+    model_fingerprint,
+    select_model,
+)
 from panel_flowdash.explore import EXPLORE_RUN_PREFIX, is_explore_run
+from panel_flowdash.secret_store import SecretError
+from panel_flowdash.ui.ask_mode import ask_mode_bar
+from panel_flowdash.ui.compiled import stylesheet
+from panel_flowdash.ui.move_dialog import move_approvals
 from panel_flowdash.ui.split_view import ASK_MAX_RATIO, ASK_MIN_WIDTH
-from panel_flowdash.ui.text import text_typography
+from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.util import confirm
 
 logger = logging.getLogger(__name__)
@@ -30,16 +43,27 @@ from panel_flowdash.value_text import error_text
 
 from .actions import palette_actions
 from .assistant import create_agent, create_explore_agent
-from .chrome import OVERLAY_BELOW, SessionChrome
+from .camera import DashboardCamera
+from .chrome import OVERLAY_BELOW, TOOL_LABELS, SessionChrome
 from .code_mode import ScriptApprovals, uses_code_mode
 from .exploration import ExplorationOps
+from .extensions import ExtensionTools
 from .handover import AddHandover
 from .highlight import ChangeHighlighter
 from .live import LiveDashboardOps
 from .models import agent_model_choice, model_id_of, same_model
-from .ops import OperationError, read_revision
+from .ops import DashboardOps, OperationError, ReportInsertion, read_revision
 from .starters import StarterQuestions
-from .tools import ARTIFACT_KIND, AgentEditLock, FlowDashDeps, approval_policy
+from .tools import (
+    ARTIFACT_KIND,
+    PALETTE_PROFILES,
+    AgentEditLock,
+    FlowDashDeps,
+    _sensitive_matcher,
+    approval_policy,
+)
+from .workspace import WorkspaceState
+from .yaml_format import parse_yaml
 
 if t.TYPE_CHECKING:
     from panel_agents import Artifact, ArtifactVersion
@@ -95,6 +119,32 @@ def resolve_explore_agent(
     return explore_agent
 
 
+def _overlay_resize_handle(drawer: AgentDrawer):
+    """Lay the drawer's resize handle over its edge, so its content starts at its border."""
+    handle = getattr(drawer, "_handle", None)
+    frame = getattr(drawer, "_frame", None)
+    mui_drawer = getattr(drawer, "_drawer", None)
+    if handle is None or frame is None or mui_drawer is None:
+        return
+    handle.stylesheets = [*handle.stylesheets, stylesheet("drawer-handle")]
+    frame.styles = {**frame.styles, "position": "relative"}
+    # The drawer's paper scrolls nothing itself (its content does), so it need not clip the handle.
+    mui_drawer.param.update(
+        sx={**(mui_drawer.sx or {}), "overflow": "visible"},
+        stylesheets=[*mui_drawer.stylesheets, stylesheet("drawer-clip")],
+    )
+
+
+class _PolicyDeps(FlowDashDeps):
+    # Pin only scope the host released for this public request. A later selection
+    # might be private, even if it is made while the public agent is still running.
+    public_scope: tuple = ()
+
+    @property
+    def scope(self):
+        return list(self.public_scope)
+
+
 class AgentSession:
     """Connects an agent to one user's FlowDashApp session.
 
@@ -142,6 +192,10 @@ class AgentSession:
         # Every choice is kept for matching a runner's model, e.g. the Explore agent's own
         # model object named by the same id as the assistant's.
         self._targets: list[ModelChoice] = []
+        # The ids of the models offered since an admin last changed them, None before.
+        self._offers = self._model_offers(models or [], explore_models) if entries else None
+        # What each model runs with, hashed, to tell which ones an admin edited.
+        self._fingerprints = self._model_fingerprints()
         for choice in offered:
             if isinstance(choice, ModelChoice):
                 self._choices.setdefault(choice.id, choice)
@@ -161,9 +215,20 @@ class AgentSession:
         if explore_agent_factory is not None and explore_agent is not None and explore_default:
             self._built["explore", explore_default] = explore_agent
         self.ops = LiveDashboardOps(app)
+        #: The tools the app and its component libraries add to every run of either agent.
+        self.extensions = ExtensionTools(app._agent_tools())
+        #: Lets the agent see the dashboard as the user's browser shows it; on the app's page.
+        self.camera = self.ops.camera = DashboardCamera()
         # With the Explore view's agent too, one request at a time edits the dashboard.
-        self.edit_lock = AgentEditLock() if explore_agent is not None else None
-        deps = FlowDashDeps(self.ops, edit_lock=self.edit_lock, on_edit_wait=self._on_drawer_wait)
+        self.edit_lock = AgentEditLock()
+        self.chat_turns = getattr(app, "_chat_turns", None)
+        deps_type = _PolicyDeps if self.chat_turns else FlowDashDeps
+        deps = deps_type(
+            self.ops,
+            edit_lock=self.edit_lock,
+            on_edit_wait=self._on_drawer_wait,
+            surface="assistant",
+        )
         self.actions = palette_actions(app, deps=deps)
         editor = app._editor
         settings = {"model_settings": app.agent_model_settings} if app.agent_model_settings else {}
@@ -178,6 +243,20 @@ class AgentSession:
                 **settings,
             },
         )
+        # An inline insert owns its cursor and request state even while the drawer is busy.
+        self.insert_runner = _SessionRunner(
+            self,
+            agent,
+            RunState(),
+            deps=deps_type(
+                LiveDashboardOps(app), edit_lock=self.edit_lock, surface="report_insert"
+            ),
+            approval_policy=self.approval_policy(),
+            run_kwargs=dict(settings),
+        )
+        editor._insert_state = self.insert_runner.state
+        editor.edit_history.follow(self.insert_runner.state)
+        self.insert_runner.state.subscribe(self._note_run)
         editor.agent_state = self.runner.state
         # Runs applied live are this person's requests; a stored history is restored without notifying.
         self.runner.state.subscribe(self._note_run)
@@ -194,8 +273,8 @@ class AgentSession:
                 self,
                 explore_agent,
                 RunState(),
-                deps=FlowDashDeps(self.explorations),
-                approval_policy=self.approval_policy(),
+                deps=deps_type(self.explorations, surface="explore"),
+                approval_policy=self.approval_policy(self.explorations),
                 run_kwargs=dict(settings),
             )
             self.explore_runner.state.subscribe(self._note_run)
@@ -203,26 +282,28 @@ class AgentSession:
         trail = app._audit_trail()
         self._audit_stops = [
             trail.watch(runner.state, person=lambda: app._identity.user, asset=app._audit_asset)
-            for runner in self.runners
+            for runner in [*self.runners, self.insert_runner]
         ]
+        self._checks: set[asyncio.Future] = set()
         if (doc := pn.state.curdoc) is not None:
-            stops = self._audit_stops
-            doc.on_session_destroyed(lambda session_context: [stop() for stop in stops])
-        # Background checks of restored versions, kept so they are not collected while they run.
-        self._checks: set[asyncio.Task] = set()
+            doc.on_session_destroyed(self._destroy)
         # A single model is named in the chat; there is
         # no pick to remember, and a remembered one is kept for when there is a choice again.
         # Every model menu offers the same entries below the models, e.g. an admin's way to the AI settings.
+        self._model_actions = list(model_actions)
         actions = {"model_actions": list(model_actions)} if model_actions else {}
         chat_params = {"models": list(models), "model_id": model, **actions} if models else {}
         if len(models or ()) > 1:
             chat_params["remember_model"] = MODEL_KEY
+        # The agent's Move to… and Copy to… proposals are confirmed in a card of their own.
+        chat_params["approval_factory"] = move_approvals(editor)
         preferences = editor._split_view.preferences
         # Resized within the same bounds as Ask's panel in view mode.
         bounds = {"min_resize_width": ASK_MIN_WIDTH, "max_resize_ratio": ASK_MAX_RATIO}
         self.drawer = AgentDrawer(
             self.runner,
-            title="Assistant",
+            state=WorkspaceState(self.runner.state),
+            title="Ask",
             variant="persistent",
             width=preferences.assistant_width,
             **bounds,
@@ -231,6 +312,10 @@ class AgentSession:
             redact_runs=editor.run_redacted,
             chat_params=chat_params,
         )
+        composer = self.drawer.chat.feed.active_widget
+        composer.stylesheets = [*composer.stylesheets, stylesheet("composer")]
+        _overlay_resize_handle(self.drawer)
+        editor.explore_feed.chat_turns = self.chat_turns
         if self.explore_runner is not None:
             if explore_models is not None:
                 # Explore is offered other models than the assistant, so it keeps its own pick.
@@ -294,23 +379,37 @@ class AgentSession:
         self.chrome = SessionChrome(self)
         self.handover = AddHandover(self)
         editor.run_pending = self.run_pending
-        self.history_notice = pmui.Alert(
-            text_typography("", variant="body2", margin=0),
+        editor.ask_report = self.ask_report
+        editor.ask_report_models = self._report_ask_models
+        self._history_text = text_typography("", variant="body2", margin=0)
+        self.history_notice = pn.ui.Alert(
+            self._history_text,
             severity="warning",
             variant="outlined",
             visible=False,
             margin=(8, 12, 0, 12),
         )
         # Says that the assistant's request waits for the Explore view's to finish its edits.
-        self.wait_notice = pmui.Alert(
-            text_typography("", variant="body2", margin=0),
+        self._wait_text = text_typography("", variant="body2", margin=0)
+        self.wait_notice = pn.ui.Alert(
+            self._wait_text,
             severity="info",
             variant="outlined",
             visible=False,
             margin=(8, 12, 0, 12),
             css_classes=["flowdash-agent-waiting"],
         )
+        self._place_notice(ask_mode_bar(editor, editing=True))
         self._place_notice(self.wait_notice)
+        if self.chat_turns:
+            self._place_notice(self.chat_turns.slots["assistant"])
+            for runner in self.runners:
+                runner.param.watch(self.chat_turns.clear, "model")
+        approvals = ApprovalQueue(self.insert_runner.state)
+        self._insert_dialog = pn.ui.Dialog(
+            approvals, title="Insert into this report", width_option="sm"
+        )
+        editor._view.append(self._insert_dialog)
         # Offered on a new dashboard until its first request, see FlowDashApp.agent_starters.
         self.starters = StarterQuestions(self)
         self._place_notice(self.starters.view)
@@ -318,6 +417,198 @@ class AgentSession:
             editor.edit_history.on_load = self._on_history_loaded
             self.drawer.param.watch(self._on_drawer_open, "open")
             self._place_notice(self.history_notice)
+
+        self._workspace = None
+        self._inserting_into = None
+        self._drafts = {}
+        for runner in (self.runner, self.insert_runner):
+            runner.state.param.watch(
+                self._sync_requests, ["pending_approvals", "pending_questions"]
+            )
+        editor.param.watch(self._switch_workspace, "dashboard")
+        self._switch_workspace()
+
+    def _sync_requests(self, *_):
+        # A request can reach its approval step after the user has left. Cancelling
+        # closes its pending cards and releases the edit lock for the new workspace.
+        for runner, owner in (
+            (self.runner, self.runner._workspace),
+            (self.insert_runner, self._inserting_into),
+        ):
+            state = runner.state
+            waiting = bool(state.pending_approvals or state.pending_questions)
+            if waiting and owner != self._workspace:
+                runner.cancel()
+            if runner is self.insert_runner:
+                self._insert_dialog.open = waiting and owner == self._workspace
+
+    @pn.io.hold()
+    def _switch_workspace(self, *_):
+        editor = self.app._editor
+        asset = editor.dashboard
+        key = asset.asset_id if asset is not None else None
+        if self._workspace == key:
+            if self.chat_turns and editor.is_chat:
+                self.chat_turns.clear()
+            return
+        if self.chat_turns:
+            self.chat_turns.clear()
+        chat = self.drawer.chat
+        composer = chat.feed.active_widget
+        if self._workspace is not None:
+            self._drafts[self._workspace] = (composer.value_input, chat.mentions, chat.model_id)
+        self._workspace = key
+        self._sync_requests()
+        self.chrome.leave_workspace()
+        self.drawer.param.update(open=False, tab="chat")
+        self.drawer.state.select(key)
+        for runner in self.runners:
+            runner.select_workspace(key)
+        text, mentions, model = self._drafts.pop(key, ("", [], chat.model_id))
+        with edit_readonly(composer):
+            composer.value_input = text or ""
+        chat.mentions = mentions
+        if model and model in {choice.id for choice in chat.models}:
+            chat.model_id = model
+        chat.tool_labels = TOOL_LABELS
+        if self.chat_turns and editor.is_chat and editor.explore_feed.shown:
+            self.chat_turns.restore(self)
+        if editor.is_report:
+            chat.tool_labels = {
+                **TOOL_LABELS,
+                "get_dashboard": "Read the report",
+                "preview_dashboard": "Preview the report",
+                "set_title": lambda a: f"Title the report {a.get('title')}",
+                "save_dashboard": "Save the report",
+                "share_dashboard": "Change who can see the report",
+            }
+
+    def _destroy(self, session_context):
+        if self.chat_turns:
+            self.chat_turns.clear()
+            self.chat_turns.scopes.clear()
+        cleanups = [runner.close for runner in [*self.runners, self.insert_runner]]
+        cleanups.extend(task.cancel for task in self._checks)
+        for cleanup in [*cleanups, *self._audit_stops]:
+            try:
+                cleanup()
+            except Exception:
+                logger.exception("Could not clean up an assistant session resource")
+
+    @staticmethod
+    def _model_offers(models, explore_models):
+        assistant = {choice.id for choice in models}
+        return {
+            "assistant": assistant,
+            "explore": assistant
+            if explore_models is None
+            else {choice.id for choice in explore_models},
+        }
+
+    def set_models(
+        self,
+        models: list[ModelChoice],
+        model: str | None,
+        explore_models: list[ModelChoice] | None,
+        entries: t.Sequence[ModelEntry],
+        ai: Mapping[str, t.Any] | None = None,
+    ):
+        """Offer *models* from now on, e.g. after an admin added one, keeping each chat's pick if offered.
+
+        *explore_models* are the Explore view's when they are not the assistant's.
+        With no models, every request is refused until the person is offered one.
+        *ai* is the project file's ``ai`` section the models were made from;
+        without it the project file is read again.
+        """
+        self.entries = {entry.id: entry for entry in entries}
+        fingerprints, self._fingerprints = self._fingerprints, self._model_fingerprints(ai)
+        edited = {
+            model_id
+            for model_id in fingerprints.keys() | self._fingerprints.keys()
+            if fingerprints.get(model_id) != self._fingerprints.get(model_id)
+        }
+        # Read before the choices change, while the runners' models still name the old ones.
+        running = {runner: self._running_id(runner) for runner in self.runners}
+        new = [*models, *(explore_models or ())]
+        for choice in new:
+            self._choices[choice.id] = choice
+        self._offers = self._model_offers(models, explore_models)
+        # The earlier choices stay, to name the model a runner was given before.
+        self._targets = [
+            *new,
+            *(
+                old
+                for old in self._targets
+                if not any(c.id == old.id and c.target == old.target for c in new)
+            ),
+        ]
+        actions = {"model_actions": list(self._model_actions)} if self._model_actions else {}
+        chat = self.drawer.chat
+        ids = [m.id for m in models]
+        params: dict[str, t.Any] = {
+            "models": list(models),
+            "model_id": chat.model_id if chat.model_id in ids else model,
+            "remember_model": MODEL_KEY if len(models) > 1 else None,
+            **actions,
+        }
+        chat.param.update(params)
+        self._rebuild_edited(edited, running)
+        for runner in [*self.runners, self.insert_runner]:
+            if not self._offers[runner._surface]:
+                runner.model = None
+        self.app._editor.param.trigger("ask_report_models")
+        if self.explore_runner is None:
+            return
+        feed = self.app._editor.explore_feed
+        if explore_models is not None:
+            current = feed.model_options()[1]
+            explore_ids = [m.id for m in explore_models]
+            explore_params = {
+                "models": list(explore_models),
+                "model_id": current if current in explore_ids else next(iter(explore_ids), None),
+                **actions,
+            }
+            if len(explore_models) > 1:
+                explore_params["remember_model"] = f"{MODEL_KEY}-explore"
+            feed.set_chat_params(explore_params)
+        else:
+            feed.set_chat_params(
+                {**params, "model_id": chat.model_id},
+                model_chat=chat if len(models) > 1 else None,
+            )
+
+    def _model_fingerprints(self, ai: Mapping[str, t.Any] | None = None) -> dict[str, str]:
+        if not self.entries:
+            return {}
+        if ai is None:
+            ai = self.app._project_section("ai")
+        return {model_id: model_fingerprint(entry, ai) for model_id, entry in self.entries.items()}
+
+    def _running_id(self, runner: _SessionRunner) -> str | None:
+        """Return the id of the model *runner*'s next request runs on unless another is picked."""
+        target = runner.model
+        if target is None:
+            target = self.running_model(runner._surface, runner.agent)
+        return self.model_id(target)
+
+    def _rebuild_edited(self, edited: set[str], running: dict[_SessionRunner, str | None]):
+        """Run the models in *edited* with their new settings from the next request on.
+
+        The agents built on them are built again, and a runner on one of them
+        is given the new model, e.g. with the key an admin replaced. An edited
+        model the person is no longer offered keeps no choice either, so a
+        fallback to it is made from the project file again.
+        """
+        if not edited:
+            return
+        for key in [key for key in self._built if key[1] in edited]:
+            del self._built[key]
+        for model_id in edited - set().union(*self._offers.values()):
+            self._choices.pop(model_id, None)
+        for runner, model_id in running.items():
+            choice = self._choices.get(model_id) if model_id in edited else None
+            if choice is not None and model_id in self._offers[runner._surface]:
+                runner.model = choice.target
 
     def open_dashboard(self, dashboard_id: str):
         """Open the dashboard *dashboard_id*, e.g. one a chat's answer was copied onto."""
@@ -334,7 +625,7 @@ class AgentSession:
         """The session's runners: the drawer's, then the Explore view's if it has an agent."""
         return [self.runner] + ([self.explore_runner] if self.explore_runner is not None else [])
 
-    def approval_policy(self):
+    def approval_policy(self, ops: DashboardOps | None = None):
         """Return a new approval policy for the session's runners, from the app's rules as they are now.
 
         It holds back the calls the app's settings, permissions and MCP
@@ -346,19 +637,32 @@ class AgentSession:
 
         app = self.app
         permissions = getattr(app, "_permissions", None) or {}
-        sensitive = list(app.agent_sensitive_components)
-        sensitive += [
-            p for p in permissions.get("sensitive_components") or () if p not in sensitive
-        ]
-        sensitive += [cid for cid in app._approval_components() if cid not in sensitive]
         mcp_rules = mcp_approval_rules(app._mcp_configs())
         return approval_policy(
             *mcp_rules,
             *app.agent_approval_rules,
             *approval_rules(permissions),
-            sensitive_components=sensitive,
-            ops=self.ops,
+            sensitive_components=self._sensitive_components(),
+            ops=ops if ops is not None else self.ops,
+            placing_tools=self.extensions.places,
         )
+
+    def _sensitive_components(self) -> list[str]:
+        """Return the ids and patterns of the components the app treats as sensitive now."""
+        app = self.app
+        permissions = getattr(app, "_permissions", None) or {}
+        sensitive = list(app.agent_sensitive_components)
+        sensitive += [
+            p for p in permissions.get("sensitive_components") or () if p not in sensitive
+        ]
+        sensitive += [cid for cid in app._approval_components() if cid not in sensitive]
+        return sensitive
+
+    def _extension_toolsets(self, surface: str, agent, offered: list) -> list:
+        """Return the app's and component libraries' toolsets for a run of *agent* in profile *surface*."""
+        patterns = self._sensitive_components()
+        sensitive = _sensitive_matcher(patterns, self.ops) if patterns else None
+        return self.extensions.for_run(surface, agent, sensitive, offered)
 
     def _mcp_toolsets(self, surface: str) -> list:
         """Build resilient MCP toolsets for *surface* using current config and dynamic auth."""
@@ -383,7 +687,12 @@ class AgentSession:
             if hasattr(app, "_authorize_admin")
             else bool(getattr(app, "is_admin", False))
         )
-        return build_mcp_toolsets(
+        oauth_manager = (
+            app._oauth_manager()
+            if any(c.is_oauth for c in configs) and hasattr(app, "_oauth_manager")
+            else None
+        )
+        toolsets = build_mcp_toolsets(
             configs,
             surface=surface,
             identity=app._identity,
@@ -394,7 +703,15 @@ class AgentSession:
             allowed_secret_env=app._allowed_secret_env_vars(),
             directory=directory,
             project_key=project_check_key(project, directory),
+            oauth_manager=oauth_manager,
         )
+        unconnected = [ts.config.name for ts in toolsets if ts.needs_oauth]
+        if unconnected and hasattr(app, "_notify"):
+            names = ", ".join(unconnected)
+            app._notify(
+                "info", f"Connect {names} in MCP settings to use its tools.", duration=8000
+            )
+        return toolsets
 
     def _extra_capabilities(self) -> list:
         """Return run-scoped capabilities, including dynamic `tool_authorize` when configured."""
@@ -432,7 +749,9 @@ class AgentSession:
             )
         return matched
 
-    def plan_request(self, target: t.Any) -> tuple[str | None, dict[str, t.Any], str | None]:
+    def plan_request(
+        self, target: t.Any, surface: str = "assistant"
+    ) -> tuple[str | None, dict[str, t.Any], str | None]:
         """Return the model id a request picked as *target* runs with, its run arguments and a note.
 
         A model over its monthly limit, or over the person's own limit on
@@ -440,6 +759,12 @@ class AgentSession:
         when the request is refused.
         """
         picked = self.model_id(target)
+        offered = self._offers[surface] if self._offers is not None else None
+        if offered is not None and picked not in offered:
+            # The picker drops a model taken away, but nothing is left to pick when all are.
+            if not offered:
+                return None, {}, "No model is offered to you any more."
+            return None, {}, f"The model {picked} is no longer offered to you: pick another one."
         if picked is None or not self.entries:
             return picked, {}, None
         ledger = self.ledger
@@ -460,7 +785,10 @@ class AgentSession:
             choice = self._choices.get(chosen)
             entry = self.entries.get(chosen)
             if choice is None and entry is not None:
-                choice = model_choice(entry, self.app._project_section("ai"))
+                try:
+                    choice = model_choice(entry, self.app._project_section("ai"))
+                except SecretError as exc:
+                    return None, {}, str(exc)
             kwargs["model"] = choice.target if choice is not None else chosen
         entry = self.entries.get(chosen)
         if entry is not None and entry.settings:
@@ -500,6 +828,13 @@ class AgentSession:
             self._built[key] = factory(choice.target, choice)
         return self._built[key]
 
+    def budget(self, model_id: str | None) -> _Budget | None:
+        """Count private requests per response, without recording a model trace."""
+        entry = self.entries.get(model_id)
+        if self.ledger is not None and entry is not None:
+            return _Budget(entry, self.ledger, self.app._user_id)
+        return None
+
     def record_spend(self, model_id: str | None, runner: AgentRunner, run_id: str):
         """Count the cost of run *run_id* against *model_id*'s monthly spend and the person's."""
         if model_id is None or self.ledger is None:
@@ -509,13 +844,14 @@ class AgentSession:
             return
         self.ledger.add(model_id, run.cost_usd, user=self.app._user_id)
 
+    @pn.io.hold()
     def _on_explore(self, *events):
         """Open the drawer as Ask in edit mode, close it while the feed is Ask, and bring back a pending approval."""
         editor = self.app._editor
         names = {event.name for event in events}
         exploring = editor.explore or (editor.ask and not editor.editable)
         self.drawer.open_on_approval = not exploring
-        pending = self.runner.state.pending_approvals
+        pending = self.drawer.state.pending_approvals
         if exploring:
             self.drawer.open = False
         elif editor.editable:
@@ -620,6 +956,120 @@ class AgentSession:
         if turn_id in editor.running_pending:
             editor.running_pending = [t for t in editor.running_pending if t != turn_id]
 
+    def _report_ask_models(self):
+        """Return ``(models, model_id, runner, remember, actions)`` for the report inline model picker."""
+        chat = self.drawer.chat
+        models = list(chat.models or ())
+        return (models, chat.model_id, self.runner, chat.remember_model, list(self._model_actions))
+
+    def ask_report(
+        self,
+        prompt: str,
+        index: int,
+        *,
+        model_id: str | None = None,
+        on_progress: t.Callable[[str], None] | None = None,
+        on_done: t.Callable[[], None] | None = None,
+        on_error: t.Callable[[str], None] | None = None,
+        on_cancel: t.Callable[[], None] | None = None,
+    ) -> t.Callable[[], None]:
+        """Run an inline Ask prompt in the Report view, inserting ordinary blocks at *index*.
+
+        Returns a zero-argument callable that cancels the in-flight request.
+        The prompt is kept as the blocks' turn provenance, never shown in the
+        report body, and the entire insertion is one undoable history edit.
+        """
+        editor = self.app._editor
+        if editor.read_only:
+            raise PermissionError("Only editors can use Ask in the report.")
+        prompt = prompt.strip()
+        if not prompt:
+            if on_error is not None:
+                on_error("Enter a prompt first.")
+            return lambda: None
+        runner = self.insert_runner
+        if self._inserting_into is not None:
+            if on_error is not None:
+                on_error("Ask is busy with another request. Try again once it finishes.")
+            return lambda: None
+
+        run_id = f"run-{uuid.uuid4().hex[:16]}"
+        self._inserting_into = self._workspace
+        cancelled = False
+        task_ref: list[asyncio.Task] = []
+
+        def cancel():
+            nonlocal cancelled
+            cancelled = True
+            if runner.run_id == run_id:
+                runner.cancel()
+            for task in task_ref:
+                if not task.done():
+                    task.cancel()
+
+        def on_event(event):
+            if (
+                on_progress is not None
+                and isinstance(event, ToolCallStart)
+                and event.run_id == run_id
+            ):
+                label = _step_label(event.tool_name)
+                on_progress(f"{label}…")
+
+        async def run():
+            if cancelled or self._inserting_into != self._workspace:
+                self._inserting_into = None
+                if on_cancel is not None:
+                    on_cancel()
+                return
+            task = asyncio.current_task()
+            if task is not None:
+                task_ref.append(task)
+            # Keep completed runs for How was this made?, but not as model context.
+            runner.clear()
+            runner.transcript = []
+            runner.agent = self.runner.agent
+            runner.model = self.runner.model
+            unsubscribe = runner.state.subscribe(on_event)
+            runner.report_insert = ReportInsertion(index=index)
+            kwargs: dict[str, t.Any] = {"run_id": run_id}
+            if model_id is not None:
+                choice = self._choices.get(model_id)
+                kwargs["model"] = choice.target if choice is not None else model_id
+            try:
+                await runner.run(prompt, **kwargs)
+            except asyncio.CancelledError:
+                if on_cancel is not None:
+                    on_cancel()
+                return
+            except Exception as exc:
+                logger.exception("Inline Ask in the report failed")
+                if cancelled:
+                    if on_cancel is not None:
+                        on_cancel()
+                elif on_error is not None:
+                    on_error(error_text(exc) or "The request failed.")
+                return
+            finally:
+                unsubscribe()
+                self._inserting_into = None
+                runner.report_insert = None
+
+            if cancelled or runner._last_cancelled:
+                if on_cancel is not None:
+                    on_cancel()
+                return
+            failure = runner._last_refusal or runner.error
+            if failure:
+                if on_error is not None:
+                    on_error(str(failure))
+                return
+            if on_done is not None:
+                on_done()
+
+        pn.state.execute(run)
+        return cancel
+
     def hand_over(self, name: str, surface: str = "workspace", saved: str | None = None):
         """Hand the dashboard node *name*, just added from Ask in view mode, to the assistant; see `AddHandover.hand_over`."""
         self.handover.hand_over(name, surface, saved)
@@ -647,7 +1097,7 @@ class AgentSession:
 
     def _on_drawer_wait(self, waiting: str | None):
         if waiting is not None:
-            self.wait_notice.objects[0].object = f"Waiting for {waiting} to finish…"
+            self._wait_text.object = f"Waiting for {escape_markdown(waiting)} to finish…"
         self.wait_notice.visible = waiting is not None
 
     def _place_notice(self, notice):
@@ -675,7 +1125,7 @@ class AgentSession:
     def _on_history_loaded(self):
         refused = self.app._editor.edit_history.refused
         if refused:
-            self.history_notice.objects[0].object = refused
+            self._history_text.object = escape_markdown(refused)
         self.history_notice.visible = bool(refused)
 
     def publish_user_edits(self):
@@ -713,14 +1163,21 @@ class AgentSession:
         state = self.runner.state
         artifact = state.artifacts[artifact_id] if artifact_id in state.artifacts else None
         latest = artifact.applied_version if artifact is not None else None
-        if latest is None or read_revision(latest.value) == self.ops.revision():
+        if latest is None:
             return
         try:
-            text = self.ops.get_dashboard()
+            canvas = self.ops.snapshot()
         except PermissionError:
             return
+        if read_revision(latest.value) == canvas.revision:
+            return
         state.publish_artifact(
-            artifact_id, text, kind=ARTIFACT_KIND, title=current.title, applied=True, **who
+            artifact_id,
+            canvas.versioned_text,
+            kind=ARTIFACT_KIND,
+            title=current.title,
+            applied=True,
+            **who,
         )
 
     def dock(self, content):
@@ -749,7 +1206,10 @@ class AgentSession:
             return False
         revision = self.ops.revision()
         try:
-            issues = await self.ops.replace_yaml_async(version.value, revision=revision)
+            # Published versions contain full snapshots, not the markers sent to the model.
+            issues = await self.ops.replace_yaml_async(
+                parse_yaml(version.value), revision=revision
+            )
         except OperationError as exc:
             if self.ops.revision() != revision or self.app._current_dashboard is not current:
                 raise ValueError(
@@ -841,8 +1301,40 @@ class AgentSession:
             on_cancel=decide(False),
             confirm_label="Apply and drop changes",
             cancel_label="Keep my changes",
+            destructive=True,
         )
-        return await answer
+        self._checks.add(answer)
+        try:
+            return await answer
+        finally:
+            self._checks.discard(answer)
+
+
+@dataclass
+class _Budget(AbstractCapability):
+    """Count each provider response before requesting another step of a capped run."""
+
+    entry: ModelEntry
+    ledger: UsageLedger
+    user: str
+
+    async def before_model_request(self, ctx, request_context):
+        chosen, note = select_model(
+            {self.entry.id: self.entry},
+            self.entry.id,
+            self.ledger.spent,
+            lambda model: self.ledger.person_spent(model, self.user),
+        )
+        if chosen is None:
+            raise OperationError(note)
+        return request_context
+
+    async def after_model_request(self, ctx, *, request_context, response):
+        from panel_flowdash.model_node import response_costs
+
+        for cost in response_costs(response):
+            self.ledger.add(self.entry.id, cost, user=self.user)
+        return response
 
 
 class _SessionRunner(AgentRunner):
@@ -859,6 +1351,25 @@ class _SessionRunner(AgentRunner):
         self._session = session
         #: The id of the pending turn the next request answers, if any, see ``FlowDash.answer_pending``.
         self.answering: str | None = None
+        #: Active inline report insertion for the next request, if any, see ``AgentSession.ask_report``.
+        self.report_insert: ReportInsertion | None = None
+        self._last_refusal: str | None = None
+        self._last_cancelled: bool = False
+        self._workspace = None
+        self._threads = {}
+        self._run_lock = asyncio.Lock()
+
+    def select_workspace(self, key):
+        # A running request still owns its transcript until the adapter has
+        # recorded its last model response, even if navigation finished first.
+        if self.running or self._workspace == key:
+            return
+        if self._workspace is not None:
+            self._threads[self._workspace] = (self.messages, self.transcript, self._notes)
+        self._workspace = key
+        messages, transcript, self._notes = self._threads.pop(key, ([], [], []))
+        self.messages = messages
+        self.transcript = transcript
 
     def _note_artifact_change(self, event):
         # A request's own version is published as its run ends; the model made those edits.
@@ -871,45 +1382,98 @@ class _SessionRunner(AgentRunner):
     def _run_id(self, given: str | None) -> str:
         return given or f"run-{uuid.uuid4().hex[:16]}"
 
+    def cancel(self):
+        if self._session.chat_turns:
+            self._session.chat_turns.cancel(self.deps.surface)
+        super().cancel()
+
     async def run(self, prompt=None, **kwargs):
+        # The drawer can accept a question while another workspace still owns
+        # the runner. Wait for its transcript to be saved before pinning this turn.
+        workspace = self._session._workspace
+        answering, self.answering = self.answering, None
+        turns = self._session.chat_turns
+        if turns and self._run_lock.locked():
+            # Never reclassify a queued question under a different scope.
+            self._session.app._notify("info", "Wait for the current answer before asking again.")
+            return None
+        async with self._run_lock:
+            if workspace != self._session._workspace:
+                self._session.app._notify(
+                    "info", "Ask cancelled the queued question because you switched workspaces."
+                )
+                return None
+            if turns:
+                self._last_refusal = None
+                self._last_cancelled = False
+                if self._refuse_viewer():
+                    return None
+                return await turns.dispatch(self, prompt, answering, kwargs)
+            return await self._run_request(prompt, answering, kwargs)
+
+    def _refuse_viewer(self) -> bool:
+        """Refuse an edit-surface request on a dashboard the person may only view."""
+        app = self._session.app
+        if (
+            self._surface == "explore"
+            or app._current_dashboard is None
+            or not app._editor.read_only
+        ):
+            return False
+        # The assistant edits the open asset, so a viewer's request never reaches it.
+        self._last_refusal = "You may only view this dashboard, so Ask cannot change it."
+        app._notify("info", self._last_refusal)
+        return True
+
+    async def _run_request(self, prompt, answering, kwargs):
         # The id is known before the run starts, so its turn, version and tile layout are
         # kept apart from those of the other surface's runner if both run at once.
         run_id = kwargs["run_id"] = self._run_id(kwargs.get("run_id"))
+        self._last_refusal = None
+        self._last_cancelled = False
         app = self._session.app
         if not app._assistant_still_allowed():
-            app._notify("error", "You no longer have access to the assistant.", duration=8000)
+            self._last_refusal = "You no longer have access to Ask."
+            app._notify("error", self._last_refusal, duration=8000)
+            return None
+        if self._refuse_viewer():
             return None
         # Approval rules, MCP servers and sensitive components changed in Admin apply on this run.
-        self.approval_policy = self._session.approval_policy()
+        self.approval_policy = self._session.approval_policy(self.deps.ops)
         mcp_toolsets = self._session._mcp_toolsets(self._surface)
-        if mcp_toolsets:
-            base_toolsets = list(self.run_kwargs.get("toolsets") or ())
-            extra_toolsets = list(kwargs.get("toolsets") or ())
-            kwargs = {**kwargs, "toolsets": [*base_toolsets, *extra_toolsets, *mcp_toolsets]}
+
+        target = kwargs.get("model", self.model)
+        if target is None:
+            target = self._session.running_model(self._surface, self.agent)
+        model_id, model_kwargs, note = self._session.plan_request(target, self._surface)
+        if note:
+            self._session.app._notify("warning" if model_id else "error", note, duration=8000)
+        if model_id is None and note:
+            self._last_refusal = note
+            return None
+        # The limit's fallback wins over a model the caller passed.
+        kwargs = {**kwargs, **model_kwargs}
         extra_caps = self._session._extra_capabilities()
+        budget = self._session.budget(model_id)
+        if budget and (
+            budget.entry.monthly_limit is not None or budget.entry.person_limit is not None
+        ):
+            extra_caps.append(budget)
+            model_to_record = None
+        else:
+            model_to_record = model_id
         if extra_caps:
             base_caps = list(self.run_kwargs.get("capabilities") or ())
             caller_caps = list(kwargs.get("capabilities") or ())
             kwargs = {**kwargs, "capabilities": [*base_caps, *caller_caps, *extra_caps]}
-        target = kwargs.get("model", self.model)
-        if target is None:
-            target = self._session.running_model(self._surface, self.agent)
-        model_id, model_kwargs, note = self._session.plan_request(target)
-        if note:
-            self._session.app._notify("warning" if model_id else "error", note, duration=8000)
-        if model_id is None and note:
-            return None
-        # The limit's fallback wins over a model the caller passed.
-        kwargs = {**kwargs, **model_kwargs}
         try:
             agent = self._session.factory_agent(
                 self._surface, model_id, kwargs.get("model", self.model)
             )
         except Exception as exc:
             logger.exception("The agent for %s could not be built", model_id)
-            self._session.app._notify(
-                "error", f"The model {model_id} cannot be used: {error_text(exc)}", duration=8000
-            )
+            self._last_refusal = f"The model {model_id} cannot be used: {error_text(exc)}"
+            self._session.app._notify("error", self._last_refusal, duration=8000)
             return None
         if agent is not None:
             self.agent = agent
@@ -919,22 +1483,103 @@ class _SessionRunner(AgentRunner):
             # A script's calls wait for their approval inside its run_code call.
             caps = kwargs.get("capabilities", self.run_kwargs.get("capabilities")) or ()
             kwargs = {**kwargs, "capabilities": [*caps, ScriptApprovals(self)]}
-        self._session.ops.editor.end_turn()
+        # An insertion waiting on the runner reaches deps.ops only once the request starts.
+        profile = "report_insert" if getattr(self, "report_insert", None) else self.deps.profile
+        base_toolsets = list(self.run_kwargs.get("toolsets") or ())
+        palette = [ts for ts in base_toolsets if isinstance(ts, ActionToolset)]
+        if palette and profile not in PALETTE_PROFILES:
+            base_toolsets = [ts for ts in base_toolsets if ts not in palette]
+        extra_toolsets = list(kwargs.get("toolsets") or ())
+        offered = [*base_toolsets, *extra_toolsets, *mcp_toolsets]
+        added = [
+            *mcp_toolsets,
+            *self._session._extension_toolsets(profile, self.agent, offered),
+        ]
+        if added or (palette and profile not in PALETTE_PROFILES):
+            kwargs = {**kwargs, "toolsets": [*base_toolsets, *extra_toolsets, *added]}
+        editor = self._session.ops.editor
+        editor.end_turn()
         self._session.publish_user_edits()
         self.deps.start_request(prompt if isinstance(prompt, str) else None, run_id)
-        answering, self.answering = self.answering, None
+        # The toolsets the run gets: the caller's replace the runner's own unless some were added.
+        effective = kwargs["toolsets"] if "toolsets" in kwargs else self.run_kwargs.get("toolsets")
+        self.deps.offers_palette = any(isinstance(ts, ActionToolset) for ts in effective or ())
         if answering is not None:
             try:
-                self._session.ops.editor.answer_pending(answering, run_id)
+                editor.answer_pending(answering, run_id)
             except ValueError:
                 # Taken back or answered meanwhile: the request runs as an ordinary one.
                 pass
+        insert, self.report_insert = self.report_insert, None
+        if insert is None:
+            try:
+                return await super().run(prompt, **kwargs)
+            finally:
+                self.deps.end_request()
+                self._session.publish_agent_layout(run_id)
+                self._session.record_spend(model_to_record, self, run_id)
+                self.select_workspace(self._session._workspace)
+
         try:
-            return await super().run(prompt, **kwargs)
+            refusal = await self.deps.wait_to_edit(run_id) or self.deps.check_pin(run_id)
+            if refusal:
+                raise OperationError(refusal)
+        except BaseException:
+            self.deps.end_request()
+            raise
+        before = editor.edit_history.snapshot()
+        artifact_id = editor.edit_history.artifact_id
+        dirty = editor.dirty
+        self.deps.ops.report_insert = insert
+        try:
+            with editor.edit_history.hold_request(run_id):
+                try:
+                    output = await super().run(prompt, **kwargs)
+                except asyncio.CancelledError:
+                    self._last_cancelled = True
+                    editor.edit_history.rollback_request(
+                        run_id, *before, dirty=dirty, artifact_id=artifact_id
+                    )
+                    raise
+                except Exception:
+                    editor.edit_history.rollback_request(
+                        run_id, *before, dirty=dirty, artifact_id=artifact_id
+                    )
+                    raise
+                if _run_was_cancelled(self.state, run_id):
+                    self._last_cancelled = True
+                    editor.edit_history.rollback_request(
+                        run_id, *before, dirty=dirty, artifact_id=artifact_id
+                    )
+                    return None
+                if self.error:
+                    editor.edit_history.rollback_request(
+                        run_id, *before, dirty=dirty, artifact_id=artifact_id
+                    )
+                    return None
+                if (
+                    editor.edit_history.artifact_id == artifact_id
+                    and self.deps.check_pin(run_id) is None
+                ):
+                    _finalize_report_insert(
+                        editor,
+                        insert,
+                        run_id,
+                        prompt if isinstance(prompt, str) else None,
+                        output,
+                    )
+                else:
+                    self._last_cancelled = True
+                    editor.edit_history.rollback_request(
+                        run_id, *before, dirty=dirty, artifact_id=artifact_id
+                    )
+                    return None
+                return output
         finally:
+            self.deps.ops.report_insert = None
             self.deps.end_request()
             self._session.publish_agent_layout(run_id)
-            self._session.record_spend(model_id, self, run_id)
+            self._session.record_spend(model_to_record, self, run_id)
 
 
 class _ExploreRunner(_SessionRunner):
@@ -952,18 +1597,20 @@ class _ExploreRunner(_SessionRunner):
         #: What was asked in each run, for the turn adding one of its answers to the dashboard.
         self.questions: dict[str, str] = {}
 
-    async def run(self, prompt=None, **kwargs):
+    async def _run_request(self, prompt, answering, kwargs):
         run_id = kwargs["run_id"] = self._run_id(kwargs.get("run_id"))
         if isinstance(prompt, str):
             self.questions[run_id] = prompt
         exploration = self.deps.ops.exploration()
         exploration.sync()
         try:
-            return await super().run(prompt, **kwargs)
+            return await super()._run_request(prompt, answering, kwargs)
         finally:
             self.deps.ops.record_answers(exploration, run_id, self.questions.get(run_id))
             exploration.note_run(run_id, keep=self.deps.ops.MAX_RUNS)
             self.deps.ops.save_chat(exploration)
+            # The feed may already have processed RunFinished before the answers existed.
+            self._session.ops.editor.explore_feed._schedule()
 
     def _run_id(self, given: str | None) -> str:
         if given:
@@ -1012,3 +1659,89 @@ MODEL_KEY = "flowdash-agent-model"
 
 #: Seconds the drawer waits for the config checks of a restored version before it gives up on them.
 RESTORE_CHECK_TIMEOUT = 15
+
+
+def _step_label(tool_name: str) -> str:
+    entry = TOOL_LABELS.get(tool_name)
+    if isinstance(entry, str):
+        return entry
+    if callable(entry):
+        try:
+            return entry({})
+        except Exception:
+            logger.debug("Could not format step label for tool %r", tool_name, exc_info=True)
+    return tool_name.replace("_", " ").capitalize()
+
+
+def _run_was_cancelled(state: RunState, run_id: str) -> bool:
+    run = state.runs.get(run_id)
+    if run is not None and getattr(run, "status", None) == "cancelled":
+        return True
+    return any(
+        isinstance(ev, RunError)
+        and ev.run_id == run_id
+        and getattr(ev, "code", None) == "cancelled"
+        for ev in reversed(state.events)
+    )
+
+
+#: Bare acknowledgements never pasted into the report as prose by inline Ask.
+_REPORT_INSERT_NO_PROSE = frozenset({"done", "ok", "okay", "none"})
+
+
+def _finalize_report_insert(
+    editor,
+    insert: ReportInsertion,
+    run_id: str,
+    prompt: str | None,
+    output: t.Any,
+) -> None:
+    """Place the assistant's text reply and any remaining leaf outputs at *insert* in one turn."""
+    from panel_flowdash.report import (
+        blocks_from_markdown,
+        report_blocks,
+        shows_table,
+        turn_outputs,
+    )
+    from panel_flowdash.turns import agent_edits
+
+    tail: list[dict[str, t.Any]] = []
+    turn = next((t for t in editor.turns if t.run == run_id), None)
+    if turn is not None:
+        items = {item["instance_id"]: item for item in editor._tile_items}
+        for iid in turn_outputs(editor, turn.id):
+            if editor.report_shows(iid):
+                continue
+            item = items.get(iid)
+            if item is None or "placeholder" in item:
+                continue
+            if editor._tile_box(item).kind == "control":
+                continue
+            if shows_table(editor, item, {}) or not editor._plumbing([iid]):
+                tail.append({"node": iid})
+
+    prose: list[dict[str, t.Any]] = []
+    if not insert.explicit_blocks and isinstance(output, str) and output.strip():
+        normalized = output.strip().rstrip(".!").strip().lower()
+        if normalized not in _REPORT_INSERT_NO_PROSE:
+            prose = blocks_from_markdown(output)
+
+    if not prose and not tail:
+        return
+
+    with agent_edits(run_id, prompt):
+        current = editor.report
+        if current is None:
+            current = {"blocks": report_blocks(editor).blocks}
+        blocks = list(current["blocks"])
+        head_at = min(insert.index, len(blocks))
+        if prose:
+            blocks[head_at:head_at] = prose
+        tail_at = min(insert.index + len(prose) + insert.inserted, len(blocks))
+        if tail:
+            blocks[tail_at:tail_at] = tail
+        editor.set_report(
+            {**current, "blocks": blocks},
+            label="Added content to the report",
+            coalesce=False,
+        )

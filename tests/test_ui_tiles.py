@@ -4,7 +4,6 @@ import io
 
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from panel.viewable import Viewer
@@ -26,6 +25,7 @@ from panel_flowdash.ui.health import DashboardHealth
 from panel_flowdash.ui.inspect_sheet import (
     MAX_COLUMNS,
     MAX_ROWS,
+    SHEET_WIDTH,
     dataframe_preview,
     describe_value,
     python_literal,
@@ -35,6 +35,7 @@ from panel_flowdash.ui.inspect_sheet import (
 from panel_flowdash.ui.inspector import value_preview
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.tile import VIEW_HEADING_CLASS, Tile
+from panel_flowdash.ui.tile_layout import TILE_GUTTER
 from panel_flowdash.ui.waiting import WaitingPlaceholder, join_labels
 from panel_flowdash.value_text import RESTRICTED_ERROR_TEXT
 
@@ -199,7 +200,7 @@ class TestTileFrame:
         assert "flowdash-tile-framed" not in tile.css_classes
         assert "flowdash-tile-floating" in tile.css_classes
         assert tile.chrome and tile.inspectable
-        assert tile.body_margin == [8, 8, 8, 8]
+        assert tile.body_margin == [12, 12, 12, 12]
 
         editor.settings.tile_titles = True
         assert not tile.titled
@@ -225,6 +226,68 @@ class TestTileFrame:
 
     def test_setting_is_offered_in_the_settings_form(self, editor):
         assert {"tile_cards", "tile_titles"} <= set(editor._settings_view._extra_form._widgets)
+
+    def test_compact_rows_is_a_dashboard_setting(self):
+        editor = FlowDash(notifications=False)
+        editor.add_component("Widgets/KPI")
+        (tile,) = _view_tiles(editor).values()
+        assert not editor._tile_grid.compact_rows
+        assert "compact_rows" in editor._settings_view._extra_form._widgets
+        editor.settings.compact_rows = True
+        assert editor._tile_grid.compact_rows
+        assert tile.sizing_mode == "stretch_height"
+        assert "max_width" not in editor._tile_grid.layout[0]
+        assert "max_width" not in editor.layout[0]
+        assert not tile.titled
+        other = FlowDash(notifications=False)
+        other.load_model(editor.to_model())
+        assert other.settings.compact_rows
+        other.load_model(AssetModel(asset_id="b", user_id="u", title="B"))
+        assert not other.settings.compact_rows
+
+    @pytest.mark.parametrize(
+        ("sizing", "width", "natural"),
+        [
+            (None, None, True),
+            ("fixed", 195, True),
+            ("stretch_height", 190, True),
+            ("stretch_width", None, False),
+            ("scale_both", 180, False),
+        ],
+    )
+    def test_compact_frame_follows_content_sizing(self, sizing, width, natural):
+        @register(page=False, component=True)
+        def output(config):
+            return pn.pane.Markdown("42", sizing_mode=sizing, width=width)
+
+        editor = FlowDash({"Test/output": output}, notifications=False, compact_rows=True)
+        editor.add_component("Test/output")
+        (tile,) = _view_tiles(editor).values()
+        assert tile.sizing_mode == ("stretch_height" if natural else "stretch_both")
+        assert all("max_width" not in entry for entry in editor.layout)
+
+    @pytest.mark.parametrize("component", ["Text/Markdown", "Text/Notes", "Text/Heading"])
+    def test_compact_text_has_no_synthetic_cap(self, component):
+        editor = FlowDash(notifications=False, compact_rows=True)
+        editor.add_component(component)
+        (tile,) = _view_tiles(editor).values()
+        assert tile.sizing_mode == "stretch_height"
+        assert "max_width" not in editor._tile_grid.layout[0]
+
+    def test_explicit_compact_limit_survives_saving_and_toggling(self):
+        editor = FlowDash(notifications=False, editable=False, compact_rows=True)
+        editor.import_dashboard("""\
+flowdash: 1
+title: Totals
+nodes:
+  a: {component: Widgets/KPI, position: [0, 0]}
+layout:
+  tiles:
+  - {node: a, width: 100, max_width: 210}
+""")
+        assert editor._tile_grid.layout[0]["max_width"] == 210
+        editor.settings.compact_rows = False
+        assert editor.to_model().tile_layout[0]["max_width"] == 210
 
     def test_arranging_leaves_the_frame_to_the_grid(self, editor):
         instance_id = editor.add_component("Test/source")
@@ -307,44 +370,44 @@ class TestTileFrame:
 
     def test_floating_notes_keep_room_above_the_view(self):
         tile = Tile(pn.pane.Markdown("rows"), title="Rows", label="Rows")
-        assert tile.body_margin == [8, 8, 8, 8]
+        assert tile.body_margin == [12, 12, 12, 12]
 
         tile.set_filters(hint="Not filtered by State")
-        assert tile.body_margin == [32, 8, 8, 8]
+        assert tile.body_margin == [32, 12, 12, 12]
 
         tile.set_style(framed=True, titled=True)
-        assert tile.body_margin == [0, 8, 8, 8]
+        assert tile.body_margin == [0, 12, 12, 12]
 
         tile.set_style(framed=True, titled=False)
         tile.set_chrome(False)
-        assert tile.body_margin == [50, 8, 8, 8]
+        assert tile.body_margin == [50, 12, 12, 12]
 
         tile.set_filters()
-        assert tile.body_margin == [8, 8, 8, 8]
+        assert tile.body_margin == [12, 12, 12, 12]
 
     def test_floating_notes_sit_beside_the_views_own_heading(self):
         heading = pn.Column(pn.pane.Markdown("Mix"), css_classes=[VIEW_HEADING_CLASS])
         tile = Tile(pn.Column(heading, pn.pane.Markdown("chart")), title="Mix", label="Mix")
         tile.set_filters(chips=[("f", "Country")])
-        assert tile.body_margin == [8, 8, 8, 8]
+        assert tile.body_margin == [12, 12, 12, 12]
 
         tile.set_chrome(False)
-        assert tile.body_margin == [26, 8, 8, 8]
+        assert tile.body_margin == [30, 12, 12, 12]
 
         tile.set_style(framed=True, titled=True)
-        assert tile.body_margin == [0, 8, 8, 8]
+        assert tile.body_margin == [0, 12, 12, 12]
 
     def test_a_view_without_a_heading_at_its_top_keeps_room_above_it(self):
-        heading = pmui.Typography("Mix", css_classes=[VIEW_HEADING_CLASS])
+        heading = pn.ui.Typography("Mix", css_classes=[VIEW_HEADING_CLASS])
         tile = Tile(pn.Column(pn.pane.Markdown("rows"), heading), title="Rows", label="Rows")
         tile.set_filters(hint="Not filtered by State")
-        assert tile.body_margin == [32, 8, 8, 8]
+        assert tile.body_margin == [32, 12, 12, 12]
 
-        tile.set_view(pmui.Column(pn.Column(heading), pn.pane.Markdown("rows")))
-        assert tile.body_margin == [8, 8, 8, 8]
+        tile.set_view(pn.ui.Column(pn.Column(heading), pn.pane.Markdown("rows")))
+        assert tile.body_margin == [12, 12, 12, 12]
 
         tile.set_view(pn.pane.Markdown("rows"))
-        assert tile.body_margin == [32, 8, 8, 8]
+        assert tile.body_margin == [32, 12, 12, 12]
 
     def test_a_gated_view_is_headed_by_the_heading_of_the_view_it_waits_to_show(self):
         heading = pn.Column(pn.pane.Markdown("Mix"), css_classes=[VIEW_HEADING_CLASS])
@@ -352,13 +415,13 @@ class TestTileFrame:
         gated = pn.Column(WaitingPlaceholder(), pn.Column(view, visible=False))
         tile = Tile(gated, title="Mix", label="Mix")
         tile.set_filters(chips=[("f", "Country")])
-        assert tile.body_margin == [8, 8, 8, 8]
+        assert tile.body_margin == [12, 12, 12, 12]
 
     def test_a_compact_tile_lets_its_notes_float_over_it(self):
         tile = Tile(pn.pane.Markdown("12"), title="KPI", label="KPI", compact=True)
         tile.set_filters(hint="Not filtered by State")
         assert bool(tile.notes)
-        assert tile.body_margin == [8, 8, 8, 8]
+        assert tile.body_margin == [12, 12, 12, 12]
 
     def test_actions_have_accessible_names(self, editor):
         editor.add_component("Test/source")
@@ -440,7 +503,7 @@ class TestTileFrame:
         texts = _all_texts(tile.view)
         assert "Restricted" in texts
         assert "You do not have access to this component." in texts
-        assert not tile.view.select(pmui.Alert)
+        assert not tile.view.select(pn.ui.Alert)
 
     def test_tile_carries_width_bounds_for_the_grid(self):
         @register(page=False, component=True, min_size={"width": 240}, max_size={"width": 800})
@@ -451,7 +514,7 @@ class TestTileFrame:
         editor.add_component("Test/bounded")
         (tile,) = _view_tiles(editor).values()
 
-        assert (tile.min_width, tile.max_width) == (240, 800)
+        assert (tile.min_width, tile.max_width) == (240 + TILE_GUTTER, 800 + TILE_GUTTER)
 
 
 class TestShowInEditor:
@@ -863,17 +926,17 @@ class TestInspectSheet:
     def test_sheet_reserves_its_width_on_wide_screens_while_open(self, editor):
         source = editor.add_component("Test/source")
         self._open(editor, source)
-        assert "flowdash-inspecting" in editor._workspace_area.css_classes
-        assert any("padding-right" in css for css in editor._workspace_area.stylesheets)
+        assert "flowdash-inspecting" in editor._ask_row.css_classes
+        assert any("padding-right" in css for css in editor._ask_row.stylesheets)
 
         editor._close_inspection_dialog()
 
-        assert "flowdash-inspecting" not in editor._workspace_area.css_classes
+        assert "flowdash-inspecting" not in editor._ask_row.css_classes
         assert not editor._inspect_dialog.open
 
     def test_sheet_is_a_persistent_right_drawer(self, editor):
         sheet = editor._inspect_dialog
-        assert isinstance(sheet, pmui.Drawer)
+        assert isinstance(sheet, pn.ui.Drawer)
         assert (sheet.anchor, sheet.variant) == ("right", "persistent")
 
     def test_value_repr_replaces_the_dataframe_preview(self, editor):
@@ -887,7 +950,7 @@ class TestInspectSheet:
 
     def test_download_writes_the_whole_frame(self):
         preview = dataframe_preview(FRAME, "frame")
-        (download,) = preview.select(pmui.FileDownload)
+        (download,) = preview.select(pn.ui.FileDownload)
 
         data = download.callback()
 
@@ -929,10 +992,14 @@ class TestInspectSheet:
         ]
 
     def test_reserve_space_adds_its_stylesheet_once(self):
-        layout = pn.Column()
+        layout = pn.Column(styles={"overflow": "hidden"})
         reserve_space(layout, True)
         reserve_space(layout, False)
         reserve_space(layout, True)
 
         assert len(layout.stylesheets) == 1
+        assert layout.styles == {
+            "overflow": "hidden",
+            "--fd-inspect-sheet-width": f"{SHEET_WIDTH}px",
+        }
         assert layout.css_classes == ["flowdash-inspecting"]

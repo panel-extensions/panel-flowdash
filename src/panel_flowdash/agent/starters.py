@@ -11,10 +11,9 @@ import typing as t
 from dataclasses import dataclass
 
 import panel as pn
-import panel_material_ui as pmui
 
-from panel_flowdash._deprecated import warn_renamed
 from panel_flowdash.ui.text import text_typography
+from panel_flowdash.ui.tokens import m, px
 from panel_flowdash.util import call_locked
 
 if t.TYPE_CHECKING:
@@ -74,24 +73,21 @@ class StarterContext:
     #: The titles of the tables the person may place, see `data_tables`.
     tables: tuple[str, ...]
 
-    @property
-    def dashboard_id(self) -> str:
-        """Deprecated alias of :attr:`asset_id`."""
-        warn_renamed("StarterContext.dashboard_id", "asset_id")
-        return self.asset_id
-
 
 def data_tables(editor) -> list[str]:
     """Return the titles of the tables the person may place, from the palette's data sources.
 
     A data source with palette presets offers each preset, a concrete
-    table, rather than the source itself. Nothing is imported or loaded.
+    table, rather than the source itself. A Web table has no rows until
+    the person picks a table, so it is left out. Nothing is imported or
+    loaded.
     """
     from panel_flowdash.ui.palette import editor_presets, palette_entry
+    from panel_flowdash.web_tables.source import WebTable
 
     titles: list[str] = []
     for component_id, entry in editor._component_entries.items():
-        if not editor._component_offered(component_id):
+        if entry.app is WebTable or not editor._component_offered(component_id):
             continue
         base = palette_entry(entry, editor._component_specs.get(component_id))
         if base.role != "source":
@@ -174,8 +170,8 @@ class StarterQuestions:
         self._awaiting = False
         self._interrupted = False
         self._docs: set[int] = set()
-        self._list = pmui.Column(margin=0, sizing_mode="stretch_width")
-        self.view = pmui.Column(
+        self._list = pn.ui.Column(margin=0, sizing_mode="stretch_width")
+        self.view = pn.ui.Column(
             text_typography(
                 "Start with a question",
                 variant="caption",
@@ -190,7 +186,7 @@ class StarterQuestions:
             # The chat's own background: a drawer over the page draws its paper lighter.
             styles={
                 "background": "var(--mui-palette-background-default)",
-                "padding": "10px 12px 2px 12px",
+                "padding": f"{px(3)} {px(4)} {px(1)}",
             },
         )
         editor = session.app._editor
@@ -332,13 +328,13 @@ class StarterQuestions:
         self._list.objects = [self._button(question) for question in questions]
         self._sync()
 
-    def _button(self, question: str) -> pmui.Button:
-        button = pmui.Button(
+    def _button(self, question: str) -> pn.ui.Button:
+        button = pn.ui.Button(
             label=question,
             icon="chat_bubble_outline",
             variant="outlined",
             color="default",
-            margin=(0, 0, 6, 0),
+            margin=m(b=3),
             sizing_mode="stretch_width",
             css_classes=[STARTER_CLASS],
             sx={
@@ -351,7 +347,7 @@ class StarterQuestions:
                 "whiteSpace": "normal",
                 "overflowWrap": "anywhere",
                 "lineHeight": 1.4,
-                "py": "5px",
+                "py": 0.5,
                 # The default colour's hover is a grey of its own, which the label would not read on.
                 "&:hover": {
                     "color": "text.primary",

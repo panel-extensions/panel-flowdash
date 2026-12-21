@@ -8,7 +8,6 @@ import threading
 import weakref
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from bokeh.document import Document
@@ -17,25 +16,22 @@ from panel.tests.util import async_wait_until
 
 from panel_flowdash import FlowDash, MemoryAssetStore
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.component_spec import InputPort
 from panel_flowdash.util import (
+    ResultCache,
     _confirmations,
     _dialogs,
     call_locked,
     close_dialog,
     confirm,
+    gate_view,
     open_dialog,
     page_dialog,
     run_locked,
 )
+from tests._helpers.fakes import FakeLocation as _Location
 
 from ._docs import LockedDoc
-
-
-class _Location(param.Parameterized):
-    """Stands in for ``pn.state.location``, which needs a live session."""
-
-    pathname = param.String(default="/")
-    search = param.String(default="")
 
 
 @pytest.fixture
@@ -51,7 +47,7 @@ def _open_watchers(dialog):
 
 
 def _button(dialog, label):
-    return next(b for b in dialog.select(pmui.Button) if b.label == label)
+    return next(b for b in dialog.select(pn.ui.Button) if b.label == label)
 
 
 def _click(button):
@@ -61,7 +57,7 @@ def _click(button):
 class TestPageDialog:
     def test_same_dialog_within_a_session(self, doc):
         assert page_dialog() is page_dialog()
-        assert isinstance(page_dialog(), pmui.Dialog)
+        assert isinstance(page_dialog(), pn.ui.Dialog)
 
     def test_separate_sessions_get_separate_dialogs(self, doc):
         first = page_dialog()
@@ -94,6 +90,14 @@ class TestPageDialog:
         assert ref() is None
 
 
+def _content(dialog):
+    """The objects shown in the page dialog, without its focus helper."""
+    from panel_flowdash.ui.dialogs import DialogFocus
+
+    objects = [obj for obj in dialog.objects if not isinstance(obj, DialogFocus)]
+    return [child for column in objects for child in column.objects]
+
+
 class TestOpenDialog:
     def test_shows_title_and_content(self, doc):
         content = pn.pane.Markdown("body")
@@ -102,7 +106,7 @@ class TestOpenDialog:
         dialog = page_dialog()
         assert dialog.open is True
         assert dialog.title == "Details"
-        assert dialog.objects == [content]
+        assert _content(dialog) == [content]
 
     def test_replaces_title_and_content_of_an_open_dialog(self, doc):
         open_dialog("First", pn.pane.Markdown("one"))
@@ -112,7 +116,7 @@ class TestOpenDialog:
         dialog = page_dialog()
         assert dialog.open is True
         assert dialog.title == "Second"
-        assert dialog.objects == [second]
+        assert _content(dialog) == [second]
 
     def test_is_dismissible_by_the_user(self, doc):
         open_dialog("Details", "body")
@@ -149,12 +153,24 @@ class TestConfirm:
         assert dialog.title == "Save?"
         assert calls == []
 
-    def test_is_only_dismissed_by_its_buttons(self, doc):
+    def test_is_not_dismissed_by_a_click_outside(self, doc):
         confirm("Save?", on_confirm=lambda _event: None)
         dialog = page_dialog()
         assert dialog.close_on_click is False
-        assert dialog.show_close_button is False
-        assert dialog.close_on_escape is False
+        assert dialog.show_close_button is True
+        assert dialog.close_on_escape is True
+
+    def test_escape_counts_as_cancel(self, doc):
+        seen = []
+        confirm("Save?", on_confirm=lambda _event: seen.append("confirm"), on_cancel=seen.append)
+        page_dialog().open = False
+        assert len(seen) == 1 and seen[0] != "confirm"
+
+    def test_destructive_confirmation_is_red(self, doc):
+        confirm(
+            "Delete?", on_confirm=lambda _event: None, confirm_label="Delete", destructive=True
+        )
+        assert _button(page_dialog(), "Delete").color == "error"
 
     def test_a_later_dialog_is_dismissible_with_escape_again(self, doc):
         confirm("Save?", on_confirm=lambda _event: None)
@@ -186,12 +202,12 @@ class TestConfirm:
 
     def test_content_is_optional(self, doc):
         confirm("Save?", on_confirm=lambda _event: None)
-        assert page_dialog().objects == []
+        assert _content(page_dialog()) == []
         assert [b.label for b in page_dialog().actions] == ["Cancel", "Confirm"]
 
     def test_custom_labels(self, doc):
         confirm("Save?", on_confirm=lambda _event: None, confirm_label="Save", cancel_label="Back")
-        assert {b.label for b in page_dialog().select(pmui.Button)} == {"Save", "Back"}
+        assert {b.label for b in page_dialog().select(pn.ui.Button)} == {"Save", "Back"}
 
     def test_confirm_closes_before_calling_the_handler(self, doc):
         seen = []
@@ -451,31 +467,49 @@ class TestConfirm:
 class TestLayout:
     def test_editor_lays_out_the_session_dialog(self, doc):
         editor = FlowDash({}, notifications=False)
-        assert editor._workspace_area.objects.count(page_dialog()) == 1
+        assert editor._dialogs.objects.count(page_dialog()) == 1
+        assert editor._dialogs in editor._view.objects
 
-    def test_editor_keeps_the_dialog_across_mode_changes(self, doc):
+    def test_editor_keeps_the_dialog_across_mode_and_surface_changes(self, doc):
         editor = FlowDash({}, notifications=False)
+        for surface in ("workspace", "explore", "report"):
+            editor.surface = surface
+            assert editor._dialogs.objects.count(page_dialog()) == 1
+        editor.surface = "workspace"
         editor.mode = "dashboard"
-        assert editor._workspace_area.objects.count(page_dialog()) == 1
+        assert editor._dialogs.objects.count(page_dialog()) == 1
         editor.editable = False
-        assert editor._workspace_area.objects.count(page_dialog()) == 1
+        assert editor._dialogs.objects.count(page_dialog()) == 1
 
     def test_editor_can_leave_the_dialog_to_the_embedder(self, doc):
         editor = FlowDash({}, notifications=False, include_page_dialog=False)
-        assert page_dialog() not in editor._workspace_area.objects
+        assert page_dialog() not in editor._dialogs.objects
 
         editor.include_page_dialog = True
-        assert editor._workspace_area.objects.count(page_dialog()) == 1
+        assert editor._dialogs.objects.count(page_dialog()) == 1
 
     def test_editor_outside_a_session_has_no_page_dialog(self):
         editor = FlowDash({}, notifications=False)
-        dialogs = [o for o in editor._workspace_area.objects if isinstance(o, pmui.Dialog)]
+        dialogs = [o for o in editor._dialogs.objects if isinstance(o, pn.ui.Dialog)]
         assert dialogs == [
             editor._clear_dialog,
             editor._import_dialog,
             editor._settings_dialog,
             editor._transform_offer.dialog,
+            editor._move_dialog.dialog,
         ]
+
+    def test_editor_constructed_before_a_session_mounts_page_dialog_when_rendered(self):
+        editor = FlowDash({}, notifications=False)
+        assert len([o for o in editor._dialogs.objects if isinstance(o, pn.ui.Dialog)]) == 5
+
+        doc = Document()
+        token = pn.state._curdoc.set(doc)
+        try:
+            editor.__panel__()
+            assert editor._dialogs.objects.count(page_dialog()) == 1
+        finally:
+            pn.state._curdoc.reset(token)
 
     @pytest.mark.parametrize("pathname", ["/", "/asset/{asset_id}", "/nowhere"])
     async def test_app_lays_out_the_dialog_once_on_every_route(self, doc, tmp_path, pathname):
@@ -491,7 +525,7 @@ class TestLayout:
 
         dialog = page_dialog()
         assert app._page.main.count(dialog) == 1
-        assert dialog not in app._editor._workspace_area.objects
+        assert dialog not in app._editor._dialogs.objects
         assert dialog not in app._page.header
 
     async def test_app_with_an_editor_class_lays_out_the_dialog_once(self, doc, tmp_path):
@@ -509,7 +543,7 @@ class TestLayout:
 
         assert app._editor.include_page_dialog is False
         assert app._page.main.count(page_dialog()) == 1
-        assert page_dialog() not in app._editor._workspace_area.objects
+        assert page_dialog() not in app._editor._dialogs.objects
 
     async def test_app_navigation_closes_the_dialog(self, doc, tmp_path):
         app = FlowDashApp(project_dir=tmp_path, store=MemoryAssetStore())
@@ -621,6 +655,24 @@ async def test_call_locked_calls_on_the_next_tick_under_the_lock_or_at_once_outs
     assert seen[-1] == "now"
 
 
+async def test_call_locked_and_run_locked_steps_hold_the_document():
+    # Panel sends each change of a next tick callback in a message of its own
+    # unless the document is held, so the browser would draw the steps between.
+    doc = LockedDoc()
+    seen = []
+    call_locked(doc, lambda: seen.append(bool(doc.callbacks.hold_value)))
+    await async_wait_until(lambda: seen == [True])
+
+    async def work():
+        seen.append(bool(doc.callbacks.hold_value))
+        await asyncio.sleep(0)
+        seen.append(bool(doc.callbacks.hold_value))
+
+    await run_locked(doc, work())
+    assert seen == [True, True, True]
+    assert not doc.callbacks.hold_value
+
+
 _VAR = contextvars.ContextVar("_VAR", default=None)
 
 
@@ -711,3 +763,35 @@ async def test_run_locked_finishes_when_a_real_session_is_destroyed_mid_wait(ser
     gate.set()
     assert await asyncio.wait_for(task, 10) == "done"
     assert seen == [True, False]
+
+
+def test_a_gated_view_waits_on_the_source_of_its_missing_input_when_labels_repeat():
+    class Inputs(param.Parameterized):
+        primary = param.Parameter()
+        secondary = param.Parameter(default="literal")
+
+    state = Inputs()
+    ports = [InputPort("primary", label="Data"), InputPort("secondary", label="Data")]
+    sources = {"primary": ["query_a"], "secondary": []}
+    gated, _ = gate_view(pn.pane.Markdown("view"), state, ports, sources=sources.__getitem__)
+    placeholder, body = gated
+    assert placeholder.headline.object == "Waiting for Data"
+    assert placeholder.hint.object == "It appears once query_a has a value."
+    assert not body.visible
+
+    state.primary = "rows"
+
+    assert body.visible and not placeholder.visible
+
+
+def test_a_result_cache_keeps_the_most_recently_used_results():
+    cache = ResultCache(2)
+    cache.put("a", 1)
+    cache.put("b", 2)
+    assert cache.get("a") == 1
+    cache.put("c", 3)
+    assert (cache.get("a"), cache.get("b"), cache.get("c"), len(cache)) == (1, None, 3, 2)
+    cache.put(None, 4)
+    assert cache.get(None) is None and len(cache) == 2
+    cache.clear()
+    assert not cache

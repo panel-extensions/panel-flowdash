@@ -5,7 +5,10 @@ stopped re-running once a run of it had been superseded.
 """
 
 import asyncio
+import inspect
+import threading
 import time
+from contextlib import contextmanager
 
 import panel as pn
 import param
@@ -20,6 +23,43 @@ from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.status_bar import canvas_issues, select_on_canvas, updating_cards
 
 LOG: list[tuple] = []
+
+
+class Hold:
+    """Keeps Slow and Query runs in flight until the test releases them.
+
+    A test that needs a run still going when it acts must not rely on the
+    run's delay, which a stalled event loop on a slow CI runner can outlast.
+    A held Slow ignores its delay, so setting delay only makes it rerun.
+    """
+
+    def __init__(self):
+        self._event = asyncio.Event()
+        self._thread_event = threading.Event()
+
+    async def wait(self):
+        await self._event.wait()
+
+    def wait_in_thread(self):
+        self._thread_event.wait(10)
+
+    def release(self):
+        self._event.set()
+        self._thread_event.set()
+
+
+_HOLD: Hold | None = None
+
+
+@contextmanager
+def _holding():
+    global _HOLD
+    hold = _HOLD = Hold()
+    try:
+        yield hold
+    finally:
+        _HOLD = None
+        hold.release()
 
 
 class Number(Viewer):
@@ -44,7 +84,10 @@ class Slow(Viewer):
         n = self.n
         LOG.append(("start", n))
         try:
-            await asyncio.sleep(self.delay)
+            if _HOLD:
+                await _HOLD.wait()
+            else:
+                await asyncio.sleep(self.delay)
         except asyncio.CancelledError:
             LOG.append(("cancelled", n))
             raise
@@ -68,7 +111,17 @@ class Query(Viewer):
     @param.depends("n", "factor")
     async def result(self):
         n, factor = self.n, self.factor
-        return await asyncio.to_thread(lambda: (time.sleep(0.15), n * factor)[1])
+        hold = _HOLD
+        LOG.append(("query", factor))
+
+        def run():
+            if hold:
+                hold.wait_in_thread()
+            else:
+                time.sleep(0.15)
+            return n * factor
+
+        return await asyncio.to_thread(run)
 
     def __panel__(self):
         return pn.pane.Str("query")
@@ -119,6 +172,17 @@ def _make(**kwargs):
     editor = FlowDash(COMPONENTS, include_builtin_components=False, notifications=False, **kwargs)
     editor.new_dashboard("Pending")
     return editor, DashboardOps(editor)
+
+
+async def _until(condition, timeout=5):
+    try:
+        async with asyncio.timeout(timeout):
+            while not condition():
+                await asyncio.sleep(0.001)
+    except TimeoutError:
+        pytest.fail(
+            f"Timed out after {timeout}s waiting for {inspect.getsource(condition).strip()}"
+        )
 
 
 @pytest.fixture
@@ -198,23 +262,27 @@ class TestPendingStatus:
         assert await ops.settled(2)
         ops.add_node("T/slow", name="other")
         assert await ops.settled(2)
-        ops.set_inputs("other", {"delay": 0.3})
+        with _holding() as hold:
+            ops.set_inputs("other", {"delay": 0.06})
 
-        assert await ops.settled(0.2, names=["src"], downstream=False)
-        assert await ops.settled(0.2, names=["src"], downstream=True)
-        assert ops.pending(["src"], downstream=True) == {}
-        assert ops.pending(["other"], downstream=True) == {"other": "Updating 'out'."}
-        assert await ops.settled(2)
+            assert await ops.settled(0.2, names=["src"], downstream=False)
+            assert await ops.settled(0.2, names=["src"], downstream=True)
+            assert ops.pending(["src"], downstream=True) == {}
+            assert ops.pending(["other"], downstream=True) == {"other": "Updating 'out'."}
+            hold.release()
+            assert await ops.settled(2)
 
     async def test_settled_times_out_and_names_scope_the_wait(self, chain):
         _editor, ops = chain
         assert await ops.settled(2)
-        ops.set_inputs("slow", {"delay": 0.3})
+        with _holding() as hold:
+            ops.set_inputs("slow", {"delay": 0.06})
 
-        assert await ops.settled(5, names=["src"])
-        assert not await ops.settled(0.05)
-        assert set(ops.pending()) == {"slow", "sink"}
-        assert await ops.settled(2)
+            assert await ops.settled(5, names=["src"])
+            assert not await ops.settled(0.05)
+            assert set(ops.pending()) == {"slow", "sink"}
+            hold.release()
+            assert await ops.settled(2)
 
     async def test_sync_outputs_are_never_pending(self):
         editor, ops = _make()
@@ -226,9 +294,7 @@ class TestPendingStatus:
 
         assert editor._pending.running() == {}
         assert _health(editor, ops, "sink") == ("ok", None)
-        start = time.monotonic()
-        assert await ops.settled(5)
-        assert time.monotonic() - start < 0.5
+        assert await ops.settled(0)
         assert ops.node_output("sink.echo") == 4
         editor.dispose()
 
@@ -305,10 +371,13 @@ class TestReruns:
         sink = _state(editor, ops, "sink")
         LOG.clear()
 
-        ops.set_inputs("src", {"n": 1})
-        await asyncio.sleep(0.01)
-        ops.set_inputs("src", {"n": 2})
-        assert await ops.settled(2)
+        with _holding() as hold:
+            ops.set_inputs("src", {"n": 1})
+            await _until(lambda: ("start", 1) in LOG)
+            ops.set_inputs("src", {"n": 2})
+            await _until(lambda: ("start", 2) in LOG)
+            hold.release()
+            assert await ops.settled(2)
         assert sink.n == 20
         assert ("cancelled", 1) in LOG and ("done", 1) not in LOG
 
@@ -324,10 +393,13 @@ class TestReruns:
         sink.param.watch(lambda event: seen.append(event.new), "n")
         LOG.clear()
 
-        for n in range(1, 11):
-            ops.set_inputs("src", {"n": n})
-            await asyncio.sleep(0.003)
-        assert await ops.settled(2)
+        with _holding() as hold:
+            for n in range(1, 11):
+                ops.set_inputs("src", {"n": n})
+                await asyncio.sleep(0.003)
+            await _until(lambda: ("start", 10) in LOG)
+            hold.release()
+            assert await ops.settled(2)
 
         assert seen == [100]
         assert [entry for entry in LOG if entry[0] == "done"] == [("done", 10)]
@@ -353,11 +425,16 @@ class TestReruns:
             assert await ops.settled(5)
             assert sink.n == 2 * factor
 
-        await ops.set_config_async("q", {"factor": 7})
-        await asyncio.sleep(0.05)
-        await ops.set_config_async("q", {"factor": 8})
-        assert await ops.settled(5)
-        assert sink.n == 16
+        seen = []
+        sink.param.watch(lambda event: seen.append(event.new), "n")
+        with _holding() as hold:
+            await ops.set_config_async("q", {"factor": 7})
+            await _until(lambda: ("query", 7) in LOG)
+            await ops.set_config_async("q", {"factor": 8})
+            await _until(lambda: ("query", 8) in LOG)
+            hold.release()
+            assert await ops.settled(5)
+        assert seen == [16]
 
         await ops.set_config_async("q", {"factor": 9})
         assert await ops.settled(5)
@@ -400,29 +477,35 @@ class TestPreviewAndTools:
         _editor, ops = chain
         assert await ops.settled(2)
         ops.settle_timeout = 0.05
-        ops.set_inputs("slow", {"delay": 0.3})
+        with _holding() as hold:
+            ops.set_inputs("slow", {"delay": 0.06})
 
-        message = await settle(ops, "Updated.", "slow")
+            message = await settle(ops, "Updated.", "slow")
 
-        assert message.startswith("Updated. Still computing after 0.05 seconds,")
-        assert "'slow': Updating 'out'." in message
-        assert "'sink': Waiting for 'slow' to finish." in message
-        assert "'src'" not in message
+            assert message.startswith("Updated. Still computing after 0.05 seconds,")
+            assert "'slow': Updating 'out'." in message
+            assert "'sink': Waiting for 'slow' to finish." in message
+            assert "'src'" not in message
 
-        ops.settle_timeout = 2
-        assert await settle(ops, "Updated.") == "Updated."
+            hold.release()
+            ops.settle_timeout = 2
+            assert await settle(ops, "Updated.") == "Updated."
 
     async def test_an_edit_does_not_wait_for_an_unrelated_node(self, chain, settle):
         _editor, ops = chain
         ops.add_node("T/sink", name="other")
         assert await ops.settled(2)
         ops.settle_timeout = 5
-        ops.set_inputs("slow", {"delay": 1.0})
+        with _holding() as hold:
+            ops.set_inputs("slow", {"delay": 0.06})
 
-        started = time.monotonic()
-        assert await settle(ops, "Updated.", "other") == "Updated."
-        assert time.monotonic() - started < 0.5
-        assert await ops.settled(5)
+            assert await settle(ops, "Updated.", "other") == "Updated."
+            assert ops.pending() == {
+                "slow": "Updating 'out'.",
+                "sink": "Waiting for 'slow' to finish.",
+            }
+            hold.release()
+            assert await ops.settled(5)
 
 
 class TestPendingViews:

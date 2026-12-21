@@ -11,10 +11,10 @@ pytest.importorskip("pydantic_ai")
 from panel_flowdash import MemoryAssetStore
 from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.feedback import FEEDBACK_SETTING, feedback_of
+from tests._helpers.ui.admin import _serve as _serve_admin
+from tests._helpers.ui.answer_card import _ask, _chat, _serve
 
-from .test_ui_admin import _serve as _serve_admin
-from .test_ui_answer_card import _ask, _chat, _serve, _shot
-from .util import DASHBOARD_LOAD_TIMEOUT
+from .util import DASHBOARD_LOAD_TIMEOUT, _shot
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -28,7 +28,7 @@ def test_an_answer_is_rated_flagged_wrong_with_a_note_and_taken_back(page):
     apps = []
     page.set_viewport_size({"width": 1440, "height": 900})
     _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True)
-    card = _ask(page, apps)
+    card = _ask(page)
 
     def stored():
         return list(feedback_of(store._load_any(chat.asset_id)).values())

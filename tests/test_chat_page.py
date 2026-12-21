@@ -3,10 +3,12 @@
 import pathlib
 from datetime import UTC, datetime, timedelta
 
-import panel_material_ui as pmui
+import panel as pn
 import pytest
 from panel_agents import RunState, events as ev
+from panel_agents.components import step_list as pa_step_list
 
+from panel_flowdash.agent.chrome import TOOL_LABELS
 from panel_flowdash.agent.step_text import (
     NOTICE_ACTIONS,
     NOTICES,
@@ -21,12 +23,16 @@ from panel_flowdash.agent.step_text import (
     summary_parts,
 )
 from panel_flowdash.home import DataChip
-from panel_flowdash.ui.chat_page import ChatBar, ChatOutline, ScopeChip, answers_meta
-from panel_flowdash.ui.chat_steps import AnswerChat, Notice, WhatIDid
-
-STEP_LIST_SOURCE = (
-    pathlib.Path(__file__).parents[1] / "src" / "panel_flowdash" / "ui" / "step_list.jsx"
+from panel_flowdash.ui.chat_page import (
+    ChatBar,
+    ChatInspector,
+    ChatOutline,
+    ScopeChip,
+    answers_meta,
 )
+from panel_flowdash.ui.chat_steps import AnswerChat, Notice, WhatIDid, step_data
+
+STEP_LIST_SOURCE = pathlib.Path(pa_step_list.__file__).with_suffix(".jsx")
 
 
 @pytest.fixture(autouse=True)
@@ -152,6 +158,73 @@ def test_an_undescribed_tool_falls_back_on_its_label_then_its_name():
     assert describe(_state_call("frobnicate_rows", {})).title == "Frobnicate rows"
 
 
+_STEP_ARGS = {
+    "name": "q",
+    "node": "q",
+    "source": "a.x",
+    "target": "b.y",
+    "component": "Views/kpi",
+    "command": "refresh",
+    "title": "Sales",
+    "template": "flowdash:kpis",
+    "column": "region",
+    "field": "limit",
+    "nodes": ["a", "b"],
+    "settings": {"theme": "dark"},
+}
+
+
+@pytest.mark.parametrize("status", ["failed", "denied", "stopped"])
+@pytest.mark.parametrize(
+    "tool",
+    sorted({*STEP_TEXT, *TOOL_LABELS, "frobnicate_rows"}),
+)
+def test_a_step_that_did_not_finish_says_what_it_could_not_do(tool, status):
+    call = _state_call(
+        tool, dict(_STEP_ARGS), None, "failed" if status != "stopped" else "running"
+    )
+    if status == "denied":
+        call.status = "denied"
+    label = step_data(call, live=status != "stopped")["label"]
+    first, verb, *_ = label.split()
+    assert first == "Couldn't" and not verb.endswith("ing"), label
+    assert verb == verb.lower(), label
+
+
+@pytest.mark.parametrize(
+    ("args", "label"),
+    [
+        ({"component": "Test/sql", "config": {"sql": "SELECT 1"}}, "Couldn't run the query"),
+        ({"component": "Sources/table"}, "Couldn't look at table"),
+        ({"component": "Views/kpi"}, "Couldn't draw kpi"),
+        ({"component": "Transforms/filter"}, "Couldn't shape the data with filter"),
+        ({"component": "Widgets/select"}, "Couldn't add select"),
+    ],
+    ids=["sql", "sources", "views", "transforms", "other"],
+)
+def test_a_node_that_could_not_be_added_says_what_kind_it_was(args, label):
+    call = _state_call("add_node", {"name": "q", **args}, None, "failed")
+    assert step_data(call)["label"] == label
+
+
+def test_a_host_words_what_its_step_could_not_do():
+    register_step_text(
+        {
+            "add_metric": lambda args, _result: StepText(
+                f"Used the metric {args['metric']}",
+                running=f"Reading the metric {args['metric']}",
+                failed=f"Couldn't read the metric {args['metric']}",
+            ),
+            "list_tables": StepText("Listed the tables", running="Listing the tables"),
+        }
+    )
+    metric = _state_call("add_metric", {"metric": "transactions"}, None, "failed")
+    assert step_data(metric)["label"] == "Couldn't read the metric transactions"
+    # Without its own wording the step says it from the tool's name, never from the gerund.
+    tables = _state_call("list_tables", {}, None, "failed")
+    assert step_data(tables)["label"] == "Couldn't list tables"
+
+
 def test_a_host_describes_its_own_tools():
     register_step_text(
         {
@@ -209,7 +282,7 @@ def test_a_runs_steps_fold_into_one_sentence_without_tokens_or_cost():
     (group,) = _groups(chat)
     view = group.view
     assert group._label == "Looked at turbines · drew a chart · 3.6 s"
-    assert (view.summary, view.seconds, view.status) == (
+    assert (view.summary, view.duration, view.status) == (
         "Looked at turbines · drew a chart",
         3.6,
         "success",
@@ -221,7 +294,7 @@ def test_a_runs_steps_fold_into_one_sentence_without_tokens_or_cost():
 
     view._handle_msg({"type": "toggle", "open": True})
     assert group.open and view.open
-    assert [(s["title"], s.get("detail")) for s in view.steps] == [
+    assert [(s["label"], s.get("detail")) for s in view.steps] == [
         ("Looked at turbines", "as t"),
         ("Drew capacity timeline", "as v"),
     ]
@@ -299,7 +372,7 @@ def test_a_failed_step_opens_the_steps_and_says_it_was_fixed():
     assert group.open
     assert group.view.note == "1 failed and was fixed" and group.view.status == "failed"
     failed = group.view.steps[0]
-    assert failed["title"] == "Tried to connect a to b"
+    assert failed["label"] == "Couldn't connect a to b"
     assert failed["error"].startswith("Refused: no port x.")
 
 
@@ -317,9 +390,9 @@ def test_while_running_the_steps_show_live_with_a_placeholder_for_the_answer():
     assert view.summary == "Working · step 2" and group._label.startswith("Working · step 2 · ")
     assert group.open and view.placeholder and view.status == "running"
     # The browser counts the time up from when the run started.
-    assert view.started == 0.0 and view.seconds is None
+    assert view.started == 0.0 and view.duration is None
     running = view.steps[-1]
-    assert running["title"] == "Add kpi…" and running["started"] == 0.0
+    assert running["label"] == "Add kpi…" and running["started"] == 0.0
     # Send is Stop, and a question typed meanwhile can be sent.
     widget = chat.feed._widget
     assert widget.loading and not widget.disabled_enter
@@ -334,7 +407,7 @@ def test_while_running_the_steps_show_live_with_a_placeholder_for_the_answer():
     )
     assert not view.placeholder and not group.open
     assert group._label == "Looked at turbines · drew a chart · 2.0 s"
-    assert view.started is None and view.seconds == 2.0
+    assert view.started is None and view.duration == 2.0
     assert not widget.loading and widget.placeholder == "Ask the agent…"
 
 
@@ -614,18 +687,22 @@ def test_model_host_and_user_text_render_as_text():
     group.toggle()
     # The steps and notices travel as data, which the component renders as text.
     (step,) = group.view.steps
-    assert step["title"] == _HOSTILE and step["detail"] == _HOSTILE
+    assert step["label"] == _HOSTILE and step["detail"] == _HOSTILE
     (notice,) = group.view.notices
     assert notice["title"] == notice["text"] == _HOSTILE
     (failed,) = [v for v in chat._views.values() if isinstance(v, Notice)]
     assert failed.__panel__().notices[0]["details"] == _HOSTILE
-    assert "dangerouslySetInnerHTML" not in STEP_LIST_SOURCE.read_text(encoding="utf-8")
+    assert "dangerouslySetInnerHTML" not in pa_step_list.StepList._bundle.read_text(
+        encoding="utf-8"
+    )
+    if STEP_LIST_SOURCE.exists():
+        assert "dangerouslySetInnerHTML" not in STEP_LIST_SOURCE.read_text(encoding="utf-8")
     answer = chat._messages[id(state.messages["r1-a"])].object
     _assert_inert(answer._transform_object(answer.object)["object"].replace("&amp;", "&"))
     chat.queued = _HOSTILE
     chat._sync_queue()
     _assert_inert(chat.queue_note.object)
-    bar = ChatBar(make=pmui.Button(label="Make"), title=_HOSTILE)
+    bar = ChatBar(make=pn.ui.Button(label="Make"), title=_HOSTILE)
     _assert_inert(bar.heading.object)
 
 
@@ -647,10 +724,8 @@ def test_the_bar_says_how_many_answers_and_when():
 
 
 def test_the_title_is_renamed_in_place():
-    import panel_material_ui as pmui
-
     renamed = []
-    bar = ChatBar(pmui.Button(label="Make a dashboard"), on_rename=renamed.append, title="Old")
+    bar = ChatBar(pn.ui.Button(label="Make a dashboard"), on_rename=renamed.append, title="Old")
     assert bar.rename.visible
     bar.start_rename()
     assert bar.field.visible and not bar.heading.visible and bar.field.value == "Old"
@@ -659,6 +734,18 @@ def test_the_title_is_renamed_in_place():
     assert renamed == ["New title"] and bar.heading.visible and not bar.field.visible
     bar.editable = False
     assert not bar.rename.visible
+
+
+def test_the_check_beside_the_title_field_keeps_the_new_title():
+    renamed = []
+    bar = ChatBar(pn.ui.Button(label="Make a dashboard"), on_rename=renamed.append, title="Old")
+    assert not bar.save_title.visible
+    bar.start_rename()
+    assert bar.save_title.visible
+    bar.field._process_events({"value_input": "New title"})
+    bar.save_title.clicks += 1
+    assert renamed == ["New title"] and bar.heading.visible
+    assert not bar.field.visible and not bar.save_title.visible
 
 
 def test_the_outline_lists_answers_and_reports_the_one_picked():
@@ -672,6 +759,37 @@ def test_the_outline_lists_answers_and_reports_the_one_picked():
     assert outline.__panel__().visible and outline.list.active == (1,)
     outline.list.active = (0,)
     assert picked == [{"label": "Capacity", "key": "a"}] and outline.active == 0
+
+
+def test_inspector_ignores_messages_after_close_and_bounds_resize_requests():
+    closed = []
+    inspector = ChatInspector(pn.ui.Row(), lambda: closed.append(True))
+    initial = inspector.split.sizes
+    inspector._handle_msg("close")
+    inspector._handle_msg(50)
+    assert not closed
+    assert inspector.split.sizes == initial
+
+    inspector.opened = True
+    inspector._handle_msg(True)
+    assert inspector.split.sizes == initial
+    inspector._handle_msg(-1)
+    assert inspector.split.sizes == (10, 90)
+    inspector._handle_msg(101)
+    assert inspector.split.sizes == (90, 10)
+
+
+def test_the_scope_chip_uses_the_icon_of_a_single_selection():
+    file = DataChip("file", "Report", kind="file", icon="description")
+    quote = DataChip("part", "Opening", kind="excerpt", icon="format_quote")
+    chip = ScopeChip(scope=[file])
+    assert chip.button.icon == "description"
+    chip.scope = [quote]
+    assert chip.button.icon == "format_quote"
+    chip.scope = [file, quote]
+    assert chip.button.icon == "dataset"
+    chip.scope = [DataChip("table", "Sales")]
+    assert chip.button.icon == "dataset"
 
 
 def test_the_scope_chip_adds_and_takes_out_data():

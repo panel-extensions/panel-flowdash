@@ -2,7 +2,6 @@
 
 import datetime as dt
 import json
-from dataclasses import dataclass
 from types import SimpleNamespace
 
 import numpy as np
@@ -10,9 +9,8 @@ import pandas as pd
 import panel as pn
 import param
 import pytest
-from panel.viewable import Viewer
 
-from panel_flowdash import editor as editor_module, register, util as util_module
+from panel_flowdash import editor as editor_module, util as util_module
 from panel_flowdash.agent.preview import preview_editor, sample_value
 from panel_flowdash.dataflow_engine import exception_text
 from panel_flowdash.editor import FlowDash
@@ -30,81 +28,18 @@ from panel_flowdash.value_text import (
     safe_repr,
     safe_str,
 )
+from tests._helpers.value_text import (
+    NODE,
+    Credentials,
+    SecretNode,
+    SecretSource,
+    SecretText,
+    secret_frame,
+)
 
 SECRETS = ("hunter2", "sk-secret")
 
 
-class SecretSource(param.Parameterized):
-    """Stands in for a Lumen source, whose parameters hold a connection URI and a token."""
-
-    uri = param.String(default="postgresql://u:hunter2@h/db")
-    token = param.String(default="sk-secret")
-    tables = param.Dict(default={"turbines": "SELECT 1", "farms": "SELECT 2"})
-
-
-@dataclass
-class Credentials:
-    password: str = "hunter2"
-
-
-class SecretText:
-    """An object whose own text is a secret."""
-
-    def __str__(self):
-        return "sk-secret"
-
-    __repr__ = __str__
-
-
-def secret_frame():
-    frame = pd.DataFrame({"x": [1, 2, 3], "o": [SecretSource(), SecretText(), Credentials()]})
-    frame.attrs["uri"] = "postgresql://u:hunter2@h/db"
-    return frame
-
-
-@register(
-    page=False,
-    component=True,
-    title="Secret source",
-    config=["expr"],
-    provides=[
-        {"key": "source"},
-        {"key": "sources"},
-        {"key": "nested"},
-        {"key": "text"},
-        {"key": "frame", "type": "DataFrame"},
-    ],
-)
-class SecretNode(Viewer):
-    expr = param.String(
-        default="x", metadata={"flowdash": {"widget": "code", "language": "python"}}
-    )
-
-    @param.output(param.Parameter)
-    def source(self):
-        return SecretSource(name="turbines")
-
-    @param.output(param.Parameter)
-    def sources(self):
-        return {"main": SecretSource(), "creds": [Credentials()]}
-
-    @param.output(param.Parameter)
-    def nested(self):
-        return {"a": [{"b": (SecretSource(), Credentials())}], "c": SecretText()}
-
-    @param.output(param.Parameter)
-    def text(self):
-        return SecretText()
-
-    @param.output(param.DataFrame)
-    def frame(self):
-        return secret_frame()
-
-    def __panel__(self):
-        return "secret"
-
-
-NODE = "Demo/secret"
 PORTS = ["source", "sources", "nested", "text", "frame"]
 
 
@@ -407,14 +342,14 @@ class Notifications:
 def test_a_toast_never_shows_a_password(monkeypatch, caplog):
     area = Notifications()
     monkeypatch.setattr(
-        util_module, "pn", SimpleNamespace(state=SimpleNamespace(notifications=area))
+        util_module, "pn", SimpleNamespace(state=SimpleNamespace(notifications=area), ui=pn.ui)
     )
     notify("error", f"Could not load the dashboard: {CONNECT_ERROR}")
     assert area.shown == [
         "Could not load the dashboard: cannot connect to postgresql://u:***@h/db"
     ]
     monkeypatch.setattr(
-        util_module, "pn", SimpleNamespace(state=SimpleNamespace(notifications=None))
+        util_module, "pn", SimpleNamespace(state=SimpleNamespace(notifications=None), ui=pn.ui)
     )
     notify("error", CONNECT_ERROR)
     assert "SECRET" not in caplog.text and "u:***@h" in caplog.text
@@ -426,3 +361,37 @@ def test_a_rejected_value_names_no_credential():
     message = _check_value(param.Selector(objects=["a"]), "password=hunter2")
     assert "password=***" in message
     assert "hunter2" not in message
+
+
+def test_the_csv_download_quotes_text_a_spreadsheet_would_run():
+    from panel_flowdash.ui.inspect_sheet import csv_text
+
+    frame = pd.DataFrame(
+        {
+            "=cmd()": ['=HYPERLINK("https://x.example")', "+1", "@SUM(A1)", "-2", "plain"],
+            "n": [-1, 2, 3, 4, 5],
+        }
+    )
+    rows = csv_text(frame).splitlines()
+    assert rows[0] == "'=cmd(),n"
+    assert rows[1].startswith("\"'=HYPERLINK(") and rows[1].endswith(",-1")
+    assert [r.split(",")[0] for r in rows[2:]] == ["'+1", "'@SUM(A1)", "'-2", "plain"]
+
+
+def test_the_csv_download_quotes_formulas_in_categories_arrow_strings_and_column_levels():
+    pa = pytest.importorskip("pyarrow")
+    from panel_flowdash.ui.inspect_sheet import csv_text
+
+    frame = pd.DataFrame(
+        {
+            "c": pd.Categorical(["=HYPERLINK(1)", "+1+1", "ok"]),
+            "s": pd.Series(["=CMD()", "-2+3", "ok"], dtype=pd.ArrowDtype(pa.string())),
+            "l": pd.Series(["@A1", None, "ok"], dtype=pd.ArrowDtype(pa.large_string())),
+            "t": pd.Series(["=1", "x", "ok"], dtype="string"),
+        }
+    )
+    rows = csv_text(frame).splitlines()
+    assert rows[1:] == ["'=HYPERLINK(1),'=CMD(),'@A1,'=1", "'+1+1,'-2+3,,x", "ok,ok,ok,ok"]
+
+    nested = pd.DataFrame([[1]], columns=pd.MultiIndex.from_tuples([("=cmd()", "+sub")]))
+    assert csv_text(nested).splitlines()[:2] == ["'=cmd()", "'+sub"]

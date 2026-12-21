@@ -1,0 +1,3 @@
+:host { flex: none; }
+.fd-code-number { padding: 12px 12px 4px; font-size: var(--fd-title-lg, 1.75rem); line-height: var(--fd-title-lg-line, 36px); font-weight: 600;
+  font-variant-numeric: tabular-nums; color: var(--mui-palette-text-primary); }

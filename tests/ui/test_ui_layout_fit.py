@@ -69,25 +69,31 @@ def test_layout_tab_keeps_a_kpi_beside_the_heading_in_a_narrow_grid(page, width)
     serve_component(page, editor)
     page.get_by_role("button", name="Layout").click()
     wait_until(lambda: editor.mode == "dashboard", page, timeout=8000)
-    expect(page.get_by_text("Arrange for")).to_be_visible()
+    expect(page.get_by_role("group", name="Screen size being arranged")).to_be_visible()
     assert editor._tile_grid.preview_band == "md"
 
     grid, _heading, kpi = _assert_side_by_side(page, editor, heading_id, kpi_id)
-    # The grid is narrower than Desktop, so a quarter of it is less than the KPI's 300px.
-    assert grid["width"] < 1200
-    assert kpi["width"] >= 300 - 21
+    # The KPI keeps its minimum width in the emulated layout, then scales with the grid.
+    scale = grid["width"] / page.locator(".muuri-grid").evaluate("el => el.offsetWidth")
+    assert 0 < scale < 1
+    assert kpi["width"] / scale >= 300 - editor._tile_grid.gap - 1
     assert tile_entry(editor, heading_id)["width"] == 75.0
     assert tile_entry(editor, kpi_id)["width"] == 25.0
     assert not editor.dirty
 
 
-def test_split_tab_reflows_for_the_pane_width(page):
+def test_split_scales_desktop_and_reflows_only_in_preview(page):
     editor, (heading_id, kpi_id) = _editor()
     page.set_viewport_size({"width": 1440, "height": 900})
     serve_component(page, editor)
-    page.get_by_role("button", name="Split").click()
-    wait_until(lambda: editor.mode == "split", page, timeout=8000)
-    assert editor._tile_grid.preview_band is None
+    page.get_by_role("button", name="Layout").click()
+    wait_until(lambda: editor.mode == "dashboard", page, timeout=8000)
+    page.get_by_role("button", name="Show the dataflow beside").click()
+    wait_until(lambda: editor._is_split, page, timeout=8000)
+    expect(page.locator(".gutter")).to_be_visible()
+    _assert_side_by_side(page, editor, heading_id, kpi_id)
+    page.get_by_role("button", name="Preview the dashboard").click()
+    wait_until(lambda: editor._tile_grid.preview_band is None, page)
 
     # The pane is too narrow for the KPI's 300px beside the heading, so the
     # generated layout puts each on a line of its own, as the dashboard would.
@@ -106,7 +112,8 @@ def test_split_tab_reflows_for_the_pane_width(page):
         assert box["x"] + box["width"] <= grid["x"] + grid["width"] + 0.5
         assert box["width"] > grid["width"] * 0.9
         # Nothing in the tile is cut off at its edge.
-        assert tile.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+        frame = tile.locator(".flowdash-tile")
+        assert frame.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
     assert tile_entry(editor, heading_id)["width"] == 75.0
     assert tile_entry(editor, kpi_id)["width"] == 25.0
     assert editor._tile_grid.responsive_layouts == {}

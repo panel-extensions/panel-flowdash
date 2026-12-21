@@ -8,10 +8,12 @@ import pprint
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 
+from panel_flowdash.ui.column_types import column_icon_html
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tile import status_chip_sx
+from panel_flowdash.ui.tokens import m
 from panel_flowdash.value_text import is_plain, object_label, safe_frame
 
 if t.TYPE_CHECKING:
@@ -25,36 +27,7 @@ MAX_COLUMNS = 8
 MAX_COLUMN_CHIPS = 12
 # Rows copied by "Copy as Python"; a literal of a large frame is not useful code.
 MAX_COPY_ROWS = 50
-# Below this width the sheet covers the page, so the workspace keeps its width.
-_WIDE = 900
 
-_RESERVE_CSS = f"""
-@media (min-width: {_WIDE}px) {{
-  :host(.flowdash-inspecting) {{ padding-right: {SHEET_WIDTH}px; }}
-}}
-"""
-
-_TABLE_CSS = """
-:host { overflow-x: auto; }
-table {
-  border: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
-  border-collapse: separate;
-  border-radius: 8px;
-  border-spacing: 0;
-  font-size: 0.8125rem;
-  width: 100%;
-}
-th, td {
-  border: none;
-  border-bottom: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
-  padding: 6px 10px;
-  text-align: left;
-  white-space: nowrap;
-}
-tr:last-child td { border-bottom: none; }
-th { font-weight: 500; text-transform: none; }
-td.flowdash-num, th.flowdash-num { text-align: right; font-variant-numeric: tabular-nums; }
-"""
 
 _CHIP_SX = {
     "bgcolor": "action.hover",
@@ -70,9 +43,9 @@ _CHIP_SX = {
 _STATUS_COLORS = {"Computed": "success", "Failed": "error", "No value yet": "info"}
 
 
-def make_inspect_sheet() -> pmui.Drawer:
+def make_inspect_sheet() -> pn.ui.Drawer:
     """Create the persistent right sheet: beside the tiles on wide screens, full screen on phones."""
-    return pmui.Drawer(
+    return pn.ui.Drawer(
         anchor="right",
         variant="persistent",
         open=False,
@@ -83,8 +56,8 @@ def make_inspect_sheet() -> pmui.Drawer:
             "boxSizing": "border-box",
             "p": 2,
             "width": {"xs": "100%", "sm": SHEET_WIDTH},
-            # Below the page's app bar, whose actions stay in reach, e.g. Edit, which
-            # closes it, and above the page's drawers.
+            # Below the page's app bar, whose actions stay in reach, e.g. Edit, and
+            # above the page's drawers.
             "top": "var(--fd-header-height, 0px)",
             "height": "calc(100% - var(--fd-header-height, 0px))",
             "zIndex": 1202,
@@ -94,8 +67,10 @@ def make_inspect_sheet() -> pmui.Drawer:
 
 def reserve_space(layout: pn.layout.ListLike, sheet_open: bool):
     """Pad *layout* by the sheet's width on wide screens, so no tile sits under the sheet."""
-    if _RESERVE_CSS not in layout.stylesheets:
-        layout.stylesheets = [*layout.stylesheets, _RESERVE_CSS]
+    reserve = stylesheet("inspect-reserve")
+    if reserve not in layout.stylesheets:
+        layout.styles = {**layout.styles, "--fd-inspect-sheet-width": f"{SHEET_WIDTH}px"}
+        layout.stylesheets = [*layout.stylesheets, reserve]
     classes = [c for c in layout.css_classes if c != "flowdash-inspecting"]
     layout.css_classes = [*classes, "flowdash-inspecting"] if sheet_open else classes
 
@@ -104,13 +79,13 @@ def sheet_header(
     title: str, on_close: Callable[[], None], caption: str = "Inspect data"
 ) -> pn.Row:
     """Title the sheet with what is inspected, and offer to close it."""
-    close = pmui.IconButton(
+    close = pn.ui.IconButton(
         icon="close", description="Close inspector", size="small", margin=0, align="start"
     )
     close.on_click(lambda _event: on_close())
     return pn.Row(
         pn.Column(
-            pmui.Typography(caption, variant="caption", margin=0, sx={"color": "text.secondary"}),
+            text_typography(caption, variant="caption", margin=0, sx={"color": "text.secondary"}),
             text_typography(title, variant="h6", margin=0),
             margin=0,
             sizing_mode="stretch_width",
@@ -179,11 +154,11 @@ def facts(rows: list[tuple[str, str | None]]) -> pn.Column:
     return pn.Column(
         *(
             pn.Row(
-                pmui.Typography(
+                text_typography(
                     label, variant="body2", width=110, margin=0, sx={"color": "text.secondary"}
                 ),
                 text_typography(text, variant="body2", margin=0, sizing_mode="stretch_width"),
-                margin=(0, 0, 6, 0),
+                margin=m(b=3),
                 sizing_mode="stretch_width",
             )
             for label, text in rows
@@ -195,9 +170,9 @@ def facts(rows: list[tuple[str, str | None]]) -> pn.Column:
     )
 
 
-def heading(text: str) -> pmui.Typography:
+def heading(text: str) -> pn.ui.Typography:
     """Return a section heading for the sheet."""
-    return pmui.Typography(text, variant="subtitle2", margin=(16, 0, 8, 0), sx={"fontWeight": 500})
+    return text_typography(text, variant="subtitle2", margin=(16, 0, 8, 0), sx={"fontWeight": 500})
 
 
 def _cell(value: t.Any) -> str:
@@ -269,25 +244,53 @@ def python_literal(frame) -> str:
     return f"import pandas as pd\n\n{note}df = pd.DataFrame({source})\n"
 
 
+def _spreadsheet_text(value: t.Any) -> t.Any:
+    # A spreadsheet runs a cell that starts like a formula, and the data may
+    # come from anyone, so such text is quoted as the audit log's export does.
+    if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
+        return "'" + value
+    return value
+
+
+def csv_text(frame: t.Any) -> str:
+    """Return *frame* as CSV a spreadsheet opens without running any of its text."""
+    import pandas as pd
+
+    safe = safe_frame(frame).copy()
+    safe.columns = safe.columns.map(
+        lambda c: (
+            tuple(map(_spreadsheet_text, c)) if isinstance(c, tuple) else _spreadsheet_text(c)
+        )
+    )
+    for i in range(safe.shape[1]):
+        column = safe.iloc[:, i]
+        dtype = column.dtype
+        # Arrow strings and categories hold text too, under dtypes that aren't object.
+        if isinstance(dtype, pd.CategoricalDtype) or pd.api.types.is_string_dtype(dtype):
+            safe.isetitem(i, column.astype(object).map(_spreadsheet_text))
+    return safe.to_csv(index=False)
+
+
 def dataframe_preview(frame, filename: str) -> pn.Column:
     """Columns with their dtypes, the first rows and export actions; never the whole frame."""
     chips = [
-        pmui.Typography(
-            f"{escape_markdown(column)} <span style='opacity: 0.7'>"
-            f"{escape_markdown(short_dtype(frame[column]))}</span>",
+        pn.ui.Typography(
+            f"{column_icon_html(frame[column])}{escape_markdown(column)} "
+            f"<span style='opacity: 0.7'>{escape_markdown(short_dtype(frame[column]))}</span>",
             variant="caption",
-            margin=(0, 6, 6, 0),
+            margin=m(r=2, b=2),
             sx=_CHIP_SX,
+            stylesheets=[stylesheet("column-icon")],
         )
         for column in list(frame.columns)[:MAX_COLUMN_CHIPS]
     ]
     hidden = len(frame.columns) - MAX_COLUMN_CHIPS
     if hidden > 0:
         chips.append(
-            pmui.Typography(
+            pn.ui.Typography(
                 f"+{hidden} more",
                 variant="caption",
-                margin=(0, 6, 6, 0),
+                margin=m(r=2, b=2),
                 sx={**_CHIP_SX, "bgcolor": "transparent"},
             )
         )
@@ -295,8 +298,8 @@ def dataframe_preview(frame, filename: str) -> pn.Column:
     shown = f"First {_count(len(head), 'row')}"
     if len(frame.columns) > MAX_COLUMNS:
         shown += f" and {MAX_COLUMNS} of {len(frame.columns)} columns"
-    download = pmui.FileDownload(
-        callback=lambda: io.StringIO(safe_frame(frame).to_csv(index=False)),
+    download = pn.ui.FileDownload(
+        callback=lambda: io.StringIO(csv_text(frame)),
         filename=f"{filename}.csv",
         label="Download CSV",
         icon="download",
@@ -304,7 +307,7 @@ def dataframe_preview(frame, filename: str) -> pn.Column:
         variant="outlined",
         margin=(0, 8, 0, 0),
     )
-    copy = pmui.Button(
+    copy = pn.ui.Button(
         label="Copy as Python",
         icon="content_copy",
         size="small",
@@ -318,14 +321,14 @@ def dataframe_preview(frame, filename: str) -> pn.Column:
         heading("Columns"),
         pn.FlexBox(*chips, margin=0, sizing_mode="stretch_width"),
         heading("First rows"),
-        pn.pane.HTML(
+        AssetHTML(
             _rows_html(head),
             css_classes=["flowdash-inspect-rows"],
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[_TABLE_CSS],
+            stylesheets=[AssetSheet("inspect-table")],
         ),
-        pmui.Typography(
+        text_typography(
             shown, variant="caption", margin=(4, 0, 12, 0), sx={"color": "text.secondary"}
         ),
         pn.Row(download, copy, margin=0),
@@ -342,7 +345,7 @@ def output_section(
     extra: Viewable | None = None,
 ) -> pn.Column:
     """Describe one output: its status, facts about it and a preview of the value."""
-    chip = pmui.Typography(
+    chip = text_typography(
         status, variant="caption", margin=(0, 0, 12, 0), sx=status_chip_sx(_STATUS_COLORS[status])
     )
     objects: list[Viewable] = [pn.Row(chip, margin=0), facts(rows)]

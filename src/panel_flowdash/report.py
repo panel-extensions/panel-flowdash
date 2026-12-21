@@ -30,19 +30,27 @@ import copy
 import datetime as dt
 import decimal
 import fractions
+import itertools
 import logging
+import math
 import re
 import typing as t
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 
+from panel_flowdash.auto_layout import pack_rows
 from panel_flowdash.groups import GroupError, check_group_id
+from panel_flowdash.port_types import conversion, convert_value, table_conversion
 from panel_flowdash.text_fill import (
+    _KEY,
     UNAVAILABLE,
     Filled,
     Missing,
     Unavailable,
+    _cell,
     _frame,
+    _nw_frame,
+    _queryable,
     placeholder_pattern,
     prepare,
     resolve,
@@ -339,6 +347,55 @@ def set_title(report: Mapping | None, title: str | None) -> dict[str, t.Any]:
     return updated
 
 
+_ATX_HEADING = re.compile(r"^(#{1,3})\s+(.+?)\s*#*\s*$")
+_CODE_FENCE = re.compile(r"^\s*(```|~~~)")
+
+
+def blocks_from_markdown(text: str) -> list[dict[str, t.Any]]:
+    """Turn assistant Markdown *text* into ordinary report blocks.
+
+    Plain prose becomes a single ``text`` block with no heading. Only explicit
+    ATX headings (``#``, ``##``, ``###``) outside fenced code blocks become
+    ``heading`` blocks, splitting the surrounding prose into ``text`` blocks.
+    Empty or whitespace-only text returns an empty list.
+    """
+    if not isinstance(text, str) or not text.strip():
+        return []
+    blocks: list[dict[str, t.Any]] = []
+    prose: list[str] = []
+    fence: str | None = None
+
+    def flush():
+        chunk = "\n".join(prose).strip()
+        prose.clear()
+        if chunk:
+            blocks.append({"text": chunk})
+
+    for line in text.splitlines():
+        fence_match = _CODE_FENCE.match(line)
+        if fence_match:
+            marker = fence_match.group(1)
+            if fence is None:
+                fence = marker
+            elif marker == fence:
+                fence = None
+            prose.append(line)
+            continue
+        if fence is None and (match := _ATX_HEADING.match(line)):
+            title = match.group(2).strip()
+            if title:
+                flush()
+                level = len(match.group(1))
+                block: dict[str, t.Any] = {"heading": title}
+                if level != 1:
+                    block["level"] = level
+                blocks.append(block)
+                continue
+        prose.append(line)
+    flush()
+    return blocks
+
+
 # --------------------------------------------------------------------------
 # Reading a report from an editor
 # --------------------------------------------------------------------------
@@ -450,6 +507,94 @@ def shows_table(editor: FlowDash, item: dict, block: Mapping) -> bool:
     # A chart on an untyped output, e.g. a HoloViews image, is shown as the view draws it.
     state = editor.graph.get_state(item["instance_id"])
     return describe_object(getattr(state, spec.outputs[0].name, None)) is None
+
+
+@dataclass(frozen=True)
+class CompactGroup:
+    """Declared width constraints for a group of report tiles, excluding gaps."""
+
+    index: int
+    minimum: int
+    maximum: int
+
+
+def compact_groups(
+    editor: FlowDash, report: ResolvedReport, *, static: bool = False
+) -> dict[str, CompactGroup]:
+    """Group consecutive width-limited rows within each run of nodes, group or turn."""
+    if not editor.settings.compact_rows:
+        return {}
+    items = {
+        item["instance_id"]: (item, view)
+        for item, view in zip(editor._tile_items, editor._tile_objects, strict=True)
+    }
+    layout = {entry["instance_id"]: entry for entry in editor.layout}
+    groups = {}
+    seen = set()
+
+    def add(nodes):
+        entries = []
+        limits = {}
+        for iid, block in nodes.items():
+            if iid in seen or iid not in items:
+                continue
+            seen.add(iid)
+            item, view = items[iid]
+            entry = layout.get(iid, {"instance_id": iid})
+            entries.append(entry)
+            box = editor._tile_box(item)
+            minimum = max(100, box.min_size.get("width", 0))
+            if "max_width" in entry:
+                cap = entry["max_width"]
+                if isinstance(cap, (int, float)) and 0 < cap < math.inf:
+                    limits[iid] = (minimum, cap)
+            elif editor._has_natural_width(item, view) and not shows_table(editor, item, block):
+                # Static HTML has no live pane to measure. Use its declared width,
+                # falling back to the component's hints or the HTML card basis.
+                width = (
+                    view.width
+                    or view.max_width
+                    or box.default_size.get("width")
+                    or box.max_size.get("width")
+                )
+                if static and not width and box.kind == "text":
+                    # Only short, single-line text is likely to fit in a card.
+                    config = item.get("config") or {}
+                    lines = (str(config.get(key, "")) for key in ("text", "subtitle"))
+                    if item["component_id"] == "Text/Divider" or any(
+                        len(line) > 100 or "\n" in line for line in lines
+                    ):
+                        continue
+                width = width or 160
+                width = min(width, box.max_size.get("width", width))
+                limits[iid] = (max(minimum, width), None)
+
+        rows = [[entry["instance_id"] for entry, _ in row] for row in pack_rows(entries)]
+        for capped, run in itertools.groupby(rows, key=lambda row: all(i in limits for i in row)):
+            if not capped:
+                continue
+            ids = [iid for row in run for iid in row]
+            bounds = [limits[iid] for iid in ids]
+            natural = max((w for w, cap in bounds if cap is None), default=math.inf)
+            ceiling = min((cap for _, cap in bounds if cap is not None), default=math.inf)
+            cap = min(natural, ceiling)
+            group = CompactGroup(len(groups), min(cap, max(w for w, _ in bounds)), cap)
+            groups.update(dict.fromkeys(ids, group))
+
+    nodes = {}
+    for block in report.blocks:
+        kind = block_kind(block)
+        if nodes and (kind != "node" or block.get("page_break")):
+            add(nodes)
+            nodes = {}
+        if kind == "node":
+            nodes.setdefault(block["node"], block)
+        elif kind == "group":
+            add(dict.fromkeys(group_members(editor, block["group"]), block))
+        elif kind == "turn":
+            add(dict.fromkeys(turn_outputs(editor, block["turn"]), block))
+    add(nodes)
+    return groups
 
 
 def report_blocks(editor: FlowDash) -> ResolvedReport:
@@ -674,7 +819,32 @@ def output_value(
     if resolved in output_failures(editor, instance_id):
         return failed
     state = editor.graph.get_state(instance_id)
-    return getattr(state, resolved, None) if state is not None else None
+    value = getattr(state, resolved, None) if state is not None else None
+    node = editor._component_instances.get(instance_id)
+    try:
+        value = spec.read_output(port, value, node)
+    except ValueError:
+        return failed
+    return _as_number(spec, resolved, value, node) if spec.output_form(port) is None else value
+
+
+def _as_number(spec: t.Any, port: str, value: t.Any, node: t.Any) -> t.Any:
+    """Return an output that is no table but converts to a number, e.g. a query's lazy result of one row of one number, as that number.
+
+    A table output stays a table, so ``{{ node.rows.total }}`` keeps reading
+    its column. Any other value, and one that does not fit, is returned as
+    it is.
+    """
+    output = next((p for p in spec.outputs if p.name == port), None)
+    if output is None or value is None or _plain(value) or not table_conversion(output.type):
+        return value
+    chain = conversion(output.type, "Number")
+    if not chain:
+        return value
+    try:
+        return convert_value(value, chain, node)
+    except Exception:
+        return value
 
 
 def _node_ids(editor: FlowDash) -> dict[str, str]:
@@ -691,8 +861,10 @@ def _prepare(editor: FlowDash | None, text: str, problems: list[str] | None = No
     )
 
 
-def render_report_text(editor: FlowDash, text: str, value_class: str | None = None) -> str:
+def render_report_text(editor: FlowDash | None, text: str, value_class: str | None = None) -> str:
     """Render a text block as HTML, filling its ``{{ node.port }}`` placeholders from current outputs.
+
+    Without *editor* every placeholder is left empty, e.g. while its report loads.
 
     Placeholders are filled as the Markdown component fills its own: after
     the Markdown is parsed, so a value is literal text, and never in a link or
@@ -714,7 +886,9 @@ def fill_report_text(editor: FlowDash, text: str) -> str:
     from panel_flowdash.ui.text import escape_markdown
 
     filled = _prepare(editor, text)
-    return fill_placeholders(filled.template, filled.pattern, filled.fill, escape_markdown)
+    return fill_placeholders(
+        filled.template, filled.pattern, filled.fill, escape_markdown, markdown=True
+    )
 
 
 def text_problems(editor: FlowDash | None, text: str) -> list[str]:
@@ -844,6 +1018,297 @@ def placeholder_refs(text: str) -> Iterable[tuple[str, str]]:
             yield name, port
 
 
+# Columns of one table Insert value offers at most, and characters of a value's preview.
+_MAX_VALUE_COLUMNS = 8
+_PREVIEW_LENGTH = 40
+
+
+def _own_title(item: Mapping) -> str | None:
+    """Return the label or title a node was given, None if it goes by its component's title."""
+    config = item.get("config") or {}
+    for key in ("label", "title"):
+        value = config.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def _shorten(text: str, limit: int = _PREVIEW_LENGTH) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def _plural(count: int, noun: str) -> str:
+    return f"{count:,} {noun}{'' if count == 1 else 's'}"
+
+
+def _kpi_formats(editor: FlowDash) -> dict[tuple[str, str], str]:
+    """Return the number format of the KPI each output feeds, keyed by ``(instance id, port)``."""
+    from panel_flowdash.widgets import KPI
+
+    formats: dict[tuple[str, str], str] = {}
+    for edge in editor._dataflow_graph.edges:
+        if edge.get("target_port") != "value":
+            continue
+        kpi = editor._component_instances.get(edge["target"])
+        spec = getattr(kpi, "format", None) if isinstance(kpi, KPI) else None
+        if isinstance(spec, str) and spec.strip():
+            formats.setdefault((edge["source"], edge["source_port"]), spec.strip())
+    return formats
+
+
+def _report_order(editor: FlowDash) -> list[str]:
+    """Return the nodes the report shows or quotes, each followed by the nodes feeding it, then its filters."""
+    ids = _node_ids(editor)
+    sources: dict[str, list[str]] = {}
+    for edge in editor._dataflow_graph.edges:
+        sources.setdefault(edge["target"], []).append(edge["source"])
+    resolved = report_blocks(editor)
+    order: dict[str, None] = {}
+    for block in resolved.blocks:
+        kind = block_kind(block)
+        if kind == "node":
+            shown = [block["node"]]
+        elif kind == "group":
+            shown = group_members(editor, block["group"])
+        elif kind == "turn":
+            shown = turn_outputs(editor, block["turn"])
+        elif kind == "text":
+            shown = [ids[name] for name, _port in placeholder_refs(block["text"]) if name in ids]
+        else:
+            shown = []
+        for iid in shown:
+            order[iid] = None
+            order.update(dict.fromkeys(sources.get(iid, ())))
+    order.update(dict.fromkeys(resolved.filters))
+    return list(order)
+
+
+def _quotable(column: t.Any) -> bool:
+    """Return whether a placeholder can name a column: only a plain text name of word characters and dashes.
+
+    A ``str`` subclass is not plain text, since its own formatting would
+    write the examples that name it.
+    """
+    return type(_unwrap(column)) is str and _KEY.fullmatch(column) is not None
+
+
+@dataclass(frozen=True)
+class TableSample:
+    """The first rows of a table and the column labels placeholders can name in it."""
+
+    #: The columns a placeholder can name, in the table's order.
+    quotable: list[str]
+    #: The other column labels, as the table has them.
+    others: list[t.Any]
+    #: How many rows the table has, None when that is unknown.
+    rows: int | None
+    #: The first rows, each holding the first quotable columns by label.
+    head: list[dict[str, t.Any]]
+    #: Whether the table was seen to hold more rows than :attr:`head`, even when :attr:`rows` is unknown.
+    more: bool = False
+
+
+def sample_table(value: t.Any, *, rows: int, columns: int) -> TableSample | None:
+    """Return the first *rows* rows of a table and what placeholders can name in it, None if it is no table.
+
+    Column labels stay as the table has them: only a text name of word
+    characters and dashes is quotable, so a column labelled ``1`` is listed
+    among the others and never looked up by its text. The rows hold the
+    first *columns* quotable columns. A lazy table is asked for those
+    columns and one row more than *rows*, so its row count is known only
+    when it reports its shape or has no more rows than that, and whether it
+    has more is known only when that extra row came back. A lazy table with
+    no quotable column is not read at all.
+    """
+    from panel_flowdash.queryable import queryable_frame
+
+    if _frame(value) or _nw_frame(value):
+        labels = list(value.columns)
+        quotable = [c for c in labels if _quotable(c)]
+        shown = quotable[:columns]
+        head = []
+        for i in range(min(rows, len(value))):
+            if _frame(value):
+                row = dict(zip(value.columns, value.iloc[i], strict=False))
+                head.append({c: row[c] for c in shown})
+            else:
+                head.append({c: value[c][i] for c in shown})
+        others = [c for c in labels if not _quotable(c)]
+        return TableSample(quotable, others, len(value), head, len(value) > rows)
+    q = _queryable(value)
+    if q is None:
+        return None
+    schema = q.schema()
+    labels = list(schema)
+    quotable = [c for c in labels if _quotable(c)]
+    others = [c for c in labels if not _quotable(c)]
+    shown = quotable[:columns]
+    shape = getattr(value, "shape", None)
+    known = (
+        shape[0]
+        if isinstance(shape, tuple) and len(shape) == 2 and isinstance(shape[0], int)
+        else None
+    )
+    if not shown:
+        more = known is not None and known > rows
+        return TableSample(quotable, others, known, [], more)
+    df = queryable_frame(q, columns=shown, limit=rows + 1, schema=schema)
+    count = known if known is not None else (len(df) if len(df) <= rows else None)
+    present = [c for c in shown if c in df.columns]
+    head = [{c: df[c][i] for c in present} for i in range(min(rows, len(df)))]
+    return TableSample(quotable, others, count, head, len(df) > rows or (count or 0) > rows)
+
+
+def _table_cells(
+    value: t.Any, lazy: bool = True
+) -> tuple[list[str], int | None, dict[str, t.Any]] | None:
+    """Return a table's quotable columns, its row count (None if unknown) and its first row, None if it is no table.
+
+    A lazy table is asked for two rows only, so its count is known only when
+    it has fewer; with ``lazy`` false it is not queried and offers nothing.
+    """
+    if not lazy and not (_frame(value) or _nw_frame(value)) and _queryable(value) is not None:
+        return [], None, {}
+    sample = sample_table(value, rows=1, columns=_MAX_VALUE_COLUMNS)
+    if sample is None:
+        return None
+    first = {c: _cell(cell) for c, cell in sample.head[0].items()} if sample.head else {}
+    return sample.quotable, sample.rows, first
+
+
+def _choices_of(
+    editor: FlowDash,
+    item: dict,
+    name: str,
+    ids: t.Mapping[str, str],
+    formats: Mapping,
+    lazy: bool = True,
+) -> list[dict[str, t.Any]]:
+    """Return what Insert value offers for one node, before it is labelled."""
+    spec = editor._component_specs.get(item["component_id"])
+    if spec is None:
+        return []
+    found: list[dict[str, t.Any]] = []
+    for port in spec.outputs:
+        try:
+            value = output_value(editor, name, port.name, ids, UNAVAILABLE)
+            if value is None or isinstance(value, Unavailable):
+                continue
+            table = _table_cells(value, lazy)
+        except Exception:
+            logger.debug("Insert value could not read %s.%s", name, port.name, exc_info=True)
+            continue
+        if table is not None:
+            _columns, rows, first = table
+            if not first:
+                continue
+            where = "first row" if rows is None else f"first of {_plural(rows, 'row')}"
+            for column, cell in list(first.items())[:_MAX_VALUE_COLUMNS]:
+                if cell is None or not _plain(cell):
+                    continue
+                text = placeholder_text(cell)
+                found.append(
+                    {
+                        "port": port.name,
+                        "column": column,
+                        "ref": f"{name}.{port.name}.{column}",
+                        "preview": text if rows == 1 else f"{text} · {where}",
+                        "more": rows != 1,
+                    }
+                )
+            continue
+        value = _unwrap(value)
+        if not _plain(value):
+            continue
+        if type(value) is dict:
+            # A record, e.g. a selection by field: each of its single values reads well alone.
+            for key, field_value in list(value.items())[:_MAX_VALUE_COLUMNS]:
+                field_value = _unwrap(field_value)
+                if not isinstance(key, str) or not _KEY.fullmatch(key) or field_value is None:
+                    continue
+                if type(field_value) is dict:
+                    continue
+                found.append(
+                    {
+                        "port": port.name,
+                        "column": key,
+                        "ref": f"{name}.{port.name}.{key}",
+                        "preview": placeholder_text(field_value) or "empty",
+                        "more": False,
+                    }
+                )
+            continue
+        fmt = formats.get((item["instance_id"], port.name), "")
+        text = placeholder_text(value, fmt)
+        found.append(
+            {
+                "port": port.name,
+                "column": None,
+                "ref": f"{name}.{port.name}" + (f":{fmt}" if fmt else ""),
+                "preview": text or "empty",
+                "more": False,
+            }
+        )
+    return found
+
+
+def value_choices(editor: FlowDash) -> list[dict[str, t.Any]]:
+    """Return the values a report's text can quote, as its Insert value menu lists them.
+
+    Each is a dict with the ``label`` the menu shows (the node's name, and
+    the port and column when the node has several), its ``secondary`` text
+    (the node's own title and a preview of the value as the report writes
+    it), the ``ref`` a placeholder reads and whether it goes under ``more``.
+    Single values come first: numbers, text, dates, a control's selection,
+    the entries of a mapping and the cells of a one-row table. The first
+    row's cells of a longer table are under ``more``, and a value no
+    placeholder can write out, such as a source, a chart or a whole table,
+    is left out.
+    Nodes the report shows or quotes, and the nodes feeding them, come first,
+    in the report's order; the number a KPI shows is quoted in its format.
+    Lazy tables are queried only for those nodes, so opening the menu costs
+    no query per node of a large dashboard.
+    """
+    from panel_flowdash.agent.yaml_format import node_names
+
+    names = node_names(editor._tile_items)
+    ids = {name: iid for iid, name in names.items()}
+    items = {item["instance_id"]: item for item in editor._tile_items}
+    formats = _kpi_formats(editor)
+    shown = _report_order(editor)
+    order = list(dict.fromkeys([*shown, *items]))
+    queried = set(shown)
+    main: list[dict[str, t.Any]] = []
+    more: list[dict[str, t.Any]] = []
+    seen: set[str] = set()
+    for iid in order:
+        item = items.get(iid)
+        if item is None or "placeholder" in item or editor._node_restricted(iid):
+            continue
+        found = _choices_of(editor, item, names[iid], ids, formats, iid in queried)
+        ports = {entry["port"] for entry in found}
+        title = _own_title(item)
+        for entry in found:
+            if entry["ref"] in seen:
+                continue
+            seen.add(entry["ref"])
+            label = names[iid]
+            if len(ports) > 1:
+                label += f".{entry['port']}"
+            if entry["column"] is not None:
+                label += f" · {entry['column']}"
+            preview = _shorten(entry["preview"])
+            choice = {
+                "label": label,
+                "secondary": f"{title} · {preview}" if title else preview,
+                "ref": entry["ref"],
+                "more": entry["more"],
+            }
+            (more if entry["more"] else main).append(choice)
+    return main + more
+
+
 __all__ = [
     "BLOCK_KEYS",
     "BLOCK_KINDS",
@@ -872,6 +1337,7 @@ __all__ = [
     "text_problems",
     "turn_outputs",
     "update_block",
+    "value_choices",
     "value_problems",
     "without_nodes",
 ]

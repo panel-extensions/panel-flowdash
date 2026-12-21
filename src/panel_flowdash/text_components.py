@@ -1,4 +1,4 @@
-"""Built-in text components: Markdown, rich text notes, headings and dividers."""
+"""Built-in text components: Markdown, Markdown notes, headings and dividers."""
 
 from __future__ import annotations
 
@@ -15,14 +15,15 @@ from collections.abc import Collection, Mapping
 from html.parser import HTMLParser
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
 from panel_flowdash.registry import register
 from panel_flowdash.text_fill import UNAVAILABLE, Filled, Missing, names_pattern, prepare
+from panel_flowdash.ui.compiled import stylesheet
 from panel_flowdash.ui.node_card import summarize_value
 from panel_flowdash.ui.text import escape_markdown, markdown_renderer, text_typography
+from panel_flowdash.ui.text_editor import TextEditor
 from panel_flowdash.util import is_failure
 from panel_flowdash.value_text import is_plain, safe_str
 
@@ -182,14 +183,46 @@ def fill_placeholders(
     pattern: re.Pattern,
     fill: t.Callable[[re.Match], str],
     escape: t.Callable[[str], str] = str,
+    *,
+    markdown: bool = False,
 ) -> str:
-    """Replace each match of *pattern* in *template* by ``escape(fill(match))``, within the length budget."""
+    """Replace each match of *pattern* in *template* by ``escape(fill(match))``, within the length budget.
+
+    With *markdown*, *template* is Markdown and a placeholder in a link or
+    image URL is dropped rather than filled, as :func:`markdown_with_placeholders`
+    does, so an exported document never sends upstream data to another site.
+    """
     budget = _Budget()
+    template = template or ""
+    dropped = _in_urls(template, pattern) if markdown else set()
+    index = itertools.count()
 
     def replace(match: re.Match) -> str:
+        if next(index) in dropped:
+            return ""
         return escape(budget.take(fill(match)))
 
-    return pattern.sub(replace, template or "")
+    return pattern.sub(replace, template)
+
+
+def _in_urls(template: str, pattern: re.Pattern) -> set[int]:
+    """Return the indices of the matches of *pattern* that Markdown reads as part of a URL."""
+    nonce = secrets.token_hex(4)
+    index = itertools.count()
+    marked = pattern.sub(lambda _m: f"fdph{nonce}n{next(index)}e", template)
+    marker = re.compile(f"fdph{nonce}n(\\d+)e")
+    found: set[int] = set()
+
+    def walk(tokens):
+        for token in tokens:
+            for name, attr in (token.attrs or {}).items():
+                if name not in ("alt", "title") and isinstance(attr, str):
+                    found.update(int(i) for i in marker.findall(attr))
+            if token.children:
+                walk(token.children)
+
+    walk(_MARKDOWN.parse(marked))
+    return found
 
 
 def fill_text(
@@ -197,16 +230,21 @@ def fill_text(
     tables: t.Mapping[str, t.Any],
     escape: t.Callable[[str], str] = str,
     problems: list[str] | None = None,
+    *,
+    markdown: bool = False,
 ) -> str:
     """Return *template* with its placeholders filled from the values and tables named in *tables*.
 
     Its blocks are repeated first (see :mod:`panel_flowdash.text_fill`), then
     each placeholder is replaced by its value passed through *escape*, once:
     a value is never read as a placeholder. Problems, such as a column a
-    table does not have, are added to *problems*.
+    table does not have, are added to *problems*. With *markdown*, see
+    :func:`fill_placeholders`.
     """
     filled = _prepare(template, tables, problems)
-    return fill_placeholders(filled.template, filled.pattern, filled.fill, escape)
+    return fill_placeholders(
+        filled.template, filled.pattern, filled.fill, escape, markdown=markdown
+    )
 
 
 def fill_template(
@@ -321,58 +359,6 @@ def check_text(config: t.Mapping[str, t.Any], inputs: t.Mapping[str, t.Any]) -> 
     return [CheckWarning(p) for p in problems]
 
 
-_MARKDOWN_CSS = """
-:host {
-  overflow: auto;
-  font-family: var(--mui-typography-fontFamily, inherit);
-  font-size: 14px;
-  line-height: 1.5;
-  color: var(--mui-palette-text-primary, var(--panel-on-background-color));
-}
-:host > div {
-  box-sizing: border-box;
-  padding: 0 12px;
-}
-:host > div > :first-child {
-  margin-top: 0;
-}
-h1, h2, h3, h4, h5, h6 {
-  font-weight: 500;
-  line-height: 1.25;
-  margin: 0.8em 0 0.4em;
-}
-h1 { font-size: 1.75em; }
-h2 { font-size: 1.4em; }
-h3 { font-size: 1.2em; }
-h4, h5, h6 { font-size: 1em; }
-a {
-  color: var(--mui-palette-primary-text, var(--mui-palette-primary-main, var(--panel-primary-color)));
-}
-table {
-  border-collapse: collapse;
-  border: none;
-}
-th, td {
-  padding: 4px 12px;
-  border: none;
-  border-bottom: 1px solid var(--mui-palette-divider, rgba(127, 127, 127, 0.25));
-  text-align: left;
-}
-th {
-  font-weight: 500;
-}
-img {
-  max-width: 100%;
-}
-.fd-text-missing {
-  color: var(--mui-palette-text-secondary, inherit);
-  font-size: 0.9em;
-  font-style: italic;
-  opacity: 0.85;
-}
-"""
-
-
 class MultilineText(param.String):
     """A String edited in a multi-line text area."""
 
@@ -380,7 +366,7 @@ class MultilineText(param.String):
         return self._serializers[mode].param_schema("String", self, safe=safe, subset=subset)
 
 
-class MultilineInput(pmui.TextAreaInput):
+class MultilineInput(pn.ui.TextAreaInput):
     """The text area a `MultilineText` config param is edited in, growing with its text."""
 
     def __init__(self, **params):
@@ -411,7 +397,7 @@ pn.Param.mapping[MultilineText] = MultilineInput
         {
             "key": "table",
             "label": "Table",
-            "type": "DataFrame",
+            "type": "Queryable",
             "required": False,
             "blocking": False,
         },
@@ -442,14 +428,134 @@ class _FilledText(Viewer):
         return fill_text(text, self._tables(), escape)
 
 
-class Markdown(_FilledText):
-    """Markdown text, optionally filled with values from upstream components."""
+class _TextTile(Viewer):
+    """A tile of Markdown text, edited in place while its dashboard is edited.
+
+    :class:`Markdown` fills placeholders from its inputs; :class:`Notes` has
+    none and shows its text as typed.
+    """
+
+    text = MultilineText(default="", label="Text", metadata={"flowdash": {"two_way": True}})
+
+    #: Whether the text can be edited in place when no dashboard shows it.
+    _editable_alone: t.ClassVar[bool] = False
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self._updating = False
+        self._editor = TextEditor(
+            value=self._source(),
+            html=self._render(),
+            inline=True,
+            toolbar=["bold", "italic", "heading", "list", "link"],
+            min_rows=3,
+            max_rows=None,
+            label=f"Edit this {type(self).__name__.lower()}",
+            stylesheets=[stylesheet("markdown"), stylesheet("in-place")],
+            css_classes=["fd-text-tile-editor"],
+        )
+        self._editor.param.watch(self._edited, "value")
+        self._editor.param.watch(self._sync_scroll, "active")
+        self._pane = pn.Column(
+            self._editor,
+            sizing_mode="stretch_both",
+            margin=0,
+            scroll=True,
+            css_classes=["fd-text-tile"],
+            stylesheets=[stylesheet("text-tile")],
+        )
+        from panel_flowdash.editor import current_dashboard
+
+        dashboard = current_dashboard()
+        # Weak, so a tile kept by the app does not keep a discarded editor alive.
+        self._dashboard = None if dashboard is None else weakref.ref(dashboard)
+        if dashboard is not None:
+            dashboard.param.watch(self._sync_editable, ["editable", "preview", "read_only"])
+        self._sync_editable()
+
+    @property
+    def editing(self) -> bool:
+        """Whether the text can be edited: while its dashboard is, and is not previewed."""
+        if self._dashboard is None:
+            return self._editable_alone
+        dashboard = self._dashboard()
+        return (
+            dashboard is not None
+            and dashboard.editable
+            and not dashboard.read_only
+            and not dashboard.preview
+        )
+
+    def _source(self) -> str:
+        return self.text or ""
+
+    def _render(self) -> str:
+        return _APP_MARKDOWN.render(self._source())
+
+    def _empty_text(self) -> str:
+        return "Click to write Markdown"
+
+    def _sync_editable(self, *events):
+        self._editor.param.update(
+            disabled=not self.editing, placeholder=self._empty_text() if self.editing else ""
+        )
+
+    def _sync_scroll(self, event):
+        self._pane.css_classes = ["fd-text-tile", *(["fd-text-tile-editing"] if event.new else [])]
+
+    def _edited(self, event):
+        if self._updating or event.new == self._source():
+            return
+        if not self.editing:
+            self._show_text()
+            return
+        self._updating = True
+        try:
+            self.text = event.new
+        finally:
+            self._updating = False
+
+    def _show_text(self):
+        self._updating = True
+        try:
+            self._editor.param.update(value=self._source(), html=self._render())
+        finally:
+            self._updating = False
+
+    @param.depends("text", watch=True)
+    def _update(self):
+        if self._updating:
+            self._editor.html = self._render()
+        else:
+            self._show_text()
+
+    def __export__(self, ctx):
+        """Return the text as Markdown for a report export."""
+        from panel_flowdash.export import Text
+
+        return Text(self._source())
+
+    def __flowdash_preview__(self) -> str:
+        """Return the shown text, without markup."""
+        return html_to_text(self._render())
+
+    def __panel__(self):
+        """Return the rendered text, edited in place while the dashboard is."""
+        return self._pane
+
+
+class Markdown(_FilledText, _TextTile):
+    """Markdown text, optionally filled with values from upstream components.
+
+    While the dashboard is edited, a click on the text opens it for editing
+    in place; the inspector edits the same text.
+    """
 
     text = MultilineText(
         default="Write **Markdown** here.",
         label="Text",
         doc="The Markdown to show." + _TEMPLATE_DOC,
-        metadata={"flowdash": {"widget": "code", "language": "markdown"}},
+        metadata={"flowdash": {"widget": "code", "language": "markdown", "two_way": True}},
     )
 
     value = param.Parameter(default=None, doc="The value filled into the text's placeholders.")
@@ -458,36 +564,23 @@ class Markdown(_FilledText):
         default=None, doc="The table whose cells and rows fill the text's placeholders."
     )
 
-    def __init__(self, **params):
-        super().__init__(**params)
-        self._pane = pn.pane.HTML(
-            self._render(),
-            sizing_mode="stretch_both",
-            margin=0,
-            stylesheets=[_MARKDOWN_CSS],
-        )
-
     def _render(self) -> str:
         return render_text(self.text, self._tables())
 
-    @param.depends("text", "value", "table", watch=True)
-    def _update(self):
-        self._pane.object = self._render()
+    @param.depends("value", "table", watch=True)
+    def _update_inputs(self):
+        self._update()
 
     def __export__(self, ctx):
         """Return the Markdown, its placeholders filled with literal values, for a report export."""
         from panel_flowdash.export import Text
         from panel_flowdash.export.build import markdown_text
 
-        return Text(self._fill(self.text, markdown_text))
+        return Text(fill_text(self.text, self._tables(), markdown_text, markdown=True))
 
     def __flowdash_preview__(self) -> str:
         """Return the text of the Markdown with its placeholders filled in, without markup."""
         return html_to_text(self._render())
-
-    def __panel__(self):
-        """Return the rendered Markdown."""
-        return self._pane
 
 
 _HEADING_VARIANTS = {"Title": "h3", "Heading": "h4", "Subheading": "h5", "Section": "h6"}
@@ -506,12 +599,13 @@ _HEADING_VARIANTS = {"Title": "h3", "Heading": "h4", "Subheading": "h5", "Sectio
     ),
     summary="A heading with an optional subtitle; {{ value }} or {{ table.column }} read its inputs.",
     config=["text", "subtitle", "size", "alignment"],
+    fit_content=True,
     requires=[
         {"key": "value", "label": "Value", "required": False, "blocking": False},
         {
             "key": "table",
             "label": "Table",
-            "type": "DataFrame",
+            "type": "Queryable",
             "required": False,
             "blocking": False,
         },
@@ -605,6 +699,7 @@ class Heading(_FilledText):
     config=["label"],
     default_size={"height": 56},
     framed=False,
+    fit_content=True,
 )
 class Divider(Viewer):
     """A horizontal rule with an optional label."""
@@ -614,7 +709,7 @@ class Divider(Viewer):
     def __init__(self, **params):
         super().__init__(**params)
         self._label = text_typography(self.label, variant="body2", color="text.secondary")
-        self._divider = pmui.Divider(
+        self._divider = pn.ui.Divider(
             objects=[self._label] if self.label else [],
             sizing_mode="stretch_width",
             margin=(12, 0),
@@ -752,7 +847,7 @@ class _NotesSanitizer(HTMLParser):
 
 
 def sanitize_notes(markup: str) -> str:
-    """Return *markup* reduced to the elements, links and classes the Notes editor produces."""
+    """Return HTML notes reduced to the elements, links and classes the old Notes editor produced."""
     sanitizer = _NotesSanitizer()
     sanitizer.feed(markup or "")
     sanitizer.close()
@@ -766,9 +861,9 @@ _INDENT = re.compile(r"^ql-indent-(\d)$")
 
 
 class _NotesLines(HTMLParser):
-    """Split sanitized notes into the lines the editor shows, with their formats.
+    """Split sanitized HTML notes into the lines Quill showed, with their formats, to convert them to Markdown.
 
-    Quill rewrites the HTML it is given into its own form: it joins blocks
+    Notes were HTML edited with Quill before they were Markdown. Quill rewrites the HTML it is given into its own form: it joins blocks
     without whitespace, collapses spaces, splits a paragraph at each line break,
     drops trailing empty paragraphs, nests indented list items and wraps
     loose text in a paragraph. Two
@@ -871,7 +966,7 @@ class _NotesLines(HTMLParser):
 
 
 def notes_lines(markup: str) -> list[tuple]:
-    """Return the lines *markup* shows in the Notes editor, to compare notes regardless of form."""
+    """Return the lines HTML notes showed in the old Notes editor, to compare them regardless of form."""
     parser = _NotesLines()
     parser.feed(sanitize_notes(markup))
     parser.close()
@@ -894,6 +989,8 @@ def notes_markdown(markup: str) -> str:
             tags = dict(formats)
             if "code" in tags:
                 text = f"`{text}`"
+            if "s" in tags:
+                text = f"~~{text}~~"
             if "em" in tags:
                 text = f"*{text}*"
             if "strong" in tags:
@@ -916,70 +1013,14 @@ def notes_markdown(markup: str) -> str:
     return "\n".join(lines).strip()
 
 
-_NOTES_CSS = """
-:host {
-  --fd-notes-text: var(--mui-palette-text-primary, var(--panel-on-background-color));
-  --fd-notes-muted: var(--mui-palette-text-secondary, rgba(127, 127, 127, 0.9));
-  --fd-notes-divider: var(--mui-palette-divider, rgba(127, 127, 127, 0.25));
-  --fd-notes-primary: var(--mui-palette-primary-text, var(--mui-palette-primary-main, var(--panel-primary-color)));
-  --fd-notes-paper: var(--mui-palette-background-paper, var(--panel-background-color));
-}
-.ql-container.ql-bubble,
-.ql-container.ql-snow {
-  border: none;
-  font-family: var(--mui-typography-fontFamily, inherit);
-  font-size: 14px;
-  color: var(--fd-notes-text);
-}
-.ql-editor {
-  padding: 8px 12px;
-  line-height: 1.5;
-}
-.ql-editor h1, .ql-editor h2, .ql-editor h3 {
-  font-weight: 500;
-  margin: 0.4em 0 0.2em;
-}
-.ql-editor a {
-  color: var(--fd-notes-primary);
-}
-.ql-editor ol {
-  padding-left: 0;
-}
-.ql-editor > :first-child {
-  margin-top: 0;
-}
-.ql-editor.ql-blank::before {
-  left: 12px;
-  right: 12px;
-  color: var(--fd-notes-muted);
-  font-style: normal;
-}
-.ql-bubble .ql-tooltip {
-  z-index: 10;
-  border-radius: 6px;
-  background: var(--mui-palette-grey-900, #212121);
-  box-shadow: var(--mui-shadows-4, 0 2px 8px rgba(0, 0, 0, 0.3));
-}
-.ql-bubble .ql-tooltip:not(.ql-flip) .ql-tooltip-arrow {
-  border-bottom-color: var(--mui-palette-grey-900, #212121);
-}
-.ql-bubble .ql-tooltip.ql-flip .ql-tooltip-arrow {
-  border-top-color: var(--mui-palette-grey-900, #212121);
-}
-:host(.fd-notes-editing) .ql-container:focus-within {
-  border-radius: 6px;
-  outline: 1px solid var(--fd-notes-primary);
-  outline-offset: -2px;
-}
-"""
+_NOTES_BLOCKS = "p|h[1-3]|ol|ul|blockquote|pre"
+# Quill wrapped everything in elements, so only text that opens with a block and ends with a closing tag is its HTML.
+_NOTES_HTML = re.compile(rf"^\s*<({_NOTES_BLOCKS})\b.*</\w+>\s*$", re.I | re.S)
 
-_NOTES_TOOLBAR = [
-    [{"header": [1, 2, 3, False]}],
-    ["bold", "italic", "underline", "strike"],
-    [{"list": "ordered"}, {"list": "bullet"}],
-    ["link", "blockquote", "code"],
-    ["clean"],
-]
+
+def is_notes_html(text: str) -> bool:
+    """Whether *text* is notes saved as HTML by FlowDash before Notes were Markdown."""
+    return bool(text) and bool(_NOTES_HTML.match(text))
 
 
 @register(
@@ -989,26 +1030,27 @@ _NOTES_TOOLBAR = [
     icon="sticky_note_2",
     tags=["view"],
     description=(
-        "Rich text notes typed into the tile while the dashboard is being changed, "
-        "with bold, lists, links and headings from a toolbar over selected text. "
-        "Read-only in view mode."
+        "Notes written in Markdown, typed into the tile while the dashboard is being changed, "
+        "with bold, lists, links and headings from a toolbar. Read-only in view mode."
     ),
-    summary="Rich-text notes typed into the tile while editing.",
+    summary="Markdown notes typed into the tile while editing.",
     config=["text", "placeholder"],
-    extensions=["texteditor"],
     default_size={"height": 220},
 )
-class Notes(Viewer):
-    """Rich text notes, edited in place while the dashboard is editable."""
+class Notes(_TextTile):
+    """Markdown notes, edited in place while the dashboard is editable.
+
+    A Markdown tile without inputs: ``{{ ... }}`` stays as typed. Notes saved
+    as HTML by earlier versions are shown and edited as Markdown, and saved as
+    Markdown once edited.
+    """
 
     text = MultilineText(
         default="",
         label="Text",
         doc="""
-            The notes as HTML, typed into the tile itself rather than edited in
-            the inspector. Only p, br, h1 to h3, strong, em, u, s, ol/ul/li,
-            blockquote, inline code and http(s) or mailto links are kept;
-            other elements, images, styles and attributes are dropped.""",
+            The notes as Markdown, typed into the tile itself rather than edited
+            in the inspector. Raw HTML is shown as typed.""",
         precedence=-1,
         metadata={"flowdash": {"two_way": True}},
     )
@@ -1019,82 +1061,18 @@ class Notes(Viewer):
         doc="Shown while the notes are empty and the dashboard is being edited.",
     )
 
-    def __init__(self, **params):
-        super().__init__(**params)
-        self._editor = pn.widgets.TextEditor(
-            value=sanitize_notes(self.text),
-            mode="bubble",
-            toolbar=_NOTES_TOOLBAR,
-            sizing_mode="stretch_both",
-            margin=0,
-            stylesheets=[_NOTES_CSS],
-        )
-        self._editor.param.watch(self._edited, "value")
-        from panel_flowdash.editor import current_dashboard
+    _editable_alone = True
 
-        dashboard = current_dashboard()
-        # Weak, so notes kept by the app do not keep a discarded editor alive.
-        self._dashboard = None if dashboard is None else weakref.ref(dashboard)
-        if dashboard is not None:
-            dashboard.param.watch(self._sync_editable, ["editable", "preview", "read_only"])
-        self._sync_editable()
+    def _source(self) -> str:
+        text = self.text or ""
+        return notes_markdown(text) if is_notes_html(text) else text
 
-    @property
-    def editing(self) -> bool:
-        """Whether the notes can be edited, as they can while the dashboard is and is not previewed."""
-        if self._dashboard is None:
-            return True
-        dashboard = self._dashboard()
-        return (
-            dashboard is not None
-            and dashboard.editable
-            and not dashboard.read_only
-            and not dashboard.preview
-        )
-
-    def _sync_editable(self, *events):
-        editing = self.editing
-        self._editor.param.update(
-            disabled=not editing,
-            placeholder=self.placeholder if editing else "",
-            css_classes=["fd-notes-editing"] if editing else [],
-        )
-
-    def _edited(self, event):
-        # The editor sends back its own form of the notes it is shown, which is no edit.
-        if self.editing and notes_lines(event.new) != notes_lines(self.text):
-            # The editor keeps showing what was typed; only what is saved is sanitized.
-            self._typing = True
-            try:
-                self.text = sanitize_notes(event.new)
-            finally:
-                self._typing = False
-
-    @param.depends("text", watch=True)
-    def _update_text(self):
-        if getattr(self, "_typing", False):
-            return
-        markup = sanitize_notes(self.text)
-        if self._editor.value != markup:
-            self._editor.value = markup
+    def _empty_text(self) -> str:
+        return self.placeholder
 
     @param.depends("placeholder", watch=True)
     def _update_placeholder(self):
         self._sync_editable()
-
-    def __export__(self, ctx):
-        """Return the notes as Markdown for a report export."""
-        from panel_flowdash.export import Text
-
-        return Text(notes_markdown(self.text))
-
-    def __flowdash_preview__(self) -> str:
-        """Return the text of the notes, without formatting."""
-        return html_to_text(self.text)
-
-    def __panel__(self):
-        """Return the notes editor."""
-        return self._editor
 
 
 TEXT_COMPONENTS = {

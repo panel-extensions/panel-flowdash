@@ -16,18 +16,18 @@ import re
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 from panel.viewable import Viewer
 
 from panel_flowdash.admin.access import is_admin
 from panel_flowdash.admin.form import current_app
-from panel_flowdash.admin.kit import caption, heading
+from panel_flowdash.admin.kit import caption, heading, toolbar
 from panel_flowdash.permissions import effective_auth_config
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
 from panel_flowdash.project_archive import (
     CHANGED,
     CONFLICT,
     DEFAULT_KINDS,
+    MAX_ARCHIVE_BYTES,
     MISSING,
     POLICIES,
     ArchiveError,
@@ -38,6 +38,7 @@ from panel_flowdash.project_archive import (
     read_archive,
 )
 from panel_flowdash.ui.data_table import DataTable
+from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
@@ -88,13 +89,13 @@ class ProjectTransfer(Viewer):
         self._app: FlowDashApp | None = current_app()
         self._archive = None
         self.plan: ImportPlan | None = None
-        self._source_selects: dict[str, pmui.Select] = {}
-        self._alert = pmui.Alert(
+        self._source_selects: dict[str, pn.ui.Select] = {}
+        self._alert = pn.ui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
-        self._chats = pmui.Checkbox(label="Include chats", value=False, margin=0)
-        self._history = pmui.Checkbox(label="Include edit history", value=False, margin=0)
-        self._export_button = pmui.Button(
+        self._chats = pn.ui.Checkbox(label="Include chats", value=False, margin=0)
+        self._history = pn.ui.Checkbox(label="Include edit history", value=False, margin=0)
+        self._export_button = pn.ui.Button(
             label="Export project",
             icon="download",
             variant="contained",
@@ -103,9 +104,10 @@ class ProjectTransfer(Viewer):
             css_classes=["flowdash-export-project"],
         )
         self._export_button.on_click(lambda _event: self.export())
-        self._upload = pmui.FileInput(
+        self._upload = pn.ui.FileInput(
             label="Choose archive",
             accept=".zip",
+            max_file_size=MAX_ARCHIVE_BYTES,
             icon="upload_file",
             variant="outlined",
             margin=0,
@@ -113,7 +115,7 @@ class ProjectTransfer(Viewer):
             css_classes=["flowdash-import-archive"],
         )
         self._upload.param.watch(self._on_upload, "value")
-        self._policy = pmui.RadioButtonGroup(
+        self._policy = pn.ui.RadioButtonGroup(
             options={label: key for key, label in POLICIES.items()},
             value="skip",
             margin=0,
@@ -126,7 +128,7 @@ class ProjectTransfer(Viewer):
             "beside it (for settings, both are merged and the project's values win)."
         )
         self._policy.param.watch(lambda _event: self.replan(), "value")
-        self._include_access = pmui.Checkbox(
+        self._include_access = pn.ui.Checkbox(
             label="Include access settings (admins and permissions)",
             value=False,
             margin=0,
@@ -134,7 +136,7 @@ class ProjectTransfer(Viewer):
         )
         self._include_access.param.watch(lambda _event: self.replan(), "value")
         self._sources = pn.Column(margin=0, sizing_mode="stretch_width")
-        self._summary = pmui.Alert(
+        self._summary = pn.ui.Alert(
             object="", severity="info", visible=False, sizing_mode="stretch_width", margin=0
         )
         self._table = DataTable(
@@ -147,7 +149,7 @@ class ProjectTransfer(Viewer):
             row_class="flowdash-admin-row",
             css_classes=["flowdash-admin-table", "flowdash-import-plan"],
         )
-        self._import_button = pmui.Button(
+        self._import_button = pn.ui.Button(
             label="Import",
             icon="upload",
             variant="contained",
@@ -164,24 +166,24 @@ class ProjectTransfer(Viewer):
                 "dashboards and reports as one archive. Secrets are never included: "
                 "keys stored encrypted are left out and ${VARIABLE} references kept."
             ),
-            pn.Row(
+            toolbar(
                 self._chats,
                 self._history,
                 pn.layout.HSpacer(),
                 self._export_button,
                 margin=(12, 0, 0, 0),
-                sizing_mode="stretch_width",
-                styles={"gap": "16px", "align-items": "center", "flex-wrap": "wrap"},
+                styles={"gap": "16px"},
             ),
             heading("Import", margin=(32, 0, 4, 0)),
             caption(
                 "Choose an archive exported from another project to see what it would add "
                 "and change here. Nothing changes until you import it."
             ),
-            pn.Row(
+            toolbar(
                 self._upload,
+                sizing_mode=None,
                 margin=(12, 0, 12, 0),
-                styles={"gap": "16px", "align-items": "center", "flex-wrap": "wrap"},
+                styles={"gap": "16px"},
             ),
             self._policy_help,
             self._policy,
@@ -225,7 +227,7 @@ class ProjectTransfer(Viewer):
         return False
 
     def _show_error(self, message: str):
-        self._alert.param.update(object=message, visible=True)
+        self._alert.param.update(object=escape_markdown(message), visible=True)
 
     def _log(self, action: str, assets: t.Sequence[t.Mapping[str, str]] = (), **details):
         if self._app is None:
@@ -285,6 +287,8 @@ class ProjectTransfer(Viewer):
         if not self._allowed():
             return False
         try:
+            if len(data) > MAX_ARCHIVE_BYTES:
+                raise ArchiveError("The uploaded archive is too large.")
             self._archive = read_archive(data)
         except ArchiveError as exc:
             self._archive = None
@@ -306,7 +310,7 @@ class ProjectTransfer(Viewer):
             return
         options = [_NO_SOURCE, *sorted(s.name for s in registry.sources())]
         for name in names:
-            select = pmui.Select(
+            select = pn.ui.Select(
                 label=f"Source {name}",
                 options=options,
                 value=name if name in options else _NO_SOURCE,
@@ -321,6 +325,8 @@ class ProjectTransfer(Viewer):
             pn.Row(
                 *self._source_selects.values(),
                 margin=(4, 0, 12, 0),
+                sizing_mode="stretch_width",
+                min_width=0,
                 styles={"gap": "12px", "flex-wrap": "wrap"},
             ),
         ]
@@ -407,7 +413,7 @@ class ProjectTransfer(Viewer):
             f"Import {len(plan.changes)} item{'' if len(plan.changes) == 1 else 's'}"
         )
         self._summary.param.update(
-            object=text,
+            object=escape_markdown(text),
             severity="warning" if needed or counts.get(CONFLICT) else "info",
             visible=True,
         )

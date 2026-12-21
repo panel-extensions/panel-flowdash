@@ -28,9 +28,10 @@ from panel_flowdash.agent import DashboardOps
 from panel_flowdash.agent.ops import _tile_text
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.text_components import TEXT_COMPONENTS
+from tests._helpers.editor_auto_layout import EXTRA
+from tests._helpers.editors import COMPONENTS
 
-from .test_agent_ops import COMPONENTS
-from .test_editor_auto_layout import EXTRA
+from ._seeds import seeds
 
 os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 
@@ -155,7 +156,7 @@ def _saved_rows(ops):
         editor.dispose()
 
 
-@pytest.mark.parametrize("seed", range(12))
+@pytest.mark.parametrize("seed", seeds(default=3, full=12))
 async def test_the_reported_layout_is_the_layout(seed):
     rng = random.Random(seed)
     editor = _editor()

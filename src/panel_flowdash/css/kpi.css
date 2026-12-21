@@ -1,0 +1,67 @@
+:host {
+  container-type: var(--fd-kpi-container, inline-size);
+  --fd-kpi-muted: var(--mui-palette-text-secondary, color-mix(in srgb, currentColor 65%, transparent));
+}
+.fd-kpi {
+  box-sizing: border-box;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-family: var(--mui-font-family, inherit);
+  color: var(--mui-palette-text-primary, inherit);
+}
+.fd-kpi-label {
+  /* Clear of the notes an untitled tile floats in its top-right corner, past the tile's own padding. */
+  margin-right: max(0px, calc(var(--fd-tile-corner-width, 0px) - 12px));
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  line-height: 1.6;
+  text-transform: uppercase;
+  color: var(--fd-kpi-muted);
+}
+.fd-kpi-label, .fd-kpi-value, .fd-kpi-delta {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@container (max-width: 200px) {
+  .fd-kpi-label {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-height: 1.4;
+  }
+}
+.fd-kpi-value {
+  font-size: clamp(1.5rem, 13cqi, 3rem);
+  font-weight: 500;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.fd-kpi-empty {
+  color: var(--fd-kpi-muted);
+}
+.fd-kpi-delta {
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--fd-kpi-muted);
+}
+.fd-kpi-change {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.fd-kpi-good {
+  color: var(--mui-palette-success-main, #2e9d4a);
+}
+.fd-kpi-bad, .fd-kpi-problem {
+  color: var(--mui-palette-error-main, #d84a3a);
+}
+.fd-kpi-problem {
+  font-size: 0.75rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}

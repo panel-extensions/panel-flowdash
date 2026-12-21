@@ -1,17 +1,15 @@
 """Dashboard templates: the file format, loading, binding slots, the create dialog and the agent's tools."""
 
 import asyncio
+import re
 import sys
 import textwrap
 
-import pandas as pd
 import panel as pn
-import param
 import pytest
 import yaml
-from panel.viewable import Viewer
 
-from panel_flowdash import FlowDash, MemoryAssetStore, register
+from panel_flowdash import FlowDash, MemoryAssetStore
 from panel_flowdash.admin.sections import GENERAL_GROUPS
 from panel_flowdash.agent import DashboardOps, OperationError
 from panel_flowdash.app import FlowDashApp
@@ -32,94 +30,11 @@ from panel_flowdash.templates import (
     template_model,
     to_dashboard_dict,
 )
-from tests.test_navigation import FakeLocation
-
-FRAME = pd.DataFrame(
-    {
-        "day": pd.date_range("2026-01-01", periods=4),
-        "region": ["north", "south", "north", "east"],
-        "revenue": [10.0, 20.0, 30.0, 40.0],
-    }
+from panel_flowdash.ui.column_types import COLUMN_ICON_CSS, column_label
+from tests._helpers.fakes import FakeLocation
+from tests._helpers.templates import (
+    COMPONENTS,
 )
-
-
-@register(
-    page=False,
-    component=True,
-    title="Sales",
-    tags=["source"],
-    provides=[{"key": "sales", "type": "DataFrame"}],
-    palette_presets=lambda context: [{"title": "Sales (EU)", "config": {"market": "eu"}}],
-)
-class Sales(Viewer):
-    market = param.String(default="all")
-
-    @param.output(param.DataFrame)
-    def sales(self):
-        return FRAME
-
-    def __panel__(self):
-        return pn.pane.Markdown("sales")
-
-
-@register(page=False, component=True, title="Rows", tags=["view"])
-class Rows(Viewer):
-    table = param.DataFrame(default=None, allow_None=True)
-
-    def __panel__(self):
-        return pn.pane.Markdown("rows")
-
-
-@register(page=False, component=True, title="Secret", tags=["source"])
-class Secret(Viewer):
-    @param.output(param.DataFrame)
-    def secret(self):
-        return FRAME
-
-    def __panel__(self):
-        return pn.pane.Markdown("secret")
-
-
-@register(page=False, component=True, title="Fleet", tags=["source"])
-class Fleet(Viewer):
-    """A source whose first output is a list, not a table."""
-
-    @param.output(param.List)
-    def region_names(self):
-        return ["north"]
-
-    @param.output(param.DataFrame)
-    def telemetry(self):
-        return FRAME
-
-    def __panel__(self):
-        return pn.pane.Markdown("fleet")
-
-
-@register(page=False, component=True, title="Indicator", tags=["view", "kpi"])
-class Indicator(Viewer):
-    table = param.DataFrame(default=None, allow_None=True)
-
-    def __panel__(self):
-        return pn.pane.Markdown("kpi")
-
-
-@register(page=False, component=True, title="Status", tags=["view"])
-class Status(Viewer):
-    checked = param.Parameter(default=None)
-
-    def __panel__(self):
-        return pn.pane.Markdown("status")
-
-
-COMPONENTS = {
-    "Data/sales": Sales,
-    "Data/secret": Secret,
-    "Data/fleet": Fleet,
-    "Views/rows": Rows,
-    "Views/indicator": Indicator,
-    "Views/status": Status,
-}
 
 
 def _editor(**params):
@@ -536,8 +451,8 @@ class TestDialog:
         app._open_create_dialog()
         picker = app._template_picker
         assert picker.visible and picker.selected == ""
-        assert app._dialog_confirm_button.label == "Create"
-        assert [i["label"] for i in picker._list.items] == [
+        assert app._dialog_confirm_button.label == "Create dashboard"
+        assert list(picker._list.options) == [
             "Blank",
             "KPI overview",
             "Trend and breakdown",
@@ -559,7 +474,7 @@ class TestDialog:
     async def test_choose_bind_and_create(self, app):
         app._open_create_dialog()
         picker = app._template_picker
-        picker._list.index = 1
+        picker.pick("package:kpi-overview")
         assert picker.selected == "package:kpi-overview"
         assert app._dialog_name_input.value == "KPI overview"
         assert app._dialog_confirm_button.label == "Next"
@@ -575,6 +490,9 @@ class TestDialog:
             await asyncio.sleep(0.05)
         assert list(fields["measure"].options.values()) == ["", "revenue"]
         assert list(fields["category"].options.values()) == ["", "region"]
+        assert list(fields["measure"].options)[1] == column_label("revenue", "float64")
+        assert list(fields["category"].options)[1] == column_label("region", "string")
+        assert COLUMN_ICON_CSS in fields["measure"].stylesheets
         assert fields["category"].value == ""
         assert picker.valid and not app._dialog_confirm_button.disabled
         fields["measure"].value = "revenue"
@@ -588,7 +506,7 @@ class TestDialog:
     async def test_back_returns_to_the_list(self, app):
         app._open_create_dialog()
         picker = app._template_picker
-        picker._list.index = 3
+        picker.pick("package:table-explorer")
         await picker.start_binding()
         picker.back()
         assert picker.step == "choose" and app._dialog_name_input.visible
@@ -599,18 +517,18 @@ class TestDialogRobustness:
     async def test_reopening_after_leaving_the_slot_step(self, app):
         app._open_create_dialog()
         picker = app._template_picker
-        picker._list.index = 1
+        picker.pick("package:kpi-overview")
         await picker.start_binding()
         app._dialog.open = False
         app._open_create_dialog()
         assert app._dialog.open and picker.step == "choose" and picker.selected == ""
         assert app._dialog.title == "Create dashboard"
-        assert app._dialog_confirm_button.label == "Create"
+        assert app._dialog_confirm_button.label == "Create dashboard"
 
     async def test_turning_templates_off_is_rechecked_at_create(self, app):
         app._open_create_dialog()
         picker = app._template_picker
-        picker._list.index = 3
+        picker.pick("package:table-explorer")
         await picker.start_binding()
         app.templates = False
         assert not app._create_from_template("Late")
@@ -619,7 +537,7 @@ class TestDialogRobustness:
     async def test_columns_of_earlier_data_never_count(self, app):
         app._open_create_dialog()
         picker = app._template_picker
-        picker._list.index = 1
+        picker.pick("package:kpi-overview")
         await picker.start_binding()
         picker._loading["data"] = "Data/sales"
         picker._fields["data"].value = "Data/sales"
@@ -636,7 +554,7 @@ async def test_the_dialog_refuses_views_that_cannot_show_their_data(app, monkeyp
     monkeypatch.setattr(Ops, "view_problems_async", problems)
     app._open_create_dialog()
     picker = app._template_picker
-    picker._list.index = 1
+    picker.pick("package:kpi-overview")
     await picker.start_binding()
     picker._fields["data"].value = "Data/sales"
     for _ in range(100):
@@ -827,7 +745,8 @@ class TestAgentRules:
         assert unsaved_instructions(deps) == ""
         ops.set_title("Sales by region")
         line = unsaved_instructions(deps)
-        assert "'Sales by region', has unsaved changes" in line and "offer to save it" in line
+        assert "has unsaved changes" in line and "offer to save it" in line
+        assert re.search(r"<data-(\w+)>\nSales by region\n</data-\1>", line)
         deps.end_request()
         deps.start_request("save it")
         assert unsaved_instructions(deps) == line

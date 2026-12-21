@@ -33,7 +33,7 @@ Data Table  Capacity  Location
 flowdash serve examples/complex_dataflow/
 ```
 
-Open the Components route, add all five components, then wire:
+Create a dashboard from **New dashboard**, add all five components, then wire:
 
 1. `data_source.dataset` -> `state_filter.dataset`
 2. `state_filter.filtered` -> `table_view.filtered`
@@ -42,6 +42,9 @@ Open the Components route, add all five components, then wire:
 
 ## Requirements
 
+The source reads the dataset from `datasets.holoviz.org`, so it needs a
+network connection and a Parquet reader:
+
 ```bash
-pip install pandas hvplot
+pip install pyarrow
 ```

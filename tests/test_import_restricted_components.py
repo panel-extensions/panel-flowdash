@@ -4,84 +4,16 @@ import json
 
 import pytest
 
-from panel_flowdash import MemoryAssetStore, register
-from panel_flowdash.app import FlowDashApp
-from panel_flowdash.asset_store import AssetEdge, AssetItem
-from panel_flowdash.auth import AuthConfig, Identity
-from panel_flowdash.component_library import normalize_components
-from panel_flowdash.editor import RESTRICTED_COMPONENT_ID, FlowDash
-
-
-@register(
-    page=False,
-    component=True,
-    title="Restricted",
-    allow_groups=["finance"],
-    provides=[{"key": "out"}],
+from panel_flowdash import MemoryAssetStore
+from panel_flowdash.editor import RESTRICTED_COMPONENT_ID
+from tests._helpers.import_restricted_components import (
+    SECRET,
+    _app,
+    _edges,
+    _editor,
+    _items,
+    _loaded,
 )
-def restricted(config):
-    return "restricted"
-
-
-@register(page=False, component=True, title="Open", requires=[{"key": "x", "required": False}])
-def open_(config):
-    return "open"
-
-
-COMPONENTS = {"T/restricted": restricted, "T/open": open_}
-SECRET = {"api_query": "SELECT secret"}
-
-
-def _editor(store=None, allowed=False):
-    return FlowDash(
-        components=COMPONENTS,
-        include_builtin_components=False,
-        notifications=False,
-        store=store,
-        user="alice",
-        authorize_component=lambda entry: allowed or entry.app_id != "T/restricted",
-    )
-
-
-def _items(model):
-    return [(i.instance_id, i.component_id, i.config) for i in model.items]
-
-
-def _edges(model):
-    return [(e.source, e.target) for e in model.edges]
-
-
-@pytest.fixture
-def store():
-    store = MemoryAssetStore()
-    model = store.create_asset("alice", "Plant")
-    model.items = [
-        AssetItem(instance_id="r1", component_id="T/restricted", config=SECRET),
-        AssetItem(instance_id="o1", component_id="T/open"),
-    ]
-    model.edges = [AssetEdge(source="r1", source_port="out", target="o1", target_port="x")]
-    store.save_asset(model)
-    return store
-
-
-def _loaded(store, allowed=False):
-    editor = _editor(store, allowed)
-    (model,) = store._all_assets()
-    editor.load_model(store._load_any(model.asset_id))
-    return editor, model.asset_id
-
-
-def _app(store, monkeypatch):
-    identity = Identity(user="alice", oauth_user="alice")
-    monkeypatch.setattr("panel_flowdash.app.resolve_identity", lambda _config: identity)
-    return FlowDashApp(
-        registry=normalize_components(COMPONENTS),
-        store=store,
-        auth_config=AuthConfig(),
-        notifications=False,
-        include_builtin_components=False,
-    )
-
 
 EVIL = {
     "title": "x",
@@ -102,8 +34,8 @@ class TestImport:
         assert _items(model) == [("o2", "T/open", {})]
         assert model.edges == []
 
-    def test_restricted_item_keeps_its_stored_config_and_wiring(self, store):
-        editor, did = _loaded(store)
+    def test_restricted_item_keeps_its_stored_config_and_wiring(self, restricted_store):
+        editor, did = _loaded(restricted_store)
         editor.import_dashboard(
             {
                 "items": [
@@ -117,7 +49,7 @@ class TestImport:
             }
         )
         editor.save()
-        saved = store._load_any(did)
+        saved = restricted_store._load_any(did)
         assert _items(saved)[0] == ("r1", "T/restricted", SECRET)
         assert _edges(saved) == [("r1", "o1")]
 
@@ -129,8 +61,8 @@ class TestImport:
 
 
 class TestExport:
-    def test_restricted_items_keep_only_their_id_and_position(self, store):
-        editor, _ = _loaded(store)
+    def test_restricted_items_keep_only_their_id_and_position(self, restricted_store):
+        editor, _ = _loaded(restricted_store)
         data = editor.export_dashboard()
         assert data["items"][0] == {
             "instance_id": "r1",
@@ -142,32 +74,34 @@ class TestExport:
         assert data["edges"] == []
         assert "secret" not in json.dumps(data)
 
-    def test_users_with_access_export_everything(self, store):
-        editor, _ = _loaded(store, allowed=True)
+    def test_users_with_access_export_everything(self, restricted_store):
+        editor, _ = _loaded(restricted_store, allowed=True)
         data = editor.export_dashboard()
         assert data["items"][0]["config"] == SECRET
         assert len(data["edges"]) == 1
 
     @pytest.mark.parametrize("allowed", [False, True])
-    def test_reimporting_a_redacted_export_restores_the_stored_item(self, store, allowed):
-        exported = _loaded(store)[0].export_dashboard()
-        editor, did = _loaded(store, allowed)
+    def test_reimporting_a_redacted_export_restores_the_stored_item(
+        self, restricted_store, allowed
+    ):
+        exported = _loaded(restricted_store)[0].export_dashboard()
+        editor, did = _loaded(restricted_store, allowed)
         editor.import_dashboard(exported)
         editor.save()
-        saved = store._load_any(did)
+        saved = restricted_store._load_any(did)
         assert _items(saved) == [("r1", "T/restricted", SECRET), ("o1", "T/open", {})]
         assert _edges(saved) == [("r1", "o1")]
 
-    def test_redacted_export_into_another_dashboard_drops_the_item(self, store):
-        exported = _loaded(store)[0].export_dashboard()
-        editor = _editor(store, allowed=True)
+    def test_redacted_export_into_another_dashboard_drops_the_item(self, restricted_store):
+        exported = _loaded(restricted_store)[0].export_dashboard()
+        editor = _editor(restricted_store, allowed=True)
         editor.new_dashboard("other")
         editor.import_dashboard(exported)
         assert _items(editor.to_model()) == [("o1", "T/open", {})]
 
-    async def test_launcher_download_redacts_restricted_items(self, store, monkeypatch):
-        app = _app(store, monkeypatch)
-        (model,) = store._all_assets()
+    async def test_launcher_download_redacts_restricted_items(self, restricted_store, monkeypatch):
+        app = _app(restricted_store, monkeypatch)
+        (model,) = restricted_store._all_assets()
         assert app._download_dashboard(model.asset_id)
         data = json.loads(app._downloader.callback().getvalue())
         assert data["items"][0]["component_id"] == RESTRICTED_COMPONENT_ID

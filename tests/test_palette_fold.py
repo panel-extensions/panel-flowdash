@@ -9,7 +9,7 @@ from panel_flowdash.ui.drag_guard import HANDLES, DragGuard
 from panel_flowdash.ui.palette_drawer import FOLDED_CLASS
 from panel_flowdash.ui.sidecar import FOLDED_WIDTH
 from panel_flowdash.ui.split_view import SplitPreferences
-from tests.test_ui_layout_tab import CHART, MAP, ChartView, MapView
+from tests._helpers.layout import CHART, MAP, ChartView, MapView
 
 
 def _editor(**params):
@@ -100,13 +100,13 @@ class TestFold:
         editor = _editor()
         drawer = editor._palette_drawer
         editor.toggle_palette()
-        editor._dashboard_bar._phone_query.phone = True
+        editor._dashboard_bar.breakpoint = "xs"
         region = editor._palette_panel.__panel__()
         assert region not in editor._side_panel.objects
         assert region.visible
         assert not drawer.unfold_button.visible
         assert not drawer.fold_button.visible
-        editor._dashboard_bar._phone_query.phone = False
+        editor._dashboard_bar.breakpoint = "lg"
         assert region in editor._side_panel.objects
         assert FOLDED_CLASS in editor._side_panel.css_classes
         assert drawer.unfold_button.visible
@@ -121,7 +121,7 @@ def test_drag_guard_covers_every_kind_of_drag():
         ".fd-report-handle",
         "[draggable='true']",
     } <= set(HANDLES)
-    assert json.dumps(list(HANDLES)) in DragGuard._esm
+    assert DragGuard().get_root().data.esm_constants["handles"] == HANDLES
 
 
 def test_the_editor_holds_one_drag_guard():

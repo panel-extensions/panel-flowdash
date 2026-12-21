@@ -237,7 +237,11 @@ Where a check runs:
   `set_config_async` run the check without blocking the event loop, check
   again if the node's config changed meanwhile, and change nothing if
   another dashboard was opened meanwhile. The assistant's `run_command`
-  refuses to place a component whose check refuses its defaults.
+  refuses to place a component whose check refuses its defaults. A test
+  that needs a node whose config fails its check, as a dashboard saved
+  before the check existed may hold, calls `set_config(name, config,
+  check=False)`; the fields are still checked, and the assistant's tool
+  never skips the check.
 - `DashboardOps.connect` and `disconnect`, their `_async` variants and the
   assistant's tools check the target node again with its new inputs and
   return what the check found. The connection is made all the same; the
@@ -277,7 +281,7 @@ that it names a column of one of the node's inputs:
 
 ```python
 @register(component=True, config=["column"])
-class Histogram(Viewer):
+class Histogram(pn.viewable.Viewer):
     data = param.DataFrame(default=None, allow_None=True)
     column = param.String(default="", metadata={"flowdash": {"choices": "columns", "of": "data"}})
 ```
@@ -305,7 +309,7 @@ def choices(config, inputs):
     }
 
 @register(component=True, config=["table", "title"], config_choices=choices)
-class TableView(Viewer):
+class TableView(pn.viewable.Viewer):
     source = param.Parameter()
     table = param.String(default="")
     title = param.String(default="")
@@ -349,7 +353,7 @@ sql = param.String(default="", metadata={"flowdash": {"widget": "code", "languag
 The field is edited in the code panel, highlighted for the `language` (any
 language Panel's `CodeEditor` knows, e.g. `sql`, `python`, `markdown` or
 `json`; `text` without one), and applied on Run, so a `check_config` runs once
-per edit. The code panel sits under the canvas in the Dataflow and Split tabs,
+per edit. The code panel sits below the canvas, including in split view,
 or in the sidecar's Spec tab, which the panel's "Open in sidecar" and "Open
 below the canvas" buttons switch between; the browser remembers the choice. In
 the Layout tab, and in windows narrower than 960 pixels, it is always in the
@@ -361,12 +365,14 @@ few highlighted lines whose Edit button opens the code panel. In a JSON schema t
 The code panel's Format button (Shift+Alt+F) lays out specs, as YAML or JSON,
 and JSON code fields. Other languages get it once they have a formatter: a function from the
 text to the formatted text, raising if it cannot format it. Register one for a
-language, or give a single field its own with `"formatter"`:
+language, or give a single field its own with `"formatter"`. For this example,
+install `sqlglot` with `python -m pip install sqlglot`:
 
 ```python
+import param
 import sqlglot
 
-from panel_flowdash.ui.code_field import register_formatter
+from panel_flowdash.ui import register_formatter
 
 
 def format_sql(sql: str) -> str:
@@ -460,6 +466,11 @@ mode, `read_only` or previewed, the param is set back to the config's value inst
 A config param that holds state the component keeps rather than a setting, like a
 gate's stored review verdicts, can declare `metadata={"flowdash": {"agent": False}}`
 to be left out of the agent's component catalogue.
+
+A setting the agent rarely needs, like a widget's canvas width, can declare
+`metadata={"flowdash": {"catalogue": False}}` to keep the catalogue short. It is
+left out of the catalogue's one-line summary only: `list_components` still
+describes it and the agent may still set it.
 
 **Function components.** Declare an `instance_config` parameter to receive the
 node's config-state object (a `param.Parameterized` instance). The existing

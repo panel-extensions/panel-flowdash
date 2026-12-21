@@ -15,13 +15,17 @@ import re
 import typing as t
 import weakref
 
-import panel_material_ui as pmui
+import panel as pn
 from panel.viewable import Viewer
 
 from panel_flowdash.config_choices import columns_of
-from panel_flowdash.port_types import ANY, normalize_port_type, port_types_compatible
+from panel_flowdash.port_types import ANY, conversion, normalize_port_type
 from panel_flowdash.transforms import apply_transform, parse_transform
+from panel_flowdash.ui.column_types import column_label
+from panel_flowdash.ui.compiled import stylesheet
+from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.node_card import port_label
+from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.value_text import error_text, safe_repr
 
 if t.TYPE_CHECKING:
@@ -51,7 +55,8 @@ _NOTE_STYLE = {"color": "var(--mui-palette-text-secondary)"}
 
 
 def _is_subtype(source: str | None, of: str) -> bool:
-    return normalize_port_type(source) not in (None, ANY) and port_types_compatible(source, of)
+    """Whether *source* is *of*, a registered subtype of it, or converts to it."""
+    return normalize_port_type(source) not in (None, ANY) and conversion(source, of) is not None
 
 
 def bridge_kind(source_type: str | None, target_type: str | None) -> str | None:
@@ -104,35 +109,38 @@ class TransformOffer(Viewer):
         self._mapping: tuple[str, str, str, str] | None = None
         self._kind: str | None = None
         self._types: dict[str, str | None] = {}
-        self._message = pmui.Typography("", variant="body2", margin=(0, 10, 8, 10))
-        self._column = pmui.Select(label="Column", options={}, sizing_mode="stretch_width")
-        self._column_text = pmui.TextInput(
+        self._message = pn.ui.Typography("", variant="body2", margin=(0, 0, 8, 0))
+        self._column = pn.ui.Select(
+            label="Column",
+            options={},
+            sizing_mode="stretch_width",
+            stylesheets=[stylesheet("column-icon")],
+        )
+        self._column_text = pn.ui.TextInput(
             label="Column", sizing_mode="stretch_width", visible=False
         )
-        self._how = pmui.Select(
+        self._how = pn.ui.Select(
             label="Aggregate", options=AGGREGATIONS, value="sum", sizing_mode="stretch_width"
         )
-        self._result = pmui.Typography(
-            "", variant="caption", margin=(4, 10, 0, 10), css_classes=["fd-offer-result"]
+        self._result = pn.ui.Typography(
+            "", variant="caption", margin=(4, 0, 0, 0), css_classes=["fd-offer-result"]
         )
-        self._cancel = pmui.Button(label="Cancel", variant="text")
-        self._confirm = pmui.Button(label="Connect", color="primary", disabled=True)
+        self._cancel = cancel_button()
+        self._confirm = primary_button("Connect", disabled=True)
         self._cancel.on_click(lambda _event: self.close())
         self._confirm.on_click(lambda _event: self.confirm())
         self._column.param.watch(lambda _event: self._column_changed(), "value")
         for widget in (self._column_text, self._how):
             widget.param.watch(lambda _event: self._preview(), "value")
-        self.dialog = pmui.Dialog(
-            objects=[
-                self._message,
-                self._column,
-                self._column_text,
-                self._how,
-                self._result,
-            ],
-            actions=[self._cancel, self._confirm],
+        self.dialog = make_dialog(
+            self._message,
+            self._column,
+            self._column_text,
+            self._how,
+            self._result,
             title="Connect with a transform",
-            open=False,
+            primary=self._confirm,
+            cancel=self._cancel,
             css_classes=["fd-transform-offer"],
         )
         self.dialog.param.watch(self._closed, "open")
@@ -150,22 +158,20 @@ class TransformOffer(Viewer):
         self._mapping, self._kind = mapping, kind
         source_id, source_port, target_id, target_port = mapping
         value = getattr(editor.graph.get_state(source_id), source_port, None)
-        source = self._describe(editor, source_id, source_port, output=True)
-        target = self._describe(editor, target_id, target_port, output=False)
-        source = source[:1].upper() + source[1:]
+        described = self._describe(editor, source_id, source_port, output=True)
+        source = escape_markdown(described[:1].upper() + described[1:])
+        target = escape_markdown(self._describe(editor, target_id, target_port, output=False))
         if kind == "column":
             self._message.object = (
                 f"{source} is a table and {target} takes a number. Pick a column "
                 "and how to reduce it to one value."
             )
-            columns = columns_of(value) or []
+            port = editor._port_spec(source_id, source_port, output=True)
+            columns = columns_of(value, port.type if port is not None else None) or []
             self._types = dict(columns)
             numeric = [name for name, kind_ in columns if kind_ in _NUMERIC_COLUMNS]
             ordered = numeric + [name for name, _ in columns if name not in numeric]
-            options = {
-                f"{name} ({self._types[name]})" if self._types.get(name) else name: name
-                for name in ordered
-            }
+            options = {column_label(name, self._types.get(name)): name for name in ordered}
             self._column.param.update(options=options, value=likely_measure(columns))
             self._column.visible = bool(options)
             self._column_text.param.update(visible=not options, value="")
@@ -201,11 +207,11 @@ class TransformOffer(Viewer):
         self._preview()
 
     def _refuse(self, reason: str):
-        self._result.param.update(object=reason, styles=_ERROR_STYLE)
+        self._result.param.update(object=escape_markdown(reason), styles=_ERROR_STYLE)
         self._confirm.disabled = True
 
     def _allow(self, text: str):
-        self._result.param.update(object=text, styles=_NOTE_STYLE)
+        self._result.param.update(object=escape_markdown(text), styles=_NOTE_STYLE)
         self._confirm.disabled = False
 
     def _preview(self):
@@ -220,8 +226,11 @@ class TransformOffer(Viewer):
         if self._kind == "column" and not self.steps()[0]["column"]:
             self._refuse("Pick a column.")
             return
-        source_id, source_port = self._mapping[:2]
-        value = getattr(editor.graph.get_state(source_id), source_port, None)
+        try:
+            value = editor.graph.edge_input(*self._mapping, transform=self.steps())
+        except Exception as exc:
+            self._refuse(f"This gives no number: {error_text(exc)}")
+            return
         if value is not None:
             try:
                 result = apply_transform(parse_transform(self.steps()), value)

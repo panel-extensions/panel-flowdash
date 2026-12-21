@@ -1,8 +1,8 @@
 # Let Admins Connect Data Sources
 
 An admin can connect a database, a warehouse or a file from the admin view,
-without editing YAML or code: Admin, Sources lists the connected sources and
-opens a Connect a source dialog. panel-flowdash ships no database drivers, so
+without editing YAML or code: Admin, Sources lists every source the app
+reads and opens a Connect a source dialog. panel-flowdash ships no database drivers, so
 the kinds of source and what connecting one means come from the host app: it
 gives `FlowDashApp.source_registry` a `SourceRegistry`. Without one the
 Sources section is not shown. Lumen provides a registry for its sources.
@@ -104,7 +104,8 @@ values = request_values(
 ## 3. Provide the registry
 
 ```python
-from panel_flowdash import FlowDashApp
+from panel_flowdash import AssetStore
+from panel_flowdash.app import FlowDashApp
 from panel_flowdash.sources import SourceRegistry
 
 
@@ -112,10 +113,10 @@ class Sources(SourceRegistry):
     allowed_env = ["FLOWDASH_SOURCE_*"]
 
     def kinds(self):
-        return [postgres]
+        return [postgres]  # optional: without kinds the section only lists sources
 
     def sources(self):
-        return [...]  # ConnectedSource for each, with status, tables and who added it
+        return [...]  # a ConnectedSource for every source the app reads
 
     def disconnect(self, name, person=None):
         ...
@@ -127,7 +128,7 @@ class Sources(SourceRegistry):
         ...  # test it again with its stored credentials
 
 
-FlowDashApp(registry=..., source_registry=Sources())
+app = FlowDashApp(project_dir="my_project", store=AssetStore("my_project/assets.db"), source_registry=Sources())
 ```
 
 The Sources section reads `kinds` and `sources` in a worker thread when it
@@ -137,8 +138,19 @@ database to `check`. `disconnect`, `used_by` and `check` are optional: without `
 `check` the list does not offer them, and the disconnect confirmation lists
 the dashboards, reports and chats that read the source (see
 [See What Uses a Source, Table or Asset](lineage.md)) and adds what
-`used_by` returns. A `ConnectedSource` with `editable=False`, such as
-one set up in code, is listed without Edit and Disconnect.
+`used_by` returns.
+
+`sources` lists every source the app reads, not only those connected here,
+so the admin sees them all. Give a source defined in code or the project
+file `defined_in="code"` or `defined_in="the project file"`: it is listed
+locked, its Added by column says "Defined in code" and hovering its lock
+explains that it is changed there, not here. `editable=False` locks a row
+too but only says "Managed by the app", so prefer `defined_in` when you
+can say where the source comes from. Set `can_check=False` or
+`can_refresh=False` on a source your `check` or `refresh` cannot handle to
+hide those buttons for it. Project export and import see these sources as
+well: an export lists them, and an import into an app that defines them
+finds them instead of asking the admin to connect them.
 
 Every field of these classes is in the
 [Host Hooks reference](../reference/generated/hooks.md#data-sources).
@@ -147,3 +159,85 @@ Only admins see the Sources section, and every test, connect, edit, check
 and disconnect checks again on the server that the person is still an admin.
 Each is recorded in the audit log as a Source entry naming the source, its
 kind and whether it worked, never its values.
+
+## 4. Report how fresh the data is
+
+FlowDash shows when each source's data was last refreshed, warns on views
+built on stale data and can refresh a source now or on a schedule. Your data
+layer reports each refresh, of a whole source or of one table, from any
+thread:
+
+```python
+from panel_flowdash.freshness import record_refresh
+
+record_refresh("warehouse")                     # the whole source, now
+record_refresh("warehouse", "orders", at=when)  # one table, at a known time
+```
+
+The times are kept in the server process, not stored, so report them again
+at startup, e.g. from the modified time of the files a source loads
+(`datetime.fromtimestamp(path.stat().st_mtime)`). A time without a time zone
+is read as the server's local time. To let
+admins refresh a source, implement `refresh` on the registry. It may be async
+and receives the admin's name, or None for a scheduled refresh. Unless it
+calls `record_refresh` itself, the time it finishes is recorded:
+
+```python
+class Sources(SourceRegistry):
+    ...
+
+    def refresh(self, name, person=None):
+        ...  # reload the source's tables or clear its cache
+```
+
+Admin, Sources then lists when each source was refreshed (hover for its
+tables and schedule) and offers Refresh now, which is recorded in the audit
+log like the other actions.
+
+Components say which data they read with a `__flowdash_reads__` method,
+returning source names or `(source, table)` pairs. Every view downstream of
+such a node shows a "Stale data" warning while the data is older than its
+source's `stale_after`, in view mode too, and reports and exports add it to
+the caption, as they do for other warning provenance (see
+[Node Actions and Provenance](node-actions.md)):
+
+```python
+from panel.viewable import Viewer
+
+
+class SQLNode(Viewer):
+    def __flowdash_reads__(self):
+        return [("warehouse", "orders")]
+```
+
+Set the limits and schedules per source in the project file; both are off
+unless set:
+
+```yaml
+freshness:
+  warehouse:
+    stale_after: 6h     # warn on views reading data older than this
+    refresh_every: 1h   # call the registry's refresh this often
+```
+
+A duration is a number followed by `s`, `m`, `h`, `d` or `w`. A source with no
+recorded refresh is never shown as stale. A shown dashboard checks for stale
+data once a minute. It reads the `stale_after` limits when the dashboard is
+opened or edited, so a limit added to the project file shows on an open
+dashboard from the next time it is opened.
+
+The schedule runs on the event loop of each server process and starts with
+the first session, so a server nobody has opened yet does not refresh; a
+changed schedule takes effect with the next session. Each registry and
+project file has its own schedules, so two apps served from one process keep
+theirs apart, and the sessions of one app share them. Scheduled refreshes
+run without an admin (`person=None`), so create the registry once, e.g. at
+module level, and don't give it per-user credentials. FlowDash holds it
+weakly: a registry built for each session refreshes only while that session
+lives. A registry without `refresh` schedules nothing and logs one warning.
+
+With several processes or hosts behind a load balancer, each one refreshes on
+its own schedule and keeps its own refresh times. Pass
+`FlowDashApp(refresh_schedules=False)` on all but one of them, or refresh the
+data from a job outside the app and have each process report the time with
+`record_refresh`, e.g. from the data's own timestamp.

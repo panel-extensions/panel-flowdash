@@ -20,13 +20,12 @@ from functools import partial
 from pathlib import Path
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
 from panel_flowdash.admin.access import admin_name
 from panel_flowdash.admin.form import current_app, current_section
-from panel_flowdash.admin.kit import caption, cell, clear_text, esc, heading
+from panel_flowdash.admin.kit import caption, cell, clear_text, esc, heading, toolbar
 from panel_flowdash.admin.permissions import _AVATAR_COLORS
 from panel_flowdash.asset_store import (
     CHAT_KIND,
@@ -39,8 +38,15 @@ from panel_flowdash.component_settings import TURNED_OFF, placement_refusal
 from panel_flowdash.history import _size, compact
 from panel_flowdash.lineage import Dependents
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
+from panel_flowdash.project_archive import strip_secrets
+from panel_flowdash.routing_store import RoutingAssetStore
+from panel_flowdash.ui.chips import chip as role_chip, style_chip
+from panel_flowdash.ui.compiled import AssetSheet
 from panel_flowdash.ui.data_table import DataTable
+from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.lineage import show, what_breaks_markup, what_breaks_pane
+from panel_flowdash.ui.multi_choice import ChipsMultiChoice
+from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
@@ -68,8 +74,6 @@ STALE_DAYS = 90
 
 PAGE_SIZE = 25
 
-_CHIP_SX = {"fontSize": "0.875rem"}
-
 ASSET_COLUMNS = [
     {"key": "asset", "label": "Asset", "width": "2.4fr"},
     {"key": "owner", "label": "Owner", "width": "1.4fr", "kind": "person"},
@@ -79,12 +83,6 @@ ASSET_COLUMNS = [
     {"key": "health", "label": "Health", "width": "0.8fr", "kind": "status"},
     {"key": "menu", "label": "", "width": "40px", "kind": "actions"},
 ]
-
-_LOG_CSS = """
-.k ul { margin: 0; padding: 0; list-style: none; }
-.k li { padding: 4px 0; font-size: 0.8125rem; color: var(--mui-palette-text-secondary); }
-.k li b { font-weight: 500; color: var(--mui-palette-text-primary); }
-"""
 
 
 def _when(value: dt.datetime | None) -> str:
@@ -176,19 +174,17 @@ class AssetsAdmin(Viewer):
         self._app: FlowDashApp | None = current_app()
         self.selection: set[str] = set()
         self._rows: list[AssetRow] = []
-        self._alert = pmui.Alert(
+        self._alert = pn.ui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
         self._chips = {
-            key: pmui.Chip(
-                label=label, size="medium", margin=0, sx=_CHIP_SX, css_classes=[f"filter-{key}"]
-            )
+            key: role_chip(label, "filter", css_classes=[f"filter-{key}"])
             for key, label in FILTERS.items()
         }
         for key, widget in self._chips.items():
             widget.on_click(partial(self._set_filter, key))
         self._store_note = caption("", styles={"white-space": "nowrap"})
-        self._kind_select = pmui.Select.from_param(
+        self._kind_select = pn.ui.Select.from_param(
             self.param.kind,
             label="Kind",
             options={label: key for key, label in KIND_FILTERS.items()},
@@ -196,14 +192,13 @@ class AssetsAdmin(Viewer):
             margin=0,
             css_classes=["kind-filter"],
         )
-        chips = pn.Row(
+        chips = toolbar(
             *self._chips.values(),
             self._kind_select,
             pn.layout.HSpacer(),
             self._store_note,
             margin=(0, 0, 16, 0),
-            sizing_mode="stretch_width",
-            styles={"gap": "8px", "align-items": "center", "flex-wrap": "wrap"},
+            styles={"gap": "8px"},
         )
         self._build_bulk_bar()
         self._table = DataTable(
@@ -221,7 +216,7 @@ class AssetsAdmin(Viewer):
         self._table.on_action(lambda asset_id, action: self.run(action, asset_id))
         self._table.param.watch(self._on_table_selection, "selection")
         self._table.param.watch(self._on_table_page, "page")
-        self._log = cell("", stylesheets=[_LOG_CSS])
+        self._log = cell("", stylesheets=[AssetSheet("admin-log")])
         self._build_dialog()
         self._layout = pn.Column(
             self._alert,
@@ -268,14 +263,15 @@ class AssetsAdmin(Viewer):
 
     def _issues(self, model: AssetModel) -> tuple[int, tuple[str, ...]]:
         app = self._app
+        nodes = model.nodes()
         if app is None:
-            return len(model.items), ()
+            return len(nodes), ()
         editor = app._editor
         entries = editor._component_entries
         aliases = editor._component_aliases()
         settings = app._component_settings() or {}
         issues = []
-        for item in model.items:
+        for item in nodes:
             cid = editor._resolve_component_id(item.component_id, aliases)
             entry = entries.get(cid)
             if entry is None:
@@ -284,7 +280,7 @@ class AssetsAdmin(Viewer):
                 issues.append(f"{item.instance_id}: {entry.title} failed to load")
             elif placement_refusal(settings, cid, None) == TURNED_OFF:
                 issues.append(f"{item.instance_id}: {entry.title} is {TURNED_OFF}")
-        return len(model.items), tuple(issues)
+        return len(nodes), tuple(issues)
 
     def _access(self, model: AssetModel) -> tuple[tuple[str, ...], bool]:
         """Return who can view *model*, as chips, and whether only its owner can."""
@@ -392,13 +388,13 @@ class AssetsAdmin(Viewer):
         with pn.io.hold():
             for key, widget in self._chips.items():
                 active = key == self.filter
-                widget.param.update(
+                style_chip(
+                    widget,
+                    "filter",
+                    selected=active,
                     label=f"{FILTERS[key]} {counts[key]}",
-                    icon="check" if active else None,
-                    variant="filled" if active else "outlined",
-                    color="primary" if active else "default",
                 )
-            self._store_note.object = self._store_text()
+            self._store_note.object = escape_markdown(self._store_text())
             self._table.param.update(
                 object=[self.row_data(r) for r in visible],
                 page=self.page,
@@ -411,6 +407,8 @@ class AssetsAdmin(Viewer):
         store = self._store()
         if store is None:
             return ""
+        if isinstance(store, RoutingAssetStore):
+            return f"Stores: {', '.join(store.stores)}"
         if isinstance(store, AssetStore):
             path = Path(store._db_path)
             try:
@@ -435,6 +433,10 @@ class AssetsAdmin(Viewer):
             badge = {"label": "Home", "tone": "primary"}
         else:
             badge = None
+        badges = [badge] if badge else []
+        store = self._store()
+        if isinstance(store, RoutingAssetStore):
+            badges.append({"label": f"Store: {store.store_name(row.id)}", "tone": "outlined"})
         description = (model.settings or {}).get("description") or ""
         owner = model.owner
         updated = model.updated_at
@@ -453,7 +455,7 @@ class AssetsAdmin(Viewer):
             "asset": {
                 "text": model.title,
                 "secondary": description,
-                "badges": [badge] if badge else None,
+                "badges": badges or None,
             },
             "owner": {
                 "name": owner,
@@ -527,22 +529,22 @@ class AssetsAdmin(Viewer):
     # ------------------------------------------------------------------
 
     def _build_bulk_bar(self):
-        self._bulk_count = pmui.Typography(
+        self._bulk_count = pn.ui.Typography(
             "", variant="body2", margin=0, sx={"color": "primary.text", "fontWeight": 500}
         )
 
         def button(label, icon, action, color="primary"):
-            widget = pmui.Button(
+            widget = pn.ui.Button(
                 label=label, icon=icon, variant="text", size="small", color=color, margin=0
             )
             widget.on_click(lambda _event: self.ask(action))
             return widget
 
-        clear = pmui.IconButton(
+        clear = pn.ui.IconButton(
             icon="close", description="Clear selection", size="small", margin=0
         )
         clear.on_click(lambda _event: self.clear_selection())
-        self._bulk = pn.Row(
+        self._bulk = toolbar(
             self._bulk_count,
             button("Share", "share", "share"),
             button("Change owner", "manage_accounts", "owner"),
@@ -551,14 +553,10 @@ class AssetsAdmin(Viewer):
             button("Delete", "delete", "delete", color="error"),
             pn.layout.HSpacer(),
             clear,
-            margin=0,
             visible=False,
-            sizing_mode="stretch_width",
             styles={
                 "padding": "8px 12px",
                 "gap": "12px",
-                "align-items": "center",
-                "flex-wrap": "wrap",
                 "background": "rgba(var(--mui-palette-primary-mainChannel) / 0.08)",
                 "border-bottom": "1px solid var(--mui-palette-divider)",
             },
@@ -602,11 +600,11 @@ class AssetsAdmin(Viewer):
         self._pending: tuple[str, list[str]] | None = None
         self._dialog_text = cell("")
         self._dialog_breaks = what_breaks_pane(css_classes=["flowdash-admin-what-breaks"])
-        self._share_choice = pmui.RadioBoxGroup(options={}, value=None, margin=0, inline=False)
-        self._share_groups = pmui.MultiChoice(
+        self._share_choice = pn.ui.RadioBoxGroup(options={}, value=None, margin=0, inline=False)
+        self._share_groups = ChipsMultiChoice(
             label="Groups and people", options=[], sizing_mode="stretch_width", margin=0
         )
-        self._owner_input = pmui.AutocompleteInput(
+        self._owner_input = pn.ui.AutocompleteInput(
             label="New owner",
             options=[],
             restrict=False,
@@ -614,17 +612,17 @@ class AssetsAdmin(Viewer):
             sizing_mode="stretch_width",
             margin=0,
         )
-        self._keep_input = pmui.IntInput(
+        self._keep_input = pn.ui.IntInput(
             label="Versions to keep", value=20, start=1, width=180, margin=0
         )
-        self._dialog_alert = pmui.Alert(
+        self._dialog_alert = pn.ui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
-        cancel = pmui.Button(label="Cancel", variant="text", color="default", margin=0)
+        cancel = cancel_button()
         cancel.on_click(lambda _event: self.cancel())
-        self._confirm = pmui.Button(label="Confirm", variant="contained", margin=0)
+        self._confirm = primary_button("Confirm")
         self._confirm.on_click(lambda _event: self.confirm())
-        self._dialog = pmui.Dialog(
+        self._dialog = make_dialog(
             pn.Column(
                 self._dialog_alert,
                 self._dialog_text,
@@ -637,9 +635,9 @@ class AssetsAdmin(Viewer):
                 sizing_mode="stretch_width",
                 styles={"gap": "12px"},
             ),
-            actions=[cancel, self._confirm],
             title="",
-            open=False,
+            primary=self._confirm,
+            cancel=cancel,
             close_on_click=True,
             css_classes=["flowdash-admin-confirm"],
         )
@@ -804,7 +802,7 @@ class AssetsAdmin(Viewer):
     # ------------------------------------------------------------------
 
     def _show_error(self, message: str):
-        self._alert.param.update(object=message, visible=True)
+        self._alert.param.update(object=escape_markdown(message), visible=True)
 
     def _allowed(self) -> bool:
         if self._app is not None and self.editable and self._app._still_admin():
@@ -829,6 +827,20 @@ class AssetsAdmin(Viewer):
         if self._app is not None:
             self._app._notify("success", message)
         self.refresh()
+
+    def _not_chats(self, asset_ids: t.Sequence[str]) -> list[str]:
+        """Return *asset_ids* without the chats, which are private to their owner."""
+        store = self._store()
+        ids, chats = [], False
+        for did in asset_ids:
+            model = store._load_any(did)
+            if model is not None and model.kind == CHAT_KIND:
+                chats = True
+            else:
+                ids.append(did)
+        if chats and not ids:
+            self._show_error("Chats are private to their owner.")
+        return ids
 
     def share(self, asset_ids: t.Sequence[str], who: str, names: t.Sequence[str] = ()) -> bool:
         """Set who can view the dashboards: ``everyone``, the ``owner`` only or ``names``."""
@@ -873,8 +885,11 @@ class AssetsAdmin(Viewer):
             self._show_error("Name the new owner.")
             return False
         store = self._store()
+        ids = self._not_chats(asset_ids)
+        if asset_ids and not ids:
+            return False
         changed = []
-        for did in asset_ids:
+        for did in ids:
             try:
                 if store.set_owner(did, owner):
                     changed.append(did)
@@ -963,16 +978,22 @@ class AssetsAdmin(Viewer):
         store = self._store()
         files = []
         downloaded = []
-        for did in asset_ids:
+        ids = self._not_chats(asset_ids)
+        if not ids:
+            return False
+        for did in ids:
             model = store._load_any(did)
             if model is not None:
                 downloaded.append(did)
                 restricted = self._app._editor._restricted_ids(model)
                 hidden = [
-                    e.to_dict() for e in model.edges if {e.source, e.target} & set(restricted)
+                    e.to_dict()
+                    for e in model.all_edges()
+                    if {e.source, e.target} & set(restricted)
                 ]
-                text = export_text(export_model(model, restricted), "yaml", hidden)
-                files.append((export_filename(model.title, "yaml"), text))
+                data, _ = strip_secrets(export_model(model, restricted), redact_inline=True)
+                text = export_text(data, "yaml", hidden, asset_id=model.asset_id)
+                files.append((export_filename(data["title"], "yaml"), text))
         if not files:
             return False
         downloader = self._app._downloader
@@ -1045,6 +1066,10 @@ class AssetsAdmin(Viewer):
         locked = self.home_locked()
         if locked:
             self._show_error(f"The home page is set in code ({locked}).")
+            return False
+        model = self._store()._load_any(asset_id)
+        if model is not None and model.kind == CHAT_KIND:
+            self._show_error("A chat is private to its owner, so it cannot be the home page.")
             return False
         try:
             general = dict(current_section(self.project, "general") or {})

@@ -6,9 +6,8 @@ import typing as t
 from dataclasses import dataclass, field
 
 import panel as pn
-import panel_material_ui as pmui
 
-from panel_flowdash.ui.text import escape_markdown
+from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.value_text import is_restricted
 
 if t.TYPE_CHECKING:
@@ -83,15 +82,16 @@ _RESTRICTED = FailureMessage(restricted=True)
 def _sentence(sources: list[str]) -> str:
     if not sources:
         return "An upstream step failed, so this shows its last result."
-    names = [f"**{escape_markdown(name)}**" for name in sources]
-    joined = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+    first = [f"**{escape_markdown(name)}**" for name in sources[:-1]]
+    last = f"**{escape_markdown(sources[-1])}**"
+    joined = f"{', '.join(first)} and {last}" if first else last
     return f"{joined} stopped the data, so this shows its last result."
 
 
-def icon_badge(icon: str, color: str = "error.main") -> pmui.Typography:
+def icon_badge(icon: str, color: str = "error.main") -> pn.ui.Typography:
     """Return a Material icon in a tinted circle, to lead a centred state message."""
-    return pmui.Typography(
-        f'<span class="material-icons" aria-hidden="true">{icon}</span>',
+    return pn.ui.Typography(
+        f'<span class="material-icons" aria-hidden="true">{escape_markdown(icon)}</span>',
         align="center",
         margin=(0, 0, 8, 0),
         sx={**_ICON_SX, "color": color},
@@ -114,14 +114,14 @@ def restricted_placeholder(text: str = RESTRICTED_TEXT, **params) -> pn.Column:
     return pn.Column(
         pn.layout.VSpacer(),
         icon_badge("lock", "text.secondary"),
-        pmui.Typography(
+        pn.ui.Typography(
             RESTRICTED_TITLE,
             variant="subtitle1",
             align="center",
             margin=(0, 16, 4, 16),
             sx={"fontWeight": 500, "textAlign": "center"},
         ),
-        pmui.Typography(
+        text_typography(
             text,
             variant="body2",
             align="center",
@@ -160,7 +160,7 @@ class FailureOverlay(pn.Column):
     ):
         message = failures.param.failed.rx.pipe(_describe, describe)
         restricted = message.rx.pipe(lambda m: m.restricted)
-        self.summary = pmui.Typography(
+        self.summary = pn.ui.Typography(
             message.rx.pipe(lambda m: RESTRICTED_TEXT if m.restricted else _sentence(m.sources)),
             variant="body2",
             align="center",
@@ -168,7 +168,7 @@ class FailureOverlay(pn.Column):
             max_width=560,
             sx={"color": "text.secondary", "textAlign": "center"},
         )
-        self.details = pmui.Typography(
+        self.details = pn.ui.Typography(
             message.rx.pipe(lambda m: escape_markdown(m.details)),
             css_classes=["flowdash-failure-details"],
             variant="caption",
@@ -184,7 +184,7 @@ class FailureOverlay(pn.Column):
                 "whiteSpace": "pre-line",
             },
         )
-        self.details_toggle = pmui.Button(
+        self.details_toggle = pn.ui.Button(
             label="Details",
             icon="expand_more",
             size="small",
@@ -197,7 +197,7 @@ class FailureOverlay(pn.Column):
         self.actions = pn.Row(margin=0, align="center", visible=restricted.rx.not_())
         overlay = pn.Column(
             pn.layout.VSpacer(),
-            pmui.Typography(
+            pn.ui.Typography(
                 restricted.rx.pipe(
                     lambda r: (
                         '<span class="material-icons" aria-hidden="true">'
@@ -210,7 +210,7 @@ class FailureOverlay(pn.Column):
                     lambda r: {**_ICON_SX, "color": "text.secondary" if r else "error.main"}
                 ),
             ),
-            pmui.Typography(
+            pn.ui.Typography(
                 restricted.rx.pipe(
                     lambda r: RESTRICTED_TITLE if r else "This tile could not update"
                 ),

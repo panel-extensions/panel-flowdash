@@ -26,7 +26,7 @@ from panel_flowdash.ui.launcher import component_role as launcher_role
 from panel_flowdash.ui.palette import palette_entry
 from panel_flowdash.ui.roles import component_role
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
-from tests.test_navigation import FakeLocation
+from tests._helpers.fakes import FakeLocation
 
 SOURCE = "Test/source"
 FILTER = "Test/filter"
@@ -103,11 +103,6 @@ def _seed(store, owner, title, components, kind=DASHBOARD_KIND, **kwargs):
         setattr(model, key, value)
     store.save_asset(model)
     return model
-
-
-@pytest.fixture
-def store():
-    return MemoryAssetStore()
 
 
 @pytest.fixture
@@ -278,7 +273,7 @@ class TestFilters:
             for app_id, entry in normalize_components(BUILTIN_COMPONENTS).items()
             if component_role(entry, (), ()) == "view"
         ]
-        assert counts["source"] == 1
+        assert counts["source"] == 1 + roles.count("source")
         assert counts["transform"] == 1 + roles.count("transform")
         assert counts["view"] == 2 + len(views)
         assert counts["widget"] == roles.count("widget")
@@ -323,12 +318,17 @@ class TestFilters:
             FILTER,
             CHART,
             "Data/FilterBySelection",
-            "Text/Markdown",
-            "Text/Heading",
             "Models/Model",
             "Models/Row gate",
             "Tools/Tool",
         }
+        assert {"key": "queryable", "label": "Queryable"} in types
+        assert {
+            "Text/Markdown",
+            "Text/Heading",
+            "Widgets/KPI",
+            "Views/VegaLite",
+        } <= {e["id"] for e in gallery.browser.entries if "queryable" in e["input_types"]}
         gallery.browser._process_events({"accepts": None})
         assert gallery.accepts is None
 
@@ -388,7 +388,7 @@ class TestDetail:
         assert not payload[SOURCE]["page"]
         assert payload[CHART]["page"]
         calls = []
-        app._navigate_to = lambda path, search="": calls.append(path)
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
         gallery.browser._handle_msg({"type": "page", "id": SOURCE})
         gallery.browser._handle_msg({"type": "page", "id": CHART})
         assert calls == [f"/{CHART}"]
@@ -399,7 +399,7 @@ class TestDetail:
         (ref,) = next(e for e in gallery.browser.entries if e["id"] == FILTER)["used_in"]
         assert ref["title"] == "Mine"
         calls = []
-        app._navigate_to = lambda path, search="": calls.append(path)
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
         gallery.browser._handle_msg({"type": "open", "id": FILTER, "path": ref["path"]})
         # Only a place the component is used in: the path comes from the page.
         gallery.browser._handle_msg({"type": "open", "id": FILTER, "path": "/admin"})

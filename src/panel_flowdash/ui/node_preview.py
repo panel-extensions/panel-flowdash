@@ -84,8 +84,8 @@ _REPR.maxother = MAX_TEXT_CHARS
 _REPR.maxlist = _REPR.maxtuple = _REPR.maxset = _REPR.maxfrozenset = _REPR.maxdict = 8
 _REPR.maxlevel = 2
 
-_PV_TOP = 6
-_PV_HEAD = 22
+_PV_TOP = 8
+_PV_HEAD = 20
 _PV_GAP = 4
 _PV_BOT = 8
 _PV_CHROME = _PV_TOP + _PV_HEAD + _PV_GAP + _PV_BOT
@@ -97,295 +97,11 @@ HEIGHTS = {
     "table": _PV_CHROME + 22 + MAX_ROWS * 19 + 22,
     "series": _PV_CHROME + 36,
     "chips": _PV_CHROME + 36,
-    "entries": _PV_CHROME + 10 + MAX_ENTRIES * _LINE,
-    "text": _PV_CHROME + 10 + MAX_ENTRIES * _LINE,
+    "entries": _PV_CHROME + 8 + MAX_ENTRIES * _LINE,
+    "text": _PV_CHROME + 8 + MAX_ENTRIES * _LINE,
     "kpi": _PV_CHROME + 84,
     "chart": _PV_CHROME + 112,
 }
-
-PREVIEW_CSS = """
-.fd-preview {
-  box-sizing: border-box;
-  padding: 6px 8px 8px;
-  color: var(--fd-muted);
-  font-size: 11px;
-  line-height: 16px;
-  overflow: hidden;
-}
-.fd-preview-value {
-  margin: 4px 8px 6px;
-  padding: 0 4px 0 8px;
-  border-radius: 6px;
-  background: var(--fd-surface);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  line-height: 22px;
-  white-space: nowrap;
-}
-.fd-pvh {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  height: 22px;
-  margin-bottom: 4px;
-}
-.fd-pv-meta {
-  color: var(--fd-muted);
-  font-size: 11px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-.fd-pv-meta-right {
-  flex: none;
-  color: var(--fd-muted);
-  font-size: 10.5px;
-  white-space: nowrap;
-  margin-left: 4px;
-}
-.fd-pv-grow { flex: 1; min-width: 4px; }
-.fd-popout-btn {
-  flex: none;
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--fd-muted);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
-.fd-popout-btn:hover {
-  background: var(--fd-hover);
-  color: var(--fd-text);
-}
-.fd-popout-btn .fd-ms { font-size: 14px; }
-.fd-preview-value .fd-popout-btn {
-  width: 18px;
-  height: 18px;
-  margin-left: auto;
-}
-.fd-preview-value .fd-popout-btn .fd-ms { font-size: 13px; }
-.fd-pvb {
-  border-radius: 6px;
-  background: var(--fd-surface);
-  overflow: hidden;
-  position: relative;
-}
-.fd-pv-key { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; }
-.fd-pv-val {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--fd-text);
-  font-weight: 500;
-}
-.fd-pv-table-wrap {
-  display: flex;
-  flex-direction: column;
-  height: 120px;
-}
-.fd-pv-table {
-  width: 100%;
-  table-layout: fixed;
-  border-collapse: collapse;
-  color: var(--fd-text);
-  font-variant-numeric: tabular-nums;
-}
-.fd-pv-table th, .fd-pv-table td {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-align: left;
-}
-.fd-pv-table th {
-  height: 22px;
-  padding: 0 6px;
-  color: var(--fd-muted);
-  font-size: 10.5px;
-  font-weight: 500;
-  border-bottom: 1px solid var(--fd-divider);
-  box-sizing: border-box;
-}
-.fd-pv-table td {
-  height: 19px;
-  padding: 0 6px;
-  font-family: "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 10.5px;
-  line-height: 19px;
-  box-sizing: border-box;
-}
-.fd-pv-table .fd-num { text-align: right; }
-.fd-pv-foot {
-  margin-top: auto;
-  height: 22px;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 0 6px;
-  font-size: 10.5px;
-  color: var(--fd-muted);
-  border-top: 1px solid var(--fd-divider);
-  white-space: nowrap;
-}
-.fd-pv-foot span { overflow: hidden; text-overflow: ellipsis; }
-.fd-pv-spark-wrap { padding: 5px 8px; height: 36px; box-sizing: border-box; }
-.fd-pv-spark { display: block; width: 100%; height: 26px; overflow: visible; }
-.fd-pv-spark polyline {
-  fill: none;
-  stroke: var(--fd-viz-1, var(--fd-primary));
-  stroke-width: 1.6;
-  stroke-linejoin: round;
-  stroke-linecap: round;
-}
-.fd-pv-chips {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 8px;
-  height: 36px;
-  box-sizing: border-box;
-  overflow: hidden;
-}
-.fd-pv-chip {
-  flex: none;
-  max-width: 96px;
-  height: 20px;
-  box-sizing: border-box;
-  padding: 0 7px;
-  border-radius: 10px;
-  border: 1px solid var(--fd-divider);
-  background: var(--fd-chip-bg);
-  line-height: 18px;
-  color: var(--fd-text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.fd-pv-entries { padding: 5px 8px; height: 58px; box-sizing: border-box; }
-.fd-pv-entry { display: flex; gap: 6px; height: 16px; white-space: nowrap; }
-.fd-pv-entry .fd-pv-val { font-weight: 400; }
-.fd-pv-text-wrap { padding: 5px 8px; height: 58px; box-sizing: border-box; }
-.fd-pv-text {
-  color: var(--fd-text);
-  white-space: pre-line;
-  overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  overflow: hidden;
-  max-height: 48px;
-}
-.fd-pv-kpi {
-  padding: 8px 10px;
-  height: 84px;
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 2px;
-}
-.fd-kpi-row {
-  display: flex;
-  align-items: baseline;
-  gap: 5px;
-  min-width: 0;
-}
-.fd-kpi-val {
-  font-size: 24px;
-  line-height: 28px;
-  font-weight: 500;
-  letter-spacing: -0.3px;
-  color: var(--fd-text);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.fd-kpi-unit {
-  font-size: 12px;
-  line-height: 18px;
-  font-weight: 500;
-  color: var(--fd-muted);
-  padding: 0 5px;
-  border-radius: 4px;
-  background: var(--fd-chip-bg);
-  white-space: nowrap;
-  flex: none;
-}
-.fd-kpi-label {
-  font-size: 11px;
-  line-height: 15px;
-  color: var(--fd-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.fd-kpi-delta {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: 11px;
-  line-height: 15px;
-  color: var(--fd-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.fd-kpi-delta.fd-pos { color: var(--mui-palette-success-main, #2e7d32); }
-.fd-kpi-delta.fd-neg { color: var(--mui-palette-error-main, #d32f2f); }
-.fd-kpi-delta .fd-ms { font-size: 13px; }
-"""
-
-#: The rules of a chart thumbnail, in a card and in the inspector's Data tab.
-CHART_CSS = """
-.fd-pv-chart {
-  height: 112px;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 3px;
-}
-.fd-pv-chart svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-.fd-ch-ax { stroke: var(--fd-divider); stroke-width: 1; }
-.fd-ch-ln {
-  fill: none;
-  stroke: var(--fd-viz-1, #2a9d8f);
-  stroke-width: 1.8;
-  stroke-linejoin: round;
-  stroke-linecap: round;
-}
-.fd-ch-ar { fill: var(--fd-viz-1-soft, rgba(42, 157, 143, 0.18)); }
-.fd-ch-pt {
-  fill: var(--fd-card-bg, #ffffff);
-  stroke: var(--fd-viz-1, #2a9d8f);
-  stroke-width: 1.4;
-}
-.fd-ch-br { fill: var(--fd-viz-1, #2a9d8f); }
-.fd-ch-txt {
-  fill: var(--fd-muted);
-  font-family: Roboto, system-ui, sans-serif;
-  font-size: 9.5px;
-}
-.fd-pv-chart-empty {
-  color: var(--fd-muted);
-  font-size: 11px;
-}
-"""
-
-PREVIEW_CSS += CHART_CSS
 
 
 @dataclass(frozen=True)
@@ -1504,6 +1220,11 @@ def preview_off_loop() -> bool:
     freezing the session; False on the event loop and anywhere else.
     """
     return _OFF_LOOP.get()
+
+
+def preview_kinds() -> frozenset[str]:
+    """Return the kinds a ``__flowdash_preview__`` dict may name under `PREVIEW_KIND_KEY` to pick its preview."""
+    return frozenset(HEIGHTS)
 
 
 @contextmanager

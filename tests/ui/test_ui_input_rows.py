@@ -3,8 +3,7 @@
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash.editor import FlowDash
-from tests.test_ui_inspector import ROWS, TABLE, TABLE_COMPONENTS
+from tests._helpers.tables import _editor
 from tests.ui.util import serve_component
 
 pytest.importorskip("playwright")
@@ -38,15 +37,10 @@ _ROWS_MODELS = """() => {
     return acc
   }
   const rows = [...Bokeh.documents[0].all_models].find((m) => (m.css_classes || []).includes("fd-input-rows"))
-  return reach(rows).size
+  const models = reach(rows)
+  const sheets = [...models].filter(m => typeof m.url === 'string' && m.url.includes('/panel-flowdash/css/'))
+  return [models.size - sheets.length, sheets.map(m => m.url.split('?')[0].split('/').pop())]
 }"""
-
-
-def _editor():
-    editor = FlowDash(TABLE_COMPONENTS, notifications=False, include_builtin_components=False)
-    src = editor.add_component(ROWS, position=(0, 0))
-    table = editor.add_component(TABLE, position=(320, 0))
-    return editor, src, table
 
 
 def _node(page, instance_id):
@@ -62,8 +56,11 @@ def test_a_connected_row_selects_its_source_and_its_connection(page):
     _node(page, table).click()
     row = page.locator(".fd-input-rows .fd-input-row")
     expect(row.locator(".fd-input-summary")).to_contain_text("3 rows")
-    # The component, its data model and stylesheets; the row is data, as its input takes no value.
-    assert page.evaluate(_ROWS_MODELS) <= 5
+    # The row is data. Count the two shared imports separately from the component,
+    # its data model and Panel's own sheets.
+    count, sheets = page.evaluate(_ROWS_MODELS)
+    assert sorted(sheets) == ["column-icon.css", "input-rows.css"]
+    assert count <= 5
 
     row.get_by_role("button", name="Inspect this connection").click()
     wait_until(lambda: editor._inspector._shown == ("edge", edge_id), timeout=8000)

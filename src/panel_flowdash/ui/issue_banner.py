@@ -5,11 +5,12 @@ from __future__ import annotations
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
+from panel_flowdash.ui._material import Reveal
 from panel_flowdash.ui.health import DashboardHealth
+from panel_flowdash.ui.text import escape_markdown
 
 #: Marks the tiles "Show issues" scrolls to and highlights.
 ISSUE_CLASS = "fd-issue-target"
@@ -34,9 +35,9 @@ class IssueBanner(Viewer):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self._lead = pmui.Typography(variant="body2", margin=0, sx={"fontWeight": 500})
-        self._rest = pmui.Typography(variant="body2", margin=0)
-        self.show_button = pmui.Button(
+        self._lead = pn.ui.Typography(variant="body2", margin=0, sx={"fontWeight": 500})
+        self._rest = pn.ui.Typography(variant="body2", margin=0)
+        self.show_button = pn.ui.Button(
             label="Show issues",
             variant="text",
             size="small",
@@ -45,13 +46,11 @@ class IssueBanner(Viewer):
             styles={"margin-left": "auto", "flex-shrink": "0"},
         )
         self.show_button.on_click(lambda _event: self.show_issues())
-        self._focus = pmui.Reveal(color="error")
+        self._focus = Reveal(color="error")
         # The children go in the alert's message area, laid out as one wrapping
         # line with the action pushed to the end.
-        self._banner = pmui.Alert(
-            self._lead,
-            self._rest,
-            self.show_button,
+        self._banner = pn.ui.Alert(
+            objects=[self._lead, self._rest, self.show_button],
             severity="error",
             variant="outlined",
             margin=(12, 16, 0, 16),
@@ -65,13 +64,13 @@ class IssueBanner(Viewer):
                 "color": "text.primary",
                 "alignItems": "center",
                 "py": "2px",
-                "& .MuiAlert-icon": {"py": "7px"},
+                "& .MuiAlert-icon": {"py": 0},
                 "& .MuiAlertTitle-root": {"display": "none"},
                 "& .MuiAlert-message": {
                     "display": "flex",
                     "alignItems": "center",
                     "flexWrap": "wrap",
-                    "columnGap": "6px",
+                    "columnGap": 1,
                     "width": "100%",
                 },
             },
@@ -84,8 +83,8 @@ class IssueBanner(Viewer):
         """Reflect the health in the banner."""
         lead, rest = self.health.sentence()
         with pn.io.hold():
-            self._lead.object = lead
-            self._rest.object = rest
+            self._lead.object = escape_markdown(lead)
+            self._rest.object = escape_markdown(rest)
             self._rest.visible = bool(rest)
             self._banner.visible = bool(self.visible and lead)
 

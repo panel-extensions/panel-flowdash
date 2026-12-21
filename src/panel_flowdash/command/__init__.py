@@ -5,7 +5,9 @@ import sys
 
 from panel_flowdash import __version__
 from panel_flowdash.command import project, store
-from panel_flowdash.command.serve import Serve
+from panel_flowdash.command.serve import Serve, server_base_url
+
+__all__ = ["Serve", "build_parser", "main", "server_base_url"]
 
 
 def build_parser() -> argparse.ArgumentParser:

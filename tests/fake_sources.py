@@ -52,8 +52,10 @@ SCHEMA = {
 class FakeRegistry(SourceRegistry):
     allowed_env = ("FLOWDASH_SOURCE_*",)
 
-    def __init__(self, tables=("orders", "customers"), used=()):
+    def __init__(self, tables=("orders", "customers"), used=(), defined=()):
         self.listed = 0
+        # Sources the app reads that were not connected here, e.g. given in code.
+        self.defined = list(defined)
         self.stored: dict[str, dict] = {}
         self.requests: list[SourceRequest] = []
         self.tables = tuple(tables)
@@ -127,7 +129,7 @@ class FakeRegistry(SourceRegistry):
 
     def sources(self):
         self.listed += 1
-        return [self._source(name) for name in self.stored]
+        return [self._source(name) for name in self.stored] + self.defined
 
     def disconnect(self, name, person=None):
         self.stored.pop(name)
@@ -137,5 +139,10 @@ class FakeRegistry(SourceRegistry):
         return self.used
 
     def check(self, name):
+        defined = next((s for s in self.defined if s.name == name), None)
+        if defined is not None:
+            return SourceCheck(True, f"Read {name} again.", defined.tables)
+        if name not in self.stored:
+            raise SourceError(f"There is no source called {name}.")
         values = resolve_values(SCHEMA, self.stored[name]["values"], allowed_env=self.allowed_env)
         return SourceCheck(values.get("password") == PASSWORD, "Still connected.", self.tables)

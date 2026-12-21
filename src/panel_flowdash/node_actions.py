@@ -79,7 +79,7 @@ class Provenance:
     """Where a node's numbers come from, e.g. a named metric or a query of its own."""
 
     label: str
-    """A short label, e.g. "Metric: capacity" or "Ad hoc"."""
+    """A short label, e.g. "Metric: capacity" or "Custom query"."""
     detail: str = ""
     """A sentence shown on hover, e.g. the metric's description or how the number was computed."""
     kind: str = ""
@@ -376,11 +376,11 @@ class NodeActionContext:
         """Show a notification; *kind* is ``"success"``, ``"info"``, ``"warning"`` or ``"error"``."""
         self._editor._notify(kind, message)
 
-    def open_dialog(self, title: str, content: t.Any, *, width: str | bool = "sm") -> None:
+    def open_dialog(self, title: str, content: t.Any, *, width: str | bool = "medium") -> None:
         """Show *content* in the session's page dialog, see ``panel_flowdash.util.open_dialog``."""
         from panel_flowdash.util import open_dialog
 
-        open_dialog(title, content, width=width, full_width=True)
+        open_dialog(title, content, width=width, full_width=False)
 
     def close_dialog(self) -> None:
         """Close the session's page dialog."""

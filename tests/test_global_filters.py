@@ -12,7 +12,14 @@ import pytest
 import yaml
 from panel.viewable import Viewer
 
-from panel_flowdash import FlowDash, MemoryAssetStore, Predicate, register, request_filters
+from panel_flowdash import (
+    FlowDash,
+    MemoryAssetStore,
+    Predicate,
+    Selection,
+    register,
+    request_filters,
+)
 from panel_flowdash.agent import DashboardOps
 from panel_flowdash.agent.yaml_format import (
     DashboardYAMLError,
@@ -32,128 +39,19 @@ from panel_flowdash.global_filters import (
     skipped_filters,
 )
 from panel_flowdash.json_store import JSONFolderAssetStore
+from panel_flowdash.port_types import register_port_type
+from panel_flowdash.queryable import NarwhalsQueryable
 from panel_flowdash.turns import change_labels
+from panel_flowdash.ui.global_filters import FilterBar
 from panel_flowdash.value_text import RESTRICTED_ERROR_TEXT
-
-FLEET = pd.DataFrame(
-    {
-        "state": ["TX", "OK", "TX", "CA", "IA"],
-        "year": [2001, 2005, 2010, 2020, 2021],
-        "mw": [1.0, 2.0, 3.0, 4.0, 5.0],
-    }
+from panel_flowdash.views.table import TABLE_ID
+from tests._helpers.global_filters import (
+    BY_REGION,
+    COMPONENTS,
+    FLEET,
+    Table,
+    rows,
 )
-BY_REGION = pd.DataFrame({"region": ["South", "West"], "mw": [6.0, 4.0]})
-
-
-@register(component=True, page=False, provides=[{"key": "data", "type": "DataFrame"}])
-class Fleet(Viewer):
-    data = param.DataFrame(default=FLEET)
-
-    def __panel__(self):
-        return pn.pane.Str("fleet")
-
-
-@register(component=True, page=False, provides=[{"key": "data", "type": "DataFrame"}])
-class Regions(Viewer):
-    data = param.DataFrame(default=BY_REGION)
-
-    def __panel__(self):
-        return pn.pane.Str("regions")
-
-
-@register(
-    component=True, page=False, tags=["view"], requires=[{"key": "table", "type": "DataFrame"}]
-)
-class Table(Viewer):
-    table = param.DataFrame(default=None, allow_None=True)
-
-    def __panel__(self):
-        return pn.pane.Str("table")
-
-
-@register(
-    component=True,
-    page=False,
-    tags=["transform", "filter"],
-    requires=[{"key": "data", "type": "DataFrame"}],
-    provides=[{"key": "filtered", "type": "DataFrame"}],
-)
-class Recent(Viewer):
-    data = param.DataFrame(default=None, allow_None=True)
-
-    @param.output(param.DataFrame)
-    @param.depends("data")
-    def filtered(self):
-        return None if self.data is None else self.data[self.data["year"] >= 2010]
-
-    def __panel__(self):
-        return pn.pane.Str("recent")
-
-
-@register(component=True, page=False, tags=["view"])
-class Query(Viewer):
-    """A view filtering in its own query, as a SQL-backed component would."""
-
-    received = param.List(default=[])
-
-    def __flowdash_columns__(self):
-        return ["state", "year"]
-
-    def __flowdash_apply_filters__(self, filters):
-        self.received = [*self.received, dict(filters)]
-
-    def __flowdash_column_values__(self, column):
-        return ["NM"] if column == "state" else None
-
-    def __panel__(self):
-        return pn.pane.Str("query")
-
-
-@register(component=True, page=False, provides=[{"key": "spec", "type": "dict"}])
-class Spec(Viewer):
-    """A source handing on a query, not a DataFrame, as a Lumen pipeline would."""
-
-    spec = param.Dict(default={"columns": []})
-
-    def __panel__(self):
-        return pn.pane.Str("spec")
-
-
-@register(component=True, page=False, tags=["view"], requires=[{"key": "spec", "type": "dict"}])
-class LateQuery(Viewer):
-    """A view filtering itself whose columns are known only once its query arrives."""
-
-    spec = param.Dict(default=None, allow_None=True)
-    extra = param.List(default=[])
-    received = param.List(default=[])
-    unsupported = param.Dict(default={})
-
-    def __flowdash_columns__(self):
-        if self.spec is None and not self.extra:
-            return None
-        return [*(self.spec or {}).get("columns", []), *self.extra]
-
-    def __flowdash_apply_filters__(self, filters):
-        self.received = [*self.received, dict(filters)]
-        if self.unsupported == {"raise": True}:
-            raise RuntimeError("the query is broken")
-        if self.unsupported == {"refuse": True}:
-            raise PermissionError("You do not have permission to access table 'salaries'.")
-        return {c: r for c, r in self.unsupported.items() if c in filters}
-
-    def __panel__(self):
-        return pn.pane.Str("late")
-
-
-COMPONENTS = {
-    "T/Spec": Spec,
-    "T/LateQuery": LateQuery,
-    "T/Fleet": Fleet,
-    "T/Regions": Regions,
-    "T/Table": Table,
-    "T/Recent": Recent,
-    "T/Query": Query,
-}
 
 
 @pytest.fixture
@@ -174,16 +72,99 @@ def ops():
     editor.dispose()
 
 
-def rows(ops, name):
-    table = ops.editor._component_instances[ops._instance(name)].table
-    return None if table is None else table["mw"].tolist()
-
-
 def notes(ops, name):
     return ops.editor._global_filters.notes(ops._instance(name))
 
 
+def test_linked_selection_filters_view_inputs_but_not_transforms(ops):
+    ops.add_node("Views/VegaLite", {}, name="map")
+    ops.connect("fleet.data", "map.data")
+    ops.editor.set_filters([{"column": "mw", "value": [2, 5]}])
+    chart = ops.editor._component_instances["map"]
+    chart.selection = Selection((Predicate("state", "in", ("TX",)),))
+    assert rows(ops, "by_state") == [3.0]
+    assert notes(ops, "regional")[1] == "Not filtered by map selection"
+    assert "no column 'state'" in notes(ops, "regional")[2]
+    assert len(ops.editor._component_instances["recent"].data) == 5
+    ops.editor.exclude_from_selections("by_state")
+    assert rows(ops, "by_state") == [2.0, 3.0, 4.0, 5.0]
+    chart.selection = Selection()
+    assert rows(ops, "latest") == [3.0, 4.0, 5.0]
+
+
+def test_filter_target_without_selection_support_does_not_report_skips(ops):
+    ops.add_node("Views/VegaLite", {}, name="map")
+    ops.add_node("T/Query", {}, name="query")
+    ops.editor.set_filters([{"column": "state", "value": ["TX"]}])
+    query = ops.editor._component_instances["query"]
+    received = query.received
+    ops.editor._component_instances["map"].selection = Selection(
+        (Predicate("year", "in", (2001,)),)
+    )
+    assert notes(ops, "query") == ([], "", "")
+    assert query.received is received
+
+
+def test_selection_target_receives_one_selection_per_source_and_reports_skips(ops):
+    ops.add_node("Views/VegaLite", {}, name="map")
+    ops.connect("fleet.data", "map.data")
+    ops.add_node("T/Query", {}, name="query")
+    query = ops.editor._component_instances["query"]
+    received = []
+
+    def apply(selections):
+        received.append(tuple(selections))
+        return {s.source: "unsupported by backend" for s in selections}
+
+    query.__flowdash_apply_selections__ = apply
+    ops.editor.set_selections([{"group": "a"}, {"group": "b"}])
+    chart = ops.editor._component_instances["map"]
+    selection = Selection((Predicate("state", "in", ("TX",)),), source="map")
+    chart.selection = selection
+    assert received == [(selection,)]
+    assert notes(ops, "query")[1:] == (
+        "Not filtered by map selection",
+        "map selection: unsupported by backend",
+    )
+    chart.selection = Selection()
+    assert received[-1] == ()
+    assert not notes(ops, "query")[1]
+
+
 class TestMatching:
+    def test_filter_failure_marks_the_tile_until_recovery(self, ops, monkeypatch):
+        def fail(*args):
+            raise RuntimeError("backend unavailable")
+
+        editor = ops.editor
+        editor.mode = "dashboard"
+        tile = editor._inspect_tiles[ops._instance("by_state")]
+        with monkeypatch.context() as patch:
+            patch.setattr(NarwhalsQueryable, "apply_filters", fail)
+            editor.set_filters([{"column": "state", "value": ["TX"]}])
+            assert rows(ops, "by_state") == FLEET.mw.tolist()
+            assert [n["label"] for n in tile.notes] == ["Not filtered by state"]
+            assert "backend unavailable" not in notes(ops, "by_state")[2]
+        editor.set_filter_value("state", ["OK"])
+        assert rows(ops, "by_state") == [2.0]
+        assert not tile.notes
+
+    def test_same_schema_changes_choices_and_range_on_builtin_table(self):
+        editor = FlowDash(COMPONENTS, notifications=False)
+        source = editor.add_component("T/Fleet")
+        table = editor.add_component(TABLE_ID)
+        editor.connect(source, "data", table, "data")
+        editor.set_filters(
+            [{"column": "state", "widget": "select"}, {"column": "year", "widget": "range"}]
+        )
+        bar = FilterBar(filters=editor._global_filters, editable=True)
+        select, slider = bar._widgets["state"][0], bar._widgets["year"][0]
+        assert "CA" in select.options and slider.end == 2021
+        editor._component_instances[source].data = FLEET.iloc[:2]
+        assert select.options == ["OK", "TX"]
+        assert (slider.start, slider.end) == (2001, 2005)
+        editor.dispose()
+
     def test_a_filter_reaches_every_view_with_the_column(self, ops):
         editor = ops.editor
         editor.set_filters([{"column": "state", "widget": "select"}])
@@ -451,6 +432,135 @@ class TestLateColumns:
         assert calls == [{"state": Predicate("state", "in", ("OK",))}] * 2
 
 
+register_port_type("test.TypedQuery", columns=lambda query: query.get("types"))
+
+
+@register(component=True, page=False, provides=[{"key": "query", "type": "test.TypedQuery"}])
+class TypedSource(Viewer):
+    """A source handing on a query whose port type reads its column types, as a Lumen pipeline."""
+
+    query = param.Dict(default={"types": {"state": "string", "mw": "number", "year": "integer"}})
+
+    def __panel__(self):
+        return pn.pane.Str("typed")
+
+
+@register(
+    component=True,
+    page=False,
+    tags=["view"],
+    requires=[{"key": "query", "type": "test.TypedQuery"}],
+)
+class TypedQueryView(Viewer):
+    """A view declaring its columns, one of them with no type its input's reader knows."""
+
+    query = param.Dict(default=None, allow_None=True)
+
+    def __flowdash_columns__(self):
+        return None if self.query is None else [*self.query["types"], "dimension"]
+
+    def __flowdash_apply_filters__(self, filters):
+        return {}
+
+    def __panel__(self):
+        return pn.pane.Str("typed view")
+
+
+@pytest.fixture
+def typed():
+    editor = FlowDash({"T/TypedSource": TypedSource, "T/TypedQueryView": TypedQueryView})
+    ops = DashboardOps(editor)
+    ops.add_node("T/TypedSource", {}, name="source")
+    ops.add_node("T/TypedQueryView", {}, name="view")
+    ops.connect("source.query", "view.query")
+    yield ops
+    editor.dispose()
+
+
+@register(component=True, page=False, tags=["view"])
+class TypedResultView(Viewer):
+    """A view declaring the columns of its own result with their types, as a SQL tile does."""
+
+    columns = param.Dict(default={"t_state": "VARCHAR", "total": "number", "dimension": None})
+
+    def __flowdash_columns__(self):
+        return self.columns
+
+    def __flowdash_apply_filters__(self, filters):
+        return {}
+
+    def __panel__(self):
+        return pn.pane.Str("result")
+
+
+def _add_labels(editor):
+    from panel_flowdash.ui.global_filters import FilterBar
+
+    bar = FilterBar(filters=editor._global_filters, editable=True)
+    bar.sync()
+    return {item["column"]: item["label"] for item in bar._add.items}
+
+
+class TestColumnTypes:
+    def test_a_view_declaring_typed_columns_of_its_own_result_shows_their_icons(self):
+        editor = FlowDash({"T/Result": TypedResultView}, notifications=False)
+        DashboardOps(editor).add_node("T/Result", {}, name="result")
+        assert _add_labels(editor) == {
+            "dimension": "dimension",
+            "t_state": ":material/text_fields@color=fdmuted: t_state",
+            "total": ":material/numbers@color=fdmuted: total",
+        }
+        editor.dispose()
+
+    def test_declared_types_win_over_the_reader_of_the_views_input(self, typed):
+        view = typed.editor._component_instances[typed._instance("view")]
+        view.__flowdash_columns__ = lambda: {"state": "string", "year": "string"}
+        assert typed.editor._global_filters.column_types() == {"state": "string", "year": "string"}
+
+    def test_the_add_menu_reads_types_from_the_port_types_column_reader(self, typed):
+        from panel_flowdash.ui.global_filters import FilterBar
+
+        bar = FilterBar(filters=typed.editor._global_filters, editable=True)
+        bar.sync()
+        labels = {item["column"]: item["label"] for item in bar._add.items}
+        assert labels == {
+            "dimension": "dimension",
+            "mw": ":material/numbers@color=fdmuted: mw",
+            "state": ":material/text_fields@color=fdmuted: state",
+            "year": ":material/numbers@color=fdmuted: year",
+        }
+
+    def test_a_filter_on_a_typed_column_shows_its_icon(self, typed, served_stylesheets):
+        from panel_flowdash.ui.global_filters import FilterBar
+
+        typed.editor.set_filters([{"column": "mw"}, {"column": "dimension"}])
+        bar = FilterBar(filters=typed.editor._global_filters, editable=True)
+        bar.sync()
+        assert "/assets/column-icon.css" in bar._add.stylesheets
+        assert "/assets/column-icon.css" in bar._widgets["mw"][0].stylesheets
+        labels = {column: w.label for column, (w, _) in bar._widgets.items()}
+        assert labels == {"mw": ":material/numbers@color=fdmuted: mw", "dimension": "dimension"}
+
+    def test_a_reader_that_fails_leaves_the_columns_untyped(self, typed, monkeypatch, caplog):
+        import panel_flowdash.ui.global_filters as module
+
+        def broken(value, port_type=None):
+            raise RuntimeError("no schema")
+
+        monkeypatch.setattr(module, "columns_of", broken)
+        assert typed.editor._global_filters.column_types() == {}
+        assert "Reading the column types" in caplog.text
+
+    def test_dataframe_columns_keep_their_schema(self, ops):
+        types = ops.editor._global_filters.column_types()
+        assert {column: meta.kind for column, meta in types.items()} == {
+            "state": "string",
+            "year": "integer",
+            "mw": "number",
+            "region": "string",
+        }
+
+
 class TestReportedSkips:
     def test_a_skipped_filter_shows_as_a_hint_with_its_reason(self, late):
         late.editor.mode = "dashboard"
@@ -640,6 +750,21 @@ class TestStores:
         assert AssetModel.from_dict(data).filters == []
         assert "filters" not in AssetModel.from_dict(data).to_dict()
 
+    @pytest.mark.parametrize("kind", ["memory", "sqlite", "json"])
+    def test_selection_groups_survive_storage(self, kind, tmp_path):
+        store = {
+            "memory": MemoryAssetStore,
+            "sqlite": lambda: AssetStore(tmp_path / "db.sqlite"),
+            "json": lambda: JSONFolderAssetStore(tmp_path),
+        }[kind]()
+        model = self._model()
+        model.selections = [{"group": "ships", "exclude": ["n1"]}]
+        store.save_asset(model)
+        model.selections[0]["exclude"].append("n2")
+        assert store.load_asset("alice", "d1").selections == [
+            {"group": "ships", "exclude": ["n1"]}
+        ]
+
     def test_memory_store(self):
         store = MemoryAssetStore()
         store.save_asset(self._model())
@@ -789,6 +914,26 @@ class TestSharedChips:
         assert [iid for iid, _ in notes(ops, "a")[0]] == [ops._instance("recent")]
         editor.dispose()
 
+    def test_the_bar_reads_the_column_schemas_once_per_sync(self, ops, monkeypatch):
+        from panel_flowdash.ui.global_filters import FilterBar
+
+        filters = ops.editor._global_filters
+        ops.editor.set_filters([{"column": "state", "value": ["TX"]}, {"column": "mw"}])
+        bar = FilterBar(filters=filters, editable=True)
+        calls = []
+        original = type(filters).column_schemas
+        monkeypatch.setattr(
+            type(filters), "column_schemas", lambda self: calls.append(1) or original(self)
+        )
+        monkeypatch.setattr(
+            type(filters), "column_meta", lambda self, column: pytest.fail("read per column")
+        )
+        bar._widgets.clear()
+        bar.sync()
+        assert calls == [1]
+        labels = {w.label for w, _ in bar._widgets.values()}
+        assert any(label.endswith(" mw") and "numbers" in label for label in labels)
+
     def test_notes_reuse_one_pass_over_the_views(self, ops, monkeypatch):
         filters = ops.editor._global_filters
         calls = []
@@ -802,3 +947,155 @@ class TestSharedChips:
             filters.notes(ops._instance(name))
         assert calls == []
         assert notes(ops, "regional")[1] == "Not filtered by state"
+
+
+class TestBatching:
+    def test_load_model_coalesces_filter_bar_sync_once(self, monkeypatch):
+        from panel_flowdash.ui.global_filters import FilterBar
+
+        editor = FlowDash(COMPONENTS, notifications=False)
+        ops = DashboardOps(editor)
+        ops.add_node("T/Fleet", {}, name="fleet")
+        for idx in range(6):
+            ops.add_node("T/Table", {}, name=f"t{idx}")
+            ops.connect("fleet.data", f"t{idx}.table")
+        editor.set_filters(
+            [
+                {"column": "state", "value": ["TX", "OK"]},
+                {"column": "year", "widget": "range", "value": [2005, 2021]},
+            ]
+        )
+        model = AssetModel.from_dict(
+            {**dashboard_from_yaml(ops.get_dashboard()), "asset_id": "d", "user_id": "u"}
+        )
+        editor.dispose()
+
+        target = FlowDash(COMPONENTS, notifications=False)
+        bar = FilterBar(filters=target._global_filters)
+        sync_calls = []
+        orig_sync = bar.sync
+        monkeypatch.setattr(bar, "sync", lambda: sync_calls.append(1) or orig_sync())
+
+        target.load_model(model)
+        assert len(sync_calls) == 1
+        assert target._global_filters.options("state") == ["CA", "IA", "OK", "TX"]
+        assert target._global_filters.span("year") == (2001, 2021)
+        table_views = [
+            inst for inst in target._component_instances.values() if isinstance(inst, Table)
+        ]
+        assert len(table_views) == 6
+        assert all(inst.table["mw"].tolist() == [2.0, 3.0] for inst in table_views)
+        target.dispose()
+
+        # Also coalesce to a single sync when a Filter node feeds every view (shared chip).
+        shared_src = FlowDash(COMPONENTS, notifications=False)
+        shared_ops = DashboardOps(shared_src)
+        shared_ops.add_node("T/Fleet", {}, name="fleet")
+        shared_ops.add_node("T/Recent", {}, name="recent")
+        shared_ops.connect("fleet.data", "recent.data")
+        for name in ("a", "b", "c"):
+            shared_ops.add_node("T/Table", {}, name=name)
+            shared_ops.connect("recent.filtered", f"{name}.table")
+        shared_src.set_filters([{"column": "state", "value": ["TX", "CA"]}])
+        shared_model = AssetModel.from_dict(
+            {**dashboard_from_yaml(shared_ops.get_dashboard()), "asset_id": "d2", "user_id": "u"}
+        )
+        shared_src.dispose()
+
+        shared_target = FlowDash(COMPONENTS, notifications=False)
+        shared_bar = FilterBar(filters=shared_target._global_filters)
+        shared_sync_calls = []
+        orig_shared_sync = shared_bar.sync
+        monkeypatch.setattr(
+            shared_bar, "sync", lambda: shared_sync_calls.append(1) or orig_shared_sync()
+        )
+
+        shared_target.load_model(shared_model)
+        assert len(shared_sync_calls) == 1
+        assert [title for _, title in shared_target._global_filters.shared] == ["Recent"]
+        assert [o.label for o in shared_bar._row if "fd-filter-shared" in o.css_classes] == [
+            "Recent · all views"
+        ]
+        shared_target.dispose()
+
+    def test_hold_exception_does_not_flush_or_mask_error(self, monkeypatch):
+        from panel_flowdash.ui.global_filters import FilterBar
+
+        editor = FlowDash(COMPONENTS, notifications=False)
+        filters = editor._global_filters
+        bar = FilterBar(filters=filters)
+        monkeypatch.setattr(
+            bar, "sync", lambda: (_ for _ in ()).throw(AssertionError("should not sync"))
+        )
+
+        with pytest.raises(RuntimeError, match="hydrate aborted"):
+            with filters.hold():
+                filters._held_bar_sync = True
+                filters._held_revision = True
+                filters._held_chips = True
+                raise RuntimeError("hydrate aborted")
+
+        assert filters._hold_depth == 0
+        assert filters._batch_filter_cache is None
+        assert not filters._held_bar_sync
+        assert not filters._held_revision
+        assert not filters._held_chips
+        editor.dispose()
+
+    def test_shared_upstream_frame_is_filtered_and_scanned_once_across_views(self, monkeypatch):
+        import panel_flowdash.ui.global_filters as ui_gf
+
+        editor = FlowDash(COMPONENTS, notifications=False)
+        ops = DashboardOps(editor)
+        ops.add_node("T/Fleet", {}, name="fleet")
+        for name in ("a", "b", "c", "d"):
+            ops.add_node("T/Table", {}, name=name)
+            ops.connect("fleet.data", f"{name}.table")
+
+        filters = editor._global_filters
+        filter_calls = []
+        orig_ffc = ui_gf.filter_frame_checked
+
+        def counting_ffc(*args, **kwargs):
+            filter_calls.append(1)
+            return orig_ffc(*args, **kwargs)
+
+        monkeypatch.setattr(ui_gf, "filter_frame_checked", counting_ffc)
+        editor.set_filters([{"column": "state", "value": ["TX"]}])
+        assert len(filter_calls) == 1
+        assert filters._batch_filter_cache is None
+
+        tables = [
+            editor._component_instances[ops._instance(n)].table for n in ("a", "b", "c", "d")
+        ]
+        assert all(t["mw"].tolist() == [1.0, 3.0] for t in tables)
+        assert all(t is tables[0] for t in tables[1:])
+
+        span_calls = []
+        orig_qspan = ui_gf.queryable_span
+        monkeypatch.setattr(
+            ui_gf,
+            "queryable_span",
+            lambda q, col: span_calls.append(1) or orig_qspan(q, col),
+        )
+        assert filters.span("year") == (2001, 2021)
+        assert len(span_calls) == 1
+        editor.dispose()
+
+    def test_deduplicated_span_preserves_view_majority_kind(self):
+        editor = FlowDash(COMPONENTS, notifications=False)
+        ops = DashboardOps(editor)
+        ops.add_node("T/Fleet", {}, name="nums")
+        ops.add_node("T/Fleet", {}, name="dates")
+        editor._component_instances[ops._instance("nums")].data = pd.DataFrame({"x": [10, 20]})
+        editor._component_instances[ops._instance("dates")].data = pd.DataFrame(
+            {"x": pd.to_datetime(["2020-01-01", "2021-01-01"])}
+        )
+        for name in ("v1", "v2", "v3"):
+            ops.add_node("T/Table", {}, name=name)
+            ops.connect("nums.data", f"{name}.table")
+        ops.add_node("T/Table", {}, name="v4")
+        ops.connect("dates.data", "v4.table")
+
+        assert editor._global_filters.span("x") == (10, 20)
+        editor.dispose()

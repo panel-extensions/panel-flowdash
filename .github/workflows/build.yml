@@ -22,18 +22,64 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Set up pixi
-        uses: prefix-dev/setup-pixi@f00437f565399d418b0acc85936d12c1fb668347 # v0.10.1
+        uses: ./.github/actions/setup-pixi
         with:
           environments: build
       - name: Build project
         run: pixi run -e build build-wheel
       - name: Check package
         run: pixi run -e build check-wheel
+      - name: Check release tag and wheel assets
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        run: |
+          unzip -q dist/*.whl -d wheel
+          python3 scripts/cdn.py check wheel
+      - name: Upload CDN assets
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cdn
+          path: wheel/panel_flowdash/dist/
+          if-no-files-found: error
       - name: Upload package
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: artifact
           path: dist/*
+
+  publish_cdn:
+    name: Publish to CDN
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    needs: [build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: cdn
+          path: cdn/
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-east-1
+      - name: Upload versioned assets to S3
+        run: |
+          upload() {
+            aws s3 sync cdn/ "s3://cdn.holoviz.org/panel-flowdash/${GITHUB_REF_NAME}/" \
+              --exclude '*' --include "*.$1" --content-type "$2" \
+              --cache-control 'public, max-age=31536000, immutable'
+          }
+          upload js text/javascript
+          upload css text/css
+          upload json application/json
+      - name: Check published files and headers
+        run: python3 scripts/cdn.py smoke cdn
 
   release:
     name: Publish package

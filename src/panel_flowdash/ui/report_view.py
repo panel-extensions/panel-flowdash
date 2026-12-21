@@ -23,19 +23,22 @@ its answer fills the question's block.
 from __future__ import annotations
 
 import html
+import itertools
 import logging
 import typing as t
 from dataclasses import dataclass, field
 
 import panel as pn
-import panel_material_ui as pmui
 import param
-from panel.custom import JSComponent
 from panel.viewable import Viewable, Viewer
+from panel_tiles import TileGrid
 
+from panel_flowdash.auto_layout import TILE_GUTTER
 from panel_flowdash.global_filters import filter_label
 from panel_flowdash.report import (
+    CompactGroup,
     block_kind,
+    compact_groups,
     control_text,
     dashboard_nodes,
     group_members,
@@ -49,16 +52,23 @@ from panel_flowdash.report import (
     shows_table,
     turn_outputs,
     update_block,
+    value_choices,
 )
 from panel_flowdash.ui import tile_layout
+from panel_flowdash.ui.compiled import (
+    AssetHTML,
+    AssetSheet,
+    CompiledJSComponent,
+    stylesheet,
+)
 from panel_flowdash.ui.controls_bar import (
-    _FIT_CONTENT,
-    _INLINE,
-    _ON_LINE,
     _ROW_ALIGN,
     _ROW_GAP,
+    _loading_control,
     _row_width,
 )
+from panel_flowdash.ui.flush_tables import FLUSH_TABLES_CLASS
+from panel_flowdash.ui.menus import menu_stylesheets, with_danger_last
 from panel_flowdash.ui.report_editing import (
     KIND_LABELS,
     MIN_BLOCK_HEIGHT,
@@ -67,29 +77,31 @@ from panel_flowdash.ui.report_editing import (
     InsertBar,
     TextBlockEditor,
 )
+from panel_flowdash.ui.states import (
+    VIEW_LOADING_MIN_HEIGHT,
+    render_in_turn,
+    swap_in,
+    view_loading,
+)
 from panel_flowdash.ui.text import escape_markdown, text_typography
+from panel_flowdash.ui.tokens import (
+    SURFACE_CARD,
+    SURFACE_OVERLAY,
+    WIDTH,
+    m,
+    notice_sx,
+    px,
+)
 
 if t.TYPE_CHECKING:
+    from panel_flowdash.asset_store import AssetModel
     from panel_flowdash.node_actions import Provenance
     from panel_flowdash.turns import AssetTurn
 
 logger = logging.getLogger(__name__)
 
-#: The width of the document column, in pixels.
-COLUMN_WIDTH = 780
-
-#: The width of the contents list beside the column, shown on wide windows only.
-CONTENTS_WIDTH = 220
-
-#: Below this window width the contents list is hidden; below the phone width it becomes a chip.
-WIDE_BREAKPOINT = 1280
-PHONE_BREAKPOINT = 600
-
-# The navigation rail beside the report; without Ask beside it, the body is this much narrower than the window.
-RAIL_WIDTH = 80
-
-# The report body's padding on either side of the column and the contents list.
-BODY_PADDING = 32
+#: The width of the document column, in pixels: the reading width.
+COLUMN_WIDTH = WIDTH["reading"]
 
 #: The height of a chart, table or data block whose tile gives none.
 BLOCK_HEIGHT = 320
@@ -98,9 +110,9 @@ BLOCK_HEIGHT = 320
 SIZED_CLASS = "fd-report-sized"
 
 DERIVED_NOTICE = "Built from this dashboard's groups and tile layout."
-CUSTOMIZE_HINT = "Customize it to reorder, write prose or ask questions."
-EDIT_HINT = "Edit the dashboard to customize it."
-PENDING_NOTE = "Not answered yet. Running it asks the assistant to build the answer here."
+CUSTOMIZE_HINT = "Drag, insert, or edit any block to customize it."
+EDIT_HINT = "Click Edit report to customize it."
+PENDING_NOTE = "Not answered yet. Run this question to add the answer here."
 RUN_UNAVAILABLE = "Only editors can run a question, in an app with an assistant."
 EMPTY_TEXT = "This dashboard has nothing to show in a report yet."
 RESTRICTED_TEXT = "This output uses a component you may not see."
@@ -109,164 +121,13 @@ VALUE_CLASS = "fd-report-value"
 
 _COALESCE_MS = 50
 
-_PHONE = f"(max-width: {PHONE_BREAKPOINT - 0.05}px)"
-_NARROW = f"(max-width: {WIDE_BREAKPOINT - 0.05}px)"
-_HIDE_ON_PHONE = f"@media {_PHONE} {{ :host {{ display: none !important; }} }}"
-_PHONE_ONLY = f"@media not {_PHONE} {{ :host {{ display: none !important; }} }}"
-_HIDE_WHEN_NARROW = f"@media {_NARROW} {{ :host {{ display: none !important; }} }}"
 
-# A view that stretches makes its frame stretch too, to the height of the section
-# it is in; blocks, sections and frames take the height of their content instead.
-_HOST_FITS_CONTENT = ":host { height: auto !important; flex: 0 0 auto !important; }"
-
-_LAYOUT_CSS = """
-:host {
-  background: var(--mui-palette-background-default, #fafafa);
-  overflow: hidden;
-}
-"""
-
-# The document scrolls below the controls. Its height bounds the contents list beside it.
-_SCROLL_CSS = """
-:host {
-  flex: 1 1 auto;
-  min-height: 0;
-  container-type: size;
-}
-"""
-
-# The controls stay in view while the document scrolls under them. On a phone
-# they fold away behind the Filters chip.
-_CONTROLS_CSS = f"""
-:host {{
-  position: sticky;
-  top: 0;
-  z-index: 3;
-  background: var(--mui-palette-background-paper, #fff);
-  border-bottom: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
-  box-sizing: border-box;
-}}
-@media {_PHONE} {{
-  :host(:not(.fd-report-filters-open)) {{ display: none !important; }}
-}}
-"""
-
-_PHONE_ROW_CSS = f"""
-:host {{
-  border-bottom: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
-  background: var(--mui-palette-background-paper, #fff);
-  overflow-x: auto;
-}}
-{_PHONE_ONLY}
-"""
-
-_BODY_CSS = f"""
-:host {{
-  box-sizing: border-box;
-  padding: {BODY_PADDING}px {BODY_PADDING}px 64px;
-  /* The contents list beside the column hides when the body is narrow, e.g. beside Ask. */
-  container-type: inline-size;
-}}
-@media {_PHONE} {{
-  :host {{ padding: 0 0 40px; }}
-}}
-"""
-
-_ARTICLE_CSS = f"""
-:host {{
-  flex: 1 1 auto;
-  min-width: 0;
-  max-width: {COLUMN_WIDTH}px;
-}}
-@media {_PHONE} {{
-  :host {{ max-width: 100%; }}
-}}
-"""
-
-_SIDE_CSS = f"""
-:host {{ flex: 0 0 {CONTENTS_WIDTH}px; }}
-{_HIDE_WHEN_NARROW}
-@container (max-width: {WIDE_BREAKPOINT - RAIL_WIDTH - 2 * BODY_PADDING - 0.05}px) {{
-  :host {{ display: none !important; }}
-}}
-"""
-
-# The contents list stays in view beside the document as it scrolls, and scrolls itself if longer.
-_CONTENTS_SIDE_CSS = f"""
-:host {{
-  position: sticky;
-  top: {BODY_PADDING}px;
-  max-height: calc(100cqh - {2 * BODY_PADDING}px);
-  overflow-y: auto;
-}}
-"""
-
-# Prose: the body text of a document, with live values as small tinted chips.
-_PROSE_CSS = f"""
-:host {{
-  font-family: var(--mui-typography-fontFamily, Roboto, sans-serif);
-  font-size: 16px;
-  line-height: 1.7;
-  letter-spacing: 0.15px;
-  color: var(--mui-palette-text-primary, #212121);
-}}
-:host > div > :first-child {{ margin-top: 0; }}
-:host > div > :last-child {{ margin-bottom: 0; }}
-p {{ margin: 0 0 0.75em; }}
-a {{ color: var(--mui-palette-primary-text, var(--mui-palette-primary-main, #0072b5)); }}
-h1, h2, h3, h4, h5, h6 {{ font-weight: 500; line-height: 1.3; margin: 1em 0 0.4em; }}
-code {{ font-family: "Roboto Mono", monospace; font-size: 0.9em; }}
-/* The primary text colour drawn towards the text colour, so the value keeps
-   at least 4.5:1 against its tint in both themes. */
-.{VALUE_CLASS} {{
-  background: rgba(var(--mui-palette-primary-mainChannel, 0 114 181) / 0.12);
-  color: color-mix(
-    in srgb,
-    var(--mui-palette-primary-text, var(--mui-palette-primary-main, #0072b5)) 70%,
-    var(--mui-palette-text-primary, #212121)
-  );
-  border-radius: 3px;
-  padding: 1px 5px;
-  font-weight: 500;
-  white-space: nowrap;
-}}
-/* A marker for a value the text cannot show: visible, but quieter than a value. */
-.fd-text-missing {{
-  color: var(--mui-palette-text-secondary, #666);
-  font-size: 0.9em;
-  font-style: italic;
-}}
-"""
-
-_META_CSS = """
-:host {
-  font-family: var(--mui-typography-fontFamily, Roboto, sans-serif);
-  font-size: 13px;
-  color: var(--mui-palette-text-secondary, #666);
-}
-.fd-report-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
-.fd-report-live {
-  display: inline-flex; align-items: center; gap: 6px; font-weight: 500;
-  color: var(--mui-palette-success-main, #2e7d32);
-}
-.fd-report-live::before {
-  content: ""; width: 8px; height: 8px; border-radius: 50%;
-  background: var(--mui-palette-success-main, #2e7d32);
-}
-"""
-
-_ICON_CSS = """
-:host { flex: 0 0 auto; }
-.fd-report-icon {
-  font-family: "Material Icons";
-  font-size: 22px;
-  line-height: 24px;
-  display: block;
-}
-"""
+# A block's optional frame: a line around content that sits on the sheet, not
+# a second surface on it.
+_FRAME_SX = {"p": 1, "gap": "8px", "overflow": "hidden", "bgcolor": "transparent"}
 
 
-class ReportContents(JSComponent):
+class ReportContents(CompiledJSComponent):
     """The report's contents: a list of its sections, or on phones a chip opening that list.
 
     A click scrolls the section's heading into view; the list marks the
@@ -278,51 +139,7 @@ class ReportContents(JSComponent):
 
     variant = param.Selector(default="list", objects=["list", "chip"])
 
-    _esm = "report_view_report_contents.js"
-
-    _stylesheets: t.ClassVar[list[str]] = [
-        """
-    :host { font-family: var(--mui-typography-fontFamily, Roboto, sans-serif); }
-    .fd-contents-list { display: flex; flex-direction: column; font-size: 14px; }
-    .fd-contents-label {
-      display: block; font-size: 12px; padding: 0 16px 8px;
-      color: var(--mui-palette-text-secondary, #666);
-    }
-    .fd-contents-item {
-      display: flex; align-items: center; gap: 8px;
-      padding: 8px 16px 8px 13px; border-left: 3px solid transparent;
-      color: var(--mui-palette-text-secondary, #424242); text-decoration: none;
-      line-height: 1.4;
-    }
-    .fd-contents-item:hover { background: var(--mui-palette-action-hover, rgba(0, 0, 0, 0.04)); }
-    .fd-contents-item:focus-visible { outline: 2px solid var(--mui-palette-primary-main, #0072b5); }
-    .fd-contents-list .fd-active {
-      border-left-color: var(--mui-palette-primary-main, #0072b5);
-      background: rgba(var(--mui-palette-primary-mainChannel, 0 114 181) / 0.1);
-      color: var(--mui-palette-text-primary, #212121); font-weight: 500;
-    }
-    .fd-contents-badge {
-      font-size: 11px; font-weight: 400; border-radius: 10px; padding: 0 7px; white-space: nowrap;
-      color: var(--mui-palette-Alert-warningColor, #663c00);
-      background: var(--mui-palette-Alert-warningStandardBg, #fff4e5);
-      border: 1px solid rgba(var(--mui-palette-warning-mainChannel, 237 108 2) / 0.4);
-    }
-    .fd-contents-chip .fd-contents-list {
-      position: fixed; z-index: 1300; min-width: 240px; max-width: calc(100vw - 16px);
-      max-height: calc(100vh - 120px); overflow-y: auto; box-sizing: border-box;
-      background: var(--mui-palette-background-paper, #fff); border-radius: 4px; padding: 4px 0;
-      box-shadow: var(--mui-shadows-8, 0 5px 5px -3px rgba(0,0,0,.2), 0 8px 10px 1px rgba(0,0,0,.14));
-    }
-    .fd-contents-chip .fd-contents-item { border-left: 0; padding: 10px 16px; }
-    .fd-contents-chip .fd-contents-list[hidden] { display: none; }
-    .fd-contents-chip > button {
-      height: 32px; padding: 0 12px; border-radius: 16px; white-space: nowrap; cursor: pointer;
-      font: 400 13px var(--mui-typography-fontFamily, Roboto, sans-serif);
-      color: var(--mui-palette-text-primary, #212121); background: transparent;
-      border: 1px solid var(--mui-palette-divider, #c4c4c4);
-    }
-    """
-    ]
+    _asset_stylesheets = (AssetSheet("report-contents"),)
 
 
 def block_height(editor, item: t.Mapping, block: t.Mapping) -> int | None:
@@ -336,12 +153,32 @@ def block_height(editor, item: t.Mapping, block: t.Mapping) -> int | None:
     return None if height is None else int(height)
 
 
+def notice_icon(name: str, severity: str) -> pn.pane.HTML:
+    """Return a decorative Material icon in a notice's severity colour, hidden from screen readers."""
+    return _icon(
+        name, f"var(--mui-palette-Alert-{severity}IconColor, var(--mui-palette-{severity}-main))"
+    )
+
+
 def _icon(name: str, color: str) -> pn.pane.HTML:
-    return pn.pane.HTML(
+    return AssetHTML(
         f'<span class="fd-report-icon" aria-hidden="true" style="color: {color}">{name}</span>',
         margin=(2, 0, 0, 0),
-        stylesheets=[_ICON_CSS],
+        stylesheets=[AssetSheet("report-icon")],
     )
+
+
+@dataclass
+class _InlineAsk:
+    """State of an inline Ask prompt running or failed at a slot in the report."""
+
+    index: int
+    prompt: str
+    model_id: str | None = None
+    status: str = "running"
+    step: str = "Asking AI…"
+    error: str = ""
+    cancel: t.Callable[[], None] | None = None
 
 
 @dataclass(eq=False)
@@ -351,27 +188,22 @@ class _EditItem:
     kind: str
     key: str | None
     layout: pn.Column
-    menu: pmui.MenuButton
+    menu: pn.ui.MenuButton
     index: int = 0
     ident: t.Any = None
     page_break: Viewable | None = None
-    handle: pmui.IconButton | None = None
+    handle: pn.ui.IconButton | None = None
     body: pn.Column | None = None
-    label: pmui.Typography | None = None
-    heading: pmui.TextInput | None = None
+    label: pn.ui.Typography | None = None
+    heading: pn.ui.TextInput | None = None
     text: TextBlockEditor | None = None
-    caption: pmui.TextInput | None = None
+    caption: pn.ui.TextInput | None = None
     caption_open: bool = False
-    resize: pmui.IconButton | None = None
+    resize: pn.ui.IconButton | None = None
     resize_row: pn.FlexBox | None = None
     updating: bool = False
     extras: dict = field(default_factory=dict)
 
-
-# The destructive last entry of a block's menu, in the error colour.
-_DANGER_LAST_ITEM = """
-li.MuiMenuItem-root:last-of-type { color: var(--mui-palette-error-main); }
-"""
 
 _MENU_SX = {
     "minWidth": 0,
@@ -380,52 +212,34 @@ _MENU_SX = {
     "& .MuiButton-endIcon": {"display": "none"},
 }
 
-_PAGE_BREAK_CSS = """
-:host { width: 100%; }
-.fd-page-break {
-  display: flex; align-items: center; gap: 8px; font: 500 11px var(--mui-typography-fontFamily, Roboto, sans-serif);
-  letter-spacing: 0.06em; text-transform: uppercase; color: var(--mui-palette-text-secondary, #666);
-}
-.fd-page-break::before, .fd-page-break::after {
-  content: ""; flex: 1 1 auto; border-top: 1px dashed var(--mui-palette-divider, rgba(0, 0, 0, 0.23));
-}
-"""
 
-# A block's handle sits in the margin left of the column, but on phones.
-_BLOCK_CSS = """
-:host {
-  margin-left: -38px !important;
-  width: calc(100% + 38px) !important;
-  max-width: none !important;
-}
-@media (max-width: 599.95px) {
-  :host { margin-left: 0 !important; width: 100% !important; }
-}
-"""
+_NODE_KEY_PREFIX = "fd-report-node-key-"
+_SELECTED_CLASS = "fd-report-selected"
 
-_HANDLE_CSS = """
-:host { opacity: 0.6; }
-:host(:hover), :host(:focus-within) { opacity: 1; }
-"""
 
-# A block's resize handle: a grip centred on its bottom edge, over a line that shows on hover.
-_RESIZE_ROW_CSS = """
-:host { position: relative; z-index: 1; height: 20px; margin-top: -10px !important; }
-:host::before {
-  content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 2px solid transparent;
-  transition: border-color 0.15s;
-}
-:host(:hover)::before, :host(:focus-within)::before {
-  border-top-color: var(--mui-palette-primary-main, #0072b5);
-}
-"""
+class ReportSelection(CompiledJSComponent):
+    """Scrolls a selected report block into view and reports clicks on node blocks."""
 
-# The place to insert a block shows faintly until pointed at or focused.
-_SLOT_CSS = """
-:host { min-height: 28px; opacity: 0.35; transition: opacity 0.15s; }
-:host(:hover), :host(:focus-within), :host(.fd-report-insert-last) { opacity: 1; }
-@media (hover: none) { :host { opacity: 1; } }
-"""
+    active = param.Boolean(default=False, doc="Whether clicks select blocks on the canvas.")
+
+    scroll_target = param.Dict(
+        default={}, doc="Key and sequence of the block to scroll into view."
+    )
+
+    def __init__(self, on_select: t.Callable[[str], None] | None = None, **params):
+        params.setdefault("width", 0)
+        params.setdefault("height", 0)
+        params.setdefault("margin", 0)
+        params.setdefault("sizing_mode", "fixed")
+        super().__init__(**params)
+        self.on_select = on_select
+
+    def _handle_msg(self, msg):
+        if isinstance(msg, dict) and msg.get("type") == "select" and self.on_select is not None:
+            key = msg.get("key")
+            if isinstance(key, str):
+                self.on_select(key)
+
 
 # Text edited in place reads as text, with its underline only on hover and focus.
 _IN_PLACE_SX = {
@@ -433,14 +247,6 @@ _IN_PLACE_SX = {
         "borderBottomColor": "transparent"
     },
 }
-
-_NAME_CSS = """
-.fd-report-name {
-  font: 12px/20px "Roboto Mono", monospace; padding: 0 6px; border-radius: 4px; white-space: nowrap;
-  color: var(--mui-palette-text-primary, #212121);
-  background: var(--mui-palette-action-selected, rgba(0, 0, 0, 0.08));
-}
-"""
 
 
 class ReportView(Viewer):
@@ -459,9 +265,29 @@ class ReportView(Viewer):
         super().__init__(**params)
         editor = self.editor
         self._pending = False
+        # Whether the view shows a report loading, see `show_loading`, which it then does not rebuild.
+        self._loading = False
+        # Whether the build in progress shows placeholders for slow views, and the swaps for them.
+        self._render_later = False
+        self._rendering_later = False
+        self._render_generation = 0
+        self._swaps: list[t.Callable[[], bool]] = []
         # The wrappers of node views, kept while they show the same view, so a rebuild
         # does not render them again.
         self._wrappers: dict[tuple, Viewable] = {}
+        # Rendered node wrappers by instance id in the current build, and stable CSS keys.
+        self._node_wrappers: dict[str, Viewable] = {}
+        self._node_keys: dict[str, str] = {}
+        self._key_nodes: dict[str, str] = {}
+        self._node_key_counter = itertools.count()
+        self._scroll_seq = 0
+        self._selection = ReportSelection(
+            on_select=self._on_block_clicked, active=editor._is_split
+        )
+        # Group and turn sections kept across syncs so moving blocks does not release
+        # and recreate the views inside them.
+        self._group_sections: dict[str, tuple[pn.Column, pn.ui.Typography]] = {}
+        self._turn_sections: dict[str, dict[str, t.Any]] = {}
         # The warning each node's caption showed at the last rebuild, see `_on_provenance`.
         self._warnings: dict[str, Provenance | None] = {}
         self._control_wrappers: dict[str, pn.Column] = {}
@@ -470,16 +296,16 @@ class ReportView(Viewer):
         self._watchers: list[tuple[t.Any, t.Any]] = []
         self._filters: list[str] = []
 
-        self._controls = pn.FlexBox(margin=0, stylesheets=[_INLINE])
+        self._controls = pn.FlexBox(margin=0, stylesheets=[stylesheet("controls-inline")])
         # After the last widget, on the line of its input, and right-aligned where there is room.
-        self._controls_hint = pmui.Typography(
+        self._controls_hint = pn.ui.Typography(
             "The dashboard's controls. Changing one updates the report.",
             variant="caption",
             margin=(5, 8),
             styles={"margin-left": "auto"},
             # Typography pads the text by 3px, so a 34px line makes it as tall as an input.
             sx={"color": "text.secondary", "lineHeight": "34px", "display": "block"},
-            stylesheets=[_HIDE_WHEN_NARROW],
+            stylesheets=[stylesheet("hide-below-lg")],
         )
         from panel_flowdash.ui.global_filters import FilterBar
 
@@ -496,17 +322,21 @@ class ReportView(Viewer):
             gap=_ROW_GAP,
             margin=0,
             sizing_mode="stretch_width",
-            styles={"padding": "8px 24px 4px 22px"},
+            styles={"padding": "8px 24px 4px"},
             css_classes=["fd-report-controls"],
-            stylesheets=[_CONTROLS_CSS],
+            stylesheets=[stylesheet("report-controls")],
         )
-        self._filters_chip = pmui.Button(
+        self._filters_chip = pn.ui.Button(
             label="Filters",
             icon="tune",
             variant="outlined",
             size="small",
             margin=0,
-            sx={"borderRadius": "16px", "textTransform": "none", "whiteSpace": "nowrap"},
+            sx={
+                "borderRadius": "var(--fd-radius-full, 999px)",
+                "textTransform": "none",
+                "whiteSpace": "nowrap",
+            },
             css_classes=["fd-report-filters-chip"],
         )
         self._filters_chip.on_click(self._toggle_filters)
@@ -519,24 +349,24 @@ class ReportView(Viewer):
             sizing_mode="stretch_width",
             styles={"padding": "12px 16px", "gap": "8px"},
             css_classes=["fd-report-phone-row"],
-            stylesheets=[_PHONE_ROW_CSS],
+            stylesheets=[stylesheet("report-phone-row")],
         )
 
-        self._meta = pn.pane.HTML(
+        self._meta = AssetHTML(
             "",
             margin=0,
             sizing_mode="stretch_width",
             styles={"flex": "1 1 auto", "min-width": "0"},
-            stylesheets=[_META_CSS],
+            stylesheets=[AssetSheet("report-meta")],
         )
-        self._title = pmui.Typography(
+        self._title = pn.ui.Typography(
             "",
             variant="h4",
             margin=0,
             sx={"fontWeight": 400, "fontSize": {"xs": "1.75rem", "sm": "2.125rem"}},
             css_classes=["fd-report-title"],
         )
-        self._title_input = pmui.TextInput(
+        self._title_input = pn.ui.TextInput(
             value="",
             placeholder="Report title",
             variant="standard",
@@ -549,28 +379,62 @@ class ReportView(Viewer):
             },
             css_classes=["fd-report-title-input"],
         )
+        self._syncing_title = False
         self._title_input.param.watch(self._on_title, "value")
-        self._customize = pmui.Button(
-            label="Customize",
+        self._origin_prefix = pn.ui.Typography(
+            "Made from the dashboard",
+            variant="caption",
+            margin=0,
+            sx={"color": "text.secondary"},
+        )
+        self._origin_link = pn.ui.Button(
+            label="",
             variant="text",
             size="small",
             margin=0,
-            align="center",
-            css_classes=["fd-report-customize"],
+            sx={
+                "minWidth": 0,
+                "p": 0,
+                "textTransform": "none",
+                "fontSize": "var(--fd-text-sm, 0.75rem)",
+                "lineHeight": "1.2",
+                "fontWeight": 500,
+            },
+            css_classes=["fd-report-origin-link"],
         )
-        self._customize.on_click(lambda _event: self._customize_report())
-        self._notice_text = pmui.Typography(
+        self._origin_asset_id: str | None = None
+        # The origin line's (cache key, info), so a rebuild does not query the store.
+        self._origin_cache: tuple[tuple, t.Any] | None = None
+        self._origin_link.on_click(self._on_origin_click)
+        self._origin_suffix = pn.ui.Typography(
+            "",
+            variant="caption",
+            margin=0,
+            sx={"color": "text.secondary"},
+        )
+        self._origin_row = pn.FlexBox(
+            self._origin_prefix,
+            self._origin_link,
+            self._origin_suffix,
+            flex_wrap="wrap",
+            align_items="center",
+            gap=px(2),
+            margin=0,
+            sizing_mode="stretch_width",
+            visible=False,
+            css_classes=["fd-report-origin"],
+        )
+        self._notice_text = pn.ui.Typography(
             "",
             variant="body2",
             margin=0,
             sx={"color": "inherit"},
             styles={"flex": "1 1 auto", "min-width": "0"},
         )
-        self._notice = pmui.Paper(
+        self._notice = pn.ui.Paper(
             pn.FlexBox(
-                _icon("info", "var(--mui-palette-info-main, #0288d1)"),
+                notice_icon("info", "info"),
                 self._notice_text,
-                self._customize,
                 flex_wrap="nowrap",
                 align_items="center",
                 gap="12px",
@@ -581,19 +445,18 @@ class ReportView(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             sx={
-                "bgcolor": "var(--mui-palette-Alert-infoStandardBg, #e5f2fa)",
-                "color": "var(--mui-palette-Alert-infoColor, #01405f)",
-                "py": 0.75,
-                "pl": 2,
-                "pr": 1,
+                **notice_sx("info"),
+                "py": px(2),
+                "pl": px(5),
+                "pr": px(3),
             },
             css_classes=["fd-report-derived"],
         )
         self._blocks = pn.Column(
             margin=0,
             sizing_mode="stretch_width",
-            styles={"gap": "28px"},
-            stylesheets=[_FIT_CONTENT],
+            styles={"gap": "24px"},
+            stylesheets=[stylesheet("control-fit"), stylesheet("report-no-scroll-button")],
         )
         # Edit mode: the blocks with handles and menus, and the bar inserting a block between them.
         self._edit_items: list[_EditItem] = []
@@ -605,18 +468,134 @@ class ReportView(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             css_classes=["fd-report-blocks"],
-            stylesheets=[_FIT_CONTENT],
+            stylesheets=[stylesheet("control-fit")],
         )
-        self._slots: list[tuple[pn.FlexBox, pmui.IconButton]] = []
+        self._slots: list[tuple[pn.FlexBox, pn.ui.IconButton]] = []
         self._insert_index: int | None = None
+        self._ask_state: _InlineAsk | None = None
+        self._ask_dashboard_id: str | None = None
+        self._ask_picker: t.Any = None
+        self._ask_picker_model_id: str | None = None
+        self._ask_progress_text = text_typography(
+            "Asking AI…",
+            variant="body2",
+            margin=0,
+            sx={"color": "inherit"},
+            styles={"flex": "1 1 auto", "min-width": "0"},
+        )
+        self._ask_cancel_btn = pn.ui.Button(
+            label="Cancel",
+            variant="text",
+            size="small",
+            margin=0,
+            sx={"textTransform": "none"},
+            css_classes=["fd-report-ask-cancel"],
+        )
+        self._ask_cancel_btn.on_click(lambda _event: self._cancel_ask())
+        self._ask_progress_card = pn.ui.Paper(
+            pn.FlexBox(
+                pn.ui.CircularProgress(size=18, margin=0),
+                self._ask_progress_text,
+                self._ask_cancel_btn,
+                flex_wrap="nowrap",
+                align_items="center",
+                gap="12px",
+                margin=0,
+                sizing_mode="stretch_width",
+            ),
+            elevation=0,
+            margin=0,
+            sizing_mode="stretch_width",
+            sx={**notice_sx("info"), "p": px(4)},
+            css_classes=["fd-report-ask-progress"],
+        )
+        self._ask_error_text = text_typography(
+            "",
+            variant="body2",
+            margin=0,
+            sx={"color": "inherit"},
+            styles={"flex": "1 1 auto", "min-width": "0"},
+        )
+        self._ask_retry_input = pn.ui.TextInput(
+            placeholder="Describe what to add to the report…",
+            size="small",
+            margin=0,
+            sizing_mode="stretch_width",
+            sx={"& .MuiInputBase-root": {"backgroundColor": "background.paper"}},
+            css_classes=["fd-report-ask-retry-input"],
+        )
+        self._ask_retry_input.param.watch(lambda _event: self._retry_ask(), "enter_pressed")
+        self._ask_retry_btn = pn.ui.Button(
+            label="Retry",
+            icon="refresh",
+            variant="contained",
+            size="small",
+            margin=0,
+            sx={"textTransform": "none"},
+            css_classes=["fd-report-ask-retry"],
+        )
+        self._ask_retry_btn.on_click(lambda _event: self._retry_ask())
+        self._ask_dismiss_btn = pn.ui.Button(
+            label="Dismiss",
+            variant="text",
+            size="small",
+            margin=0,
+            sx={"textTransform": "none"},
+            css_classes=["fd-report-ask-dismiss"],
+        )
+        self._ask_dismiss_btn.on_click(lambda _event: self._dismiss_ask())
+        self._ask_error_card = pn.ui.Paper(
+            pn.FlexBox(
+                notice_icon("error_outline", "error"),
+                self._ask_error_text,
+                flex_wrap="nowrap",
+                align_items="center",
+                gap="8px",
+                margin=0,
+                sizing_mode="stretch_width",
+            ),
+            self._ask_retry_input,
+            pn.FlexBox(
+                pn.Spacer(height=0, margin=0, styles={"flex": "1 1 auto"}),
+                self._ask_dismiss_btn,
+                self._ask_retry_btn,
+                flex_wrap="nowrap",
+                align_items="center",
+                gap="8px",
+                margin=0,
+                sizing_mode="stretch_width",
+            ),
+            elevation=0,
+            margin=0,
+            sizing_mode="stretch_width",
+            sx={**notice_sx("error"), "p": px(4), "gap": "8px"},
+            css_classes=["fd-report-ask-error"],
+        )
         self._drag = BlockDrag(on_move=self._move)
         self._resize = BlockResize(on_resize=self._resize_block, sized_class=SIZED_CLASS)
         self._open_text: int | None = None
         self._authoring = False
+        self._compact_groups: dict[str, CompactGroup] = {}
         self._export = editor._report_export
+        self._edit_button = pn.ui.Button(
+            label="Edit report",
+            icon="edit",
+            variant="outlined",
+            size="small",
+            margin=0,
+            sx={
+                "textTransform": "none",
+                "whiteSpace": "nowrap",
+                "&.MuiButton-sizeSmall": {"py": 0.5},
+            },
+            css_classes=["fd-report-edit"],
+            visible=False,
+        )
+        self._edit_button.on_click(lambda _event: self._enter_edit())
         self._header = pn.Column(
             pn.FlexBox(
                 self._meta,
+                self._edit_button,
                 self._export.button,
                 flex_wrap="nowrap",
                 align_items="center",
@@ -627,45 +606,47 @@ class ReportView(Viewer):
             ),
             self._title,
             self._title_input,
+            self._origin_row,
             self._notice,
             margin=0,
             sizing_mode="stretch_width",
             styles={"gap": "12px"},
         )
-        self._article = pmui.Paper(
+        self._article = pn.ui.Paper(
             self._header,
             self._blocks,
             variant="outlined",
             margin=0,
             sizing_mode="stretch_width",
             sx={
-                "px": {"xs": 2, "sm": 7},
                 "pt": {"xs": 2.5, "sm": 5.5},
                 "pb": {"xs": 4, "sm": 7},
-                "gap": "28px",
+                "gap": "24px",
                 "borderRadius": {"xs": 0, "sm": 1},
                 "border": {"xs": 0, "sm": 1},
                 "borderColor": {"sm": "divider"},
+                # The sheet is a card on the page; on a phone it is the page.
+                "bgcolor": {"xs": "transparent", "sm": SURFACE_CARD},
             },
             css_classes=["fd-report-article"],
-            stylesheets=[_ARTICLE_CSS],
+            stylesheets=[stylesheet("report-article")],
         )
         self._body = pn.FlexBox(
             pn.Column(
                 self._contents,
                 margin=0,
                 css_classes=["fd-report-side"],
-                stylesheets=[_SIDE_CSS, _CONTENTS_SIDE_CSS],
+                stylesheets=[stylesheet("report-side"), stylesheet("report-sticky")],
             ),
             self._article,
-            pn.Spacer(margin=0, stylesheets=[_SIDE_CSS]),
+            pn.Spacer(margin=0, stylesheets=[stylesheet("report-side")]),
             flex_wrap="nowrap",
             justify_content="center",
             align_items="flex-start",
             gap="32px",
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[_BODY_CSS],
+            stylesheets=[stylesheet("report-body")],
         )
         self._layout = pn.Column(
             self._controls_row,
@@ -674,21 +655,30 @@ class ReportView(Viewer):
                 self._body,
                 self._drag,
                 self._resize,
+                self._insert_bar.ask_keys,
+                self._selection,
                 margin=0,
                 scroll="y-auto",
                 sizing_mode="stretch_both",
                 css_classes=["fd-report-scroll"],
-                stylesheets=[_SCROLL_CSS],
+                stylesheets=[stylesheet("report-scroll")],
             ),
             margin=0,
             sizing_mode="stretch_both",
             css_classes=["flowdash-report"],
-            stylesheets=[_LAYOUT_CSS],
+            stylesheets=[stylesheet("report-layout")],
         )
         editor.param.watch(
             self.schedule,
             ["dashboard", "read_only", "provenance", "editable", "run_pending", "running_pending"],
         )
+        editor.param.watch(
+            self._sync_ask_controls,
+            ["ask_report", "ask_report_models", "read_only"],
+        )
+        self._sync_ask_controls()
+        editor.settings.param.watch(self.schedule, "compact_rows")
+        editor._flow.param.watch(self._on_canvas_selection, "selection")
         # A node's provenance can come to warn about its numbers after a run, which its caption
         # says. The view lives as long as the editor, so the listener is never removed.
         editor._provenance_listeners.append(self._on_provenance)
@@ -707,6 +697,19 @@ class ReportView(Viewer):
             self.schedule()
         else:
             self._unwatch()
+            if self._rendering_later:
+                self._render_generation += 1
+                self._rendering_later = False
+                self.editor.sync_loading_bar()
+
+    @property
+    def rendering_first_view(self) -> bool:
+        """Whether the report shows a load's placeholders, or has its first build or block swaps to come."""
+        return (
+            self._loading
+            or self._rendering_later
+            or (self._pending and "report" in self.editor._views_later)
+        )
 
     def _document(self):
         """Return the server document the view is rendered in, None if it is not on a page yet.
@@ -735,6 +738,7 @@ class ReportView(Viewer):
         def run():
             self._pending = False
             self.sync()
+            self.editor.sync_loading_bar()
 
         doc.add_timeout_callback(run, _COALESCE_MS)
 
@@ -770,8 +774,8 @@ class ReportView(Viewer):
                 pane.object = rendered
         for text_editor, text in self._editors:
             rendered = render_report_text(self.editor, text, VALUE_CLASS)
-            if text_editor.area.html != rendered:
-                text_editor.area.html = rendered
+            if text_editor.editor.html != rendered:
+                text_editor.editor.html = rendered
         meta = self._meta_html()
         if self._meta.object != meta:
             self._meta.object = meta
@@ -802,17 +806,118 @@ class ReportView(Viewer):
     # ------------------------------------------------------------------
 
     @pn.io.hold()
+    def show_loading(self, model: AssetModel, items: dict[str, dict]):
+        """Show the report *model* saves while it loads: its title and text, and its nodes as placeholders.
+
+        Built from the saved blocks and *items*, the model's items by instance
+        id as the editor holds them once loaded, at the heights the blocks
+        saved, in the page the report then shows in, so its blocks take their
+        places as it loads. The editor's dashboard is the one before, so the
+        view does not rebuild until `end_loading`.
+        """
+        self._loading = True
+        editor = self.editor
+        report = model.report or {}
+        blocks = report.get("blocks") or ()
+        body = {block["node"] for block in blocks if block_kind(block) == "node"}
+        # The controls that are not blocks are the report's filters, above it.
+        controls = [
+            iid
+            for iid, item in items.items()
+            if iid not in body and editor._loading_kind(item) == "control"
+        ]
+        self._controls[:] = [_loading_control() for _ in controls]
+        self._controls_row.visible = bool(controls)
+        self._contents_items = []
+        self._anchor = 0
+        self._title.object = escape_markdown(report.get("title") or model.title or "")
+        self._title.visible = True
+        self._title_input.visible = False
+        self._edit_button.visible = False
+        self._notice.visible = False
+        self._meta.object = ""
+        self._clear_editing()
+        objects = []
+        for block in blocks:
+            kind = block_kind(block)
+            if kind == "heading":
+                objects.append(self._heading(block["heading"], block.get("level", 1)))
+            elif kind == "text":
+                objects.append(self._loading_text(block["text"]))
+            elif kind == "node" and block["node"] in items:
+                objects.append(
+                    self._loading_node(block, editor._loading_kind(items[block["node"]]))
+                )
+        self._blocks.objects = objects or [self._caption(EMPTY_TEXT)]
+        if self._article.objects[1] is not self._blocks:
+            self._article.objects = [self._header, self._blocks]
+        self._contents.items = self._contents_items
+        self._contents_chip.items = self._contents_items
+        self._contents.visible = bool(self._contents_items)
+        self._contents_chip.visible = bool(self._contents_items)
+
+    def end_loading(self):
+        """Let the view rebuild again, from the dashboard the editor has loaded."""
+        self._loading = False
+
+    def _loading_text(self, text: str) -> Viewable:
+        """Return a text block of a report loading, its placeholders left empty until its nodes run."""
+        return AssetHTML(
+            render_report_text(None, text, VALUE_CLASS),
+            margin=0,
+            sizing_mode="stretch_width",
+            stylesheets=[AssetSheet("report-prose")],
+            css_classes=["fd-report-text"],
+        )
+
+    def _loading_node(self, block: dict, kind: str | None) -> Viewable:
+        """Return a node block of a report loading, framed at the height it saved.
+
+        Charts, tables and data previews, or what is not imported yet, as
+        `_node_body` sizes them; the rest takes about a KPI's height.
+        """
+        sized = kind in (None, "chart", "table", "data")
+        height = block.get("height") or (BLOCK_HEIGHT if sized else VIEW_LOADING_MIN_HEIGHT)
+        objects: list[Viewable] = [
+            pn.Column(
+                view_loading(),
+                height=int(height),
+                margin=0,
+                sizing_mode="stretch_width",
+                css_classes=[SIZED_CLASS],
+            )
+        ]
+        if caption := block.get("caption"):
+            objects.append(
+                text_typography(caption, variant="body2", margin=0, sx={"color": "text.secondary"})
+            )
+        return pn.ui.Paper(
+            *objects,
+            variant="outlined",
+            margin=0,
+            sizing_mode="stretch_width",
+            sx=_FRAME_SX,
+            css_classes=["fd-report-node"],
+            stylesheets=[stylesheet("report-fit")],
+        )
+
+    @pn.io.hold()
     def sync(self):
         """Build the report from the dashboard as it is now."""
-        if not self.shown:
+        if not self.shown or self._loading:
             return
         editor = self.editor
         resolved = report_blocks(editor)
+        self._render_later = editor.take_views_later("report")
+        self._swaps = []
         self._texts = []
         self._editors = []
         self._contents_items: list[dict] = []
         self._anchor = 0
         self._used: set[str] = set()
+        self._node_wrappers = {}
+        self._used_groups: set[str] = set()
+        self._used_turns: set[str] = set()
         self._warnings = {}
         self._refs: list[tuple[str, str]] = []
         items = {item["instance_id"]: item for item in editor._tile_items}
@@ -826,30 +931,56 @@ class ReportView(Viewer):
         self._sync_controls()
 
         editing = self._editing()
-        authoring = self._authoring = editing and not resolved.derived
+        dashboard_id = getattr(editor.dashboard, "asset_id", None)
+        if self._ask_state is not None and self._ask_dashboard_id != dashboard_id:
+            self._cancel_ask(relayout=False)
+        authoring = self._authoring = editing
+        self._compact_groups = {} if editing else compact_groups(editor, resolved)
+        self._edit_button.visible = not editing and not editor.read_only
         self._title.object = escape_markdown(resolved.title)
         self._title.visible = not authoring
         self._title_input.visible = authoring
         if authoring and self._title_input.value != resolved.title:
-            self._title_input.value = resolved.title
+            self._syncing_title = True
+            try:
+                self._title_input.value = resolved.title
+            finally:
+                self._syncing_title = False
+        self._sync_origin()
         self._notice.visible = resolved.derived
         hint = CUSTOMIZE_HINT if editing else "" if editor.read_only else EDIT_HINT
         self._notice_text.object = escape_markdown(f"{DERIVED_NOTICE} {hint}".strip())
-        self._customize.visible = editing
 
         if authoring:
-            self._blocks.objects = []
+            if self._blocks.objects:
+                self._blocks.objects = []
             self._sync_editing(resolved.blocks)
             body = self._edit_blocks
         else:
             self._clear_editing()
             objects: list[Viewable] = []
-            for block in resolved.blocks:
+            total = len(resolved.blocks)
+            for idx, block in enumerate(resolved.blocks):
                 try:
-                    objects += self._block(block)
+                    rendered = self._block(block)
+                    objects += rendered
+                    if (
+                        rendered
+                        and editor.provenance
+                        and block_kind(block) != "turn"
+                        and (origin := block.get("origin"))
+                    ):
+                        next_origin = (
+                            resolved.blocks[idx + 1].get("origin") if idx + 1 < total else None
+                        )
+                        if (
+                            next_origin != origin
+                            and (turn := self._agent_turn(origin)) is not None
+                        ):
+                            objects.append(self._block_how_made_row(block, turn))
                 except Exception:
                     logger.exception("Could not show a report block: %r", block)
-            objects = self._row_kpis(objects)
+            objects = self._rows(objects, list(self._blocks.objects))
             if not objects:
                 objects = [self._caption(EMPTY_TEXT)]
             self._blocks.objects = objects
@@ -857,7 +988,26 @@ class ReportView(Viewer):
         if self._article.objects[1] is not body:
             self._article.objects = [self._header, body]
 
-        self._wrappers = {k: v for k, v in self._wrappers.items() if k[0] in self._used}
+        self._wrappers = {
+            k: v for k, v in self._wrappers.items() if self._node_wrappers.get(k[0]) is v
+        }
+        self._group_sections = {
+            gid: entry for gid, entry in self._group_sections.items() if gid in self._used_groups
+        }
+        self._turn_sections = {
+            tid: entry for tid, entry in self._turn_sections.items() if tid in self._used_turns
+        }
+        live_nodes = self._used | {
+            item.ident
+            for item in self._edit_items
+            if item.kind == "node" and item.ident is not None
+        }
+        if self._node_keys:
+            self._node_keys = {
+                iid: key for iid, key in self._node_keys.items() if iid in live_nodes
+            }
+            self._key_nodes = {key: iid for iid, key in self._node_keys.items()}
+        self._sync_selection(scroll=False)
         self._contents.items = self._contents_items
         self._contents_chip.items = self._contents_items
         self._contents.visible = bool(self._contents_items)
@@ -868,6 +1018,54 @@ class ReportView(Viewer):
                 self._refs.append((iid, port))
         self._watch_outputs(self._refs)
         self._meta.object = self._meta_html()
+        self._render_later = False
+        self._render_generation += 1
+        generation = self._render_generation
+        if self._swaps:
+            self._rendering_later = True
+            editor.sync_loading_bar()
+
+            def done():
+                if self._render_generation == generation:
+                    self._rendering_later = False
+                    editor.sync_loading_bar()
+
+            render_in_turn(self._swaps, on_done=done)
+        elif self._rendering_later:
+            self._rendering_later = False
+            editor.sync_loading_bar()
+
+    def _sync_origin(self):
+        """Show 'Made from the dashboard <link> on <date> · its own copy of the dataflow' under the title."""
+        info = self._origin_info()
+        if not info:
+            self._origin_asset_id = None
+            self._origin_row.visible = False
+            return
+        source_id, source_title, date_text = info
+        self._origin_asset_id = source_id
+        self._origin_link.label = source_title
+        prefix = f"on {date_text} · " if date_text else "· "
+        self._origin_suffix.object = escape_markdown(f"{prefix}its own copy of the dataflow")
+        self._origin_row.visible = True
+
+    def _origin_info(self):
+        """Return the report's origin, cached per asset until the bar reloads its related siblings."""
+        editor = self.editor
+        provider = getattr(editor, "_report_origin", None)
+        report = editor.dashboard
+        if not editor.is_report or not callable(provider) or report is None:
+            return None
+        bar = getattr(editor, "_dashboard_bar", None)
+        key = (report.asset_id, report.source, getattr(bar, "related_generation", None))
+        if self._origin_cache is None or self._origin_cache[0] != key:
+            self._origin_cache = (key, provider(report))
+        return self._origin_cache[1]
+
+    def _on_origin_click(self, _event):
+        opener = getattr(self.editor, "_on_open_asset", None)
+        if self._origin_asset_id and callable(opener):
+            opener(self._origin_asset_id)
 
     def _shown_tile(self, instance_id: str) -> bool:
         return tile_layout.tile_entry(self.editor, instance_id).get("visible") is not False
@@ -930,8 +1128,8 @@ class ReportView(Viewer):
                     width=_row_width(view),
                     styles={"max-width": "100%"},
                     stylesheets=[
-                        *([] if getattr(view, "height", None) else [_FIT_CONTENT]),
-                        _ON_LINE,
+                        *([] if getattr(view, "height", None) else [stylesheet("control-fit")]),
+                        stylesheet("control-row"),
                     ],
                     css_classes=["fd-report-control"],
                 )
@@ -980,17 +1178,35 @@ class ReportView(Viewer):
             css_classes=classes,
         )
 
+    def _sync_heading(
+        self,
+        heading: pn.ui.Typography,
+        text: str,
+        contents: bool = True,
+        badge=None,
+    ):
+        """Update a cached section heading's text and TOC anchor in place."""
+        escaped = escape_markdown(text)
+        if heading.object != escaped:
+            heading.object = escaped
+        classes = ["fd-report-heading"]
+        if contents:
+            classes.append(self._next_anchor(text, badge))
+        if list(heading.css_classes) != classes:
+            heading.css_classes = classes
+
     def _caption(self, text: str) -> Viewable:
         return text_typography(text, variant="body2", margin=0, sx={"color": "text.secondary"})
 
-    def _section(self, *objects: Viewable, gap: int = 14, styles=None, **params) -> pn.Column:
+    def _section(self, *objects: Viewable, step: int = 4, styles=None, **params) -> pn.Column:
         # Sections take the height of their content, not of a view that stretches.
+        extra_sheets = list(params.pop("stylesheets", []))
         return pn.Column(
             *objects,
             margin=0,
             sizing_mode="stretch_width",
-            styles={"gap": f"{gap}px", **(styles or {})},
-            stylesheets=[_FIT_CONTENT],
+            styles={"gap": px(step), **(styles or {})},
+            stylesheets=[stylesheet("control-fit"), *extra_sheets],
             **params,
         )
 
@@ -1021,11 +1237,11 @@ class ReportView(Viewer):
 
     def _text(self, text: str) -> Viewable:
         self._watch_text(text)
-        pane = pn.pane.HTML(
+        pane = AssetHTML(
             render_report_text(self.editor, text, VALUE_CLASS),
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[_PROSE_CSS],
+            stylesheets=[AssetSheet("report-prose")],
             css_classes=["fd-report-text"],
         )
         self._texts.append((pane, text))
@@ -1086,9 +1302,11 @@ class ReportView(Viewer):
             warning,
             block.get("height"),
             tile_layout.tile_entry(editor, instance_id).get("height"),
+            instance_id in self._compact_groups,
         )
         cached = self._wrappers.get(key)
         if cached is not None:
+            self._node_wrappers[instance_id] = cached
             return cached
         if editor._node_restricted(instance_id) and "placeholder" not in item:
             body = self._caption(RESTRICTED_TEXT)
@@ -1103,26 +1321,108 @@ class ReportView(Viewer):
             objects.append(self._warning(warning))
         if comments:
             objects.append(self._comments_button(instance_id, comments))
-        classes = ["fd-report-node", f"fd-report-{kind}"]
+        classes = [
+            "fd-report-node",
+            f"fd-report-{kind}",
+            FLUSH_TABLES_CLASS,
+            self._node_key(instance_id),
+        ]
         if framed:
-            wrapper = pmui.Paper(
+            wrapper = pn.ui.Paper(
                 *objects,
                 variant="outlined",
                 margin=0,
                 sizing_mode="stretch_width",
-                sx={"p": 1, "gap": "8px", "overflow": "hidden"},
+                sx=_FRAME_SX,
                 css_classes=classes,
-                stylesheets=[_HOST_FITS_CONTENT],
+                stylesheets=[stylesheet("report-fit"), stylesheet("report-selected")],
             )
         else:
-            wrapper = self._section(*objects, gap=8, css_classes=classes)
+            wrapper = self._section(
+                *objects, step=3, css_classes=classes, stylesheets=[stylesheet("report-selected")]
+            )
+        if instance_id in self._compact_groups:
+            # Paper and Column inherit horizontal stretching from their children.
+            # Give TileGrid a cell it can measure independently of that sizing.
+            minimum = editor._tile_box(item).min_size.get("width")
+            wrapper = pn.FlexBox(
+                wrapper,
+                margin=0,
+                sizing_mode=None,
+                min_width=minimum + TILE_GUTTER if minimum else None,
+                css_classes=["fd-report-cell"],
+                stylesheets=[stylesheet("report-selected")],
+            )
         wrapper.tags = [kind]
         self._wrappers[key] = wrapper
+        self._node_wrappers[instance_id] = wrapper
         return wrapper
+
+    def _node_key(self, instance_id: str) -> str:
+        """Return the stable CSS key class for *instance_id* in this report view."""
+        key = self._node_keys.get(instance_id)
+        if key is None:
+            key = f"{_NODE_KEY_PREFIX}{next(self._node_key_counter)}"
+            self._node_keys[instance_id] = key
+            self._key_nodes[key] = instance_id
+        return key
+
+    @staticmethod
+    def _set_selected_class(view: Viewable, selected: bool):
+        classes = list(view.css_classes)
+        has_it = _SELECTED_CLASS in classes
+        if selected and not has_it:
+            view.css_classes = [*classes, _SELECTED_CLASS]
+        elif not selected and has_it:
+            view.css_classes = [c for c in classes if c != _SELECTED_CLASS]
+
+    def _sync_selection(self, *, scroll: bool):
+        """Highlight blocks whose nodes are selected on the canvas, and scroll to the first when *scroll*."""
+        active = self.editor._is_split
+        nodes = ((self.editor._flow.selection or {}).get("nodes") or []) if active else []
+        selected = set(nodes)
+        handled: set[str] = set()
+        if self._authoring:
+            for item in self._edit_items:
+                if item.kind == "node" and item.ident is not None:
+                    handled.add(item.ident)
+                    self._set_selected_class(item.layout, item.ident in selected)
+                else:
+                    self._set_selected_class(item.layout, False)
+        for iid, wrapper in self._node_wrappers.items():
+            self._set_selected_class(wrapper, iid in selected and iid not in handled)
+        if not scroll or not active:
+            return
+        for iid in nodes:
+            if iid in handled or iid in self._node_wrappers:
+                self._scroll_seq += 1
+                self._selection.scroll_target = {
+                    "key": self._node_key(iid),
+                    "seq": self._scroll_seq,
+                }
+                break
+
+    def sync_selection_active(self):
+        """Keep block selection highlighting and clicks active only while split is open."""
+        active = self.editor._is_split
+        if self._selection.active != active:
+            self._selection.active = active
+        self._sync_selection(scroll=False)
+
+    def _on_canvas_selection(self, _event):
+        if self.shown and self.editor._is_split:
+            self._sync_selection(scroll=True)
+
+    def _on_block_clicked(self, key: str):
+        if not self.editor._is_split:
+            return
+        iid = self._key_nodes.get(key)
+        if iid is not None:
+            self.editor._select_node(iid)
 
     def _comments_button(self, instance_id: str, count: int) -> Viewable:
         """Return the button under a node's block that opens its open comments."""
-        button = pmui.Button(
+        button = pn.ui.Button(
             label=f"{count} open comment{'s' if count != 1 else ''}",
             icon="chat_bubble_outline",
             variant="text",
@@ -1162,10 +1462,16 @@ class ReportView(Viewer):
             if block.get("height"):
                 sized = {"height": int(block["height"]), "scroll": "y-auto"}
             else:
-                sized = {"stylesheets": [_FIT_CONTENT]}
+                sized = {"stylesheets": [stylesheet("control-fit")]}
             return (
-                pn.Column(
-                    body, margin=0, sizing_mode="stretch_width", css_classes=[SIZED_CLASS], **sized
+                self._shown_later(
+                    pn.Column(
+                        body,
+                        margin=0,
+                        sizing_mode="stretch_width",
+                        css_classes=[SIZED_CLASS],
+                        **sized,
+                    )
                 ),
                 "table",
             )
@@ -1178,6 +1484,7 @@ class ReportView(Viewer):
             return pn.Column(view, margin=0, sizing_mode="stretch_width"), kind
         height = block_height(editor, item, block)
         if kind in ("chart", "table", "data"):
+            # Taller content scrolls inside the block rather than over the caption below.
             height = int(height or BLOCK_HEIGHT)
             column = pn.Column(
                 view,
@@ -1185,20 +1492,53 @@ class ReportView(Viewer):
                 margin=0,
                 sizing_mode="stretch_width",
                 css_classes=[SIZED_CLASS],
+                scroll="y-auto",
             )
-            return column, kind
+            return self._shown_later(column), kind
         if block.get("height"):
-            return pn.Column(view, height=int(height), margin=0, sizing_mode="stretch_width"), kind
+            return (
+                pn.Column(
+                    view,
+                    height=int(height),
+                    margin=0,
+                    sizing_mode="stretch_width",
+                    scroll="y-auto",
+                ),
+                kind,
+            )
         # KPIs and text take the height of their content.
         return (
             pn.Column(
                 view,
                 margin=0,
                 sizing_mode="stretch_width",
-                stylesheets=[_FIT_CONTENT],
+                stylesheets=[stylesheet("control-fit")],
             ),
             kind,
         )
+
+    def _shown_later(self, column: pn.Column) -> pn.Column:
+        """Show a placeholder in *column* until its view is rendered, while the report loads.
+
+        The view takes the placeholder's place in a tick of its own once the
+        report is on screen, see :func:`~panel_flowdash.ui.states.render_in_turn`.
+        """
+        if not self._render_later:
+            return column
+        view, placeholder = column.objects[0], view_loading()
+        column.objects = [placeholder]
+
+        def place(shown: Viewable):
+            column.objects = [shown]
+
+        def swap() -> bool:
+            if not column.objects or column.objects[0] is not placeholder:
+                return False
+            swap_in(place, view, "a report block")
+            return True
+
+        self._swaps.append(swap)
+        return column
 
     def _value(self, instance_id: str, port: str) -> Viewable:
         from panel_agents.components.renderers import render
@@ -1218,39 +1558,78 @@ class ReportView(Viewer):
             return self._caption("No value yet.")
         return pn.panel(param.bind(show, state.param[port]), sizing_mode="stretch_width", margin=0)
 
-    def _row_kpis(self, objects: list[Viewable]) -> list[Viewable]:
-        """Set consecutive KPI blocks side by side, as the dashboard shows them."""
+    def _rows(
+        self, objects: list[Viewable], existing: list[Viewable] | None = None
+    ) -> list[Viewable]:
+        """Keep the usual KPI strips outside compact groups."""
+        nodes = {
+            wrapper: iid
+            for iid, wrapper in self._node_wrappers.items()
+            if iid in self._compact_groups
+        }
         rows: list[Viewable] = []
-        run: list[Viewable] = []
+        existing_rows = {
+            tuple(id(child) for child in obj.objects): obj
+            for obj in (existing or ())
+            if isinstance(obj, (pn.FlexBox, TileGrid)) and "fd-report-kpis" in obj.css_classes
+        }
 
-        def flush():
-            if len(run) > 1:
+        def row_kind(obj):
+            if obj in nodes:
+                return self._compact_groups[nodes[obj]]
+            if "kpi" in obj.tags:
+                return "kpi"
+            return None
+
+        for kind, group in itertools.groupby(objects, key=row_kind):
+            run = list(group)
+            if kind is None or (kind == "kpi" and len(run) == 1):
+                rows.extend(run)
+                continue
+            key = tuple(id(obj) for obj in run)
+            row = existing_rows.get(key)
+            if isinstance(kind, CompactGroup):
+                # The report starts with one block per line, regardless of the
+                # percentages that determined group membership on the dashboard.
+                layout = []
                 for obj in run:
-                    obj.styles = {**obj.styles, "flex": "1 1 140px", "min-width": "0"}
-                rows.append(
-                    pn.FlexBox(
-                        *run,
-                        flex_wrap="wrap",
-                        align_items="stretch",
-                        gap="12px",
+                    entry = tile_layout.tile_entry(self.editor, nodes[obj])
+                    spec = {"width": 100}
+                    if "max_width" in entry:
+                        spec["max_width"] = entry["max_width"]
+                    layout.append(spec)
+                if row is None:
+                    row = TileGrid(
+                        objects=run,
+                        layout=layout,
+                        layout_mode="rows",
+                        compact_rows=True,
+                        card=False,
+                        editable=False,
+                        gap=TILE_GUTTER,
                         margin=0,
                         sizing_mode="stretch_width",
+                        stylesheets=[stylesheet("grid-content")],
                         css_classes=["fd-report-kpis"],
                     )
-                )
-            else:
-                rows.extend(run)
-            run.clear()
-
-        for obj in objects:
-            if "kpi" in (getattr(obj, "tags", None) or []):
-                run.append(obj)
+                elif row.layout != layout:
+                    row.layout = layout
+                rows.append(row)
                 continue
-            flush()
-            if isinstance(obj, pn.Column) and "fd-report-section" in obj.css_classes:
-                obj.objects = self._row_kpis(list(obj.objects))
-            rows.append(obj)
-        flush()
+            for obj in run:
+                if obj.styles.get("flex") != "1 1 140px" or obj.styles.get("min-width") != "0":
+                    obj.styles = {**obj.styles, "flex": "1 1 140px", "min-width": "0"}
+            if row is None:
+                row = pn.FlexBox(
+                    *run,
+                    flex_wrap="wrap",
+                    align_items="stretch",
+                    gap="12px",
+                    margin=0,
+                    sizing_mode="stretch_width",
+                    css_classes=["fd-report-kpis"],
+                )
+            rows.append(row)
         return rows
 
     def _group(self, group_id: str) -> list[Viewable]:
@@ -1262,13 +1641,38 @@ class ReportView(Viewer):
         members = [m for m in members if m is not None]
         if not members:
             return []
-        return [
-            self._section(
-                self._heading(group.label or group_id, 1),
-                *members,
+        self._used_groups.add(group_id)
+        title = group.label or group_id
+        cached = self._group_sections.get(group_id)
+        if cached is None:
+            heading = self._heading(title, 1)
+            body = members if self._authoring else self._rows(members)
+            section = self._section(
+                heading,
+                *body,
                 css_classes=["fd-report-section", "fd-report-group"],
             )
-        ]
+            self._group_sections[group_id] = (section, heading)
+            return [section]
+        section, heading = cached
+        self._sync_heading(heading, title)
+        body = members if self._authoring else self._rows(members, list(section.objects[1:]))
+        objects = [heading, *body]
+        if list(section.objects) != objects:
+            section.objects = objects
+        return [section]
+
+    def _how_made_button(self, instance_id: str) -> pn.ui.Button:
+        how = pn.ui.Button(
+            label="How was this made?",
+            variant="text",
+            size="small",
+            margin=0,
+            sx={"textTransform": "none", "minWidth": 0, "px": 0.5, "py": 0},
+            css_classes=["fd-report-how-made"],
+        )
+        how.on_click(lambda _event, iid=instance_id: self._how_made(iid))
+        return how
 
     def _turn(self, turn_id: str) -> list[Viewable]:
         editor = self.editor
@@ -1277,39 +1681,63 @@ class ReportView(Viewer):
             return []
         if turn.status == "pending":
             return [self._pending_turn(turn)]
+        if turn_id in self._used_turns:
+            return []
+        self._used_turns.add(turn_id)
         redacted = editor.run_redacted(turn.run) if turn.run is not None else editor.read_only
-        who = "Answered by the assistant" if turn.actor == "agent" else "Edited by hand"
+        who = "Answered by Ask" if turn.actor == "agent" else "Edited by hand"
         title = turn.question if turn.question and not redacted else who
         outputs = turn_outputs(editor, turn.id)
-        meta = [text_typography(who, variant="body2", margin=0, sx={"color": "text.secondary"})]
         made_by_agent = next((iid for iid in outputs if editor.made_by_agent(iid)), None)
-        if made_by_agent is not None:
-            how = pmui.Button(
-                label="How was this made?",
-                variant="text",
-                size="small",
-                margin=0,
-                sx={"textTransform": "none", "minWidth": 0, "px": 0.5, "py": 0},
-                css_classes=["fd-report-how-made"],
-            )
-            how.on_click(lambda _event, iid=made_by_agent: self._how_made(iid))
-            meta.append(how)
         nodes = [self._node(iid) for iid in outputs]
         nodes = [n for n in nodes if n is not None]
-        return [
-            self._section(
-                self._section(
-                    self._heading(title, 1),
-                    pn.FlexBox(*meta, align_items="center", gap="8px", margin=0),
-                    gap=4,
-                ),
-                *(nodes or [self._caption("The nodes this request made are no longer here.")]),
-                gap=12,
+        cached = self._turn_sections.get(turn_id)
+        if cached is None:
+            heading = self._heading(title, 1)
+            who_text = text_typography(
+                who, variant="body2", margin=0, sx={"color": "text.secondary"}
+            )
+            meta: list[Viewable] = [who_text]
+            if made_by_agent is not None:
+                meta.append(self._how_made_button(made_by_agent))
+            meta_row = pn.FlexBox(*meta, align_items="center", gap="8px", margin=0)
+            header = self._section(heading, meta_row, step=2)
+            empty = self._caption("The nodes this request made are no longer here.")
+            body = nodes if self._authoring else self._rows(nodes)
+            section = self._section(
+                header,
+                *(body or [empty]),
+                step=4,
                 css_classes=["fd-report-section", "fd-report-turn"],
             )
-        ]
+            self._turn_sections[turn_id] = {
+                "section": section,
+                "header": header,
+                "heading": heading,
+                "who": who_text,
+                "meta": meta_row,
+                "made_by_agent": made_by_agent,
+                "empty": empty,
+            }
+            return [section]
+        section = cached["section"]
+        self._sync_heading(cached["heading"], title)
+        escaped_who = escape_markdown(who)
+        if cached["who"].object != escaped_who:
+            cached["who"].object = escaped_who
+        if cached["made_by_agent"] != made_by_agent:
+            cached["made_by_agent"] = made_by_agent
+            meta = [cached["who"]]
+            if made_by_agent is not None:
+                meta.append(self._how_made_button(made_by_agent))
+            cached["meta"].objects = meta
+        body = nodes if self._authoring else self._rows(nodes, list(section.objects[1:]))
+        objects = [cached["header"], *(body or [cached["empty"]])]
+        if list(section.objects) != objects:
+            section.objects = objects
+        return [section]
 
-    def _run_pending(self, turn_id: str, button: pmui.Button | None = None):
+    def _run_pending(self, turn_id: str, button: pn.ui.Button | None = None):
         editor = self.editor
         if editor.run_pending is None or editor.read_only or turn_id in editor.running_pending:
             return
@@ -1326,13 +1754,64 @@ class ReportView(Viewer):
     def _how_made(self, instance_id: str):
         self.editor.show_how_made(instance_id)
 
+    def _agent_turn(self, turn_id: str | None) -> AssetTurn | None:
+        if not self.editor.provenance or not turn_id:
+            return None
+        turn = next((t for t in self.editor.turns if t.id == turn_id), None)
+        return turn if turn is not None and turn.actor == "agent" else None
+
+    def _block_agent_turn(self, block: dict) -> AssetTurn | None:
+        """Return the agent turn that created *block* (or its node), or None."""
+        turn = self._agent_turn(block.get("origin"))
+        if turn is not None:
+            return turn
+        if block_kind(block) == "node" and self.editor.made_by_agent(block["node"]):
+            return self.editor.origin_turn(block["node"])
+        return None
+
+    def _show_block_how_made(self, block: dict):
+        if block_kind(block) == "node" and self.editor.made_by_agent(block["node"]):
+            self.editor.show_how_made(block["node"])
+            return
+        turn = self._block_agent_turn(block)
+        if turn is not None:
+            self.editor.show_turn_how_made(turn.id, title=self._block_label(block))
+
+    def _block_how_made_row(self, block: dict, turn: AssetTurn) -> Viewable:
+        button = pn.ui.Button(
+            label="How was this made?",
+            icon="auto_awesome",
+            variant="text",
+            size="small",
+            margin=0,
+            sx={"textTransform": "none", "minWidth": 0, "px": 0.5, "py": 0},
+            css_classes=["fd-report-how-made"],
+        )
+        button.on_click(lambda _event, block=dict(block): self._show_block_how_made(block))
+        return pn.FlexBox(
+            button,
+            align_items="center",
+            margin=0,
+            css_classes=["fd-report-block-provenance"],
+        )
+
+    def _enter_edit(self):
+        editor = self.editor
+        if editor.read_only or editor.editable:
+            return
+        bar = getattr(editor, "_dashboard_bar", None)
+        if bar is not None:
+            bar.enter_edit()
+        else:
+            editor.editable = True
+
     def _pending_turn(self, turn: AssetTurn) -> Viewable:
         question = turn.question or "A planned question"
         anchor = self._next_anchor(question, "Not run")
         editor = self.editor
         runnable = editor.run_pending is not None and not editor.read_only
         running = turn.id in editor.running_pending
-        run = pmui.Button(
+        run = pn.ui.Button(
             label="Running" if running else "Run",
             icon="play_arrow",
             variant="contained",
@@ -1355,12 +1834,12 @@ class ReportView(Viewer):
                 sx={"fontWeight": 500, "color": "inherit", "lineHeight": 1.4},
             ),
             text_typography(PENDING_NOTE, variant="body2", margin=0, sx={"color": "inherit"}),
-            gap=2,
+            step=1,
             styles={"flex": "1 1 220px", "min-width": "0"},
         )
-        return pmui.Paper(
+        return pn.ui.Paper(
             pn.FlexBox(
-                _icon("help", "var(--mui-palette-warning-main, #ed6c02)"),
+                notice_icon("help", "warning"),
                 text,
                 run,
                 flex_wrap="wrap",
@@ -1373,10 +1852,8 @@ class ReportView(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             sx={
-                "bgcolor": "var(--mui-palette-Alert-warningStandardBg, #fff4e5)",
-                "color": "var(--mui-palette-Alert-warningColor, #663c00)",
-                "border": "1px solid rgba(var(--mui-palette-warning-mainChannel, 237 108 2) / 0.45)",
-                "p": 2,
+                **notice_sx("warning"),
+                "p": px(5),
                 "scrollMarginTop": "80px",
             },
             css_classes=["fd-report-pending", anchor],
@@ -1408,28 +1885,61 @@ class ReportView(Viewer):
             return False
         return True
 
-    def _customize_report(self):
-        if self._editing():
-            self.editor.customize_report()
+    def _current_report(self) -> dict[str, t.Any]:
+        """Return the dashboard's report, or its derived blocks ready for an implicit first edit."""
+        return self.editor.report or {"blocks": report_blocks(self.editor).blocks}
 
     def _on_title(self, event):
-        if not self._title_input.visible or not self._editing():
+        if (
+            self._syncing_title
+            or not self._title_input.visible
+            or not self._editing()
+            or self._ask_running
+        ):
             return
-        report = self.editor.report
-        if report is None:
-            return
+        report = self._current_report()
         title = (event.new or "").strip()
         current = report.get("title")
         dashboard = self.editor.dashboard
-        own = dashboard.title if dashboard is not None else None
+        # Match report_blocks()'s default title for an unsaved dashboard so leaving it
+        # unchanged does not customize a derived report or store an "Untitled" override.
+        own = dashboard.title if dashboard is not None else "Untitled"
         wanted = None if not title or title == own else title
         if wanted != current:
             self._edit(set_title(report, wanted), "Renamed the report", coalesce=True)
 
+    @property
+    def _ask_running(self) -> bool:
+        return self._ask_state is not None and self._ask_state.status == "running"
+
+    def _sync_ask_lock(self):
+        locked = self._ask_running
+        if self._authoring:
+            self._drag.enabled = not locked
+            self._resize.enabled = not locked
+        self._title_input.disabled = locked
+        for _slot, button in self._slots:
+            button.disabled = locked
+        for item in self._edit_items:
+            item.handle.disabled = locked
+            item.menu.disabled = locked
+            if item.heading is not None:
+                item.heading.disabled = locked
+            if item.caption is not None:
+                item.caption.disabled = locked
+            if item.resize is not None:
+                item.resize.disabled = locked
+            if item.text is not None:
+                if locked:
+                    item.text.close()
+                item.text.disabled = locked
+
     def _clear_editing(self):
+        self._cancel_ask(relayout=False)
         self._edit_items = []
         self._drag.enabled = False
         self._resize.enabled = False
+        self._title_input.disabled = False
         self._insert_index = None
         if self._edit_blocks.objects:
             self._edit_blocks.objects = []
@@ -1471,10 +1981,12 @@ class ReportView(Viewer):
             items.append(item)
             labels.append(self._block_label(block))
         self._edit_items = items
-        self._drag.enabled = True
-        self._resize.enabled = True
+        self._drag.enabled = not self._ask_running
+        self._resize.enabled = not self._ask_running
         if self._insert_index is not None and self._insert_index > len(blocks):
             self._insert_index = None
+        if self._ask_state is not None and self._ask_state.index > len(blocks):
+            self._ask_state.index = len(blocks)
         if self._insert_index is not None:
             self._sync_insert_choices()
         self._lay_out_blocks(labels)
@@ -1483,27 +1995,53 @@ class ReportView(Viewer):
             if index < len(items) and items[index].text is not None:
                 items[index].text.open()
 
+    @staticmethod
+    def _set_order(obj: Viewable, position: int):
+        order = str(position)
+        if obj.styles.get("order") != order:
+            obj.styles = {**obj.styles, "order": order}
+
     def _lay_out_blocks(self, labels: list[str] | None = None):
-        """Show the blocks with a place to insert before each and after the last, or the open insert bar."""
+        """Show the blocks with a place to insert before each and after the last, or the open insert bar.
+
+        Visual order is driven by CSS flex ``order`` while ``_edit_blocks.objects``
+        keeps existing children in their current relative order (dropping only removed
+        children and appending new ones), so reordering never detaches and re-inserts
+        block DOM nodes in Panel's ``ColumnView.update_children``. As a trade-off, DOM
+        and Tab/screen-reader order stays at insertion order while editing until Panel
+        stops detaching or resetting shadow-DOM styles on ``ColumnView.update_children``.
+        """
         items = self._edit_items
         if labels is None:
             labels = [item.handle.description.removeprefix("Drag to reorder: ") for item in items]
         objects: list[Viewable] = []
+        ask = self._ask_state
         for index in range(len(items) + 1):
-            if index == self._insert_index:
+            if ask is not None and index == ask.index:
+                objects.append(
+                    self._ask_progress_card if ask.status == "running" else self._ask_error_card
+                )
+            elif index == self._insert_index:
                 objects.append(self._insert_bar.__panel__())
             else:
                 objects.append(self._slot(index, labels[index - 1] if index else None, len(items)))
             if index < len(items):
                 objects.append(items[index].layout)
-        if list(self._edit_blocks.objects) != objects:
-            self._edit_blocks.objects = objects
+        for position, obj in enumerate(objects):
+            self._set_order(obj, position)
+        wanted = {id(obj) for obj in objects}
+        stable = [obj for obj in self._edit_blocks.objects if id(obj) in wanted]
+        seen = {id(obj) for obj in stable}
+        stable.extend(obj for obj in objects if id(obj) not in seen)
+        if list(self._edit_blocks.objects) != stable:
+            self._edit_blocks.objects = stable
+        self._sync_ask_lock()
 
     def _slot(self, index: int, after: str | None, count: int) -> pn.FlexBox:
         """Return the place to insert a block at *index*, after the block labelled *after*."""
         while len(self._slots) <= index:
             position = len(self._slots)
-            button = pmui.IconButton(
+            button = pn.ui.IconButton(
                 icon="add",
                 size="small",
                 margin=0,
@@ -1518,7 +2056,7 @@ class ReportView(Viewer):
                 margin=0,
                 sizing_mode="stretch_width",
                 css_classes=["fd-report-insert"],
-                stylesheets=[_SLOT_CSS],
+                stylesheets=[stylesheet("report-slot")],
             )
             self._slots.append((slot, button))
         slot, button = self._slots[index]
@@ -1550,7 +2088,7 @@ class ReportView(Viewer):
         return f"question {turn.question}"[:80] if turn and turn.question else "question"
 
     def _make_item(self, kind: str, key: str | None) -> _EditItem:
-        menu = pmui.MenuButton(
+        menu = pn.ui.MenuButton(
             label="",
             icon="more_vert",
             icon_size="20px",
@@ -1562,25 +2100,27 @@ class ReportView(Viewer):
             margin=0,
             align="start",
             sx=_MENU_SX,
-            stylesheets=[_DANGER_LAST_ITEM],
+            stylesheets=menu_stylesheets(danger_last=True),
             css_classes=["fd-report-block-menu"],
         )
-        page_break = pn.pane.HTML(
+        page_break = AssetHTML(
             '<div class="fd-page-break">Page break</div>',
             margin=(0, 0, 8, 0),
             sizing_mode="stretch_width",
             visible=False,
-            stylesheets=[_PAGE_BREAK_CSS],
+            stylesheets=[AssetSheet("report-page-break")],
         )
-        handle = pmui.IconButton(
+        handle = pn.ui.IconButton(
             icon="drag_indicator",
             size="small",
             margin=(2, 0, 0, 0),
             sx={"cursor": "grab", "color": "text.secondary", "touchAction": "none"},
             css_classes=["fd-report-handle"],
-            stylesheets=[_HANDLE_CSS],
+            stylesheets=[stylesheet("report-handle")],
         )
-        layout = pn.Column(margin=0, sizing_mode="stretch_width", stylesheets=[_FIT_CONTENT])
+        layout = pn.Column(
+            margin=0, sizing_mode="stretch_width", stylesheets=[stylesheet("control-fit")]
+        )
         row = pn.FlexBox(
             handle,
             layout,
@@ -1590,7 +2130,7 @@ class ReportView(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             css_classes=["fd-report-block", f"fd-report-block-{kind}"],
-            stylesheets=[_BLOCK_CSS],
+            stylesheets=[stylesheet("report-block"), stylesheet("report-selected")],
         )
         layout.styles = {"flex": "1 1 auto", "min-width": "0"}
         item = _EditItem(
@@ -1598,7 +2138,7 @@ class ReportView(Viewer):
         )
         menu.on_click(lambda choice, item=item: self._on_menu(item, choice))
         if kind == "heading":
-            item.heading = pmui.TextInput(
+            item.heading = pn.ui.TextInput(
                 value="",
                 placeholder="Heading",
                 variant="standard",
@@ -1627,7 +2167,8 @@ class ReportView(Viewer):
                 "",
                 on_commit=lambda text, item=item: self._on_text(item, text),
                 on_open=lambda item=item: self._on_text_opened(item),
-                stylesheets=[_PROSE_CSS],
+                stylesheets=[stylesheet("report-prose")],
+                choices=lambda: value_choices(self.editor),
             )
             row = pn.FlexBox(
                 pn.Column(
@@ -1645,15 +2186,19 @@ class ReportView(Viewer):
             )
             layout.objects = [page_break, row]
             return item
-        item.label = pmui.Typography(
+        item.label = pn.ui.Typography(
             "",
             variant="caption",
             margin=0,
             sx={"color": "text.secondary"},
             styles={"flex": "1 1 auto", "min-width": "0"},
         )
-        name = pn.pane.HTML(
-            "", margin=0, visible=kind != "turn", stylesheets=[_NAME_CSS], styles={"flex": "none"}
+        name = AssetHTML(
+            "",
+            margin=0,
+            visible=kind != "turn",
+            stylesheets=[AssetSheet("report-name")],
+            styles={"flex": "none"},
         )
         item.extras["name"] = name
         header = pn.FlexBox(
@@ -1663,14 +2208,16 @@ class ReportView(Viewer):
             flex_wrap="nowrap",
             align_items="center",
             gap="8px",
-            margin=(0, 0, 6, 0),
+            margin=m(b=3),
             sizing_mode="stretch_width",
             css_classes=["fd-report-block-header"],
         )
-        item.body = pn.Column(margin=0, sizing_mode="stretch_width", stylesheets=[_FIT_CONTENT])
+        item.body = pn.Column(
+            margin=0, sizing_mode="stretch_width", stylesheets=[stylesheet("control-fit")]
+        )
         objects: list[Viewable] = [page_break, header, item.body]
         if kind == "node":
-            item.resize = pmui.IconButton(
+            item.resize = pn.ui.IconButton(
                 icon="drag_handle",
                 size="small",
                 margin=0,
@@ -1678,13 +2225,13 @@ class ReportView(Viewer):
                     "cursor": "ns-resize",
                     "touchAction": "none",
                     "color": "text.secondary",
-                    "bgcolor": "background.paper",
+                    "bgcolor": SURFACE_OVERLAY,
                     "width": "28px",
                     "height": "20px",
-                    "borderRadius": "10px",
+                    "borderRadius": "var(--fd-radius-full, 999px)",
                 },
                 css_classes=["fd-report-resize"],
-                stylesheets=[_HANDLE_CSS],
+                stylesheets=[stylesheet("report-handle")],
             )
             item.resize_row = pn.FlexBox(
                 item.resize,
@@ -1694,10 +2241,10 @@ class ReportView(Viewer):
                 sizing_mode="stretch_width",
                 visible=False,
                 css_classes=["fd-report-resize-row"],
-                stylesheets=[_RESIZE_ROW_CSS],
+                stylesheets=[stylesheet("report-resize")],
             )
             objects.append(item.resize_row)
-            item.caption = pmui.TextInput(
+            item.caption = pn.ui.TextInput(
                 value="",
                 label="Caption",
                 placeholder="A line under the output",
@@ -1738,19 +2285,23 @@ class ReportView(Viewer):
                 text = block["text"]
                 self._watch_text(text)
                 item.text.update(text, render_report_text(editor, text, VALUE_CLASS))
-                item.text.values = self._value_choices()
                 self._editors.append((item.text, text))
                 return
             name = item.extras["name"]
             if kind == "node":
                 iid = block["node"]
+                node_key = self._node_key(iid)
+                classes = [
+                    c for c in item.layout.css_classes if not c.startswith(_NODE_KEY_PREFIX)
+                ]
+                classes.append(node_key)
+                if item.layout.css_classes != classes:
+                    item.layout.css_classes = classes
                 # The caption is edited below the output, in place of its text.
                 body = self._node(iid, {k: v for k, v in block.items() if k != "caption"})
                 shown = body is not None
                 if body is None:
                     body = self._caption("This node is shown above already.")
-                from panel_flowdash.agent.yaml_format import node_names
-
                 tile = next((i for i in editor._tile_items if i["instance_id"] == iid), None)
                 box_kind = editor._tile_box(tile).kind if tile is not None else "chart"
                 where = (
@@ -1758,7 +2309,7 @@ class ReportView(Viewer):
                     if iid in dashboard_nodes(editor)
                     else "only in the report"
                 )
-                name.object = self._name_html(node_names(editor._tile_items).get(iid, iid))
+                name.object = self._name_html(self._node_title(tile) if tile is not None else iid)
                 item.label.object = escape_markdown(
                     f"{KIND_LABELS.get(box_kind, 'Node')} · {where}"
                 )
@@ -1769,7 +2320,10 @@ class ReportView(Viewer):
                 self._update_resize(item, tile if shown else None, block, box_kind)
                 objects = [body]
             elif kind == "group":
-                name.object = self._name_html(block["group"])
+                group = editor._groups.get(block["group"])
+                name.object = self._name_html(
+                    group.label if group and group.label else block["group"]
+                )
                 item.label.object = "Group · follows the group as nodes join or leave"
                 objects = self._group(block["group"]) or [
                     self._caption(
@@ -1783,7 +2337,11 @@ class ReportView(Viewer):
                 pending = turn is not None and turn.status == "pending"
                 item.label.object = "Question, not run yet" if pending else "Answer"
                 objects = self._turn(block["turn"]) or [
-                    self._caption("This question is no longer here.")
+                    self._caption(
+                        "This question is shown above already."
+                        if turn is not None
+                        else "This question is no longer here."
+                    )
                 ]
             if list(item.body.objects) != objects:
                 item.body.objects = objects
@@ -1815,7 +2373,29 @@ class ReportView(Viewer):
     def _heading_anchor(self, item: _EditItem, text: str):
         classes = [c for c in item.heading.css_classes if not c.startswith("fd-report-anchor-")]
         classes.append(self._next_anchor(text))
-        item.heading.css_classes = classes
+        if list(item.heading.css_classes) != classes:
+            item.heading.css_classes = classes
+
+    @staticmethod
+    def _question_heading(question: str | None) -> str:
+        return " ".join((question or "").split())
+
+    def _block_question_shown(self, index: int, question: str) -> bool:
+        """Whether the block immediately above *index* already shows *question* as a heading."""
+        heading = self._question_heading(question)
+        blocks = self._current_report().get("blocks") or []
+        return (
+            bool(heading)
+            and index > 0
+            and index <= len(blocks)
+            and blocks[index - 1].get("heading") == heading
+        )
+
+    def _turn_is_redacted(self, turn: AssetTurn, block: dict) -> bool:
+        editor = self.editor
+        if block_kind(block) == "node":
+            return editor._turn_redacted(turn, block["node"])
+        return editor.run_redacted(turn.run)
 
     def _menu_items(self, item: _EditItem, index: int, block: dict, count: int) -> list[dict]:
         kind = item.kind
@@ -1836,6 +2416,27 @@ class ReportView(Viewer):
                 items.append({"label": "Add caption", "icon": "subtitles", "action": "caption"})
             if block.get("height"):
                 items.append({"label": "Reset height", "icon": "height", "action": "reset_height"})
+        if kind != "turn" and (turn := self._block_agent_turn(block)) is not None:
+            items.append(
+                {"label": "How was this made?", "icon": "manage_search", "action": "how_made"}
+            )
+            if self._question_heading(turn.question) and not self._turn_is_redacted(turn, block):
+                if self._block_question_shown(index, turn.question):
+                    items.append(
+                        {
+                            "label": "Hide the question",
+                            "icon": "help_outline",
+                            "action": "hide_question",
+                        }
+                    )
+                else:
+                    items.append(
+                        {
+                            "label": "Show the question",
+                            "icon": "help_outline",
+                            "action": "show_question",
+                        }
+                    )
         if block.get("page_break"):
             items.append(
                 {"label": "Remove page break", "icon": "insert_page_break", "action": "unbreak"}
@@ -1846,12 +2447,15 @@ class ReportView(Viewer):
             )
         if kind == "node":
             items.append({"label": "Select on canvas", "icon": "ads_click", "action": "select"})
+        if kind in ("node", "group") and self.editor.may_move():
+            items.append({"label": "Move to…", "icon": "drive_file_move", "action": "move_to"})
+            items.append({"label": "Copy to…", "icon": "file_copy", "action": "copy_to"})
         if index > 0:
             items.append({"label": "Move up", "icon": "arrow_upward", "action": "up"})
         if index < count - 1:
             items.append({"label": "Move down", "icon": "arrow_downward", "action": "down"})
         items.append({"label": "Remove from report", "icon": "delete", "action": "remove"})
-        return items
+        return with_danger_last(items)
 
     def _can_show_table(self, instance_id: str) -> bool:
         """Whether a node shows its view by default and has an output a table could show instead."""
@@ -1866,10 +2470,13 @@ class ReportView(Viewer):
 
     def _on_menu(self, item: _EditItem, choice: t.Any):
         action = choice.get("action") if isinstance(choice, dict) else None
-        report = self.editor.report
-        if report is None or not self._editing() or item.index >= len(report["blocks"]):
+        if not self._editing() or self._ask_running:
+            return
+        report = self._current_report()
+        if item.index >= len(report["blocks"]):
             return
         index = item.index
+        block = report["blocks"][index]
         if action == "remove":
             self._edit(remove_block(report, index), "Removed a block from the report")
         elif action in ("up", "down"):
@@ -1884,6 +2491,25 @@ class ReportView(Viewer):
         elif action == "uncaption":
             item.caption_open = False
             self._edit(update_block(report, index, caption=None), "Removed a caption")
+        elif action == "how_made":
+            self._show_block_how_made(block)
+        elif action == "show_question":
+            turn = self._block_agent_turn(block)
+            if turn is not None and not self._turn_is_redacted(turn, block):
+                heading = self._question_heading(turn.question)
+                if heading:
+                    self._edit(
+                        insert_block(report, index, {"heading": heading, "level": 2}),
+                        "Showed the question",
+                    )
+        elif action == "hide_question":
+            turn = self._block_agent_turn(block)
+            if (
+                turn is not None
+                and turn.question
+                and self._block_question_shown(index, turn.question)
+            ):
+                self._edit(remove_block(report, index - 1), "Hid the question")
         elif action in ("break", "unbreak"):
             self._edit(
                 update_block(report, index, page_break=True if action == "break" else None),
@@ -1893,20 +2519,29 @@ class ReportView(Viewer):
             self._resize_block(index, None)
         elif action == "select" and item.key is not None:
             self._select_on_canvas(item.key)
+        elif action in ("move_to", "copy_to"):
+            block = report["blocks"][index]
+            nodes = (
+                [block["node"]]
+                if "node" in block
+                else group_members(self.editor, block.get("group", ""))
+            )
+            self.editor.offer_move(nodes, "move" if action == "move_to" else "copy")
 
     def _select_on_canvas(self, instance_id: str):
         editor = self.editor
-        # Selected while the canvas is off the page, so it comes back with the selection.
+        # Selected on the canvas; when split it pans into view beside the report.
         editor._select_node(instance_id)
-        with param.parameterized.batch_call_watchers(editor):
-            if editor.mode == "dashboard":
-                editor.mode = "wiring"
-            editor.surface = "workspace"
+        if not editor._is_split:
+            with param.parameterized.batch_call_watchers(editor):
+                if editor.mode == "dashboard":
+                    editor.mode = "wiring"
+                editor.surface = "workspace"
 
     def _move(self, index: int, to: int):
-        report = self.editor.report
-        if report is None or not self._editing():
+        if not self._editing() or self._ask_running:
             return
+        report = self._current_report()
         blocks = report["blocks"]
         if not (0 <= index < len(blocks) and 0 <= to < len(blocks)):
             return
@@ -1920,9 +2555,9 @@ class ReportView(Viewer):
         A drag or a reset is a version of its own; a run of arrow key presses
         (*key*) is batched into one.
         """
-        report = self.editor.report
-        if report is None or not self._editing():
+        if not self._editing() or self._ask_running:
             return
+        report = self._current_report()
         blocks = report["blocks"]
         if not 0 <= index < len(blocks) or "node" not in blocks[index]:
             return
@@ -1951,11 +2586,11 @@ class ReportView(Viewer):
         return f"Moved {name}"
 
     def _on_heading(self, item: _EditItem, event):
-        if item.updating or not self._editing():
+        if item.updating or not self._editing() or self._ask_running:
             return
-        report = self.editor.report
+        report = self._current_report()
         text = (event.new or "").strip()
-        if report is None or item.index >= len(report["blocks"]):
+        if item.index >= len(report["blocks"]):
             return
         if not text:
             # A heading needs words; an empty one goes back to what it said.
@@ -1971,8 +2606,10 @@ class ReportView(Viewer):
             )
 
     def _on_text(self, item: _EditItem, text: str):
-        report = self.editor.report
-        if report is None or item.index >= len(report["blocks"]) or not self._editing():
+        if not self._editing() or self._ask_running:
+            return
+        report = self._current_report()
+        if item.index >= len(report["blocks"]):
             return
         if report["blocks"][item.index].get("text") != text:
             self._edit(
@@ -1988,10 +2625,10 @@ class ReportView(Viewer):
                 other.text.close()
 
     def _on_caption(self, item: _EditItem, event):
-        if item.updating or not self._editing():
+        if item.updating or not self._editing() or self._ask_running:
             return
-        report = self.editor.report
-        if report is None or item.index >= len(report["blocks"]):
+        report = self._current_report()
+        if item.index >= len(report["blocks"]):
             return
         caption = (event.new or "").strip() or None
         if report["blocks"][item.index].get("caption") != caption:
@@ -2002,32 +2639,13 @@ class ReportView(Viewer):
                 coalesce=True,
             )
 
-    def _value_choices(self) -> list[dict]:
-        """Return the outputs a text can quote, as Insert value lists them."""
-        from panel_flowdash.agent.yaml_format import node_names
-
-        editor = self.editor
-        names = node_names(editor._tile_items)
-        choices = []
-        for item in editor._tile_items:
-            iid = item["instance_id"]
-            if "placeholder" in item or editor._node_restricted(iid):
-                continue
-            spec = editor._component_specs.get(item["component_id"])
-            if spec is None:
-                continue
-            title = self._node_title(item)
-            for port in spec.outputs:
-                choices.append(
-                    {"label": f"{title}, {port.name}", "ref": f"{names[iid]}.{port.name}"}
-                )
-        return choices
-
     # The insert bar
 
     def _open_insert(self, index: int):
-        if not self._editing():
+        if not self._editing() or self._ask_running:
             return
+        if self._ask_state is not None and self._ask_state.status == "error":
+            self._ask_state = None
         self._insert_bar.reset()
         self._sync_insert_choices()
         self._insert_index = index
@@ -2036,13 +2654,70 @@ class ReportView(Viewer):
     def _close_insert(self):
         if self._insert_index is not None:
             self._insert_index = None
+            self._insert_bar.reset()
             self._lay_out_blocks()
+
+    def _clear_ask_picker(self):
+        if self._ask_picker is not None:
+            self._ask_picker.runner = None
+            self._ask_picker = None
+            self._ask_picker_model_id = None
+            self._insert_bar.set_model_picker(None)
+
+    def _sync_ask_controls(self, *_events):
+        editor = self.editor
+        self._insert_bar.ask_enabled = editor.ask_report is not None and not editor.read_only
+        provider = editor.ask_report_models
+        info = provider() if provider is not None else None
+        if not info:
+            self._clear_ask_picker()
+            return
+        models, model_id, runner, remember, actions = info
+        if len(models) <= 1 or runner is None:
+            self._clear_ask_picker()
+            return
+        actions = list(actions)
+        if self._ask_picker is None:
+            from panel_agents.components.model_picker import ModelPicker
+
+            picker = ModelPicker(
+                models=models,
+                value=model_id,
+                runner=runner,
+                remember=remember,
+                actions=actions,
+            )
+            view = picker.__panel__()
+            view.margin = 0
+            view.stylesheets = [*view.stylesheets, stylesheet("model-picker")]
+            self._ask_picker = picker
+            self._ask_picker_model_id = model_id
+            self._insert_bar.set_model_picker(picker)
+            return
+        picker = self._ask_picker
+        runner_changed = picker.runner is not runner
+        if runner_changed:
+            picker.runner = runner
+        updates: dict[str, t.Any] = {}
+        if picker.models != models:
+            updates["models"] = models
+        if model_id != self._ask_picker_model_id:
+            updates["value"] = model_id
+        self._ask_picker_model_id = model_id
+        if picker.remember != remember:
+            updates["remember"] = remember
+        if picker.actions != actions:
+            updates["actions"] = actions
+        if updates:
+            picker.param.update(**updates)
+        if runner_changed and "models" not in updates:
+            picker._sync_models()
 
     def _sync_insert_choices(self):
         from panel_flowdash.agent.yaml_format import node_names
 
         editor = self.editor
-        report = editor.report or {"blocks": []}
+        report = self._current_report()
         used_nodes = {b["node"] for b in report["blocks"] if "node" in b}
         used_groups = {b["group"] for b in report["blocks"] if "group" in b}
         for group_id in used_groups:
@@ -2074,9 +2749,9 @@ class ReportView(Viewer):
 
     def _insert(self, block: dict):
         index = self._insert_index
-        report = self.editor.report
-        if index is None or report is None or not self._editing():
+        if index is None or not self._editing() or self._ask_running:
             return
+        report = self._current_report()
         self._close_insert()
         if "text" in block:
             self._open_text = index
@@ -2089,17 +2764,99 @@ class ReportView(Viewer):
         if not self._edit(insert_block(report, index, block), labels[block_kind(block)]):
             self._open_text = None
 
-    def _ask(self, question: str):
+    def _ask(self, prompt: str, model_id: str | None = None):
         index = self._insert_index
-        if index is None or not self._editing():
+        if index is None or not self._editing() or self.editor.ask_report is None:
             return
-        self._close_insert()
+        self._insert_index = None
+        self._insert_bar.reset()
+        self._start_ask(prompt, index, model_id)
+
+    def _start_ask(self, prompt: str, index: int, model_id: str | None):
+        editor = self.editor
+        if editor.ask_report is None:
+            return
+        if self._ask_state is not None and self._ask_state.status == "running":
+            self._cancel_ask(relayout=False)
+        state = _InlineAsk(index=index, prompt=prompt, model_id=model_id)
+        self._ask_state = state
+        self._ask_dashboard_id = getattr(editor.dashboard, "asset_id", None)
+        self._ask_progress_text.object = escape_markdown(state.step)
+        self._lay_out_blocks()
+
+        def on_progress(text: str):
+            if self._ask_state is not state or state.status != "running":
+                return
+            state.step = text
+            self._ask_progress_text.object = escape_markdown(text)
+
+        def on_done():
+            if self._ask_state is not state:
+                return
+            self._ask_state = None
+            self._lay_out_blocks()
+            self.schedule()
+
+        def on_cancel():
+            if self._ask_state is not state:
+                return
+            self._ask_state = None
+            self._lay_out_blocks()
+            self.schedule()
+
+        def on_error(message: str):
+            if self._ask_state is not state:
+                return
+            state.status = "error"
+            state.error = message or "The request failed."
+            self._ask_error_text.object = escape_markdown(state.error)
+            self._ask_retry_input.value = state.prompt
+            self._ask_retry_input.param.trigger("value")
+            self._lay_out_blocks()
+
         try:
-            self.editor.ask_in_report(question, index)
-        except ValueError as exc:
-            self.editor._notify(
-                "warning", f"The question could not be added: {exc}", duration=5000
+            state.cancel = editor.ask_report(
+                prompt,
+                index,
+                model_id=model_id,
+                on_progress=on_progress,
+                on_done=on_done,
+                on_error=on_error,
+                on_cancel=on_cancel,
             )
+        except Exception as exc:
+            logger.exception("Inline Ask in the report failed to start")
+            on_error(str(exc) or "The request could not be started.")
+
+    def _cancel_ask(self, *, relayout: bool = True):
+        state = self._ask_state
+        if state is None:
+            return
+        cancel = state.cancel if state.status == "running" else None
+        self._ask_state = None
+        if relayout:
+            self._lay_out_blocks()
+        if callable(cancel):
+            try:
+                cancel()
+            except Exception:
+                logger.exception("Could not cancel inline Ask request")
+
+    def _retry_ask(self):
+        state = self._ask_state
+        if state is None or state.status != "error" or not self._editing():
+            return
+        prompt = (
+            self._ask_retry_input.value_input or self._ask_retry_input.value or state.prompt
+        ).strip()
+        if not prompt:
+            return
+        self._start_ask(prompt, state.index, state.model_id)
+
+    def _dismiss_ask(self):
+        if self._ask_state is not None:
+            self._ask_state = None
+            self._lay_out_blocks()
 
 
 __all__ = ["ReportContents", "ReportView"]

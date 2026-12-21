@@ -9,7 +9,7 @@ import json
 import multiprocessing
 import sqlite3
 import threading
-import traceback
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -25,39 +25,11 @@ from panel_flowdash.asset_store import (
 )
 from panel_flowdash.audit import AuditTrail
 from panel_flowdash.turns import AssetTurn
+from tests._helpers.processes import run_workers
 
 PROCESSES = 6
 SHARED_CHAT = "shared-chat"
-
-
-def _run(target, tmp_path: Path, *args) -> None:
-    """Run *target(tmp_path, index, *args)* in PROCESSES spawned processes, released together."""
-    context = multiprocessing.get_context("spawn")
-    start = context.Event()
-    workers = [
-        context.Process(target=_worker, args=(target, start, tmp_path, i, *args))
-        for i in range(PROCESSES)
-    ]
-    for worker in workers:
-        worker.start()
-    start.set()
-    for worker in workers:
-        worker.join(120)
-    for worker in workers:
-        if worker.is_alive():
-            worker.terminate()
-    errors = sorted(tmp_path.glob("error-*.txt"))
-    assert not errors, errors[0].read_text()
-    assert [w.exitcode for w in workers] == [0] * PROCESSES
-
-
-def _worker(target, start, tmp_path: Path, index: int, *args) -> None:
-    start.wait(60)
-    try:
-        target(tmp_path, index, *args)
-    except BaseException:
-        (tmp_path / f"error-{index}.txt").write_text(traceback.format_exc())
-        raise
+_run = partial(run_workers, count=PROCESSES, timeout=120)
 
 
 def _store_work(tmp_path: Path, index: int, rounds: int) -> None:
@@ -311,18 +283,22 @@ def test_a_ledger_read_that_fails_does_not_reset_the_ledger(tmp_path, monkeypatc
         return read_bytes(self)
 
     monkeypatch.setattr(Path, "read_bytes", sharing_violation)
+    assert ledger.spent("openai:luna") == float("inf")
     ledger.add("openai:luna", 1.0)
     monkeypatch.undo()
     assert ledger.month("openai:luna") == (5.0, 1)
 
 
-def test_a_ledger_that_is_not_utf8_reads_as_empty(tmp_path, caplog):
+def test_a_non_utf8_ledger_blocks_capped_requests_and_survives_writes(tmp_path, caplog):
     path = tmp_path / "usage.json"
-    path.write_bytes(b'\xff\xfe{"x":')
+    original = b'\xff\xfe{"x":'
+    path.write_bytes(original)
     ledger = UsageLedger(path)
-    ledger.add("openai:luna", 1.0)
-    assert ledger.spent("openai:luna") == 1.0
-    assert "not JSON" in caplog.text
+    model = ModelEntry(id="openai:luna", monthly_limit=LIMIT)
+    ledger.add(model.id, 1.0)
+    assert path.read_bytes() == original
+    assert "Invalid usage ledger" in caplog.text
+    assert select_model({model.id: model}, model.id, ledger.spent)[0] is None
 
 
 def test_the_audit_log_skips_a_line_another_process_is_still_writing(tmp_path, caplog):

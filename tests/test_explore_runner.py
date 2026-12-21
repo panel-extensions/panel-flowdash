@@ -6,9 +6,9 @@ pytest.importorskip("pydantic_ai")
 
 from panel_agents import ModelChoice
 from pydantic_ai import Agent
+from pydantic_ai.messages import ModelResponse, TextPart
 from pydantic_ai.models.function import FunctionModel
 
-from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.assistant import (
     EDITING,
     EXPLORE_INSTRUCTIONS,
@@ -17,23 +17,12 @@ from panel_flowdash.agent.assistant import (
 )
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.explore import EXPLORE_RUN_PREFIX, is_explore_run
+from tests._helpers.agent import _app
+from tests._helpers.exploration import _exploring, _open as _seeded
+from tests._helpers.explore_runner import _adding, _gated, _open
 
 HISTORY_RUN = "dashboard-earlier"
 HISTORY_CELL = f"{HISTORY_RUN}:nodes"
-
-from .test_agent_tools import _app, scripted
-from .test_exploration import _exploring, _open as _seeded
-
-
-@pytest.fixture(autouse=True)
-def no_model(monkeypatch):
-    monkeypatch.delenv("FLOWDASH_AGENT_MODEL", raising=False)
-    monkeypatch.delenv("FLOWDASH_AGENT_MODELS", raising=False)
-
-
-@pytest.fixture
-def store():
-    return MemoryAssetStore()
 
 
 def answering(text):
@@ -41,21 +30,6 @@ def answering(text):
         yield text
 
     return FunctionModel(stream_function=stream, model_name="answering")
-
-
-def _adding(name):
-    return Agent(
-        scripted(("add_node", {"component": "T/number", "name": name})),
-        deps_type=FlowDashDeps,
-        toolsets=[dashboard_toolset()],
-    )
-
-
-def _open(store, monkeypatch, **params):
-    model = store.create_asset("alice", "Live")
-    app = _app(store, monkeypatch, **params)
-    app._load_dashboard_sync(model.asset_id)
-    return app, model
 
 
 def _tools(agent):
@@ -183,7 +157,7 @@ async def test_turns_asked_before_explore_had_its_own_agent_stay_in_a_collapsed_
     toggle.clicks += 1
     assert shown.visible
     text, nodes = shown.objects
-    assert text.object == "**Assistant**: An old question\n\n- Added old"
+    assert text.object == "**Ask**: An old question\n\n- Added old"
     assert nodes.objects[0].objects[0].label == "old"
 
 
@@ -208,9 +182,22 @@ async def test_the_default_explore_agent_shares_the_assistants_model(store, monk
     assert explore.name == "Explore"
     assert explore.model is not None and explore.model.model_name == "test"
     assert _tools(explore) == set(EXPLORE_TOOLS)
-    assert EXPLORE_INSTRUCTIONS.splitlines()[0] in str(explore._instructions)
+    assert EXPLORE_INSTRUCTIONS.splitlines()[0] in await _told(explore, session.explore_runner)
     # The assistant is told that analysis questions belong in the Explore view.
-    assert EDITING.splitlines()[0] in str(session.runner.agent._instructions)
+    assert EDITING.splitlines()[0] in await _told(session.runner.agent, session.runner)
+
+
+async def _told(agent, runner):
+    """Return the instructions *agent* is given at a run with *runner*'s deps."""
+    seen = {}
+
+    def respond(messages, info):
+        seen["instructions"] = info.instructions or ""
+        return ModelResponse(parts=[TextPart("ok")])
+
+    with agent.override(model=FunctionModel(respond)):
+        await agent.run("Hi", deps=runner.deps)
+    return seen["instructions"]
 
 
 async def test_turning_explore_off_leaves_the_assistant_as_it_was(store, monkeypatch):
@@ -218,7 +205,7 @@ async def test_turning_explore_off_leaves_the_assistant_as_it_was(store, monkeyp
     app, _ = _open(store, monkeypatch, explore_agent=False)
     session = app._agent_session
     assert session.explore_runner is None
-    assert EDITING.splitlines()[0] not in str(session.runner.agent._instructions)
+    assert EDITING.splitlines()[0] not in await _told(session.runner.agent, session.runner)
 
 
 async def test_an_explore_agent_passed_in_is_used_as_is(store, monkeypatch):
@@ -276,52 +263,8 @@ async def test_the_explore_agent_is_told_which_dashboard_is_open(store, monkeypa
     session = app._agent_session
     session.explore_runner.agent = create_explore_agent(FunctionModel(stream_function=stream))
     await session.explore_runner.run("What is this?")
-    assert "The open dashboard is 'Live'." in seen[0]
+    assert "A dashboard is open." in seen[0]
     assert "T/number" in seen[0]
-
-
-def _gated(steps, end=None):
-    """A model adding a node per step, each waiting for its gate, then answering once *end* is set.
-
-    A step named "FAIL" makes the model fail instead.
-    """
-    from pydantic_ai.models.function import DeltaToolCall
-
-    from .test_agent_tools import _results
-
-    async def stream(messages, info):
-        results = _results(messages)
-        if len(results) >= len(steps):
-            if end is not None:
-                await end.wait()
-            yield f"Done: {results[-1].content}"
-            return
-        name, gate = steps[len(results)]
-        if gate is not None:
-            await gate.wait()
-        if name == "FAIL":
-            raise RuntimeError("The model failed")
-        args = f'{{"component": "T/number", "name": "{name}"}}'
-        yield {0: DeltaToolCall(name="add_node", json_args=args, tool_call_id=f"{name}-call")}
-
-    return Agent(
-        FunctionModel(stream_function=stream),
-        deps_type=FlowDashDeps,
-        toolsets=[dashboard_toolset()],
-    )
-
-
-async def _until(condition, task, timeout=10):
-    import asyncio
-
-    for _ in range(int(timeout / 0.01)):
-        if condition():
-            return
-        if task.done():
-            task.result()
-            raise AssertionError("The run ended before the condition held.")
-        await asyncio.sleep(0.01)
-    raise AssertionError("Timed out")
 
 
 async def test_a_request_never_waits_for_itself(store, monkeypatch):
@@ -363,7 +306,7 @@ async def test_an_assistant_approval_waiting_behind_explore_shows_a_notice(store
     _ask_approval(session.runner.state, "run-a", "c1")
     assert not session.drawer.open
     assert chrome.notice.visible
-    assert chrome._notice_text.object.startswith("The assistant is waiting for your approval")
+    assert chrome._notice_text.object.startswith("Ask is waiting for your approval")
     chrome.review()
     assert not editor.explore and session.drawer.open and not chrome.notice.visible
 
@@ -413,9 +356,9 @@ async def test_a_dismissed_approval_notice_stays_dismissed_and_counts_the_rest(s
     # Another approval shows the notice again, counting the waiting ones it has not told of.
     _ask_approval(session.runner.state, "run-b", "c2")
     assert chrome.notice.visible
-    assert chrome._notice_text.object.startswith("The assistant is waiting for your approval")
+    assert chrome._notice_text.object.startswith("Ask is waiting for your approval")
     _ask_approval(session.runner.state, "run-c", "c3")
-    assert chrome._notice_text.object.startswith("The assistant is waiting for 2 approvals")
+    assert chrome._notice_text.object.startswith("Ask is waiting for 2 approvals")
 
 
 async def test_the_earlier_entry_stays_at_the_top_while_older_pages_are_hidden(store, monkeypatch):

@@ -6,7 +6,6 @@ import logging
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -21,8 +20,10 @@ from panel_flowdash.templates import (
     slot_choices,
     template_model,
 )
-from panel_flowdash.ui.choice_group import ChoiceGroup
-from panel_flowdash.ui.launcher import _CARD_CSS, control_ids, thumbnail_html
+from panel_flowdash.ui.column_types import column_label
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
+from panel_flowdash.ui.launcher import control_ids, thumbnail_html
+from panel_flowdash.ui.text import escape_markdown
 
 logger = logging.getLogger(__name__)
 
@@ -32,14 +33,6 @@ BLANK = ""
 NOT_CHOSEN = "Not chosen"
 
 _SLOT_ICONS = {"flowdash:slot/data": "storage", "flowdash:slot/view": "insert_chart"}
-
-_PREVIEW_CSS = (
-    _CARD_CSS
-    + """
-.thumb { border-radius: 8px; border: 1px solid var(--mui-palette-divider); height: 168px; }
-.caption { margin-top: 8px; font-size: 13px; line-height: 18px; color: var(--mui-palette-text-secondary); }
-"""
-)
 
 
 def preview_html(
@@ -98,17 +91,23 @@ class TemplatePicker(Viewer):
         # The data slots whose columns are being read, by the choice they are read for.
         self._loading: dict[str, str] = {}
         self._read_for: dict[str, str] = {}
-        self._list = ChoiceGroup(
-            items=self._items(),
+        self._list = pn.ui.RadioBoxGroup(
+            variant="card",
             label="Start from",
+            value=BLANK,
             sizing_mode="stretch_width",
             margin=0,
             css_classes=["flowdash-template-list"],
+            **self._list_params(),
         )
-        self._list.param.watch(self._on_pick, "index")
-        self._preview = pn.pane.HTML(
+        self._list.param.watch(self._on_pick, "value")
+        self._preview = AssetHTML(
             preview_html(None, self._icons),
-            stylesheets=[_PREVIEW_CSS],
+            stylesheets=[
+                AssetSheet("launcher-icon"),
+                AssetSheet("launcher-card"),
+                AssetSheet("template-preview"),
+            ],
             sizing_mode="stretch_width",
             margin=0,
             css_classes=["flowdash-template-preview"],
@@ -124,7 +123,7 @@ class TemplatePicker(Viewer):
             sizing_mode="stretch_width",
             margin=0,
         )
-        self._intro = pmui.Typography(
+        self._intro = pn.ui.Typography(
             "", variant="body2", sx={"color": "text.secondary"}, margin=(0, 0, 8, 0)
         )
         self._form = pn.Column(
@@ -150,22 +149,24 @@ class TemplatePicker(Viewer):
         """The chosen template, None for Blank."""
         return self._templates.get(self.selected)
 
-    def _items(self) -> list[dict]:
-        items = [{"label": "Blank", "description": "An empty dashboard", "icon": "add"}]
+    def _list_params(self) -> dict[str, t.Any]:
+        options = {"Blank": BLANK}
+        descriptions = ["An empty dashboard"]
+        icons = ["add"]
         for template in self._templates.values():
-            items.append(
-                {"label": template.name, "description": template.description, "icon": "dashboard"}
-            )
-        return items
+            options[template.name] = template.id
+            descriptions.append(template.description)
+            icons.append("dashboard")
+        return {"options": options, "descriptions": descriptions, "icons": icons}
 
     def reset(self, templates: t.Sequence[Template] | None = None):
         """Start over at Blank, with *templates* if given."""
         if templates is not None:
             self._templates = {template.id: template for template in templates}
-            self._list.items = self._items()
+            self._list.param.update(value=BLANK, **self._list_params())
         # Leave the slot step first, so nothing reads a template while it changes.
         self.param.update(step="choose", valid=True)
-        self._list.index = 0
+        self._list.value = BLANK
         self.selected = BLANK
         self._loading.clear()
         self._preview.object = preview_html(None, self._icons)
@@ -173,14 +174,11 @@ class TemplatePicker(Viewer):
 
     def pick(self, template_id: str):
         """Choose the template *template_id*, as clicking it in the list does."""
-        ids = list(self._templates)
-        if template_id in ids:
-            self._list.index = ids.index(template_id) + 1
+        if template_id in self._templates:
+            self._list.value = template_id
 
     def _on_pick(self, event):
-        index = event.new or 0
-        ids = list(self._templates)
-        self.selected = ids[index - 1] if 0 < index <= len(ids) else BLANK
+        self.selected = event.new or BLANK
         self._preview.object = preview_html(
             self.template,
             self._icons,
@@ -209,7 +207,7 @@ class TemplatePicker(Viewer):
             if slot.kind in ("data", "view"):
                 self._choices[slot.name] = slot_choices(self._editor, slot)
                 options = {c.label: c.key for c in self._choices[slot.name]}
-                widget = pmui.Select(
+                widget = pn.ui.Select(
                     label=label,
                     options={NOT_CHOSEN: "", **options},
                     value="",
@@ -219,7 +217,7 @@ class TemplatePicker(Viewer):
                     helper_text="" if options else "Nothing you may place fits.",
                 )
             elif slot.kind == "column":
-                widget = pmui.Select(
+                widget = pn.ui.Select(
                     label=label,
                     options={NOT_CHOSEN: ""},
                     value="",
@@ -227,9 +225,10 @@ class TemplatePicker(Viewer):
                     sizing_mode="stretch_width",
                     disabled=True,
                     helper_text=f"Choose {template.slots[slot.of].label} first.",
+                    stylesheets=[stylesheet("column-icon")],
                 )
             else:
-                widget = pmui.TextInput(
+                widget = pn.ui.TextInput(
                     label=label, value=slot.default, sizing_mode="stretch_width"
                 )
             widget.param.watch(self._on_field, "value")
@@ -237,7 +236,7 @@ class TemplatePicker(Viewer):
             widgets.append(widget)
         self._form.objects = widgets
         self._intro.object = (
-            f"Choose what {template.name} shows. Tiles whose choices you leave empty "
+            f"Choose what {escape_markdown(template.name)} shows. Tiles whose choices you leave empty "
             "say what they need, so you can fill them in later."
         )
         self.step = "bind"
@@ -299,7 +298,10 @@ class TemplatePicker(Viewer):
                 continue
             fitting = [c for c, dtype in columns.items() if column_fits(dtype, slot.type, c)]
             widget.param.update(
-                options={NOT_CHOSEN: "", **{column: column for column in fitting}},
+                options={
+                    NOT_CHOSEN: "",
+                    **{column_label(column, columns[column]): column for column in fitting},
+                },
                 value="",
                 disabled=not fitting,
                 helper_text="" if fitting else f"It has no {slot.type} column.",

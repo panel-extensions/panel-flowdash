@@ -1,0 +1,5 @@
+/* Hide the panel from its parent. In WebKit a :host rule can keep it hidden
+   after the window widens if the panel's shadow styles have changed. */
+@media (max-width: 599.95px) {
+  .fd-side-panel, .fd-sidecar { display: none !important; }
+}

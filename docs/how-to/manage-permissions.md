@@ -23,10 +23,14 @@ Every session resolves to a single `Identity` made up of:
   carries the server account's name, so they do not inherit its dashboards
   or `user_groups` entry.
 - **Groups**: the union of group claims read from `pn.state.user_info` (by
-  default the `groups` and `roles` claims), the static `user_groups` entry
+  default the `groups` and `roles` claims, plus optional Microsoft Graph
+  overage lookups and trusted proxy `group_header` values, translated through
+  `group_map` and `unmapped_groups`), the static `user_groups` entry
   for the resolved user, the user's `groups` under `people` in the project
   file's `permissions` section (which admins edit under Admin, Permissions),
-  and an optional dynamic `resolve_groups` callback.
+  and an optional dynamic `resolve_groups` callback. See
+  [Use Your Identity Provider's Groups](identity-provider-groups.md) for Okta,
+  Microsoft Entra ID and SAML setups.
 
 When no signed-in user and no system user can be determined, the identity
 falls back to the `anonymous` user with no groups.
@@ -37,6 +41,100 @@ matches any of the identity's resolved groups. Why sign-in matters for
 anything other machines can reach is covered in
 [Permissions and groups](../concepts/permissions.md#identity) and
 [Two ways of working](serve-project.md#two-ways-of-working).
+
+---
+
+## Identify a user in a Tornado handler
+
+A route you add to Panel's `extra_patterns` runs outside the app's document.
+Use `RequestIdentityResolver` to check the browser's Panel OAuth login on each
+request. Create one resolver per project after `build_routes` installs its
+sign-in gate. Bind only sessions that reached the authenticated app factory.
+
+This example assumes Panel OAuth is already configured, with a cookie secret
+unique to this deployment. The project keeps its group rules in the project
+file. If you also set rules in code or trust a proxy for groups, pass the same
+live configuration and `trusted_proxies` as the app.
+
+```python
+from pathlib import Path
+
+import panel as pn
+from tornado.web import RequestHandler
+
+from panel_flowdash import JSONFolderAssetStore, RequestIdentityResolver
+from panel_flowdash.app import FlowDashApp
+from panel_flowdash.permissions import effective_auth_config, project_permissions
+from panel_flowdash.project import PROJECT_FILE
+from panel_flowdash.users import installed_gate
+
+project = Path("my_project").resolve()
+prefix = "/team"
+store = JSONFolderAssetStore(project / "dashboards")
+routes = FlowDashApp.build_routes(project, store=store, url_prefix=prefix)
+factory = routes["/"]
+
+
+def current_auth():
+    rules = project_permissions(project / PROJECT_FILE, strict=True)
+    return effective_auth_config(None, rules, ())
+
+
+logins = RequestIdentityResolver(installed_gate(), get_auth_config=current_auth)
+
+
+def app():
+    view = factory()
+    if isinstance(view, FlowDashApp):
+        logins.bind_session(pn.state.curdoc.session_context, view.identity)
+    return view
+
+
+class FinanceStatus(RequestHandler):
+    def get(self):
+        identity = logins.resolve(self)
+        self.set_header("Cache-Control", "private, no-store")
+        if identity is None or "finance" not in identity.groups:
+            self.set_status(403)
+            self.finish()
+            return
+        self.finish({"available": True})
+
+
+pn.serve({"/": app}, prefix=prefix, subpaths=True,
+         extra_patterns=[(r"/finance/status", FinanceStatus)])
+```
+
+Bokeh adds the prefix once, so the browser requests `/team/finance/status`.
+Use the same prefix for `build_routes` and `pn.serve`. The handler needs no
+current document: the resolver matches the signed login and claims to a live
+session and rechecks membership and groups on each request.
+
+Named admins must meet the same access rules as other users. If `users.access`
+is `invited`, they need an active membership. In `domains` mode, they need
+a verified email in an allowed domain or an active membership. Only the app
+can accept an invitation.
+
+A missing, expired or unbound login returns `None`, even on loopback. The
+resolver also refuses basic auth, PAM, guests, custom providers and projects
+with a separate Panel `authorize_callback`, since it cannot apply page-only
+checks. Keep the app and handler in the same process, with signed Bokeh
+sessions. A new login needs a new app session, but refreshing an access
+token does not.
+
+Panel logout clears the cookies. If you implement logout yourself, call
+`logins.revoke(self)` before clearing them to drop all tabs of that login
+immediately. A binding otherwise lasts until its last session ends or the
+credentials expire. Panel's built-in logout doesn't notify the resolver.
+
+Check resource access separately for each GET, HEAD and range request. For
+callbacks, also verify the origin, one-use state and a browser nonce against
+the project and initiating user. Tornado's default access log includes the
+query string. Set the application's `log_function` to log only the method,
+path and status, and configure the reverse proxy to omit query strings too.
+
+The built-in MCP routes also check cookie and token expiry. Their local
+mode without sign-in is unchanged and doesn't apply to host handlers.
 
 ---
 
@@ -168,6 +266,7 @@ as `authorize_component`, a callable that takes the component's
 `RegistryEntry` and returns whether it may be used:
 
 ```python
+from panel_flowdash import FlowDash
 from panel_flowdash.auth import entry_authorized, resolve_identity
 
 identity = resolve_identity()
@@ -325,6 +424,10 @@ def resolve_groups(identity):
 | Name | Type | Default | Description |
 |------|------|---------|-------------|
 | `group_claims` | `list[str]` | `["groups", "roles"]` | `user_info` claim keys to read groups from. Values may be lists or comma/space-separated strings. |
+| `group_map` | `dict[str, str \| list[str]]` | `{}` | Maps IdP group values (such as Entra GUIDs or Okta names) to FlowDash group names. |
+| `unmapped_groups` | `"pass" \| "drop"` | `"pass"` | Whether IdP group values absent from `group_map` are kept as-is or dropped. |
+| `entra_graph` | `EntraGraphConfig \| dict` | `None` | Microsoft Graph credentials (`tenant_id`, `client_id`, `client_secret`) for Entra ID >200-group overage lookups. |
+| `group_header` | `str \| None` | `None` | Reverse-proxy groups header (e.g. `X-Forwarded-Groups`), read only from peers in `trusted_proxies`. |
 | `user_groups` | `dict[str, list[str]]` | `{}` | Static user-to-group mapping. |
 | `admin_groups` | `list[str]` | `[]` | Groups that may administer any dashboard. Empty means only owners administer their dashboards. |
 | `default_allow` | `bool` | `True` | Access policy for resources with no rules. Must be a bool (or the string `"true"`/`"false"`). |

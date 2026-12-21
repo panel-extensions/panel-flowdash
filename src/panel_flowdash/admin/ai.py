@@ -13,19 +13,22 @@ import asyncio
 import copy
 import datetime as dt
 import logging
+import os
 import types
 import typing as t
 from functools import partial
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
+from panel_flowdash import web_tables
 from panel_flowdash.admin.access import has_sign_in
 from panel_flowdash.admin.form import current_app, current_section
 from panel_flowdash.admin.kit import (
     DRAWER_SX,
+    EDGE_BUTTON_SX,
+    EDGE_INSET,
     KEY_SVG,
     LINK_SVG,
     LOCK_SVG,
@@ -35,6 +38,7 @@ from panel_flowdash.admin.kit import (
     clear_text,
     esc,
     heading,
+    toolbar,
 )
 from panel_flowdash.ai import (
     KEY_CHECKS,
@@ -45,8 +49,10 @@ from panel_flowdash.ai import (
     SURFACES,
     KeyCheck,
     ModelEntry,
+    ai_reference,
     check_key,
     check_model_settings,
+    default_model_id,
     key_status,
     ledger_for,
     list_models,
@@ -55,6 +61,7 @@ from panel_flowdash.ai import (
     provider_config,
     provider_key,
     provider_name,
+    resolve_provider_key,
 )
 from panel_flowdash.project import (
     _FILE_LOCK,
@@ -67,11 +74,15 @@ from panel_flowdash.project import (
 from panel_flowdash.secret_store import (
     SecretError,
     encrypt_secret,
-    env_reference,
-    resolve_secret,
     storage_blocked,
 )
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
 from panel_flowdash.ui.data_table import DataTable
+from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
+from panel_flowdash.ui.multi_choice import ChipsMultiChoice
+from panel_flowdash.ui.text import code_span, escape_markdown, text_typography
+from panel_flowdash.ui.tokens import SURFACE_CARD
+from panel_flowdash.util import models_changed
 from panel_flowdash.value_text import error_text
 
 logger = logging.getLogger(__name__)
@@ -88,29 +99,6 @@ _AVATAR_COLORS = {
     "ollama": "#455a64",
 }
 
-_CARD_CSS = """
-.k .card-head { display: flex; align-items: flex-start; gap: 12px; }
-.k .avatar { width: 36px; height: 36px; border-radius: 8px; color: #fff; font-weight: 500;
-  display: flex; align-items: center; justify-content: center; font-size: 1rem; flex: 0 0 auto; }
-.k .who { flex: 1 1 auto; min-width: 0; }
-.k .who b { font-weight: 500; font-size: 1rem; display: block; overflow: hidden;
-  text-overflow: ellipsis; white-space: nowrap; }
-.k .who .line { display: flex; align-items: center; flex-wrap: wrap; column-gap: 8px; row-gap: 2px; }
-.k .who .small { white-space: nowrap; }
-.k .who .chip { margin: 0; }
-.k .detail { display: flex; align-items: center; flex-wrap: wrap; column-gap: 6px; row-gap: 2px;
-  margin-top: 12px; color: var(--mui-palette-text-secondary); min-width: 0; }
-.k .detail code { overflow-wrap: anywhere; }
-.k .detail .ends { white-space: nowrap; }
-.k .detail code { color: var(--mui-palette-text-primary); }
-"""
-
-_STATUS_CSS = """
-:host { align-self: flex-end; }
-.status { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8125rem;
-  letter-spacing: 0.25px; color: var(--mui-palette-text-secondary); white-space: nowrap; }
-.status svg { width: 16px; height: 16px; fill: var(--mui-palette-success-main, #2e7d32); }
-"""
 
 _SAVED_ICON = (
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 '
@@ -170,9 +158,9 @@ def settings_summary(settings: t.Mapping[str, t.Any]) -> str:
 
 
 def offered_summary(entry: ModelEntry) -> str:
-    """Return who a model is offered to, e.g. ``Assistant, Explore`` or ``Assistant · analysts``."""
+    """Return who a model is offered to, e.g. ``Ask, Explore`` or ``Ask · analysts``."""
     if not entry.offered_to:
-        return "Off"
+        return "No one"
     text = ", ".join(SURFACES[s] for s in entry.offered_to)
     return f"{text} · {', '.join(entry.groups)}" if entry.groups else text
 
@@ -289,15 +277,15 @@ class AISettings(Viewer):
         super().__init__(editable=editable, **params)
         self.project = project
         self._app = current_app()
-        self._alert = pmui.Alert(
+        self._alert = pn.ui.Alert(
             object="",
             severity="error",
             visible=False,
             sizing_mode="stretch_width",
             margin=(0, 0, 8, 0),
         )
-        self._status = pn.pane.HTML("", margin=0, stylesheets=[_STATUS_CSS])
-        self._cards = pmui.FlexBox(
+        self._status = AssetHTML("", margin=0, stylesheets=[AssetSheet("admin-connection")])
+        self._cards = pn.ui.FlexBox(
             margin=0,
             sizing_mode="stretch_width",
             flex_wrap="wrap",
@@ -305,20 +293,16 @@ class AISettings(Viewer):
             css_classes=["flowdash-admin-providers"],
         )
         self._models_note = cell("", sizing_mode=None)
-        self._add_button = pmui.Button(
+        self._add_button = pn.ui.Button(
             label="Add model", icon="add", variant="contained", size="small", margin=0
         )
         self._add_button.on_click(lambda _event: self.open_model(None))
-        toolbar = pn.Row(
+        models_toolbar = toolbar(
             caption("Click a model to change who it is offered to, its settings and its limit."),
             pn.layout.HSpacer(),
             self._add_button,
-            margin=0,
-            sizing_mode="stretch_width",
             styles={
-                "padding": "10px 12px",
-                "align-items": "center",
-                "flex-wrap": "wrap",
+                "padding": "8px 12px",
                 "gap": "12px",
                 "border-bottom": "1px solid var(--mui-palette-divider)",
             },
@@ -326,7 +310,7 @@ class AISettings(Viewer):
         self._table = DataTable(
             columns=MODEL_COLUMNS,
             row_class="flowdash-admin-row",
-            toolbar=toolbar,
+            toolbar=models_toolbar,
             footer=caption(
                 "The picker shows the models a person may use; with one usable model it shows "
                 "it as a label.",
@@ -352,6 +336,8 @@ class AISettings(Viewer):
             self._cards,
             heading("Models", self._models_note),
             self._table,
+            heading("Web tables"),
+            self._web_form(),
             self._drawer,
             self._key_dialog,
             margin=0,
@@ -380,10 +366,7 @@ class AISettings(Viewer):
         if self._app is not None:
             return self._app._model_entries(dict(ai))
         entries = model_entries(ai)
-        default = ai.get("default")
-        return entries, default if default in {e.id for e in entries} else (
-            entries[0].id if entries else None
-        )
+        return entries, default_model_id(ai, entries, None)
 
     def _ledger(self):
         if self._app is not None:
@@ -402,6 +385,8 @@ class AISettings(Viewer):
 
     def write(self, ai: dict[str, t.Any], message: str = "Saved") -> bool:
         """Write *ai* as the project file's ``ai`` section; show its problems if it is rejected."""
+        if not self.editable:
+            return False
         if not self._still_admin():
             self._show_problems([Problem(NOT_ADMIN)])
             return False
@@ -416,11 +401,14 @@ class AISettings(Viewer):
         self._alert.visible = False
         self._status.object = f'<span class="status">{_SAVED_ICON}All changes saved</span>'
         self.refresh()
+        # The model pickers of the open sessions, this one's too, offer the models as saved.
+        models_changed(self.project)
         return True
 
     def _show_problems(self, problems: t.Sequence[Problem]):
         self._alert.param.update(
-            object="\n\n".join(p.message for p in problems), visible=bool(problems)
+            object="\n\n".join(escape_markdown(p.message) for p in problems),
+            visible=bool(problems),
         )
 
     # ------------------------------------------------------------------
@@ -431,6 +419,35 @@ class AISettings(Viewer):
         """Return the providers shown: those of the models, then the others the file configures."""
         names = [e.provider for e in entries] + list(ai.get("providers") or {})
         return [n for n in dict.fromkeys(names) if n in PROVIDERS]
+
+    def _web_form(self):
+        self._web_provider = pn.ui.Select(
+            label="Search provider", options=list(web_tables.PROVIDERS)
+        )
+        self._web_limit = pn.ui.IntInput(label="Monthly searches", start=0)
+        self._web_allow = pn.ui.TextInput(
+            label="Allowed domains", placeholder="All public domains"
+        )
+        self._web_deny = pn.ui.TextInput(label="Denied domains", placeholder="Comma-separated")
+        self._web_usage = pn.ui.Typography(variant="body2")
+        save = pn.ui.Button(label="Save web settings", variant="outlined")
+        save.on_click(self._save_web)
+        fields = [self._web_provider, self._web_limit, self._web_allow, self._web_deny, save]
+        for field in fields:
+            field.disabled = not self.editable
+        return pn.Column(self._web_usage, pn.ui.FlexBox(*fields, flex_wrap="wrap"))
+
+    def _save_web(self, _event):
+        if not self.editable:
+            return
+        ai = self.ai()
+        ai["web_tables"] = {
+            "provider": self._web_provider.value,
+            "monthly_limit": self._web_limit.value,
+            "allow": _text(self._web_allow).replace(",", " ").split(),
+            "deny": _text(self._web_deny).replace(",", " ").split(),
+        }
+        self.write(ai)
 
     def refresh(self):
         """Draw the cards and the table from the project file."""
@@ -455,6 +472,18 @@ class AISettings(Viewer):
             else:
                 self._models_note.object = ""
             ledger = self._ledger()
+            config = web_tables.settings(ai.get("web_tables", {}))
+            self._web_provider.value = config["provider"]
+            self._web_limit.value = config["monthly_limit"]
+            self._web_allow.value = ", ".join(config["allow"])
+            self._web_deny.value = ", ".join(config["deny"])
+            keys = ", ".join(
+                f"{escape_markdown(name)}: {'set' if os.getenv(key) else 'missing'}"
+                for name, key in web_tables.KEYS.items()
+            )
+            self._web_usage.object = (
+                f"{ledger.month(web_tables.USAGE)[1]:d} searches this month. API keys: {keys}."
+            )
             self._table.object = [self.row_data(ai, e, default, ledger) for e in entries]
 
     def _card(self, ai, name: str):
@@ -467,28 +496,34 @@ class AISettings(Viewer):
             f'<span class="line"><span class="muted small">{esc(status.source)}</span>'
             f"{chip(status.chip, status.tone)}</span></span></div>"
             f'<div class="detail">{status.detail or "&nbsp;"}</div>',
-            stylesheets=[_CARD_CSS],
+            stylesheets=[AssetSheet("admin-provider")],
         )
         setup = not provider.local and status.source == "Not set up"
-        replace = pmui.Button(
+        replace = pn.ui.Button(
             label="Set up" if setup or provider.local else "Replace key",
             variant="text",
             size="small",
             margin=0,
+            sx=EDGE_BUTTON_SX,
             disabled=not self.editable,
         )
         replace.on_click(lambda _event, name=name: self.open_key_dialog(name))
-        test = pmui.Button(label="Test", variant="text", size="small", margin=0)
+        test = pn.ui.Button(
+            label="Test", variant="text", size="small", margin=0, sx=EDGE_BUTTON_SX
+        )
         test.on_click(lambda _event, name=name: pn.state.execute(partial(self.test, name)))
-        return pmui.Paper(
+        return pn.ui.Paper(
             head,
-            pn.Row(replace, test, margin=(12, 0, 0, -8), styles={"gap": "8px"}),
+            pn.Row(replace, test, margin=(12, 0, 0, -EDGE_INSET), styles={"gap": "8px"}),
             variant="outlined",
             margin=0,
             width=None,
-            styles={"flex": "1 1 220px", "min-width": "220px", "max-width": "100%"},
+            # On the element too, so no margin the card's model carries insets it from the
+            # headings and the table: the cards share the section's content edges.
+            styles={"flex": "1 1 220px", "min-width": "220px", "max-width": "100%", "margin": "0"},
             sx={
                 "p": 2,
+                "bgcolor": SURFACE_CARD,
                 **({"borderColor": "error.main"} if status.rejected else {}),
             },
             css_classes=["flowdash-admin-provider", f"flowdash-admin-provider-{name}"],
@@ -500,7 +535,13 @@ class AISettings(Viewer):
         locked = self._default_locked()
         provider = PROVIDERS.get(entry.provider or "")
         status = provider_status(ai, entry.provider) if provider else None
-        if status is None or status.usable:
+        if not entry.offered_to:
+            model_status = {
+                "label": "Hidden: offered to no one",
+                "tone": "warning",
+                "title": "Nobody can pick it: offer it to Ask or Explore",
+            }
+        elif status is None or status.usable:
             model_status = {"label": "Usable", "tone": "success"}
         elif status.rejected:
             model_status = {"label": status.chip, "tone": "error"}
@@ -508,8 +549,8 @@ class AISettings(Viewer):
             model_status = {"label": "Needs a key"}
         spent, requests = ledger.month(entry.id)
         spend: dict[str, t.Any] = {"value": spent, "text": _dollars(spent)}
-        if entry.monthly_limit:
-            share = min(spent / entry.monthly_limit, 1.0)
+        if entry.monthly_limit is not None:
+            share = min(spent / entry.monthly_limit, 1.0) if entry.monthly_limit else 1.0
             spend["text"] = f"{_dollars(spent)} of {_dollars(entry.monthly_limit)}"
             spend["bar"] = {
                 "share": share,
@@ -520,6 +561,7 @@ class AISettings(Viewer):
         if entry.person_limit is not None:
             spend["secondary"] = f"{_dollars(entry.person_limit)} per person"
         settings = settings_summary(entry.settings)
+        assistant = "assistant" in entry.offered_to
         return {
             "id": entry.id,
             "default": {
@@ -531,9 +573,11 @@ class AISettings(Viewer):
                     else "The default model"
                     if is_default
                     else f"Make {entry.name} the default"
+                    if assistant
+                    else f"Offer {entry.name} to Ask to make it the default"
                 ),
                 "color": "primary" if is_default else "default",
-                "disabled": bool(locked) or not self.editable,
+                "disabled": bool(locked) or not self.editable or not (is_default or assistant),
                 "sort": 0 if is_default else 1,
             },
             "model": {
@@ -566,6 +610,13 @@ class AISettings(Viewer):
             return False
         with _FILE_LOCK:
             ai = self.ai()
+            entries, _ = self.entries(ai)
+            entry = next((e for e in entries if e.id == model_id), None)
+            if entry is not None and "assistant" not in entry.offered_to:
+                self._show_problems(
+                    [Problem(f"Offer {entry.name} to Ask to make it the default.")]
+                )
+                return False
             ai["default"] = model_id
             return self.write(ai)
 
@@ -577,7 +628,7 @@ class AISettings(Viewer):
         ai = self.ai()
         provider = PROVIDERS[name]
         try:
-            key = None if provider.local else resolve_secret(provider_key(ai, name))
+            key = None if provider.local else resolve_provider_key(provider_key(ai, name))
         except SecretError as exc:
             result = KeyCheck(False, str(exc))
         else:
@@ -597,15 +648,15 @@ class AISettings(Viewer):
 
     def _build_drawer(self):
         self._editing: str | None = None
-        self._drawer_title = pmui.Typography("", variant="h6", margin=0, sx={"fontWeight": 400})
+        self._drawer_title = pn.ui.Typography("", variant="h6", margin=0, sx={"fontWeight": 400})
         self._drawer_subtitle = caption("")
-        close = pmui.IconButton(icon="close", description="Close", size="small", margin=0)
+        close = pn.ui.IconButton(icon="close", description="Close", size="small", margin=0)
         close.on_click(lambda _event: self.close_model())
-        self._label = pmui.TextInput(
+        self._label = pn.ui.TextInput(
             label="Label", sizing_mode="stretch_width", margin=0, size="small"
         )
         # Free text, suggesting the models the providers with a key list.
-        self._model_id = pmui.AutocompleteInput(
+        self._model_id = pn.ui.AutocompleteInput(
             label="Model id",
             placeholder="provider:model, e.g. openai:gpt-5",
             options=[],
@@ -616,21 +667,32 @@ class AISettings(Viewer):
             margin=0,
             size="small",
         )
-        self._description = pmui.TextInput(
+        self._description = pn.ui.TextInput(
             label="Description",
             placeholder="e.g. Careful with SQL",
             sizing_mode="stretch_width",
             margin=0,
             size="small",
         )
-        self._offered = pmui.CheckButtonGroup(
+        self._offered = pn.ui.CheckButtonGroup(
             options={label: key for key, label in SURFACES.items()},
             value=list(SURFACES),
             size="small",
             margin=0,
             color="primary",
         )
-        self._groups = pmui.MultiChoice(
+        self._offered_note = pn.ui.Typography(
+            "Offered to no one: nobody can pick this model.",
+            variant="caption",
+            sx={"color": "warning.main"},
+            margin=(-4, 0, 0, 0),
+            visible=False,
+            css_classes=["flowdash-admin-offered-note"],
+        )
+        self._offered.param.watch(
+            lambda event: setattr(self._offered_note, "visible", not event.new), "value"
+        )
+        self._groups = ChipsMultiChoice(
             label="Only for these groups",
             placeholder="Everyone",
             options=[],
@@ -638,7 +700,7 @@ class AISettings(Viewer):
             margin=0,
         )
         self._settings_inputs = {
-            key: pmui.TextInput(
+            key: pn.ui.TextInput(
                 label=label + (" (s)" if key == "timeout" else ""),
                 placeholder="Default",
                 margin=0,
@@ -647,14 +709,14 @@ class AISettings(Viewer):
             )
             for key, (label, *_rest) in MODEL_SETTINGS.items()
         }
-        self._limit = pmui.TextInput(
+        self._limit = pn.ui.TextInput(
             label="Monthly limit ($)",
             placeholder="No limit",
             margin=0,
             size="small",
             sizing_mode="stretch_width",
         )
-        self._person_limit = pmui.TextInput(
+        self._person_limit = pn.ui.TextInput(
             label="Per person, monthly ($)",
             placeholder="No limit",
             margin=0,
@@ -662,25 +724,25 @@ class AISettings(Viewer):
             sizing_mode="stretch_width",
         )
         self._spend = cell("")
-        self._fallback_on = pmui.Switch(
+        self._fallback_on = pn.ui.Switch(
             label="At the limit, switch people to", value=False, margin=0
         )
-        self._fallback = pmui.Select(
+        self._fallback = pn.ui.Select(
             label="Fallback", options={}, margin=0, size="small", width=200
         )
         self._fallback_on.param.watch(
             lambda event: setattr(self._fallback, "disabled", not event.new), "value"
         )
-        self._drawer_alert = pmui.Alert(
+        self._drawer_alert = pn.ui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
-        self._remove = pmui.Button(label="Remove model", variant="text", color="error", margin=0)
+        self._remove = pn.ui.Button(label="Remove model", variant="text", color="error", margin=0)
         self._remove.on_click(lambda _event: self.remove_model(self._editing))
-        cancel = pmui.Button(label="Cancel", variant="outlined", color="default", margin=0)
+        cancel = pn.ui.Button(label="Cancel", variant="outlined", color="default", margin=0)
         cancel.on_click(lambda _event: self.close_model())
-        self._save_model = pmui.Button(label="Save", variant="contained", margin=0)
+        self._save_model = pn.ui.Button(label="Save", variant="contained", margin=0)
         self._save_model.on_click(lambda _event: self.save_model())
-        info = pmui.Alert(
+        info = pn.ui.Alert(
             object=(
                 "Settings here are merged over the app's `agent_model_settings` for this "
                 "model's requests; ones a model does not know are ignored."
@@ -689,7 +751,7 @@ class AISettings(Viewer):
             sizing_mode="stretch_width",
             margin=0,
         )
-        section = lambda text: pmui.Typography(
+        section = lambda text: text_typography(
             text,
             variant="overline",
             sx={
@@ -713,7 +775,7 @@ class AISettings(Viewer):
             sizing_mode="stretch_width",
             styles={
                 "align-items": "flex-start",
-                "padding": "20px 20px 12px 20px",
+                "padding": "24px 24px 12px 24px",
                 "box-sizing": "border-box",
                 "flex": "0 0 auto",
             },
@@ -730,6 +792,7 @@ class AISettings(Viewer):
             ),
             section("Offered to"),
             self._offered,
+            self._offered_note,
             self._groups,
             section("Model settings"),
             pn.Row(
@@ -756,17 +819,17 @@ class AISettings(Viewer):
                 styles={"gap": "12px"},
             ),
             self._spend,
-            pn.Row(
+            toolbar(
                 self._fallback_on,
                 self._fallback,
-                margin=0,
-                styles={"align-items": "center", "gap": "8px", "flex-wrap": "wrap"},
+                sizing_mode=None,
+                styles={"gap": "8px"},
             ),
             margin=0,
             sizing_mode="stretch_width",
             styles={
-                "gap": "14px",
-                "padding": "4px 20px 20px 20px",
+                "gap": "12px",
+                "padding": "4px 24px 24px 24px",
                 "overflow-y": "auto",
                 "flex": "1 1 auto",
                 "min-height": "0",
@@ -783,7 +846,7 @@ class AISettings(Viewer):
             styles={
                 "gap": "8px",
                 "border-top": "1px solid var(--mui-palette-divider)",
-                "padding": "16px 20px",
+                "padding": "16px 24px",
                 "box-sizing": "border-box",
                 "flex": "0 0 auto",
             },
@@ -802,7 +865,7 @@ class AISettings(Viewer):
             },
             css_classes=["flowdash-admin-model-drawer"],
         )
-        self._drawer = pmui.Drawer(
+        self._drawer = pn.ui.Drawer(
             body, anchor="right", variant="temporary", size=460, open=False, sx=DRAWER_SX
         )
 
@@ -830,8 +893,8 @@ class AISettings(Viewer):
                 bits.append("the default" if entry.id == default else "not the default")
                 if entry.locked:
                     bits.append(entry.locked)
-                self._drawer_title.object = entry.name
-                self._drawer_subtitle.object = " · ".join(b for b in bits if b)
+                self._drawer_title.object = escape_markdown(entry.name)
+                self._drawer_subtitle.object = " · ".join(escape_markdown(b) for b in bits if b)
             self._label.param.update(
                 value=(entry.label or "") if entry else "", disabled=bool(entry and entry.locked)
             )
@@ -885,7 +948,7 @@ class AISettings(Viewer):
                 key = None
             else:
                 try:
-                    key = resolve_secret(provider_key(ai, name))
+                    key = resolve_provider_key(provider_key(ai, name))
                 except SecretError:
                     continue
                 if not key:
@@ -967,16 +1030,29 @@ class AISettings(Viewer):
         """Write the drawer's model to the project file and close the drawer."""
         data, problems = self._drawer_entry()
         if data is None:
-            self._drawer_alert.param.update(object="\n\n".join(problems), visible=True)
+            self._drawer_alert.param.update(
+                object="\n\n".join(escape_markdown(p) for p in problems), visible=True
+            )
             return False
         with _FILE_LOCK:
             ai = self.ai()
-            entries, _ = self.entries(ai)
+            entries, default = self.entries(ai)
             locked = {e.id: e for e in entries if e.locked}
+            offered = data.get("offered_to", list(SURFACES))
+            if data["id"] == default and self._editing is not None and "assistant" not in offered:
+                name = next((e.name for e in entries if e.id == default), default)
+                self._drawer_alert.param.update(
+                    object=(
+                        f"{escape_markdown(name)} is the default model, so it stays offered to Ask. "
+                        "Make another model the default first."
+                    ),
+                    visible=True,
+                )
+                return False
             models = list(ai.get("models") or [])
             if self._editing is None and data["id"] in {e.id for e in entries}:
                 self._drawer_alert.param.update(
-                    object=f"{data['id']} is listed already.", visible=True
+                    object=f"{escape_markdown(data['id'])} is listed already.", visible=True
                 )
                 return False
             if data["id"] in locked:
@@ -1031,32 +1107,32 @@ class AISettings(Viewer):
         self._key_provider: str | None = None
         self._key_was_stored = False
         self._key_rejected = False
-        self._key_head = cell("", stylesheets=[_CARD_CSS])
-        self._use_env = pmui.Switch(
+        self._key_head = cell("", stylesheets=[AssetSheet("admin-provider")])
+        self._use_env = pn.ui.Switch(
             label="Read the key from an environment variable", value=True, margin=0
         )
-        self._env_name = pmui.TextInput(
+        self._env_name = pn.ui.TextInput(
             label="Variable", sizing_mode="stretch_width", margin=0, size="small"
         )
-        self._key = pmui.PasswordInput(label="API key", sizing_mode="stretch_width", margin=0)
+        self._key = pn.ui.PasswordInput(label="API key", sizing_mode="stretch_width", margin=0)
         # Panel's debug log records each value a widget receives; never this one's.
         self._key._log = types.MethodType(_redacted_log, self._key)
-        self._base_url = pmui.TextInput(
+        self._base_url = pn.ui.TextInput(
             label="Server URL", sizing_mode="stretch_width", margin=0, size="small"
         )
-        self._key_info = pmui.Alert(
+        self._key_info = pn.ui.Alert(
             object="", severity="info", sizing_mode="stretch_width", margin=0
         )
-        self._key_test = pmui.Button(label="Test", icon="refresh", variant="text", margin=0)
+        self._key_test = pn.ui.Button(label="Test", icon="refresh", variant="text", margin=0)
         self._key_test.on_click(lambda _event: pn.state.execute(self.test_typed))
-        cancel = pmui.Button(label="Cancel", variant="outlined", color="default", margin=0)
+        cancel = cancel_button()
         cancel.on_click(lambda _event: self.close_key_dialog())
-        self._key_save = pmui.Button(label="Save key", variant="contained", margin=0)
+        self._key_save = primary_button("Save key")
         self._key_save.on_click(lambda _event: self.save_key())
         self._use_env.param.watch(lambda _event: self._sync_key_dialog(), "value")
         for widget in (self._key, self._env_name):
             widget.param.watch(self._on_key_typed, ["value", "value_input"])
-        self._key_dialog = pmui.Dialog(
+        self._key_dialog = make_dialog(
             pn.Column(
                 self._key_head,
                 self._use_env,
@@ -1069,13 +1145,10 @@ class AISettings(Viewer):
                 styles={"gap": "16px"},
                 css_classes=["flowdash-admin-key-dialog"],
             ),
-            actions=[self._key_test, pn.layout.HSpacer(), cancel, self._key_save],
             title="Replace the key",
-            title_variant="h5",
-            show_close_button=True,
-            open=False,
-            width_option="sm",
-            sizing_mode="stretch_width",
+            primary=self._key_save,
+            cancel=cancel,
+            extra=[self._key_test],
         )
         self._key_dialog.param.watch(self._on_key_dialog_open, "open")
 
@@ -1099,6 +1172,8 @@ class AISettings(Viewer):
 
     def open_key_dialog(self, name: str):
         """Open the key dialog of provider *name*."""
+        if not self.editable:
+            return
         provider = PROVIDERS[name]
         ai = self.ai()
         configured = provider_config(ai, name)
@@ -1147,9 +1222,9 @@ class AISettings(Viewer):
             info = "FlowDash connects to the server at this address for the models it runs."
         elif use_env:
             info = (
-                f"The key is read from `{variable or 'the variable'}` in the server's environment "
+                f"The key is read from {code_span(variable) if variable else 'the variable'} in the server's environment "
                 "for each request. It is never written to the project file or shown here."
-                + ("" if can_store else f" {blocked}")
+                + ("" if can_store else f" {escape_markdown(blocked)}")
             )
             if not can_store and self._key_was_stored:
                 info += (
@@ -1159,8 +1234,8 @@ class AISettings(Viewer):
         else:
             info = (
                 f"The key is stored encrypted in the project file and is only sent to "
-                f"{provider.label}. Nobody can read it back here, admins included. To keep it "
-                f"out of the file, set `{provider.env or 'a variable'}` in the server's "
+                f"{escape_markdown(provider.label)}. Nobody can read it back here, admins included. To keep it "
+                f"out of the file, set {code_span(provider.env) if provider.env else 'a variable'} in the server's "
                 "environment instead."
             )
         self._key_info.object = info
@@ -1185,9 +1260,9 @@ class AISettings(Viewer):
             return None, None
         if self._use_env.value or self._storage_blocked():
             variable = (self._env_name.value_input or self._env_name.value or "").strip()
-            reference = env_reference(variable)
+            reference = ai_reference(variable)
             try:
-                return reference, resolve_secret(reference)
+                return reference, resolve_provider_key(reference)
             except SecretError:
                 return reference, None
         typed = self._typed_key()
@@ -1196,7 +1271,7 @@ class AISettings(Viewer):
     async def test_typed(self) -> KeyCheck | None:
         """Test the key the dialog describes, without saving it."""
         name = self._key_provider
-        if name is None:
+        if name is None or not self.editable:
             return None
         if not self._still_admin():
             result = KeyCheck(False, NOT_ADMIN)
@@ -1207,7 +1282,7 @@ class AISettings(Viewer):
         except SecretError as exc:
             result = KeyCheck(False, str(exc))
         else:
-            base_url = (self._base_url.value or "").strip() or None
+            base_url = (self._base_url.value_input or self._base_url.value or "").strip() or None
             result = await check_key(name, key, base_url)
         self._show_key_check(result)
         return result
@@ -1227,7 +1302,7 @@ class AISettings(Viewer):
     def save_key(self) -> bool:
         """Write the dialog's key (as a reference, or encrypted) or server URL and close it."""
         name = self._key_provider
-        if name is None:
+        if name is None or not self.editable or not self._still_admin():
             return False
         provider = PROVIDERS[name]
         try:
@@ -1237,7 +1312,7 @@ class AISettings(Viewer):
                 what = "server URL"
             elif self._use_env.value or self._storage_blocked():
                 variable = (self._env_name.value_input or self._env_name.value or "").strip()
-                value = {"api_key": env_reference(variable)}
+                value = {"api_key": ai_reference(variable)}
                 what = f"key reference to {variable}"
             else:
                 typed = self._typed_key()
@@ -1287,8 +1362,7 @@ AI = ProjectSection(
     title="AI",
     icon="smart_toy",
     description=(
-        "Model providers, the models people can pick in the assistant and Explore, and what "
-        "they may spend."
+        "Model providers, the models people can pick in Ask and Explore, and what they may spend."
     ),
     dump=dump_ai,
     settings_view=ai_settings,

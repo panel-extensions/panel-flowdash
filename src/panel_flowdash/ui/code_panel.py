@@ -1,4 +1,4 @@
-"""The code panel docked under the canvas, or in the sidecar's Spec tab: a node's spec beside its result.
+"""The inspector's Spec tab: a node's spec and its result.
 
 The editor opens it for one node, see
 :meth:`~panel_flowdash.editor.FlowDash.open_code_panel`, and while it is open
@@ -40,9 +40,8 @@ import weakref
 from functools import partial
 
 import panel as pn
-import panel_material_ui as pmui
 import param
-from panel.custom import Child, JSComponent
+from panel.custom import Child
 from panel.viewable import Viewer
 from panel.widgets import CodeEditor
 from panel_splitjs import HSplit, VSplit
@@ -50,6 +49,8 @@ from panel_splitjs import HSplit, VSplit
 from panel_flowdash.config_check import CheckResult
 from panel_flowdash.config_choices import node_choices, node_completions, spec_fields
 from panel_flowdash.dataflow_engine import exception_text, failure_text
+from panel_flowdash.port_types import Converter, convert_value, single_number, table_conversion
+from panel_flowdash.queryable import is_table, pandas_table
 from panel_flowdash.spec_settings import (
     SpecPathError,
     declared_settings,
@@ -62,17 +63,21 @@ from panel_flowdash.spec_settings import (
 )
 from panel_flowdash.ui.choice_widgets import setting_choices
 from panel_flowdash.ui.code_field import (
-    ACE_THEME_CSS,
     AceTools,
     code_formatter,
     code_language,
+)
+from panel_flowdash.ui.compiled import (
+    AssetHTML,
+    AssetSheet,
+    CompiledJSComponent,
+    stylesheet,
 )
 from panel_flowdash.ui.config_draft import ConfigDraft
 from panel_flowdash.ui.inspector import hooked_preview, value_preview, wants_preview_hook
 from panel_flowdash.ui.node_preview import call_definition_hook, run_off_loop, summarize_value
 from panel_flowdash.ui.spec_field import SpecEditor
-from panel_flowdash.ui.split_view import GUTTER_CSS
-from panel_flowdash.ui.text import field_label, text_alert
+from panel_flowdash.ui.text import escape_markdown, field_label, text_alert
 from panel_flowdash.util import is_failure
 from panel_flowdash.value_text import error_text, safe_frame
 
@@ -88,7 +93,6 @@ RUN_DELAY = 0.8
 STALE_DELAY = 0.3
 #: Whether "Run on change" starts on, by how the field is edited.
 RUN_ON_CHANGE = {"spec": True, "code": False}
-HEADER_HEIGHT = 48
 #: Widths of the code and the result in percent of the panel; a table result wants the room.
 SPLIT_SIZES = (40.0, 60.0)
 #: Narrowest the code or the result may be dragged, in pixels.
@@ -116,82 +120,9 @@ logger = logging.getLogger(__name__)
 # The result option showing the node's own view rather than one of its outputs.
 _VIEW = "__view__"
 
-_HEADER_CSS = """
-:host { min-width: 0; }
-.fd-cp-title { display: flex; align-items: center; gap: 8px; height: 100%; white-space: nowrap;
-  overflow: hidden; }
-/* The component's name gives way before the node's. */
-.fd-cp-name { overflow: hidden; text-overflow: ellipsis; flex: 0 0.01 auto; min-width: 48px; }
-.fd-cp-kind { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fd-cp-icon { font-family: "Material Icons"; font-size: 18px; line-height: 1;
-  font-feature-settings: "liga"; color: var(--mui-palette-text-secondary); }
-.fd-cp-name { font-family: var(--fd-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-weight: 600; font-size: 14px; color: var(--mui-palette-text-primary); }
-.fd-cp-kind { font-size: 12px; color: var(--mui-palette-text-secondary); }
-.fd-cp-dot { width: 8px; height: 8px; border-radius: 50%; flex: none;
-  background: var(--mui-palette-success-main, #2e7d32); }
-.fd-cp-dot.error { background: var(--mui-palette-error-main, #d32f2f); }
-.fd-cp-dot.pending { background: var(--mui-palette-warning-main, #ed6c02); }
-"""
 
-_BAR_CSS = """
-:host { min-width: 0; }
-.fd-cp-bar { display: flex; align-items: center; gap: 10px; height: 100%;
-  font-size: 12px; line-height: 18px; color: var(--mui-palette-text-secondary); white-space: nowrap;
-  overflow: hidden; text-overflow: ellipsis; }
-.fd-cp-bar b { font-weight: 600; color: var(--mui-palette-text-primary); }
-.fd-cp-origin { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fd-cp-ok { color: var(--mui-palette-success-main, #2e7d32); }
-.fd-cp-error { color: var(--mui-palette-error-main, #d32f2f); }
-.fd-cp-warn { color: var(--mui-palette-warning-main, #ed6c02); }
-.fd-cp-ok, .fd-cp-error, .fd-cp-warn { display: inline-flex; align-items: center; gap: 4px; }
-.fd-cp-icon { font-family: "Material Icons"; font-size: 16px; line-height: 1; width: 16px;
-  font-feature-settings: "liga"; flex: none; }
-.fd-cp-empty { display: flex; flex-direction: column; gap: 4px; padding: 16px; font-size: 13px;
-  line-height: 20px; color: var(--mui-palette-text-secondary); white-space: normal; }
-.fd-cp-empty b { font-weight: 600; color: var(--mui-palette-text-primary); }
-"""
-
-# A strip of controls, centred on one line, with a rule under it.
-_STRIP_CSS = """
-:host { align-items: center; flex-wrap: nowrap; padding: 0 0 0 16px; box-sizing: border-box;
-  border-bottom: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
-  background: var(--mui-palette-background-paper, #fff); }
-:host { flex: none !important; }
-:host(.fd-code-panel-header) { height: 48px !important; min-height: 48px; padding-right: 8px;
-  border-top: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12)); }
-/* The controls on the right keep their size; the title and the fields give way. */
-:host(.fd-code-panel-header) > * { flex: none; }
-:host(.fd-code-panel-header) > .bk-Spacer { flex: 1 1 0; min-width: 0; width: auto !important; }
-/* In a narrow panel, e.g. in the sidecar, the node's name keeps its room. */
-:host(.fd-code-panel-header) > .fd-cp-title-pane { flex: 0 1 auto; min-width: min(150px, 35%); overflow: hidden; }
-:host(.fd-cp-footer) { border-bottom: none; padding: 0 12px;
-  border-top: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12)); }
-:host(.fd-cp-subheader) { padding: 0 12px; }
-"""
-
-# The strip over a result that does not match the draft.
-_STALE_CSS = """
-:host(.fd-code-stale-badge) { padding: 0 12px; background: color-mix(in srgb, var(--mui-palette-warning-main, #ed6c02) 12%,
-  var(--mui-palette-background-paper, #fff)); }
-"""
-
-_TABLE_CSS = """
-:host { overflow: auto; height: 100%; }
-/* Columns as wide as their content, scrolling sideways once they outgrow the pane. */
-:host table.panel-df { border-collapse: collapse; width: max-content; min-width: 0; font-size: 12px; border: none !important;
-  border-radius: 0 !important;
-  font-variant-numeric: tabular-nums; color: var(--mui-palette-text-primary); }
-.panel-df thead th { position: sticky; top: 0; z-index: 1; text-align: right; font-weight: 600;
-  text-transform: none !important; letter-spacing: normal !important;
-  color: var(--mui-palette-text-primary) !important;
-  background: var(--mui-palette-background-paper, #fff);
-  border-bottom: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12)); }
-.panel-df th, .panel-df td { white-space: nowrap; padding: 4px 12px !important; text-align: right;
-  max-width: 360px; overflow: hidden; text-overflow: ellipsis;
-  height: auto !important; line-height: 18px !important;
-  border: none; border-bottom: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.08)); }
-"""
+# Lines listed before the rest are summed up as "and N more".
+MAX_CONSUMERS = 4
 
 
 def _bar(*parts: str) -> str:
@@ -214,8 +145,54 @@ def _utf16(line: str, column: int) -> int:
     return len(line[:column].encode("utf-16-le")) // 2
 
 
-def _is_frame(value: t.Any) -> bool:
-    return hasattr(value, "columns") and hasattr(value, "head") and hasattr(value, "shape")
+def _one_number(frame: t.Any) -> t.Any:
+    """Return the number of a one-row, one-column table, or None for any other table."""
+    try:
+        return single_number(frame)
+    except ValueError:
+        return None
+
+
+def _show_number(value: t.Any) -> str:
+    if isinstance(value, int) or float(value).is_integer():
+        return f"{value:,.0f}"
+    return f"{value:.4g}" if abs(value) < 1 else f"{value:,.2f}"
+
+
+def _received(value: t.Any, chain: list[Converter], failed: bool = False) -> str:
+    """Say in a few words what a connected node receives, after "gets".
+
+    With *failed*, the node's own run failed and the panel says why, so
+    the line does not repeat it; a conversion failing is the consumer's own.
+    """
+    if value is None:
+        return "nothing yet"
+    if failed and is_failure(value):
+        return "nothing"
+    if is_failure(value):
+        message = failure_text(value).strip().splitlines()
+        return f'<span class="fd-cp-error">nothing, {html.escape(message[0] if message else "it failed")}</span>'
+    if chain and chain[-1].describe is not None:
+        try:
+            return _described(str(chain[-1].describe(value)))
+        except Exception:
+            logger.exception("Describing a %s failed", type(value).__name__)
+    if is_table(value):
+        rows = _rows(value) or 0
+        return f"{rows:,} row{'' if rows == 1 else 's'}"
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return html.escape(_show_number(value))
+    return html.escape(summarize_value(value))
+
+
+def _described(text: str) -> str:
+    """Return a converter's plain-text description as HTML, a span in backticks shown as code."""
+    parts = html.escape(text, quote=False).split("`")
+    if len(parts) % 2 == 0:
+        return "`".join(parts)
+    return "".join(
+        f"<code>{part}</code>" if index % 2 else part for index, part in enumerate(parts)
+    )
 
 
 def _shows_index(frame: t.Any) -> bool:
@@ -237,22 +214,13 @@ def _output_label(port: t.Any) -> str:
     return label[:1].upper() + label[1:]
 
 
-class ViewFrame(JSComponent):
-    """Holds a node's own view and tells it the size it gets.
-
-    Panel 1.11's Vega pane observes its container, but misses one that
-    narrows after a layout pass already updated its box, e.g. when the code
-    panel's split is dragged. So the frame still dispatches a window resize
-    whenever its own size changes; drop that once
-    ``test_the_chart_follows_its_container_without_window_resizes`` passes.
-    """
+class ViewFrame(CompiledJSComponent):
+    """Holds a node's own view inside the code panel's padding."""
 
     object = Child()
 
     # Charts sized to the container leave room for their axes inside the padding.
-    _stylesheets: t.ClassVar[list[str]] = [":host { padding: 8px 12px; box-sizing: border-box; }"]
-
-    _esm = "code_panel_view_frame.js"
+    _asset_stylesheets = (AssetSheet("code-frame"),)
 
 
 class CodePanel(Viewer):
@@ -298,24 +266,7 @@ class CodePanel(Viewer):
         doc="The syntax of a spec's text, the one last picked; a spec without a form shows it.",
     )
 
-    collapsed = param.Boolean(default=False, doc="Whether only the header is shown.")
-
     dirty = param.Boolean(default=False, doc="Whether the draft differs from the node's config.")
-
-    on_close = param.Callable(default=None, doc="Called when the panel's close button is pressed.")
-
-    dock = param.Selector(
-        default="bottom",
-        objects=["bottom", "sidecar"],
-        doc="""
-        Where the panel is shown: under the canvas, or in the sidecar's Spec
-        tab, where its code and result are stacked.""",
-    )
-
-    can_dock_bottom = param.Boolean(
-        default=True,
-        doc="Whether the window is wide enough to offer moving the panel under the canvas.",
-    )
 
     def __init__(self, **params):
         super().__init__(**params)
@@ -345,28 +296,21 @@ class CodePanel(Viewer):
         self._hold_run = False
         # Counts the results shown, so a preview still loading for an earlier one is dropped.
         self._shown_results = 0
+        # The table the result shows, which an output that converts to one is read as.
+        self._frame: t.Any = None
 
-        self._title = pn.pane.HTML(
-            "",
-            margin=0,
-            align="center",
-            stylesheets=[_HEADER_CSS],
-            css_classes=["fd-cp-title-pane"],
-        )
-        self.run_switch = pmui.Switch(
+        self.run_switch = pn.ui.Switch(
             label="Run on change",
             value=self.param.run_on_change,
-            margin=(0, 8),
+            margin=0,
             size="small",
             align="center",
             # The sx styles the switch itself, so its label is styled here.
-            stylesheets=[
-                ".MuiFormControlLabel-label { font-size: 0.8125rem; white-space: nowrap; }"
-            ],
+            stylesheets=[stylesheet("code-switch")],
             css_classes=["fd-code-run-on-change"],
         )
         self.run_switch.link(self, value="run_on_change", bidirectional=True)
-        self.run_button = pmui.Button(
+        self.run_button = pn.ui.Button(
             label="Run",
             icon="play_arrow",
             variant="contained",
@@ -375,10 +319,10 @@ class CodePanel(Viewer):
             align="center",
             description="Run the draft (Ctrl+Enter)",
             css_classes=["fd-code-run"],
-            sx={"textTransform": "none"},
+            sx={"textTransform": "none", "minWidth": 0, "height": "26px", "fontSize": "0.75rem"},
         )
         self.run_button.on_click(lambda _event: self.run())
-        self.discard_button = pmui.IconButton(
+        self.discard_button = pn.ui.IconButton(
             icon="undo",
             description="Discard the draft",
             size="small",
@@ -388,57 +332,13 @@ class CodePanel(Viewer):
             css_classes=["fd-code-discard"],
         )
         self.discard_button.on_click(lambda _event: self.discard())
-        self.collapse_button = pmui.IconButton(
-            icon="expand_more",
-            description="Collapse the code panel",
-            size="small",
-            margin=(0, 2),
-            align="center",
-            css_classes=["fd-code-collapse"],
-        )
-        self.collapse_button.on_click(lambda _event: setattr(self, "collapsed", True))
-        self.expand_button = pmui.IconButton(
-            icon="expand_less",
-            description="Expand the code panel",
-            size="small",
-            margin=(0, 2),
-            align="center",
-            visible=False,
-            css_classes=["fd-code-expand-panel"],
-        )
-        self.expand_button.on_click(lambda _event: setattr(self, "collapsed", False))
-        self.close_button = pmui.IconButton(
-            icon="close",
-            description="Close the code panel",
-            size="small",
-            margin=(0, 8, 0, 2),
-            align="center",
-            css_classes=["fd-code-close"],
-        )
-        self.close_button.on_click(lambda _event: self.on_close and self.on_close())
-        self.dock_button = pmui.IconButton(
-            icon="view_sidebar",
-            description="Open in sidecar",
-            size="small",
-            margin=(0, 2),
-            align="center",
-            css_classes=["fd-code-dock-toggle"],
-        )
-        self.dock_button.on_click(lambda _event: self.toggle_dock())
-        self._header = pn.Row(
-            self._title,
-            pn.layout.HSpacer(),
+        run_controls = pn.ui.Row(
             self.discard_button,
             self.run_switch,
             self.run_button,
-            self.dock_button,
-            self.collapse_button,
-            self.expand_button,
-            self.close_button,
-            height=HEADER_HEIGHT,
+            align="center",
             margin=0,
-            sizing_mode="stretch_width",
-            stylesheets=[_STRIP_CSS],
+            styles={"margin-left": "auto"},
             css_classes=["fd-code-panel-header"],
         )
 
@@ -453,7 +353,7 @@ class CodePanel(Viewer):
             min_height=80,
             margin=0,
             css_classes=[_EDITOR_CLASS],
-            stylesheets=[ACE_THEME_CSS],
+            stylesheets=[stylesheet("ace-theme"), stylesheet("ace-diagnostics")],
         )
         self.code.param.watch(self._typed, "value_input")
         self.tools = AceTools(
@@ -486,7 +386,7 @@ class CodePanel(Viewer):
             margin=0,
             align="center",
         )
-        self.view_toggle = pmui.RadioButtonGroup(
+        self.view_toggle = pn.ui.RadioButtonGroup(
             options=SPEC_VIEWS,
             value=self.spec_view,
             size="small",
@@ -494,8 +394,8 @@ class CodePanel(Viewer):
             align="center",
             sx={
                 "& .MuiToggleButton-root": {
-                    "py": "1px",
-                    "px": "10px",
+                    "py": "2px",
+                    "px": 1,
                     "fontSize": "0.75rem",
                     "lineHeight": "20px",
                     "textTransform": "none",
@@ -519,11 +419,11 @@ class CodePanel(Viewer):
             styles={"min-height": "0"},
             css_classes=["fd-code-spec-text"],
         )
-        self._empty = pn.pane.HTML(
+        self._empty = AssetHTML(
             "",
             margin=0,
             sizing_mode="stretch_both",
-            stylesheets=[_BAR_CSS],
+            stylesheets=[AssetSheet("code-message")],
             css_classes=["fd-code-empty"],
         )
         # What defines a node without code or a spec to edit, e.g. a source's spec, read only.
@@ -536,11 +436,11 @@ class CodePanel(Viewer):
             margin=0,
             visible=False,
             css_classes=["fd-code-definition"],
-            stylesheets=[ACE_THEME_CSS],
+            stylesheets=[stylesheet("ace-theme")],
         )
         self._problems = pn.Column(margin=0, sizing_mode="stretch_width")
         # Why the form is disabled while the text does not parse, shown in the Form view.
-        self.fix_json_button = pmui.Button(
+        self.fix_json_button = pn.ui.Button(
             label="Fix in YAML",
             variant="text",
             size="small",
@@ -557,7 +457,7 @@ class CodePanel(Viewer):
         )
         # A held draft written against a value of the field that has changed since.
         self._stale: dict | None = None
-        self.keep_draft_button = pmui.Button(
+        self.keep_draft_button = pn.ui.Button(
             label="Keep draft",
             variant="text",
             size="small",
@@ -566,7 +466,7 @@ class CodePanel(Viewer):
             css_classes=["fd-code-keep-draft"],
         )
         self.keep_draft_button.on_click(lambda _event: self.keep_stale_draft())
-        self.discard_stale_button = pmui.Button(
+        self.discard_stale_button = pn.ui.Button(
             label="Discard",
             variant="text",
             size="small",
@@ -579,7 +479,7 @@ class CodePanel(Viewer):
             margin=0, sizing_mode="stretch_width", visible=False, css_classes=["fd-code-stale"]
         )
         # Picks the spec field shown, for a node with several.
-        self.field_toggle = pmui.RadioButtonGroup(
+        self.field_toggle = pn.ui.RadioButtonGroup(
             options={},
             size="small",
             margin=(0, 12, 0, 0),
@@ -590,8 +490,8 @@ class CodePanel(Viewer):
             sx={
                 "flexWrap": "nowrap",
                 "& .MuiToggleButton-root": {
-                    "py": "1px",
-                    "px": "10px",
+                    "py": "2px",
+                    "px": 1,
                     "fontSize": "0.75rem",
                     "lineHeight": "20px",
                     "textTransform": "none",
@@ -601,11 +501,15 @@ class CodePanel(Viewer):
             css_classes=["fd-code-field-switch"],
         )
         self.field_toggle.param.watch(self._field_picked, "value")
-        self._code_status = pn.pane.HTML(
-            "", margin=0, align="center", sizing_mode="stretch_width", stylesheets=[_BAR_CSS]
+        self._code_status = AssetHTML(
+            "",
+            margin=0,
+            align="center",
+            sizing_mode="stretch_width",
+            stylesheets=[AssetSheet("code-message")],
         )
-        self._language = pn.pane.HTML(
-            "", margin=(0, 0, 0, 12), align="center", stylesheets=[_BAR_CSS]
+        self._language = AssetHTML(
+            "", margin=(0, 0, 0, 12), align="center", stylesheets=[AssetSheet("code-message")]
         )
         code_footer = pn.Row(
             self._code_status,
@@ -615,17 +519,17 @@ class CodePanel(Viewer):
             height=32,
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[_STRIP_CSS],
+            stylesheets=[stylesheet("code-strip")],
             css_classes=["fd-cp-footer", "fd-code-footer-bar"],
         )
-        self._code_header = pn.pane.HTML(
+        self._code_header = AssetHTML(
             "",
             margin=(0, 8, 0, 0),
             align="center",
             sizing_mode="stretch_width",
-            stylesheets=[_BAR_CSS],
+            stylesheets=[AssetSheet("code-message")],
         )
-        self.format_button = pmui.Button(
+        self.format_button = pn.ui.Button(
             label="Format",
             icon="format_align_left",
             variant="text",
@@ -634,23 +538,30 @@ class CodePanel(Viewer):
             align="center",
             visible=False,
             description=f"Format the code ({FORMAT_SHORTCUT})",
-            sx={"textTransform": "none", "py": "1px", "fontSize": "0.75rem"},
+            sx={"textTransform": "none", "py": "2px", "fontSize": "0.75rem"},
             css_classes=["fd-code-format"],
         )
         self.format_button.on_click(lambda _event: self.format())
-        code_header = pn.Row(
+        self._header = pn.ui.Row(
             self._code_header,
             self.field_toggle,
             self.view_toggle,
             self.format_button,
-            height=36,
+            run_controls,
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[_STRIP_CSS],
+            sx={
+                "minHeight": "36px",
+                "px": 1,
+                "flexWrap": "wrap",
+                "alignItems": "center",
+                "borderBottom": 1,
+                "borderColor": "divider",
+            },
             css_classes=["fd-cp-subheader"],
         )
         self._code_column = pn.Column(
-            code_header,
+            self._header,
             self._problems,
             self._stale_notice,
             self._json_error,
@@ -661,12 +572,15 @@ class CodePanel(Viewer):
             self.definition,
             code_footer,
             margin=0,
+            # Not the sum of every editor's minimum, shown or not, so the shown
+            # editor shrinks to its pane and the footer stays in view.
+            min_height=0,
             sizing_mode="stretch_both",
             styles={"min-width": "0", "overflow": "hidden"},
             css_classes=["fd-code-panel-code"],
         )
 
-        self.outputs = pmui.RadioButtonGroup(
+        self.outputs = pn.ui.RadioButtonGroup(
             options=[],
             size="small",
             margin=(0, 12, 0, 0),
@@ -674,8 +588,8 @@ class CodePanel(Viewer):
             # Small enough for the strip, so the summary sits beside it on the same line.
             sx={
                 "& .MuiToggleButton-root": {
-                    "py": "1px",
-                    "px": "10px",
+                    "py": "2px",
+                    "px": 1,
                     "fontSize": "0.75rem",
                     "lineHeight": "20px",
                     "textTransform": "none",
@@ -684,8 +598,12 @@ class CodePanel(Viewer):
             css_classes=["fd-code-outputs"],
         )
         self.outputs.param.watch(lambda _event: self._show_result(), "value")
-        self._summary = pn.pane.HTML(
-            "", margin=0, align="center", sizing_mode="stretch_width", stylesheets=[_BAR_CSS]
+        self._summary = AssetHTML(
+            "",
+            margin=0,
+            align="center",
+            sizing_mode="stretch_width",
+            stylesheets=[AssetSheet("code-message")],
         )
         result_header = pn.Row(
             self.outputs,
@@ -693,7 +611,7 @@ class CodePanel(Viewer):
             height=36,
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[_STRIP_CSS],
+            stylesheets=[stylesheet("code-strip")],
             css_classes=["fd-cp-subheader"],
         )
         self._result_body = pn.Column(
@@ -705,10 +623,14 @@ class CodePanel(Viewer):
             css_classes=["fd-code-result"],
         )
         # Says the result does not match the draft, or that a run is in flight.
-        self._stale_text = pn.pane.HTML(
-            "", margin=0, align="center", sizing_mode="stretch_width", stylesheets=[_BAR_CSS]
+        self._stale_text = AssetHTML(
+            "",
+            margin=0,
+            align="center",
+            sizing_mode="stretch_width",
+            stylesheets=[AssetSheet("code-message")],
         )
-        self.stale_run_button = pmui.Button(
+        self.stale_run_button = pn.ui.Button(
             label="Run",
             icon="play_arrow",
             variant="text",
@@ -716,7 +638,7 @@ class CodePanel(Viewer):
             margin=(0, 4, 0, 0),
             align="center",
             description="Run the draft (Ctrl+Enter)",
-            sx={"textTransform": "none", "py": "1px", "fontSize": "0.75rem"},
+            sx={"textTransform": "none", "py": "2px", "fontSize": "0.75rem"},
             css_classes=["fd-code-stale-run"],
         )
         self.stale_run_button.on_click(lambda _event: self.run())
@@ -727,23 +649,36 @@ class CodePanel(Viewer):
             margin=0,
             visible=False,
             sizing_mode="stretch_width",
-            stylesheets=[_STRIP_CSS, _STALE_CSS],
+            stylesheets=[stylesheet("code-strip"), stylesheet("code-stale")],
             css_classes=["fd-code-stale-badge"],
         )
-        self._result_footer = pn.pane.HTML(
-            "", margin=0, align="center", sizing_mode="stretch_width", stylesheets=[_BAR_CSS]
+        self._result_footer = AssetHTML(
+            "",
+            margin=0,
+            align="center",
+            sizing_mode="stretch_width",
+            stylesheets=[AssetSheet("code-message")],
         )
         result_footer = pn.Row(
             self._result_footer,
             height=32,
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[_STRIP_CSS],
+            stylesheets=[stylesheet("code-strip")],
             css_classes=["fd-cp-footer"],
+        )
+        self._consumers = AssetHTML(
+            "",
+            margin=0,
+            visible=False,
+            sizing_mode="stretch_width",
+            stylesheets=[AssetSheet("code-consumers")],
+            css_classes=["fd-code-consumers-pane"],
         )
         self._result_column = pn.Column(
             result_header,
             self._stale_badge,
+            self._consumers,
             self._result_body,
             result_footer,
             margin=0,
@@ -752,28 +687,23 @@ class CodePanel(Viewer):
             css_classes=["fd-code-panel-result"],
         )
         self._body = self._make_body()
-        self._layout = pmui.Column(
-            self._header,
+        self._layout = pn.ui.Column(
             self._body,
             margin=0,
             sizing_mode="stretch_both",
             sx={"bgcolor": "background.paper"},
             css_classes=["fd-code-panel"],
         )
-        self.param.watch(self._sync_collapsed, "collapsed")
         self.param.watch(self._sync_run_button, ["dirty", "run_on_change", "field"])
         self.param.watch(self._run_on_change_set, "run_on_change")
         self.param.watch(lambda *_events: self._sync_stale(), ["running", "dirty", "instance_id"])
         self.param.watch(self._spec_view_set, ["spec_view", "spec_text"])
-        self.param.watch(self._sync_dock, ["dock", "can_dock_bottom"])
-        self._sync_dock()
-        self._sync_collapsed()
         self._sync_kind()
         self._sync_run_button()
 
     def _make_body(self) -> HSplit | VSplit:
         """Lay out the code and the result side by side, or one above the other in the sidecar."""
-        if self.dock == "sidecar":
+        if not self._flowdash._inspector.bottom:
             split, sizes, least = VSplit, STACKED_SIZES, MIN_PANE_HEIGHT
         else:
             split, sizes, least = HSplit, SPLIT_SIZES, MIN_PANE_WIDTH
@@ -787,33 +717,18 @@ class CodePanel(Viewer):
             gutter_size=8,
             margin=0,
             sizing_mode="stretch_both",
-            visible=not self.collapsed,
-            stylesheets=[GUTTER_CSS],
+            stylesheets=[stylesheet("split-gutter")],
             css_classes=["fd-code-panel-body"],
         )
 
-    def toggle_dock(self):
-        """Move the panel into the sidecar's Spec tab, or back under the canvas."""
-        self.dock = "bottom" if self.dock == "sidecar" else "sidecar"
-
-    @pn.io.hold()
-    def _sync_dock(self, *events):
-        side = self.dock == "sidecar"
-        self.dock_button.param.update(
-            icon="horizontal_split" if side else "view_sidebar",
-            description="Open below the canvas" if side else "Open in sidecar",
-            visible=not side or self.can_dock_bottom,
-        )
-        # The sidecar names the node and closes itself.
-        self._title.visible = self.close_button.visible = not side
-        if side and self.collapsed:
-            self.collapsed = False
-        if any(e.name == "dock" for e in events):
-            self._keep_text()
-            self._body.objects = []
-            self._body = self._make_body()
-            self._layout[:] = [self._header, self._body]
-        self._sync_collapsed()
+    def sync_split(self):
+        """Stack code and result on the right, and put them side by side at the bottom."""
+        if isinstance(self._body, HSplit) == self._flowdash._inspector.bottom:
+            return
+        self._keep_text()
+        self._body.objects = []
+        self._body = self._make_body()
+        self._layout[:] = [self._body]
 
     def _keep_text(self):
         """Make the text typed in the editors what they show when rendered again, e.g. once moved.
@@ -821,7 +736,7 @@ class CodePanel(Viewer):
         A browser renders an editor from its applied text, so spec text typed
         but not applied is applied as leaving the editor would: a valid spec
         updates the draft and the form, invalid text stays with its problem
-        marked. Ace's undo history starts afresh in the new editor.
+        marked. AceTools restores undo history when the text matches.
         """
         self._syncing = True
         try:
@@ -889,18 +804,14 @@ class CodePanel(Viewer):
         """Show the node *instance_id*, editing its spec field *field*, keeping the draft if it is already shown.
 
         Another node's draft not run yet is held until it is shown again.
-        With *focus*, as when asked for rather than following the selection,
-        a collapsed panel expands and the editor takes the keyboard.
+        With *focus*, the editor takes the keyboard.
         """
         if (instance_id, field) == (self.instance_id, self.field):
             if focus:
-                self.collapsed = False
                 self._focus()
             return
         self.release()
         self.param.update(instance_id=instance_id, field=field)
-        if focus:
-            self.collapsed = False
         editor = self._flowdash
         spec = self._spec()
         state = editor._dataflow_graph.get_config_state(instance_id)
@@ -967,7 +878,6 @@ class CodePanel(Viewer):
             value=_VIEW if _VIEW in options.values() else self._default_output(node, outputs),
         )
         self.outputs.visible = len(options) > 1
-        self._title.object = self._title_html(spec)
         if spec.check_config is not None and kind is not None:
             inspector = editor._inspector
             draft = ConfigDraft(
@@ -1035,8 +945,9 @@ class CodePanel(Viewer):
                 finally:
                     self._syncing = False
                 self.spec_editor.status.object = (
-                    f"Not switched to {event.new.upper()}: the "
-                    f"{self.spec_editor.syntax_label} is not valid. {self.spec_editor.error}"
+                    f"Not switched to {escape_markdown(event.new.upper())}: the "
+                    f"{escape_markdown(self.spec_editor.syntax_label)} is not valid. "
+                    f"{escape_markdown(self.spec_editor.error)}"
                 )
                 self._sync_dirty()
                 self._show_status()
@@ -1098,7 +1009,7 @@ class CodePanel(Viewer):
     def _default_output(self, node: param.Parameterized | None, outputs: list[str]) -> str | None:
         """Return the output to show first: a table before a lazy value, e.g. a query's pipeline."""
         for name in outputs:
-            if _is_frame(getattr(node, name, None)):
+            if is_table(getattr(node, name, None)):
                 return name
         return outputs[0] if outputs else None
 
@@ -1299,27 +1210,7 @@ class CodePanel(Viewer):
             "to edit it here.</span></div>"
         )
 
-    def _title_html(self, spec: ComponentSpec) -> str:
-        editor = self._flowdash
-        name = editor.node_name(self.instance_id) if editor else self.instance_id
-        icon = html.escape(spec.icon or "code") if spec.icon and " " not in spec.icon else "code"
-        status = "error" if self._failed or self._result else ""
-        return (
-            '<div class="fd-cp-title">'
-            f'<span class="fd-cp-icon" aria-hidden="true">{icon}</span>'
-            f'<span class="fd-cp-name">{html.escape(name)}</span>'
-            f'<span class="fd-cp-kind">{html.escape(spec.title)}</span>'
-            f'<span class="fd-cp-dot {status}" title="{"Failing" if status else "Up to date"}"></span>'
-            "</div>"
-        )
-
-    def _sync_collapsed(self, *_events):
-        # In the sidecar the panel has the sidecar's height, so it is not folded to its header.
-        foldable = self.dock == "bottom"
-        self._body.visible = not self.collapsed
-        self.collapse_button.visible = foldable and not self.collapsed
-        self.expand_button.visible = self.collapsed
-
+    @pn.io.hold()
     def _sync_run_button(self, *_events):
         editing = self.field is not None
         self.run_button.param.update(
@@ -1365,6 +1256,7 @@ class CodePanel(Viewer):
         """Whether the spec's text holds an edit the form and the draft do not have yet."""
         return self.spec_editor.unsent or self.spec_editor.error is not None
 
+    @pn.io.hold()
     def _sync_dirty(self):
         self.dirty = (
             bool(self._patch())
@@ -1405,6 +1297,7 @@ class CodePanel(Viewer):
 
         param.parameterized.async_executor(later)
 
+    @pn.io.hold()
     def _show_stale_state(self, state: str | None):
         if state == "running":
             text = f'<span class="fd-cp-warn">{_icon("hourglass_top")}<span>Running…</span></span>'
@@ -1462,6 +1355,7 @@ class CodePanel(Viewer):
         self._sync_dirty()
         self._show_status()
 
+    @pn.io.hold()
     def _sync_json_error(self):
         """Say in the Form view why the form is disabled while the text does not parse."""
         error = self.spec_editor.error if self._kind() == "spec" else None
@@ -1520,6 +1414,7 @@ class CodePanel(Viewer):
             self._syncing = False
         self._sync_dirty()
 
+    @pn.io.hold()
     def run(self, text: str | None = None):
         """Apply the draft to the node, after its check passes if the component has one.
 
@@ -1529,7 +1424,7 @@ class CodePanel(Viewer):
         """
         editor = self._flowdash
         kind = self._kind()
-        if editor is None or kind is None or not editor.editable:
+        if editor is None or kind is None or not editor.editable or editor.read_only:
             return
         if kind == "code" and text is not None and text != self.code.value_input:
             self._syncing = True
@@ -1566,6 +1461,7 @@ class CodePanel(Viewer):
             return
         instance_id = self.instance_id
 
+        @pn.io.hold()
         def finish(applies: bool):
             # The run always finishes, so a failing apply does not leave it running.
             result = CheckResult()
@@ -1677,6 +1573,7 @@ class CodePanel(Viewer):
         except RuntimeError:
             self._ran(result)
 
+    @pn.io.hold()
     def _ran(self, result: CheckResult):
         took = time.perf_counter() - self._started if self._started is not None else None
         self._started = None
@@ -1765,9 +1662,6 @@ class CodePanel(Viewer):
             status = f'<span class="fd-cp-warn">{_icon("warning")}{html.escape(self._format_error)}</span>'
 
         self._code_status.object = _bar(status)
-        spec = self._spec()
-        if spec is not None:
-            self._title.object = self._title_html(spec)
 
     def _complete(self):
         """Offer the words a code field completes, or the choices of a spec form's settings."""
@@ -1845,16 +1739,18 @@ class CodePanel(Viewer):
                 )
             )
         self._shown_results += 1
+        self._frame = shown if is_table(shown) else None
+        converted = self._table_chain() and shown is not None and not is_failure(shown)
+        # A converted result says its rows once it has them, which may be before the view returns.
+        self._summary.object = _bar(self._ran_text() if converted else self._summary_text(shown))
         view = self._value_view(editor, shown)
         if failed or self._result:
             view.styles = {**(view.styles or {}), "opacity": "0.55"}
             view.css_classes = [*view.css_classes, "fd-code-result-stale"]
         objects.append(view)
         self._result_body[:] = objects
-        self._summary.object = _bar(self._summary_text(shown))
         self._show_result_footer()
-        if spec is not None:
-            self._title.object = self._title_html(spec)
+        self.show_consumers()
 
     def _show_view(self, editor: FlowDash):
         """Show a node without outputs, a view, unless the tile grid shows it already."""
@@ -1863,10 +1759,10 @@ class CodePanel(Viewer):
             self._result_body[:] = []
         elif editor._grid_on_screen:
             self._result_body[:] = [
-                pn.pane.HTML(
+                AssetHTML(
                     _bar("The view is shown in the dashboard pane."),
                     margin=(8, 12),
-                    stylesheets=[_BAR_CSS],
+                    stylesheets=[AssetSheet("code-message")],
                 )
             ]
         else:
@@ -1888,16 +1784,13 @@ class CodePanel(Viewer):
         so in a session it is asked for on a worker thread.
         """
         if value is None:
-            return pn.pane.HTML(_bar("No result yet."), margin=(8, 12), stylesheets=[_BAR_CSS])
-        if _is_pandas(value):
-            return pn.pane.DataFrame(
-                safe_frame(value.head(MAX_ROWS)),
-                index=_shows_index(value),
-                sizing_mode="stretch_both",
-                margin=0,
-                stylesheets=[_TABLE_CSS],
-                css_classes=["fd-code-table"],
+            return AssetHTML(
+                _bar("No result yet."), margin=(8, 12), stylesheets=[AssetSheet("code-message")]
             )
+        if _is_pandas(value):
+            return _frame_view(value)
+        if (chain := self._table_chain()) and not is_failure(value):
+            return self._converted_view(editor, value, chain)
         holder = pn.Column(
             margin=(8, 12), sizing_mode="stretch_width", css_classes=["fd-code-preview"]
         )
@@ -1911,7 +1804,11 @@ class CodePanel(Viewer):
         if doc is None or doc.session_context is None:
             holder[:] = _previewed(editor, *work())
             return holder
-        holder[:] = [pn.pane.HTML(_bar("Loading the preview…"), margin=0, stylesheets=[_BAR_CSS])]
+        holder[:] = [
+            AssetHTML(
+                _bar("Loading the preview…"), margin=0, stylesheets=[AssetSheet("code-message")]
+            )
+        ]
         generation = self._shown_results
 
         def show(result):
@@ -1921,6 +1818,101 @@ class CodePanel(Viewer):
 
         run_off_loop(work, show, doc)
         return holder
+
+    def _table_chain(self) -> list[Converter] | None:
+        """Return the converters reading the shown output as a table, None if it is one or is no table."""
+        spec = self._spec()
+        name = self.outputs.value
+        port = next((p for p in spec.outputs if p.name == name), None) if spec else None
+        return (table_conversion(port.type) or None) if port is not None else None
+
+    def _converted_view(
+        self, editor: FlowDash, value: t.Any, chain: list[Converter]
+    ) -> pn.viewable.Viewable:
+        """Show an output that converts to a table, e.g. a query's lazy result, as that table.
+
+        Converting may query, so in a session it runs on a worker thread.
+        """
+        instance = editor._component_instances.get(self.instance_id)
+        holder = pn.Column(margin=0, sizing_mode="stretch_both", css_classes=["fd-code-converted"])
+
+        def work():
+            try:
+                return convert_value(value, chain, instance), None
+            except Exception as exc:
+                return None, error_text(exc)
+
+        generation = self._shown_results
+
+        def show(result):
+            if generation != self._shown_results:
+                return
+            frame, error = result
+            if error is not None or not is_table(frame):
+                text = error or "No result yet."
+                holder[:] = [
+                    AssetHTML(
+                        _bar(html.escape(text)),
+                        margin=(8, 12),
+                        stylesheets=[AssetSheet("code-message")],
+                    )
+                ]
+                return
+            self._frame = frame
+            holder[:] = [_frame_view(frame)]
+            self._summary.object = _bar(self._summary_text(frame))
+            self._show_result_footer()
+
+        doc = pn.state.curdoc
+        if doc is None or doc.session_context is None:
+            show(work())
+            return holder
+        holder[:] = [
+            AssetHTML(
+                _bar("Loading the result…"),
+                margin=(8, 12),
+                stylesheets=[AssetSheet("code-message")],
+            )
+        ]
+        run_off_loop(work, show, doc)
+        return holder
+
+    def show_consumers(self):
+        """Say what each node connected to the shown output receives, one line each, in its form.
+
+        A KPI gets the number, a table the rows, a query the result as a
+        table it can select from; hidden while nothing is connected.
+        """
+        editor = self._flowdash
+        name = self.outputs.value
+        if editor is None or self.instance_id is None or name in (None, _VIEW):
+            self._consumers.param.update(object="", visible=False)
+            return
+        graph = editor._dataflow_graph
+        lines = []
+        for edge in graph.edges:
+            if edge["source"] != self.instance_id or edge["source_port"] != name:
+                continue
+            key = (edge["source"], edge["source_port"], edge["target"], edge["target_port"])
+            expr = graph.get_edge_expression(*key)
+            try:
+                value = expr.rx.value if expr is not None else None
+            except Exception:
+                value = None
+            target = html.escape(editor.node_name(edge["target"]))
+            # Steps after the conversion change the value, so the converter no longer describes it.
+            steps = [step for step in edge["transform"] if step.get("op") != "as"]
+            chain = [] if steps else graph.edge_conversion(*key)
+            lines.append(
+                f"<div><b>{target}</b> gets {_received(value, chain, self._failed)}</div>"
+            )
+        if len(lines) > MAX_CONSUMERS:
+            more = len(lines) - MAX_CONSUMERS + 1
+            lines = [*lines[: MAX_CONSUMERS - 1], f"<div>and {more} more</div>"]
+        self._consumers.param.update(
+            object=f'<div class="fd-code-consumers">{"".join(lines)}</div>' if lines else "",
+            visible=bool(lines),
+        )
 
     def _ran_text(self) -> str:
         parts = []
@@ -1933,7 +1925,7 @@ class CodePanel(Viewer):
     def _summary_text(self, value: t.Any) -> str:
         parts = []
         if value is not None:
-            if _is_frame(value):
+            if is_table(value):
                 rows, columns = value.shape[0], value.shape[1]
                 parts.append(
                     f"{rows:,} row{'s' if rows != 1 else ''} &times; {columns} column{'s' if columns != 1 else ''}"
@@ -1957,8 +1949,10 @@ class CodePanel(Viewer):
         elif self.dirty:
             text = "Edited since the last run · Ctrl ↵ to run"
         else:
-            _name, value = self._output_value()
-            rows = _rows(value) if _is_frame(value) else None
+            value = self._frame
+            if value is None:
+                value = self._output_value()[1]
+            rows = _rows(value) if is_table(value) else None
             text = f"First {MAX_ROWS:,} of {rows:,} rows" if rows and rows > MAX_ROWS else ""
         self._result_footer.object = _bar(text)
 
@@ -1975,13 +1969,43 @@ def _is_pandas(value: t.Any) -> bool:
     return isinstance(value, pd.DataFrame)
 
 
+def _frame_view(frame: t.Any) -> pn.viewable.Viewable:
+    """Show a table's first rows, under its number when it is one row of one number."""
+    frame = pandas_table(frame)
+    table = pn.pane.DataFrame(
+        safe_frame(frame.head(MAX_ROWS)),
+        index=_shows_index(frame),
+        sizing_mode="stretch_both",
+        margin=0,
+        stylesheets=[stylesheet("code-table")],
+        css_classes=["fd-code-table"],
+    )
+    number = _one_number(frame)
+    if number is None:
+        return table
+    shown = AssetHTML(
+        f'<div class="fd-code-number">{html.escape(_show_number(number))}</div>',
+        margin=0,
+        sizing_mode="stretch_width",
+        stylesheets=[AssetSheet("code-number")],
+        css_classes=["fd-code-number-pane"],
+    )
+    return pn.Column(
+        shown, table, margin=0, sizing_mode="stretch_both", css_classes=["fd-code-scalar"]
+    )
+
+
 def _previewed(editor: FlowDash, value: t.Any, hooked: bool = False) -> list:
     """Return the inspector's preview of *value*, or a caption naming it where that fails."""
     try:
         return value_preview(editor, value, hooked)
     except Exception:
         logger.exception("Previewing a %s failed", type(value).__name__)
-        return [pn.pane.HTML(_bar(html.escape(summarize_value(value))), stylesheets=[_BAR_CSS])]
+        return [
+            AssetHTML(
+                _bar(html.escape(summarize_value(value))), stylesheets=[AssetSheet("code-message")]
+            )
+        ]
 
 
 def _format_spec_yaml(text: str) -> str:

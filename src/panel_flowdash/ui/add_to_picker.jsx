@@ -13,7 +13,7 @@ const ICON_FONT = {
 }
 
 function MIcon({sx, children}) {
-  return <Icon baseClassName="fd-icon" sx={{...ICON_FONT, fontSize: 20, ...sx}}>{children}</Icon>
+  return <Icon baseClassName="fd-icon" sx={{...ICON_FONT, fontSize: "1.25rem", ...sx}}>{children}</Icon>
 }
 
 const TRIGGER = "button, [role=button], a[href]"
@@ -46,13 +46,18 @@ function deepFind(root, selector) {
   return null
 }
 
-// The button that opened the picker: the one holding the focus inside the
-// parent view, which a click on it gives it (the parent may draw the button
-// itself, as a compiled card does), else the first button of a sibling view.
+// The button that opened the picker: the one holding the focus inside an
+// ancestor view (crossing any zero-size overlay wrapper), which a click on it
+// gives it (the ancestor may draw the button itself, as a compiled card does),
+// else the first button of a sibling view.
 function findTrigger(view) {
   const active = deepActive()
-  if (active && active !== document.body && view.parent && within(active, view.parent.el)) {
-    return active.closest(TRIGGER) ?? active
+  if (active && active !== document.body) {
+    for (let parent = view.parent; parent; parent = parent.parent) {
+      if (parent.el && within(active, parent.el)) {
+        return active.closest(TRIGGER) ?? active
+      }
+    }
   }
   for (const sibling of (view.parent?.child_views ?? []).filter((v) => v !== view)) {
     const button = deepFind(sibling.el.shadowRoot ?? sibling.el, TRIGGER)
@@ -212,7 +217,7 @@ function Body({items, query, setQuery, recentShown, onPick, onClose, autoFocus, 
             "aria-autocomplete": "list",
           }}
           sx={{
-            width: "100%", px: 1.5, py: "2px", fontSize: 14, borderRadius: 1,
+            width: "100%", px: 1.5, py: "2px", fontSize: "var(--fd-text-lg, 0.875rem)", borderRadius: 1,
             border: 1, borderColor: "divider", "&.Mui-focused": {borderColor: "primary.main"},
           }}
         />

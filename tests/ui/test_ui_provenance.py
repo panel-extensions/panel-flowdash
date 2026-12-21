@@ -14,15 +14,21 @@ from panel_agents import RunState, events as ev
 from pydantic_ai import Agent
 
 from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
-from panel_flowdash.asset_store import MemoryAssetStore
+from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND, MemoryAssetStore
 from panel_flowdash.turns import agent_edits
+from tests._helpers.agent import scripted
+from tests._helpers.editors import _editor
+from tests._helpers.ui.report import DOC as REPORT_DOC, REPORT as REPORT_BLOCK
+from tests._helpers.ui.shell import _serve_app, _store_with
 
-from ..test_agent_ops import _editor
-from ..test_agent_tools import scripted
-from .test_ui_shell import _serve_app, _store_with
-from .util import DASHBOARD_LOAD_TIMEOUT, ask_button, open_assistant, serve_component
+from .util import DASHBOARD_LOAD_TIMEOUT, ask_button, in_session, open_assistant, serve_component
 
-pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+pytestmark = [
+    pytest.mark.ui,
+    pytest.mark.filterwarnings("ignore:reference already known"),
+    pytest.mark.xdist_group(__name__),
+    pytest.mark.usefixtures("shared_server"),
+]
 
 
 def _report(apps):
@@ -78,6 +84,7 @@ def _ask_for_a_note(page, apps=None):
 def test_the_sidecars_history_tab_shows_how_a_node_the_agent_added_was_made(page):
     _, added = _ask_for_a_note(page)
     ask_button(page).click()
+    page.get_by_role("button", name="Dataflow", exact=True).click()
     page.locator(f".react-flow__node[data-id='{added}']").click()
     expect(page.get_by_role("button", name="How was this made?")).to_have_count(0)
     page.locator(".fd-sidecar").get_by_role("tab", name="History").click()
@@ -197,6 +204,7 @@ def _left_edges_match(*locators):
 def test_the_caption_lines_up_with_the_request_in_the_history_tab(page, width):
     _, added = _ask_for_a_note(page)
     ask_button(page).click()
+    page.get_by_role("button", name="Dataflow", exact=True).click()
     page.locator(f".react-flow__node[data-id='{added}']").click()
     page.locator(".fd-sidecar").get_by_role("tab", name="History").click()
     page.set_viewport_size({"width": width, "height": 900})
@@ -226,3 +234,192 @@ def test_the_title_lines_up_with_the_request_in_the_side_sheet(page, width):
     content = sheet.locator(".span-view .sv-question")
     expect(content).to_be_visible()
     wait_until(lambda: _left_edges_match(caption, title, content), page, timeout=5000)
+
+
+def _report_run_state():
+    return RunState.from_events(
+        [
+            ev.RunStarted(run_id="r1", input="How much does the plant make?", timestamp=0),
+            ev.ToolCallStart(tool_call_id="c1", tool_name="add_node", run_id="r1", timestamp=1),
+            ev.ToolCallResult(tool_call_id="c1", content="ok", run_id="r1", timestamp=2),
+            ev.RunFinished(run_id="r1", timestamp=3),
+        ]
+    )
+
+
+def _report_editor():
+    from panel_flowdash import FlowDash
+
+    editor = FlowDash({}, notifications=False, editable=False)
+    editor.import_dashboard(REPORT_DOC + REPORT_BLOCK)
+    editor.agent_state = _report_run_state()
+    return editor
+
+
+def _serve_provenance_app(page, kind=REPORT_KIND):
+    from panel_flowdash.auth import resolve_identity
+
+    source = _report_editor()
+    store = MemoryAssetStore()
+    model = source.to_model()
+    model.kind = kind
+    model.user_id = resolve_identity().user
+    store.save_asset(model)
+    source.dispose()
+
+    apps = []
+    page.set_viewport_size({"width": 1280, "height": 900})
+    _serve_app(page, store, f"/asset/{model.asset_id}", apps, include_builtin_components=True)
+    shown = page.locator(".flowdash-report") if kind == REPORT_KIND else page
+    expect(shown.get_by_text("40 MW")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    editor = apps[0]._editor
+    in_session(page, editor, lambda: setattr(editor, "agent_state", _report_run_state()))
+    return editor
+
+
+def test_how_was_this_made_opens_the_sheet_in_report_view(page):
+    _serve_provenance_app(page)
+    report = page.locator(".flowdash-report")
+
+    # Click "How was this made?" under "Answered by the assistant".
+    report.locator(".fd-report-how-made").click()
+
+    paper = page.locator(".flowdash-inspect-sheet .MuiDrawer-paper")
+    expect(paper).to_be_visible(timeout=8000)
+    expect(paper.get_by_text("How this was made", exact=True)).to_be_visible()
+    expect(paper.locator(".sv-question")).to_have_text("How much does the plant make?")
+    expect(page.locator(".fd-ask-row.flowdash-inspecting")).to_have_count(1)
+
+    # Entering Report edit mode while the sheet is open keeps it visible.
+    page.get_by_role("button", name="Edit", exact=True).click()
+    expect(report.locator(".fd-report-block-turn").first).to_be_visible(
+        timeout=DASHBOARD_LOAD_TIMEOUT
+    )
+    expect(paper).to_be_visible(timeout=8000)
+    expect(paper.locator(".sv-question")).to_have_text("How much does the plant make?")
+    expect(page.locator(".fd-ask-row.flowdash-inspecting")).to_have_count(1)
+
+    paper.get_by_role("button", name="Close inspector").click()
+    expect(paper).to_be_hidden(timeout=8000)
+    expect(page.locator(".flowdash-inspecting")).to_have_count(0)
+
+    # In Report edit mode, both modal dialogs (Settings) and the inspect sheet work, and
+    # switching to Dataflow hands the open sheet over to the sidecar's History tab.
+    page.get_by_role("button", name="Settings", exact=True).click()
+    settings = page.get_by_role("dialog")
+    expect(settings.get_by_text("Dashboard settings")).to_be_visible(timeout=8000)
+    settings.get_by_role("button", name="Close").first.click()
+    expect(settings).to_be_hidden(timeout=8000)
+
+    report.locator(".fd-report-how-made").click()
+    expect(paper).to_be_visible(timeout=8000)
+    expect(paper.locator(".sv-question")).to_have_text("How much does the plant make?")
+    expect(page.locator(".fd-ask-row.flowdash-inspecting")).to_have_count(1)
+
+    page.get_by_role("button", name="Dataflow", exact=True).click()
+    expect(paper).to_be_hidden(timeout=DASHBOARD_LOAD_TIMEOUT)
+    expect(page.locator(".flowdash-inspecting")).to_have_count(0)
+    sidecar = page.locator(".fd-sidecar")
+    expect(sidecar.get_by_role("tab", name="History", selected=True)).to_be_visible(timeout=8000)
+    expect(sidecar.locator(".sv-question")).to_have_text("How much does the plant make?")
+
+
+def test_editing_from_explore_hands_the_open_sheet_to_the_history_tab(page):
+    editor = _serve_provenance_app(page, kind=DASHBOARD_KIND)
+    in_session(page, editor, lambda: setattr(editor, "surface", "explore"))
+    expect(page.locator(".flowdash-explore")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    in_session(page, editor, lambda: editor.show_how_made("output"))
+    paper = page.locator(".flowdash-inspect-sheet .MuiDrawer-paper")
+    expect(paper.locator(".sv-question")).to_have_text("How much does the plant make?")
+
+    # Edit leaves Explore for the workspace, whose sidecar takes over what the sheet showed.
+    page.get_by_role("button", name="Edit", exact=True).click()
+    expect(page.get_by_role("button", name="Done", exact=True).filter(visible=True)).to_be_visible(
+        timeout=DASHBOARD_LOAD_TIMEOUT
+    )
+    expect(paper).to_be_hidden(timeout=8000)
+    expect(page.locator(".flowdash-inspecting")).to_have_count(0)
+    sidecar = page.locator(".fd-sidecar")
+    expect(sidecar.get_by_role("tab", name="History", selected=True)).to_be_visible(timeout=8000)
+    expect(sidecar.locator(".sv-question")).to_have_text("How much does the plant make?")
+
+
+def test_editing_a_report_from_explore_keeps_the_open_sheet(page):
+    editor = _serve_provenance_app(page)
+    in_session(page, editor, lambda: setattr(editor, "surface", "explore"))
+    expect(page.locator(".flowdash-explore")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    in_session(page, editor, lambda: editor.show_how_made("output"))
+    paper = page.locator(".flowdash-inspect-sheet .MuiDrawer-paper")
+    expect(paper.locator(".sv-question")).to_have_text("How much does the plant make?")
+
+    # A report is edited in the Report view, which has no sidecar, so the sheet stays open.
+    page.get_by_role("button", name="Edit", exact=True).click()
+    report = page.locator(".flowdash-report")
+    expect(report.locator(".fd-report-block-turn").first).to_be_visible(
+        timeout=DASHBOARD_LOAD_TIMEOUT
+    )
+    expect(report.get_by_role("button", name="Insert a block at the start")).to_be_visible(
+        timeout=DASHBOARD_LOAD_TIMEOUT
+    )
+    assert editor.surface == "report" and editor.editable
+    expect(paper.locator(".sv-question")).to_have_text("How much does the plant make?")
+    expect(page.locator(".fd-sidecar")).to_be_hidden()
+
+
+def test_turning_provenance_off_removes_the_history_tab_in_place(page):
+    editor = _serve_provenance_app(page, kind=DASHBOARD_KIND)
+    in_session(page, editor, lambda: setattr(editor, "surface", "explore"))
+    expect(page.locator(".flowdash-explore")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    in_session(page, editor, lambda: editor.show_how_made("output"))
+    page.get_by_role("button", name="Edit", exact=True).click()
+    sidecar = page.locator(".fd-sidecar")
+    expect(sidecar.get_by_role("tab", name="History", selected=True)).to_be_visible(timeout=8000)
+    expect(sidecar.locator(".sv-question")).to_have_text("How much does the plant make?")
+
+    in_session(page, editor, lambda: setattr(editor, "provenance", False))
+    expect(sidecar.get_by_role("tab", name="History")).to_have_count(0, timeout=8000)
+    expect(sidecar.get_by_role("tab", name="Settings", selected=True)).to_be_visible()
+    expect(sidecar.locator(".sv-question")).to_have_count(0)
+
+    in_session(page, editor, lambda: setattr(editor, "provenance", True))
+    history = sidecar.get_by_role("tab", name="History")
+    expect(history).to_be_visible(timeout=8000)
+    expect(sidecar.get_by_role("tab", name="Settings", selected=True)).to_be_visible()
+    history.click()
+    expect(sidecar.locator(".sv-question")).to_have_text("How much does the plant make?")
+
+
+def test_how_was_this_made_works_from_explore_and_dashboard_surfaces(page):
+    editor = _report_editor()
+    page.set_viewport_size({"width": 1280, "height": 900})
+    serve_component(page, editor)
+
+    paper = page.locator(".flowdash-inspect-sheet .MuiDrawer-paper")
+
+    # Dashboard surface via the tile menu.
+    tile = page.locator(".flowdash-tile").last
+    tile.hover()
+    tile.get_by_role("button", name=re.compile("^More for")).click()
+    page.get_by_role("menuitem", name="How was this made?").click()
+    expect(paper).to_be_visible(timeout=8000)
+    expect(paper.locator(".sv-question")).to_have_text("How much does the plant make?")
+    paper.get_by_role("button", name="Close inspector").click()
+    expect(paper).to_be_hidden(timeout=8000)
+
+    # Explore surface: the sheet and Explore's trace dialog are both hosted and open cleanly.
+    in_session(page, editor, lambda: setattr(editor, "surface", "explore"))
+    expect(page.locator(".flowdash-explore")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+
+    in_session(page, editor, lambda: editor.show_how_made("output"))
+    expect(paper).to_be_visible(timeout=8000)
+    expect(paper.get_by_text("How this was made", exact=True)).to_be_visible()
+    expect(paper.locator(".sv-question")).to_have_text("How much does the plant make?")
+    expect(page.locator(".fd-ask-row.flowdash-inspecting")).to_have_count(1)
+
+    paper.get_by_role("button", name="Close inspector").click()
+    expect(paper).to_be_hidden(timeout=8000)
+    expect(page.locator(".flowdash-inspecting")).to_have_count(0)
+
+    in_session(page, editor, lambda: editor.explore_feed._open_trace("r1"))
+    trace = page.locator(".fd-answer-trace")
+    expect(trace.get_by_text("The trace of this answer")).to_be_visible(timeout=8000)

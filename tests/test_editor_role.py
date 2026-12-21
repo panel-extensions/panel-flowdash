@@ -3,11 +3,8 @@
 import json
 import sqlite3
 
-import panel as pn
-import param
 import pytest
 
-from panel_flowdash import register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import AssetItem, AssetStore, MemoryAssetStore
 from panel_flowdash.auth import Identity, Permission, can_edit, is_authorized
@@ -15,43 +12,21 @@ from panel_flowdash.component_library import normalize_components
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.ui.settings_dialog import ShareEntry
+from tests._helpers.roles import (
+    ALICE,
+    BOB,
+    BOUNDED,
+    COMPONENTS,
+    DAVE,
+    SOURCE,
+    _app,
+)
+from tests._helpers.stores import all_stores
 
-
-@register(page=False, component=True, title="Source", provides=[{"key": "value", "type": "int"}])
-def source(config):
-    return "source"
-
-
-@register(page=False, component=True, title="Bounded", min_size={"width": 240})
-def bounded(config):
-    return "bounded"
-
-
-SOURCE = "Role/source"
-BOUNDED = "Role/bounded"
-COMPONENTS = {SOURCE: source, BOUNDED: bounded}
-
-ALICE = Identity(user="alice", oauth_user="alice")
-BOB = Identity(user="bob", oauth_user="bob")
 CAROL = Identity(user="carol", oauth_user="carol", groups=frozenset({"analysts"}))
-DAVE = Identity(user="dave", oauth_user="dave")
 ADMIN = Identity(user="root", oauth_user="root", groups=frozenset({"admins"}))
 
 EDITORS = Permission.from_spec(allow_edit_users=["bob"], allow_edit_groups=["analysts"])
-
-
-class FakeLocation(param.Parameterized):
-    pathname = param.String(default="/")
-    search = param.String(default="")
-
-
-@pytest.fixture(params=["sqlite", "memory", "json"])
-def store(request, tmp_path):
-    if request.param == "sqlite":
-        return AssetStore(tmp_path / "test.db")
-    if request.param == "json":
-        return JSONFolderAssetStore(tmp_path / "dashboards")
-    return MemoryAssetStore()
 
 
 class TestPermission:
@@ -94,6 +69,7 @@ class TestPermission:
 
 
 class TestStores:
+    @all_stores
     def test_edit_rules_persist(self, store):
         dashboard = store.create_asset("alice", "Shared")
         assert store.set_permission(dashboard.asset_id, EDITORS)
@@ -101,6 +77,7 @@ class TestStores:
         (listed,) = store.list_accessible(BOB)
         assert listed.permission == EDITORS
 
+    @all_stores
     def test_save_keeps_edit_rules(self, store):
         dashboard = store.create_asset("alice", "Shared")
         dashboard.permission = EDITORS
@@ -146,29 +123,6 @@ class TestStores:
         model = store._load_any(dashboard.asset_id)
         store.close()
         assert model.permission == Permission.from_spec(allow_users=["dave"])
-
-
-@pytest.fixture
-def location():
-    previous = pn.state._location
-    pn.state._location = FakeLocation()
-    try:
-        yield pn.state._location
-    finally:
-        pn.state._location = previous
-
-
-def _app(store, identity, **params):
-    app = FlowDashApp(
-        registry=normalize_components(COMPONENTS),
-        store=store,
-        notifications=False,
-        **params,
-    )
-    app._identity = identity
-    app._user_id = identity.user
-    app._editor.user = identity.user
-    return app
 
 
 @pytest.fixture

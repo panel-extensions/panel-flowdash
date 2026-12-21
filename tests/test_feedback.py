@@ -28,8 +28,7 @@ from panel_flowdash.feedback import (
 )
 from panel_flowdash.project import Project
 from panel_flowdash.ui.answer_feedback import AnswerFeedback
-
-from .test_chat_answers_persist import _ask, _open
+from tests._helpers.chat_answers_persist import _ask, _open
 
 
 @pytest.fixture(autouse=True)
@@ -69,6 +68,19 @@ async def test_a_rating_is_stored_on_the_chat_with_what_the_admin_needs(monkeypa
     (logged,) = _feedback_entries(app)
     assert logged["action"] == "rated" and logged["rating"] == "wrong"
     assert logged["person"] == "alice" and logged["asset"] == chat_id
+
+
+async def test_an_answer_card_takes_the_editors_column_labels_unless_the_feed_has_its_own(
+    monkeypatch,
+):
+    app, _, run = await _ask(MemoryAssetStore(), monkeypatch)
+    feed = app._editor.explore_feed
+    exploration = app._agent_session.explorations.exploration()
+    app._editor.column_labels = {"speed": "Wind speed"}.get
+    assert feed._answer_card(exploration, run, "twice").column_labels("speed") == "Wind speed"
+
+    feed.column_labels = {"speed": "Speed (m/s)"}.get
+    assert feed._answer_card(exploration, run, "again").column_labels("speed") == "Speed (m/s)"
 
 
 async def test_rating_again_replaces_it_and_pressing_it_again_takes_it_back(monkeypatch):
@@ -459,7 +471,7 @@ def test_admin_feedback_opens_only_the_admins_own_chats():
     assert row["open"]["action"] == "open"
     navigated = []
     monkey = navigated.append
-    app._navigate_to = lambda path, *args: monkey(path)
+    app._navigate_to = lambda path, *args, **kw: monkey(path)
     section._on_action(row["id"], "open")
     assert navigated == [f"/asset/{mine.asset_id}"]
 

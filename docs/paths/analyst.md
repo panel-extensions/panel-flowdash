@@ -10,11 +10,11 @@ write code or edit a dashboard for any of it. This path walks through the
 
 ## 1. Find your way around
 
-The navigation rail on the left has **Home**, **Browse** with every dashboard
-you may open, and **Pages** for the project's code pages. The breadcrumb in
-the top bar switches between dashboards, and <kbd>Ctrl</kbd>+<kbd>K</kbd>
+The navigation rail on the left has **Home**, **Pages**, **Dashboards**,
+**Reports** and **Components**. Home lists the assets you can open. The
+breadcrumb in the top bar switches between dashboards, and <kbd>Ctrl</kbd>+<kbd>K</kbd>
 (<kbd>⌘</kbd>+<kbd>K</kbd>) searches dashboards and actions from anywhere.
-Open **Fleet Overview** from Browse.
+Open **Fleet Overview** from Home or **Dashboards**.
 
 See [Navigation](../how-to/serve-project.md#navigation) for the rail, the top
 bar and the keyboard shortcuts.
@@ -34,7 +34,7 @@ arrange themselves on smaller screens,
 
 ## 3. Narrow it down
 
-The controls above the tiles, here the commissioning-year range, change what
+The controls above the tiles, here the **Commissioned** year range, change what
 every tile they are wired into shows. Where a dashboard has global filters,
 they sit in the same row and filter every tile whose data has the column.
 On some charts, brushing or clicking selects rows that the other tiles then
@@ -45,7 +45,7 @@ See [Filter Dashboards](../how-to/filter-dashboards.md#global-filters) and
 
 ## 4. Check where a number comes from
 
-**Inspect** on a tile opens a side sheet with each output the tile produces:
+On a tile with output ports, **Inspect** opens a side sheet with each output:
 its type, the first rows of a table, where its inputs come from, and
 Download CSV. A tile made by the assistant also offers **How was this
 made?**, with the request that created it and every step it took. Whether
@@ -56,12 +56,11 @@ See [Inspecting outputs](../how-to/embed-the-editor.md#inspecting-outputs).
 ## 5. Ask about the data
 
 **Ask** in a dashboard's top bar docks the Explore feed beside the dashboard,
-with the questions already asked about it. On a dashboard you may edit, type
-a question ("Which manufacturers built the most turbines in Texas?") and the
-answer arrives as a card with a chart, the data behind it and the query that
-made it. Asking never changes the dashboard; **Add to dashboard** on a card
-does. If you may only view the dashboard, the feed has no question box: ask
-in a chat instead (next step).
+with the questions already asked about it. With a [model configured](index.md) and permission to edit, choose **Explore**
+and ask "Which manufacturers built the most turbines in Texas?". Look for an
+answer card below the question. Asking leaves the dashboard alone. **Add to
+this dashboard** copies the answer into a tile and opens the editor. If you may only view the dashboard, the feed has no question box: ask
+in a chat if the project offers one.
 
 See [Ask and Explore](../how-to/enable-the-agent.md#ask-and-explore) and
 [The agent and its limits](../concepts/agent.md).
@@ -71,12 +70,13 @@ See [Ask and Explore](../how-to/enable-the-agent.md#ask-and-explore) and
 When a project makes Home the Ask page, a question asked there starts a
 **chat**: a private page of questions and answers that you can come back to
 under **Chats**. "What I did" under each answer lists the agent's steps, and
-a failed step says whether it was fixed. A chat's data chips set its scope,
-the data the agent is told to work with.
+a failed step says whether it was fixed. Projects can offer data chips to
+choose which data to ask about.
 
-Wind Energy Explorer doesn't turn this on. To follow this step and the
-next on it, add `home = "explore"` to `examples/wind_energy/__init__.py` and
-serve the project again.
+The wind example has no Ask home page or data chips. To try chats, configure
+a model, add `home = "explore"` to `examples/wind_energy/__init__.py` and
+restart the server. Ask on **Home** to start a chat. A new chat does not
+inherit the open dashboard's data.
 
 See [Ask on the homepage](../how-to/serve-project.md#ask-on-the-homepage),
 [The chat page](../how-to/serve-project.md#the-chat-page) and
@@ -92,9 +92,13 @@ See [From a chat to dashboards and reports](../how-to/serve-project.md#from-a-ch
 
 ## 8. Read the report
 
-The **Dashboard | Report** switch shows a dashboard as a document: headings,
-prose with live numbers, the dashboard's views and the questions asked about
-it. Standalone reports, listed under Reports, read the same way. Reports
+The wind project starts with no reports. To make one, open **Fleet Overview**,
+choose **More actions**, then **Create report from this dashboard**. Confirm
+with **Create report** and click **Done**.
+
+A report reads like a document: headings, prose with live numbers, views
+and the questions asked about them. Reports are listed under Reports, and a
+dashboard that has one links to it from the chip next to its title. Reports
 export as HTML, Markdown, Word, a notebook or PDF, depending on what the
 server has installed.
 

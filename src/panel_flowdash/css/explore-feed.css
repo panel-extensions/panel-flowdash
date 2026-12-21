@@ -1,0 +1,4 @@
+@media (max-width: 599.95px) { :host { max-width: 100vw; } }
+@media (min-width: 600px) and (max-width: 899.95px) {
+  :host { max-width: calc(100vw - 80px); }
+}

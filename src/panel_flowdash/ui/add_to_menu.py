@@ -15,10 +15,8 @@ import panel as pn
 import param
 from panel.viewable import Viewer
 
-from panel_flowdash.asset_store import REPORT_KIND
-from panel_flowdash.ui.compiled import CompiledComponent
-
-_HERE = pathlib.Path(__file__).parent
+from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND
+from panel_flowdash.ui.compiled import DIST_PATH, CompiledComponent
 
 # Recent dashboards and recent reports listed each until a search lists them all.
 RECENT_SHOWN = 3
@@ -67,9 +65,9 @@ class AddToPicker(CompiledComponent):
         default=RECENT_SHOWN, doc="How many items of a group other than New show until a search."
     )
 
-    _bundle = _HERE / "AddToPicker.bundle.js"
+    _bundle = DIST_PATH / "AddToPicker.bundle.js"
 
-    _esm = "add_to_picker.jsx"
+    _esm = pathlib.Path(__file__).with_name("add_to_picker.jsx")
 
     def __init__(self, **params):
         params.setdefault("width", 0)
@@ -118,11 +116,23 @@ class AddToMenu(Viewer):
         """What goes beside the button opening it: the popup anchors to that button."""
         return [self.picker]
 
-    def offer(self, targets: list[AddTarget], new_title: str, phone: bool = False):
-        """Open with *targets*; a new dashboard or report would be titled *new_title*."""
+    def offer(
+        self,
+        targets: list[AddTarget],
+        new_title: str,
+        phone: bool = False,
+        kinds: t.Sequence[str] = (DASHBOARD_KIND, REPORT_KIND),
+    ):
+        """Open with *targets*; a new dashboard or report, of the *kinds* offered, would be titled *new_title*."""
         new = [
-            AddTarget(None, "dashboard", "New dashboard", f"Named “{new_title}”"),
-            AddTarget(None, REPORT_KIND, "New report", "A document with this answer and its text"),
+            target
+            for target in (
+                AddTarget(None, DASHBOARD_KIND, "New dashboard", f"Named “{new_title}”"),
+                AddTarget(
+                    None, REPORT_KIND, "New report", "A document with this answer and its text"
+                ),
+            )
+            if target.kind in kinds
         ]
         self._targets = [*new, *targets]
         items = [

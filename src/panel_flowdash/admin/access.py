@@ -18,24 +18,29 @@ without either prefix, as earlier versions wrote, is a local account.
 
 from __future__ import annotations
 
+import hashlib
 import hmac
-import ipaddress
 import json
 import os
 import secrets
-import socket
+import tempfile
 import threading
+import time
 import typing as t
+from pathlib import Path
 
 import param
-from panel.custom import JSComponent
 
+from panel_flowdash._request import parse_ip, real_request, request_header, socket_peer
 from panel_flowdash.auth import Identity
+from panel_flowdash.ui.compiled import CompiledJSComponent
 
 TOKEN_ENV = "FLOWDASH_ADMIN_TOKEN"
 
 _TOKEN: str | None = None
 _TOKEN_LOCK = threading.Lock()
+# Made when the server process starts, so the workers it forks (``--num-procs``) share it.
+_START = f"{os.getpid()}-{time.time_ns()}"
 
 
 def admin_token() -> str:
@@ -54,9 +59,10 @@ def admin_token() -> str:
 
 def reset_admin_token() -> None:
     """Forget the admin token, so the next `admin_token` makes a new one, as a restart does."""
-    global _TOKEN, _LINK_SHOWN, _USED, _ADDING
+    global _TOKEN, _LINK_SHOWN, _USED, _ADDING, _START
     with _TOKEN_LOCK:
         _TOKEN = None
+        _START = f"{os.getpid()}-{time.time_ns()}"
         _LINK_SHOWN = False
         _USED = False
         _ADDING = False
@@ -114,18 +120,52 @@ def check_token(candidate: t.Any) -> bool:
     if not isinstance(candidate, str) or not candidate:
         return False
     token = admin_token()
-    return hmac.compare_digest(candidate.encode(), token.encode()) and not _USED
+    return (
+        hmac.compare_digest(candidate.encode(), token.encode())
+        and not _USED
+        and not _used_marker(token).exists()
+    )
+
+
+def _server_start() -> str:
+    # A worker forked by ``--num-procs`` may import this module after the fork
+    # (``panel serve app.py``), so its own _START differs from its siblings'.
+    # They all share the parent, which a restart replaces.
+    try:
+        from tornado.process import task_id
+    except ImportError:
+        return _START
+    return _START if task_id() is None else f"ppid-{os.getppid()}"
+
+
+def _used_marker(token: str) -> Path:
+    # The workers of one server share FLOWDASH_ADMIN_TOKEN, so the token is marked
+    # used in a file they all see; a restart starts afresh.
+    digest = hashlib.sha256(f"{_server_start()}\0{token}".encode()).hexdigest()[:32]
+    return Path(tempfile.gettempdir()) / f"flowdash-admin-token-{digest}.used"
 
 
 def consume_token(candidate: t.Any) -> bool:
-    """Use the admin token: True the first time *candidate* is the token, False ever after."""
+    """Use the admin token: True the first time *candidate* is the token, False ever after.
+
+    Once means once for all the workers of a server, not once for each.
+    """
     global _USED
     if not check_token(candidate):
         return False
+    marker = _used_marker(admin_token())
     with _TOKEN_LOCK:
         if _USED:
             return False
         _USED = True
+        try:
+            fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            return False
+        except OSError:
+            # Without a shared temporary directory the token stays once per worker.
+            return True
+        os.close(fd)
     return True
 
 
@@ -226,52 +266,6 @@ def _proxied(headers: t.Mapping[str, t.Any]) -> bool:
     )
 
 
-def _real_request(request: t.Any) -> t.Any:
-    """Return the HTTP request behind Bokeh's request proxy.
-
-    The proxy's headers and cookies come from the session token's payload,
-    which the client can write unless sessions are signed; the request is
-    what the server received.
-    """
-    try:
-        from bokeh.server.contexts import _RequestProxy
-    except ImportError:
-        return request
-    return request._request if isinstance(request, _RequestProxy) else request
-
-
-def _header(headers: t.Mapping[str, t.Any], name: str) -> str | None:
-    for key, value in headers.items():
-        if key.lower() == name.lower():
-            return ",".join(value) if isinstance(value, list) else str(value)
-    return None
-
-
-def _ip(text: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
-    try:
-        address = ipaddress.ip_address(text.strip().strip("[]").split("%")[0])
-    except ValueError:
-        return None
-    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
-        return address.ipv4_mapped
-    return address
-
-
-def socket_peer(request: t.Any) -> str | None:
-    """Return the IP address of the socket that sent *request*, or None if it has none.
-
-    It is the TCP peer as Tornado accepted it, which ``--use-xheaders``
-    does not rewrite; a Unix socket has no IP address.
-    """
-    context = getattr(getattr(request, "connection", None), "context", None)
-    if getattr(context, "address_family", None) not in (socket.AF_INET, socket.AF_INET6):
-        return None
-    address = getattr(context, "address", None)
-    if not address:
-        return None
-    return str(address[0])
-
-
 def client_address(request: t.Any, trusted_proxies: t.Iterable[str] = ()) -> str | None:
     """Return the IP address of the client that sent *request*, or None if unknown.
 
@@ -282,18 +276,18 @@ def client_address(request: t.Any, trusted_proxies: t.Iterable[str] = ()) -> str
     makes its visitors local. Headers are read from the request the server
     received, never from the session token.
     """
-    request = _real_request(request)
+    request = real_request(request)
     peer = socket_peer(request)
     if peer is None:
         return None
-    trusted = {ip for ip in (_ip(p) for p in trusted_proxies) if ip is not None}
+    trusted = {ip for ip in (parse_ip(p) for p in trusted_proxies) if ip is not None}
     headers = getattr(request, "headers", None) or {}
-    peer_ip = _ip(peer)
+    peer_ip = parse_ip(peer)
     if peer_ip is None or peer_ip not in trusted:
         if _proxied(headers):
             return None
         return peer
-    hops = [_ip(hop) for hop in (_header(headers, "X-Forwarded-For") or "").split(",")]
+    hops = [parse_ip(hop) for hop in (request_header(headers, "X-Forwarded-For") or "").split(",")]
     if not hops or any(hop is None for hop in hops):
         return None
     for hop in reversed(hops):
@@ -304,7 +298,7 @@ def client_address(request: t.Any, trusted_proxies: t.Iterable[str] = ()) -> str
 
 def is_loopback(address: str | None) -> bool:
     """Whether *address* is a loopback address, e.g. ``127.0.0.1`` or ``::1``."""
-    ip = _ip(address) if address else None
+    ip = parse_ip(address) if address else None
     return ip is not None and ip.is_loopback
 
 
@@ -371,7 +365,7 @@ def session_is_local(doc: t.Any, trusted_proxies: t.Iterable[str] = ()) -> bool:
     return is_loopback(client_address(request, trusted_proxies))
 
 
-class AdminTokenExchange(JSComponent):
+class AdminTokenExchange(CompiledJSComponent):
     """Hands the admin token in the page's URL fragment to the server.
 
     The fragment is removed from the address bar as soon as it is read, and
@@ -382,5 +376,3 @@ class AdminTokenExchange(JSComponent):
 
     def _log(self, msg: str, *args, level: str = "debug") -> None:
         super()._log(msg, *("<redacted>" for _ in args), level=level)
-
-    _esm = "access_admin_token_exchange.js"

@@ -10,7 +10,7 @@ view, and saved to the project file `flowdash.yaml`. This path sets up the
 
 ## 1. Serve the project and claim it
 
-`flowdash serve examples/wind_energy` starts the server. While a project has
+Start the [example server](index.md) if it is not already running. While a project has
 no admin, it prints a one-time link; open it in a browser on the same
 machine and you become the project's admin, recorded in `general.admins`.
 **Admin** then appears at the bottom of the rail.
@@ -30,11 +30,12 @@ See [Two ways of working](../how-to/serve-project.md#two-ways-of-working) and
 
 ## 3. Walk through the setup wizard
 
-The first admin lands in the setup wizard: Data (the served data folder, or
+In a new project the first admin lands in the setup wizard. After **Welcome**
+come Data (the served data folder, or
 the sources an extension such as Lumen adds), AI (a provider, its key and a
 model), Theme, People, and Review, which shows the lines it will write to
 `flowdash.yaml` before anything is saved. Every step can be skipped and run
-again later from Admin, General.
+again later from **Admin** > **General** > **Setup wizard**.
 
 See [The setup wizard](../how-to/serve-project.md#the-setup-wizard) and the
 [Project File reference](../reference/project-file.md#built-in-sections).
@@ -53,12 +54,15 @@ See [Project File](../reference/project-file.md#built-in-sections),
 
 ## 5. Set up users and groups
 
-Groups come from the sign-in provider's claims, from `user_groups` in the
+With sign-in enabled, open **Admin** > **Users** to [invite people](../how-to/sign-in-and-invite.md#invite-people),
+assign groups and revoke access. Groups can also come from the sign-in
+provider's claims, from `user_groups` in the
 project's `__init__.py`, from `people` in the `permissions` section and from
 an optional callback. `admin_groups` names the groups that administer every
 dashboard; `assistant_groups` names who gets the assistant.
 
-See [Project-level configuration](../how-to/manage-permissions.md#project-level-configuration)
+See [Project-level configuration](../how-to/manage-permissions.md#project-level-configuration),
+[Use Your Identity Provider's Groups](../how-to/identity-provider-groups.md)
 and [Permissions and groups](../concepts/permissions.md).
 
 ## 6. Choose a default and restrict what needs it
@@ -75,9 +79,9 @@ See [Choosing a default policy](../how-to/manage-permissions.md#choosing-a-defau
 
 ## 7. Understand sharing
 
-Each dashboard and report has an owner, who shares it with people and groups
-as *Can view* or *Can edit*, or blocks them. Only its owner and admins
-rename, delete or reshare it. Chats are never shared: an answer reaches
+An owner can share a dashboard or report with people and groups as
+*Can view* or *Can edit*, or block them. Only the owner and members of
+`admin_groups` can rename, delete or reshare it. Chats are never shared: an answer reaches
 other people only when someone copies it onto a dashboard or report.
 
 See [Restricting dashboards](../how-to/manage-permissions.md#restricting-dashboards)

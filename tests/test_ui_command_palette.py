@@ -1,59 +1,28 @@
 """Tests for the command palette's items and the actions it and the shortcuts run."""
 
 import dataclasses
-import sys
 from types import SimpleNamespace
 
 import panel as pn
 import pytest
+from panel.util import edit_readonly
 
-from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, LAUNCHER_ROUTE, FlowDashApp
+from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, FlowDashApp
 from panel_flowdash.asset_store import AssetStore
 from panel_flowdash.ui.command_palette import (
     PALETTE_SHORTCUT,
     PLACEHOLDER,
     RAIL_SHORTCUT,
     SHORTCUTS,
-    CommandPalette,
     CommandPaletteController,
 )
+from panel_flowdash.ui.home import HOME_BROWSE_URL
 from panel_flowdash.ui.status_bar import select_on_canvas
-from tests.test_navigation import FakeLocation, _create_project
+from tests._helpers.command_palette import _open
+from tests._helpers.projects import project_package
 
 SELECTOR = "Analytics/selector"
 CHART = "Analytics/chart"
-
-
-@pytest.fixture
-async def app(tmp_path):
-    _create_project(tmp_path)
-    sys.path.insert(0, str(tmp_path))
-    previous = pn.state._location
-    pn.state._location = FakeLocation()
-    # Toggling a page's theme sets the global one, which the next page starts from.
-    theme = pn.config.theme
-    try:
-        store = AssetStore(tmp_path / "test.db")
-        instance = FlowDashApp(project_dir=tmp_path, store=store, notifications=False)
-        await instance._ensure_components_loaded()
-        yield instance
-    finally:
-        pn.config.theme = theme
-        pn.state._location = previous
-        sys.path.remove(str(tmp_path))
-
-
-def _open(app, title="Plant", edit=False, components=()):
-    model = app.store.create_asset(app._user_id, title)
-    pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
-    app._load_dashboard_sync(model.asset_id, edit=True)
-    for component_id in components:
-        app._editor.add_component(component_id)
-    if components:
-        app._editor.save()
-    if not edit:
-        app._show_view_mode()
-    return model
 
 
 def _ids(controller, group=None):
@@ -69,23 +38,33 @@ def _item(controller, item_id):
     return next(i for i in controller.items() if i["id"] == item_id)
 
 
+def _shortcut_labels(controller):
+    return [s["label"] for s in controller.palette.shortcuts]
+
+
+# Refresh is only listed on a dashboard that offers it.
+NO_REFRESH = [s for s in SHORTCUTS if s["label"] != "Refresh"]
+
+
 class TestPlacement:
     async def test_fills_the_shell_search_slot(self, app):
         palette = app._command_palette.palette
-        assert isinstance(palette, CommandPalette)
+        assert isinstance(palette, pn.ui.CommandPalette)
         assert app._shell.search_slot.objects == [palette]
         assert palette.placeholder == PLACEHOLDER == "Search dashboards, components and actions"
-        assert [s for s in palette.shortcuts if s is not RAIL_SHORTCUT] == SHORTCUTS
+        assert [
+            {k: v for k, v in s.items() if k != "id"}
+            for s in palette.shortcuts
+            if s is not RAIL_SHORTCUT
+        ] == NO_REFRESH
 
     async def test_needs_the_shell(self, tmp_path):
-        _create_project(tmp_path)
-        sys.path.insert(0, str(tmp_path))
-        try:
+        with project_package(tmp_path) as (project_dir, package):
             store = AssetStore(tmp_path / "test.db")
-            app = FlowDashApp(project_dir=tmp_path, store=store, nav_variant="left")
+            app = FlowDashApp(
+                project_dir=project_dir, package=package, store=store, nav_variant="left"
+            )
             assert app._command_palette is None
-        finally:
-            sys.path.remove(str(tmp_path))
 
 
 class TestItems:
@@ -96,12 +75,12 @@ class TestItems:
             f"dashboard:{d.asset_id}" for d in app.store.list_accessible(app._identity)
         ]
         depot = controller.items()[0]
-        assert (depot["title"], depot["subtitle"]) == ("Depot", "Owned by you")
+        assert (depot["label"], depot["description"]) == ("Depot", "Owned by you")
         components = _ids(controller, "Components")
         assert {f"component:{SELECTOR}", f"component:{CHART}", "component:Widgets/Slider"} <= set(
             components
         )
-        assert _ids(controller, "Actions") == ["action:theme", "action:home"]
+        assert _ids(controller, "Actions") == ["action:theme", "action:dashboards", "action:home"]
         assert not _ids(controller, "On this dashboard")
 
     async def test_groups_come_in_order(self, app):
@@ -116,13 +95,14 @@ class TestItems:
         model = _open(app)
         controller = app._command_palette
         current = _item(controller, f"dashboard:{model.asset_id}")
-        assert current["subtitle"] == "Current dashboard"
+        assert current["description"] == "Current dashboard"
         assert _ids(controller, "Actions") == [
-            "action:refresh",
             "action:edit",
             "action:fullscreen",
             "action:settings",
+            "action:create_report",
             "action:theme",
+            "action:dashboards",
             "action:home",
         ]
         assert _item(controller, f"component:{SELECTOR}")["hint"] == "View"
@@ -138,12 +118,14 @@ class TestItems:
             "action:palette",
             "action:view",
             "action:settings",
+            "action:create_report",
             "action:theme",
+            "action:dashboards",
             "action:home",
         ]
         component = _item(controller, f"component:{SELECTOR}")
-        assert (component["hint"], component["subtitle"]) == ("Add", "Add to this dashboard")
-        assert _item(controller, "action:save")["keys"] == ["Mod", "S"]
+        assert (component["hint"], component["description"]) == ("Add", "Add to this dashboard")
+        assert _item(controller, "action:save")["shortcut"] == ["Mod", "S"]
 
     async def test_arrange_actions_with_components_to_arrange(self, app):
         _open(app, edit=True, components=[SELECTOR, CHART])
@@ -172,18 +154,19 @@ class TestItems:
     async def test_save_says_whether_there_are_changes(self, app):
         _open(app, edit=True)
         controller = app._command_palette
-        assert _item(controller, "action:save")["subtitle"] == "No unsaved changes"
+        assert _item(controller, "action:save")["description"] == "No unsaved changes"
         app._editor.add_component(SELECTOR)
-        assert _item(controller, "action:save")["subtitle"] == "Unsaved changes"
+        assert _item(controller, "action:save")["description"] == "Unsaved changes"
 
     async def test_read_only_dashboard(self, app):
         _open(app)
         app._dashboard_rights = lambda _dashboard: (False, False)
         app._editor.read_only = True
         assert _ids(app._command_palette, "Actions") == [
-            "action:refresh",
             "action:fullscreen",
+            "action:create_report",
             "action:theme",
+            "action:dashboards",
             "action:home",
         ]
 
@@ -196,9 +179,9 @@ class TestItems:
     async def test_theme_action_names_the_other_theme(self, app):
         controller = app._command_palette
         app._page.dark_theme = False
-        assert _item(controller, "action:theme")["title"] == "Switch to dark theme"
+        assert _item(controller, "action:theme")["label"] == "Switch to dark theme"
         app._page.dark_theme = True
-        assert _item(controller, "action:theme")["title"] == "Switch to light theme"
+        assert _item(controller, "action:theme")["label"] == "Switch to light theme"
 
     async def test_inspect_for_tiles_with_outputs(self, app):
         _open(app, components=[SELECTOR, CHART])
@@ -209,7 +192,7 @@ class TestItems:
         # Framed tiles also offer Expand; this test is about Inspect only.
         items = [i for i in app._command_palette.items() if i["id"].startswith("inspect:")]
         assert [i["id"] for i in items] == [f"inspect:{selector['instance_id']}"]
-        assert items[0]["title"] == "Inspect selector"
+        assert items[0]["label"] == "Inspect selector"
 
     async def test_expand_when_the_tile_offers_it(self, app):
         _open(app, components=[CHART])
@@ -247,14 +230,14 @@ class TestItems:
             raise RuntimeError("store down")
 
         monkeypatch.setattr(app.store, "list_accessible", fail)
-        assert _ids(app._command_palette) == ["action:theme", "action:home"]
+        assert _ids(app._command_palette) == ["action:theme", "action:dashboards", "action:home"]
 
 
 class TestRun:
     @pytest.fixture
     def navigations(self, app):
         calls = []
-        app._request_navigation = lambda path, search="": calls.append(path)
+        app._request_navigation = lambda path, search="", **kw: calls.append(f"{path}{search}")
         return calls
 
     async def test_dashboard_navigates(self, app, navigations):
@@ -299,7 +282,7 @@ class TestRun:
 
     def _preset_ids(self, app):
         return {
-            item["title"]: item["id"]
+            item["label"]: item["id"]
             for item in app._command_palette.items()
             if item["id"].startswith("preset:")
         }
@@ -309,7 +292,7 @@ class TestRun:
         assert not self._preset_ids(app)
         _open(app, title="Depot", edit=True)
         item = _item(app._command_palette, self._preset_ids(app)["Initech selector"])
-        assert item["subtitle"] == "Company Initech"
+        assert item["description"] == "Company Initech"
         assert item["hint"] == "Add"
         assert "firm" in item["keywords"]
 
@@ -336,8 +319,8 @@ class TestRun:
 
     async def test_listing_and_adding_ask_the_hook_once_per_context(self, app, presets):
         _open(app, edit=True)
-        app._editor.context = {"companies": ["ACME"]}
         presets.clear()
+        app._editor.context = {"companies": ["ACME"]}
         for _ in range(3):
             app._command_palette.items()
         app._command_palette.run(self._preset_ids(app)["ACME selector"])
@@ -355,18 +338,29 @@ class TestRun:
         assert not app._editor._tile_items
         assert not navigations
 
-    async def test_home(self, app, navigations):
+    async def test_dashboards_action_opens_dashboards_page(self, app, navigations):
         _open(app)
-        app._command_palette.run("action:home")
-        assert navigations == ["/"]
+        item = _item(app._command_palette, "action:dashboards")
+        assert (item["label"], item["description"], item["icon"]) == (
+            "Dashboards",
+            "All dashboards",
+            "space_dashboard",
+        )
+        app._command_palette.run("action:dashboards")
+        assert navigations == ["/dashboards"]
 
-    async def test_all_dashboards_opens_the_launcher_route_with_a_home_dashboard(
-        self, app, navigations
-    ):
+    async def test_browse_action_opens_home_browse(self, app, navigations):
+        _open(app)
+        item = _item(app._command_palette, "action:home")
+        assert item["label"] == "Browse"
+        app._command_palette.run("action:home")
+        assert navigations == [HOME_BROWSE_URL]
+
+    async def test_browse_opens_the_launcher_route_with_a_home_dashboard(self, app, navigations):
         _open(app)
         app.home_dashboard = "Plant"
         app._command_palette.run("action:home")
-        assert navigations == [LAUNCHER_ROUTE]
+        assert navigations == [HOME_BROWSE_URL]
 
     async def test_edit_and_back_to_view(self, app):
         _open(app)
@@ -399,9 +393,61 @@ class TestRun:
 
     async def test_refresh(self, app):
         _open(app)
+        app._editor.settings.refresh_enabled = True
         refreshed = []
         app._editor.param.watch(lambda _event: refreshed.append(1), "refresh")
         app._command_palette.run("action:refresh")
+        assert refreshed == [1]
+
+    async def test_refresh_follows_the_dashboard_setting_in_view_mode(self, app):
+        _open(app)
+        controller, editor = app._command_palette, app._editor
+        refreshed = []
+        editor.param.watch(lambda _event: refreshed.append(1), "refresh")
+        assert "action:refresh" not in _ids(controller)
+        assert "Refresh" not in _shortcut_labels(controller)
+        controller.run("action:refresh")
+        controller.run("shortcut:refresh")
+        assert refreshed == []
+        editor.settings.refresh_enabled = True
+        assert _ids(controller, "Actions")[0] == "action:refresh"
+        refresh = next(s for s in controller.palette.shortcuts if s["label"] == "Refresh")
+        assert (refresh["id"], refresh["keys"]) == ("refresh", ["R"])
+        controller.run("shortcut:refresh")
+        assert refreshed == [1]
+
+    async def test_refresh_is_always_offered_while_editing(self, app):
+        _open(app, edit=True)
+        controller = app._command_palette
+        assert not app._editor.settings.refresh_enabled
+        assert _ids(controller, "Actions")[0] == "action:refresh"
+        assert "Refresh" in _shortcut_labels(controller)
+
+    async def test_refresh_description_follows_settings_with_a_dirty_canvas(self, app):
+        _open(app, edit=True, components=[SELECTOR])
+        controller, editor = app._command_palette, app._editor
+        editor.settings.param.update(refresh_enabled=True, refresh_period=300)
+        editor.add_component(SELECTOR)
+        assert editor.dirty
+        assert "auto-refresh every 5 min" in _item(controller, "action:refresh")["description"]
+        editor.settings.refresh_enabled = False
+        assert "auto-refresh" not in _item(controller, "action:refresh")["description"]
+        editor.settings.refresh_enabled = True
+        assert "auto-refresh every 5 min" in _item(controller, "action:refresh")["description"]
+
+    async def test_refresh_needs_edit_access_while_editing(self, app):
+        """A refused save leaves `editable` on but sets `read_only`."""
+        _open(app, edit=True)
+        controller, editor = app._command_palette, app._editor
+        refreshed = []
+        editor.param.watch(lambda _event: refreshed.append(1), "refresh")
+        editor.read_only = True
+        assert "action:refresh" not in _ids(controller)
+        assert "Refresh" not in _shortcut_labels(controller)
+        controller.run("shortcut:refresh")
+        assert refreshed == []
+        editor.settings.refresh_enabled = True
+        controller.run("shortcut:refresh")
         assert refreshed == [1]
 
     async def test_theme(self, app):
@@ -438,7 +484,7 @@ class TestCanvasViewCommands:
         app._editor.mode = "dashboard"
         assert "action:previews" not in _ids(controller)
         assert "action:collapse_all" not in _ids(controller)
-        app._editor.mode = "split"
+        app._editor.param.update(mode="dashboard", split=True)
         assert "action:collapse_all" in _ids(controller)
 
     async def test_collapse_all_needs_nodes(self, app):
@@ -455,12 +501,12 @@ class TestCanvasViewCommands:
         toggle = editor._status_bar.preview_toggle
         shown = toggle.value
         item = _item(controller, "action:previews")
-        assert item["title"] == ("Hide node previews" if shown else "Show node previews")
-        assert item["keys"] == ["P"]
+        assert item["label"] == ("Hide node previews" if shown else "Show node previews")
+        assert item["shortcut"] == ["P"]
         controller.run("action:previews")
         assert toggle.value is not shown
         assert all(card.show_preview is not shown for card in editor._node_cards().values())
-        assert _item(controller, "action:previews")["title"] == (
+        assert _item(controller, "action:previews")["label"] == (
             "Show node previews" if shown else "Hide node previews"
         )
         assert not editor.dirty
@@ -470,26 +516,26 @@ class TestCanvasViewCommands:
         controller, editor = app._command_palette, app._editor
         cards = editor._node_cards().values()
         item = _item(controller, "action:collapse_all")
-        assert (item["title"], item["keys"]) == ("Collapse all nodes", ["C"])
+        assert (item["label"], item["shortcut"]) == ("Collapse all nodes", ["C"])
         controller.run("action:collapse_all")
         assert all(card.collapsed for card in cards)
         assert editor._status_bar.collapse_toggle.value
-        assert _item(controller, "action:collapse_all")["title"] == "Expand all nodes"
+        assert _item(controller, "action:collapse_all")["label"] == "Expand all nodes"
         controller.run("action:collapse_all")
         assert not any(card.collapsed for card in cards)
-        assert _item(controller, "action:collapse_all")["title"] == "Collapse all nodes"
+        assert _item(controller, "action:collapse_all")["label"] == "Collapse all nodes"
 
     async def test_palette_fold_follows_and_drives_the_palette(self, app):
         _open(app, edit=True, components=[SELECTOR])
         controller, editor = app._command_palette, app._editor
         drawer = editor._palette_drawer
         item = _item(controller, "action:palette")
-        assert item["title"] == "Hide components"
-        assert "keys" not in item
+        assert item["label"] == "Hide components"
+        assert "shortcut" not in item
         controller.run("action:palette")
         assert not drawer.open
         item = _item(controller, "action:palette")
-        assert (item["title"], item["keys"]) == ("Show components", ["/"])
+        assert (item["label"], item["shortcut"]) == ("Show components", ["/"])
         controller.run("action:palette")
         assert drawer.open
         assert drawer.bridge.focus_target == "search"
@@ -574,7 +620,8 @@ class TestShortcuts:
         assert not editor.editable
 
     async def test_shortcuts_need_a_dashboard(self, app):
-        app._show_edit_mode()
+        # The app keeps a session without a dashboard read-only, so edit mode is entered directly.
+        app._editor.editable = True
         app._command_palette.run("shortcut:view")
         app._command_palette.run("shortcut:save")
         assert app._editor.editable
@@ -589,7 +636,7 @@ class TestRailCommand:
     async def test_collapses_and_shows_the_rail(self, app):
         controller = app._command_palette
         item = _item(controller, "action:rail")
-        assert (item["title"], item["icon"], item["keys"]) == (
+        assert (item["label"], item["icon"], item["shortcut"]) == (
             "Collapse navigation",
             "keyboard_double_arrow_left",
             ["Mod", "\\"],
@@ -597,7 +644,7 @@ class TestRailCommand:
         controller.run("action:rail")
         assert app._page.rail_open is False
         item = _item(controller, "action:rail")
-        assert (item["title"], item["icon"]) == ("Show navigation", "keyboard_double_arrow_right")
+        assert (item["label"], item["icon"]) == ("Show navigation", "keyboard_double_arrow_right")
         controller.run("action:rail")
         assert app._page.rail_open is True
 
@@ -611,12 +658,13 @@ class TestRailCommand:
         controller = app._command_palette
         actions = [i["id"] for i in controller.items() if i["group"] == "Actions"]
         assert actions == [
-            "action:refresh",
             "action:edit",
             "action:fullscreen",
             "action:settings",
+            "action:create_report",
             "action:rail",
             "action:theme",
+            "action:dashboards",
             "action:home",
         ]
 
@@ -632,13 +680,17 @@ class TestRailCommand:
     async def test_not_offered_on_narrow_screens(self, app):
         # The rail lives in the drawer there and the page ignores rail_open.
         controller = app._command_palette
-        app._shell._viewport.narrow = True
+        with edit_readonly(app._page):
+            app._page.breakpoint = "xs"
         assert "action:rail" not in [i["id"] for i in controller.items()]
-        assert controller.palette.shortcuts == SHORTCUTS
+        assert [
+            {k: v for k, v in s.items() if k != "id"} for s in controller.palette.shortcuts
+        ] == NO_REFRESH
         controller.run("action:rail")
         assert app._page.rail_open is True
 
-        app._shell._viewport.narrow = False
+        with edit_readonly(app._page):
+            app._page.breakpoint = "md"
         assert "action:rail" in [i["id"] for i in controller.items()]
         assert RAIL_SHORTCUT in controller.palette.shortcuts
 
@@ -650,19 +702,28 @@ class TestMessages:
         palette._handle_msg({"type": "open"})
         assert palette.items == app._command_palette.items()
 
-    async def test_run_and_shortcut(self):
+    async def test_click_and_shortcut(self):
         commands = []
-        palette = CommandPalette(on_command=commands.append)
-        palette._handle_msg({"type": "run", "id": "action:home"})
-        palette._handle_msg({"type": "shortcut", "name": "save"})
-        palette._handle_msg({"type": "run", "id": 3})
+        palette = pn.ui.CommandPalette(
+            items=[{"id": "action:home", "label": "All dashboards"}],
+            shortcuts=[{"id": "save", "label": "Save", "keys": ["Mod", "S"]}],
+            on_click=lambda item: commands.append(item["id"]),
+            on_shortcut=lambda entry: commands.append(f"shortcut:{entry['id']}"),
+        )
+        palette._handle_msg(
+            {"type": "select", "index": 0, "id": "action:home", "label": "All dashboards"}
+        )
+        palette._handle_msg({"type": "shortcut", "id": "save"})
+        palette._handle_msg(
+            {"type": "select", "index": 99, "id": "action:home", "label": "All dashboards"}
+        )
         palette._handle_msg("open")
         assert commands == ["action:home", "shortcut:save"]
 
     async def test_without_handlers(self):
-        palette = CommandPalette()
+        palette = pn.ui.CommandPalette()
         palette._handle_msg({"type": "open"})
-        palette._handle_msg({"type": "run", "id": "action:home"})
+        palette._handle_msg({"type": "select", "index": 0, "id": "action:home", "label": "Home"})
         assert palette.items == []
 
     async def test_controller_without_shell(self, app):

@@ -1,0 +1,9 @@
+/* The remove button sits on the filter's top-right corner, so it reads as the filter's own. */
+:host {
+  position: absolute;
+  right: 0;
+  top: -5px;
+  z-index: 2;
+  background: var(--mui-palette-background-default, #fff);
+  border-radius: 50%;
+}

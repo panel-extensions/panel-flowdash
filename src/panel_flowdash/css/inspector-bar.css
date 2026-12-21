@@ -1,0 +1,20 @@
+.fd-inspector-heading, .fd-inspector-summary { min-width: 0; }
+:host(.fd-stacked) .fd-inspector-heading { flex: 1 1 0; margin-block: var(--fd-space-3, 8px); }
+:host(.fd-stacked) .fd-inspector-status-text { flex: 0 0 100%; order: 1; }
+:host(.fd-stacked) .fd-inspector-summary { flex: 0 0 100%; order: 2; margin-bottom: 4px; }
+:host(.fd-stacked) .fd-inspector-provenance { flex: 0 0 100%; order: 3; }
+:host(.fd-inline) .fd-inspector-heading { width: fit-content !important; flex: 0 1 auto; max-width: 30%; }
+:host(.fd-inline) .fd-inspector-summary {
+  flex: 0 1 25%;
+  margin-left: 4px;
+  padding-left: 8px;
+  border-left: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
+}
+:host(.fd-inline) .fd-inspector-summary.fd-empty:not(:focus-within) {
+  flex-basis: 0;
+  padding: 0;
+  border: none;
+  overflow: hidden;
+}
+:host(.fd-inline) .fd-inspector-provenance,
+:host(.fd-inline) .fd-inspector-status-text { flex: 0 1 auto; max-width: 15%; }

@@ -1,0 +1,26 @@
+/* TileGrid remeasures on resize. Late content must grow the view rather than
+   overflow a view fixed at the tile height. */
+.muuri-grid-item[data-content-height] > div:not(.muuri-handle) > * {
+  height: auto !important;
+  min-height: 100% !important;
+}
+
+/* Align the outer cards with the report's reading column. */
+:host(.fd-report-kpis) .muuri-grid {
+  width: calc(100% + 2 * var(--tile-gap));
+  margin-inline: calc(-1 * var(--tile-gap));
+}
+
+/* These frames fill their cells even when TileGrid measures their contents. */
+.muuri-grid-item :is(.flowdash-tile, .fd-report-cell) {
+  width: 100% !important;
+  min-width: 0 !important;
+}
+
+/* Inline-size containment hides the contents from TileGrid's max-content measurement. */
+.muuri-grid-item[style*="max-content"] {
+  --fd-kpi-container: normal;
+}
+.muuri-grid-item[style*="max-content"] .flowdash-tile {
+  container-type: normal;
+}

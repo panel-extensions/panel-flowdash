@@ -2,7 +2,7 @@
 
 panel-flowdash ships no database drivers. A host app (Lumen, say) gives
 ``FlowDashApp.source_registry`` a `SourceRegistry`, and the admin view's
-Sources section lists what it has connected and connects more. Each
+Sources section lists every source the app reads and connects more. Each
 `SourceKind` of the registry declares its form as a JSON schema, with the
 secret fields marked ``"writeOnly": true``, and two functions:
 ``test(request)``, which tries the connection and lists its tables, and
@@ -50,6 +50,7 @@ __all__ = [
     "SourceRegistry",
     "SourceRequest",
     "call",
+    "can_refresh",
     "form_fields",
     "public_values",
     "reference_problems",
@@ -78,15 +79,21 @@ class SourceCheck:
 
 @dataclass(frozen=True)
 class ConnectedSource:
-    """A source the registry has connected, as the admin view lists it.
+    """A source the app reads, as the admin view lists it.
 
     ``status`` is ``"connected"``, ``"error"`` (``message`` says why) or
     ``"unknown"``. ``location`` is a short description without secrets, e.g.
     ``postgresql://ana@db.example.com/sales``. ``values`` fills the edit form
     again: its fields, without any secret value written out (a ``${VARIABLE}``
     reference may stay). ``added_at`` and ``checked_at`` are ISO 8601 times.
-    ``editable`` is False for a source set up in code or a file, which the
-    admin view shows but does not edit or disconnect.
+    ``defined_in`` says where a source not connected from the admin view
+    comes from, completing "Defined in ...": ``"code"`` or ``"the project
+    file"``, say. It locks the source: the admin view lists it but does not
+    edit or disconnect it, and explains why on hover. ``editable=False``
+    locks a source too, shown as "Managed by the app"; prefer ``defined_in``
+    for a source set up in code or a file. ``can_check`` and
+    ``can_refresh`` turn off the Check and Refresh buttons for this source
+    when the registry cannot check or refresh it.
     """
 
     name: str
@@ -100,6 +107,14 @@ class ConnectedSource:
     checked_at: str | None = None
     values: Mapping[str, t.Any] = field(default_factory=dict)
     editable: bool = True
+    defined_in: str | None = None
+    can_check: bool = True
+    can_refresh: bool = True
+
+    @property
+    def locked(self) -> bool:
+        """Whether the admin view must not edit or disconnect the source."""
+        return not self.editable or self.defined_in is not None
 
 
 @dataclass(frozen=True)
@@ -145,10 +160,17 @@ class SourceKind:
 class SourceRegistry:
     """The sources a host app can connect: subclass it and give it to ``FlowDashApp.source_registry``.
 
-    `kinds` and `sources` are required; `disconnect` should be implemented
-    for the admin view to offer it. `used_by` names what uses a source (its
+    `sources` is required: it lists every source the app reads, those
+    connected from the admin view and, with `ConnectedSource.defined_in`
+    set, those defined in code or a file, so the admin sees them all.
+    `kinds` lists what an admin may connect; without any the admin view
+    only lists the sources. `disconnect` should be implemented for the
+    admin view to offer it. `used_by` names what uses a source (its
     dashboards, say) so disconnecting can warn; `check` tests a connected
-    source again with its stored credentials.
+    source again with its stored credentials. `refresh` reloads a source's
+    data, for "Refresh now" and the ``refresh_every`` schedules of
+    `panel_flowdash.freshness`; report when data was refreshed with
+    `panel_flowdash.freshness.record_refresh`.
 
     The admin view reads `kinds` and `sources` in a worker thread when it
     opens and after each action, but they should still be cheap: report the
@@ -161,11 +183,11 @@ class SourceRegistry:
     allowed_env: Sequence[str] = ()
 
     def kinds(self) -> Sequence[SourceKind]:
-        """Return the kinds of source an admin may connect."""
-        raise NotImplementedError
+        """Return the kinds of source an admin may connect; none by default."""
+        return ()
 
     def sources(self) -> Sequence[ConnectedSource]:
-        """Return the connected sources."""
+        """Return the sources the app reads: those connected here and those defined in code or a file."""
         raise NotImplementedError
 
     def disconnect(self, name: str, person: str | None = None) -> t.Any:
@@ -180,9 +202,24 @@ class SourceRegistry:
         """Test source *name* again with its stored credentials and return a `SourceCheck`."""
         raise SourceError("This app cannot check a connected source again.")
 
+    def refresh(self, name: str, person: str | None = None) -> t.Any:
+        """Reload the data of source *name* now; raise `SourceError` when it cannot be.
+
+        It may be async; a plain function runs in a worker thread. *person*
+        is the admin who asked, or None for a scheduled refresh. Unless it
+        calls `panel_flowdash.freshness.record_refresh` itself, the time it
+        finishes is recorded as the source's refresh.
+        """
+        raise SourceError("This app cannot refresh sources.")
+
     def kind(self, name: str) -> SourceKind | None:
         """Return the kind called *name*, or None."""
         return next((k for k in self.kinds() if k.name == name), None)
+
+
+def can_refresh(registry: SourceRegistry) -> bool:
+    """Whether *registry* implements `SourceRegistry.refresh`."""
+    return type(registry).refresh is not SourceRegistry.refresh
 
 
 async def call(function: Callable[..., t.Any], *args: t.Any) -> t.Any:
@@ -330,6 +367,40 @@ def _shown_secrets(schema: Mapping[str, t.Any], values: Mapping[str, t.Any]) -> 
     return {f.name for f in fields if f.secret and f.shown(values, fields)}
 
 
+def _kept_secrets(
+    schema: Mapping[str, t.Any], values: Mapping[str, t.Any], previous: Mapping[str, t.Any] | None
+) -> dict[str, t.Any]:
+    """Return the stored secrets of *previous* that *values* leaves empty but still asks for.
+
+    A stored secret is only ever sent to where it was stored for: when
+    *values* changes the source's host, port, URL or account, each of them
+    must be entered again, or `SourceError` says which.
+    """
+    kept = {
+        name: previous[name]
+        for name in _shown_secrets(schema, values)
+        if previous and name in previous and _empty(values.get(name))
+    }
+    if not kept:
+        return kept
+    from panel_flowdash.secret_store import changed_destinations
+
+    fields = form_fields(schema)
+    defaults = {f.name: f.default for f in fields if not f.secret}
+    secrets = {f.name for f in fields if f.secret}
+
+    def settings(given: Mapping[str, t.Any]) -> dict[str, t.Any]:
+        return {**defaults, **{k: v for k, v in given.items() if k not in secrets}}
+
+    changed = changed_destinations(settings(previous), settings(values))
+    if changed:
+        titles = {f.name: f.title for f in fields}
+        changed_names = ", ".join(titles.get(k, k) for k in changed)
+        secret = ", ".join(titles.get(k, k) for k in sorted(kept))
+        raise SourceError(f"{changed_names} changed: enter {secret} again.")
+    return kept
+
+
 def store_values(
     schema: Mapping[str, t.Any],
     values: Mapping[str, t.Any],
@@ -351,10 +422,7 @@ def store_values(
     from panel_flowdash.secret_store import SecretError, encrypt_secret
 
     secrets = set(secret_fields(schema))
-    stored: dict[str, t.Any] = {}
-    for name in _shown_secrets(schema, values):
-        if previous and name in previous and _empty(values.get(name)):
-            stored[name] = previous[name]
+    stored: dict[str, t.Any] = _kept_secrets(schema, values, previous)
     for name, value in values.items():
         if name not in secrets:
             stored[name] = value
@@ -444,10 +512,6 @@ def request_values(
             resolved[name] = resolve_secret(value.strip(), environ)
         except SecretError as exc:
             raise SourceError(f"The credentials cannot be read: {exc}") from None
-    kept = {
-        name: previous[name]
-        for name in _shown_secrets(schema, values)
-        if previous and name in previous and _empty(values.get(name))
-    }
+    kept = _kept_secrets(schema, values, previous)
     resolved.update(resolve_values(schema, kept, allowed_env=allowed_env, environ=environ))
     return resolved

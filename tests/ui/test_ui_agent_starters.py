@@ -19,10 +19,10 @@ from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
 from panel_flowdash.agent.starters import STARTER_CLASS, STARTERS_CLASS
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.component_library import normalize_components
+from tests._helpers.agent import scripted
+from tests._helpers.ui.phone import PHONE
+from tests._helpers.ui.shell import COMPONENTS as SHELL_COMPONENTS
 
-from ..test_agent_tools import scripted
-from .test_ui_phone import PHONE
-from .test_ui_shell import COMPONENTS as SHELL_COMPONENTS
 from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, stable_box
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
@@ -88,10 +88,11 @@ def _serve(page, width, scheme, **params):
 
 
 def _create(page, title="Fresh"):
-    page.get_by_role("button", name="New dashboard").filter(visible=True).first.click()
+    page.get_by_role("button", name="New", exact=True).filter(visible=True).first.click()
+    page.get_by_role("menuitem", name="Dashboard", exact=True).click()
     dialog = page.get_by_role("dialog")
     dialog.get_by_label("Name", exact=True).fill(title)
-    dialog.get_by_role("button", name="Create", exact=True).click()
+    dialog.get_by_role("button", name="Create dashboard", exact=True).click()
     # On a phone the assistant's drawer, which opens next, is a dialog too.
     expect(page.get_by_role("dialog").filter(has_text="Create dashboard")).to_have_count(
         0, timeout=DASHBOARD_LOAD_TIMEOUT
@@ -136,7 +137,7 @@ _CONTRAST = """(el) => {
 
 def _open_assistant_on_phone(page):
     page.get_by_role("button", name="More actions").filter(visible=True).first.click()
-    page.get_by_role("menuitem", name="Assistant").click()
+    page.get_by_role("menuitem", name="Ask").click()
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
@@ -212,8 +213,12 @@ def test_the_starters_leave_with_edit_mode_and_do_not_come_back(page):
     expect(_starters(page)).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
 
     page.get_by_role("button", name="Done", exact=True).filter(visible=True).click()
-    page.get_by_role("button", name="Edit", exact=True).filter(visible=True).wait_for()
-    page.get_by_role("button", name="Edit", exact=True).filter(visible=True).click()
+    page.locator("header.MuiAppBar-root").get_by_role("button", name="Edit", exact=True).filter(
+        visible=True
+    ).wait_for()
+    page.locator("header.MuiAppBar-root").get_by_role("button", name="Edit", exact=True).filter(
+        visible=True
+    ).click()
     page.get_by_role("button", name="Done", exact=True).filter(visible=True).wait_for()
     page.wait_for_timeout(500)
     expect(_starters(page)).to_have_count(0)

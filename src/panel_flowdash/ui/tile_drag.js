@@ -105,7 +105,7 @@ export function render({model}) {
       for (const item of collect(found.grid.shadowRoot ?? found.grid, hasClass("muuri-grid-item"))) {
         const tile = item.querySelector(`[class*="${TILE_KEY_PREFIX}"]`)
         const id = tile ? model.tiles[keyOf(tile, TILE_KEY_PREFIX)]?.id : null
-        if (id) { found.tiles.push({el: item, id}) }
+        if (id) { found.tiles.push({el: tile, id}) }
       }
     }
     return found
@@ -214,8 +214,8 @@ export function render({model}) {
         hint.className = "fd-tile-drag-hint"
         hint.textContent = drag.refusal || model.refusal
         Object.assign(hint.style, {
-          position: "fixed", left: `${x + 14}px`, top: `${y + 14}px`, padding: "4px 10px",
-          borderRadius: "4px", whiteSpace: "nowrap",
+          position: "fixed", left: `${x + 14}px`, top: `${y + 14}px`, padding: "4px 8px",
+          borderRadius: "var(--fd-radius-sm, 4px)", whiteSpace: "nowrap",
           background: "var(--mui-palette-grey-800, #424242)", color: "#fff",
           font: "500 0.8125rem/1.4 var(--mui-typography-fontFamily, Roboto, sans-serif)",
         })
@@ -224,7 +224,7 @@ export function render({model}) {
         const {before, marker} = insertion(zone, x, y)
         target.before = before
         if (marker) {
-          const line = box(marker, {background: primary, borderRadius: "2px"})
+          const line = box(marker, {background: primary, borderRadius: "var(--fd-radius-full, 999px)"})
           line.className = "fd-tile-drag-marker"
           parts.push(line)
         }
@@ -251,7 +251,7 @@ export function render({model}) {
       ghost.className = "fd-tile-drag-ghost"
       ghost.textContent = drag.title || "Component"
       Object.assign(ghost.style, {
-        position: "fixed", padding: "6px 12px", borderRadius: "6px",
+        position: "fixed", padding: "8px 12px", borderRadius: "var(--fd-radius-sm, 4px)",
         background: "var(--mui-palette-background-paper, #fff)",
         color: "var(--mui-palette-text-primary, #222)",
         boxShadow: "0 4px 16px rgba(0, 0, 0, 0.2)",
@@ -264,7 +264,7 @@ export function render({model}) {
     }
     drag.started = true
     drag.found = findTargets()
-    paint(e.clientX, e.clientY)
+    paint(e.x, e.y)
   }
 
   function onDown(e) {
@@ -275,7 +275,7 @@ export function render({model}) {
       const info = model.controls[handle.dataset.fdKey]
       if (!info) { return }
       e.preventDefault()
-      drag = {kind: "control", ...info, x0: e.clientX, y0: e.clientY, started: false}
+      drag = {kind: "control", ...info, x0: e.x, y0: e.y, started: false}
       return
     }
     const tileHandle = path.find(n => n.classList?.contains("muuri-handle") && n.classList.contains("drag"))
@@ -283,24 +283,24 @@ export function render({model}) {
     const tile = item?.querySelector(`[class*="${TILE_KEY_PREFIX}"]`)
     const info = tile ? model.tiles[keyOf(tile, TILE_KEY_PREFIX)] : null
     if (!info || !model.areas.length) { return }
-    drag = {kind: "tile", ...info, item, x0: e.clientX, y0: e.clientY, started: false}
+    drag = {kind: "tile", ...info, item, x0: e.x, y0: e.y, started: false}
   }
 
   function onMove(e) {
     if (!drag) { return }
     if (!drag.started) {
-      if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < THRESHOLD) { return }
+      if (Math.hypot(e.x - drag.x0, e.y - drag.y0) < THRESHOLD) { return }
       start(e)
       return
     }
     if (drag.kind === "control") { e.preventDefault() }
-    paint(e.clientX, e.clientY)
+    paint(e.x, e.y)
   }
 
   function onUp(e) {
     if (!drag) { return }
     const current = drag
-    if (current.started) { paint(e.clientX, e.clientY) }
+    if (current.started) { paint(e.x, e.y) }
     const target = current.started ? current.target : null
     finish()
     if (!target || (current.kind === "tile" && target.area === "grid")) { return }

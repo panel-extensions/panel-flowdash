@@ -9,7 +9,6 @@ import typing as t
 
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 import panel_reactflow as pr
 import param
 import pytest
@@ -30,6 +29,7 @@ from panel_flowdash.text_components import (
     fill_template,
     format_value,
     html_to_text,
+    is_notes_html,
     notes_lines,
     render_markdown,
     sanitize_notes,
@@ -51,9 +51,9 @@ class Summary(Viewer):
         return pn.pane.Str("summary")
 
 
-def _html(pane) -> str:
-    """The HTML a Markdown pane puts in the page, after the one decode its model applies."""
-    return html.unescape(pane._transform_object(pane.object)["object"])
+def _html(markdown) -> str:
+    """The HTML a Markdown tile shows while it is not being edited."""
+    return markdown._editor.html
 
 
 def _text(markup: str) -> str:
@@ -219,7 +219,7 @@ class TestRenderMarkdown:
         assert '<a href="#top">up</a>' in rendered
 
     def test_values_fill_image_alt_text(self):
-        rendered = render_markdown("![{{ value.secret }}](https://example.com/a.png)", self.VALUE)
+        rendered = render_markdown("![{{ value.secret }}](/assets/a.png)", self.VALUE)
         assert 'alt="hunter2"' in rendered
 
 
@@ -230,7 +230,7 @@ class TestMarkdown:
             "Text/Markdown",
             config={"text": "**{{ value.state }}** has {{ value.turbines }} turbines"},
         )
-        pane = editor._tile_objects[-1]
+        pane = editor._component_instances[node]
         assert _text(_html(pane)).strip() == "has  turbines"
 
         assert editor.connect(source, "out", node, "value") is True
@@ -240,7 +240,7 @@ class TestMarkdown:
         assert "<h1>Texas</h1>" in _html(pane)
 
     def test_text_starts_at_the_top_of_the_tile(self):
-        assert ":host > div > :first-child" in Markdown()._pane.stylesheets[0]
+        assert ":host > div > :first-child" in Markdown()._editor._view.stylesheets[0]
 
     def test_input_is_optional_and_does_not_gate_the_view(self, editor):
         node = editor.add_component("Text/Markdown")
@@ -252,20 +252,22 @@ class TestMarkdown:
         assert editor._tile_objects[-1] is editor._component_instances[node]._pane
 
     def test_raw_html_in_the_text_is_shown_as_text(self):
-        pane = Markdown(text='Hi <img src=x onerror="alert(1)"> <b>bold</b>')._pane
-        rendered = _html(pane)
+        rendered = _html(Markdown(text='Hi <img src=x onerror="alert(1)"> <b>bold</b>'))
         assert "<img" not in rendered
         assert "<b>" not in rendered
         assert '<img src=x onerror="alert(1)">' in _text(rendered)
 
     def test_math_is_not_typeset(self):
-        assert Markdown()._pane.disable_math is True
+        # The rendered text is set as HTML in the browser, never passed through MathJax.
+        markdown = Markdown(text="$x^2$ and $$y$$")
+        assert "$x^2$ and $$y$$" in _html(markdown)
+        assert not any(isinstance(o, pn.pane.Markdown) for o in markdown._pane.select())
 
     @pytest.mark.parametrize("name", sorted(PAYLOADS))
     def test_upstream_values_are_shown_as_text(self, name):
         payload = PAYLOADS[name]
         markdown = Markdown(text="Value: {{ value }}", value=payload)
-        rendered = _html(markdown._pane)
+        rendered = _html(markdown)
         assert "evil.test" not in "".join(re.findall(r"<[^>]+>", rendered))
         assert "<img" not in rendered
         assert " ".join(payload.split()) in " ".join(_text(rendered).split())
@@ -300,56 +302,103 @@ class TestHeading:
 
 
 class TestNotes:
-    def test_editing_the_tile_saves_the_text(self, editor):
+    def test_editing_the_tile_saves_the_markdown(self, editor):
         node = editor.add_component("Text/Notes")
         notes = editor._component_instances[node]
         editor.dirty = False
 
-        notes._editor.value = "<p>Typed <strong>here</strong></p>"
+        notes._editor.value = "Typed **here**"
 
-        assert editor.graph.get_config_state(node).text == "<p>Typed <strong>here</strong></p>"
-        assert editor._tile_items[-1]["config"]["text"] == "<p>Typed <strong>here</strong></p>"
+        assert editor.graph.get_config_state(node).text == "Typed **here**"
+        assert editor._tile_items[-1]["config"]["text"] == "Typed **here**"
+        assert "<strong>here</strong>" in notes._editor.html
         assert editor.dirty
         restored = FlowDash({}, notifications=False)
         restored.load_model(editor.to_model(title="Notes"))
-        assert restored._component_instances[node]._editor.value == notes._editor.value
+        assert restored._component_instances[node]._editor.value == "Typed **here**"
         restored.dispose()
 
     def test_config_reaches_the_editor(self, editor):
-        node = editor.add_component("Text/Notes", config={"text": "<p>Saved</p>"})
+        node = editor.add_component("Text/Notes", config={"text": "Saved"})
         notes = editor._component_instances[node]
-        assert notes._editor.value == "<p>Saved</p>"
-        editor.graph.get_config_state(node).text = "<p>Changed</p>"
-        assert notes._editor.value == "<p>Changed</p>"
+        assert notes._editor.value == "Saved"
+        editor.graph.get_config_state(node).text = "*Changed*"
+        assert notes._editor.value == "*Changed*"
+        assert "<em>Changed</em>" in notes._editor.html
+
+    def test_placeholders_stay_as_typed(self, editor):
+        notes = editor._component_instances[
+            editor.add_component("Text/Notes", config={"text": "Total {{ value }}"})
+        ]
+        assert "Total {{ value }}" in notes._editor.html
+        assert notes.__export__(None).markdown == "Total {{ value }}"
+        assert editor.component_specs["Text/Notes"].inputs == []
+
+    def test_html_saved_by_earlier_versions_is_edited_as_markdown(self, editor):
+        stored = (
+            "<h1>Plan</h1><p>Check <strong>pumps</strong> and <s>valves</s></p><ul><li>A</li></ul>"
+        )
+        node = editor.add_component("Text/Notes", config={"text": stored})
+        notes = editor._component_instances[node]
+        editor.dirty = False
+
+        assert notes._editor.value == "## Plan\n\nCheck **pumps** and ~~valves~~\n\n- A"
+        assert "<strong>pumps</strong>" in notes._editor.html
+        assert notes.__export__(None).markdown == notes._editor.value
+        # Showing it converted is no edit: the HTML stays saved until the notes are changed.
+        assert editor.graph.get_config_state(node).text == stored
+        assert not editor.dirty
+
+        notes._editor.value = notes._editor.value + "\n- B"
+        assert editor.graph.get_config_state(node).text.endswith("- A\n- B")
+        assert editor.dirty
+
+    @pytest.mark.parametrize(
+        ("text", "html"),
+        [
+            ("<p>x</p>", True),
+            ("  <h2>x</h2>", True),
+            ("<ol><li>a</li></ol>", True),
+            ("plain text", False),
+            ("**md** <p>later</p>", False),
+            ("<div>not notes</div>", False),
+            ("<u>Important</u>\n\n- a\n- b\n\n## Next", False),
+            ("<code>x</code> is\n\n1. one\n2. two", False),
+            ("<br>\n# Title", False),
+            ("<p>a</p><p>b</p>", True),
+            ("", False),
+        ],
+    )
+    def test_is_notes_html(self, text, html):
+        assert is_notes_html(text) is html
 
     def test_read_only_unless_the_dashboard_is_editable(self, editor):
         node = editor.add_component("Text/Notes", config={"placeholder": "Jot"})
         notes = editor._component_instances[node]
         assert (notes._editor.disabled, notes._editor.placeholder) == (False, "Jot")
-        assert notes._editor.mode == "bubble"
+        assert notes._editor.inline
 
         editor.editable = False
         assert (notes._editor.disabled, notes._editor.placeholder) == (True, "")
-        notes._editor.value = "<p>Not saved</p>"
+        notes._editor.value = "Not saved"
         assert editor.graph.get_config_state(node).text == ""
+        assert notes._editor.value == ""
 
         editor.editable = True
         editor.read_only = True
         assert notes._editor.disabled
 
-    def test_the_editors_form_of_the_stored_notes_is_not_an_edit(self, editor):
+    def test_opening_and_closing_without_typing_is_no_edit(self, editor):
         stored = "<p>Line one</p>\n<p>Hello   world</p><p></p>"
         node = editor.add_component("Text/Notes", config={"text": stored})
         notes = editor._component_instances[node]
         editor.dirty = False
 
-        notes._editor.value = "<p>Line one</p><p>Hello world</p>"
+        notes._editor.open()
+        assert notes._editor.active
+        notes._editor.close()
         assert editor.graph.get_config_state(node).text == stored
         assert not editor.dirty
-
-        notes._editor.value = "<p>Line one</p><p>Hello world!</p>"
-        assert editor.graph.get_config_state(node).text == "<p>Line one</p><p>Hello world!</p>"
-        assert editor.dirty
 
     def test_not_editable_in_preview(self, editor):
         node = editor.add_component("Text/Notes", config={"placeholder": "Jot"})
@@ -358,9 +407,11 @@ class TestNotes:
 
         editor.preview = True
         assert (notes._editor.disabled, notes._editor.placeholder) == (True, "")
-        notes._editor.value = "<p>Not saved</p>"
+        notes._editor.open()
+        assert not notes._editor.active
+        notes._editor.value = "Not saved"
         assert editor.graph.get_config_state(node).text == ""
-        notes.text = "<p>Set on the instance</p>"
+        notes.text = "Set on the instance"
         assert editor.graph.get_config_state(node).text == ""
         assert notes.text == ""
         assert not editor.dirty
@@ -420,9 +471,9 @@ class TestNotes:
         assert notes_lines(before) != notes_lines(after)
 
     def test_without_an_editor_it_is_editable(self):
-        notes = Notes(text="<p>x</p>")
-        notes._editor.value = "<p>y</p>"
-        assert notes.text == "<p>y</p>"
+        notes = Notes(text="x")
+        notes._editor.value = "y"
+        assert notes.text == "y"
 
     def test_removing_releases_its_subscriptions(self, editor):
         node = editor.add_component("Text/Notes")
@@ -431,7 +482,7 @@ class TestNotes:
         editor.remove_component(node)
         assert len(editor._subscriptions()) == before - 1
         editor.dirty = False
-        notes._editor.value = "<p>After removal</p>"
+        notes._editor.value = "After removal"
         assert not editor.dirty
 
     def test_does_not_keep_the_editor_alive(self):
@@ -447,7 +498,16 @@ class TestNotes:
         assert ref() is None
         assert not notes.editing
 
-    def test_stored_markup_outside_the_toolbar_is_dropped(self, editor):
+    def test_raw_html_images_and_scripts_are_shown_as_text(self, editor):
+        typed = (
+            'Hi <img src="https://evil.test/t.png"> <script>x()</script> [l](javascript:alert(1))'
+        )
+        node = editor.add_component("Text/Notes", config={"text": typed})
+        shown = editor._component_instances[node]._editor.html
+        assert "<img" not in shown and "<script" not in shown
+        assert "javascript:" not in "".join(re.findall(r"<[^>]+>", shown))
+
+    def test_stored_html_outside_the_old_toolbar_is_dropped(self, editor):
         stored = (
             '<p style="color:red">Hi <img src="https://evil.test/t.png">'
             '<a href="javascript:alert(1)">x</a></p>'
@@ -455,11 +515,8 @@ class TestNotes:
         )
         node = editor.add_component("Text/Notes", config={"text": stored})
         notes = editor._component_instances[node]
-        assert notes._editor.value == "<p>Hi <a>x</a></p>"
-
-        notes._editor.value = '<p>Pasted <img src="data:image/png;base64,AAAA"></p>'
-        assert editor.graph.get_config_state(node).text == "<p>Pasted </p>"
-        assert notes._editor.value == '<p>Pasted <img src="data:image/png;base64,AAAA"></p>'
+        assert notes._editor.value == "Hi x"
+        assert "evil.test" not in notes._editor.html
 
     @pytest.mark.parametrize(
         ("markup", "clean"),
@@ -486,6 +543,7 @@ class TestNotes:
     def test_preview_is_plain_text(self):
         notes = Notes(text="<h2>Title</h2><p>Some <strong>bold</strong></p><ul><li>One</li></ul>")
         assert notes.__flowdash_preview__() == "Title\nSome bold\nOne"
+        assert Notes(text="## Title\n\nSome **bold**").__flowdash_preview__() == "Title\nSome bold"
 
     @pytest.mark.parametrize(
         ("markup", "text"),
@@ -535,7 +593,7 @@ class TestTwoWayConfig:
         editor.dispose()
 
     def test_only_declared_params_are_synced_back(self, editor):
-        node = editor.add_component("Text/Markdown", config={"text": "a"})
+        node = editor.add_component("Text/Heading", config={"text": "a"})
         editor.dirty = False
         editor._component_instances[node].text = "changed by the component"
         assert editor.graph.get_config_state(node).text == "a"
@@ -600,7 +658,7 @@ def test_text_config_is_edited_in_a_growing_text_area():
     node = editor.add_component("Text/Markdown")
     config = editor.graph.get_config_state(node)
     widget = pn.Param(config, parameters=["text"])._widgets["text"]
-    assert isinstance(widget, pmui.TextAreaInput)
+    assert isinstance(widget, pn.ui.TextAreaInput)
     assert (widget.rows, widget.auto_grow, widget.max_length) == (6, True, 100_000)
     editor.dispose()
 

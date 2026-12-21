@@ -12,15 +12,15 @@ expect = pytest.importorskip("playwright.sync_api").expect
 from pydantic_ai import Agent
 from pydantic_ai.models.function import FunctionModel
 
-from panel_flowdash import FlowDash
+from panel_flowdash import AssetItem, FlowDash
 from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
 from panel_flowdash.agent.highlight import TILE_CLASSES
-from panel_flowdash.turns import agent_edits
+from panel_flowdash.turns import AssetTurn, agent_edits
 from panel_flowdash.ui import tile_layout
+from tests._helpers.agent import scripted
+from tests._helpers.ui.selection import CHART, FRAME, ROWS, SelectionChart, SelectionRows, _drag
+from tests._helpers.ui.shell import _serve_app, _store_with
 
-from ..test_agent_tools import scripted
-from .test_ui_selection import CHART, FRAME, ROWS, SelectionChart, SelectionRows, _drag
-from .test_ui_shell import _serve_app, _store_with
 from .util import (
     AGENT_RUN_TIMEOUT,
     DASHBOARD_LOAD_TIMEOUT,
@@ -32,7 +32,12 @@ from .util import (
     stable_box,
 )
 
-pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+pytestmark = [
+    pytest.mark.ui,
+    pytest.mark.filterwarnings("ignore:reference already known"),
+    pytest.mark.xdist_group(__name__),
+    pytest.mark.usefixtures("shared_server"),
+]
 
 QUESTION = "Ask a question about this dashboard…"
 
@@ -156,9 +161,9 @@ def test_add_to_dashboard_puts_an_answer_on_the_dashboard(page):
     # Done brings Ask back beside the dashboard, where the card says where the answer went.
     page.get_by_role("button", name="Done").first.click()
     page.get_by_role("button", name="Save and leave").click()
-    page.get_by_role("button", name="Edit", exact=True).wait_for()
+    page.locator("header.MuiAppBar-root").get_by_role("button", name="Edit", exact=True).wait_for()
     expect(ask_button(page)).to_have_attribute("aria-pressed", "true")
-    placed = card.locator(".answer-card-placed")
+    placed = card.locator(".pa-answer-card-status")
     expect(placed).to_contain_text("On this dashboard", timeout=DASHBOARD_LOAD_TIMEOUT)
     assert editor.ask_docked and not session.drawer.open
     # A click on it marks the answer's tile on the dashboard beside the feed, which stays.
@@ -189,7 +194,7 @@ def test_an_approval_waiting_in_the_drawer_shows_a_notice_while_exploring(page):
     expect(explore.get_by_text("Save it")).to_have_count(0)
     expect(explore.get_by_role("button", name=re.compile("^Approve"))).to_have_count(0)
     # A notice says the approval waits, and its Review button goes back to the drawer.
-    notice = page.get_by_text(re.compile("^The assistant is waiting for your approval"))
+    notice = page.get_by_text(re.compile("^Ask is waiting for your approval"))
     expect(notice.first).to_be_visible()
     page.locator("button:visible", has_text=re.compile("^Review$")).first.click()
     wait_until(
@@ -396,15 +401,25 @@ def test_a_long_history_shows_its_latest_page_and_loads_earlier_ones(page):
     import time
 
     store, (dash,) = _store_with("Plant")
+    # Load a saved history rather than rebuilding the live dashboard for every turn.
+    model = store.get_asset(dash)
+    for i in range(60):
+        turn = AssetTurn(
+            f"t{i}",
+            "agent",
+            f"2026-11-17T20:14:{i:02}Z",
+            run=f"run-{i}",
+            question=f"Note number {i}",
+        )
+        model.turns.append(turn)
+        model.add_node(AssetItem(f"memo{i}", "Test/note", origin=turn.id))
+    store.save_asset(model)
     apps = []
     page.set_viewport_size({"width": 1400, "height": 1000})
     _serve_app(page, store, f"/asset/{dash}", apps)
     expect(ask_button(page)).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     editor = apps[0]._editor
-    for i in range(60):
-        editor.end_turn()
-        with agent_edits(run=f"run-{i}", question=f"Note number {i}"):
-            editor.add_component("Test/note", instance_id=f"memo{i}")
+    assert len(editor.turns) == 60
     start = time.monotonic()
     ask_button(page).click()
     page.locator(".artifact-cell", has_text="memo59").wait_for(timeout=120000)
@@ -415,22 +430,23 @@ def test_a_long_history_shows_its_latest_page_and_loads_earlier_ones(page):
     questions = page.get_by_text(re.compile(r"^Note number \d+$"))
     expect(questions).to_have_count(20)
     expect(page.get_by_text("Note number 39", exact=True)).to_have_count(0)
-    page.wait_for_timeout(1000)
+    latest = page.get_by_text("Note number 59", exact=True)
+    expect(latest).to_be_in_viewport(timeout=DASHBOARD_LOAD_TIMEOUT)
+    before = stable_box(latest, page)["y"]
     one_page = page.evaluate(_FEED_COUNT)
     # A loose budget for slow runners; the page held is what bounds the feed.
     assert switched < 120, switched
 
     # The entry on screen stays where it is while older ones go in above it.
-    latest = page.get_by_text("Note number 59", exact=True)
-    before = latest.bounding_box()["y"]
     feed = editor.explore_feed
     page.get_by_role("button", name=re.compile(r"Show earlier requests \(41 more\)")).click()
     # The server adds the page at once; a slow browser then takes a while to draw it.
     wait_until(lambda: len(feed.state.runs) == 40, page, timeout=60000)
     expect(cells).to_have_count(40, timeout=120000)
     page.get_by_text("Note number 20", exact=True).wait_for(state="attached")
-    page.wait_for_timeout(1500)
-    assert abs(latest.bounding_box()["y"] - before) < 50, (before, latest.bounding_box())
+    wait_until(
+        lambda: abs(latest.bounding_box()["y"] - before) < 50, page, timeout=DASHBOARD_LOAD_TIMEOUT
+    )
     expect(
         page.get_by_role("button", name=re.compile(r"Show earlier requests \(21 more\)"))
     ).to_be_visible()
@@ -439,15 +455,16 @@ def test_a_long_history_shows_its_latest_page_and_loads_earlier_ones(page):
     page.mouse.move(*center(stable_box(page.locator(".flowdash-explore"), page)))
     for _ in range(40):
         page.mouse.wheel(0, -2000)
-    page.wait_for_timeout(1000)
     top = page.get_by_text("Note number 20", exact=True)
-    before = top.bounding_box()["y"]
+    expect(top).to_be_in_viewport(timeout=DASHBOARD_LOAD_TIMEOUT)
+    before = stable_box(top, page)["y"]
     assert 0 <= before <= 1000, before
     page.get_by_role("button", name=re.compile(r"Show earlier requests \(21 more\)")).click()
     wait_until(lambda: len(feed.state.runs) == 60, page, timeout=60000)
     expect(cells).to_have_count(60, timeout=120000)
-    page.wait_for_timeout(1500)
-    assert abs(top.bounding_box()["y"] - before) < 50, (before, top.bounding_box())
+    wait_until(
+        lambda: abs(top.bounding_box()["y"] - before) < 50, page, timeout=DASHBOARD_LOAD_TIMEOUT
+    )
 
     # The feed's elements grow with the entries shown, not with the history: the first
     # page of three is about a third of them (7.7k of 23k in Chromium), so under half
@@ -469,7 +486,7 @@ _DOCK_STATE = """() => {
   }
   const all = (sel) => roots.flatMap((r) => [...r.querySelectorAll(sel)])
   const dock = all(".fd-ask-dock")[0]
-  const bar = all("[role=separator]").find((el) => el.getAttribute("aria-label") === "Resize Ask")
+  const bar = all("[role=separator]").find((el) => el.getAttribute("aria-label") === "Resize Ask in Explore")
   const tiles = all(".flowdash-tile").filter((el) => el.getBoundingClientRect().width > 0)
   return {
     width: dock.getBoundingClientRect().width,
@@ -493,7 +510,7 @@ def test_the_dock_keeps_to_half_the_window_as_it_narrows(page):
     wait_until(lambda: page.evaluate(_DOCK_STATE)["now"] == 480, page, timeout=8000)
     state = page.evaluate(_DOCK_STATE)
     assert (state["role"], state["label"], state["max"]) == ("region", "Ask", 512)
-    handle = page.get_by_role("separator", name="Resize Ask")
+    handle = page.get_by_role("separator", name="Resize Ask in Explore")
     handle.focus()
     handle.press("ArrowRight")
     wait_until(lambda: page.evaluate(_DOCK_STATE)["width"] == 504, page, timeout=8000)
@@ -522,7 +539,7 @@ def test_done_is_in_reach_beside_the_assistant_in_a_narrow_window(page):
     editor, session = apps[0]._editor, apps[0]._agent_session
     _open_ask(page)
     page.mouse.move(0, 400)
-    page.get_by_role("button", name="Edit", exact=True).click()
+    page.locator("header.MuiAppBar-root").get_by_role("button", name="Edit", exact=True).click()
     done = page.get_by_role("button", name="Done", exact=True)
     expect(done).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     # Ask carries into edit mode as the assistant's drawer, beside the editor, not over it.
@@ -545,7 +562,7 @@ def test_the_assistant_opened_in_edit_mode_leaves_the_dock_closed_after(page):
     _serve_app(page, store, f"/asset/{dash}", apps, agent=agent, explore_agent=agent)
     page.get_by_text("note tile").first.wait_for()
     editor, session = apps[0]._editor, apps[0]._agent_session
-    page.get_by_role("button", name="Edit", exact=True).click()
+    page.locator("header.MuiAppBar-root").get_by_role("button", name="Edit", exact=True).click()
     expect(page.get_by_role("button", name="Done", exact=True)).to_be_visible(
         timeout=DASHBOARD_LOAD_TIMEOUT
     )

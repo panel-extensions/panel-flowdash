@@ -4,20 +4,39 @@ from __future__ import annotations
 
 import logging
 import typing as t
-import uuid
 from urllib.parse import parse_qsl, urlencode
 
 import panel as pn
-import panel_material_ui as pmui
-import param
-from panel.custom import JSComponent
 
 # The app module imports this one; its route constants are only read at runtime.
 from panel_flowdash import app as app_module
-from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
-from panel_flowdash.sidebar import SidebarAction, SidebarContext, SidebarItem, SidebarSection
-from panel_flowdash.ui.chats import CHATS_ROUTE, CHATS_SECTION_ID
-from panel_flowdash.ui.reports import REPORTS_ROUTE, REPORTS_SECTION_ID
+from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
+from panel_flowdash.routing import route_path, route_url
+from panel_flowdash.sidebar import (
+    BreadcrumbSegment,
+    SidebarAction,
+    SidebarContext,
+    SidebarItem,
+    SidebarSection,
+)
+from panel_flowdash.ui.breadcrumb import Breadcrumb
+from panel_flowdash.ui.chats import CHATS_ROUTE, CHATS_SECTION_ID, own_chats
+from panel_flowdash.ui.compiled import CompiledJSComponent, stylesheet
+from panel_flowdash.ui.dashboards import (
+    DASHBOARD_ICON,
+    DASHBOARDS_ROUTE,
+    DASHBOARDS_SECTION_ID,
+)
+from panel_flowdash.ui.home import HOME_BROWSE, HOME_BROWSE_URL, home_view
+from panel_flowdash.ui.navigation_progress import NAV_LIST_CLASS
+from panel_flowdash.ui.reports import (
+    REPORT_ICON,
+    REPORTS_ROUTE,
+    REPORTS_SECTION_ID,
+    accessible_reports,
+)
+from panel_flowdash.ui.text import text_typography
+from panel_flowdash.ui.tokens import BAR_CONTAINER_STYLE, BREAKPOINTS, below
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -28,7 +47,7 @@ DOCS_URL = "https://panel-extensions.github.io/panel-flowdash/"
 
 # The rail's sections and the keys of the destinations they group, in order.
 _RAIL_SECTIONS = (
-    ("Assets", (CHATS_SECTION_ID, "dashboards", "reports")),
+    ("Assets", (DASHBOARDS_SECTION_ID, CHATS_SECTION_ID, REPORTS_SECTION_ID)),
     ("Data", ("data", "components")),
 )
 
@@ -79,59 +98,22 @@ def _match_url(
     return path_fallback
 
 
-# Align iconless menu entries with entries that carry an icon (such as "+ New").
-_RAIL_MENU_ALIGN_CSS = """
-.MuiMenu-list:has(.MuiIcon-root, .MuiSvgIcon-root) .MuiMenuItem-root:not(:has(.MuiIcon-root, .MuiSvgIcon-root))::before {
-  content: "";
-  display: inline-block;
-  width: 1em;
-  font-size: 1.5rem;
-  padding-right: 1.5em;
-  box-sizing: border-box;
-  flex-shrink: 0;
-}
-"""
-
-# Align iconless drawer entries inside an expanded section with entries that carry an icon.
-_DRAWER_ALIGN_CSS = """
-.MuiCollapse-root .MuiList-root:has(.MuiListItemIcon-root) .MuiListItemButton-root:not(:has(.MuiListItemIcon-root)) .MuiListItemText-root {
-  padding-left: 32px;
-}
-"""
-
-
 # The usage ledger preference remembering whether a person keeps the rail shown.
 RAIL_PREFERENCE = "rail"
 
-# Whether pmui.Page can hide its rail (Page.rail_open, panel-material-ui#866); the
+# Whether pn.ui.Page can hide its rail (Page.rail_open, panel-material-ui#866); the
 # rail toggle, its palette command and its remembered choice need it.
-RAIL_TOGGLE = "rail_open" in pmui.Page.param
+RAIL_TOGGLE = "rail_open" in pn.ui.Page.param
 
 # Material UI's sm breakpoint, below which the page moves its rail into the
 # sidebar drawer: the rail buttons show above it, the navigation list below it.
-NARROW_BREAKPOINT = 600
+NARROW_BREAKPOINT = BREAKPOINTS["sm"]
 
 
-class ViewportObserver(JSComponent):
-    """Browser bridge for narrow-viewport tracking and external links."""
-
-    observer_id = param.String(
-        default="",
-        doc="Stable key used to deduplicate document listeners across re-renders.",
-    )
-    breakpoint = param.Integer(
-        default=NARROW_BREAKPOINT,
-        doc="Viewport width threshold (px) below which the rail moves into the drawer.",
-    )
-    narrow = param.Boolean(
-        default=False,
-        doc="True while the viewport matches the narrow-screen drawer breakpoint.",
-    )
-
-    _esm = "shell_viewport_observer.js"
+class UrlOpener(CompiledJSComponent):
+    """Opens external ``http(s)://`` URLs in a new browser tab."""
 
     def __init__(self, **params):
-        params.setdefault("observer_id", uuid.uuid4().hex)
         super().__init__(width=0, height=0, margin=0, styles={"display": "none"}, **params)
 
     def open_url(self, url: str) -> None:
@@ -139,89 +121,54 @@ class ViewportObserver(JSComponent):
         self._send_msg({"type": "open_url", "url": url})
 
 
-_HIDE_WHEN_NARROW = (
-    f"@media (max-width: {NARROW_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
-)
-_HIDE_WHEN_WIDE = (
-    f"@media (min-width: {NARROW_BREAKPOINT}px) {{ :host {{ display: none !important; }} }}"
-)
-
 HEADER_SX = {
+    # The items in the top bar adapt to its width, which is the window's.
+    "& .header": dict(BAR_CONTAINER_STYLE),
     # The top bar is one 56px row; the page's spacers below it follow suit.
     "& .MuiToolbar-root": {"minHeight": "56px"},
     # Its height with the busy indicator under the row and its bottom border, for
     # what is laid out below it, e.g. the inspect sheet.
     "--fd-header-height": "61px",
     "& .header .MuiToolbar-root": {"gap": "4px"},
-    "& .header .title": {"fontSize": "1.25rem", "fontWeight": 600},
+    # Centred in the bar, the 20 px name's baseline sits about 2 px below the
+    # 14 px breadcrumb's. The name rises 1 px here and the trail drops 1 px
+    # (breadcrumb._BREADCRUMB_SX), so they share a baseline while both stay
+    # within a pixel of the bar's centre line, which the buttons sit on.
+    "& .header .site": {"fontSize": "1.25rem", "fontWeight": 600, "paddingBottom": "2px"},
     # The header items may get narrower than their content, so the breadcrumb
-    # can truncate, while the brand keeps its width.
+    # can truncate.
     "& .header .MuiToolbar-root > .MuiBox-root": {"minWidth": 0},
-    "& .header .MuiToolbar-root > .MuiBox-root:has(.title)": {"flexShrink": 0},
-    f"@media (max-width: {NARROW_BREAKPOINT - 0.05}px)": {"& .header .title": {"display": "none"}},
+    # The brand keeps its width and some room before the trail, also where the
+    # name is hidden and the trail starts over the rail.
+    "& .header .MuiToolbar-root > .MuiBox-root:has(.site)": {
+        "flexShrink": 0,
+        "marginRight": "8px",
+    },
+    f"@media (max-width: {NARROW_BREAKPOINT - 0.05}px)": {"& .header .site": {"display": "none"}},
 }
 
 # On a dashboard the top bar also holds the dashboard's actions, so the brand
-# gives way to them on screens narrower than this. The edit actions are wider.
-_BRAND_BREAKPOINT = 1280
-_EDIT_BRAND_BREAKPOINT = 1600
+# gives way to them on screens narrower than this, in view and edit mode alike:
+# the view actions keep their labels from lg, the edit actions from xl.
+_BRAND_BREAKPOINT = "xl"
 
-
-def _hide_brand_below(width: int) -> dict:
-    return {f"@media (max-width: {width - 0.05}px)": {"& .header .title": {"display": "none"}}}
-
-
-DASHBOARD_HEADER_SX = _hide_brand_below(_BRAND_BREAKPOINT)
-DASHBOARD_EDIT_HEADER_SX = _hide_brand_below(_EDIT_BRAND_BREAKPOINT)
-
-# The breadcrumb is the one part of the top bar that gives way when space
-# runs out: its current crumb truncates with an ellipsis.
-_SHRINK = ":host { flex: 0 1 auto !important; min-width: 0 !important; }"
-# The dashboard switcher truncates its title but keeps room for a few letters
-# and its arrow, so the items after it never cover it.
-_SHRINK_SWITCHER = ":host { flex: 0 1 auto !important; min-width: 64px !important; }"
-# On a dashboard the top bar also holds its actions, so the crumbs before the
-# switcher give way where the brand does, before the title has to truncate; the
-# rail leads to them as well.
-_HIDE_WHEN_COMPACT = (
-    f"@media (max-width: {_BRAND_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
-)
-
-_CRUMB_SX = {
-    "textTransform": "none",
-    "minWidth": 0,
-    "px": 1,
-    "fontSize": "0.9375rem",
-    "fontWeight": 400,
-    "color": "text.secondary",
-    "whiteSpace": "nowrap",
+DASHBOARD_HEADER_SX = {
+    f"@media {below(_BRAND_BREAKPOINT)}": {"& .header .site": {"display": "none"}},
+    # On a phone the logo gives way too, and the menu button keeps only the
+    # toolbar's gap after it, so the dashboard's title shows its first words.
+    f"@media {below('sm')}": {
+        "& .header .MuiToolbar-root > .MuiBox-root:has(.logo, .site)": {"display": "none"},
+        "& .header .MuiToolbar-root > .MuiIconButton-edgeStart": {"marginRight": 0},
+    },
 }
+DASHBOARD_EDIT_HEADER_SX = DASHBOARD_HEADER_SX
 
-_CURRENT_CRUMB_SX = {
-    **_CRUMB_SX,
-    "color": "text.primary",
-    "fontWeight": 500,
-    # Block layout, as text-overflow cannot ellipsize the text of a flex container.
-    "display": "block",
-    "maxWidth": "100%",
-    "overflow": "hidden",
-    "textOverflow": "ellipsis",
-}
-
-# The switcher's arrow sits in the padding, so the ellipsis stops before it.
-# The block layout gives the icon's box the text's line height, so it centres
-# its arrow itself rather than leaving it at the top of that box.
-_SWITCHER_SX = {
-    **_CURRENT_CRUMB_SX,
-    "pr": "28px",
-    "& .MuiButton-endIcon": {
-        "position": "absolute",
-        "right": "4px",
-        "top": "50%",
-        "transform": "translateY(-50%)",
-        "m": 0,
-        "display": "flex",
-        "alignItems": "center",
+# On a phone a page with a trail shows it as `< current`: the logo
+# gives way to the back arrow, which goes up, and Home is the drawer's first item.
+TRAIL_HEADER_SX = {
+    f"@media {below('sm')}": {
+        "& .header .MuiToolbar-root > .MuiBox-root:has(.logo, .site)": {"display": "none"},
+        "& .header .MuiToolbar-root > .MuiIconButton-edgeStart": {"marginRight": 0},
     },
 }
 
@@ -233,11 +180,32 @@ class Crumb(t.NamedTuple):
     path: str | None = None
 
 
+class Segment(t.NamedTuple):
+    """One place in the trail: its label, the route it opens, its icon and its menu.
+
+    ``items`` are the menu's rows as the breadcrumb takes them, with the
+    current one marked, or None for a segment without a menu.
+    """
+
+    label: str
+    path: str | None = None
+    icon: str | None = None
+    items: list[dict] | None = None
+
+
+def _crumbs(segments: t.Sequence[Segment]) -> list[Crumb]:
+    return [
+        Crumb(seg.label, None if i == len(segments) - 1 else seg.path)
+        for i, seg in enumerate(segments)
+    ]
+
+
 class AppShell:
     """The chrome around a FlowDashApp page in the ``rail`` navigation variant.
 
-    It provides the top bar content placed in the page header (the breadcrumb
-    with a dashboard switcher, and :attr:`search_slot`) and the navigation
+    It provides the top bar content placed in the page header (the
+    breadcrumb, whose segments navigate and switch between siblings, and
+    :attr:`search_slot`) and the navigation
     placed in the page's rail (:attr:`rail_content`): the rail buttons, and on
     narrow screens, where the page moves its rail into the sidebar drawer, a
     navigation list. The menu, theme and contextbar toggles are the page's own.
@@ -249,19 +217,11 @@ class AppShell:
     def __init__(self, app: FlowDashApp):
         self._app = app
         location = pn.state.location
-        self._path = _normalize_pathname(location.pathname if location is not None else "")
+        self._path = route_path(location)
         self._search = _normalize_search(location.search if location is not None else "")
 
-        self.breadcrumb = pn.Row(margin=0, align="center", min_width=0, stylesheets=[_SHRINK])
-        self.dashboard_switcher = pmui.MenuButton(
-            label="",
-            variant="text",
-            size="small",
-            margin=0,
-            sx=_SWITCHER_SX,
-            stylesheets=[_SHRINK_SWITCHER],
-        )
-        self.dashboard_switcher.on_click(self._on_switch)
+        self.breadcrumb = Breadcrumb()
+        self.breadcrumb.on_navigate(self._navigate)
         # Filled by the command palette with its search field.
         self.search_slot = pn.Row(margin=0, align="center")
         # Filled with the dashboard bar's lead (info, health or save state) and
@@ -269,9 +229,9 @@ class AppShell:
         self.dashboard_lead = pn.Row(margin=(0, 0, 0, 4), align="center", min_width=0)
         self.dashboard_actions = pn.Row(margin=0, align="center")
 
-        self.rail = pmui.NavigationRail(
+        self.rail = pn.ui.NavigationRail(
             items=[],
-            stylesheets=[_HIDE_WHEN_NARROW, _RAIL_MENU_ALIGN_CSS],
+            stylesheets=[stylesheet("off-phone"), stylesheet("rail-align")],
             on_click=self._on_rail_click,
         )
         self._section_visible_cache: dict[str, bool] = {}
@@ -279,28 +239,33 @@ class AppShell:
         self._section_items_cache: dict[str, list[SidebarItem]] = {}
         self._known_drawer_groups: set[str] = set()
         self._updating_nav_list = False
-        self._nav_list = pmui.MenuList(
+        self._nav_list = pn.ui.MenuList(
             items=[],
             dense=False,
             sizing_mode="stretch_width",
-            stylesheets=[_DRAWER_ALIGN_CSS],
+            stylesheets=[stylesheet("drawer-align")],
+            # Marks its rows as destinations for the navigation progress.
+            css_classes=[NAV_LIST_CLASS],
             on_click=self._on_nav_list_click,
         )
         self._nav_list.param.watch(self._on_nav_list_expanded, "expanded")
         self.nav_list = pn.Column(
-            pmui.Typography(app.title, variant="h6", margin=(8, 16, 8, 16)),
+            text_typography(app.title, variant="h6", margin=(8, 16, 8, 16)),
             self._nav_list,
             sizing_mode="stretch_width",
             margin=0,
-            stylesheets=[_HIDE_WHEN_WIDE],
+            stylesheets=[stylesheet("phone-only")],
         )
-        self._viewport = ViewportObserver()
+        self._url_opener = UrlOpener()
         app._editor._dashboard_bar.param.watch(lambda _event: self._render_breadcrumb(), "layout")
-        app._editor.param.watch(lambda _event: self._render_dashboard_slots(), "editable")
+        app._editor.param.watch(
+            lambda *_events: self._render_breadcrumb(), ["editable", "fullscreen"]
+        )
+        self._header_spacer = pn.layout.HSpacer()
         self._header = [
-            self.breadcrumb,
+            self.breadcrumb.widget,
             self.dashboard_lead,
-            pn.layout.HSpacer(),
+            self._header_spacer,
             self.dashboard_actions,
             self.search_slot,
         ]
@@ -316,9 +281,19 @@ class AppShell:
         return self._header
 
     @property
+    def narrow(self) -> bool:
+        """Whether the viewport is below the sm breakpoint (rail in drawer)."""
+        page = getattr(self._app, "_page", None)
+        return page is not None and page.breakpoint == "xs"
+
+    def open_url(self, url: str) -> None:
+        """Ask the browser to open *url* in a new tab."""
+        self._url_opener.open_url(url)
+
+    @property
     def rail_content(self) -> list:
         """Items for the page rail: the rail buttons and, for narrow screens, the list."""
-        return [self.rail, self.nav_list, self._viewport]
+        return [self.rail, self.nav_list, self._url_opener]
 
     # ------------------------------------------------------------------
     # State
@@ -332,10 +307,7 @@ class AppShell:
             self._path = _normalize_pathname(path)
             if search is None:
                 location = pn.state.location
-                same_path = (
-                    location is not None
-                    and _normalize_pathname(location.pathname or "") == self._path
-                )
+                same_path = location is not None and route_path(location) == self._path
                 self._search = _normalize_search(location.search or "") if same_path else ""
             else:
                 self._search = _normalize_search(search)
@@ -504,8 +476,10 @@ class AppShell:
             return CHATS_SECTION_ID
         if path.startswith(app_module.ASSET_ROUTE_PREFIX) and self._on_report():
             return REPORTS_SECTION_ID
-        if path.startswith(app_module.ASSET_ROUTE_PREFIX) or path in app_module.LAUNCHER_ROUTES:
-            return "dashboards"
+        if path.startswith(app_module.ASSET_ROUTE_PREFIX):
+            return "dashboards" if self._section_by_id("dashboards") is not None else "home"
+        if path in app_module.LAUNCHER_ROUTES:
+            return "home"
         if path == app_module.COMPONENTS_ROUTE:
             return "components"
         if self._is_admin_route():
@@ -592,7 +566,7 @@ class AppShell:
         self._mark_active()
 
     def _on_drawer_open(self, event):
-        if event.new and self._viewport.narrow:
+        if event.new and self.narrow:
             self.refresh()
 
     def _on_nav_list_expanded(self, event):
@@ -610,12 +584,6 @@ class AppShell:
     def _page_entries(self) -> list:
         entries = self._app._accessible_page_entries().values()
         return sorted(entries, key=lambda e: (e.section, e.name))
-
-    def _dashboard_items(self) -> list[dict]:
-        section = self._section_by_id("dashboards")
-        if section is None:
-            return []
-        return [self._item_dict(item) for item in self._fetch_section_items(section)]
 
     def _page_items(self) -> list[dict]:
         items: list = []
@@ -773,6 +741,29 @@ class AppShell:
         nav_active = self._nav_list_active(active)
         if self._nav_list.active != nav_active:
             self._nav_list.active = nav_active
+        self._publish_idle_paths(rail_active, nav_active)
+
+    def _publish_idle_paths(self, rail_active, nav_active):
+        """Tell the browser which selected destinations a click leaves where it is."""
+        progress = getattr(self._app, "_navigation_progress", None)
+        if progress is None:
+            return
+        paths: list[str] = []
+        for items, active in ((self.rail.items, rail_active), (self._nav_list.items, nav_active)):
+            if active is None:
+                continue
+            index = (active,) if isinstance(active, int) else tuple(active)
+            try:
+                item = items[index[0]]
+                if len(index) > 1:
+                    item = item["items"][index[1]]
+            except (IndexError, KeyError, TypeError):
+                continue
+            path = item.get("path") if isinstance(item, dict) else None
+            if isinstance(path, str) and "?" not in path and path not in paths:
+                paths.append(path)
+        if progress.idle_paths != paths:
+            progress.idle_paths = paths
 
     def _drawer_items(self, rail_items: list[dict]) -> list[dict]:
         """Return the rail as a list for the narrow-screen drawer, menus expanded inline."""
@@ -815,44 +806,357 @@ class AppShell:
 
     def crumbs(self) -> list[Crumb]:
         """Return the breadcrumb trail for the current route, the current page last."""
+        return _crumbs(self.segments())
+
+    def segments(self) -> list[Segment]:
+        """Return the places the breadcrumb shows, starting at the asset kind or top-level page.
+
+        Home has no trail (the logo and rail already go there); every other
+        route starts at its top-level destination (Dashboards, Chats, Reports,
+        Data, Components, Pages or Admin), whose menu switches between them.
+        """
         path = self._path
-        home = Crumb("Home", "/")
         if path.startswith(app_module.ASSET_ROUTE_PREFIX):
-            if self._on_chat():
-                return [Crumb("Chats", f"/{CHATS_ROUTE}"), Crumb(self._dashboard_title())]
-            if self._on_report():
-                return [Crumb("Reports", f"/{REPORTS_ROUTE}"), Crumb(self._dashboard_title())]
-            return [
-                Crumb("Browse", self._app._launcher_path()),
-                Crumb(self._dashboard_title()),
-            ]
+            asset_id = path[len(app_module.ASSET_ROUTE_PREFIX) :]
+            current = self._app._editor.shown_asset
+            loaded = current is not None and current.asset_id == asset_id
+            if not loaded and asset_id and self._app._refused_asset == asset_id:
+                return [Segment("No access")]
+            kind = current.kind if loaded else None
+            return [self._asset_kind_segment(kind), self._asset_segment()]
         if path == "/":
             if self._app._current_dashboard is not None:
-                return [Crumb(self._dashboard_title())]
+                current = self._app._editor.shown_asset
+                kind = current.kind if current is not None else None
+                return [self._asset_kind_segment(kind), self._asset_segment()]
+            if self._app.home_dashboard and home_view(self._search) == HOME_BROWSE:
+                return [Segment("Browse", HOME_BROWSE_URL, "space_dashboard")]
             return []
         if path in app_module.LAUNCHER_ROUTES:
-            return [home, Crumb("Browse")]
+            if self._app.home_dashboard:
+                return [Segment("Browse", HOME_BROWSE_URL, "space_dashboard")]
+            return []
         if path == app_module.COMPONENTS_ROUTE:
-            return [home, Crumb("Components")]
-        if self._is_admin_route() and self._app._is_admin:
-            page = self._app._admin_page
-            section = page.sections.get(page.section) if page is not None else None
-            if section is None:
-                return [Crumb("Admin")]
-            return [Crumb("Admin", app_module.ADMIN_ROUTE), Crumb(section.label)]
+            return [Segment("Components", path, "widgets", self._top_level_items("components"))]
+        if path.rstrip("/") == app_module.ACCESS_DENIED_ROUTE:
+            return [Segment("No access")]
+        if self._is_admin_route():
+            return self._admin_segments() if self._app._is_admin else [Segment("No access")]
         sidebar_section, item = self._match_visible_section()
         if sidebar_section is not None:
-            if item is not None:
-                return [
-                    home,
-                    Crumb(sidebar_section.label, self._section_landing_path(sidebar_section)),
-                    Crumb(item.title),
-                ]
-            return [home, Crumb(sidebar_section.label)]
+            return self._section_segments(sidebar_section, item)
         for entry in self._page_entries():
             if path.strip("/") == entry.page_path.strip("/"):
-                return [home, Crumb(entry.section.replace("_", " ")), Crumb(entry.title)]
-        return [home]
+                return [
+                    Segment("Pages", None, "article", self._top_level_items("pages")),
+                    self._page_segment(entry),
+                ]
+        return [Segment("Page not found")]
+
+    def _href(self, path: str) -> str:
+        """Return *path* as a link the browser can open in a new tab, under the server's prefix."""
+        return path if _is_external_url(path) else route_url(path)
+
+    def _top_level_items(self, current_key: str | None) -> list[dict] | None:
+        """Return the top-level destinations for the first segment's menu, in rail order."""
+        items: list[dict] = []
+        for section in self._visible_sections():
+            is_current = section.id == current_key
+            path = self._section_landing_path(section)
+            if path is None and not is_current:
+                path = next(
+                    (
+                        item.url
+                        for item in self._section_items_cache.get(section.id, ())
+                        if not _is_external_url(item.url)
+                    ),
+                    None,
+                )
+            if path is None and not is_current:
+                continue
+            items.append(
+                self._menu_item(
+                    section.label,
+                    path,
+                    current=is_current,
+                    icon=section.icon,
+                )
+            )
+        items.append(
+            self._menu_item(
+                "Components",
+                app_module.COMPONENTS_ROUTE,
+                current=current_key == "components",
+                icon="widgets",
+            )
+        )
+        entries = self._page_entries()
+        if entries:
+            is_current = current_key == "pages"
+            items.append(
+                self._menu_item(
+                    "Pages",
+                    None if is_current else entries[0].page_path,
+                    current=is_current,
+                    icon="article",
+                )
+            )
+        if self._app._is_admin:
+            items.append(
+                self._menu_item(
+                    "Admin",
+                    app_module.ADMIN_ROUTE,
+                    current=current_key == "admin",
+                    icon="admin_panel_settings",
+                )
+            )
+        return items or None
+
+    def _asset_kind_segment(self, kind: str | None) -> Segment:
+        if kind == CHAT_KIND:
+            return self._kind_segment(CHATS_SECTION_ID, "Chats", f"/{CHATS_ROUTE}", "forum")
+        if kind == REPORT_KIND:
+            return self._kind_segment(
+                REPORTS_SECTION_ID, "Reports", f"/{REPORTS_ROUTE}", REPORT_ICON
+            )
+        return self._kind_segment(
+            DASHBOARDS_SECTION_ID, "Dashboards", f"/{DASHBOARDS_ROUTE}", DASHBOARD_ICON
+        )
+
+    def _kind_segment(
+        self,
+        section_id: str,
+        default_label: str,
+        default_path: str,
+        default_icon: str,
+    ) -> Segment:
+        section = self._section_by_id(section_id)
+        if section is not None and self._section_visible_cache.get(section.id, False):
+            label, path, icon = section.label, self._section_landing_path(section), section.icon
+        else:
+            label, path, icon = default_label, default_path, default_icon
+        return Segment(label, path, icon, self._top_level_items(section_id))
+
+    def _menu_item(
+        self,
+        label: str,
+        path: str | None,
+        *,
+        current: bool,
+        icon: str | None = None,
+        meta: str | None = None,
+        group: str | None = None,
+    ) -> dict:
+        return {
+            "label": label,
+            "path": path,
+            "href": self._href(path) if path else None,
+            "icon": icon,
+            "meta": meta,
+            "group": group,
+            "current": current,
+        }
+
+    def _is_current(self, url: str) -> bool:
+        return _match_url([(url, True)], self._path, self._search) is not None
+
+    def _asset_segment(self) -> Segment:
+        """Return the asset shown, with its kind's other assets, most recently edited first."""
+        from panel_flowdash.ui.launcher import relative_time
+
+        app = self._app
+        current = app._editor.shown_asset
+        if self._path.startswith(app_module.ASSET_ROUTE_PREFIX):
+            asset_id = self._path[len(app_module.ASSET_ROUTE_PREFIX) :]
+            loaded = current is not None and current.asset_id == asset_id
+        else:
+            loaded = current is not None
+            asset_id = current.asset_id if current is not None else ""
+        if not loaded and asset_id and app._refused_asset == asset_id:
+            return Segment("No access")
+        kind = current.kind if loaded else None
+        editing = loaded and app._editor.editable
+        path = (
+            f"{app_module.ASSET_ROUTE_PREFIX}{asset_id}"
+            if self._path.startswith(app_module.ASSET_ROUTE_PREFIX)
+            else "/"
+        )
+        if kind == CHAT_KIND:
+            icon = "forum"
+            assets = own_chats(app) if app._kind_on(CHAT_KIND) else []
+        elif kind == REPORT_KIND:
+            icon = REPORT_ICON
+            assets = accessible_reports(app) if app._kind_on(REPORT_KIND) else []
+        else:
+            section = self._section_by_id("dashboards")
+            if section is not None and section.items is not None:
+                asset_path = f"{app_module.ASSET_ROUTE_PREFIX}{asset_id}" if asset_id else ""
+                items = []
+                for item in self._fetch_section_items(section):
+                    if _is_external_url(item.url):
+                        continue
+                    item_path, _ = _split_route(item.url)
+                    is_current = bool(
+                        (asset_path and item_path == asset_path) or self._is_current(item.url)
+                    )
+                    items.append(
+                        self._menu_item(
+                            item.title,
+                            item.url,
+                            current=is_current,
+                            icon=item.icon,
+                            meta="Editing" if is_current and editing else item.subtitle,
+                        )
+                    )
+                return Segment(self._dashboard_title(), path, "dashboard", items or None)
+            icon = "dashboard"
+            assets = (
+                app.store.list_accessible(app._identity, default_allow=app._default_allow())
+                if app._kind_on(DASHBOARD_KIND)
+                else []
+            )
+        # Timestamps, as a custom store may return naive times.
+        ordered = sorted(
+            assets,
+            key=lambda a: a.updated_at.timestamp() if a.updated_at is not None else float("-inf"),
+            reverse=True,
+        )
+        related = []
+        if loaded and current is not None and kind in (DASHBOARD_KIND, REPORT_KIND):
+            cached = app._editor._dashboard_bar.cached_related(current.asset_id)
+            related = (
+                list(cached)
+                if cached is not None
+                else app._related_assets(current, prefetched={kind: assets})
+            )
+        same_group = ("Reports" if kind == REPORT_KIND else "Dashboards") if related else None
+        items = []
+        for asset in ordered:
+            is_current = asset.asset_id == asset_id
+            meta = "Editing" if is_current and editing else relative_time(asset.updated_at)
+            items.append(
+                self._menu_item(
+                    asset.title,
+                    f"{app_module.ASSET_ROUTE_PREFIX}{asset.asset_id}",
+                    current=is_current,
+                    icon=icon,
+                    meta=meta,
+                    group=same_group,
+                )
+            )
+        for rel in related:
+            items.append(
+                self._menu_item(
+                    rel.label,
+                    f"{app_module.ASSET_ROUTE_PREFIX}{rel.asset_id}",
+                    current=False,
+                    icon=rel.icon,
+                    meta=rel.subtitle(kind or DASHBOARD_KIND),
+                    group="Related",
+                )
+            )
+        return Segment(self._dashboard_title(), path, icon, items)
+
+    def _admin_segments(self) -> list[Segment]:
+        page = self._app._admin_page
+        section = page.sections.get(page.section) if page is not None else None
+        admin = Segment(
+            "Admin",
+            app_module.ADMIN_ROUTE,
+            "admin_panel_settings",
+            self._top_level_items("admin"),
+        )
+        if section is None:
+            items = [
+                {**item, "path": None, "href": None} if item.get("current") else item
+                for item in (admin.items or ())
+            ]
+            return [admin._replace(path=None, items=items or None)]
+        items = [
+            self._menu_item(
+                label,
+                f"{app_module.ADMIN_ROUTE}/{name}",
+                current=name == page.section,
+                icon=icon,
+                group=group,
+            )
+            for group, name, label, icon in page.nav_entries()
+        ]
+        path = f"{app_module.ADMIN_ROUTE}/{page.section}"
+        return [admin, Segment(section.label, path, section.icon or "settings", items)]
+
+    def _page_segment(self, entry) -> Segment:
+        items = [
+            self._menu_item(
+                other.title,
+                other.page_path,
+                current=other.page_path.strip("/") == entry.page_path.strip("/"),
+                icon=self._app._section_icon(other.section),
+                group=other.section.replace("_", " "),
+            )
+            for other in self._page_entries()
+        ]
+        return Segment(entry.title, entry.page_path, self._app._section_icon(entry.section), items)
+
+    def _section_segments(
+        self, section: SidebarSection, item: SidebarItem | None
+    ) -> list[Segment]:
+        landing = self._section_landing_path(section)
+        head = Segment(section.label, landing, section.icon, self._top_level_items(section.id))
+        if section.crumbs is not None and section.route:
+            route = f"/{section.route}"
+            if self._path == route or self._path.startswith(f"{route}/"):
+                subpath = self._path[len(route) :].strip("/")
+                hooked = self._hooked_segments(section, subpath)
+                if hooked is not None:
+                    return [head, *hooked] if hooked else [head]
+        if item is not None:
+            items = [
+                self._menu_item(
+                    other.title,
+                    other.url,
+                    current=self._is_current(other.url) and other.url == item.url,
+                    icon=other.icon,
+                    meta=other.subtitle,
+                )
+                for other in self._section_items_cache.get(section.id, ())
+                if not _is_external_url(other.url)
+            ]
+            return [head, Segment(item.title, item.url, item.icon, items)]
+        return [head]
+
+    def _hooked_segments(self, section: SidebarSection, subpath: str) -> list[Segment] | None:
+        """Return the segments a section's ``crumbs`` names for *subpath*, or None if it fails."""
+        ctx = self._app._sidebar_context(section)
+        try:
+            raw = list(section.crumbs(ctx, subpath, self._search.lstrip("?")) or ())
+        except Exception:
+            logger.exception("SidebarSection %r crumbs callable failed", section.id)
+            return None
+        segments = []
+        for seg in raw:
+            if not isinstance(seg, BreadcrumbSegment):
+                logger.warning(
+                    "Skipping invalid segment %r from SidebarSection %r: expected BreadcrumbSegment",
+                    seg,
+                    section.id,
+                )
+                continue
+            own = _split_route(seg.url) if seg.url else None
+            items = [
+                self._menu_item(
+                    item.title,
+                    item.url,
+                    current=own is not None and _split_route(item.url) == own,
+                    icon=item.icon,
+                    meta=item.meta,
+                    group=item.group,
+                )
+                for item in seg.items
+                if not _is_external_url(item.url)
+            ]
+            segments.append(Segment(seg.label, seg.url, seg.icon, items or None))
+        return segments
 
     def _on_chat(self) -> bool:
         """Whether the dashboard route shows a chat, which lives under Chats rather than Browse."""
@@ -863,7 +1167,7 @@ class AppShell:
         return self._on_kind(REPORT_KIND)
 
     def _on_kind(self, kind: str) -> bool:
-        current = self._app._current_dashboard
+        current = self._app._editor.shown_asset
         return (
             current is not None
             and current.kind == kind
@@ -871,7 +1175,7 @@ class AppShell:
         )
 
     def _dashboard_title(self) -> str:
-        current = self._app._current_dashboard
+        current = self._app._editor.shown_asset
         prefix = app_module.ASSET_ROUTE_PREFIX
         on_route = not self._path.startswith(prefix) or (
             current is not None and self._path[len(prefix) :] == current.asset_id
@@ -879,62 +1183,35 @@ class AppShell:
         # Until the dashboard has loaded, the previous one's title would be wrong.
         return current.title if current is not None and on_route else "Dashboard"
 
+    def _segment_dict(self, segment: Segment) -> dict:
+        menu = {"items": segment.items} if segment.items else None
+        return {
+            "label": segment.label,
+            "path": segment.path,
+            "href": self._href(segment.path) if segment.path else None,
+            "icon": segment.icon,
+            "menu": menu,
+        }
+
     def _render_breadcrumb(self):
-        crumbs = self.crumbs()
-        dashboard = self._is_dashboard_route()
-        beside_actions = dashboard and self._app._editor._dashboard_bar.in_header
-        hide_before_last = [_HIDE_WHEN_NARROW, *([_HIDE_WHEN_COMPACT] if beside_actions else [])]
-        parts: list = []
-        for i, crumb in enumerate(crumbs):
-            last = i == len(crumbs) - 1
-            if i:
-                parts.append(
-                    pmui.Typography(
-                        "\u203a",
-                        margin=0,
-                        align="center",
-                        sx={"color": "text.secondary", "fontSize": "1.25rem", "lineHeight": 1},
-                        stylesheets=hide_before_last,
-                    )
-                )
-            if last and dashboard and not self._on_chat():
-                self.dashboard_switcher.param.update(
-                    label=crumb.label,
-                    # The full title, should the crumb be truncated.
-                    description=crumb.label,
-                    items=[
-                        *self._dashboard_items(),
-                        None,
-                        {**_ALL_DASHBOARDS, "path": self._app._launcher_path()},
-                    ],
-                )
-                parts.append(self.dashboard_switcher)
-                continue
-            button = pmui.Button(
-                label=crumb.label,
-                variant="text",
-                color="default",
-                size="small",
-                margin=0,
-                sx=(_CURRENT_CRUMB_SX if last else _CRUMB_SX)
-                if crumb.path is not None
-                else {**(_CURRENT_CRUMB_SX if last else _CRUMB_SX), "pointerEvents": "none"},
-                stylesheets=(
-                    # A chat's bar shows its title on a phone, where the top bar has no room.
-                    [_SHRINK, _HIDE_WHEN_NARROW] if last and self._on_chat() else [_SHRINK]
-                )
-                if last
-                else hide_before_last,
-                description=crumb.label if last else None,
-            )
-            if crumb.path is not None:
-                button.on_click(lambda _event, path=crumb.path: self._navigate(path))
-            parts.append(button)
-        self.breadcrumb[:] = parts
+        segments = self.segments()
+        self._app._sync_document_title(_crumbs(segments))
+        showing = self._showing_dashboard()
+        editing = showing and self._app._editor.editable
+        fullscreen = showing and self._app._editor.fullscreen
+        trail = [self._segment_dict(seg) for seg in segments]
+        with pn.io.hold():
+            if self.breadcrumb.segments != trail:
+                self.breadcrumb.segments = trail
+            if self.breadcrumb.compact != editing:
+                self.breadcrumb.compact = editing
+            if self.breadcrumb.visible != (not fullscreen):
+                self.breadcrumb.visible = not fullscreen
+            self._app._set_header_trail(bool(segments))
         self._render_dashboard_slots()
 
     def _showing_dashboard(self) -> bool:
-        current = self._app._current_dashboard
+        current = self._app._editor.shown_asset
         prefix = app_module.ASSET_ROUTE_PREFIX
         if current is None:
             return False
@@ -958,20 +1235,14 @@ class AppShell:
                 palette.compact = showing
         editing = self._app._editor.editable
         mode = ("edit" if editing else "view") if showing else ("chat" if chat else None)
+        self.dashboard_actions.css_classes = ["fd-view-tools"] if mode == "view" else []
         self._app._set_dashboard_header(mode)
+        stretch = bool(self.breadcrumb.segments) and self.breadcrumb.visible and not showing
+        if self.breadcrumb.stretch != stretch:
+            self.breadcrumb.stretch = stretch
+        if self._header_spacer.visible != (not stretch):
+            self._header_spacer.visible = not stretch
 
     def _is_admin_route(self) -> bool:
         route = app_module.ADMIN_ROUTE
         return self._path == route or self._path.startswith(f"{route}/")
-
-    def _is_dashboard_route(self) -> bool:
-        return self._path.startswith(app_module.ASSET_ROUTE_PREFIX) or (
-            self._path == "/" and self._app._current_dashboard is not None
-        )
-
-    def _on_switch(self, item):
-        if isinstance(item, dict) and "path" in item:
-            self._navigate(item["path"])
-
-
-_ALL_DASHBOARDS = {"label": "All dashboards", "icon": "apps"}

@@ -7,21 +7,27 @@ import re
 import weakref
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
 from panel_flowdash.config_check import CheckWarning, stored_config
 from panel_flowdash.gate_nodes import GATE_COMPONENTS
 from panel_flowdash.model_node import MODEL_COMPONENTS
+from panel_flowdash.projection import EmbedAndProject
 from panel_flowdash.registry import register
 from panel_flowdash.selection import SelectionFilter
 from panel_flowdash.text_components import TEXT_COMPONENTS
 from panel_flowdash.tool_node import TOOL_COMPONENTS
-from panel_flowdash.ui.number_widgets import format_problem, thresholds_problems
+from panel_flowdash.transforms import format_spec_bound_problem
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet
+from panel_flowdash.ui.multi_choice import OneLineMultiChoice
+from panel_flowdash.ui.number_widgets import CSS_COLOR, format_problem, thresholds_problems
+from panel_flowdash.views import VIEW_COMPONENTS
+from panel_flowdash.web_tables import COMPONENT as WEB_TABLE
+from panel_flowdash.web_tables.source import WebTable
 
 _COMMON_CONFIG = ["label", "description", "min_widget_width"]
-_SLIDER_FORMAT = pmui.FloatSlider.param.format.default
+_SLIDER_FORMAT = pn.ui.FloatSlider.param.format.default
 _INT_FORMAT = "0"
 _COLORS = ["primary", "secondary", "success", "warning", "danger"]
 _ISO_DATE = r"^(\d{4}-\d{2}-\d{2})?$"
@@ -68,6 +74,7 @@ class _WidgetComponent(Viewer):
         default=240,
         bounds=(80, 1200),
         label="Minimum width",
+        metadata={"flowdash": {"catalogue": False}},
         doc="""
         Canvas nodes shrink to their content, which gives a stretching widget no
         room, so this sets how wide the widget is there. Tiles still stretch it.""",
@@ -189,7 +196,7 @@ class Select(_OptionsWidget):
     _widget_config = ("searchable", "variant", "size")
 
     def _build_widget(self):
-        return pmui.Select(sizing_mode="stretch_width")
+        return pn.ui.Select(sizing_mode="stretch_width")
 
     @param.output(param.Parameter)
     @param.depends("value")
@@ -236,7 +243,7 @@ class MultiChoice(_OptionsWidget):
     _converted_config = ("max_items",)
 
     def _build_widget(self):
-        return pmui.MultiChoice(sizing_mode="stretch_width")
+        return OneLineMultiChoice(sizing_mode="stretch_width")
 
     def _sync_widget(self, *events):
         super()._sync_widget(*events)
@@ -299,12 +306,12 @@ class RadioGroup(_OptionsWidget):
 
     def _build_widget(self):
         if self.style == "buttons":
-            return pmui.RadioButtonGroup(sizing_mode="stretch_width")
-        return pmui.RadioBoxGroup(sizing_mode="stretch_width")
+            return pn.ui.RadioButtonGroup(sizing_mode="stretch_width")
+        return pn.ui.RadioBoxGroup(sizing_mode="stretch_width")
 
     def _sync_widget(self, *events):
         super()._sync_widget(*events)
-        if isinstance(self._widget, pmui.RadioButtonGroup):
+        if isinstance(self._widget, pn.ui.RadioButtonGroup):
             self._widget.orientation = self.orientation
         else:
             self._widget.inline = self.orientation == "horizontal"
@@ -438,7 +445,7 @@ class Slider(_BoundedSlider):
     value = param.Number(default=0)
 
     def _build_widget(self):
-        return pmui.FloatSlider(
+        return pn.ui.FloatSlider(
             start=min(self.default_start, self.default_end),
             end=max(self.default_start, self.default_end),
             value=self.default_value,
@@ -513,7 +520,7 @@ class RangeSlider(_BoundedSlider):
     value = param.Range(default=(0, 100))
 
     def _build_widget(self):
-        return pmui.RangeSlider(
+        return pn.ui.RangeSlider(
             start=0,
             end=100,
             value=(0, 100),
@@ -579,7 +586,7 @@ class NumberInput(_NumberWidget):
     _widget_config = ("variant", "size")
 
     def _build_widget(self):
-        return pmui.FloatInput(value=self.default_value, step=1, sizing_mode="stretch_width")
+        return pn.ui.FloatInput(value=self.default_value, step=1, sizing_mode="stretch_width")
 
     def __init__(self, **params):
         params.setdefault("value", params.get("default_value", 0))
@@ -661,7 +668,7 @@ class Toggle(_WidgetComponent):
         super().__init__(**params)
 
     def _build_widget(self):
-        widget = pmui.Checkbox if self.style == "checkbox" else pmui.Switch
+        widget = pn.ui.Checkbox if self.style == "checkbox" else pn.ui.Switch
         return widget(value=self._value, sizing_mode="stretch_width")
 
     @param.depends("default_value", watch=True)
@@ -721,7 +728,7 @@ class TextInput(_WidgetComponent):
         super().__init__(**params)
 
     def _build_widget(self):
-        return pmui.TextInput(value=self._value, sizing_mode="stretch_width")
+        return pn.ui.TextInput(value=self._value, sizing_mode="stretch_width")
 
     def _link_widget(self):
         super()._link_widget()
@@ -839,7 +846,7 @@ class DateRange(_WidgetComponent):
     _widget_config = ("variant", "size")
 
     def _build_widget(self):
-        return pmui.DateRangePicker(sizing_mode="stretch_width")
+        return pn.ui.DateRangePicker(sizing_mode="stretch_width")
 
     def __init__(self, **params):
         super().__init__(**params)
@@ -924,7 +931,6 @@ _THEME_COLORS = {
     "danger": ("error", "#d84a3a"),
     "info": ("info", "#0288d1"),
 }
-_CSS_COLOR = re.compile(r"^(#[0-9a-fA-F]{3,8}|[a-zA-Z]{3,24}|(rgb|hsl)a?\([0-9\s.,%/+-]{1,40}\))$")
 
 
 def _css_color(color) -> str | None:
@@ -935,11 +941,13 @@ def _css_color(color) -> str | None:
     if color.lower() in _THEME_COLORS:
         name, fallback = _THEME_COLORS[color.lower()]
         return f"var(--mui-palette-{name}-main, {fallback})"
-    return color if _CSS_COLOR.match(color) else None
+    return color if CSS_COLOR.fullmatch(color) else None
 
 
 def _format_number(value: float, spec: str) -> str:
-    if spec:
+    # A stored spec comes from a dashboard file, so one that asks for more padding or digits
+    # than a format may falls back to the default rather than allocating it.
+    if spec and isinstance(spec, str) and format_spec_bound_problem(spec) is None:
         try:
             return format(value, spec)
         except (TypeError, ValueError):
@@ -947,79 +955,6 @@ def _format_number(value: float, spec: str) -> str:
     if float(value).is_integer():
         return f"{value:,.0f}"
     return f"{value:,.2f}"
-
-
-# Material UI defines its palette variables only where its theme is applied,
-# so each has a fallback that reads well on light and dark backgrounds.
-_KPI_CSS = """
-:host {
-  container-type: inline-size;
-  --fd-kpi-muted: var(--mui-palette-text-secondary, color-mix(in srgb, currentColor 65%, transparent));
-}
-.fd-kpi {
-  box-sizing: border-box;
-  height: 100%;
-  padding: 8px 14px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 2px;
-  min-width: 0;
-  font-family: var(--mui-font-family, inherit);
-  color: var(--mui-palette-text-primary, inherit);
-}
-.fd-kpi-label {
-  /* Clear of the notes an untitled tile floats in its top-right corner. */
-  margin-right: max(0px, calc(var(--fd-tile-corner-width, 0px) - 8px));
-  font-size: 0.75rem;
-  font-weight: 500;
-  letter-spacing: 0.08em;
-  line-height: 1.6;
-  text-transform: uppercase;
-  color: var(--fd-kpi-muted);
-}
-.fd-kpi-label, .fd-kpi-value, .fd-kpi-delta {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-@container (max-width: 200px) {
-  .fd-kpi {
-    padding: 8px 10px;
-  }
-  .fd-kpi-label {
-    white-space: normal;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-height: 1.4;
-  }
-}
-.fd-kpi-value {
-  font-size: clamp(1.5rem, 13cqi, 3rem);
-  font-weight: 500;
-  line-height: 1.2;
-  font-variant-numeric: tabular-nums;
-}
-.fd-kpi-empty {
-  color: var(--fd-kpi-muted);
-}
-.fd-kpi-delta {
-  font-size: 0.8125rem;
-  line-height: 1.5;
-  color: var(--fd-kpi-muted);
-}
-.fd-kpi-change {
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-.fd-kpi-good {
-  color: var(--mui-palette-success-main, #2e9d4a);
-}
-.fd-kpi-bad {
-  color: var(--mui-palette-error-main, #d84a3a);
-}
-"""
 
 
 def check_kpi(config, inputs):
@@ -1042,7 +977,40 @@ def check_kpi(config, inputs):
         for problem in thresholds_problems([pair]):
             problem = problem.replace("Threshold 1", f"Threshold {index}", 1)
             problems.append(CheckWarning(problem) if pair in kept else problem)
+    problems.extend(_kpi_data_problems(config, inputs))
     return problems
+
+
+def _kpi_data_problems(config, inputs):
+    """Name a ``column`` or ``aggregation`` the wired ``data`` cannot produce a number from."""
+    from panel_flowdash.queryable import try_as_queryable
+    from panel_flowdash.util import is_failure
+
+    data = inputs.get("data")
+    column = config.get("column")
+    if data is None or is_failure(data) or not column or inputs.get("value") is not None:
+        return []
+    q = try_as_queryable(data)
+    if q is None:
+        return []
+    schema = q.schema()
+    meta = schema.get(column)
+    if meta is None:
+        names = list(map(str, schema))
+        listed = ", ".join(names[:20])
+        if len(names) > 20:
+            listed += f" and {len(names) - 20} more"
+        return [f"The data has no column {column!r}. Its columns are: {listed}."]
+    aggregation = config.get("aggregation") or "first"
+    if (
+        aggregation in ("sum", "mean", "median")
+        and meta.kind is not None
+        and meta.kind not in ("integer", "number", "boolean")
+    ):
+        return [
+            f"{aggregation} needs a numeric column, but {column!r} is {meta.kind or meta.dtype}."
+        ]
+    return []
 
 
 @register(
@@ -1053,13 +1021,17 @@ def check_kpi(config, inputs):
     check_config=check_kpi,
     description=(
         "Card showing one headline number under a short label. Wire a Number to the value "
-        "input; wire a second Number to reference to show the change from it, e.g. last "
-        "period's value. Thresholds color the number, e.g. red below a target."
+        "input, or wire any Narwhals frame or Queryable to data (choosing a column and "
+        "aggregation, pushed down lazily); wire a second Number to reference to show the "
+        "change from it, e.g. last period's value. Thresholds color the number, e.g. red "
+        "below a target."
     ),
-    summary="Card with one headline number, and its change from a reference.",
+    summary="Card with one headline number from a Number or Queryable, and its change from a reference.",
     tags=["view"],
     config=[
         "label",
+        "column",
+        "aggregation",
         "format",
         "prefix",
         "suffix",
@@ -1071,14 +1043,26 @@ def check_kpi(config, inputs):
     requires=[
         {"key": "value", "type": "Number", "required": False},
         {"key": "reference", "type": "Number", "required": False},
+        {"key": "data", "type": "Queryable", "required": False},
     ],
     default_size={"width": 280, "height": 130},
-    min_size={"width": 160, "height": 90},
+    min_size={"width": 150, "height": 90},
+    fit_content=True,
 )
 class KPI(Viewer):
     """A headline number, with its change from a reference value."""
 
     label = param.String(default="KPI", doc="Heading shown above the number.")
+    column = param.String(
+        default="",
+        doc="Column of the connected data input to read; empty picks the first numeric column.",
+        metadata={"flowdash": {"choices": "columns", "of": "data"}},
+    )
+    aggregation = param.Selector(
+        default="first",
+        objects=["first", "last", "sum", "mean", "median", "min", "max", "count", "nunique"],
+        doc="How a headline number is reduced from the connected data input.",
+    )
     format = param.String(
         default="",
         doc="""
@@ -1110,12 +1094,54 @@ class KPI(Viewer):
     )
     value = param.Number(default=None, allow_None=True)
     reference = param.Number(default=None, allow_None=True)
+    data = param.Parameter(
+        default=None,
+        doc="Optional Narwhals frame or Queryable to aggregate when value is not wired.",
+    )
 
     def __init__(self, **params):
+        from panel_flowdash.editor import current_dashboard, current_node_id
+
+        self._aggregated = None
+        self._node = current_node_id()
+        editor = current_dashboard()
+        self._editor = weakref.ref(editor) if editor is not None else None
         super().__init__(**params)
-        self._pane = pn.pane.HTML(
-            self._html(), stylesheets=[_KPI_CSS], sizing_mode="stretch_both", margin=0
+        # As tall as its text, so the dashboard grid sizes a KPI's tile to it.
+        self._pane = AssetHTML(
+            self._html(), stylesheets=[AssetSheet("kpi")], sizing_mode="stretch_width", margin=0
         )
+
+    def _resolved_value(self) -> float | None:
+        """Return the headline number from ``value`` or lazily aggregated from ``data``."""
+        if self.value is not None:
+            return self.value
+        if self.data is None:
+            return None
+        from panel_flowdash.queryable import queryable_aggregate, try_as_queryable
+        from panel_flowdash.util import is_failure
+
+        if is_failure(self.data):
+            return None
+        key = (id(self.data), self.column, self.aggregation)
+        if self._aggregated is not None and self._aggregated[0] == key:
+            scalar = self._aggregated[1]
+        else:
+            q = try_as_queryable(self.data)
+            if q is None:
+                return None
+            try:
+                scalar = queryable_aggregate(q, self.column or None, self.aggregation)
+            except Exception:
+                return None
+            self._aggregated = (key, scalar, self.data)
+        if scalar is None or isinstance(scalar, bool):
+            return None
+        try:
+            num = float(scalar)
+        except (TypeError, ValueError):
+            return None
+        return num if math.isfinite(num) else None
 
     def _color(self, value) -> str | None:
         thresholds = []
@@ -1150,7 +1176,7 @@ class KPI(Viewer):
 
     def _html(self) -> str:
         label = f'<div class="fd-kpi-label">{html.escape(self.label)}</div>' if self.label else ""
-        value = self.value
+        value = self._resolved_value()
         if value is None or not math.isfinite(value):
             number = '<div class="fd-kpi-value fd-kpi-empty">&ndash;</div>'
             delta = ""
@@ -1161,12 +1187,21 @@ class KPI(Viewer):
             number = f'<div class="fd-kpi-value"{style}>{html.escape(text)}</div>'
             delta = self._delta_html(value)
         caption = html.escape(self.caption)
+        # A format it cannot apply is said where the number shows, in error red rather than the
+        # text tile's quiet missing-column marker: the number above it is shown unformatted.
+        problem = format_problem(self.format) if self.format else None
+        problem = f'<div class="fd-kpi-problem">{html.escape(problem)}</div>' if problem else ""
         if delta or caption:
             delta = f'<div class="fd-kpi-delta">{delta}{" " if delta and caption else ""}{caption}</div>'
-        return f'<div class="fd-kpi">{label}{number}{delta}</div>'
+        elif not problem:
+            # Its tile is sized to the KPI, so an empty line keeps it level with KPIs that compare.
+            delta = '<div class="fd-kpi-delta" aria-hidden="true">&nbsp;</div>'
+        return f'<div class="fd-kpi">{label}{number}{delta}{problem}</div>'
 
     @param.depends(
         "label",
+        "column",
+        "aggregation",
         "format",
         "prefix",
         "suffix",
@@ -1176,9 +1211,31 @@ class KPI(Viewer):
         "thresholds",
         "value",
         "reference",
+        "data",
         watch=True,
     )
     def _update(self):
+        from panel_flowdash.queryable import (
+            NarwhalsQueryable,
+            queryable_aggregate,
+            try_as_queryable,
+        )
+
+        editor = self._editor() if self._editor else None
+        if editor is not None and self._node:
+            editor._global_filters.queries.cancel(self._node)
+            q = try_as_queryable(self.data) if self.value is None else None
+            if isinstance(q, NarwhalsQueryable) and q.is_lazy:
+                data, column, agg = self.data, self.column, self.aggregation
+
+                def display(scalar):
+                    self._aggregated = ((id(data), column, agg), scalar, data)
+                    self._pane.object = self._html()
+
+                editor._global_filters.queries.submit(
+                    editor, self._node, q, lambda: queryable_aggregate(q, column, agg), display
+                )
+                return
         self._pane.object = self._html()
 
     def __export__(self, ctx):
@@ -1186,12 +1243,13 @@ class KPI(Viewer):
         from panel_flowdash.export import KPI as KPIBlock
         from panel_flowdash.text_components import html_to_text
 
-        value = self.value
+        value = self._resolved_value()
+        problem = (format_problem(self.format) if self.format else None) or ""
         if value is None or not math.isfinite(value):
-            return KPIBlock(label=self.label, value="\N{EN DASH}")
+            return KPIBlock(label=self.label, value="\N{EN DASH}", detail=problem)
         text = self.prefix + _format_number(value, self.format) + self.suffix
         detail = " ".join(
-            part for part in (html_to_text(self._delta_html(value)), self.caption) if part
+            part for part in (html_to_text(self._delta_html(value)), self.caption, problem) if part
         )
         return KPIBlock(label=self.label, value=text, detail=detail)
 
@@ -1205,30 +1263,6 @@ _SAFE_URL = re.compile(
     r"|^[A-Za-z0-9_][A-Za-z0-9_./%-]*([?#][^\s\"'<>]*)?$",
     re.IGNORECASE,
 )
-
-_IMAGE_CSS = """
-:host {
-  min-height: 60px;
-}
-.fd-image {
-  box-sizing: border-box;
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.fd-image img {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-.fd-image-empty {
-  font-family: var(--mui-font-family, inherit);
-  font-size: 0.875rem;
-  color: var(--mui-palette-text-secondary, color-mix(in srgb, currentColor 65%, transparent));
-}
-"""
 
 
 def safe_image_url(url: str) -> str | None:
@@ -1273,8 +1307,8 @@ class Image(Viewer):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self._pane = pn.pane.HTML(
-            self._html(), stylesheets=[_IMAGE_CSS], sizing_mode="stretch_both", margin=0
+        self._pane = AssetHTML(
+            self._html(), stylesheets=[AssetSheet("image")], sizing_mode="stretch_both", margin=0
         )
         self._follow_editor()
 
@@ -1339,8 +1373,11 @@ BUILTIN_COMPONENTS = {
     "Widgets/TextInput": TextInput,
     "Widgets/KPI": KPI,
     "Widgets/Image": Image,
+    "Data/EmbedAndProject": EmbedAndProject,
     "Data/FilterBySelection": SelectionFilter,
+    WEB_TABLE: WebTable,
     **TEXT_COMPONENTS,
+    **VIEW_COMPONENTS,
     **MODEL_COMPONENTS,
     **GATE_COMPONENTS,
     **TOOL_COMPONENTS,

@@ -10,9 +10,11 @@ from panel_agents import events as ev
 from pydantic_ai import Agent
 
 from panel_flowdash import MemoryAssetStore
+from panel_flowdash.agent.assistant import create_agent, create_explore_agent
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
-
-from .test_agent_tools import _app, scripted
+from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND
+from panel_flowdash.ui.chat_steps import AnswerChat
+from tests._helpers.agent import _app, scripted
 
 
 @pytest.fixture
@@ -23,6 +25,14 @@ async def session(monkeypatch):
     app = _app(store, monkeypatch, agent=agent)
     app._load_dashboard_sync(model.asset_id)
     return app._agent_session
+
+
+async def test_leaving_workspace_releases_queued_turns(session):
+    editor = session.app._editor
+    editor.running_pending = ["queued"]
+    session.chrome._queued.append(("Later", "queued"))
+    session.chrome.leave_workspace()
+    assert editor.running_pending == []
 
 
 def request(state, call_id="t1", description=None):
@@ -82,8 +92,7 @@ async def test_an_approval_in_full_screen_shows_a_notice_that_leads_to_the_drawe
     chrome = session.chrome
     assert chrome.notice.visible
     assert (
-        chrome._notice_text.object
-        == r"The assistant is waiting for your approval\: Save the open dashboard"
+        chrome._notice_text.object == r"Ask is waiting for your approval\: Save the open dashboard"
     )
     chrome.review()
     assert not editor.fullscreen and not chrome.notice.visible
@@ -98,16 +107,55 @@ async def test_no_notice_outside_full_screen(session):
 async def test_the_palette_offers_to_ask_the_assistant(session, monkeypatch):
     palette = session.app._command_palette
     assert palette is not None
-    assert palette.palette.ask_label == "Ask the assistant"
+    assert palette.palette.query_label == "Ask"
     asked = []
     monkeypatch.setattr(session.chrome, "ask", asked.append)
     palette.ask = session.chrome.ask
     palette.run("ask:why is the map empty?")
     assert asked == ["why is the map empty?"]
     palette.ask = None
-    assert palette.palette.ask_label is None
+    assert palette.palette.query_label is None
     palette.run("ask:ignored")
     assert asked == ["why is the map empty?"]
+
+
+async def test_palette_starts_one_chat_and_follows_up_in_it(monkeypatch):
+    store = MemoryAssetStore()
+    app = _app(
+        store, monkeypatch, agent=create_agent("test"), explore_agent=create_explore_agent("test")
+    )
+    app._command_palette.run("ask:How many plants?")
+    (chat,) = store.list_assets("alice", kind=CHAT_KIND)
+    assert chat.title == "How many plants?"
+    sent = asyncio.Queue()
+    monkeypatch.setattr(AnswerChat, "submit", sent.put)
+    app._load_dashboard_sync(chat.asset_id)
+    assert await asyncio.wait_for(sent.get(), timeout=5) == "How many plants?"
+    app._command_palette.run("ask:And last year?")
+    assert len(store.list_assets("alice", kind=CHAT_KIND)) == 1
+    assert await asyncio.wait_for(sent.get(), timeout=5) == "And last year?"
+
+
+@pytest.mark.parametrize(
+    "explore,reason", [(False, "Ask needs a model for Explore."), (True, "Chats are turned off.")]
+)
+async def test_palette_explains_why_it_cannot_start_a_chat(monkeypatch, explore, reason):
+    app = _app(MemoryAssetStore(), monkeypatch, agent=create_agent("test"), explore_agent=explore)
+    if explore:
+        app._asset_kinds = {DASHBOARD_KIND}
+    notices = []
+    monkeypatch.setattr(app, "_notify", lambda level, message: notices.append(message))
+    app._command_palette.run("ask:How many plants?")
+    assert notices == [reason]
+    assert not app.store.list_assets("alice", kind=CHAT_KIND)
+
+
+async def test_drawer_uses_the_current_approval_and_answer_checks(session):
+    source = session.runner.state
+    source._decision_check = lambda *args: "Cannot approve"
+    source._answer_check = lambda *args: "Cannot answer"
+    assert session.drawer.state._decision_check(None, None, {}, True) == "Cannot approve"
+    assert session.drawer.state._answer_check(None, None) == "Cannot answer"
 
 
 async def test_asking_opens_the_drawer_and_sends_the_question(session):

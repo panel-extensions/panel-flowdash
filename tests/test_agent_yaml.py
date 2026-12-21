@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from panel_flowdash import FlowDash, MemoryAssetStore, register
+from panel_flowdash import FlowDash, MemoryAssetStore
 from panel_flowdash.agent import (
     FORMAT_VERSION,
     DashboardYAMLError,
@@ -23,6 +23,7 @@ from panel_flowdash.agent.yaml_format import has_own_name, node_names
 from panel_flowdash.asset_store import MODEL_VERSION, AssetEdge, AssetItem
 from panel_flowdash.editor import RESTRICTED_COMPONENT_ID
 from panel_flowdash.port_types import port_types_compatible
+from tests._helpers.yaml_components import _editor, _errors
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
 WIND = EXAMPLES / "wind_energy"
@@ -63,10 +64,6 @@ def _catalog(editor):
     }
 
 
-def _errors(issues):
-    return [str(i) for i in issues if i.severity == "error"]
-
-
 @pytest.mark.parametrize("seed", SEEDS, ids=lambda p: p.stem)
 def test_seed_dashboard_round_trips(seed):
     data = json.loads(seed.read_text())
@@ -81,9 +78,8 @@ def test_seed_dashboard_round_trips(seed):
     assert dashboard_to_yaml(dashboard_from_yaml(text)) == text
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 4])
 @pytest.mark.parametrize("seed", SEEDS, ids=lambda p: p.stem)
-def test_seed_dashboard_round_trips_through_the_editor_and_validates(wind, seed, version):
+def test_seed_dashboard_round_trips_through_the_editor_and_validates(wind, seed):
     # The seeds hold no key added after version 1, so they read the same under
     # every header, including the 3 and 4 that development builds wrote.
     store = MemoryAssetStore()
@@ -95,11 +91,13 @@ def test_seed_dashboard_round_trips_through_the_editor_and_validates(wind, seed,
         editor.load(seed.stem)
         exported = editor.export_dashboard()
         current = dashboard_to_yaml(exported)
-        text = current.replace(f"flowdash: {FORMAT_VERSION}\n", f"flowdash: {version}\n", 1)
-        assert text.startswith(f"flowdash: {version}\n")
-        assert _errors(validate_dashboard(text, **_catalog(editor))) == []
-        assert dashboard_to_yaml(dashboard_from_yaml(text)) == current
-        editor.import_dashboard(text)
+        catalog = _catalog(editor)
+        for version in (1, 2, 3, 4):
+            text = current.replace(f"flowdash: {FORMAT_VERSION}\n", f"flowdash: {version}\n", 1)
+            assert text.startswith(f"flowdash: {version}\n")
+            assert _errors(validate_dashboard(text, **catalog)) == []
+            assert dashboard_to_yaml(dashboard_from_yaml(text)) == current
+        editor.import_dashboard(current)
         assert editor.export_dashboard() == exported
         assert editor.dirty
     finally:
@@ -138,41 +136,6 @@ def test_every_example_project_round_trips(project, monkeypatch):
         for name in list(sys.modules):
             if name.split(".")[0] in SECTIONS:
                 del sys.modules[name]
-
-
-@register(page=False, component=True, title="Number", provides=[{"key": "value", "type": "int"}])
-def number(config):
-    return "number"
-
-
-@register(
-    page=False,
-    component=True,
-    title="Label",
-    provides=[{"key": "text", "type": "str"}],
-    requires=[{"key": "value", "type": "int", "required": True}],
-)
-def label(config):
-    return "label"
-
-
-@register(page=False, component=True, title="Restricted", provides=[{"key": "out"}])
-def restricted(config):
-    return "restricted"
-
-
-COMPONENTS = {"T/number": number, "T/label": label, "T/restricted": restricted}
-
-
-def _editor(allowed=True, **params):
-    return FlowDash(
-        components=COMPONENTS,
-        include_builtin_components=False,
-        notifications=False,
-        user="alice",
-        authorize_component=lambda entry: allowed or entry.app_id != "T/restricted",
-        **params,
-    )
 
 
 class TestNames:
@@ -324,7 +287,7 @@ def _validate(text):
 class TestValidate:
     def test_structural_errors_name_the_key(self):
         assert _validate("flowdash: 1\nnodes:\n  a: {component: T/number, colour: red}\n") == [
-            "nodes.a: unknown key 'colour'; expected component, origin, group, config, inputs, position, preview_output, collapsed."
+            "nodes.a: unknown key 'colour'; expected component, description, uid, copied_from, origin, group, config, inputs, position, preview_output, collapsed."
         ]
         assert _validate("flowdash: 5\n") == [
             "flowdash: unsupported format version 5; this release reads versions 1 to 4. "
@@ -339,7 +302,17 @@ class TestValidate:
             "flowdash: 1\nnodes:\n  a: {component: T/number}\n"
             "layout:\n  tiles:\n    - {node: a, colour: red}\n"
         ) == [
-            "layout.tiles[0]: unknown key 'colour'; expected node, width, height, visible, framed, area."
+            "layout.tiles[0]: unknown key 'colour'; expected node, width, max_width, height, visible, framed, area."
+        ]
+
+    def test_compact_limit_is_in_pixels_not_percent(self):
+        doc = (
+            "flowdash: 1\nnodes:\n  a: {component: T/number}\n"
+            "layout:\n  tiles:\n    - node: a\n      max_width: "
+        )
+        assert _validate(doc + "240") == []
+        assert _validate(doc + "-5") == [
+            "layout.tiles[0].max_width: must be a positive pixel width, got -5."
         ]
 
     def test_unknown_component_suggests_a_close_match(self):

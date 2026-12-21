@@ -12,12 +12,10 @@ import json
 import logging
 import re
 import weakref
-from types import SimpleNamespace
 from typing import ClassVar
 
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 import panel_reactflow as pr
 import param
 import pytest
@@ -28,18 +26,37 @@ from panel.viewable import Viewer
 
 from panel_flowdash import DashboardSettings, current_dashboard, register
 from panel_flowdash.asset_store import (
+    AssetConflictError,
     AssetEdge,
     AssetItem,
     AssetModel,
+    AssetStore,
     MemoryAssetStore,
 )
 from panel_flowdash.auth import Permission
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.editor import FlowDash
+from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.placeholders import PLACEHOLDER_NODE_TYPE
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.waiting import WaitingPlaceholder
 from panel_flowdash.widgets import BUILTIN_COMPONENTS, _WidgetComponent
+from tests._helpers.components import (
+    CHART,
+    COMPONENTS,
+    DISPOSABLE,
+    FAILING_COMPONENTS,
+    SELECTOR,
+    SHOUTER,
+    Disposable,
+    Inverse,
+    Shouter,
+    _place_disposable,
+    _session_doc,
+    price_chart,
+    ticker_list,
+    ticker_select,
+)
 
 BUILTIN_VIEWS = [
     cid for cid, cls in BUILTIN_COMPONENTS.items() if "view" in cls.__panel_app_metadata__.tags
@@ -49,42 +66,17 @@ BUILTIN_TRANSFORMS = [
     for cid, cls in BUILTIN_COMPONENTS.items()
     if "transform" in cls.__panel_app_metadata__.tags
 ]
+BUILTIN_SOURCES = [
+    cid for cid, cls in BUILTIN_COMPONENTS.items() if "source" in cls.__panel_app_metadata__.tags
+]
 INPUT_WIDGETS = [
     cid for cid, cls in BUILTIN_COMPONENTS.items() if issubclass(cls, _WidgetComponent)
 ]
 
 
-@register(page=False, component=True, title="Ticker", provides=[{"key": "ticker", "type": "str"}])
-def ticker_select(config):
-    return "selector"
-
-
-@register(page=False, component=True, title="Chart", requires=[{"key": "ticker", "type": "str"}])
-def price_chart(config):
-    return "chart"
-
-
-@register(page=False, component=True, requires=[{"key": "tickers", "type": "List"}])
-def ticker_list(config):
-    return "list"
-
-
 @register(page=False, component=True, title="Header", singleton=True)
 def page_header(config):
     return "header"
-
-
-class Shouter(Viewer):
-    """A Viewer component with a real input param and output method."""
-
-    ticker = param.String(default="")
-
-    @param.output(param.String)
-    def shouted(self):
-        return self.ticker.upper()
-
-    def __panel__(self):
-        return self.ticker
 
 
 # Registered like the built-in Select: `provides` without a type leaves the output untyped.
@@ -112,13 +104,7 @@ class YearRange(Viewer):
         return str(self.start_year)
 
 
-SELECTOR = "Demo/selector"
-CHART = "Demo/chart"
-SHOUTER = "Demo/shouter"
 SINGLETON = "Demo/header"
-
-# Explicit ids, so the tests do not depend on how ids are derived from modules.
-COMPONENTS = {SELECTOR: ticker_select, CHART: price_chart, SHOUTER: Shouter}
 
 
 @pytest.fixture
@@ -151,7 +137,7 @@ class TestConstruction:
     async def test_ids_default_to_the_defining_module(self):
         editor = FlowDash(ticker_select, notifications=False)
         assert set(editor.component_specs) == (
-            {"test_editor/ticker_select"} | BUILTIN_COMPONENTS.keys()
+            {"components/ticker_select"} | BUILTIN_COMPONENTS.keys()
         )
 
     async def test_no_components_leaves_the_palette_empty(self):
@@ -389,7 +375,7 @@ class TestBuiltinWidgets:
 
         editor.graph.get_state(src).bound = 0.5
         assert editor.connect(src, "bound", dst, "start") is True
-        assert widget.format == pmui.FloatSlider.param.format.default
+        assert widget.format == pn.ui.FloatSlider.param.format.default
         assert type(state.selected) is float
 
         editor.graph.get_config_state(dst).number_type = "integer"
@@ -401,7 +387,7 @@ class TestBuiltinWidgets:
         editor = FlowDash({}, notifications=False)
         dst = editor.add_component("Widgets/Slider", config={"number_type": "float"})
         assert type(editor.graph.get_state(dst).selected) is float
-        assert editor._tile_objects[-1].format == pmui.FloatSlider.param.format.default
+        assert editor._tile_objects[-1].format == pn.ui.FloatSlider.param.format.default
 
     def test_builtin_config_roundtrips(self):
         editor = FlowDash({}, notifications=False)
@@ -510,7 +496,7 @@ class TestCanvasMove:
         editor.editable = True
         node = editor.add_component(SHOUTER)
         self._report(editor, [node])
-        editor.mode = "split"
+        editor.param.update(mode="dashboard", split=True)
 
         self._report(editor, [])
         assert editor._flow.selection["nodes"] == []
@@ -921,27 +907,6 @@ class TestDataflowPropagation:
         assert editor.graph.get_state(dst).ticker == ""
 
 
-class Disposable(Viewer):
-    """A Viewer that counts how often its dispose hook runs."""
-
-    ticker = param.String(default="")
-
-    def __init__(self, **params):
-        super().__init__(**params)
-        self.disposals = 0
-
-    @param.output(param.String)
-    def shouted(self):
-        return self.ticker.upper()
-
-    def dispose(self):
-        self.disposals += 1
-        self.ticker = "disposed"
-
-    def __panel__(self):
-        return self.ticker
-
-
 class FailingDispose(Disposable):
     def dispose(self):
         super().dispose()
@@ -965,9 +930,6 @@ class BrokenView(Disposable):
         raise RuntimeError("cannot render")
 
 
-DISPOSABLE = "Demo/disposable"
-
-
 @pytest.fixture
 def disposal_editor():
     return FlowDash(
@@ -980,11 +942,6 @@ def disposal_editor():
         },
         notifications=False,
     )
-
-
-def _place_disposable(editor, component_id=DISPOSABLE):
-    instance_id = editor.add_component(component_id)
-    return instance_id, editor._component_instances[instance_id]
 
 
 class _Blob:
@@ -1264,15 +1221,6 @@ def _placed_ids(editor):
         [item["instance_id"] for item in editor._tile_items],
         [node["id"] for node in editor._flow.nodes],
     )
-
-
-def _session_doc():
-    doc = Document()
-    session_context = SimpleNamespace(
-        id="session", request=SimpleNamespace(arguments={}), server_context=None
-    )
-    doc._session_context = lambda: session_context
-    return doc, session_context
 
 
 def _disposes(callback, editor):
@@ -1691,7 +1639,7 @@ class TestDisplayModes:
     async def test_dashboard_mode_shows_the_grid_under_the_bar(self, editor):
         editor.mode = "dashboard"
         assert editor._workspace_area.objects[:2] == [
-            editor._view_controls._row,
+            editor._view_controls.__panel__(),
             editor._tile_grid,
         ]
         assert editor._flow.top_panel == []
@@ -1708,23 +1656,31 @@ class TestDisplayModes:
         canvas = row.children[1]
         assert canvas.min_width and row.min_width == canvas.min_width
 
-    async def test_dialogs_stay_mounted_in_both_modes(self, editor):
+    async def test_dialogs_stay_mounted_across_modes_and_surfaces(self, editor):
         dialogs = [
             editor._clear_dialog,
             editor._import_dialog,
             editor._settings_dialog,
             editor._transform_offer.dialog,
         ]
-        for mode in ("wiring", "dashboard"):
-            editor.mode = mode
-            objects = editor._workspace_area.objects
-            start = objects.index(dialogs[0])
-            assert objects[start : start + 4] == dialogs
+        assert editor._dialogs in editor._view.objects
+        for surface in ("workspace", "explore", "report"):
+            editor.surface = surface
+            for mode in ("wiring", "dashboard"):
+                editor.mode = mode
+                objects = editor._dialogs.objects
+                start = objects.index(dialogs[0])
+                assert objects[start : start + 4] == dialogs
+                assert editor._dialogs in editor._view.objects
 
     async def test_closed_dialogs_add_nothing_to_the_canvas_minimum_width(self, editor):
         # The settings dialog is far wider than a phone, but it overlays the page.
-        assert editor._settings_dialog in editor._workspace_area.objects
+        assert editor._settings_dialog in editor._dialogs.objects
+        assert editor._dialogs in editor._view.objects
+        assert (editor._dialogs.width, editor._dialogs.height) == (0, 0)
         assert editor._workspace_area.get_root().min_width == 0
+        editor.editable = False
+        assert editor._view.get_root().min_width == 0
 
     async def test_non_editable_always_shows_the_grid(self, editor):
         editor.editable = False
@@ -1752,10 +1708,11 @@ class TestDisplayModes:
         assert not editor._tile_grid.card
 
     async def test_toolbar_extra_is_seated_in_the_bar_actions(self):
-        button = pmui.Button(label="Share")
+        button = pn.ui.Button(label="Share")
         editor = FlowDash(COMPONENTS, notifications=False, toolbar_extra=[button])
         actions = editor._dashboard_bar._actions.objects
         assert actions.index(editor._settings_button) < actions.index(button)
+        editor.settings.refresh_enabled = True
         editor.editable = False
         actions = editor._dashboard_bar._actions.objects
         bar = editor._dashboard_bar
@@ -1764,7 +1721,7 @@ class TestDisplayModes:
         assert actions.index(button) < actions.index(bar.overflow)
 
     async def test_toolbar_extra_updates_reactively(self, editor):
-        button = pmui.Button(label="Later")
+        button = pn.ui.Button(label="Later")
         editor.toolbar_extra = [button]
         assert button in editor._dashboard_bar._actions.objects
 
@@ -2134,31 +2091,6 @@ class TestComponentWiring:
         assert Summing.runs == [(2, 0)]
 
 
-class Frame(Viewer):
-    """A Viewer whose output is a table with one column."""
-
-    @param.output(param.DataFrame)
-    def frame(self):
-        return pd.DataFrame({"a": [1, 2]})
-
-    def __panel__(self):
-        return "frame"
-
-
-class Inverse(Viewer):
-    """A Viewer whose output raises for some inputs."""
-
-    value = param.Number(default=1)
-
-    @param.output(param.Number)
-    @param.depends("value")
-    def inverse(self):
-        return 1 / self.value
-
-    def __panel__(self):
-        return str(self.value)
-
-
 @register(page=False, component=True, provides=["pick", "doubled"])
 class Collector(Viewer):
     """A Viewer exposing a Parameter and a method as outputs."""
@@ -2513,6 +2445,37 @@ class TestRequiredInputPlaceholder:
 
         assert placeholder.headline.object == "This tile needs Region"
 
+    async def test_a_connected_input_waits_for_its_source_rather_than_a_connection(self, editor):
+        source = editor.add_component("Demo/source")
+        target = editor.add_component("Demo/viewer")
+        placeholder, _ = editor._tile_objects[1]
+        assert placeholder.headline.object == "This tile needs Company"
+
+        editor.connect(source, "company", target, "company")
+
+        name = editor.node_name(source)
+        assert placeholder.headline.object == "Waiting for Company"
+        assert placeholder.hint.object == f"It appears once {name} has a value."
+        assert "connected in the editor" not in placeholder.hint.object
+
+        editor.disconnect(source, "company", target, "company")
+
+        assert placeholder.headline.object == "This tile needs Company"
+        assert "connected in the editor" in placeholder.hint.object
+
+    async def test_a_restored_tile_waits_for_its_connected_source(self, editor):
+        source = editor.add_component("Demo/source")
+        target = editor.add_component("Demo/viewer")
+        editor.connect(source, "company", target, "company")
+        model = editor.to_model()
+        editor.load_model(model)
+
+        index = next(
+            i for i, item in enumerate(editor._tile_items) if item["instance_id"] == target
+        )
+        placeholder, _ = editor._tile_objects[index]
+        assert placeholder.headline.object == "Waiting for Company"
+
     async def test_viewer_message_uses_the_param_label(self, editor):
         editor.add_component("Demo/viewer")
         placeholder, _ = editor._tile_objects[0]
@@ -2716,7 +2679,7 @@ def _tile(editor, index=0):
 
 def _sections(sheet):
     """The sheet's output tabs, as (label, section) pairs."""
-    (tabs,) = sheet.select(pmui.Tabs)
+    (tabs,) = sheet.select(pn.ui.Tabs)
     return list(zip(tabs._names, tabs.objects, strict=True))
 
 
@@ -2747,6 +2710,7 @@ class TestInspectOutputs:
         assert tile.view is editor._tile_objects[0]
         assert not tile.inspectable
         assert "inspect" not in [item["action"] for item in tile.menu]
+        assert editor._inspect_dialog not in editor._dialogs.objects
         assert editor._inspect_dialog not in editor._workspace_area.objects
 
     async def test_action_only_on_components_with_outputs(self, editor):
@@ -2792,12 +2756,16 @@ class TestInspectOutputs:
 
         assert editor._tile_grid.objects == [tile]
         assert tile.inspectable
-        assert editor._inspect_dialog in editor._workspace_area.objects
+        assert editor._inspect_dialog in editor._dialogs.objects
 
-    async def test_sheet_is_mounted_for_both_modes(self, editor):
-        assert editor._inspect_dialog in editor._workspace_area.objects
+    async def test_sheet_is_mounted_across_modes_and_surfaces(self, editor):
+        assert editor._dialogs in editor._view.objects
+        for surface in ("workspace", "explore", "report"):
+            editor.surface = surface
+            assert editor._inspect_dialog in editor._dialogs.objects
+        editor.surface = "workspace"
         editor.mode = "dashboard"
-        assert editor._inspect_dialog in editor._workspace_area.objects
+        assert editor._inspect_dialog in editor._dialogs.objects
 
     async def test_sheet_lists_outputs_with_current_values(self, editor):
         instance_id = editor.add_component(EXPLAINED)
@@ -2862,7 +2830,7 @@ class TestInspectOutputs:
 
         assert "Ticker" in _texts(sheet)
         assert "Explained Totals" not in _texts(sheet)
-        assert editor._workspace_area.objects.count(sheet) == 1
+        assert editor._dialogs.objects.count(sheet) == 1
 
     async def test_hook_content_follows_the_default_rendering(self, editor):
         instance_id = editor.add_component(EXPLAINED)
@@ -2884,7 +2852,7 @@ class TestInspectOutputs:
         _, label_section = _sections(editor._inspect_dialog)[1]
         assert isinstance(label_section[-1][-1], pn.pane.JSON)
         assert not any(
-            isinstance(obj, pn.pane.Markdown) and not isinstance(obj, pmui.Typography)
+            isinstance(obj, pn.pane.Markdown) and not isinstance(obj, pn.ui.Typography)
             for obj in label_section
         )
 
@@ -2897,7 +2865,7 @@ class TestInspectOutputs:
 
         sheet = editor._inspect_dialog
         assert sheet.open
-        alerts = sheet.select(pmui.Alert)
+        alerts = sheet.select(pn.ui.Alert)
         assert len(alerts) == 2
         assert "no explanation today" in alerts[0].object
         assert alerts[0].severity == "error"
@@ -2974,13 +2942,13 @@ class TestInspectOutputs:
         instance_id = editor.add_component(EXPLAINED)
         _tile(editor)
         self._click(editor, instance_id)
-        assert "flowdash-inspecting" in editor._workspace_area.css_classes
+        assert "flowdash-inspecting" in editor._ask_row.css_classes
 
         editor.load_model(AssetModel(asset_id="other", user_id="u", title="Other", items=[]))
 
         assert not editor._inspect_dialog.open
         assert editor._inspect_dialog.objects == []
-        assert "flowdash-inspecting" not in editor._workspace_area.css_classes
+        assert "flowdash-inspecting" not in editor._ask_row.css_classes
 
     async def test_switching_to_edit_mode_closes_the_sheet(self, editor):
         instance_id = editor.add_component(EXPLAINED)
@@ -2992,7 +2960,7 @@ class TestInspectOutputs:
 
         assert not editor._inspect_dialog.open
         assert editor._inspect_dialog.objects == []
-        assert "flowdash-inspecting" not in editor._workspace_area.css_classes
+        assert "flowdash-inspecting" not in editor._ask_row.css_classes
 
     async def test_removing_the_inspected_component_closes_the_sheet(self, editor):
         inspected = editor.add_component(EXPLAINED)
@@ -3019,7 +2987,7 @@ class TestInspectOutputs:
 
         sheet = editor._inspect_dialog
         notice = sheet.objects[1]
-        assert isinstance(notice, pmui.Alert)
+        assert isinstance(notice, pn.ui.Alert)
         assert notice.severity == "info"
         assert "Waiting for Company" in notice.object
         assert "No value yet" in _texts(sheet)
@@ -3027,7 +2995,7 @@ class TestInspectOutputs:
         editor.graph.get_state(instance_id).company = "ACME"
         self._click(editor, instance_id)
 
-        assert not sheet.select(pmui.Alert)
+        assert not sheet.select(pn.ui.Alert)
         assert 4 in [pane.object for pane in sheet.select(pn.pane.JSON)]
 
     async def test_app_passes_the_switch_to_its_editor(self):
@@ -3060,82 +3028,6 @@ class TestOutputFailures:
         assert editor.graph.get_state(src).inverse == 0.25
         assert editor.graph.get_state(dst).value == 0.25
         assert "Output 'inverse' failed" in caplog.text
-
-
-class AsyncInverse(Viewer):
-    """A Viewer whose async output raises for some inputs."""
-
-    value = param.Number(default=1)
-
-    @param.output(param.Number)
-    async def inverse(self):
-        return 1 / self.value
-
-    def __panel__(self):
-        return str(self.value)
-
-
-class GenInverse(Viewer):
-    """A Viewer whose async generator output raises after its first value."""
-
-    value = param.Number(default=1)
-
-    @param.output(param.Number)
-    async def inverse(self):
-        yield self.value
-        yield 1 / self.value
-
-    def __panel__(self):
-        return str(self.value)
-
-
-@register(
-    page=False,
-    component=True,
-    requires=["value"],
-    provides=["echo"],
-    handles_failures=["value"],
-)
-class Tolerant(Viewer):
-    """A Viewer that takes failures on an untyped input and forwards its value."""
-
-    value = param.Parameter(default=None)
-
-    @param.output(param.Parameter)
-    @param.depends("value")
-    def echo(self):
-        return self.value
-
-    def __panel__(self):
-        return str(self.value)
-
-
-class WaitingInverse(Inverse):
-    """An Inverse that shows a placeholder until its value is set."""
-
-    value = param.Number(default=None, allow_None=True, metadata={"flowdash": {"required": True}})
-
-
-@register(page=False, component=True, requires=["value"], handles_failures=["value"])
-class WaitingTolerant(Viewer):
-    """A Viewer that waits for a value and presents a failure on it itself."""
-
-    value = param.Parameter(default=None)
-
-    def __panel__(self):
-        return str(self.value)
-
-
-FAILING_COMPONENTS = {
-    "Demo/waiting_inverse": WaitingInverse,
-    "Demo/waiting_tolerant": WaitingTolerant,
-    "Demo/inverse": Inverse,
-    "Demo/async_inverse": AsyncInverse,
-    "Demo/gen_inverse": GenInverse,
-    "Demo/tolerant": Tolerant,
-    "Demo/list": ticker_list,
-    "Demo/frame": Frame,
-}
 
 
 def _overlay_text(view):
@@ -3418,7 +3310,7 @@ class TestFailurePropagation:
         )
 
         assert isinstance(shown[0], param.ReactiveError)
-        assert isinstance(editor._value_preview(shown[0]), pmui.Alert)
+        assert isinstance(editor._value_preview(shown[0]), pn.ui.Alert)
 
     async def test_failure_during_load_marks_the_canvas(self, editor):
         """A failure raised while a dashboard loads reaches nodes and edges still being batched."""
@@ -3509,7 +3401,7 @@ class TestFailurePropagation:
         editor.mode = "dashboard"
         editor._inspect_tiles[src]._on_inspect()
 
-        (alert,) = editor._inspect_dialog.select(pmui.Alert)
+        (alert,) = editor._inspect_dialog.select(pn.ui.Alert)
         assert alert.severity == "error"
         assert "ZeroDivisionError" in alert.objects[0].object
 
@@ -3767,7 +3659,10 @@ class TestPalette:
         groups = {g["label"]: g for g in editor._palette.items}
         assert list(groups) == ["Data sources", "Transforms", "Views", "Widgets"]
         assert all(g["draggable"] is False for g in groups.values())
-        assert [i["component_id"] for i in groups["Data sources"]["items"]] == [SELECTOR]
+        assert [i["component_id"] for i in groups["Data sources"]["items"]] == [
+            SELECTOR,
+            *BUILTIN_SOURCES,
+        ]
         assert [i["component_id"] for i in groups["Transforms"]["items"]] == [
             SHOUTER,
             *BUILTIN_TRANSFORMS,
@@ -3895,6 +3790,55 @@ def _wired_export():
 
 
 class TestSaveKeepsStoredIdentity:
+    async def test_json_import_keeps_the_loaded_creation_id(self, tmp_path):
+        editor = FlowDash(
+            COMPONENTS, store=JSONFolderAssetStore(tmp_path), user="alice", notifications=False
+        )
+        editor.new_dashboard("Sales")
+        editor.import_dashboard(editor.export_dashboard())
+        assert editor.save().revision == 2
+
+    async def test_stale_tab_cannot_replace_recreated_dashboard(self, tmp_path):
+        store = JSONFolderAssetStore(tmp_path)
+        old = FlowDash(COMPONENTS, store=store, user="alice", notifications=False)
+        new = FlowDash(COMPONENTS, store=store, user="alice", notifications=False)
+        old.new_dashboard("Sales")
+        first = old.save()
+        store.delete_asset("alice", first.asset_id)
+        new.new_dashboard("Sales")
+        new.add_component(next(iter(new.component_specs)))
+        replacement = new.save()
+        assert replacement.revision == first.revision
+        with pytest.raises(AssetConflictError):
+            old.save()
+        assert store._load_any(replacement.asset_id) == replacement
+
+    @pytest.mark.parametrize("backend", [JSONFolderAssetStore, AssetStore])
+    @pytest.mark.parametrize("change", ["rename", "share"])
+    async def test_save_detects_metadata_change_during_write(
+        self, tmp_path, monkeypatch, backend, change
+    ):
+        store = backend(tmp_path / "assets")
+        editor = FlowDash(COMPONENTS, store=store, user="alice", notifications=False)
+        model = editor.new_dashboard("Sales")
+        save = store.save_asset
+        permission = Permission.from_spec(allow_users=["bob"])
+
+        def interleave(asset):
+            if change == "rename":
+                store.rename_asset("alice", asset.asset_id, "Quarterly")
+            else:
+                store.set_permission(asset.asset_id, permission)
+            save(asset)
+
+        monkeypatch.setattr(store, "save_asset", interleave)
+        with pytest.raises(AssetConflictError):
+            editor.save()
+        stored = store._load_any(model.asset_id)
+        assert (
+            stored.title == "Quarterly" if change == "rename" else stored.permission == permission
+        )
+
     async def test_save_does_not_revert_sharing_or_rename_made_elsewhere(self, store_editor):
         store = store_editor.store
         model = store_editor.new_dashboard("Quarterly")
@@ -4153,10 +4097,12 @@ class TestDashboardSettings:
     async def test_unknown_keys_survive_a_save(self, editor):
         editor.load_model(_dashboard({"refresh_period": 3, "retired": True}))
         assert editor.save().settings == {
+            "compact_rows": False,
             "controls_position": "top",
             "description": "",
             "header_layout": "compact",
             "node_previews": False,
+            "refresh_enabled": True,
             "refresh_period": 3,
             "retired": True,
             "tile_cards": True,
@@ -4193,10 +4139,12 @@ class TestDashboardSettings:
         editor.settings.param.update(refresh_period=45, accent="red")
         saved = editor.save()
         assert saved.settings == {
+            "compact_rows": False,
             "controls_position": "top",
             "description": "",
             "header_layout": "compact",
             "node_previews": False,
+            "refresh_enabled": False,
             "refresh_period": 45,
             "tile_cards": True,
             "tile_titles": False,
@@ -4222,16 +4170,45 @@ class TestDashboardSettings:
         store_editor.load_model(_dashboard({"refresh_period": 15}))
         store_editor.new_dashboard("Fresh")
         assert store_editor.settings.refresh_period == 0
+        assert not store_editor.settings.refresh_enabled
         assert not store_editor.dirty
+
+    @pytest.mark.parametrize(
+        ("stored", "enabled"),
+        [
+            ({}, False),
+            ({"refresh_period": 0}, False),
+            ({"refresh_period": 900}, True),
+            ({"refresh_enabled": False, "refresh_period": 900}, False),
+            ({"refresh_enabled": True, "refresh_period": 0}, True),
+        ],
+    )
+    async def test_refresh_is_on_for_saved_dashboards_with_a_period(self, editor, stored, enabled):
+        editor.load_model(_dashboard(stored))
+        assert editor.settings.refresh_enabled is enabled
+        assert not editor.dirty
+
+    async def test_refresh_enabled_round_trips_through_a_store(self):
+        store = MemoryAssetStore()
+        writer = FlowDash(notifications=False, store=store, user="alice")
+        model = writer.new_dashboard("Live")
+        writer.settings.refresh_enabled = True
+        writer.save()
+        reader = FlowDash(notifications=False, store=store, user="alice")
+        reader.load(model.asset_id)
+        assert reader.settings.refresh_enabled
+        assert reader.settings.refresh_period == 0
 
     async def test_export_and_import_carry_the_settings(self, editor):
         editor.load_model(_dashboard({"refresh_period": 15}))
         data = editor.export_dashboard()
         assert data["settings"] == {
+            "compact_rows": False,
             "controls_position": "top",
             "description": "",
             "header_layout": "compact",
             "node_previews": False,
+            "refresh_enabled": True,
             "refresh_period": 15,
             "tile_cards": True,
             "tile_titles": False,
@@ -4267,6 +4244,7 @@ class TestSettingsForm:
         editor = FlowDash(COMPONENTS, notifications=False, settings_class=BrandSettings)
         form = editor._settings_view._extra_form
         assert set(form._widgets) == {
+            "compact_rows",
             "controls_position",
             "header_layout",
             "node_previews",
@@ -4316,8 +4294,8 @@ class TestSettingsForm:
 
     async def test_tile_settings_are_switches(self, editor):
         widgets = editor._settings_view._extra_form._widgets
-        assert isinstance(widgets["tile_cards"], pmui.Switch)
-        assert isinstance(widgets["tile_titles"], pmui.Switch)
+        assert isinstance(widgets["tile_cards"], pn.ui.Switch)
+        assert isinstance(widgets["tile_titles"], pn.ui.Switch)
         assert widgets["tile_cards"].label == "Frame tiles"
         assert widgets["tile_titles"].label == "Show tile titles"
 
@@ -4403,7 +4381,7 @@ class TestRefreshTimer:
         with set_curdoc(doc):
             editor = FlowDash(COMPONENTS, notifications=False)
             editor.dashboard = _dashboard()
-            editor.settings.refresh_period = 5
+            editor.settings.param.update(refresh_enabled=True, refresh_period=5)
             editor._sync_refresh_timer()
         assert len(timers) == 1
         for callback in doc.session_destroyed_callbacks:
@@ -4416,6 +4394,19 @@ class TestRefreshTimer:
         assert timers[0].stopped
         editor.settings.refresh_period = 6
         assert [t.period for t in timers] == [5000, 6000]
+
+    async def test_not_started_while_refresh_is_off(self, editor, timers):
+        editor.load_model(_dashboard({"refresh_enabled": False, "refresh_period": 5}))
+        assert editor.settings.refresh_period == 5
+        assert timers == []
+
+    async def test_turning_refresh_off_and_on_stops_and_restarts_it(self, editor, timers):
+        editor.load_model(_dashboard({"refresh_period": 5}))
+        editor.settings.refresh_enabled = False
+        assert [t.stopped for t in timers] == [True]
+        editor.settings.refresh_enabled = True
+        assert [t.period for t in timers] == [5000, 5000]
+        assert not timers[1].stopped
 
     async def test_waits_for_the_page_to_load(self, editor, timers, monkeypatch):
         deferred = []
@@ -4448,11 +4439,12 @@ class TestRefreshButton:
         assert bar.refresh_text.startswith("Refreshed ")
 
     async def test_view_mode_shows_refresh_in_the_bar(self, editor):
+        editor.settings.refresh_enabled = True
         editor.editable = False
         bar = editor._dashboard_bar
         assert editor._refresh_button in bar._actions.objects
         assert editor._workspace_area.objects[:2] == [
-            editor._view_controls._row,
+            editor._view_controls.__panel__(),
             editor._tile_grid,
         ]
 
@@ -4461,7 +4453,29 @@ class TestRefreshButton:
         editor.mode = mode
         assert editor._refresh_button not in editor._dashboard_bar._actions.objects
 
+    async def test_view_mode_has_no_refresh_until_the_dashboard_enables_it(self, editor):
+        editor.new_dashboard("Plant")
+        editor.editable = False
+        bar = editor._dashboard_bar
+        assert bar.refresh_button not in bar._actions.objects
+        assert bar.refresh_period not in bar._actions.objects
+        editor.settings.refresh_enabled = True
+        assert bar._actions.objects.index(bar.refresh_period) == (
+            bar._actions.objects.index(bar.refresh_button) + 1
+        )
+        editor.settings.refresh_enabled = False
+        assert bar.refresh_button not in bar._actions.objects
+
+    async def test_edit_mode_refreshes_from_the_overflow_menu(self, editor):
+        fired = []
+        editor.param.watch(fired.append, "refresh")
+        actions = [i["action"] for i in editor._dashboard_bar._overflow_items() if i]
+        assert actions.count("refresh") == 1
+        editor._dashboard_bar._on_overflow({"action": "refresh"})
+        assert len(fired) == 1
+
     async def test_refresh_returns_to_view_mode_after_editing(self, editor):
+        editor.settings.refresh_enabled = True
         editor.editable = False
         editor.editable = True
         editor.editable = False
@@ -4676,3 +4690,110 @@ class TestSubscriptionLifetime:
             editor.add_component("Demo/failing")
         editor.param.trigger("refresh")
         assert Watcher.refreshes == []
+
+
+class TestComponentExtensionDeduplication:
+    def test_load_component_extensions_dedupes_and_tracks_curdoc(self, monkeypatch):
+        """Repeated FlowDash sessions register curdoc extensions without growing _loaded_extensions."""
+        from bokeh.core.has_props import _default_resolver
+        from bokeh.resources import Resources
+        from panel.config import panel_extension
+        from panel.io.resources import bundle_resources, extension_declared
+        from panel.models.ace import AcePlot
+        from panel.models.tabulator import DataTabulator
+        from panel.reactive import ReactiveHTMLMetaclass
+
+        monkeypatch.setattr(panel_extension, "_loaded_extensions", [])
+        monkeypatch.setattr(ReactiveHTMLMetaclass, "_loaded_extensions", set())
+
+        calls: list[tuple[str, ...]] = []
+        orig_ext = pn.extension
+
+        def spy_ext(*args, **kwargs):
+            calls.append(args)
+            return orig_ext(*args, **kwargs)
+
+        monkeypatch.setattr(pn, "extension", spy_ext)
+        monkeypatch.setattr(pn.config, "notifications", True)
+
+        editors = []
+        docs: list[Document] = []
+        probe = Document()
+        with set_curdoc(probe):
+            orig_ext()
+        # Panel 1.12 records notifications itself on every extension call; earlier versions don't.
+        baseline = list(panel_extension._loaded_extensions)
+        pn.state._extensions_.pop(probe, None)
+        expected_exts = ["codeeditor", "deckgl", "tabulator", "vega", *baseline]
+        expected_doc_exts = [*expected_exts, *({"notifications"} - set(expected_exts))]
+        monkeypatch.setattr(panel_extension, "_loaded_extensions", [])
+        try:
+            doc1 = Document()
+            docs.append(doc1)
+            with set_curdoc(doc1):
+                editors.append(FlowDash({}, notifications=False))
+                assert len(calls) == 1
+                loaded = list(panel_extension._loaded_extensions)
+                assert loaded == expected_exts
+                assert pn.state._extensions_[doc1] == expected_doc_exts
+
+                # Second FlowDash on the same Document must not re-call pn.extension or append duplicates.
+                editors.append(FlowDash({}, notifications=False))
+                assert len(calls) == 1
+                assert panel_extension._loaded_extensions == loaded
+                assert pn.state._extensions_[doc1] == expected_doc_exts
+
+            # New Document session gets curdoc extensions registered without duplicating _loaded_extensions.
+            doc2 = Document()
+            docs.append(doc2)
+            with set_curdoc(doc2):
+                editors.append(FlowDash({}, notifications=False))
+                assert len(calls) == 1
+                assert panel_extension._loaded_extensions == loaded
+                assert pn.state._extensions_[doc2] == expected_doc_exts
+                assert extension_declared(DataTabulator)
+                assert extension_declared(AcePlot)
+                tab = pn.widgets.Tabulator(pd.DataFrame({"a": [1]}))
+                bundle = bundle_resources([tab.get_root(doc2)], Resources(mode="cdn"))
+                assert any("tabulator" in str(url) for url in bundle.js_files)
+
+            # Headless (no curdoc) repeat calls must not duplicate _loaded_extensions.
+            with set_curdoc(None):
+                editors.append(FlowDash({}, notifications=False))
+                assert len(calls) == 1
+                assert panel_extension._loaded_extensions == loaded
+        finally:
+            for ed in editors:
+                ed.dispose()
+            for doc in docs:
+                pn.state._extensions_.pop(doc, None)
+            assert "panel.models.tabulator.DataTabulator" in _default_resolver.known_models
+
+    def test_load_component_extensions_falls_back_when_panel_internals_missing(self, monkeypatch):
+        """Missing Panel private attributes fall back to pn.extension(*extensions) instead of failing."""
+        from panel.config import panel_extension
+
+        calls: list[tuple[str, ...]] = []
+        monkeypatch.setattr(pn, "extension", lambda *args, **kwargs: calls.append(args))
+        monkeypatch.delattr(panel_extension, "_loaded_extensions")
+
+        editor = FlowDash({}, notifications=False)
+        try:
+            assert calls == [("codeeditor", "deckgl", "tabulator", "vega")]
+        finally:
+            editor.dispose()
+
+    def test_load_component_extensions_falls_back_when_state_extensions_missing(self, monkeypatch):
+        """Missing pn.state._extensions_ falls back to pn.extension(*extensions) during curdoc tracking."""
+        editor = FlowDash({}, notifications=False)
+        calls: list[tuple[str, ...]] = []
+        monkeypatch.setattr(pn, "extension", lambda *args, **kwargs: calls.append(args))
+        monkeypatch.delattr(type(pn.state), "_extensions_")
+
+        doc = Document()
+        try:
+            with set_curdoc(doc):
+                editor._load_component_extensions()
+            assert calls == [("codeeditor", "deckgl", "tabulator", "vega")]
+        finally:
+            editor.dispose()

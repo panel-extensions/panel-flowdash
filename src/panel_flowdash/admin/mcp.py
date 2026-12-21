@@ -23,15 +23,16 @@ import typing as t
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from functools import partial
 from pathlib import Path
+from urllib.parse import urlencode
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
-from panel_flowdash.admin.access import has_sign_in
+from panel_flowdash.admin.access import has_sign_in, session_is_local
 from panel_flowdash.admin.form import current_app
 from panel_flowdash.admin.kit import (
+    CAPTION_SX,
     DRAWER_SX,
     KEY_SVG,
     LINK_SVG,
@@ -42,6 +43,7 @@ from panel_flowdash.admin.kit import (
     clear_text,
     esc,
     heading,
+    toolbar,
 )
 from panel_flowdash.admin.permission_editor import PermissionEditor
 from panel_flowdash.auth import Permission, permission_lockout_reason
@@ -64,6 +66,7 @@ from panel_flowdash.mcp import (
     check_mcp_server,
     check_stdio_command,
     check_stdio_env,
+    check_user,
     clear_mcp_check,
     configured_servers,
     dump_mcp,
@@ -77,6 +80,15 @@ from panel_flowdash.mcp import (
     url_origin,
     validate_server_name,
 )
+from panel_flowdash.oauth import (
+    OAuthConnectionInfo,
+    OAuthError,
+    OAuthTokenManager,
+    oauth_manager_for,
+    oauth_storage_blocked,
+    oauth_user_key,
+    safe_return_to,
+)
 from panel_flowdash.project import (
     _FILE_LOCK,
     Problem,
@@ -86,6 +98,7 @@ from panel_flowdash.project import (
     current_section,
     register_section,
 )
+from panel_flowdash.routing import route_url, url_prefix
 from panel_flowdash.secret_store import (
     SecretError,
     describe_secret,
@@ -93,30 +106,16 @@ from panel_flowdash.secret_store import (
     env_reference,
     storage_blocked,
 )
+from panel_flowdash.ui.compiled import AssetSheet
+from panel_flowdash.ui.multi_choice import ChipsMultiChoice
+from panel_flowdash.ui.text import code_span, escape_markdown, text_typography
+from panel_flowdash.ui.tokens import SURFACE_CARD, m
 from panel_flowdash.value_text import error_text, redact_secrets
 
 logger = logging.getLogger(__name__)
 
 NOT_ADMIN = "You are no longer an admin of this project, so this was not done."
 
-_CARD_CSS = """
-.k .card-head { display: flex; align-items: flex-start; gap: 12px; }
-.k .avatar { width: 36px; height: 36px; border-radius: 8px; color: #fff; font-weight: 500;
-  display: flex; align-items: center; justify-content: center; font-size: 0.9rem; flex: 0 0 auto; }
-.k .who { flex: 1 1 auto; min-width: 0; }
-.k .who b { font-weight: 500; font-size: 1rem; display: block; overflow: hidden;
-  text-overflow: ellipsis; white-space: nowrap; }
-.k .who .line { display: flex; align-items: center; flex-wrap: wrap; column-gap: 6px; row-gap: 2px;
-  margin-top: 2px; }
-.k .who .chip { margin: 0; }
-.k .desc { margin-top: 8px; color: var(--mui-palette-text-secondary); font-size: 0.8125rem; }
-.k .detail { display: flex; align-items: center; flex-wrap: wrap; column-gap: 6px; row-gap: 2px;
-  margin-top: 10px; color: var(--mui-palette-text-secondary); min-width: 0; font-size: 0.8125rem; }
-.k .detail code { overflow-wrap: anywhere; color: var(--mui-palette-text-primary); }
-.k .tools { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-.k .tools-label { width: 100%; font-size: 0.75rem; color: var(--mui-palette-text-secondary);
-  margin-bottom: 2px; }
-"""
 
 _TRANSPORT_COLORS = {"http": "#0072B5", "stdio": "#455a64"}
 
@@ -185,6 +184,8 @@ def server_status(
     allowed_secret_env: Sequence[str] | None = None,
     project: t.Any = None,
     project_key: str | None = None,
+    oauth_info: OAuthConnectionInfo | None = None,
+    oauth_blocked: str | None = None,
 ) -> ServerStatus:
     """Return the status chip, tone and detail message for *config*."""
     if not config.enabled:
@@ -198,6 +199,24 @@ def server_status(
     secret_issues = config.secret_problems(allowed_secret_env=allowed_secret_env)
     if secret_issues:
         return ServerStatus("Needs secret", "error", secret_issues[0], error=True)
+    if config.is_oauth and config.auth is not None:
+        if oauth_blocked:
+            return ServerStatus("Needs setup", "warning", oauth_blocked, error=True)
+        if oauth_info is None:
+            detail = "Not connected. Connect your account to use this server."
+            return ServerStatus("Not connected", "outlined", detail)
+        if oauth_info.status == "revoked":
+            return ServerStatus(
+                "Revoked",
+                "error",
+                "Authorization was revoked. Reconnect to use this server.",
+                error=True,
+            )
+        if oauth_info.status == "expired":
+            return ServerStatus(
+                "Expired", "warning", "Authorization expired. Reconnect to use this server.", True
+            )
+        return ServerStatus("Connected", "success", "")
     check = get_mcp_check(config.name, project=project, project_key=project_key)
     if check is None:
         return ServerStatus("Not tested", "", "")
@@ -258,6 +277,8 @@ class MCPSettings(Viewer):
         show_access: bool = True,
         show_add: bool = True,
         on_change: Callable[[], None] | None = None,
+        oauth_manager: OAuthTokenManager | None = None,
+        identity: t.Any = None,
         **params,
     ):
         super().__init__(editable=editable, **params)
@@ -269,15 +290,17 @@ class MCPSettings(Viewer):
         self._show_access = show_access
         self._show_add = show_add
         self._on_change = on_change
+        self._explicit_oauth_manager = oauth_manager
+        self._explicit_identity = identity
 
-        self._alert = pmui.Alert(
+        self._alert = pn.ui.Alert(
             object="",
             severity="error",
             visible=False,
             sizing_mode="stretch_width",
             margin=(0, 0, 8, 0),
         )
-        self._add_button = pmui.Button(
+        self._add_button = pn.ui.Button(
             label="Add server",
             icon="add",
             variant="contained",
@@ -287,7 +310,7 @@ class MCPSettings(Viewer):
             css_classes=["flowdash-mcp-add"],
         )
         self._add_button.on_click(lambda _event: self.open_server(None))
-        self._cards = pmui.FlexBox(
+        self._cards = pn.ui.FlexBox(
             margin=0,
             sizing_mode="stretch_width",
             flex_wrap="wrap",
@@ -305,7 +328,7 @@ class MCPSettings(Viewer):
             visible=False,
         )
 
-        self._drawer: pmui.Drawer | None = None
+        self._drawer: pn.ui.Drawer | None = None
         if self.editable:
             self._build_drawer()
 
@@ -363,10 +386,60 @@ class MCPSettings(Viewer):
         return bool(self._app._still_admin())
 
     def _identity(self):
+        if self._explicit_identity is not None:
+            return self._explicit_identity
         return getattr(self._app, "_identity", None) if self._app is not None else None
 
     def _signed_in(self) -> bool:
         return has_sign_in(self._identity())
+
+    def _oauth_manager(self) -> OAuthTokenManager | None:
+        if self._explicit_oauth_manager is not None:
+            return self._explicit_oauth_manager
+        if self._app is not None and hasattr(self._app, "_oauth_manager"):
+            return self._app._oauth_manager()
+        directory = self._project_directory()
+        try:
+            return oauth_manager_for(directory) if directory is not None else None
+        except OAuthError as exc:
+            logger.warning("OAuth MCP servers are unavailable: %s", exc)
+            return None
+
+    def _oauth_storage_blocked(self) -> str | None:
+        trusted = getattr(self._app, "trusted_proxies", ()) if self._app is not None else ()
+        is_local = session_is_local(pn.state.curdoc, trusted)
+        return oauth_storage_blocked(signed_in=self._signed_in(), is_local=is_local)
+
+    def _oauth_connect_url(self, server_name: str) -> str:
+        prefix = url_prefix()
+        loc = getattr(pn.state, "location", None)
+        pathname = getattr(loc, "pathname", None) if loc is not None else None
+        next_path = safe_return_to(pathname, route_url("/admin/mcp"))
+        return f"{prefix}/oauth/start?{urlencode({'server': server_name, 'next': next_path})}"
+
+    def _check(self, server: MCPServerConfig) -> MCPServerCheck | None:
+        """Return the last check of *server*: the person's own for an OAuth server."""
+        user = check_user(server, self._identity())
+        if server.is_oauth and user is None:
+            return None
+        return get_mcp_check(server.name, project=self.project, user=user)
+
+    def _oauth_connection_info(self, server: MCPServerConfig) -> OAuthConnectionInfo | None:
+        if not server.is_oauth:
+            return None
+        manager = self._oauth_manager()
+        user_key = oauth_user_key(self._identity())
+        if manager is None or user_key is None:
+            return None
+        try:
+            info = manager.connection_info(server.name, user_key)
+        except Exception as exc:
+            logger.warning("Could not read OAuth status for %r: %s", server.name, error_text(exc))
+            return None
+        if info is not None and server.url:
+            if info.resource is None or url_origin(info.resource) != url_origin(server.url):
+                return None
+        return info
 
     def _is_admin(self) -> bool:
         if self._app is None:
@@ -447,7 +520,7 @@ class MCPSettings(Viewer):
 
     def _show_problems(self, problems: t.Sequence[Problem]) -> None:
         self._alert.param.update(
-            object="\n\n".join(p.message for p in problems),
+            object=escape_markdown("\n\n".join(p.message for p in problems)),
             visible=bool(problems),
         )
 
@@ -471,7 +544,7 @@ class MCPSettings(Viewer):
                     cmds = ", ".join(format_stdio_prefix(p) for p in allowed)
                     self._policy_note.object = (
                         f"MCP tools require user approval by default unless auto-approved per server. "
-                        f"Allowed stdio prefixes: {cmds}."
+                        f"Allowed stdio prefixes: {escape_markdown(cmds)}."
                     )
                 else:
                     self._policy_note.object = (
@@ -502,16 +575,23 @@ class MCPSettings(Viewer):
         allowed_env: frozenset[str],
         allowed_secret_env: tuple[str, ...],
     ):
+        oauth_info = self._oauth_connection_info(server) if server.is_oauth else None
+        oauth_blocked = self._oauth_storage_blocked() if server.is_oauth else None
         status = server_status(
             server,
             allowed_stdio=allowed,
             allowed_stdio_env=allowed_env,
             allowed_secret_env=allowed_secret_env,
             project=self.project,
+            oauth_info=oauth_info,
+            oauth_blocked=oauth_blocked,
         )
         color = _TRANSPORT_COLORS.get(server.transport, "#455a64")
         badge_text = "HTTP" if server.transport == "http" else "STDIO"
-        chips_html = chip(badge_text, "outlined") + chip(status.chip, status.tone)
+        chips_html = chip(badge_text, "outlined")
+        if server.is_oauth:
+            chips_html += chip("OAuth", "outlined")
+        chips_html += chip(status.chip, status.tone)
         if server.locked:
             chips_html += chip("In code", "outlined")
         if self.editable and self._show_access and not server.access.is_empty:
@@ -525,7 +605,10 @@ class MCPSettings(Viewer):
         if self.editable:
             if server.transport == "http" and server.url:
                 parts = [f"{LINK_SVG}<code>{esc(redact_secrets(server.url))}</code>"]
-                if server.token is not None:
+                if server.is_oauth and server.auth is not None:
+                    scope_str = ", ".join(server.auth.scopes) if server.auth.scopes else "default"
+                    parts.append(f"{LOCK_SVG}<span>OAuth (scopes: {esc(scope_str)})</span>")
+                elif server.token is not None:
                     parts.append(
                         f"{KEY_SVG}<span>token: {esc(_secret_summary(server.token))}</span>"
                     )
@@ -544,12 +627,12 @@ class MCPSettings(Viewer):
                         f"{'' if len(server.env) == 1 else 's'}</span>"
                     )
                 detail_html = f'<div class="detail">{" · ".join(parts)}</div>'
-        if status.detail and (self.editable or not status.error):
+        if status.detail and (self.editable or server.is_oauth or not status.error):
             detail_html += (
                 f'<div class="detail"><span class="small muted">{esc(status.detail)}</span></div>'
             )
 
-        check = get_mcp_check(server.name, project=self.project)
+        check = self._check(server)
         tools_html = ""
         if check is not None and check.ok:
             visible_tools = self._visible_tools(server, check.tools)
@@ -589,10 +672,47 @@ class MCPSettings(Viewer):
             f'<span class="who"><b>{esc(server.name)}</b>'
             f'<span class="line">{chips_html}</span></span></div>'
             f"{desc_html}{detail_html}{tools_html}",
-            stylesheets=[_CARD_CSS],
+            stylesheets=[AssetSheet("admin-server")],
         )
 
         card_items: list[t.Any] = [body]
+        if server.is_oauth and server.enabled:
+            needs_connect = oauth_info is None or oauth_info.status != "active"
+            buttons: list[t.Any] = []
+            if needs_connect:
+                buttons.append(
+                    pn.ui.Button(
+                        label="Connect" if oauth_info is None else "Reconnect",
+                        icon="link",
+                        variant="contained",
+                        color="primary" if oauth_info is None else "warning",
+                        size="small",
+                        margin=0,
+                        href="" if oauth_blocked else self._oauth_connect_url(server.name),
+                        disabled=bool(oauth_blocked),
+                        css_classes=["flowdash-mcp-oauth-connect"],
+                    )
+                )
+            if not needs_connect:
+                disconnect = pn.ui.Button(
+                    label="Disconnect",
+                    icon="link_off",
+                    variant="text",
+                    color="error",
+                    size="small",
+                    margin=0,
+                    css_classes=["flowdash-mcp-oauth-disconnect"],
+                )
+                disconnect.on_click(
+                    lambda _event, name=server.name: pn.state.execute(
+                        partial(self.disconnect_oauth, name)
+                    )
+                )
+                buttons.append(disconnect)
+            card_items.append(
+                toolbar(*buttons, margin=m(4, 0, 0, 0), styles={"flex-wrap": "wrap", "gap": "8px"})
+            )
+
         if self._server_extra is not None:
             try:
                 extra = self._server_extra(server, self.editable)
@@ -603,7 +723,7 @@ class MCPSettings(Viewer):
                 card_items.append(extra)
 
         if self.editable:
-            enabled_switch = pmui.Switch(
+            enabled_switch = pn.ui.Switch(
                 label="Enabled",
                 value=server.enabled,
                 margin=0,
@@ -614,7 +734,7 @@ class MCPSettings(Viewer):
                 lambda event, name=server.name: self.toggle_server(name, bool(event.new)),
                 "value",
             )
-            edit_btn = pmui.Button(
+            edit_btn = pn.ui.Button(
                 label="Details" if server.locked else "Edit",
                 variant="text",
                 size="small",
@@ -622,7 +742,7 @@ class MCPSettings(Viewer):
                 css_classes=["flowdash-mcp-edit"],
             )
             edit_btn.on_click(lambda _event, name=server.name: self.open_server(name))
-            test_btn = pmui.Button(
+            test_btn = pn.ui.Button(
                 label="Test",
                 variant="text",
                 size="small",
@@ -633,18 +753,17 @@ class MCPSettings(Viewer):
                 lambda _event, name=server.name: pn.state.execute(partial(self.test_server, name))
             )
             card_items.append(
-                pn.Row(
+                toolbar(
                     enabled_switch,
                     pn.layout.HSpacer(),
                     edit_btn,
                     test_btn,
                     margin=(12, 0, 0, 0),
-                    sizing_mode="stretch_width",
-                    styles={"align-items": "center", "gap": "4px"},
+                    styles={"flex-wrap": "nowrap", "gap": "4px"},
                 )
             )
 
-        return pmui.Paper(
+        return pn.ui.Paper(
             *card_items,
             variant="outlined",
             margin=0,
@@ -652,6 +771,7 @@ class MCPSettings(Viewer):
             styles={"flex": "1 1 320px", "min-width": "280px", "max-width": "480px"},
             sx={
                 "p": 2,
+                "bgcolor": SURFACE_CARD,
                 **({"borderColor": "error.main"} if status.error and self.editable else {}),
             },
             css_classes=["flowdash-mcp-card", f"flowdash-mcp-card-{server.name}"],
@@ -682,6 +802,22 @@ class MCPSettings(Viewer):
             data["servers"] = servers
             return self.write(data)
 
+    async def disconnect_oauth(self, name: str) -> bool:
+        """Disconnect the current user's OAuth connection to server *name*."""
+        server = next((s for s in self.servers() if s.name == name), None)
+        if server is None or not server.is_oauth:
+            return False
+        manager = self._oauth_manager()
+        user_key = oauth_user_key(self._identity())
+        if manager is None or user_key is None:
+            return False
+        removed = await manager.disconnect(server.name, user_key)
+        clear_mcp_check(server.name, project=self.project, user=user_key)
+        self.refresh()
+        if removed:
+            self._notify("info", f"Disconnected {name}.")
+        return removed
+
     async def test_server(self, name: str) -> MCPServerCheck:
         """Test connection to server *name*, cache its tools and refresh the card."""
         if not self._still_admin():
@@ -690,14 +826,17 @@ class MCPSettings(Viewer):
         server = next((s for s in self.servers() if s.name == name), None)
         if server is None:
             return MCPServerCheck(False, f"MCP server {name!r} was not found.")
-        result = await check_mcp_server(
-            server,
-            allowed_stdio=self._allowed_stdio(),
-            allowed_stdio_env=self._allowed_stdio_env(),
-            allowed_secret_env=self._allowed_secret_env_vars(),
-            directory=self._project_directory(),
-            project=self.project,
-        )
+        check_kwargs: dict[str, t.Any] = {
+            "allowed_stdio": self._allowed_stdio(),
+            "allowed_stdio_env": self._allowed_stdio_env(),
+            "allowed_secret_env": self._allowed_secret_env_vars(),
+            "directory": self._project_directory(),
+            "project": self.project,
+        }
+        if server.is_oauth:
+            check_kwargs["identity"] = self._identity()
+            check_kwargs["oauth_manager"] = self._oauth_manager()
+        result = await check_mcp_server(server, **check_kwargs)
         self.refresh()
         self._notify("success" if result.ok else "error", f"{name}: {result.message}")
         return result
@@ -710,6 +849,7 @@ class MCPSettings(Viewer):
         self._editing: str | None = None
         self._editing_locked: bool = False
         self._editing_url: str | None = None
+        self._editing_oauth = False
         self._loading_drawer: bool = False
         self._reentered_token: bool = False
         self._reentered_headers: set[str] = set()
@@ -717,22 +857,22 @@ class MCPSettings(Viewer):
         self._existing_headers: dict[str, t.Any] = {}
         self._existing_env: dict[str, t.Any] = {}
 
-        self._drawer_title = pmui.Typography("", variant="h6", margin=0, sx={"fontWeight": 400})
+        self._drawer_title = pn.ui.Typography("", variant="h6", margin=0, sx={"fontWeight": 400})
         self._drawer_subtitle = caption("")
-        close = pmui.IconButton(icon="close", description="Close", size="small", margin=0)
+        close = pn.ui.IconButton(icon="close", description="Close", size="small", margin=0)
         close.on_click(lambda _event: self.close_server())
 
-        self._drawer_alert = pmui.Alert(
+        self._drawer_alert = pn.ui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
-        self._name_input = pmui.TextInput(
+        self._name_input = pn.ui.TextInput(
             label="Server id",
             placeholder="e.g. github or docs",
             sizing_mode="stretch_width",
             margin=0,
             size="small",
         )
-        self._transport = pmui.RadioButtonGroup(
+        self._transport = pn.ui.RadioButtonGroup(
             options={"Streamable HTTP": "http", "Stdio (local)": "stdio"},
             value="http",
             button_style="contained",
@@ -741,16 +881,16 @@ class MCPSettings(Viewer):
             margin=0,
         )
         self._transport.param.watch(lambda _e: self._sync_drawer(), "value")
-        self._description = pmui.TextInput(
+        self._description = pn.ui.TextInput(
             label="Description",
             placeholder="Short summary of what this server provides",
             sizing_mode="stretch_width",
             margin=0,
             size="small",
         )
-        self._enabled = pmui.Switch(label="Enabled", value=True, margin=0)
-        self._offered = pmui.CheckButtonGroup(
-            options={"Assistant": "assistant", "Explore": "explore"},
+        self._enabled = pn.ui.Switch(label="Enabled", value=True, margin=0)
+        self._offered = pn.ui.CheckButtonGroup(
+            options={"Ask": "assistant", "Explore": "explore"},
             value=list(SURFACES),
             size="small",
             margin=0,
@@ -758,7 +898,7 @@ class MCPSettings(Viewer):
         )
 
         # HTTP fields
-        self._url = pmui.TextInput(
+        self._url = pn.ui.TextInput(
             label="Server URL",
             placeholder="https://example.com/mcp",
             sizing_mode="stretch_width",
@@ -767,7 +907,7 @@ class MCPSettings(Viewer):
         )
         self._url.param.watch(lambda _e: self._sync_origin_warning(), "value")
         self._url.param.watch(lambda _e: self._sync_origin_warning(), "value_input")
-        self._url_origin_warn = pmui.Alert(
+        self._url_origin_warn = pn.ui.Alert(
             object="",
             severity="warning",
             visible=False,
@@ -775,7 +915,7 @@ class MCPSettings(Viewer):
             margin=0,
         )
         self._token_status = caption("", visible=False)
-        self._token_mode = pmui.RadioButtonGroup(
+        self._token_mode = pn.ui.RadioButtonGroup(
             options={"None": "none", "Environment var": "env", "Encrypted secret": "encrypted"},
             value="none",
             button_style="outlined",
@@ -784,14 +924,21 @@ class MCPSettings(Viewer):
             margin=0,
         )
         self._token_mode.param.watch(lambda _e: self._sync_drawer(), "value")
-        self._token_env = pmui.TextInput(
+        self._oauth_note = pn.ui.Typography(
+            "Each user connects their own account with OAuth; edit `auth` in flowdash.yaml.",
+            variant="caption",
+            sx=CAPTION_SX,
+            margin=0,
+            visible=False,
+        )
+        self._token_env = pn.ui.TextInput(
             label="Token environment variable",
             placeholder="e.g. FLOWDASH_MCP_GITHUB_TOKEN",
             sizing_mode="stretch_width",
             margin=0,
             size="small",
         )
-        self._token_secret = pmui.PasswordInput(
+        self._token_secret = pn.ui.PasswordInput(
             label="Bearer token",
             sizing_mode="stretch_width",
             margin=0,
@@ -814,27 +961,27 @@ class MCPSettings(Viewer):
 
         # Custom HTTP headers (secret_store backed)
         self._headers_list = pn.Column(margin=0, sizing_mode="stretch_width")
-        self._header_name = pmui.TextInput(
+        self._header_name = pn.ui.TextInput(
             label="Header name",
             placeholder="e.g. X-API-Key",
             sizing_mode="stretch_width",
             margin=0,
             size="small",
         )
-        self._header_use_env = pmui.Switch(label="Env var", value=True, margin=0)
+        self._header_use_env = pn.ui.Switch(label="Env var", value=True, margin=0)
         self._header_use_env.param.watch(lambda _e: self._sync_drawer(), "value")
-        self._header_env = pmui.TextInput(
+        self._header_env = pn.ui.TextInput(
             label="Variable",
             placeholder="e.g. FLOWDASH_MCP_API_KEY",
             sizing_mode="stretch_width",
             margin=0,
             size="small",
         )
-        self._header_secret = pmui.PasswordInput(
+        self._header_secret = pn.ui.PasswordInput(
             label="Secret value", sizing_mode="stretch_width", margin=0
         )
         self._header_secret._log = types.MethodType(_redacted_log, self._header_secret)
-        self._add_header_btn = pmui.Button(
+        self._add_header_btn = pn.ui.Button(
             label="Add header", icon="add", variant="text", size="small", margin=0
         )
         self._add_header_btn.on_click(lambda _e: self._add_secret_entry("headers"))
@@ -843,37 +990,34 @@ class MCPSettings(Viewer):
             self._url,
             self._url_origin_warn,
             self._token_status,
+            self._oauth_note,
             self._token_mode,
             self._token_env,
             self._token_secret,
             self._token_hint,
-            caption("Additional secret headers (optional)", margin=(6, 0, 0, 0)),
+            caption("Additional secret headers (optional)", margin=m(t=3)),
             self._headers_list,
-            pn.Row(
+            toolbar(
                 self._header_name,
                 self._header_use_env,
-                margin=0,
-                sizing_mode="stretch_width",
-                styles={"gap": "8px", "align-items": "center"},
+                styles={"flex-wrap": "nowrap", "gap": "8px"},
             ),
-            pn.Row(
+            toolbar(
                 self._header_env,
                 self._header_secret,
                 self._add_header_btn,
-                margin=0,
-                sizing_mode="stretch_width",
-                styles={"gap": "8px", "align-items": "center"},
+                styles={"flex-wrap": "nowrap", "gap": "8px"},
             ),
             margin=0,
             sizing_mode="stretch_width",
-            styles={"gap": "10px"},
+            styles={"gap": "12px"},
         )
 
         # Stdio fields
-        self._stdio_policy_alert = pmui.Alert(
+        self._stdio_policy_alert = pn.ui.Alert(
             object="", severity="warning", visible=False, sizing_mode="stretch_width", margin=0
         )
-        self._command = pmui.AutocompleteInput(
+        self._command = pn.ui.AutocompleteInput(
             label="Command",
             placeholder="e.g. /opt/mcp/docs-server",
             options=[],
@@ -883,14 +1027,14 @@ class MCPSettings(Viewer):
             margin=0,
             size="small",
         )
-        self._args = pmui.TextInput(
+        self._args = pn.ui.TextInput(
             label="Arguments",
             placeholder="Space-separated, e.g. --readonly --timeout 10",
             sizing_mode="stretch_width",
             margin=0,
             size="small",
         )
-        self._cwd = pmui.TextInput(
+        self._cwd = pn.ui.TextInput(
             label="Working directory (optional)",
             placeholder="Relative path inside the project directory",
             sizing_mode="stretch_width",
@@ -898,27 +1042,27 @@ class MCPSettings(Viewer):
             size="small",
         )
         self._env_list = pn.Column(margin=0, sizing_mode="stretch_width")
-        self._env_name = pmui.TextInput(
+        self._env_name = pn.ui.TextInput(
             label="Env var name",
             placeholder="e.g. DOCS_API_KEY",
             sizing_mode="stretch_width",
             margin=0,
             size="small",
         )
-        self._env_use_ref = pmui.Switch(label="Env ref", value=True, margin=0)
+        self._env_use_ref = pn.ui.Switch(label="Env ref", value=True, margin=0)
         self._env_use_ref.param.watch(lambda _e: self._sync_drawer(), "value")
-        self._env_ref = pmui.TextInput(
+        self._env_ref = pn.ui.TextInput(
             label="Source variable",
             placeholder="e.g. FLOWDASH_MCP_DOCS_KEY",
             sizing_mode="stretch_width",
             margin=0,
             size="small",
         )
-        self._env_secret = pmui.PasswordInput(
+        self._env_secret = pn.ui.PasswordInput(
             label="Secret value", sizing_mode="stretch_width", margin=0
         )
         self._env_secret._log = types.MethodType(_redacted_log, self._env_secret)
-        self._add_env_btn = pmui.Button(
+        self._add_env_btn = pn.ui.Button(
             label="Add env var", icon="add", variant="text", size="small", margin=0
         )
         self._add_env_btn.on_click(lambda _e: self._add_secret_entry("env"))
@@ -928,37 +1072,33 @@ class MCPSettings(Viewer):
             self._command,
             self._args,
             self._cwd,
-            caption("Secret environment variables (optional)", margin=(6, 0, 0, 0)),
+            caption("Secret environment variables (optional)", margin=m(t=3)),
             self._env_list,
-            pn.Row(
+            toolbar(
                 self._env_name,
                 self._env_use_ref,
-                margin=0,
-                sizing_mode="stretch_width",
-                styles={"gap": "8px", "align-items": "center"},
+                styles={"flex-wrap": "nowrap", "gap": "8px"},
             ),
-            pn.Row(
+            toolbar(
                 self._env_ref,
                 self._env_secret,
                 self._add_env_btn,
-                margin=0,
-                sizing_mode="stretch_width",
-                styles={"gap": "8px", "align-items": "center"},
+                styles={"flex-wrap": "nowrap", "gap": "8px"},
             ),
             margin=0,
             sizing_mode="stretch_width",
-            styles={"gap": "10px"},
+            styles={"gap": "12px"},
         )
 
         # Timeouts
-        self._init_timeout = pmui.TextInput(
+        self._init_timeout = pn.ui.TextInput(
             label="Connect timeout (s)",
             placeholder=str(int(DEFAULT_INIT_TIMEOUT)),
             sizing_mode="stretch_width",
             margin=0,
             size="small",
         )
-        self._timeout = pmui.TextInput(
+        self._timeout = pn.ui.TextInput(
             label="Call timeout (s)",
             placeholder=str(int(DEFAULT_TIMEOUT)),
             sizing_mode="stretch_width",
@@ -967,7 +1107,7 @@ class MCPSettings(Viewer):
         )
 
         # Auto-approve
-        self._auto_approve = pmui.MultiChoice(
+        self._auto_approve = ChipsMultiChoice(
             label="Auto-approved tools",
             placeholder="None (all tools require approval)",
             options=[],
@@ -975,13 +1115,13 @@ class MCPSettings(Viewer):
             sizing_mode="stretch_width",
             margin=0,
         )
-        self._auto_pattern = pmui.TextInput(
+        self._auto_pattern = pn.ui.TextInput(
             placeholder="Add tool name or glob, e.g. list_*",
             sizing_mode="stretch_width",
             margin=0,
             size="small",
         )
-        self._add_auto_btn = pmui.Button(
+        self._add_auto_btn = pn.ui.Button(
             label="Add pattern", icon="add", variant="text", size="small", margin=0
         )
         self._add_auto_btn.on_click(lambda _e: self._add_auto_pattern())
@@ -991,7 +1131,7 @@ class MCPSettings(Viewer):
             framed=False,
             show_title=False,
             show_actions=False,
-            caption_text="Leave empty to allow everyone who has access to the assistant.",
+            caption_text="Leave empty to allow everyone who has access to Ask.",
             app=self._app,
             project=self.project,
             lockout_check=self._access_lockout_reason,
@@ -1001,7 +1141,7 @@ class MCPSettings(Viewer):
         self._deny_groups = self._permission_editor.deny_groups_input
         self._deny_users = self._permission_editor.deny_users_input
         self._access_box = pn.Column(
-            pmui.Typography(
+            pn.ui.Typography(
                 "Access rules",
                 variant="overline",
                 sx={"color": "text.secondary", "fontSize": "0.75rem", "letterSpacing": "1.2px"},
@@ -1014,7 +1154,7 @@ class MCPSettings(Viewer):
             visible=self._show_access,
         )
 
-        self._remove_btn = pmui.Button(
+        self._remove_btn = pn.ui.Button(
             label="Remove server",
             variant="text",
             color="error",
@@ -1022,15 +1162,15 @@ class MCPSettings(Viewer):
             css_classes=["flowdash-mcp-remove"],
         )
         self._remove_btn.on_click(lambda _e: self.remove_server(self._editing))
-        cancel = pmui.Button(label="Cancel", variant="outlined", color="default", margin=0)
+        cancel = pn.ui.Button(label="Cancel", variant="outlined", color="default", margin=0)
         cancel.on_click(lambda _e: self.close_server())
-        self._save_btn = pmui.Button(
+        self._save_btn = pn.ui.Button(
             label="Save", variant="contained", margin=0, css_classes=["flowdash-mcp-save"]
         )
         self._save_btn.on_click(lambda _e: self.save_server())
 
         def section_label(text: str):
-            return pmui.Typography(
+            return text_typography(
                 text,
                 variant="overline",
                 sx={
@@ -1055,7 +1195,7 @@ class MCPSettings(Viewer):
             sizing_mode="stretch_width",
             styles={
                 "align-items": "flex-start",
-                "padding": "20px 20px 12px 20px",
+                "padding": "24px 24px 12px 24px",
                 "box-sizing": "border-box",
                 "flex": "0 0 auto",
             },
@@ -1065,13 +1205,11 @@ class MCPSettings(Viewer):
             self._name_input,
             self._transport,
             self._description,
-            pn.Row(
+            toolbar(
                 self._enabled,
                 pn.layout.HSpacer(),
                 self._offered,
-                margin=0,
-                sizing_mode="stretch_width",
-                styles={"align-items": "center", "flex-wrap": "wrap", "gap": "8px"},
+                styles={"gap": "8px"},
             ),
             section_label("Connection"),
             self._storage_note,
@@ -1086,7 +1224,7 @@ class MCPSettings(Viewer):
                 styles={"gap": "12px"},
             ),
             section_label("Approvals"),
-            pmui.Alert(
+            pn.ui.Alert(
                 object=(
                     "MCP tools require user approval before running by default. "
                     "Only tools matching the list below run without asking."
@@ -1096,19 +1234,17 @@ class MCPSettings(Viewer):
                 margin=0,
             ),
             self._auto_approve,
-            pn.Row(
+            toolbar(
                 self._auto_pattern,
                 self._add_auto_btn,
-                margin=0,
-                sizing_mode="stretch_width",
-                styles={"gap": "8px", "align-items": "center"},
+                styles={"flex-wrap": "nowrap", "gap": "8px"},
             ),
             self._access_box,
             margin=0,
             sizing_mode="stretch_width",
             styles={
                 "gap": "12px",
-                "padding": "4px 20px 20px 20px",
+                "padding": "4px 24px 24px 24px",
                 "overflow-y": "auto",
                 "flex": "1 1 auto",
                 "min-height": "0",
@@ -1125,7 +1261,7 @@ class MCPSettings(Viewer):
             styles={
                 "gap": "8px",
                 "border-top": "1px solid var(--mui-palette-divider)",
-                "padding": "16px 20px",
+                "padding": "16px 24px",
                 "box-sizing": "border-box",
                 "flex": "0 0 auto",
             },
@@ -1144,7 +1280,7 @@ class MCPSettings(Viewer):
             },
             css_classes=["flowdash-admin-mcp-drawer"],
         )
-        self._drawer = pmui.Drawer(
+        self._drawer = pn.ui.Drawer(
             body, anchor="right", variant="temporary", size=480, open=False, sx=DRAWER_SX
         )
         self._drawer.param.watch(self._on_drawer_open, "open")
@@ -1194,7 +1330,7 @@ class MCPSettings(Viewer):
         container = self._headers_list if kind == "headers" else self._env_list
         rows = []
         for key, value in entries.items():
-            remove = pmui.IconButton(
+            remove = pn.ui.IconButton(
                 icon="delete_outline",
                 description=f"Remove {key}",
                 size="small",
@@ -1203,14 +1339,12 @@ class MCPSettings(Viewer):
             )
             remove.on_click(lambda _e, k=key, kind=kind: self._remove_secret_entry(kind, k))
             rows.append(
-                pn.Row(
+                toolbar(
                     cell(
                         f"<code>{esc(key)}</code> <span class='muted small'>{esc(_secret_summary(value))}</span>"
                     ),
                     remove,
-                    margin=0,
-                    sizing_mode="stretch_width",
-                    styles={"align-items": "center", "gap": "6px"},
+                    styles={"flex-wrap": "nowrap", "gap": "8px"},
                 )
             )
         container[:] = rows
@@ -1224,7 +1358,7 @@ class MCPSettings(Viewer):
         self._render_secret_entries(kind)
 
     def _add_secret_entry(self, kind: str) -> None:
-        if self._editing_locked:
+        if self._editing_locked or not self._still_admin():
             return
         if kind == "headers":
             key = _text(self._header_name)
@@ -1247,7 +1381,7 @@ class MCPSettings(Viewer):
         if kind == "env":
             env_err = check_stdio_env([key], self._allowed_stdio_env())
             if env_err:
-                self._drawer_alert.param.update(object=env_err, visible=True)
+                self._drawer_alert.param.update(object=escape_markdown(env_err), visible=True)
                 return
         try:
             stored: t.Any = (
@@ -1256,11 +1390,11 @@ class MCPSettings(Viewer):
                 else encrypt_secret(raw_secret, signed_in=self._signed_in())
             )
         except SecretError as exc:
-            self._drawer_alert.param.update(object=str(exc), visible=True)
+            self._drawer_alert.param.update(object=escape_markdown(str(exc)), visible=True)
             return
         ref_err = check_mcp_secret_ref(stored, f"{kind}.{key}", self._allowed_secret_env_vars())
         if ref_err:
-            self._drawer_alert.param.update(object=ref_err, visible=True)
+            self._drawer_alert.param.update(object=escape_markdown(ref_err), visible=True)
             return
         self._drawer_alert.visible = False
         target[key] = stored
@@ -1309,7 +1443,9 @@ class MCPSettings(Viewer):
         allowed = self._allowed_stdio()
         allowed_secret_env = self._allowed_secret_env_vars()
         locked = self._editing_locked
-        self._storage_note.param.update(object=blocked or "", visible=bool(blocked) and not locked)
+        self._storage_note.param.update(
+            object=escape_markdown(blocked), visible=bool(blocked) and not locked
+        )
 
         self._http_box.visible = is_http
         self._stdio_box.visible = not is_http
@@ -1317,9 +1453,14 @@ class MCPSettings(Viewer):
         mode = self._token_mode.value
         if mode == "encrypted" and not can_encrypt and not kept_token:
             mode = "env"
-        self._token_env.visible = is_http and mode == "env"
-        self._token_secret.visible = is_http and mode == "encrypted" and can_encrypt
-        if is_http and kept_token and mode == "encrypted":
+        oauth = self._editing_oauth
+        self._oauth_note.visible = is_http and oauth
+        self._token_mode.visible = not oauth
+        self._token_env.visible = is_http and mode == "env" and not oauth
+        self._token_secret.visible = is_http and mode == "encrypted" and can_encrypt and not oauth
+        if oauth:
+            self._token_hint.visible = False
+        elif is_http and kept_token and mode == "encrypted":
             self._token_hint.object = (
                 "The current token stays stored encrypted and keeps working when you save, "
                 "unless the URL's scheme, host or port changes. "
@@ -1337,7 +1478,7 @@ class MCPSettings(Viewer):
         elif is_http and mode == "env":
             patterns = ", ".join(allowed_secret_env) if allowed_secret_env else "none"
             self._token_hint.object = (
-                f"Read from the server environment at runtime (allowed: {patterns}); "
+                f"Read from the server environment at runtime (allowed: {escape_markdown(patterns)}); "
                 "never written to flowdash.yaml."
             )
             self._token_hint.visible = True
@@ -1361,9 +1502,9 @@ class MCPSettings(Viewer):
             if not allowed:
                 self._stdio_policy_alert.object = (
                     "Stdio MCP servers are disabled by server policy. Allowlist command prefixes "
-                    f"with `FlowDashApp(mcp_stdio_commands=[...])` or `{STDIO_COMMANDS_ENV}`. "
+                    f"with `FlowDashApp(mcp_stdio_commands=[...])` or {code_span(STDIO_COMMANDS_ENV)}. "
                     f"Allowlist subprocess env vars with `FlowDashApp(mcp_stdio_env=[...])` or "
-                    f"`{STDIO_ENV_VARS_ENV}`."
+                    f"{code_span(STDIO_ENV_VARS_ENV)}."
                 )
                 self._stdio_policy_alert.visible = True
             else:
@@ -1383,6 +1524,7 @@ class MCPSettings(Viewer):
         self._editing = server.name if server is not None else None
         self._editing_locked = bool(server and server.locked)
         self._editing_url = server.url if server is not None else None
+        self._editing_oauth = bool(server and server.is_oauth)
         self._reentered_token = False
         self._reentered_headers = set()
         self._existing_token = server.token if server is not None else None
@@ -1391,7 +1533,7 @@ class MCPSettings(Viewer):
         self._existing_env = dict(server.env) if server is not None else {}
         self._clear_secret_inputs()
 
-        check = get_mcp_check(server.name, project=self.project) if server is not None else None
+        check = self._check(server) if server is not None else None
         discovered = [t.name for t in check.tools] if check and check.ok else []
         auto_values = list(server.auto_approve) if server is not None else []
         auto_options = list(dict.fromkeys([*discovered, *auto_values]))
@@ -1407,9 +1549,9 @@ class MCPSettings(Viewer):
                         "Connect a streamable HTTP or allowlisted stdio MCP server"
                     )
                 else:
-                    self._drawer_title.object = server.name
+                    self._drawer_title.object = escape_markdown(server.name)
                     self._drawer_subtitle.object = (
-                        f"Configured in code ({server.locked}); read-only here."
+                        f"Configured in code ({escape_markdown(server.locked)}); read-only here."
                         if server.locked
                         else f"{'Streamable HTTP' if server.transport == 'http' else 'Stdio'} MCP server"
                     )
@@ -1440,7 +1582,9 @@ class MCPSettings(Viewer):
                     disabled=locked,
                 )
                 if server is not None and server.token is not None:
-                    self._token_status.object = f"Current token: {_secret_summary(server.token)}"
+                    self._token_status.object = (
+                        f"Current token: {escape_markdown(_secret_summary(server.token))}"
+                    )
                     self._token_status.visible = True
                     if isinstance(server.token, str) and server.token.startswith("${"):
                         self._token_mode.value = "env"
@@ -1507,6 +1651,7 @@ class MCPSettings(Viewer):
         self._editing = None
         self._editing_locked = False
         self._editing_url = None
+        self._editing_oauth = False
         self._reentered_token = False
         self._reentered_headers = set()
         self._clear_secret_inputs()
@@ -1529,7 +1674,7 @@ class MCPSettings(Viewer):
             else:
                 entry["url"] = url
             origin_changed = self._origin_changed(url)
-            mode = self._token_mode.value
+            mode = "none" if self._editing_oauth else self._token_mode.value
             if mode == "env":
                 if not origin_changed or self._reentered_token:
                     var_name = _text(self._token_env)
@@ -1652,16 +1797,25 @@ class MCPSettings(Viewer):
             return False
         name, entry, problems = self._drawer_payload()
         if name is None or entry is None:
-            self._drawer_alert.param.update(object="\n\n".join(problems), visible=True)
+            self._drawer_alert.param.update(
+                object=escape_markdown("\n\n".join(problems)), visible=True
+            )
             return False
         with _FILE_LOCK:
             data = self.mcp_data()
             servers = dict(data.get("servers") or {})
             if self._editing is None and name in {s.name for s in self.servers()}:
                 self._drawer_alert.param.update(
-                    object=f"An MCP server named {name!r} already exists.", visible=True
+                    object=escape_markdown(f"An MCP server named {name!r} already exists."),
+                    visible=True,
                 )
                 return False
+            kept = servers.get(name) if self._editing is not None else None
+            if isinstance(kept, Mapping):
+                # Keys the drawer doesn't edit, so saving keeps them.
+                for key in ("auth", "instructions"):
+                    if key in kept and (key != "auth" or entry["transport"] == "http"):
+                        entry.setdefault(key, kept[key])
             servers[name] = entry
             data["servers"] = servers
             if not self.write(data):
@@ -1712,7 +1866,7 @@ MCP = ProjectSection(
     title="MCP",
     icon="hub",
     description=(
-        "Connect Model Context Protocol (MCP) servers to give the assistant and Explore "
+        "Connect Model Context Protocol (MCP) servers to give Ask and Explore "
         "extra tools. MCP tools require user approval by default."
     ),
     dump=dump_mcp,

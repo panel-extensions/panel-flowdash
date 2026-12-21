@@ -16,7 +16,7 @@ from panel_flowdash.global_filters import (
 from panel_flowdash.groups import GROUP_ID_PATTERN, MAX_LABEL_LENGTH
 from panel_flowdash.input_literals import literal_schema
 from panel_flowdash.parameters import NAME_PATTERN as PARAMETER_NAME, PARAMETER_TYPES
-from panel_flowdash.port_types import ANY, normalize_port_type
+from panel_flowdash.port_types import ANY, conversion_targets, normalize_port_type
 from panel_flowdash.report import (
     HEADING_LEVELS,
     MAX_CAPTION_LENGTH,
@@ -79,8 +79,11 @@ def _parameter_schema(p: param.Parameter) -> dict[str, t.Any]:
     if default is None or isinstance(default, (str, int, float, bool, list, dict)):
         schema["default"] = copy.deepcopy(default)
     schema["x-flowdash-type"] = type(p).__name__
-    if (p.metadata or {}).get("flowdash", {}).get("agent") is False:
+    flowdash = (p.metadata or {}).get("flowdash", {})
+    if flowdash.get("agent") is False:
         schema["x-flowdash-hidden"] = True
+    if flowdash.get("catalogue") is False:
+        schema["x-flowdash-catalogue"] = False
     return schema
 
 
@@ -130,6 +133,8 @@ def _port(port, kind: str) -> dict[str, t.Any]:
         entry["required"] = port.required
         if port.multiple:
             entry["multiple"] = True
+    elif converts := conversion_targets(port.type):
+        entry["converts_to"] = converts
     return entry
 
 
@@ -149,8 +154,10 @@ def component_schema(spec: ComponentSpec, *, control: bool = False) -> dict[str,
         ``component`` (its id), ``title``, ``description``, ``summary`` (the
         short form the agent's catalogue lists, empty without one), ``tags``,
         ``control``, ``inputs`` and ``outputs`` (each a list of ``name``,
-        ``type`` and, for inputs, ``required``) and ``config``, the JSON Schema
-        of its config mapping.
+        ``type`` and, for inputs, ``required``; an output lists the types
+        FlowDash converts it to for inputs of those types as
+        ``converts_to``) and ``config``, the JSON Schema of its config
+        mapping.
     """
     return {
         "component": spec.component_id,
@@ -169,6 +176,7 @@ def _tile_schema(names: dict[str, t.Any], *, framed: bool = True) -> dict[str, t
     properties = {
         "node": names,
         "width": {"type": "number", "exclusiveMinimum": 0, "maximum": 100},
+        "max_width": {"type": ["number", "null"], "exclusiveMinimum": 0},
         "height": {"type": "number", "exclusiveMinimum": 0},
         "visible": {"type": "boolean"},
     }
@@ -268,17 +276,31 @@ def dashboard_schema(
     former = defaultdict(list)
     for old, new in (aliases or {}).items():
         former[new].append(old)
+    copied_from_schema = {
+        "type": "object",
+        "required": ["asset", "uid"],
+        "properties": {
+            "asset": {"type": "string", "minLength": 1},
+            "uid": {"type": "string", "minLength": 1},
+        },
+        "additionalProperties": False,
+    }
     node_variants = [
         {
             "type": "object",
             "required": ["component"],
             "properties": {
                 "component": {"enum": [component_id, *sorted(former[component_id])]},
+                "description": {"type": "string"},
+                "uid": {"type": "string", "minLength": 1},
+                "copied_from": copied_from_schema,
                 "origin": {"$ref": "#/$defs/turn_id"},
                 "group": {"$ref": "#/$defs/group_id"},
                 "config": config_schema(spec),
                 "inputs": inputs_schema(spec),
                 "position": {"$ref": "#/$defs/position"},
+                "preview_output": {"type": "string", "minLength": 1},
+                "collapsed": {"type": "boolean"},
             },
             "patternProperties": _EXTENSIONS,
             "additionalProperties": False,
@@ -292,9 +314,12 @@ def dashboard_schema(
             "required": ["component"],
             "properties": {
                 "component": {"const": "flowdash:restricted"},
+                "uid": {"type": "string", "minLength": 1},
                 "origin": {"$ref": "#/$defs/turn_id"},
                 "group": {"$ref": "#/$defs/group_id"},
                 "position": {"$ref": "#/$defs/position"},
+                "preview_output": {"type": "string", "minLength": 1},
+                "collapsed": {"type": "boolean"},
             },
             "patternProperties": _EXTENSIONS,
             "additionalProperties": False,
@@ -355,6 +380,19 @@ def dashboard_schema(
                             "type": "array",
                             "items": _tile_schema(names, framed=False),
                         },
+                    },
+                },
+            },
+            "selections": {
+                "type": "array",
+                "description": "Linked selection groups. Without groups, all dashboard views are linked.",
+                "items": {
+                    "type": "object",
+                    "patternProperties": _EXTENSIONS,
+                    "additionalProperties": False,
+                    "properties": {
+                        "group": {"type": "string", "pattern": "\\S"},
+                        "exclude": {"type": "array", "items": names},
                     },
                 },
             },

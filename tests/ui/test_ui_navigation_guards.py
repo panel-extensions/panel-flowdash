@@ -9,8 +9,9 @@ from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
+from panel_flowdash.ui.navigation_progress import NavigationProgress
 
-from .util import serve_component
+from .util import HeldSocket, serve_component
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -70,7 +71,7 @@ def _unsaved_dialog(page):
 
 
 def _palette(page, query):
-    page.keyboard.press("Control+k")
+    page.keyboard.press("ControlOrMeta+k")
     search = page.get_by_role("combobox", name=PLACEHOLDER)
     expect(search).to_be_focused()
     search.press_sequentially(query)
@@ -98,9 +99,13 @@ def test_palette_current_dashboard_asks_and_keeps_editing(page):
 
 def test_breadcrumb_current_dashboard_asks_and_leaves_to_view_mode(page):
     store, plant = _store()
+    # A second dashboard gives the current segment its sibling menu.
+    depot = store.create_asset(resolve_identity().user, "Depot")
+    depot.items = [AssetItem(instance_id="n1", component_id="Test/note", x=0, y=0)]
+    store.save_asset(depot)
     app = _serve_dirty(page, store, plant)
 
-    page.get_by_role("button", name="Plant").click()
+    page.locator("nav.MuiBreadcrumbs-root").get_by_role("button", name="Plant").click()
     page.get_by_role("menuitem", name="Plant").click()
 
     _unsaved_dialog(page).get_by_role("button", name="Leave without saving").click()
@@ -119,7 +124,9 @@ def test_leaving_for_another_page_asks(page, entry):
     if entry == "rail":
         page.get_by_role("button", name="Components", exact=True).click()
     elif entry == "breadcrumb":
-        page.get_by_role("button", name="Browse", exact=True).last.click()
+        page.locator("nav.MuiBreadcrumbs-root").get_by_role(
+            "link", name="Up to Dashboards"
+        ).click()
     else:
         _palette(page, "All dashboards").press("Enter")
 
@@ -132,13 +139,36 @@ def test_leaving_for_another_page_asks(page, entry):
         expect(rail.get_by_role("button", name="Components", exact=True)).not_to_have_attribute(
             "aria-current", "page"
         )
-        expect(rail.locator("[aria-current='page']")).to_contain_text("Browse")
+        expect(rail.locator("[aria-current='page']")).to_contain_text("Dashboards")
+
+
+def test_retry_while_the_connection_lags_does_not_leave_unsaved_changes(page, monkeypatch):
+    monkeypatch.setattr(NavigationProgress.param.slow_after, "default", 1000)
+    socket = HeldSocket(page)
+    store, plant = _store()
+    app = _serve_dirty(page, store, plant)
+
+    # The click reaches the server only after Retry: it asks about the changes
+    # then, and Retry has no load of its own to repeat.
+    socket.hold("page")
+    page.get_by_role("button", name="Components", exact=True).click()
+    retry = page.locator(".fd-nav-progress").get_by_role("button", name="Retry")
+    expect(retry).to_be_visible(timeout=5000)
+    retry.click()
+    socket.release()
+
+    _unsaved_dialog(page).get_by_role("button", name="Keep editing").click()
+    expect(page.locator(".fd-nav-progress")).to_be_hidden()
+    page.wait_for_timeout(500)
+    assert _path(page) == f"/asset/{plant}"
+    assert app._dirty
+    assert len(app._editor._tile_items) == 2
 
 
 def _create_from_dialog(page, title):
     dialog = page.get_by_role("dialog").filter(has_text="Create dashboard")
     dialog.get_by_label("Name", exact=True).fill(title)
-    dialog.get_by_role("button", name="Create", exact=True).click()
+    dialog.get_by_role("button", name="Create dashboard", exact=True).click()
 
 
 def test_drawer_new_dashboard_asks_then_leaves(page):
@@ -200,7 +230,7 @@ def test_palette_offers_no_editor_actions_after_leaving_edit_mode(page):
 def test_leaving_the_page_asks_the_browser(page):
     store, plant = _store()
     app = _serve_dirty(page, store, plant)
-    wait_until(lambda: app._leave_page_guard.active, page, timeout=10000)
+    wait_until(lambda: app._page.leave_confirmation, page, timeout=10000)
     # Chromium only asks before unload once the user has interacted with the page.
     page.get_by_text("Unsaved changes").click()
 
@@ -214,3 +244,34 @@ def test_leaving_the_page_asks_the_browser(page):
     page.evaluate("() => { setTimeout(() => window.location.reload(), 0) }")
     wait_until(lambda: dialogs == ["beforeunload"], page, timeout=10000)
     expect(page.get_by_role("button", name="Done")).to_be_visible()
+
+
+def test_back_from_unsaved_edits_returns_to_them_and_asks(page):
+    store, plant = _store()
+    apps = []
+
+    def factory():
+        app = FlowDashApp(
+            registry=normalize_components(COMPONENTS), store=store, notifications=False
+        )
+        apps.append(app)
+        return app
+
+    routes = {"/": factory, "/components": factory, "/asset/[^/]+": factory}
+    serve_component(page, routes, suffix=f"/asset/{plant}")
+    page.get_by_role("button", name="Edit").click()
+    page.get_by_role("button", name="Done").wait_for()
+    apps[0]._editor.add_component("Test/note")
+    expect(page.get_by_text("Unsaved changes")).to_be_visible()
+
+    page.go_back()
+
+    _unsaved_dialog(page)
+    wait_until(lambda: urlparse(page.url).query == "edit=true", page, timeout=10000)
+    assert _path(page) == f"/asset/{plant}"
+    assert apps[0]._dirty
+
+    _unsaved_dialog(page).get_by_role("button", name="Leave without saving").click()
+    wait_until(lambda: "edit=true" not in page.url, page, timeout=10000)
+    page.get_by_role("button", name="Edit").wait_for()
+    assert not apps[0]._dirty

@@ -1,5 +1,7 @@
 """UI tests that the Report view scrolls below its controls, its contents list in view beside it."""
 
+import re
+
 import pytest
 from panel.tests.util import wait_until
 
@@ -8,6 +10,7 @@ expect = pytest.importorskip("playwright.sync_api").expect
 
 from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import REPORT_KIND
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 
@@ -23,12 +26,12 @@ def panel(config):
     return "panel tile"
 
 
-def serve_long_report(page, sections=30, width=1440, height=900, scheme="light"):
+def serve_long_report(page, sections=30, width=1600, height=900, scheme="light"):
     """Serve a dashboard with a control and a report of *sections* headed sections in the app shell."""
     page.emulate_media(color_scheme=scheme)
     page.set_viewport_size({"width": width, "height": height})
     store = MemoryAssetStore()
-    model = store.create_asset(resolve_identity().user, "Plant")
+    model = store.create_asset(resolve_identity().user, "Plant", kind=REPORT_KIND)
     model.items = [
         AssetItem(instance_id="level", component_id="Widgets/Slider", config={"label": "Level"}),
         AssetItem(instance_id="panel", component_id="Test/panel", x=300),
@@ -50,9 +53,9 @@ def serve_long_report(page, sections=30, width=1440, height=900, scheme="light")
     serve_component(
         page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}"
     )
-    page.get_by_text("panel tile").first.wait_for(timeout=DASHBOARD_LOAD_TIMEOUT)
-    page.get_by_role("button", name="Report", exact=True).click()
-    expect(page.locator(".fd-report-title")).to_have_text("Plant review")
+    expect(page.locator(".fd-report-title")).to_have_text(
+        "Plant review", timeout=DASHBOARD_LOAD_TIMEOUT
+    )
 
 
 def _contents(page):
@@ -112,3 +115,22 @@ def test_scrolling_the_report_keeps_its_contents_in_view(page):
     wait_until(lambda: _in_view(page, heading), page)
     expect(_active(page)).to_have_text("Section 7")
     assert page.evaluate("() => document.scrollingElement.scrollTop") == 0
+
+
+def test_the_marked_contents_item_has_a_bar_and_its_label_stays_in_line(page):
+    serve_long_report(page)
+    expect(_active(page)).to_have_text("Section 1")
+    active = _active(page)
+    other = (
+        _contents(page).locator(".fd-contents-item").filter(has_text=re.compile(r"^Section 2$"))
+    )
+
+    def edge(item):
+        box = item.bounding_box()
+        clip = {"x": box["x"], "y": box["y"] + box["height"] / 2, "width": 2, "height": 1}
+        return page.screenshot(clip=clip)
+
+    assert edge(active) != edge(other)
+    # The label itself, padding and any border left out: a bar that took space would move it.
+    text_x = "el => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect().left; }"
+    assert active.evaluate(text_x) == other.evaluate(text_x)

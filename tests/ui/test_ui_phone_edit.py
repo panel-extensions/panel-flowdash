@@ -12,9 +12,9 @@ from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
+from tests._helpers.ui.header import _button
+from tests._helpers.ui.phone import _OFF_SCREEN, PHONE, _menu_entries
 
-from .test_ui_header_overflow import _button
-from .test_ui_phone import _OFF_SCREEN, PHONE, _menu_entries
 from .util import DASHBOARD_LOAD_TIMEOUT, ask_from_palette, serve_component
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
@@ -33,7 +33,7 @@ class PhoneLabel(Viewer):
 COMPONENTS = {"Phone/label": PhoneLabel}
 
 
-def _serve(page, width=PHONE, agent=False):
+def _serve(page, width=PHONE, agent=False, view=None):
     store = MemoryAssetStore()
     model = store.create_asset(resolve_identity().user, "Plant")
     model.items = [AssetItem(instance_id="first", component_id="Phone/label", x=0, y=0)]
@@ -47,8 +47,7 @@ def _serve(page, width=PHONE, agent=False):
             from pydantic_ai import Agent
 
             from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
-
-            from ..test_agent_tools import scripted
+            from tests._helpers.agent import scripted
 
             extra["agent"] = Agent(
                 scripted(), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()]
@@ -62,7 +61,7 @@ def _serve(page, width=PHONE, agent=False):
     serve_component(
         page,
         {"/": factory, "/asset/[^/]+": factory},
-        suffix=f"/asset/{model.asset_id}?edit=true",
+        suffix=f"/asset/{model.asset_id}?edit=true" + (f"&view={view}" if view else ""),
     )
     expect(page.locator(".react-flow__node").first).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     wait_until(lambda: apps and apps[-1]._editor is not None, timeout=8000)
@@ -162,10 +161,14 @@ def test_a_phone_switches_workspace_tabs_with_the_sheet_buttons_following(page):
     expect(page.locator(".flowdash-tile").filter(visible=True).first).to_be_visible()
     expect(_sheet(page, "fd-inspector-sheet")).not_to_be_visible()
     expect(page.get_by_role("button", name="Add component")).not_to_be_visible()
+    phone = page.get_by_role("button", name="Phone", exact=True)
+    expect(phone).to_be_in_viewport(ratio=1)
+    phone.click()
+    expect(phone).to_have_attribute("aria-pressed", "true")
     page.get_by_role("button", name="Arrange tiles").click()
     layout = _sheet(page, "fd-layout-sheet")
     expect(layout).to_be_visible()
-    expect(layout.get_by_text("Arrange for")).to_be_visible()
+    expect(layout.get_by_text("Not on the dashboard")).to_be_visible()
     layout.get_by_role("button", name="Close").click()
     expect(layout).not_to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth") == PHONE
@@ -178,7 +181,7 @@ def test_a_phone_switches_workspace_tabs_with_the_sheet_buttons_following(page):
 
 
 def test_wider_screens_keep_the_palette_and_inspector_beside_the_canvas(page):
-    _serve(page, 1280)
+    _serve(page, 1280, view="dataflow")
 
     expect(page.get_by_placeholder("Search components")).to_be_visible()
     expect(page.get_by_role("button", name="Add component")).to_have_count(0)
@@ -200,7 +203,7 @@ def test_widening_a_phone_with_the_assistant_open_keeps_the_inspector_folded(pag
     # browser gets the load timeout to show the result.
     _tap_header(page.locator(".react-flow__node[data-id='first']"))
     expect(_sheet(page, "fd-inspector-sheet")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-    # A phone's dashboard has no Assistant or Ask button for the drawer; the palette opens it.
+    # Open Ask from the palette with the inspector sheet open.
     ask_from_palette(page, "Hello")
     wait_until(lambda: editor._inspector.collapsed, page)
 
@@ -219,7 +222,7 @@ def test_a_phone_opens_the_assistant_from_the_menu_in_edit_mode(page):
     editor = _serve(page, agent=True)
     wait_until(lambda: editor._phone, page)
 
-    _menu(page, "Assistant")
+    _menu(page, "Ask")
     wait_until(lambda: editor.ask, page)
     new_conversation = page.get_by_role("button", name="New conversation")
     expect(new_conversation).to_be_visible()
@@ -227,4 +230,4 @@ def test_a_phone_opens_the_assistant_from_the_menu_in_edit_mode(page):
     page.get_by_role("button", name="Close", exact=True).click()
     wait_until(lambda: not editor.ask, page)
     expect(new_conversation).not_to_be_visible()
-    assert "Assistant" in _menu_entries(page)
+    assert _menu_entries(page).count("Ask") == 1

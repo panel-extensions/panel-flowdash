@@ -1,209 +1,37 @@
-"""The code panel under the canvas or in the sidecar's Spec tab: draft, Run, problems on their lines and the result."""
+"""The inspector's Spec tab: draft, Run, problems on their lines and the result."""
 
 import asyncio
 import json
-import re
-import time
 import types
 
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
-import param
 import pytest
-from panel.viewable import Viewer
 
 from panel_flowdash import (
-    CheckDiagnostic,
     FlowDash,
     preview_context,
     preview_off_loop,
-    register,
+    register_converter,
 )
 from panel_flowdash.ui.code_field import CodeField
 from panel_flowdash.ui.status_bar import select_on_canvas
-
-TURBINES = pd.DataFrame(
-    {
-        "p_year": [2014, 2015, 2015, 2016, 2016, 2016],
-        "p_name": ["a", "b", "c", "d", "e", "f"],
-        "p_cap": [1.5, 2.0, 2.5, 1.0, 3.0, 2.0],
-    }
+from tests._helpers.code_panel import (
+    COMPONENTS,
+    TURBINES,
+    Formatted,
+    _upper,
+    make_editor,
+    make_format_editor,
+    make_lazy_editor,
+    make_one_result_editor,
+    make_opaque_editor,
+    settle,
 )
-
-
-@register(
-    page=False, component=True, title="Turbines", provides=[{"key": "data", "type": "DataFrame"}]
-)
-class Turbines(Viewer):
-    @param.output(param.DataFrame)
-    def data(self):
-        return TURBINES
-
-    def __panel__(self):
-        return "turbines"
-
-
-def check_query(config, inputs):
-    data = inputs.get("data")
-    expr = config["expr"]
-    if data is None or not expr.strip():
-        return None
-    for row, line in enumerate(expr.splitlines(), start=1):
-        for match in re.finditer(r"[A-Za-z_]\w*", line):
-            word = match.group()
-            if word in data.columns or word in {"and", "or", "not", "in"}:
-                continue
-            close = [c for c in data.columns if sorted(c) == sorted(word)]
-            return CheckDiagnostic(
-                f"There is no column {word}.",
-                field="expr",
-                line=row,
-                column=match.start() + 1,
-                end_column=match.end() + 1,
-                suggestion=close[0] if close else None,
-            )
-    return None
-
-
-@register(
-    page=False,
-    component=True,
-    title="Query",
-    icon="code",
-    config=["expr", "limit"],
-    check_config=check_query,
-    requires=[{"key": "data", "type": "DataFrame", "required": True}],
-    provides=[{"key": "rows", "type": "DataFrame"}],
-)
-class Query(Viewer):
-    data = param.DataFrame(default=None, allow_None=True)
-    expr = param.String(
-        default="p_year > 2014", metadata={"flowdash": {"widget": "code", "language": "python"}}
-    )
-    limit = param.Integer(default=100, bounds=(1, None))
-
-    @param.output(param.DataFrame)
-    @param.depends("data", "expr", "limit")
-    def rows(self):
-        if self.data is None:
-            return None
-        frame = self.data.query(self.expr) if self.expr.strip() else self.data
-        return frame.head(self.limit)
-
-    def __panel__(self):
-        return "query"
-
-
-@register(page=False, component=True, title="Note", config=["text"])
-class Note(Viewer):
-    text = param.String(
-        default="# Hi", metadata={"flowdash": {"widget": "code", "language": "markdown"}}
-    )
-
-    def __panel__(self):
-        return self.text
-
-
-@register(
-    page=False,
-    component=True,
-    title="Lazy query",
-    icon="code",
-    config=["expr"],
-    requires=[{"key": "data", "type": "DataFrame", "required": True}],
-    provides=[{"key": "pipeline"}, {"key": "rows", "type": "DataFrame"}],
-)
-class LazyQuery(Viewer):
-    """A query with a lazy output beside its table, as a Lumen SQL node has."""
-
-    data = param.DataFrame(default=None, allow_None=True)
-    expr = param.String(
-        default="p_year > 2014", metadata={"flowdash": {"widget": "code", "language": "python"}}
-    )
-
-    @param.output(param.String)
-    @param.depends("expr")
-    def pipeline(self):
-        return f"query({self.expr!r})"
-
-    @param.output(param.DataFrame)
-    @param.depends("data", "expr")
-    def rows(self):
-        return None if self.data is None else self.data.query(self.expr)
-
-    def __panel__(self):
-        return "lazy"
-
-
-@register(
-    page=False,
-    component=True,
-    title="Defined",
-    config=["table"],
-    provides=[{"key": "data", "type": "DataFrame"}],
-)
-class Defined(Viewer):
-    """A source without a spec field that shows its spec through ``__flowdash_definition__``."""
-
-    table = param.String(default="turbines")
-
-    @param.output(param.DataFrame)
-    @param.depends("table")
-    def data(self):
-        return TURBINES
-
-    def __flowdash_definition__(self):
-        return ("yaml", f"type: file\ntables:\n  {self.table}: turbines.csv\n")
-
-    def __panel__(self):
-        return "defined"
-
-
-COMPONENTS = {
-    "D/turbines": Turbines,
-    "D/query": Query,
-    "D/note": Note,
-    "D/lazy": LazyQuery,
-    "D/defined": Defined,
-}
-
-
-def make_editor(**params):
-    editor = FlowDash(COMPONENTS, notifications=False, include_builtin_components=False, **params)
-    source = editor.add_component("D/turbines", position=(0, 0))
-    query = editor.add_component("D/query", position=(320, 0))
-    editor.connect(source, "data", query, "data")
-    return editor, query
-
-
-def make_lazy_editor(**params):
-    """An editor with a node whose code panel offers two outputs, a pipeline and a table."""
-    editor = FlowDash(COMPONENTS, notifications=False, include_builtin_components=False, **params)
-    source = editor.add_component("D/turbines", position=(0, 0))
-    query = editor.add_component("D/lazy", position=(320, 0))
-    editor.connect(source, "data", query, "data")
-    return editor, query
-
-
-async def settle(panel, seconds=3.0):
-    deadline = time.monotonic() + seconds
-    await asyncio.sleep(0.05)
-    while time.monotonic() < deadline:
-        draft = panel._draft
-        if draft is None or not draft.busy:
-            break
-        await asyncio.sleep(0.02)
-    await asyncio.sleep(0.05)
 
 
 def rows(editor, node):
     return editor._dataflow_graph.get_state(node).rows
-
-
-@pytest.fixture
-def setup():
-    return make_editor()
 
 
 class TestOpening:
@@ -216,60 +44,24 @@ class TestOpening:
         assert panel.code.value == "p_year > 2014"
         assert panel.code.language == "python"
 
-    def test_the_panel_spans_the_editor_under_the_canvas(self, setup):
-        editor, query = setup
-        view = editor._view
-        assert not editor._code_dock.visible
-        editor.open_code_panel(query, "expr")
-        index = list(view).index(editor._code_dock)
-        assert view[index - 1] is editor._ask_row and editor._ask_row[1] is editor._editor_row
-        assert editor._workspace_area[0] is editor._flow
-        assert editor._code_dock.visible
-        assert editor._code_dock.styles["height"] == "400px"
-        assert editor._flow.min_height == 160
-
-    def test_closing_hides_the_panel(self, setup):
+    def test_closing_leaves_the_spec_tab(self, setup):
         editor, query = setup
         editor.open_code_panel(query, "expr")
         editor.close_code_panel()
         assert not editor.code_panel_open
-        assert not editor._code_dock.visible
-        assert editor._flow.min_height == 600
+        assert active_tab(editor) == "Settings"
 
-    def test_collapsed_shows_the_header(self, setup):
+    @pytest.mark.parametrize("split", [True, False])
+    def test_bottom_dock_stays_open_in_layout_and_split(self, setup, split):
         editor, query = setup
+        editor._inspector.toggle_dock()
         editor.open_code_panel(query, "expr")
-        editor.code_panel.collapsed = True
-        assert editor._code_dock.styles["height"] == "48px"
-        assert not editor._code_handle.visible
-        assert not editor.code_panel._body.visible
-        editor.code_panel.collapsed = False
-        assert editor._code_dock.styles["height"] == "400px"
-
-    def test_the_size_is_remembered_for_the_session(self, setup):
-        editor, query = setup
-        editor.open_code_panel(query, "expr")
-        editor._code_handle.size = 520
-        assert editor._code_dock.styles["height"] == "520px"
-        editor.close_code_panel()
-        editor.open_code_panel(query, "expr")
-        assert editor._code_dock.styles["height"] == "520px"
-
-    def test_split_tab_keeps_it(self, setup):
-        editor, query = setup
-        editor.mode = "split"
-        editor.open_code_panel(query, "expr")
-        assert editor._split_view.left[0] is editor._flow
-        assert editor._code_dock.visible
-
-    def test_hidden_in_the_layout_tab_and_back_after(self, setup):
-        editor, query = setup
-        editor.open_code_panel(query, "expr")
-        editor.mode = "dashboard"
-        assert editor.code_panel_open
-        assert not editor._code_dock.visible
-        editor.mode = "wiring"
-        assert editor._code_dock.visible
+        editor.param.update(mode="dashboard", split=split)
+        assert editor._inspector.bottom and editor._inspector.visible
+        assert active_tab(editor) == "Spec"
+        assert spec_tab(editor).objects == [editor.code_panel._layout]
+        if split:
+            assert editor._split_view.left[0] is editor._flow
 
     @pytest.mark.parametrize(
         "change",
@@ -293,25 +85,8 @@ class TestOpening:
         editor.mode = "dashboard"
         assert editor.open_code_panel(query, "expr")
         assert editor.mode == "dashboard"
-        assert editor.code_panel.dock == "sidecar"
-        assert not editor._code_dock.visible
+        assert active_tab(editor) == "Spec"
         assert spec_tab(editor).objects == [editor.code_panel._layout]
-
-    def test_a_narrow_window_opens_it_in_the_spec_tab(self, setup):
-        editor, query = setup
-        editor._split_view.storage.window_width = 800
-        assert editor.open_code_panel(query, "expr")
-        assert editor.code_panel.dock == "sidecar"
-        assert not editor._code_dock.visible
-
-    def test_a_narrowed_window_moves_it_into_the_spec_tab(self, setup):
-        editor, query = setup
-        editor.open_code_panel(query, "expr")
-        editor._split_view.storage.window_width = 800
-        assert editor.code_panel_open
-        assert editor.code_panel.dock == "sidecar"
-        assert spec_tab(editor).objects == [editor.code_panel._layout]
-        assert not editor._code_dock.visible and not editor._code_dock.objects
 
     @pytest.mark.parametrize("field", ["limit", "nope"])
     def test_not_for_other_fields(self, setup, field):
@@ -327,7 +102,6 @@ class TestOpening:
         editor.open_code_panel(query, "expr")
         editor.remove_component(query)
         assert not editor.code_panel_open
-        assert not editor._code_dock.visible
 
     def test_settings_stay_in_the_inspector(self, setup):
         editor, query = setup
@@ -528,6 +302,7 @@ class TestRun:
         from panel_flowdash.ui.code_panel import SPLIT_SIZES
 
         editor, query = setup
+        editor._inspector.toggle_dock()
         editor.open_code_panel(query, "expr")
         panel = editor.code_panel
         assert isinstance(panel._body, HSplit)
@@ -542,7 +317,7 @@ class TestInspector:
         select_on_canvas(editor._flow, node_id=query)
         body = pn.Column(*editor._inspector._body)
         assert not list(body.select(CodeField))
-        button = next(b for b in body.select(pmui.IconButton) if "fd-edit-spec" in b.css_classes)
+        button = next(b for b in body.select(pn.ui.IconButton) if "fd-edit-spec" in b.css_classes)
         assert button.description == "Edit spec"
         button.clicks += 1
         assert editor.code_panel_open
@@ -558,7 +333,7 @@ class TestInspector:
         def header_button(node):
             select_on_canvas(editor._flow, node_id=node)
             body = pn.Column(*editor._inspector._body)
-            found = [b for b in body.select(pmui.IconButton) if "fd-edit-spec" in b.css_classes]
+            found = [b for b in body.select(pn.ui.IconButton) if "fd-edit-spec" in b.css_classes]
             return found[0].description if found else None
 
         assert header_button(query) == "Edit spec"
@@ -586,12 +361,22 @@ class TestInspector:
         editor.editable = True
         assert editor._node_cards()[query].edit == "spec"
 
-    def test_edit_shows_the_canvas_from_the_layout_tab(self, setup):
+    def test_edit_opens_spec_without_leaving_layout(self, setup):
         editor, query = setup
         editor.mode = "dashboard"
+        editor._inspector.fold(True)
         assert editor.edit_spec(query)
-        assert editor.mode == "split"
-        assert editor._code_dock.visible
+        assert (editor.mode, editor.split) == ("dashboard", False)
+        assert not editor._inspector.collapsed
+        assert active_tab(editor) == "Spec"
+
+    def test_show_in_editor_opens_the_nodes_spec(self, setup):
+        editor, query = setup
+        editor.editable = False
+        editor.show_in_editor = lambda _: editor.param.update(editable=True)
+        editor._on_show_in_editor(query)
+        assert editor.code_panel.instance_id == query
+        assert active_tab(editor) == "Spec"
 
     def test_edit_is_refused_to_viewers(self):
         editor, query = make_editor(editable=False)
@@ -604,7 +389,7 @@ class TestInspector:
         select_on_canvas(editor._flow, node_id=query)
         body = pn.Column(*editor._inspector._body)
         assert not list(body.select(CodeField))
-        button = next(b for b in body.select(pmui.IconButton) if "fd-edit-spec" in b.css_classes)
+        button = next(b for b in body.select(pn.ui.IconButton) if "fd-edit-spec" in b.css_classes)
         button.clicks += 1
         assert editor.mode == "wiring"
         assert active_tab(editor) == "Spec"
@@ -882,10 +667,17 @@ class TestFollowsSelection:
         editor, query = setup
         note = editor.add_component("D/note", position=(0, 300))
         editor.open_code_panel(query, "expr")
-        editor.code_panel.collapsed = True
+        editor._inspector.fold(True)
         select_on_canvas(editor._flow, node_id=note)
         assert editor.code_panel.instance_id == note
-        assert editor.code_panel.collapsed
+        assert editor._inspector.collapsed
+
+    def test_a_requested_tab_takes_priority_over_following_the_spec(self, setup):
+        editor, query = setup
+        note = editor.add_component("D/note", position=(0, 300))
+        editor.open_code_panel(query)
+        editor._show_in_sidecar(note, "Tile")
+        assert active_tab(editor) == "Tile"
 
     def test_following_does_not_take_the_keyboard(self, setup):
         editor, query = setup
@@ -894,31 +686,6 @@ class TestFollowsSelection:
         focus = editor.code_panel.tools.focus
         select_on_canvas(editor._flow, node_id=note)
         assert editor.code_panel.tools.focus == focus
-
-
-def _upper(text):
-    return "\n".join(line.strip().upper() for line in text.split(";") if line.strip())
-
-
-@register(page=False, component=True, title="Formatted", icon="code", config=["sql"])
-class Formatted(Viewer):
-    sql = param.String(
-        default="select 1; select 2",
-        metadata={"flowdash": {"widget": "code", "language": "sql", "formatter": _upper}},
-    )
-
-    def __panel__(self):
-        return "formatted"
-
-
-def make_format_editor():
-    editor = FlowDash(
-        {**COMPONENTS, "D/formatted": Formatted},
-        notifications=False,
-        include_builtin_components=False,
-    )
-    node = editor.add_component("D/formatted", position=(0, 0))
-    return editor, node
 
 
 class TestFormat:
@@ -1021,73 +788,91 @@ def active_tab(editor) -> str:
 
 
 class TestSpecTab:
-    def test_moves_into_the_spec_tab_and_back(self, setup):
+    @pytest.mark.parametrize("height", [44, 1200])
+    def test_the_whole_inspector_moves_and_remembers_both_sizes(self, setup, height):
         editor, query = setup
+        inspector = editor._inspector
         select_on_canvas(editor._flow, node_id=query)
+        inspector.handle.size = 820
+        inspector.open_tab(query, "Data")
+        inspector.toggle_dock()
+        assert active_tab(editor) == "Data"
+        assert inspector.current_width == 0
+        inspector.bottom_handle.size = height
+        assert inspector._frame.styles["height"] == f"{height}px"
+        other, _ = make_editor()
+        other._split_view._on_stored(editor._split_view.storage.value)
+        restored = other._inspector
+        assert restored.dock == "bottom"
+        assert restored.height == height
+        restored.toggle_dock()
+        assert restored.current_width == 820
+
+    def test_moving_the_inspector_changes_only_the_split_inside_spec(self, setup):
+        editor, query = setup
         editor.open_code_panel(query, "expr")
         panel = editor.code_panel
-        assert panel.dock_button.description == "Open in sidecar"
         assert editor._inspector._tab_labels == ["Settings", "Spec", "Data", "Tile"]
-        assert "fd-spec-elsewhere" in spec_tab(editor)[0].css_classes
-        panel.dock_button.clicks += 1
-        assert panel.dock == "sidecar"
-        assert active_tab(editor) == "Spec"
-        assert spec_tab(editor).objects == [panel._layout]
-        assert not editor._code_dock.visible and not editor._code_dock.objects
-        assert editor._flow.min_height == 600
+        tabs = editor._inspector._node_tabs
         assert type(panel._body).__name__ == "VSplit"
-        assert panel.dock_button.description == "Open below the canvas"
-        assert not panel.close_button.visible and not panel._title.visible
-        panel.dock_button.clicks += 1
-        assert panel.dock == "bottom"
-        assert editor._code_dock.visible and panel._layout in editor._code_dock.objects
-        assert panel._layout not in spec_tab(editor).objects
-        assert type(panel._body).__name__ == "HSplit"
+        for split in ("HSplit", "VSplit"):
+            editor._inspector.toggle_dock()
+            assert editor._inspector._node_tabs is tabs
+            assert active_tab(editor) == "Spec"
+            assert spec_tab(editor).objects == [panel._layout]
+            assert type(panel._body).__name__ == split
 
-    def test_the_place_is_remembered_for_the_browser(self, setup):
+    def test_bottom_tabs_follow_programmatic_and_manual_selection(self, setup, monkeypatch):
         editor, query = setup
+        inspector = editor._inspector
+        inspector.toggle_dock()
         editor.open_code_panel(query, "expr")
-        editor.code_panel.toggle_dock()
-        assert json.loads(editor._split_view.storage.value)["code_dock"] == "sidecar"
-        other, query = make_editor()
-        other._split_view._on_stored(editor._split_view.storage.value)
-        other.open_code_panel(query, "expr")
-        assert other.code_panel.dock == "sidecar"
-        assert spec_tab(other).objects == [other.code_panel._layout]
+        (strip,) = inspector._body.select(pn.ui.TabMenu)
+        assert strip.items[strip.active] == "Spec"
+        strip.active = strip.items.index("Data")
+        assert active_tab(editor) == "Data"
+        inspector.open_tab(query, "Settings")
+        assert strip.items[strip.active] == "Settings"
+        monkeypatch.setattr(editor, "made_by_agent", lambda _: True)
+        inspector.refresh_history()
+        assert strip.items == ["Settings", "Spec", "Data", "Tile", "History"]
+        inspector.toggle_dock()
+        assert not strip.visible
+        assert active_tab(editor) == "Settings"
 
     def test_docked_right_before_opens_in_the_spec_tab(self, setup):
         editor, query = setup
         editor._split_view._on_stored(json.dumps({"code_dock": "right"}))
         assert editor._split_view.preferences.code_dock == "sidecar"
         editor.open_code_panel(query, "expr")
-        assert editor.code_panel.dock == "sidecar"
+        assert editor._inspector.dock == "sidecar"
 
-    def test_a_narrower_window_keeps_the_choice_of_under_the_canvas(self, setup):
-        editor, query = setup
-        editor.open_code_panel(query, "expr")
-        panel = editor.code_panel
-        editor._split_view.storage.window_width = 800
-        assert panel.dock == "sidecar" and not panel.dock_button.visible
-        assert editor._split_view.preferences.code_dock == "bottom"
-        editor._split_view.storage.window_width = 1440
-        assert panel.dock == "bottom" and editor._code_dock.visible
+    def test_phone_transitions_move_only_the_inspector_once(self, setup):
+        editor, _ = setup
+        workspace = editor._workspace_row
+        extra = pn.Spacer()
+        workspace.insert(1, extra)
+        original = list(workspace)
+        for _ in range(2):
+            editor._on_phone_changed(True)
+            assert list(workspace) == [editor._workspace_area, extra]
+            assert list(editor._sheet_host).count(editor._inspector_sheet) == 1
+        for _ in range(2):
+            editor._on_phone_changed(False)
+            assert list(workspace) == original
+            assert editor._inspector_sheet not in editor._sheet_host
 
-    def test_the_layout_tab_moves_it_into_the_spec_tab_and_back(self, setup):
+    def test_a_phone_sheet_does_not_change_the_desktop_dock(self, setup):
         editor, query = setup
-        select_on_canvas(editor._flow, node_id=query)
+        editor._inspector.toggle_dock()
         editor.open_code_panel(query, "expr")
-        panel = editor.code_panel
-        panel.code.value_input = "p_year > 2015"
-        editor.mode = "dashboard"
-        assert panel.dock == "sidecar" and panel.dock_button.visible
-        assert panel.code.value == "p_year > 2015" and panel.dirty
-        editor._inspector.open_tab(query, "Spec")
-        assert spec_tab(editor).objects == [panel._layout]
-        # Open below goes back to the canvas.
-        panel.dock_button.clicks += 1
-        assert editor.mode == "split"
-        assert panel.dock == "bottom" and editor._code_dock.visible
+        editor._on_phone_changed(True)
+        assert editor._inspector.sheet and not editor._inspector.bottom
         assert editor._split_view.preferences.code_dock == "bottom"
+        assert not editor._inspector.bottom_handle.visible
+        editor._on_phone_changed(False)
+        assert editor._inspector.bottom and editor._inspector.bottom_handle.visible
+        assert active_tab(editor) == "Spec"
 
     def test_the_inspector_says_where_the_panel_is(self, setup):
         editor, query = setup
@@ -1100,8 +885,8 @@ class TestSpecTab:
                 )
             )
         )
-        assert "under the canvas" in caption.object
-        editor.code_panel.toggle_dock()
+        assert "Spec tab" in caption.object
+        editor._inspector.toggle_dock()
         assert "Spec tab" in caption.object
 
     def test_showing_the_spec_tab_opens_the_panel_on_the_node(self, setup):
@@ -1113,42 +898,15 @@ class TestSpecTab:
         assert editor.code_panel.instance_id == query
         assert spec_tab(editor).objects == [editor.code_panel._layout]
 
-    def test_the_spec_tab_offers_to_open_a_spec_under_the_canvas_here(self, setup):
-        editor, query = setup
-        select_on_canvas(editor._flow, node_id=query)
-        editor._inspector.open_tab(query, "Spec")
-        assert not editor.code_panel_open
-        note = spec_tab(editor)[0]
-        buttons = {b.label: b for b in note.select(pmui.Button)}
-        # The header's edit button opens it below.
-        assert set(buttons) == {"Open in sidecar"}
-        buttons["Open in sidecar"].clicks += 1
-        assert editor.code_panel.dock == "sidecar"
-        assert spec_tab(editor).objects == [editor.code_panel._layout]
-        assert editor._split_view.preferences.code_dock == "sidecar"
-
-    def test_one_editor_at_a_time(self, setup):
-        editor, query = setup
-        select_on_canvas(editor._flow, node_id=query)
-        editor.open_code_panel(query, "expr")
-        panel = editor.code_panel
-        for _ in range(2):
-            panel.toggle_dock()
-            in_tab = panel._layout in spec_tab(editor).objects
-            under = panel._layout in editor._code_dock.objects
-            assert in_tab != under
-
     def test_the_draft_survives_the_move(self, setup):
         editor, query = setup
         editor.open_code_panel(query, "expr")
         panel = editor.code_panel
         panel.code.value_input = "p_year > 2015"
-        panel.toggle_dock()
-        assert panel.code.value == "p_year > 2015"
-        assert panel.dirty
-        panel.toggle_dock()
-        assert panel.code.value == "p_year > 2015"
-        assert panel.dirty
+        for _ in range(2):
+            editor._inspector.toggle_dock()
+            assert panel.code.value == "p_year > 2015"
+            assert panel.dirty
 
     def test_typed_text_is_kept_when_leaving_the_spec_tab(self, setup):
         editor, query = setup
@@ -1195,63 +953,6 @@ class TestSpecTab:
         assert not editor._inspector._has_spec_tab(query, editor._component_specs["D/query"])
 
 
-class Opaque:
-    """An output no JSON pane can show, as a Lumen pipeline is."""
-
-    def __repr__(self):
-        return "Opaque()"
-
-
-@register(
-    page=False,
-    component=True,
-    title="Opaque query",
-    icon="code",
-    config=["expr"],
-    requires=[{"key": "data", "type": "DataFrame", "required": True}],
-    provides=[{"key": "rows", "type": "DataFrame"}, {"key": "pipeline"}, {"key": "result"}],
-)
-class OpaqueQuery(Viewer):
-    data = param.DataFrame(default=None, allow_None=True)
-    expr = param.String(
-        default="p_year > 2014", metadata={"flowdash": {"widget": "code", "language": "python"}}
-    )
-    hook = True
-
-    @param.output(param.DataFrame)
-    @param.depends("data", "expr")
-    def rows(self):
-        return None if self.data is None else self.data.query(self.expr)
-
-    @param.output(param.Parameter)
-    def pipeline(self):
-        return Opaque()
-
-    @param.output(param.Parameter)
-    def result(self):
-        return {"pipeline": Opaque()}
-
-    def __flowdash_preview__(self, output=None):
-        if output == "pipeline" and self.hook:
-            return TURBINES.head(2)
-        return None
-
-    def __panel__(self):
-        return "opaque"
-
-
-def make_opaque_editor():
-    editor = FlowDash(
-        {**COMPONENTS, "D/opaque": OpaqueQuery},
-        notifications=False,
-        include_builtin_components=False,
-    )
-    source = editor.add_component("D/turbines", position=(0, 0))
-    node = editor.add_component("D/opaque", position=(320, 0))
-    editor.connect(source, "data", node, "data")
-    return editor, node
-
-
 def _texts(panel):
     return " ".join(
         str(getattr(o, "object", ""))
@@ -1289,3 +990,83 @@ class TestOutputPreviews:
         assert "Opaque()" not in _texts(panel)
         panel.outputs.value = "rows"
         assert "fd-code-table" in panel._result_body[0].css_classes
+
+
+class TestOneResult:
+    def test_one_output_shows_its_table_without_a_toggle(self):
+        editor, query = make_one_result_editor(consumers=())
+        editor.open_code_panel(query, "expr")
+        panel = editor.code_panel
+        assert not panel.outputs.visible
+        assert "fd-code-converted" in panel._result_body[0].css_classes
+        assert "fd-code-table" in panel._result_body[0][0].css_classes
+        assert "rows &times; 3 columns" in panel._summary.object
+        assert not panel._consumers.visible
+
+    def test_one_row_of_one_number_shows_the_number_above_the_table(self):
+        editor, query = make_one_result_editor(expr="p_cap", consumers=())
+        editor.open_code_panel(query, "expr")
+        shown = editor.code_panel._result_body[0][0]
+        assert "fd-code-scalar" in shown.css_classes
+        assert "fd-code-number" in shown[0].object
+        assert "fd-code-table" in shown[1].css_classes
+
+    def test_each_consumer_gets_a_line_in_its_form(self):
+        editor, query = make_one_result_editor(expr="p_cap", consumers=("D/total", "D/rows"))
+        editor.open_code_panel(query, "expr")
+        consumers = editor.code_panel._consumers
+        assert consumers.visible
+        total = TURBINES.p_cap.sum()
+        assert "<b>total</b> gets " in consumers.object
+        assert f"{total:g}" in consumers.object or f"{total:,}" in consumers.object
+        assert "<b>rows</b> gets 1 row" in consumers.object
+
+    def test_a_described_form_is_escaped_with_its_table_name_as_code(self):
+        editor, query = make_one_result_editor(consumers=("D/named",))
+        editor.open_code_panel(query, "expr")
+        line = editor.code_panel._consumers.object
+        assert "<b>named</b> gets it as table <code>&lt;i&gt;by_category&lt;/i&gt;</code>" in line
+        assert "<i>" not in line
+
+    def test_a_form_changed_by_steps_is_not_described(self):
+        def fetched_rows(fetched):
+            return fetched.frame
+
+        register_converter(
+            "test.Fetched", "DataFrame", fetched_rows, describe=lambda _: "its fetched rows"
+        )
+        try:
+            editor, query = make_one_result_editor(consumers=("D/rows",))
+            head = editor.add_component("D/rows", instance_id="head", position=(640, 320))
+            assert editor.connect(query, "result", head, "data", [{"op": "head", "n": 2}]) is True
+            editor.open_code_panel(query, "expr")
+            line = editor.code_panel._consumers.object
+            assert "<b>rows</b> gets its fetched rows" in line
+            assert "<b>head</b> gets 2 rows" in line
+        finally:
+            register_converter("test.Fetched", "DataFrame", lambda fetched: fetched.frame)
+
+    def test_the_lines_follow_connecting_and_disconnecting(self):
+        editor, query = make_one_result_editor(consumers=("D/rows",))
+        editor.open_code_panel(query, "expr")
+        panel = editor.code_panel
+        assert "<b>rows</b> gets " in panel._consumers.object
+        editor.disconnect(query, "result", "rows", "data")
+        assert not panel._consumers.visible
+        editor.connect(query, "result", "rows", "data")
+        assert panel._consumers.visible
+        assert "<b>rows</b> gets " in panel._consumers.object
+
+    def test_many_consumers_are_summed_up(self):
+        consumers = ("D/rows",) * 6
+        editor = FlowDash(COMPONENTS, notifications=False, include_builtin_components=False)
+        source = editor.add_component("D/turbines", position=(0, 0))
+        query = editor.add_component("D/one", position=(320, 0))
+        editor.connect(source, "data", query, "data")
+        for index, component in enumerate(consumers):
+            target = editor.add_component(component, position=(640, index * 160))
+            editor.connect(query, "result", target, "data")
+        editor.open_code_panel(query, "expr")
+        consumers = editor.code_panel._consumers.object
+        assert consumers.count("gets") == 3
+        assert "and 3 more" in consumers

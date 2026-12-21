@@ -2,9 +2,10 @@
 
 Dashboards, reports and chats are *assets*, one stored model (`AssetModel`)
 told apart by its `kind`, kept in an asset store. This page shows how to pick
-a store, use it from Python and write your own. Four backends are provided:
+a store, use it from Python and write your own. Five backends are provided:
 `AssetStore` (SQLite, the default), `JSONFolderAssetStore` (one JSON file per
-asset), `panel_flowdash.sql_store.SQLAssetStore` (a database server through
+asset), `ObjectAssetStore` (a bucket or container),
+`panel_flowdash.sql_store.SQLAssetStore` (a database server through
 SQLAlchemy, see [One host or several](deploy-for-many-users.md#one-host-or-several))
 and `MemoryAssetStore` (nothing persisted, for notebooks and tests). They all
 implement `BaseAssetStore`. For what an asset holds and how the store fits
@@ -18,7 +19,7 @@ with the rest of a deployment, see [Assets](../concepts/assets.md) and
 ```python
 from panel_flowdash import AssetStore
 
-store = AssetStore("path/to/assets.db")
+store = AssetStore("assets.db")
 ```
 
 The database file is created automatically with the required schema. WAL mode
@@ -42,15 +43,10 @@ when there is no `assets.db`, with a `FutureWarning`, until 0.2.0; rename it to
 `assets.db` before upgrading to 0.2.0. Stored model version 3 files, written by
 0.1.0rc2 and earlier, still load.
 
-The names from before the rename still work until 0.2.0, each warning once per
-process with a `DeprecationWarning`: `DashboardStore`, `JSONFolderDashboardStore`,
-`MemoryDashboardStore`, `BaseDashboardStore`, `DashboardModel`, `DashboardItem`,
-`DashboardEdge`, `DashboardTurn`, `DashboardStoreError` and
-`DashboardConflictError`, the `panel_flowdash.dashboard_store` module, and the
-store methods `save_dashboard`, `load_dashboard`, `list_dashboards`,
-`all_dashboards`, `create_dashboard`, `delete_dashboard` and
-`rename_dashboard`. A custom store that overrides an old method name, such as
-`save_dashboard`, has it serve as the new one too.
+In Python, import `AssetModel` and the stores from `panel_flowdash`.
+Use `asset_id` for the identifier. A custom store
+must implement the current method names, e.g. `save_asset` instead of
+`save_dashboard`.
 
 ---
 
@@ -80,6 +76,13 @@ A file that cannot be parsed (invalid JSON or UTF-8, nesting too deep to decode,
 an id, owner or title that is not a string), or whose `asset_id` differs from
 its file name, is skipped and logged once, so one bad file does not take the
 others down.
+
+To report why files are missing from a listing, call `store.skipped()` after
+`store.scan()`. It returns `(path, reason)` pairs for the last scan, including
+unchanged files whose warnings you won't see again in the log. A fresh empty
+file appears here without a warning because a writer may still be creating it.
+The next scan drops files you fixed or deleted. If the folder is unreachable,
+both methods return an empty list.
 
 To ship a fixed set of dashboards, open the folder read-only:
 
@@ -125,9 +128,11 @@ of a folder as `(path, model)` pairs, most recently updated first, from the
 same cache the store's own listings use (so treat the models as read-only), and
 `store.load(asset_id)` loads one dashboard by id whoever owns it.
 `store.parse_file(path)` parses a single file; it does not check that the path
-is inside the folder, so build paths from `scan()` rather than from ids. All
-three skip a file that cannot be used and log its path and the reason once,
-exactly as the store does.
+is inside the folder, so build paths from `scan()` rather than from ids. If
+`parse_file(path)` returns `None` for a file in the folder, run `store.scan()`
+and use `dict(store.skipped()).get(path)` with its `Path` to get the reason.
+Parsing one file leaves the scan results alone and raises `OSError` if it
+cannot read the file.
 
 ```python
 from panel_flowdash import BaseAssetStore, JSONFolderAssetStore
@@ -208,6 +213,131 @@ False until it has been saved into the user's folder.
 
 ---
 
+## Choose a store by the creator's group
+
+To store admins' assets locally, analysts' assets on a shared drive and
+everyone else's in SQLite, add these sections to `flowdash.yaml` and restart
+`flowdash serve`:
+
+```yaml
+stores:
+  local: {type: json, path: ./admin-assets}
+  team: {type: json, path: /mnt/team-drive/flowdash}
+  shared: {type: sqlite, path: ./assets.db}
+store_routing:
+  - {group: admins, store: local}
+  - {group: analysts, store: team}
+  - {default: shared}
+```
+
+Paths are relative to the project file unless absolute. Include your current
+JSON folder or SQLite file in `stores` to keep its assets available. Mount a
+shared drive before starting the server, as FlowDash creates missing folders
+and databases.
+A `store` defined in the project's `__init__.py` takes precedence over YAML.
+Without either section, the existing single-store setup still applies.
+
+If you use `database`, `FLOWDASH_DATABASE_URL` or `database_url`, the database
+still holds the usage ledger, audit log and user directory. It can't be a
+named store. If it contains assets, FlowDash refuses to start with routing
+enabled so you don't lose access to them.
+
+The first matching group wins. Signed-in admins also match `admins`.
+The last rule must be `default`, which also handles sessions without sign-in.
+The rules apply only when creating an asset. Sharing still determines who can
+open or edit it across all stores. Changing owners, editing someone else's
+asset or changing the rules leaves it in place. In **Admin > Assets** the
+badge beside each title names its store.
+
+To move an existing asset, stop the server and other writers. From the project
+directory, run the following with the id from the asset's URL and the new
+store name, then restart the server:
+
+```bash
+flowdash store move a1b2c3d4e5f6 team
+```
+
+The move keeps the id, sharing settings, revision and timestamps. It copies
+the asset with its edit history, comments and schedules before deleting the
+original. A JSON folder keeps the creation time of a moved asset in
+`.flowdash/created/<id>` and uses the file's modification time for the last edit.
+If two stores contain the same id, FlowDash logs a warning and shows only
+the copy in the first store listed. Resolve the duplicate before moving it.
+The user directory, audit log, usage ledger and OAuth settings still use
+the project's existing configuration.
+
+In Python, pass a `RoutingAssetStore` as `store` to `FlowDashApp` or define
+it in the project's `__init__.py`:
+
+```python
+from panel_flowdash import AssetStore, JSONFolderAssetStore, RoutingAssetStore
+
+store = RoutingAssetStore(
+    stores={"local": JSONFolderAssetStore("admin-assets"), "shared": AssetStore("assets.db")},
+    store_routing=[{"group": "admins", "store": "local"}, {"default": "shared"}],
+)
+```
+
+Outside the app, pass `groups_for` to `RoutingAssetStore` to look up groups
+by user id. Without that callback, new assets go to the default store.
+
+When you enable routing, FlowDash moves the schedules and delivery history
+from the project's `.flowdash/schedules.json` to the stores that hold the
+assets. JSON folders use `.flowdash/schedules.json` inside the folder.
+SQLite uses the same path beside `assets.db`, or `.flowdash/team.db.schedules.json`
+for a file named `team.db`. If a store already uses the project's schedule
+file, FlowDash reads it in place.
+
+For other Python backends, schedules live in memory and FlowDash leaves the
+old file in place with a warning unless you pass a mapping such as
+`schedule_stores={"sql": ScheduleStore("sql-schedules.json")}`, using
+`ScheduleStore` from `panel_flowdash.schedules`.
+
+### Store assets in a bucket
+
+To keep admins' assets in the project and everyone else's in Amazon S3,
+run `pip install 'panel-flowdash[s3]'` and add this to `flowdash.yaml`:
+
+```yaml
+stores:
+  local: {type: json, path: ./admin-assets}
+  team: {type: object, url: s3://my-bucket/flowdash}
+store_routing:
+  - {group: admins, store: local}
+  - {default: team}
+```
+
+Create the bucket or container first. Give the server's cloud identity
+permission to list the prefix and read, write and delete its objects.
+Use the provider's usual credentials outside the project file. For Azure,
+set `AZURE_STORAGE_ACCOUNT_NAME` too. In Python, pass the URL to
+`ObjectAssetStore` and any fsspec connection options as `storage_options`.
+
+| URL | Install | How FlowDash checks a write |
+| --- | --- | --- |
+| `s3://bucket/prefix` | `panel-flowdash[s3]` | S3 checks the ETag with `If-Match` or creates with `If-None-Match: *`. |
+| `gs://bucket/prefix` | `panel-flowdash[gcs]` | Google Cloud Storage checks the generation, using zero for creates. |
+| `az://container/prefix` | `panel-flowdash[azure]` | Azure Blob Storage checks the ETag and refuses to replace a blob on create. |
+| `file:///absolute/path` or `memory://prefix` | `panel-flowdash[object]` | No conditional updates. For single-writer use only, set `last_writer_wins: true` on the store or startup fails. |
+
+Use a dedicated prefix. When listing assets in a bucket, FlowDash downloads
+only top-level `<id>.json` objects with a new ETag or generation.
+It uses the JSON folder format with creation and update timestamps,
+`.history/<id>.jsonl` for edit history and `.comments/<id>.json` for comments.
+Each history append rewrites that asset's history.
+
+A concurrent save raises `AssetConflictError`. For comments, history, renames
+and changes to sharing or ownership, FlowDash reapplies the change to the
+latest version, trying up to five times before raising the same error.
+These checks apply to individual objects, not to all three as a transaction.
+Stop writers before moving an asset.
+
+Schedules and delivery history stay in a file keyed by the store URL in the
+project's `.flowdash/` directory. Hosts sharing a bucket don't see each
+other's schedules. Copying the file to each host can send duplicate deliveries.
+Keep the directory on persistent storage and run the scheduler on one host,
+or share `.flowdash/` on a network volume that supports file locking.
+
 ## Dashboard data model
 
 A persisted dashboard consists of three parts:
@@ -273,7 +403,7 @@ The `tile_layout` list stores the grid positions and sizes for the rendered
 dashboard view (separate from the node editor canvas positions in items).
 `reference_width`, `breakpoints` and `responsive_layouts` store how that layout adapts to other screen sizes; see [Layout & sizing](layout-and-sizing.md#responsive-layouts).
 
-`settings` is a dictionary of dashboard-wide values, such as `{"refresh_period": 30}`. Every
+`settings` is a dictionary of dashboard-wide values, such as `{"refresh_enabled": true, "refresh_period": 30}`. Every
 store persists it, and a dashboard saved before settings existed loads with an empty
 dictionary. An existing SQLite database gains the column the first time it is opened.
 Settings that are not a dictionary with string keys are dropped with a warning, so the
@@ -327,14 +457,16 @@ one with an empty document. Reports are shared like dashboards, are listed in
 the rail's Reports section and on Browse, and are left out of dashboard
 listings unless you pass `kind="report"` or `kind=None`.
 
-A dashboard can still carry a report of its own, which shares the dashboard's
-graph. **Make a standalone report**, in the overflow menu while a dashboard's
-report is shown, copies it into a report asset (see
-[How assets relate](../concepts/assets.md#how-assets-relate)): the copied
-nodes keep their instance ids, so the document needs no rewriting, and the
-report's `source` names the dashboard it came from, which its overflow menu
-offers as **From <dashboard>**. A duplicated or imported report does not keep
-`source`. The same copy is made in Python by
+**Create report from this dashboard**, in a dashboard's overflow menu, copies
+the dashboard's whole graph into a report asset (see
+[How assets relate](../concepts/assets.md#how-assets-relate)): every copied
+node gets a fresh uid and a `copied_from` link to its original, and the
+report's `source` names the dashboard it came from, which its top bar links
+to as **Dashboard: `title`**. A dashboard saved with a report of its own still
+loads; the first time someone who may edit it opens that report from the
+menu, it moves into a report asset with the dashboard's owner and sharing. A
+duplicated or imported report does not keep `source`. The same copy is made in
+Python by
 `panel_flowdash.standalone_report.standalone_report(source, blocks, asset_id=..., user_id=..., title=...)`.
 
 Every built-in store persists `source`: the SQLite store gains a
@@ -345,10 +477,17 @@ stores write the key only when it is set.
 
 ## CRUD operations
 
+The examples below use a temporary store. To keep the dashboard between
+runs, use the [SQLite store](#create-a-store) instead.
+
 ### Create
 
 ```python
+from panel_flowdash import MemoryAssetStore
+
+store = MemoryAssetStore()
 dashboard = store.create_asset(user_id="user1", title="Sales Overview")
+asset_id = dashboard.asset_id
 ```
 
 Generates a dashboard ID and persists an empty dashboard. Pass `kind="chat"` to
@@ -357,7 +496,7 @@ create a [chat](#chats) or `kind="report"` for a [report](#reports) instead.
 ### Load
 
 ```python
-dashboard = store.load_asset(user_id="user1", asset_id="abc123")
+dashboard = store.load_asset(user_id="user1", asset_id=asset_id)
 ```
 
 Returns `None` if not found.
@@ -370,17 +509,16 @@ chats = store.list_assets(user_id="user1", kind="chat")
 ```
 
 Returns a user's dashboards, ordered by most recently updated. Chats are left
-out unless you pass `kind="chat"` (only chats) or `kind=None` (both), see
-[Chats](#chats).
+out unless you pass `kind="chat"` (only chats) or `kind=None` (all three
+kinds). Use `kind="report"` for reports.
 
 ```python
 everything = store.all_assets()
 dashboards_only = store.all_assets(kind="dashboard")
 ```
 
-Returns every stored dashboard regardless of owner, ordered by most recently
-updated, without any access check; `kind` keeps only one kind, and by default
-both are returned. Use `store.list_accessible(identity)` for the dashboards a
+Returns all assets regardless of owner, ordered by most recently updated,
+without any access check. Pass `kind` to limit the result to one kind. Use `store.list_accessible(identity)` for the dashboards a
 user may open, which also leaves chats out unless given `kind`. Some stores return shared, cached models, so
 load a dashboard with `load_asset` before changing it. A custom store
 implements `_all_assets()`, which `all_assets()` and the other listings
@@ -389,8 +527,7 @@ call.
 ### Save
 
 ```python
-dashboard.items.append(new_item)
-dashboard.edges.append(new_edge)
+dashboard.title = "Sales by region"
 store.save_asset(dashboard)
 ```
 
@@ -401,13 +538,13 @@ dashboard was changed since it was loaded, the save raises
 ### Rename
 
 ```python
-store.rename_asset("user1", "abc123", "New Title")
+store.rename_asset("user1", asset_id, "New Title")
 ```
 
 ### Delete
 
 ```python
-store.delete_asset("user1", "abc123")
+store.delete_asset("user1", asset_id)
 ```
 
 Returns `True` if a dashboard was deleted, `False` if not found.
@@ -421,7 +558,7 @@ save. A model loaded from a store carries the revision it was loaded at, and
 `save_asset` only writes it if that is still the stored revision. Otherwise
 another session saved the dashboard in the meantime, and the store raises
 `AssetConflictError` (an `AssetStoreError`) without writing anything.
-The check and the write are one atomic step in every built-in store, also when
+Except in last-writer-wins mode, the check and write are atomic, also when
 several server processes share a SQLite database or a JSON folder. On success
 the store sets `dashboard.revision` to the new revision, so the same model can
 be saved again.
@@ -429,8 +566,9 @@ be saved again.
 ```python
 from panel_flowdash import AssetConflictError
 
-first = store.load_asset("user1", "abc123")
-second = store.load_asset("user1", "abc123")
+asset_id = store.create_asset("user1", "Forecast").asset_id
+first = store.load_asset("user1", asset_id)
+second = store.load_asset("user1", asset_id)
 store.save_asset(first)
 try:
     store.save_asset(second)
@@ -439,7 +577,8 @@ except AssetConflictError as exc:
 ```
 
 A model whose `revision` is `None`, such as one you build yourself, is saved
-unconditionally. Renaming a dashboard or changing who it is shared with does
+unconditionally except in `ObjectAssetStore`, where it creates a new asset or
+raises an error if the id is taken. Renaming a dashboard or changing who it is shared with does
 not change its revision, because a save keeps the stored title and sharing
 rules anyway. An existing SQLite database gains the `revision` column the first
 time it is opened, with every dashboard at revision 0.
@@ -528,7 +667,7 @@ former names, see
 
 ## Export and import dashboard files
 
-**Download** in the top bar's overflow menu saves the open dashboard as a JSON file named after it, and **Download as YAML** saves it in the readable [YAML format](../reference/dashboard-yaml.md). In edit mode, **Import file** in the same menu, or dropping either file onto the wiring canvas, recreates its components, connections and tile layout. If the canvas already has components, the editor asks before replacing them. Components the editor doesn't offer are kept as placeholders, see [Items that cannot be restored](#items-that-cannot-be-restored).
+**Download as file** under **More actions** saves the open dashboard as a JSON file named after it, and **Download as YAML** saves it in the readable [YAML format](../reference/dashboard-yaml.md). In edit mode, **Import a file** in the same menu, or dropping either file onto the wiring canvas, recreates its components, connections and tile layout. If the canvas already has components, the editor asks before replacing them. Components the editor doesn't offer are kept as placeholders, see [Items that cannot be restored](#items-that-cannot-be-restored).
 
 The file holds the dashboard contents but not its `asset_id`, `user_id`, `permission` or `revision`. An imported file takes the identity of the dashboard currently loaded, so saving writes the imported contents to that dashboard and cannot overwrite another one or change who it is shared with. It also keeps the revision the dashboard was loaded at, so importing a file does not hide a save made by another session since then.
 
@@ -537,6 +676,11 @@ Browse offers the same files for any dashboard you can open: **Download as file*
 The same round trip is available from Python:
 
 ```python
+from panel_flowdash import FlowDash
+
+editor = FlowDash("my_project")
+editor.add_component("Analytics/selector")  # from the quickstart
+other_editor = FlowDash("my_project")
 data = editor.export_dashboard()  # a JSON-serializable dict
 other_editor.import_dashboard(data)  # also accepts the JSON string
 ```

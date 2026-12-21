@@ -1,0 +1,26 @@
+textarea { min-height: 3.5em; }
+textarea:has(~ div) { padding-bottom: 12px !important; }
+textarea ~ div {
+  align-items: center !important;
+  flex-wrap: wrap !important;
+  overflow: visible !important;
+  row-gap: 8px;
+}
+div:has(> textarea) { min-width: 0; }
+textarea ~ div { margin-bottom: 0 !important; }
+.MuiOutlinedInput-root:has(textarea ~ div) {
+  align-items: flex-end !important;
+  padding-bottom: 12px !important;
+}
+.MuiOutlinedInput-root:has(textarea ~ div) .MuiInputAdornment-positionEnd {
+  align-self: flex-end !important;
+  height: auto !important;
+  max-height: none !important;
+  /* The send button is taller than the footer's small chips: pull it down so it
+     centres on the chip row (checked by the footer alignment UI test). */
+  margin-bottom: calc(-1 * var(--fd-space-2, 4px)) !important;
+}
+.MuiOutlinedInput-root, .MuiOutlinedInput-notchedOutline {
+  border-radius: var(--fd-radius-lg, 12px) !important;
+}
+.MuiOutlinedInput-root { background-color: var(--fd-surface-card, var(--mui-palette-background-paper)); }

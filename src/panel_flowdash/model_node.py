@@ -44,17 +44,14 @@ import math
 import re
 import typing as t
 import weakref
-from collections import OrderedDict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import asdict, dataclass, field, replace
 
 import panel as pn
-import panel_material_ui as pmui
 import param
-from panel.custom import JSComponent
 from panel.viewable import Viewer
 
-from panel_flowdash.ai import ModelEntry, UsageLedger, model_object, select_model
+from panel_flowdash.ai import ModelEntry, UsageLedger, check_cost, model_object, select_model
 from panel_flowdash.decisions import (
     DEFAULT_INSTRUCTIONS,
     KINDS,
@@ -70,16 +67,20 @@ from panel_flowdash.decisions import (
     call_provider,
     column_clash,
     decision_columns,
+    decision_identity,
     llm_decide,
     provider_calibrated,
     provider_label,
     remember_answer,
     row_text,
+    takes_context,
 )
+from panel_flowdash.queryable import is_table, pandas_table
 from panel_flowdash.registry import register
 from panel_flowdash.text_components import MultilineText
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, CompiledJSComponent, stylesheet
 from panel_flowdash.ui.text import escape_markdown, markdown_pane
-from panel_flowdash.util import is_failure
+from panel_flowdash.util import ResultCache, is_failure
 
 if t.TYPE_CHECKING:
     from panel_flowdash.auth import Identity
@@ -199,10 +200,6 @@ def dollars(amount: float) -> str:
 # --------------------------------------------------------------------------
 
 
-def _is_frame(value: t.Any) -> bool:
-    return hasattr(value, "columns") and hasattr(value, "dtypes") and hasattr(value, "head")
-
-
 def _schema(df: t.Any) -> str:
     columns = ", ".join(f"{name} ({dtype})" for name, dtype in df.dtypes.astype(str).items())
     return f"{len(df):,} rows; columns: {columns}"
@@ -266,7 +263,7 @@ def _strip_chart_data(value: t.Any) -> t.Any:
 def _chart_spec(chart: t.Any) -> Mapping | None:
     if isinstance(chart, Mapping):
         return chart
-    if callable(getattr(chart, "to_dict", None)) and not _is_frame(chart):
+    if callable(getattr(chart, "to_dict", None)) and not is_table(chart):
         with contextlib.suppress(Exception):
             spec = chart.to_dict()
             return spec if isinstance(spec, Mapping) else None
@@ -279,7 +276,7 @@ def chart_data(chart: t.Any) -> t.Any:
     if spec is None:
         with contextlib.suppress(Exception):
             frame = chart.dframe() if hasattr(chart, "dframe") else getattr(chart, "data", None)
-            return frame if _is_frame(frame) else None
+            return pandas_table(frame) if is_table(frame) else None
         return None
     data = spec.get("data")
     values = None
@@ -335,8 +332,8 @@ def input_text(port: str, value: t.Any, sharing: str) -> str:
         return str(value)[:_MAX_TEXT] if sharing != "none" else _WITHHELD
     if port == "chart":
         return chart_text(value, sharing)
-    if _is_frame(value):
-        return frame_text(value, sharing)
+    if is_table(value):
+        return frame_text(pandas_table(value), sharing)
     return str(value)[:_MAX_TEXT] if sharing == "sample" else _WITHHELD
 
 
@@ -387,8 +384,10 @@ def build_message(
                 data = mask(data, sharing)
             text = chart_text(value, sharing, data)
         else:
-            if port == "data" and mask is not None and sharing != "none" and _is_frame(value):
-                value = mask(value, sharing)
+            if port == "data" and is_table(value):
+                value = pandas_table(value)
+                if mask is not None and sharing != "none":
+                    value = mask(value, sharing)
             text = input_text(port, value, sharing)
         parts.append(f"## {titles[port]}\n{text}")
     return "\n\n".join(parts)
@@ -427,6 +426,28 @@ def response_cost(response: t.Any) -> float | None:
         return None
 
 
+def response_costs(response: t.Any) -> Iterator[float | None]:
+    """Include failed attempts attached to the answer rather than sent as separate messages."""
+    for attempt in getattr(response, "failed_attempts", None) or ():
+        yield response_cost(attempt)
+    yield response_cost(response)
+
+
+def result_cost(result: t.Any) -> float | None:
+    """Count known charges across provider retries and validation retries."""
+    from pydantic_ai.messages import ModelResponse
+
+    costs = []
+    for message in result.new_messages():
+        if not isinstance(message, ModelResponse):
+            continue
+        for cost in response_costs(message):
+            if cost is not None:
+                check_cost(cost)
+                costs.append(cost)
+    return sum(costs) if costs else None
+
+
 def estimate_cost(model_id: str, input_tokens: int, output_tokens: int) -> float | None:
     """Return about what a request of so many tokens to *model_id* costs, None when its price is unknown."""
     try:
@@ -445,23 +466,21 @@ def estimate_cost(model_id: str, input_tokens: int, output_tokens: int) -> float
     return float(price.total_price)
 
 
-_CACHE: OrderedDict[str, ModelResult] = OrderedDict()
+_CACHE: ResultCache[tuple[str, str], ModelResult] = ResultCache(_CACHE_SIZE)
 
 
-def cached(key: str) -> ModelResult | None:
-    """Return the answer cached under *key* in this process, None if there is none."""
-    result = _CACHE.get(key)
-    if result is not None:
-        _CACHE.move_to_end(key)
-    return result
+def cached(key: str, scope: str | None = "") -> ModelResult | None:
+    """Return the answer cached under *key* for *scope* in this process, None if there is none.
+
+    *scope* says whom the answer was for (see :meth:`ModelService.cache_scope`);
+    None reads nothing.
+    """
+    return _CACHE.get(None if scope is None else (scope, key))
 
 
-def remember(result: ModelResult) -> None:
-    """Cache *result* under its key for the nodes of every session of this process."""
-    _CACHE[result.key] = result
-    _CACHE.move_to_end(result.key)
-    while len(_CACHE) > _CACHE_SIZE:
-        _CACHE.popitem(last=False)
+def remember(result: ModelResult, scope: str | None = "") -> None:
+    """Cache *result* under its key for the nodes of this process asking for *scope*; None keeps nothing."""
+    _CACHE.put(None if scope is None else (scope, result.key), result)
 
 
 @dataclass
@@ -515,6 +534,40 @@ class ModelService:
     decision_provider: t.Any = None
     audit: Callable[..., t.Any] | None = None
     asset: Callable[[], Mapping[str, t.Any] | None] | None = None
+
+    def _asset_id(self) -> tuple[bool, str | None]:
+        """Return whether the dashboard open now is known, and its id."""
+        try:
+            asset = self.asset() if self.asset is not None else None
+        except Exception:
+            logger.exception("Could not read the dashboard open in the session")
+            return False, None
+        return True, (asset or {}).get("id")
+
+    def decision_scope(self) -> str:
+        """Return whom a decision stored with the dashboard is for.
+
+        The person and the dashboard when the provider is told (see
+        :func:`~panel_flowdash.decisions.takes_context`) and so may answer
+        each differently; empty for the node's model and other providers,
+        so everyone who opens the dashboard reads the answers stored with it.
+        """
+        if self.decision_provider is None or not takes_context(self.decision_provider):
+            return ""
+        known, asset_id = self._asset_id()
+        # Not knowing the dashboard, the session's answers are its own.
+        return json.dumps((self.user, asset_id if known else f"session:{id(self)}"))
+
+    def cache_scope(self) -> str | None:
+        """Return whom the answers this session keeps in the process are for.
+
+        The person and the dashboard open, so an answer reached through
+        another person's session or dashboard, before this person's access,
+        limits and cost cap are checked, is never handed out. None, so
+        nothing is kept or read, when the dashboard cannot be told.
+        """
+        known, asset_id = self._asset_id()
+        return json.dumps((self.user, asset_id)) if known else None
 
     def offered(self) -> list[ModelEntry]:
         """Return the models offered to this person."""
@@ -661,10 +714,9 @@ class ModelService:
             # A failed or cancelled request may still have been billed.
             self.record(chosen, None, status="failed", node=node)
             raise
-        response = result.response
-        cost = response_cost(response)
-        self.record(chosen, cost, usage=response.usage, node=node)
-        usage = response.usage
+        cost = result_cost(result)
+        usage = result.usage
+        self.record(chosen, cost, usage=usage, node=node)
         return ModelResult(
             text=str(result.output).strip(),
             key="",
@@ -700,6 +752,50 @@ def app_service(app: t.Any) -> ModelService:
 # --------------------------------------------------------------------------
 
 
+class _AutoRefresh:
+    """Debounce on the session loop, even when held inputs arrive from a worker."""
+
+    def __init__(self, **params):
+        self._disposed = False
+        self._calling = False
+        self._task: asyncio.Task | None = None
+        try:
+            self._loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self._loop = None
+        super().__init__(**params)
+
+    def _cancel_pending(self):
+        task, self._task = self._task, None
+        if task is not None and not task.done() and not task.get_loop().is_closed():
+            task.get_loop().call_soon_threadsafe(task.cancel)
+
+    def dispose(self):
+        self._disposed = True
+        self._cancel_pending()
+
+    def _schedule(self, delay: float):
+        if self._disposed or self._calling or not self.can_run or self.service is None:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            if self._loop is not None and not self._loop.is_closed():
+                self._loop.call_soon_threadsafe(self._schedule, delay)
+        else:
+            self._cancel_pending()
+            self._task = loop.create_task(self._debounced(delay))
+
+    async def _debounced(self, delay):
+        if delay:
+            await asyncio.sleep(delay)
+        if self._disposed or self._task is not asyncio.current_task():
+            return
+        self._task = None
+        if self.refresh == "on_change" or (self.refresh == "when_shown" and self._shown.shown):
+            await self._refresh()
+
+
 class _Plan(t.NamedTuple):
     """A run on the current inputs: its cache key, the message sent and the model asked.
 
@@ -716,12 +812,10 @@ class _Plan(t.NamedTuple):
     row_keys: tuple[str, ...] = ()
 
 
-class ModelNodeVisibility(JSComponent):
+class ModelNodeVisibility(CompiledJSComponent):
     """Reports whether the view holding it is on screen."""
 
     shown = param.Boolean(default=False)
-
-    _esm = "model_node_visibility.js"
 
 
 def _model_choices(config: Mapping[str, t.Any], inputs: Mapping[str, t.Any]) -> dict:
@@ -781,34 +875,6 @@ def decision_html(decision: Decision) -> str:
     return f'<div class="fd-decision">{rows}</div>{confidence}{calibrated}'
 
 
-_CSS = """
-:host { --fd-model: #7c4dff; --fd-decision: #c2185b; }
-:host(.fd-model-node) { border-left: 3px solid var(--fd-model); padding-left: 12px; }
-.fd-model-stale {
-  align-items: center; gap: 8px; flex-wrap: wrap;
-  padding: 6px 10px; border-radius: 6px;
-  background: color-mix(in srgb, var(--mui-palette-warning-main, #ed6c02) 12%, transparent);
-  color: var(--mui-palette-warning-dark, #b45309); font-size: 0.875rem;
-}
-.fd-model-text { line-height: 1.55; }
-.fd-model-text.fd-model-faded { opacity: 0.55; }
-.fd-model-caption { color: var(--mui-palette-text-secondary, #666); font-size: 0.75rem; }
-.fd-model-caption .fd-model-spark { color: var(--fd-model); }
-.fd-decision { display: grid; grid-template-columns: max-content 1fr max-content;
-  gap: 4px 8px; align-items: center; font-size: 0.8125rem; margin: 4px 0; }
-.fd-decision .fd-bar { height: 8px; border-radius: 4px;
-  background: color-mix(in srgb, var(--fd-decision) 14%, transparent); overflow: hidden; }
-.fd-decision .fd-bar > span { display: block; height: 100%; background: var(--fd-decision); }
-.fd-decision .fd-top { font-weight: 600; }
-.fd-decision-band { font-size: 0.75rem; padding: 2px 8px; border-radius: 4px;
-  color: var(--fd-decision);
-  background: color-mix(in srgb, var(--fd-decision) 10%, transparent); }
-.fd-uncalibrated { font-size: 0.75rem; color: var(--mui-palette-text-secondary, #666); }
-.fd-model-note { color: var(--mui-palette-text-secondary, #666); font-size: 0.8125rem; }
-.fd-model-note.fd-model-error { color: var(--mui-palette-error-main, #d32f2f); }
-"""
-
-
 @register(
     page=False,
     component=True,
@@ -859,7 +925,7 @@ _CSS = """
     ],
     default_size={"height": 220},
 )
-class Model(Viewer):
+class Model(_AutoRefresh, Viewer):
     """A model call over the node's inputs, its answer published as text."""
 
     data = param.Parameter(default=None, doc="The table the model reads.")
@@ -1013,8 +1079,6 @@ class Model(Viewer):
         self._result = ModelResult.from_data(self.output)
         if self._result is not None:
             self.text = self._result.text
-        self._task: asyncio.Task | None = None
-        self._asking = False
         self._prepared: _Plan | None = None
         self._estimate: float | None = None
         self._pending_rows: int | None = None
@@ -1060,11 +1124,6 @@ class Model(Viewer):
         service = self.service
         return service.decision_provider if service is not None else None
 
-    def _decider(self) -> str:
-        """Return what answers this node's decisions: its provider's name, or the model."""
-        provider = self._provider()
-        return provider_label(provider) if provider is not None else "model"
-
     def _prepare(self) -> _Plan | None:
         """Return the cache key, message and model of a run on the current inputs, None without inputs."""
         inputs = self._inputs()
@@ -1077,20 +1136,28 @@ class Model(Viewer):
             message = build_message(self.prompt, inputs, self.sharing, mask)
             return _Plan(cache_key(self.mode, model_id, message), message, model_id)
         question = self._question()
-        decider = self._decider()
+        decider = decision_identity(service, model_id) if service is not None else "model"
+        scope = service.decision_scope() if service is not None else ""
         if not self.per_row:
             message = build_message(self.question, inputs, self.sharing, mask)
-            spec = json.dumps({"q": question.to_data(), "by": decider})
+            spec = {"q": question.to_data(), "by": decider}
+            if scope:
+                spec["scope"] = scope
+            spec = json.dumps(spec)
             return _Plan(cache_key("decide", model_id, spec + "\n" + message), message, model_id)
         frame = inputs.get("data")
-        if not _is_frame(frame):
+        if not is_table(frame):
             return None
+        frame = pandas_table(frame)
         shared = (
             mask(frame, self.sharing) if mask is not None and self.sharing != "none" else frame
         )
         records = shared.to_dict("records")
         items = [row_text(r) for r in records]
-        row_keys = tuple(answer_key(question, model_id, decider, text) for text in items)
+        row_keys = tuple(
+            answer_key(question, model_id, decider, text, INSTRUCTIONS["decide"], scope)
+            for text in items
+        )
         key = hashlib.sha256("".join(row_keys).encode()).hexdigest()[:32]
         return _Plan(
             key, "\n".join(items), model_id, frame, tuple(records), tuple(items), row_keys
@@ -1101,9 +1168,13 @@ class Model(Viewer):
         prepared = self._prepare()
         return prepared.key if prepared is not None else None
 
+    def _cache_scope(self) -> str | None:
+        service = self.service
+        return service.cache_scope() if service is not None else ""
+
     def _known(self, row_key: str) -> Answer | None:
-        """Return the answer about a row asked before: by any node of this process, or stored with this one."""
-        answer = cached_answer(row_key)
+        """Return the answer about a row asked before: in this session's scope of the process, or stored with this node."""
+        answer = cached_answer(row_key, self._cache_scope())
         if answer is not None or self._result is None or not self._result.decision:
             return answer
         stored = (self._result.decision.get("rows") or {}).get(row_key)
@@ -1133,21 +1204,32 @@ class Model(Viewer):
         if hasattr(self, "_view"):
             self._update_view()
 
-    def _check_inputs(self):
+    def _prepare_inputs(self) -> _Plan | None:
+        # An endpoint can change between runs without triggering a parameter watch.
+        self._cancel_pending()
         self._prepared = prepared = self._prepare()
+        stale = (
+            prepared is not None and self._result is not None and self._result.key != prepared.key
+        )
+        if self.decision is not None and (prepared is None or self.decision.key != prepared.key):
+            self.param.update(decision=None, table=None, stale=stale)
+        elif stale and not self.stale:
+            self.stale = True
+        return prepared
+
+    def _check_inputs(self):
+        prepared = self._prepare_inputs()
         self._estimate = None
         self._pending_rows = None
         if prepared is None:
             self.stale = False
-            if self.mode == "decide" and self._result is not None:
-                self.param.update(decision=None, table=None)
             return
         key = prepared.key
         if self._result is not None and self._result.key == key:
             self._publish(self._result)
             self.stale = False
             return
-        hit = cached(key)
+        hit = cached(key, self._cache_scope())
         if hit is not None:
             self._use(hit, store=True)
             return
@@ -1201,24 +1283,14 @@ class Model(Viewer):
                 return
             self._schedule(0)
 
-    def _schedule(self, delay: float):
-        if not self.can_run or self.service is None:
+    async def _refresh(self):
+        plan = self._prepare()
+        if plan is None or self._prepared is None or plan.key != self._prepared.key:
             return
-        if self._asking:
-            # A request in flight is not cancelled, since it is billed anyway;
-            # the node checks its inputs again once the answer is in.
+        if self._result is not None and self._result.key == plan.key:
             return
-        if self._task is not None and not self._task.done():
-            self._task.cancel()
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
+        if plan.row_keys and len(self._unknown_rows(plan)) > self.confirm_above:
             return
-        self._task = loop.create_task(self._debounced(delay))
-
-    async def _debounced(self, delay: float):
-        if delay:
-            await asyncio.sleep(delay)
         await self.regenerate()
 
     def _use(self, result: ModelResult, store: bool):
@@ -1321,26 +1393,28 @@ class Model(Viewer):
         viewer, at a model's limit or over the node's cap, with the reason in
         ``message``.
         """
-        if self._asking:
+        if self._calling or self._disposed:
             return None
-        prepared = self._prepare()
+        prepared = self._prepare_inputs()
         if prepared is not None:
-            hit = cached(prepared.key)
+            hit = cached(prepared.key, self._cache_scope())
             if hit is not None:
                 self._use(hit, store=True)
                 return hit
-        self._asking = True
+        self._calling = True
         try:
             return await self._ask(prepared)
         except ModelRefused as exc:
+            if self._disposed or (prepared is not None and prepared.key != self.key()):
+                return None
             self.message = str(exc)
             if self.mode == "decide" and (self.stale or self._result is None):
                 # A gate behind a decision that could not be made applies its failure policy.
                 self.decision = Decision(self._question(), node=self._node_name(), error=str(exc))
             return None
         finally:
-            self._asking = False
-            if prepared is not None and self._prepared != prepared:
+            self._calling = False
+            if not self._disposed and prepared is not None and prepared.key != self.key():
                 self._check()
 
     def _refuse_unless_allowed(self, prepared: _Plan | None) -> tuple[ModelService, _Plan]:
@@ -1375,7 +1449,7 @@ class Model(Viewer):
                 f"{dollars(self.cost_cap)} per run."
             )
 
-    async def _ask(self, prepared: _Plan | None) -> ModelResult:
+    async def _ask(self, prepared: _Plan | None) -> ModelResult | None:
         service, prepared = self._refuse_unless_allowed(prepared)
         if self.mode == "decide":
             return await self._decide(service, prepared)
@@ -1392,7 +1466,9 @@ class Model(Viewer):
         finally:
             self.running = False
         result = ModelResult(**{**asdict(result), "key": key})
-        remember(result)
+        if self._disposed or key != self.key():
+            return result
+        remember(result, service.cache_scope())
         self._use(result, store=True)
         return result
 
@@ -1400,10 +1476,9 @@ class Model(Viewer):
         logger.exception("A model node's request failed")
         from panel_flowdash.value_text import redact_secrets
 
-        self.message = f"The model could not answer: {redact_secrets(str(exc))}"
-        return ModelRefused(self.message)
+        return ModelRefused(f"The model could not answer: {redact_secrets(str(exc))}")
 
-    async def _decide(self, service: ModelService, plan: _Plan) -> ModelResult:
+    async def _decide(self, service: ModelService, plan: _Plan) -> ModelResult | None:
         """Answer the node's question about the whole input, or about each row not answered before."""
         question = self._question()
         if (reason := question.ready) is not None:
@@ -1463,10 +1538,13 @@ class Model(Viewer):
         elif provider is not None and cost is not None:
             # A provider that reports costs only on its answers is counted once it is done.
             service.record(plan.model_id or label, cost, node=context.node, provider=label)
-        if self.per_row:
+        if self._disposed or plan.key != self.key():
+            return None
+        scope = service.cache_scope()
+        if unknown is not None:
             new = {plan.row_keys[i]: a for i, a in zip(unknown, answers, strict=True)}
             for k, a in new.items():
-                remember_answer(k, a)
+                remember_answer(k, a, scope)
             result = self._assemble(plan, new, cost)
         else:
             answer = answers[0]
@@ -1489,13 +1567,13 @@ class Model(Viewer):
                 cost=cost,
                 decision=data,
             )
-            remember(result)
+            remember(result, scope)
         self._use(result, store=True)
         return result
 
     def _build_view(self):
         self._stale_text = pn.pane.HTML("", margin=0, sizing_mode="stretch_width")
-        self._regenerate_button = pmui.Button(
+        self._regenerate_button = pn.ui.Button(
             label="Regenerate",
             icon="refresh",
             variant="outlined",
@@ -1510,16 +1588,22 @@ class Model(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             css_classes=["fd-model-stale"],
-            stylesheets=[_CSS],
+            stylesheets=[stylesheet("model-result")],
         )
         self._text_pane = markdown_pane(
             "", margin=0, sizing_mode="stretch_width", css_classes=["fd-model-text"]
         )
-        self._decision_pane = pn.pane.HTML(
-            "", margin=0, sizing_mode="stretch_width", stylesheets=[_CSS], visible=False
+        self._decision_pane = AssetHTML(
+            "",
+            margin=0,
+            sizing_mode="stretch_width",
+            stylesheets=[AssetSheet("model-result")],
+            visible=False,
         )
-        self._caption = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", stylesheets=[_CSS])
-        self._run_link = pmui.Button(
+        self._caption = AssetHTML(
+            "", margin=0, sizing_mode="stretch_width", stylesheets=[AssetSheet("model-result")]
+        )
+        self._run_link = pn.ui.Button(
             label="Regenerate",
             icon="refresh",
             variant="text",
@@ -1527,8 +1611,10 @@ class Model(Viewer):
             margin=0,
             on_click=self._on_regenerate,
         )
-        self._note = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", stylesheets=[_CSS])
-        self._progress = pmui.LinearProgress(
+        self._note = AssetHTML(
+            "", margin=0, sizing_mode="stretch_width", stylesheets=[AssetSheet("model-result")]
+        )
+        self._progress = pn.ui.LinearProgress(
             variant="indeterminate", visible=False, sizing_mode="stretch_width", margin=0
         )
         self._view = pn.Column(
@@ -1542,7 +1628,7 @@ class Model(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             css_classes=["fd-model-node"],
-            stylesheets=[_CSS],
+            stylesheets=[stylesheet("model-result")],
         )
         self._update_view()
 

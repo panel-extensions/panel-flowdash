@@ -144,7 +144,35 @@ def test_comment_text_is_escaped_and_mentions_are_marked():
     text = comment_html(comment)
     assert "<script>" not in text and "&lt;b&gt;x&lt;/b&gt;" in text
     assert '<span class="fd-comment-mention">@ana</span>' in text
-    assert "6 Dec 2026, 10:00 UTC" in text and "<br>" in text
+    assert "6 Dec 2026, 10:00 UTC" in text and "<br />" in text
+
+
+@pytest.mark.parametrize(
+    ("body", "shown"),
+    [
+        ("plain words\nnext line", "<p>plain words<br />\nnext line</p>"),
+        ("**bold** and *it*", "<p><strong>bold</strong> and <em>it</em></p>"),
+        ("- a\n- b", "<ul>\n<li>a</li>\n<li>b</li>\n</ul>"),
+        ("run `x = 1`", "<p>run <code>x = 1</code></p>"),
+        ("```\n@ana <b>\n```", "<pre><code>@ana &lt;b&gt;\n</code></pre>"),
+        (
+            "[docs](https://example.com)",
+            '<p><a href="https://example.com" target="_blank" '
+            'rel="noopener noreferrer nofollow">docs</a></p>',
+        ),
+        ("[x](javascript:alert(1))", "<p>[x](javascript:alert(1))</p>"),
+        ("![pic](https://evil.test/a.png)", "<p>pic</p>"),
+        ("<img src=x onerror=alert(1)>", "<p>&lt;img src=x onerror=alert(1)&gt;</p>"),
+    ],
+)
+def test_comment_bodies_are_sanitized_markdown(body, shown):
+    from panel_flowdash.comments import Comment
+
+    comment = Comment(id="a", author="ana", body=body, created="2026-12-06T10:00:00+00:00")
+    text = comment_html(comment)
+    assert shown in text
+    assert "<img" not in text and "<script" not in text
+    assert "evil.test" not in text
 
 
 def test_an_answer_card_offers_comment_in_its_menu():
@@ -152,12 +180,12 @@ def test_an_answer_card_offers_comment_in_its_menu():
 
     opened = []
     card = AnswerCard(title="Revenue", kind="chart", main=None, comment=lambda: opened.append(1))
-    assert {"label": "Comment", "icon": "add_comment", "do": "comment"} in card.more_items
-    card._on_more({"do": "comment"})
+    assert {"label": "Comment", "icon": "add_comment", "action": "comment"} in card._more_items
+    card._handle_msg({"type": "action", "action": "comment"})
     assert opened == [1]
     assert all(
-        item is None or item.get("do") != "comment"
-        for item in AnswerCard(title="Revenue", kind="chart", main=None).more_items
+        item is None or item.get("action") != "comment"
+        for item in AnswerCard(title="Revenue", kind="chart", main=None)._more_items
     )
 
 
@@ -173,12 +201,12 @@ def test_an_answer_card_offers_comment_only_while_it_may_comment():
         comment=lambda: opened.append(1),
         may_comment=lambda: allowed[0],
     )
-    assert all(item is None or item.get("do") != "comment" for item in card.more_items)
-    card._on_more({"do": "comment"})
+    assert all(item is None or item.get("action") != "comment" for item in card._more_items)
+    card._handle_msg({"type": "action", "action": "comment"})
     assert opened == []
     allowed[0] = True
     card.refresh()
-    assert {"label": "Comment", "icon": "add_comment", "do": "comment"} in card.more_items
+    assert {"label": "Comment", "icon": "add_comment", "action": "comment"} in card._more_items
 
 
 def test_anchor_labels_and_names_in_the_panel_are_escaped(cwd, monkeypatch):

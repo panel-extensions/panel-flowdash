@@ -6,14 +6,16 @@ import pathlib
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import Child
 
+from panel_flowdash.ui.flush_maps import FLUSH_MAP_CLASS
+from panel_flowdash.ui.flush_tables import FLUSH_TABLES_CLASS
+from panel_flowdash.ui.tokens import SPACE
 from panel_flowdash.ui.waiting import WaitingPlaceholder
 from panel_flowdash.ui.warning_note import WarningNote
 
-from .compiled import CompiledComponent
+from .compiled import DIST_PATH, AssetSheet, CompiledComponent
 
 if t.TYPE_CHECKING:
     from collections.abc import Callable
@@ -47,147 +49,6 @@ _HANDLE_ROOM = 18
 # The height of the tallest note, a warning note's button.
 _NOTES_HEIGHT = 24
 
-# The frame is drawn only in view mode; while arranging, TileGrid draws its own
-# card around the tile, so the tile must not add a second border. Every tile
-# keeps the frame's transparent border and inset, framed or not and in either
-# mode, so the content of unframed tiles lines up with the content of cards and
-# does not move when the frame comes and goes. Unless titles
-# are shown, the actions take no row: they float over the top-right corner, so
-# the content starts at the top edge, and appear on hover or when keyboard focus
-# is inside the tile. They stay focusable while transparent so Tab reaches and
-# reveals them.
-_TILE_CSS = """
-.fd-tile {
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-width: 0;
-  position: relative;
-  width: 100%;
-}
-.flowdash-tile-header {
-  align-items: center;
-  box-sizing: border-box;
-  display: flex;
-  flex: none;
-  min-width: 0;
-}
-.flowdash-tile-header[hidden] {
-  display: none !important;
-}
-/* Reachable while the floating bar is transparent, as Bokeh's hosts were. */
-.flowdash-tile-header button {
-  pointer-events: auto;
-}
-.flowdash-tile-titles {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-width: 0;
-}
-.flowdash-tile-filters {
-  align-items: center;
-  display: flex;
-  flex: none;
-  flex-wrap: nowrap;
-  gap: NOTE_GAPpx;
-}
-.flowdash-tile-body {
-  box-sizing: border-box;
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-height: 0;
-  min-width: 0;
-}
-:host {
-  border: 1px solid transparent;
-  border-radius: 12px;
-  box-sizing: border-box;
-  /* A warning note shows its label only on a tile wide enough for it. */
-  container-type: inline-size;
-  /* The grid bounds resizing by min_width; a responsive band narrower than it,
-     e.g. two to a row on a phone, still keeps the tile inside its cell. */
-  min-width: 0 !important;
-}
-:host(.flowdash-tile-framed) {
-  background-color: var(--mui-palette-background-paper, var(--panel-surface-color, #fff));
-  border: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
-  border-radius: 12px;
-  box-sizing: border-box;
-}
-:host(.flowdash-tile-floating) {
-  position: relative;
-}
-:host(.flowdash-tile-floating) .flowdash-tile-header {
-  background-color: var(--mui-palette-background-paper, var(--panel-surface-color, #fff));
-  border: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
-  border-radius: 8px;
-  opacity: 0;
-  pointer-events: none;
-  position: absolute !important;
-  right: 4px;
-  top: 4px;
-  transition: opacity 120ms;
-  width: auto !important;
-  z-index: 20;
-}
-:host(.flowdash-tile-stale) {
-  position: relative;
-}
-/* Behind a closed gate: neither the red of a failure nor the amber of stale. */
-:host(.flowdash-tile-skipped) {
-  outline: 1.5px dashed var(--mui-palette-text-secondary, #666);
-  outline-offset: -1.5px;
-  background-image: repeating-linear-gradient(
-    135deg, transparent 0 8px,
-    color-mix(in srgb, var(--mui-palette-text-secondary, #666) 9%, transparent) 8px 9px);
-}
-/* The room the notes floating in an untitled tile's corner take, which a compact view,
-   e.g. a KPI, keeps free beside its first line. */
-:host(.flowdash-tile-notes-float.flowdash-tile-noted) {
-  --fd-tile-corner-width: calc(6px + var(--fd-tile-notes-width, 0px));
-}
-@container (max-width: 239.98px) {
-  :host(.flowdash-tile-notes-float.flowdash-tile-noted) {
-    --fd-tile-corner-width: calc(
-      6px + var(--fd-tile-notes-narrow-width, var(--fd-tile-notes-width, 0px))
-    );
-  }
-}
-/* An untitled tile's notes sit in its top-right corner; its hover actions open left of them. */
-:host(.flowdash-tile-notes-float) .flowdash-tile-filters {
-  position: absolute !important;
-  right: 6px;
-  top: NOTES_TOPpx;
-  width: auto !important;
-  z-index: 19;
-}
-:host(.flowdash-tile-floating.flowdash-tile-noted) .flowdash-tile-header {
-  right: calc(6px + var(--fd-tile-notes-width, 0px));
-}
-@container (max-width: 239.98px) {
-  :host(.flowdash-tile-floating.flowdash-tile-noted) .flowdash-tile-header {
-    right: calc(6px + var(--fd-tile-notes-narrow-width, var(--fd-tile-notes-width, 0px)));
-  }
-}
-/* Shown over the view's top-left corner while its result does not match its spec in the code panel. */
-.flowdash-tile-stale-mark {
-  left: 8px;
-  pointer-events: none;
-  position: absolute !important;
-  top: 8px;
-  width: auto !important;
-  z-index: 19;
-}
-:host(.flowdash-tile-floating:hover) .flowdash-tile-header,
-:host(.flowdash-tile-floating:focus-within) .flowdash-tile-header {
-  opacity: 1;
-  pointer-events: auto;
-}
-""".replace("NOTES_TOP", str(_NOTES_TOP)).replace("NOTE_GAP", str(_NOTE_GAP))
-
 _STATUS = {
     "failed": ("Failed", "error"),
     "waiting": ("Waiting", "warning"),
@@ -199,9 +60,9 @@ _STATUS = {
 #: What the marker of a tile whose result does not match its spec says, by state.
 _STALE = {"draft": "Not run", "running": "Running…"}
 
-_HEADER_MARGIN = [10, 8, 6, 16]
-
-_HERE = pathlib.Path(__file__).parent
+# The room inside a tile around its title bar and its view, the same for every kind of tile.
+_PAD = SPACE[4]
+_HEADER_MARGIN = [_PAD, _PAD, SPACE[2], _PAD]
 
 
 def resolve_framed(tile: bool | None, component: bool | None, dashboard: bool) -> bool:
@@ -227,7 +88,7 @@ def status_chip_sx(color: str) -> dict:
         "display": "inline-flex",
         "fontSize": "0.75rem",
         "fontWeight": 500,
-        "gap": "6px",
+        "gap": "8px",
         "lineHeight": "20px",
         "px": 1,
         "whiteSpace": "nowrap",
@@ -251,7 +112,7 @@ def _opens_with_heading(view: t.Any) -> bool:
     while True:
         if VIEW_HEADING_CLASS in (getattr(view, "css_classes", None) or ()):
             return True
-        if not isinstance(view, (pn.Column, pmui.Column)):
+        if not isinstance(view, (pn.Column, pn.ui.Column)):
             return False
         objects = [o for o in view.objects if not isinstance(o, WaitingPlaceholder)]
         if not objects:
@@ -330,13 +191,13 @@ class Tile(CompiledComponent):
 
     notes_margin = param.List(default=[0, 0, 0, 0], doc="The notes' margin in px.")
 
-    body_margin = param.List(default=[8, 8, 8, 8], doc="The room around the view in px.")
+    body_margin = param.List(default=[_PAD] * 4, doc="The room around the view in px.")
 
     expanded = param.Boolean(default=False, doc="Whether the view is shown in the dialog.")
 
-    _bundle = _HERE / "Tile.bundle.js"
+    _bundle = DIST_PATH / "Tile.bundle.js"
 
-    _esm = "tile.jsx"
+    _esm = pathlib.Path(__file__).with_name("tile.jsx")
 
     def __init__(
         self,
@@ -354,9 +215,11 @@ class Tile(CompiledComponent):
         **params,
     ):
         params.setdefault("css_classes", ["flowdash-tile"])
+        # The tile is the table's only frame.
+        params["css_classes"] = [*params["css_classes"], FLUSH_TABLES_CLASS]
         params.setdefault("sizing_mode", "stretch_both")
         params.setdefault("margin", 0)
-        params["stylesheets"] = [_TILE_CSS, *params.get("stylesheets", [])]
+        params["stylesheets"] = [AssetSheet("tile"), *params.get("stylesheets", [])]
         super().__init__(object=view, title=title, subtitle=subtitle or "", label=label, **params)
         self.view = view
         self.compact = compact
@@ -371,6 +234,7 @@ class Tile(CompiledComponent):
         self._show_in_editor = False
         self._how_made = False
         self._node_actions: tuple[tuple[str, str, str | None], ...] = ()
+        self._inspectable = self.inspectable
         self._provenance: t.Any = (None, None)
         self._provenance_note: dict | None = None
         self._arranging = False
@@ -450,15 +314,16 @@ class Tile(CompiledComponent):
         below = _HANDLE_ROOM if self._arranging else 0
         notes = [0, 4, 0, 8] if titled else [below, 0, 0, 0]
         if titled:
-            body = [0, 8, 8, 8]
+            top = 0
         elif noted and self._headed:
             # The notes sit beside the heading, which keeps their corner free, wherever the handle puts them.
-            body = [8 + below, 8, 8, 8]
+            top = _PAD + below
         elif noted and not self.compact:
             # Floating notes would cover the top of the view, e.g. a table's header.
-            body = [_NOTES_TOP + below + _NOTES_HEIGHT + _NOTE_GAP, 8, 8, 8]
+            top = _NOTES_TOP + below + _NOTES_HEIGHT + _NOTE_GAP
         else:
-            body = [8, 8, 8, 8]
+            top = _PAD
+        body = [top, _PAD, _PAD, _PAD]
         return {"notes_margin": notes, "body_margin": body}
 
     def set_actions(
@@ -478,6 +343,7 @@ class Tile(CompiledComponent):
         self._show_in_editor = show_in_editor
         self._how_made = how_made
         self._node_actions = tuple(node_actions)
+        self._inspectable = inspect
         self.inspectable = inspect
         self._sync_menu()
 
@@ -525,6 +391,11 @@ class Tile(CompiledComponent):
             update["css_classes"] = classes
         self.param.update(update)
 
+    @property
+    def provenance(self) -> tuple[t.Any, t.Any]:
+        """The provenance label and the warning the tile shows, as :meth:`set_provenance` set them."""
+        return self._provenance
+
     def set_provenance(self, provenance: t.Any, warning: t.Any = None):
         """Show where the view's numbers come from as a quiet chip, and a warning about them, before its filter notes.
 
@@ -539,15 +410,15 @@ class Tile(CompiledComponent):
         if provenance is None:
             self._provenance_note = None
         else:
-            from panel_flowdash.ui.provenance import provenance_classes
+            from panel_flowdash.ui.provenance import provenance_chip_params
 
+            params = provenance_chip_params(provenance)
             self._provenance_note = {
                 "kind": "provenance",
-                "label": provenance.label,
-                "icon": provenance.icon
-                or ("functions" if provenance.kind == "metric" else "calculate"),
-                "description": provenance.detail or "",
-                "classes": provenance_classes(provenance),
+                "label": params["label"],
+                "icon": params["icon"],
+                "description": params["description"] or "",
+                "classes": params["css_classes"],
             }
         if warning is None:
             note = None
@@ -626,12 +497,15 @@ class Tile(CompiledComponent):
         if self.expanded or not self.shown:
             return
         if self.dialog is None:
-            self.dialog = pmui.Dialog(
+            self.dialog = pn.ui.Dialog(
                 title=self.label,
                 full_screen=True,
                 show_close_button=True,
                 close_on_click=True,
                 open=False,
+                sx=param.rx(FLUSH_MAP_CLASS)
+                .rx.in_(self.param.css_classes)
+                .rx.where({"& .MuiDialogContent-root": {"p": 0, "overflow": "hidden"}}, {}),
             )
             self.dialog.param.watch(self._on_dialog_open, "open")
         self.param.update(object=None, expanded=True)
@@ -648,6 +522,23 @@ class Tile(CompiledComponent):
         self.object = view
         self._sync_style()
 
+    def show_in_place(self, view: Viewable):
+        """Show *view* inside the loading placeholder the tile shows, see `view_loading`.
+
+        The placeholder stays the tile's child: a child replaced right after
+        the page rendered the tile was at times never drawn in the browser.
+        """
+        holder = self.object
+        holder.param.update(
+            objects=[view],
+            css_classes=[],
+            min_height=None,
+            sizing_mode=getattr(view, "sizing_mode", None) or "stretch_width",
+        )
+        self.view = view
+        self._headed = _opens_with_heading(view)
+        self._sync_style()
+
     def _on_dialog_open(self, event):
         if event.new:
             return
@@ -658,7 +549,7 @@ class Tile(CompiledComponent):
         if self.on_inspect is not None:
             self.on_inspect()
 
-    def _sync_menu(self):
+    def _menu_items(self) -> list[dict]:
         # Inspect and Expand have buttons of their own, so the menu only holds the rest.
         items = []
         if self._show_in_editor:
@@ -673,6 +564,10 @@ class Tile(CompiledComponent):
             {"label": label, "icon": icon, "action": f"node:{key}"}
             for key, label, icon in self._node_actions
         )
+        return items
+
+    def _sync_menu(self):
+        items = self._menu_items()
         if items != self.menu:
             self.menu = items
 
@@ -694,20 +589,42 @@ class Tile(CompiledComponent):
     def _handle_msg(self, msg: t.Any):
         if not isinstance(msg, dict):
             return
-        # Only what the tile offers runs, whatever the browser sends.
+        # Only what the tile offers runs, whatever the browser sends. The
+        # browser can rewrite chrome, inspectable, menu and notes, so what is
+        # offered is read from the tile's own state rather than from them.
         kind = msg.get("type")
-        if not self.chrome:
+        if self._arranging:
             return
-        if kind == "inspect" and self.inspectable:
+        if kind == "inspect" and self._inspectable:
             self._on_inspect()
         elif kind == "expand":
             self.expand()
         elif kind == "note":
-            action = msg.get("action")
-            if action == "comments" and any(n.get("action") == action for n in self.notes):
-                if self.on_comments is not None:
-                    self.on_comments()
+            if msg.get("action") == "comments" and self._comments and self.on_comments is not None:
+                self.on_comments()
         elif kind == "menu":
             action = msg.get("action")
-            if action in {item["action"] for item in self.menu}:
+            if action in {item["action"] for item in self._menu_items()}:
                 self._on_menu({"action": action})
+
+
+def tile_code_loader() -> Viewable:
+    """Return a hidden grid holding a tile, for a page to load the code of both with it.
+
+    The browser otherwise fetches that code from the server once it first
+    shows a dashboard's grid, while loading the dashboard keeps the server
+    busy, so the grid would only appear once the dashboard has loaded.
+    """
+    from panel_tiles import TileGrid
+
+    return TileGrid(
+        # Not a "flowdash-tile", which is how the page finds the dashboard's tiles.
+        objects=[
+            Tile(pn.Spacer(width=0, height=0), title="", label="", css_classes=["fd-tile-code"])
+        ],
+        width=0,
+        height=0,
+        margin=0,
+        visible=False,
+        css_classes=["fd-tile-code"],
+    )

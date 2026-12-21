@@ -1,0 +1,18 @@
+.found { border: 1px solid var(--mui-palette-divider); border-radius: 4px; }
+.found .row { display: flex; gap: var(--fd-space-4, 12px); padding: var(--fd-space-4, 12px) var(--fd-space-5, 16px); align-items: flex-start; }
+.found .row + .row { border-top: 1px solid var(--mui-palette-divider); }
+.found svg { width: 22px; height: 22px; fill: var(--mui-palette-primary-text, var(--mui-palette-primary-main)); flex: 0 0 auto;
+  margin-top: 2px; }
+.found .what { font-size: var(--fd-text-lg, 0.875rem); letter-spacing: 0.15px; color: var(--mui-palette-text-primary); }
+.found .detail { font-size: 0.8125rem; color: var(--mui-palette-text-secondary); letter-spacing: 0.2px;
+  overflow-wrap: anywhere; }
+.files { margin: 0; padding: 0; list-style: none; border: 1px solid var(--mui-palette-divider);
+  border-radius: 4px; }
+.files li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 16px;
+  font-size: 0.875rem; color: var(--mui-palette-text-primary); }
+.files li + li { border-top: 1px solid var(--mui-palette-divider); }
+.files code, .k code, .folder { font-family: "Roboto Mono", ui-monospace, monospace;
+  font-size: 0.8125rem; }
+.files .size { color: var(--mui-palette-text-secondary); white-space: nowrap; }
+.folder { display: block; padding: var(--fd-space-4, 12px) var(--fd-space-5, 16px); border: 1px dashed var(--mui-palette-divider);
+  border-radius: 4px; color: var(--mui-palette-text-primary); overflow-wrap: anywhere; }

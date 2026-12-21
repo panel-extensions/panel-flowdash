@@ -13,9 +13,9 @@ from panel_flowdash.ui.number_widgets import (
     format_problem,
 )
 from panel_flowdash.ui.status_bar import select_on_canvas
+from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.widgets import KPI, check_kpi
-
-from .test_config_choices import _settle
+from tests._helpers.config_choices import _settle
 
 
 def _widgets(kpi):
@@ -43,6 +43,66 @@ class TestFormat:
         assert (
             format_problem(".3q")
             == "'.3q' is not a number format; try e.g. ',.2f', '.1%' or ',d'."
+        )
+
+    def test_a_currency_symbol_points_at_the_prefix_or_suffix(self):
+        assert format_problem("$,.0f") == (
+            "'$,.0f' is not a number format; put the currency symbol in the prefix "
+            "and use ',.0f' as the format."
+        )
+        assert format_problem("€.2f") == (
+            "'€.2f' is not a number format; put the currency symbol in the prefix "
+            "and use '.2f' as the format."
+        )
+        assert format_problem("$") == (
+            "'$' is not a number format; put the currency symbol in the prefix."
+        )
+        assert format_problem("$q") == (
+            "'$q' is not a number format; put the currency symbol in the prefix."
+        )
+        assert format_problem("$>10,.0f") is None, "'$' as a fill character is a valid spec"
+        assert format_problem(",.2f €") == (
+            "',.2f €' is not a number format; put the currency symbol in the suffix "
+            "and use ',.2f' as the format."
+        )
+        assert format_problem(",.0f$") == (
+            "',.0f$' is not a number format; put the currency symbol in the suffix "
+            "and use ',.0f' as the format."
+        )
+        assert format_problem("$ ,.0f") == (
+            "'$ ,.0f' is not a number format; put the currency symbol in the prefix "
+            "and use ',.0f' as the format."
+        ), "the space is dropped, not kept as the sign option"
+        assert format_problem("$>10,.0q") == (
+            "'$>10,.0q' is not a number format; try e.g. ',.2f', '.1%' or ',d'."
+        ), "a fill character is no currency symbol"
+
+    def test_the_kpi_says_it_cannot_apply_its_format(self):
+        kpi = KPI(format="$,.0f", value=1234.5)
+        html = kpi._pane.object
+        assert '<div class="fd-kpi-value">1,234.50</div>' in html
+        assert (
+            '<div class="fd-kpi-problem">&#x27;$,.0f&#x27; is not a number format; put the '
+            "currency symbol in the prefix and use &#x27;,.0f&#x27; as the format.</div>"
+        ) in html
+        assert "fd-kpi-problem" in KPI(format="$,.0f")._pane.object, "shown without a value too"
+        kpi.param.update(prefix="$", format=",.0f")
+        assert "fd-kpi-problem" not in kpi._pane.object
+        assert '<div class="fd-kpi-value">$1,234</div>' in kpi._pane.object
+        assert "fd-kpi-problem" not in KPI(value=1.0)._pane.object
+
+    def test_a_report_export_says_it_cannot_apply_its_format(self):
+        problem = format_problem("$,.0f")
+        block = KPI(format="$,.0f", value=1234.5, caption="Q3").__export__(None)
+        assert (block.value, block.detail) == ("1,234.50", f"Q3 {problem}")
+        assert KPI(format="$,.0f").__export__(None).detail == problem
+        assert KPI(format=",.0f", value=1234.5).__export__(None).detail == ""
+
+    def test_a_stored_spec_it_cannot_apply_opens_as_custom_with_its_problem(self):
+        field, _ = _widgets(KPI(format="$,.0f"))
+        assert field._preset.value == "custom" and field._custom.value == "$,.0f"
+        assert (
+            field._note.visible and "put the currency symbol in the prefix" in field._note.object
         )
 
     def test_the_kpi_fields_get_their_editors(self):
@@ -112,7 +172,7 @@ class TestThresholds:
         _, editor = _widgets(kpi)
         assert len(editor._rows) == 4
         (unreadable,) = editor._rows[1]
-        assert unreadable[0].object == "Can't read [2]; the KPI ignores it."
+        assert unreadable[0].object == escape_markdown("Can't read [2]; the KPI ignores it.")
         editor._rows[3][0][0].value = 90.0
         assert kpi.thresholds == [[50, "error"], [2], "junk", [90, "success"]]
         unreadable[1].clicks += 1
@@ -160,6 +220,54 @@ class TestCheck:
         ]
         assert check_kpi({"format": ",d", "thresholds": [[1, "red"], [2, "danger"]]}, {}) == []
 
+    def test_the_kpi_names_a_column_its_data_cannot_aggregate(self):
+        import pandas as pd
+
+        data = pd.DataFrame({"n": [1, 2], "s": ["a", "b"], "flag": [True, False]})
+        assert check_kpi({"column": "n", "aggregation": "sum"}, {"data": data}) == []
+        for aggregation in ("sum", "mean"):
+            assert check_kpi({"column": "flag", "aggregation": aggregation}, {"data": data}) == []
+        [missing] = check_kpi({"column": "zz", "aggregation": "sum"}, {"data": data})
+        assert "no column 'zz'" in missing
+        [text] = check_kpi({"column": "s", "aggregation": "sum"}, {"data": data})
+        assert "numeric" in text
+        assert check_kpi({"column": "s", "aggregation": "count"}, {"data": data}) == []
+
+    def test_the_missing_column_message_caps_the_column_list(self):
+        import pandas as pd
+
+        data = pd.DataFrame({f"c{i}": [1] for i in range(30)})
+        [text] = check_kpi({"column": "zz", "aggregation": "sum"}, {"data": data})
+        assert "c19" in text and "c20" not in text and "and 10 more" in text
+
+    def test_the_kpi_allows_a_column_whose_kind_is_unknown(self, monkeypatch):
+        import panel_flowdash.queryable as queryable
+
+        class Stub:
+            def schema(self):
+                return {"x": queryable.ColumnMeta(name="x", dtype="float64")}
+
+        monkeypatch.setattr(queryable, "try_as_queryable", lambda data: Stub())
+        assert check_kpi({"column": "x", "aggregation": "sum"}, {"data": object()}) == []
+
+    def test_a_cosmetic_change_does_not_aggregate_again(self, monkeypatch):
+        import pandas as pd
+
+        import panel_flowdash.queryable as queryable
+
+        calls = []
+        real = queryable.queryable_aggregate
+        monkeypatch.setattr(
+            queryable, "queryable_aggregate", lambda *a, **k: calls.append(1) or real(*a, **k)
+        )
+        kpi = KPI(data=pd.DataFrame({"n": [1, 2, 3]}), column="n", aggregation="sum")
+        assert len(calls) == 1
+        kpi.label = "Total"
+        kpi.prefix = "$"
+        assert len(calls) == 1
+        kpi.aggregation = "mean"
+        assert len(calls) == 2
+
     async def test_a_kpi_saved_with_unreadable_values_stays_editable(self):
         from panel_flowdash.agent import DashboardOps
         from panel_flowdash.asset_store import AssetItem, AssetModel
@@ -181,6 +289,26 @@ class TestCheck:
         assert any("not a number format" in w for w in ops.last_check.warnings)
         saved = editor.to_model().items[0].config
         assert saved["format"] == "garbage" and saved["thresholds"] == [[50, "error"], [2]]
+        editor.dispose()
+        await _settle(0.1)
+
+    async def test_a_loaded_dashboard_warns_about_its_format(self):
+        from panel_flowdash.agent import DashboardOps
+
+        editor = FlowDash(notifications=False)
+        editor.import_dashboard(
+            "flowdash: 1\ntitle: Fraud\nnodes:\n"
+            "  loss: {component: Widgets/KPI, config: {format: '$,.0f'}, position: [0, 0]}\n"
+        )
+        issues = DashboardOps(editor).validate()
+        assert [(i.path, i.message, i.severity) for i in issues] == [
+            (
+                "nodes.loss.config",
+                "'$,.0f' is not a number format; put the currency symbol in the prefix "
+                "and use ',.0f' as the format.",
+                "warning",
+            )
+        ]
         editor.dispose()
         await _settle(0.1)
 

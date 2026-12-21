@@ -1,14 +1,14 @@
 """Groups: nodes framed together on the canvas, collapsed into one node, in the file and the stores."""
 
+import itertools
 import json
 import sqlite3
 from contextlib import closing
 
-import param
 import pytest
 import yaml
 
-from panel_flowdash import FlowDash, MemoryAssetStore, register
+from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent import DashboardOps, OperationError
 from panel_flowdash.agent.yaml_format import (
     DashboardYAMLError,
@@ -16,7 +16,9 @@ from panel_flowdash.agent.yaml_format import (
     dashboard_to_dict,
 )
 from panel_flowdash.asset_store import AssetModel, AssetStore
+from panel_flowdash.auto_layout import NODE_GAP
 from panel_flowdash.groups import (
+    GROUP_HEADER_HEIGHT,
     DashboardGroup,
     GroupError,
     decode_groups,
@@ -26,86 +28,10 @@ from panel_flowdash.groups import (
     unique_group_id,
 )
 from panel_flowdash.json_store import JSONFolderAssetStore
-
-
-class TableConfig(param.Parameterized):
-    columns = param.List(default=["a", "b"])
-
-
-@register(
-    page=False,
-    component=True,
-    title="Table",
-    config_schema=TableConfig,
-    provides=[{"key": "table", "type": "str"}],
+from tests._helpers.groups import (
+    DOC,
+    _editor,
 )
-def table(config, instance_config):
-    config.table = ",".join(instance_config.columns)
-    return "table"
-
-
-class PickConfig(param.Parameterized):
-    column = param.String(default="a")
-
-
-@register(
-    page=False,
-    component=True,
-    title="Pick",
-    config_schema=PickConfig,
-    provides=[{"key": "picked", "type": "str"}],
-    requires=[{"key": "table", "type": "str", "required": True}],
-)
-def pick(config, instance_config):
-    def update(*_):
-        config.picked = (
-            instance_config.column if instance_config.column in (config.table or "") else None
-        )
-
-    config.param.watch(update, "table")
-    update()
-    return "pick"
-
-
-@register(
-    page=False,
-    component=True,
-    title="Show",
-    provides=[],
-    requires=[{"key": "picked", "type": "str", "required": True}],
-)
-def show(config):
-    return "show"
-
-
-COMPONENTS = {"T/table": table, "T/pick": pick, "T/show": show}
-
-DOC = """\
-flowdash: 1
-title: Picks
-groups:
-  picks: {label: Two picks, collapsed: true}
-nodes:
-  data: {component: T/table, config: {columns: [a, b, c]}, position: [0, 0]}
-  first: {component: T/pick, group: picks, config: {column: a}, position: [300, 0]}
-  second: {component: T/pick, group: picks, config: {column: c}, position: [300, 200]}
-  out: {component: T/show, position: [700, 0]}
-edges:
-  - {from: data.table, to: first.table}
-  - {from: data.table, to: second.table}
-  - {from: first.picked, to: out.picked}
-"""
-
-
-def _editor(**params):
-    return FlowDash(
-        components=COMPONENTS,
-        include_builtin_components=False,
-        notifications=False,
-        user="alice",
-        history_coalesce=0,
-        **params,
-    )
 
 
 @pytest.fixture
@@ -481,7 +407,7 @@ class TestOps:
 
 class TestAgent:
     async def test_the_agent_groups_and_ungroups_without_approval(self, editor):
-        from .test_agent_tools import _runner
+        from tests._helpers.agent import _runner
 
         ops = DashboardOps(editor)
         runner = _runner(
@@ -495,7 +421,7 @@ class TestAgent:
         assert "picks" not in editor.groups
 
     async def test_a_mistake_goes_back_to_the_model(self, editor):
-        from .test_agent_tools import _runner
+        from tests._helpers.agent import _runner
 
         runner = _runner(DashboardOps(editor), ("group_nodes", {"nodes": ["first"]}))
         output = await runner.run("Group first")
@@ -557,3 +483,76 @@ class TestTileAreas:
             assert areas["data"] == "top" and areas["first"] == "sidebar"
         finally:
             editor.dispose()
+
+
+OVERLAP_DOC = """\
+flowdash: 1
+title: Picks
+groups:
+  picks: {label: Two picks}
+nodes:
+  data: {component: T/table, config: {columns: [a, b, c]}, position: [0, 0]}
+  first: {component: T/pick, group: picks, config: {column: a}, position: [300, 0]}
+  second: {component: T/pick, group: picks, config: {column: c}, position: [300, 60]}
+  out: {component: T/show, position: [300, 260]}
+edges:
+  - {from: data.table, to: first.table}
+  - {from: data.table, to: second.table}
+  - {from: first.picked, to: out.picked}
+"""
+
+
+def _card_boxes(editor):
+    return {
+        node_id: (p["x"], p["y"], *editor._node_size(node_id))
+        for node_id, p in editor._absolute_positions().items()
+    }
+
+
+def _overlaps(boxes):
+    return [
+        (a, b)
+        for (a, (ax, ay, aw, ah)), (b, (bx, by, bw, bh)) in itertools.combinations(
+            boxes.items(), 2
+        )
+        if ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah
+    ]
+
+
+class TestSpacing:
+    @pytest.fixture
+    def editor(self):
+        editor = _editor()
+        editor.new_dashboard("Picks")
+        editor.import_dashboard(OVERLAP_DOC)
+        yield editor
+        editor.dispose()
+
+    def test_a_stored_layout_whose_cards_overlap_loads_with_them_apart(self, editor):
+        boxes = _card_boxes(editor)
+        assert _overlaps(boxes) == []
+        assert boxes["first"][:2] == (300, 0)
+        assert boxes["second"][1] == boxes["first"][3] + NODE_GAP
+
+    def test_the_frame_holds_its_nodes_with_padding_and_clears_the_nodes_below(self, editor):
+        frame = _canvas(editor, group_node_id("picks"))
+        for node_id in ("first", "second"):
+            position = _canvas(editor, node_id)["position"]
+            assert position["x"] >= 24
+            assert position["y"] >= 24 + GROUP_HEADER_HEIGHT
+        x0, y0, _x1, y1 = editor._group_box(editor._groups["picks"], editor._absolute_positions())
+        assert (frame["position"]["x"], frame["position"]["y"]) == (x0, y0)
+        assert _card_boxes(editor)["out"][1] == y1 + NODE_GAP
+
+    def test_a_card_that_grows_pushes_the_cards_below_it_down(self, editor):
+        cards = editor._node_cards()
+        cards["first"].collapsed = True
+        top = _card_boxes(editor)["first"][3] + 4
+        editor._move_nodes({"second": (300, top)})
+        assert _card_boxes(editor)["second"][1] == top
+        editor.dirty = False
+        cards["first"].collapsed = False
+        assert _overlaps(_card_boxes(editor)) == []
+        assert _card_boxes(editor)["second"][1] == _card_boxes(editor)["first"][3] + NODE_GAP
+        # Making room is no edit of the dashboard's own.
+        assert not editor.dirty

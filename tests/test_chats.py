@@ -3,7 +3,6 @@
 import dataclasses
 import json
 import sqlite3
-import sys
 from contextlib import closing
 
 import panel as pn
@@ -31,36 +30,15 @@ from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.ui.chat_page import READING_WIDTH
 from panel_flowdash.ui.chats import CHATS_SECTION_ID
 from panel_flowdash.ui.launcher import Launcher, parse_dashboard_file
-from tests.test_admin_components_dashboards import ME, _app, _section, sections  # noqa: F401
-from tests.test_asset_store import _PRE_SETTINGS_SCHEMA
-from tests.test_navigation import FakeLocation, _create_project
+from tests._helpers.admin import _app, _section
+from tests._helpers.fakes import FakeLocation
+from tests._helpers.projects import _create_project, project_package
+from tests._helpers.schemas import _PRE_SETTINGS_SCHEMA
+from tests._helpers.stores import all_stores
 
 
 def _identity(user, *, groups=()):
     return Identity(user=user, oauth_user=user, groups=frozenset(groups))
-
-
-@pytest.fixture(params=["sqlite", "memory", "json", "sql"])
-def store(request, tmp_path):
-    if request.param == "sqlite":
-        return AssetStore(tmp_path / "test.db")
-    if request.param == "sql":
-        from panel_flowdash.sql_store import SQLAssetStore
-
-        return SQLAssetStore(request.getfixturevalue("sql_database"))
-    if request.param == "json":
-        return JSONFolderAssetStore(tmp_path / "dashboards")
-    return MemoryAssetStore()
-
-
-def _reopened(store, tmp_path):
-    if isinstance(store, AssetStore):
-        return AssetStore(tmp_path / "test.db")
-    if isinstance(store, JSONFolderAssetStore):
-        return JSONFolderAssetStore(tmp_path / "dashboards")
-    if hasattr(store, "db"):
-        return type(store)(store.db)
-    return store
 
 
 class TestModel:
@@ -88,18 +66,20 @@ class TestStores:
         assert chat.permission == Permission(allow_users=frozenset({"ana"}))
         assert store.create_asset("ana", "Fleet").permission == Permission()
 
-    def test_every_store_persists_the_kind(self, store, tmp_path):
+    @all_stores
+    def test_every_store_persists_the_kind(self, store, make_store):
         chat = store.create_asset("ana", "Turbine growth", kind=CHAT_KIND)
         dash = store.create_asset("ana", "Fleet")
-        reopened = _reopened(store, tmp_path)
+        reopened = make_store()
         assert reopened._load_any(chat.asset_id).kind == CHAT_KIND
         assert reopened._load_any(dash.asset_id).kind == DASHBOARD_KIND
 
-    def test_saving_a_chat_keeps_it_a_chat(self, store, tmp_path):
+    @all_stores
+    def test_saving_a_chat_keeps_it_a_chat(self, store, make_store):
         chat = store.create_asset("ana", "Q", kind=CHAT_KIND)
         chat.title = "Renamed"
         store.save_asset(chat)
-        assert _reopened(store, tmp_path)._load_any(chat.asset_id).kind == CHAT_KIND
+        assert make_store()._load_any(chat.asset_id).kind == CHAT_KIND
 
     def test_listings_leave_chats_out_unless_asked(self, store):
         chat = store.create_asset("ana", "Q", kind=CHAT_KIND)
@@ -225,18 +205,18 @@ class TestAgent:
 
 @pytest.fixture
 async def chats_app(tmp_path):
-    _create_project(tmp_path)
-    sys.path.insert(0, str(tmp_path))
     previous = pn.state._location
     pn.state._location = FakeLocation()
     try:
-        store = AssetStore(tmp_path / "test.db")
-        instance = FlowDashApp(project_dir=tmp_path, store=store, chats=True)
-        await instance._ensure_components_loaded()
-        yield instance
+        with project_package(tmp_path) as (project_dir, package):
+            store = AssetStore(tmp_path / "test.db")
+            instance = FlowDashApp(
+                project_dir=project_dir, package=package, store=store, chats=True
+            )
+            await instance._ensure_components_loaded()
+            yield instance
     finally:
         pn.state._location = previous
-        sys.path.remove(str(tmp_path))
 
 
 class TestApp:
@@ -245,12 +225,16 @@ class TestApp:
         app = FlowDashApp(project_dir=tmp_path, store=MemoryAssetStore())
         assert CHATS_SECTION_ID not in [s.id for s in app.sections]
 
-    async def test_the_chats_section_sits_before_dashboards(self, chats_app):
+    async def test_the_chats_section_sits_after_dashboards_and_before_reports(self, chats_app):
         chats_app.store.create_asset(chats_app._user_id, "Earlier", kind=CHAT_KIND)
         chats_app._shell.refresh(CHATS_SECTION_ID)
-        assert [s.id for s in chats_app.sections][:2] == [CHATS_SECTION_ID, "dashboards"]
+        assert [s.id for s in chats_app.sections][:3] == [
+            "dashboards",
+            CHATS_SECTION_ID,
+            "reports",
+        ]
         keys = [item["key"] for item in chats_app._shell.rail_items()]
-        assert keys[:3] == ["home", CHATS_SECTION_ID, "dashboards"]
+        assert keys[:4] == ["home", "dashboards", CHATS_SECTION_ID, "reports"]
 
     async def test_without_a_model_chats_are_left_out_for_someone_with_none(self, chats_app):
         assert not chats_app._can_ask() and not chats_app.is_admin
@@ -278,9 +262,18 @@ class TestApp:
         assert page.kind == CHAT_KIND and page.fixed_kind
         assert [m.title for m in page.assets] == ["Newer", "Older"]
         assert page._browser.owner_labels == {}
-        dashboards = next(s for s in app.sections if s.id == "dashboards")
-        titles = [i.title for i in dashboards.items(app._sidebar_context(dashboards))]
-        assert titles == ["Fleet"]
+
+    async def test_the_chats_page_keeps_its_kind_if_the_browser_sends_all(self, chats_app):
+        app = chats_app
+        app.store.create_asset(app._user_id, "Fleet")
+        app.store.create_asset(app._user_id, "Q", kind=CHAT_KIND)
+        page = app._chats_page()
+        page._browser.kind = "all"
+        assert page.kind == CHAT_KIND
+        assert [m.title for m in page.assets] == ["Q"]
+        page.refresh()
+        assert page.kind == CHAT_KIND and page._browser.kind == CHAT_KIND
+        assert [m.title for m in page.assets] == ["Q"]
 
     async def test_clicking_chats_in_the_rail_opens_the_chats_page(self, chats_app):
         app = chats_app
@@ -366,7 +359,7 @@ class TestApp:
 
 
 class TestAdmin:
-    def test_dashboards_admin_hides_chats_until_asked(self, sections, tmp_path):  # noqa: F811
+    def test_dashboards_admin_hides_chats_until_asked(self, sections, tmp_path):
         store = MemoryAssetStore()
         dash = store.create_asset("ana", "Fleet")
         chat = store.create_asset("ana", "Q", kind=CHAT_KIND)
@@ -379,7 +372,7 @@ class TestAdmin:
         assert view._menu_items(row) == []
         assert view.duplicate(chat.asset_id) is None
 
-    def test_bulk_sharing_skips_chats(self, sections, tmp_path):  # noqa: F811
+    def test_bulk_sharing_skips_chats(self, sections, tmp_path):
         store = MemoryAssetStore()
         chat = store.create_asset("ana", "Q", kind=CHAT_KIND)
         app = _app(tmp_path, store=store)
@@ -392,15 +385,34 @@ class TestAdmin:
 def test_the_chats_page_is_empty_without_chats(chats_app):
     page = chats_app._chats_page()
     assert page.assets == []
-    assert any("flowdash-launcher-empty" in o.css_classes for o in page._layout)
+    assert page._browser.items == []
+    assert page._browser.empty["title"] == "No chats yet"
 
 
 def test_the_chats_page_starts_empty_beside_other_assets(chats_app):
     chats_app.store.create_asset(chats_app._user_id, "Sales")
     page = chats_app._chats_page()
-    (empty,) = [o for o in page._layout if "flowdash-launcher-empty" in o.css_classes]
-    assert empty[1].object == "Your chats show up here."
-    assert list(empty[2]) == []
+    browser = page._browser
+    assert browser.items == []
+    assert browser.empty == {
+        "icon": "forum",
+        "title": "No chats yet",
+        "text": "Questions you ask on Home are kept here as chats.",
+    }
+
+
+def test_the_chats_page_is_the_asset_page_with_the_kind_fixed(chats_app):
+    app = chats_app
+    chat = app.store.create_asset(app._user_id, "Turbine growth", kind=CHAT_KIND)
+    app.store.create_asset(app._user_id, "Sales")
+    browser = app._chats_page()._browser
+    assert (browser.title, browser.show_kinds, browser.owner_labels) == ("Chats", False, {})
+    assert browser.columns == ["answers", "edited"]
+    (item,) = browser.items
+    assert (item["id"], item["answers"]) == (chat.asset_id, "0")
+    # New makes a chat on Home and nothing else; without a model there is no New at all.
+    assert [i["new"] for i in browser.new_items if i] == (["chat"] if app._can_ask() else [])
+    assert browser.new_label == "New chat" and browser.new_primary == "chat"
 
 
 class TestChatPage:
@@ -410,10 +422,17 @@ class TestChatPage:
         app._load_dashboard_sync(chat.asset_id)
         app._shell.sync(f"{ASSET_ROUTE_PREFIX}{chat.asset_id}")
         assert app._editor.is_chat and not app._editor._dashboard_bar.visible
-        # Chats, then the title, with no dashboard switcher and none of a dashboard's actions.
-        crumbs = [getattr(o, "label", None) for o in app._shell.breadcrumb]
-        assert crumbs == ["Chats", None, "Turbine growth"]
-        assert app._shell.dashboard_switcher not in list(app._shell.breadcrumb)
+        # Chats (with the top-level menu), then the title, whose menu lists the chats, and none of a dashboard's actions.
+        chats, current = app._shell.breadcrumb.segments
+        assert (chats["label"], chats["path"]) == ("Chats", "/chats")
+        assert app._shell.breadcrumb.items[0]["label"] == "Chats"
+        assert {"Dashboards", "Reports", "Components"} <= {
+            i["label"] for i in chats["menu"]["items"]
+        }
+        assert current["label"] == "Turbine growth"
+        assert [(i["label"], i["path"]) for i in current["menu"]["items"]] == [
+            ("Turbine growth", f"{ASSET_ROUTE_PREFIX}{chat.asset_id}")
+        ]
         assert list(app._shell.dashboard_actions) == [] and app._dashboard_header == "chat"
         feed = app._editor.explore_feed
         feed.shown = True
@@ -428,7 +447,9 @@ class TestChatPage:
         # A dashboard's Explore keeps its cards' full width.
         feed.sync()
         assert "max_width" not in feed.chat.message_params and feed.chat.column_width is None
-        assert app._shell.dashboard_switcher in list(app._shell.breadcrumb)
+        assert [
+            (i["label"], i["path"]) for i in app._shell.breadcrumb.segments[-1]["menu"]["items"]
+        ] == [("Fleet", f"{ASSET_ROUTE_PREFIX}{dash.asset_id}")]
 
     async def test_the_chat_bar_renames_and_the_scope_chip_changes_the_scope(self, chats_app):
         from panel_flowdash.agent.step_text import NoticeAction

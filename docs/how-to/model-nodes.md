@@ -156,6 +156,7 @@ and optionally `cost`. It may be async. Lumen registers its calibrated
 decision model this way.
 
 ```python
+from panel_flowdash import AssetStore
 from panel_flowdash.app import FlowDashApp
 
 
@@ -163,7 +164,7 @@ def decide(request):
     return [{"probabilities": {"yes": 0.8, "no": 0.2}, "confidence": 0.7} for _ in request.items]
 
 decide.label = "House classifier"
-app = FlowDashApp(decision_provider=decide)
+app = FlowDashApp(project_dir="my_project", store=AssetStore("my_project/assets.db"), decision_provider=decide)
 ```
 
 A provider that takes a second argument is also given a

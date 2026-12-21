@@ -1,0 +1,148 @@
+/* Keep the border and inset even when TileGrid draws the frame, so switching
+   modes doesn't move the content. Transparent actions stay focusable by Tab. */
+.fd-tile {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  position: relative;
+  width: 100%;
+}
+.flowdash-tile-header {
+  align-items: center;
+  box-sizing: border-box;
+  display: flex;
+  flex: none;
+  min-width: 0;
+}
+.flowdash-tile-header[hidden] {
+  display: none !important;
+}
+/* Reachable while the floating bar is transparent, as Bokeh's hosts were. */
+.flowdash-tile-header button {
+  pointer-events: auto;
+}
+.flowdash-tile-titles {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+.flowdash-tile-filters {
+  align-items: center;
+  display: flex;
+  flex: none;
+  flex-wrap: nowrap;
+  gap: 2px;
+}
+.flowdash-tile-body {
+  box-sizing: border-box;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+:host {
+  --fd-frame-surface: var(--fd-surface-page, var(--mui-palette-background-default));
+  border: 1px solid transparent;
+  border-radius: 12px;
+  box-sizing: border-box;
+  /* A warning note shows its label only on a tile wide enough for it. */
+  container-type: inline-size;
+  /* The grid bounds resizing by min_width; a responsive band narrower than it,
+     e.g. two to a row on a phone, still keeps the tile inside its cell. */
+  min-width: 0 !important;
+}
+/* Panel repeats min_width inline on the root it renders the tile into. That bound
+   is for TileGrid's row shares and includes the gutter (see grid_width_bounds),
+   so it must not widen the tile past its cell. */
+.tile {
+  min-width: 0 !important;
+}
+:host(.flowdash-tile-framed) {
+  --fd-frame-surface: var(--fd-surface-card, var(--mui-palette-background-paper));
+  background-color: var(--fd-surface-card, var(--mui-palette-background-paper));
+  border: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
+  border-radius: 12px;
+  box-sizing: border-box;
+}
+:host(.fd-flush-map) {
+  overflow: hidden;
+}
+:host(.fd-flush-map.flowdash-tile-notes-float) {
+  --fd-map-controls-top: 40px;
+}
+:host(.fd-flush-map) .flowdash-tile-body {
+  padding: 0 !important;
+}
+:host(.flowdash-tile-floating) {
+  position: relative;
+}
+:host(.flowdash-tile-floating) .flowdash-tile-header {
+  background-color: var(--fd-surface-card, var(--mui-palette-background-paper));
+  border: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
+  border-radius: 8px;
+  opacity: 0;
+  pointer-events: none;
+  position: absolute !important;
+  right: 4px;
+  top: 4px;
+  transition: opacity 120ms;
+  width: auto !important;
+  z-index: 20;
+}
+:host(.flowdash-tile-stale) {
+  position: relative;
+}
+/* Behind a closed gate: neither the red of a failure nor the amber of stale. */
+:host(.flowdash-tile-skipped) {
+  outline: 1.5px dashed var(--mui-palette-text-secondary, #666);
+  outline-offset: -1.5px;
+  background-image: repeating-linear-gradient(
+    135deg, transparent 0 8px,
+    color-mix(in srgb, var(--mui-palette-text-secondary, #666) 9%, transparent) 8px 9px);
+}
+/* The room the notes floating in an untitled tile's corner take, which a compact view,
+   e.g. a KPI, keeps free beside its first line. */
+:host(.flowdash-tile-notes-float.flowdash-tile-noted) {
+  --fd-tile-corner-width: calc(6px + var(--fd-tile-notes-width, 0px));
+}
+@container (max-width: 239.98px) {
+  :host(.flowdash-tile-notes-float.flowdash-tile-noted) {
+    --fd-tile-corner-width: calc(
+      6px + var(--fd-tile-notes-narrow-width, var(--fd-tile-notes-width, 0px))
+    );
+  }
+}
+/* An untitled tile's notes sit in its top-right corner; its hover actions open left of them. */
+:host(.flowdash-tile-notes-float) .flowdash-tile-filters {
+  position: absolute !important;
+  right: 6px;
+  top: 6px;
+  width: auto !important;
+  z-index: 19;
+}
+:host(.flowdash-tile-floating.flowdash-tile-noted) .flowdash-tile-header {
+  right: calc(6px + var(--fd-tile-notes-width, 0px));
+}
+@container (max-width: 239.98px) {
+  :host(.flowdash-tile-floating.flowdash-tile-noted) .flowdash-tile-header {
+    right: calc(6px + var(--fd-tile-notes-narrow-width, var(--fd-tile-notes-width, 0px)));
+  }
+}
+/* Shown over the view's top-left corner while its result does not match its spec in the code panel. */
+.flowdash-tile-stale-mark {
+  left: 8px;
+  pointer-events: none;
+  position: absolute !important;
+  top: 8px;
+  width: auto !important;
+  z-index: 19;
+}
+:host(.flowdash-tile-floating:hover) .flowdash-tile-header,
+:host(.flowdash-tile-floating:focus-within) .flowdash-tile-header {
+  opacity: 1;
+  pointer-events: auto;
+}

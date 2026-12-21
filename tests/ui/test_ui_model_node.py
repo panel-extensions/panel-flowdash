@@ -12,7 +12,7 @@ from pydantic_ai.models.function import FunctionModel
 from panel_flowdash import FlowDash, model_node
 from panel_flowdash.ai import ModelEntry
 from panel_flowdash.model_node import CONTEXT_KEY, ModelResult, ModelService
-from tests.test_model_node import MODEL, Calls, Genes
+from tests._helpers.model_node import MODEL, Calls, Genes
 
 from .util import serve_component
 
@@ -60,14 +60,14 @@ def _generate(editor, node):
 
 @pytest.mark.parametrize("dark", [False, True], ids=["light", "dark"])
 def test_the_node_on_the_canvas_previews_its_answer_and_its_settings(page, dark):
-    import panel_material_ui as pmui
+    import panel as pn
 
     calls = Calls()
     editor, _source, node = _editor(calls, mode="wiring")
     editor.settings.node_previews = True
     _generate(editor, node)
     page.set_viewport_size({"width": 1440, "height": 900})
-    serve_component(page, pmui.Page(main=[editor], dark_theme=dark))
+    serve_component(page, pn.ui.Page(main=[editor], dark_theme=dark))
     card = page.locator(f".react-flow__node[data-id='{node}']")
     expect(card.get_by_text("Stored answer.")).to_be_visible(timeout=15000)
     card.click()

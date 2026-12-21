@@ -19,9 +19,9 @@ from panel_flowdash.audit import AUDIT_FILE
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.mcp import MCPServerConfig
 from panel_flowdash.project import PROJECT_FILE
+from tests._helpers.ui.admin import _serve as _serve_admin
+from tests._helpers.ui.shell import _serve_app
 
-from .test_ui_admin import _serve as _serve_admin
-from .test_ui_shell import _serve_app
 from .util import AGENT_RUN_TIMEOUT, DASHBOARD_LOAD_TIMEOUT
 
 pytest.importorskip("playwright")
@@ -147,7 +147,7 @@ def test_a_denied_call_shows_in_what_i_did(page):
     wait_until(lambda: not runner.state.running, page, timeout=AGENT_RUN_TIMEOUT)
     assert posted == []
     # "What I did" opens on a step that did not run, and says who denied it.
-    expect(explore.locator(".fd-step-approval.denied")).to_have_text(f"Denied by {user}")
+    expect(explore.locator(".pa-step-approval.denied")).to_have_text(f"Denied by {user}")
 
 
 def _write_log(tmp_path):

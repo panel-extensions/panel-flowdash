@@ -2,7 +2,10 @@
 requires = [
     "hatchling",
     "hatch-vcs",
-    "panel>=1.5.0",
+    # hatch_build.py compiles the component bundles against panel-material-ui's
+    # MaterialUIComponent._esm_externals; the Panel pre-release is named, so pip picks it.
+    "panel >=1.12.0rc3",
+    "panel-material-ui >=0.18.0rc8",
     "packaging",
 ]
 build-backend = "hatchling.build"
@@ -40,29 +43,47 @@ classifiers = [
 dependencies = [
     # Built-in text components render Markdown with it.
     "markdown-it-py",
+    # Queryable push-down and backend-agnostic tabular filtering.
+    "narwhals >=2.0",
+    "shapely >=2.0",
     # Selections compare and convert bounds with it.
     "numpy",
     "packaging",
     # Imported directly, as panel stops depending on it in 1.11; the
     # copy_on_write option read by transforms arrived in 1.5.
     "pandas >=1.5",
-    # 1.11.0 no longer loses a patch that resizes a component before it renders (as leaving the
-    # phone layout does) or a change to a component made while the message adding it is still
-    # being sent; 1.11.3a0 allows panel-material-ui 0.18. Naming the pre-release lets pip pick it.
-    "panel >=1.11.3a0",
+    # 1.12.0rc0 connects each child view of a ReactComponent as soon as it is built
+    # (holoviz/panel#9281, needed for DashboardCamera's bundle), redraws a Vega pane when its
+    # container resizes (holoviz/panel#9283) and keeps a change made while a worker thread holds
+    # the document from echoing back as a browser change (holoviz/panel#9282); 1.12.0rc2 serves
+    # panel-material-ui's Tabulator stylesheet instead of 404ing (holoviz/panel#9304); 1.12.0rc3
+    # mounts React roots that replace a child before paint (holoviz/panel#9314) and shows
+    # Tabulator's page counter whenever paginated (holoviz/panel#9313). Naming the pre-release
+    # lets pip pick it.
+    "panel >=1.12.0rc3",
     # RunState undo and redo and drop_artifact_versions, which the edit history builds on;
     # 0.1.0b8 shows a version's metadata["detail"] as the history row's tooltip; 0.1.0b9 has SpanView;
     # 0.1.0b13 fits the drawer on a phone screen and makes the single-model label keyboard accessible;
     # 0.1.0rc1 has AgentChat's user_placement, message_params and mentions and a resizable AgentDrawer.
     # 0.1.2 has the step_group, fold_steps and step_message hooks the chat page's AnswerChat uses.
-    "panel-agents >=0.1.3",
+    # 0.2.0rc0 adds StepList, AnswerCard, Snackbar and panel_agents.oauth; 0.2.0rc1 previews
+    # an answer's first 10 rows with a Show more toggle.
+    "panel-agents >=0.2.0rc1",
     # Page.rail and Page.header_color arrived in 0.17.0b3; Dialog actions, the dark mode
     # primary text tint, the non-modal Popup, button ARIA attributes, Fullscreen and Reveal in 0.17.0rc2;
     # 0.17.0rc3 keeps a click inside Fullscreen from taking the focus; NavigationRail with menus
     # and sections, which the rail is built on, and the floating label's reserved room arrived
-    # in 0.18.0rc0; 0.18.0rc2 renders compiled MaterialUIComponents such as StepList; 0.18.0rc3
-    # has Table, which fd's tables subclass, and the native Tabulator theme.
-    "panel-material-ui >=0.18.0rc3",
+    # in 0.18.0rc0; 0.18.0rc2 renders compiled MaterialUIComponents such as Tile; 0.18.0rc3
+    # has Table, which fd's tables subclass, and the native Tabulator theme; 0.18.0rc5 drops
+    # Table messages for actions and edits a row doesn't offer or has disabled, which fd's admin
+    # handlers rely on; 0.18.0rc7 adds NestedBreadcrumbs navigation options (menus, search,
+    # keyboard menubar, href/modified clicks, collapse ladder, compact mode), live
+    # Page.title/favicon/apple_touch_icon/leave_confirmation/breakpoint, Reveal settled
+    # scrolling, RadioBoxGroup variant="card", and CommandPalette; 0.18.0rc8 keeps a Feed's scroll
+    # position, scopes an inline Drawer and lets layouts keep their height.
+    "panel-material-ui >=0.18.0rc8",
+    # The one text editor of comments, report text and the Markdown and Notes tiles.
+    "panel-mde >=0.1.0",
     # ReactFlow.fit_view, add_nodes/add_edges, graph validation and handle `top` arrived in
     # 0.6.0b1; 0.6.0b2 shows node views that arrive after their node; 0.6.0b6 reports a
     # connection dropped onto a handle that refuses it; 0.6.0b9 keeps the selection when the
@@ -72,8 +93,8 @@ dependencies = [
     "panel-splitjs >=0.4.0",
     # TileGrid.selected, preview_band and show_breakpoint_toolbar arrived in 0.6.0b0;
     # 0.6.0b1 adds the --tile-padding variable and clears edit-only state after editing;
-    # 0.6.1 destroys a grid's Muuri instance when it is removed, so it no longer leaks its tiles.
-    "panel-tiles >=0.6.1",
+    # Compact rows use the natural width of fixed and intrinsic content.
+    "panel-tiles >=0.8.0b0",
     # Parameter.metadata, read for output port declarations, arrived in 2.3; 2.5 carries
     # failures along edges (ReactiveError, rx error_mode, bind process_failures), batches
     # cascading watchers, disposes rx expressions and drops a replaced reference's watchers.
@@ -91,20 +112,32 @@ Homepage = "https://github.com/panel-extensions/panel-flowdash"
 Source = "https://github.com/panel-extensions/panel-flowdash"
 
 [project.optional-dependencies]
+points = ["panel-deckgl>=0.1.0", "datashader-rs>=0.1.0"]
+umap = ["umap-learn>=0.5"]
+embeddings = ["model2vec>=0.5"]
+web = ["httpx>=0.27,<1", "lxml>=5", "openpyxl>=3.1.5", "defusedxml", "pyarrow>=21"]
+# Named object stores. The cloud extras include their fsspec implementation.
+object = ["fsspec>=2025.9"]
+s3 = ["s3fs>=2025.9", "botocore>=1.40"]
+gcs = ["gcsfs>=2026.12.0"]
+azure = ["adlfs>=2026.8.0"]
 # The AI agent of panel_flowdash.agent.tools, which runs on pydantic-ai.
 agent = [
-    "panel-agents[pydantic-ai]>=0.1.3",
+    "panel-agents[pydantic-ai]>=0.2.0rc1",
 ]
 # Experimental code mode: the agent writes scripts that call the dashboard tools, run in
 # Pydantic's Monty sandbox. pydantic-ai-harness pins an exact pydantic-ai-slim, so it is held
 # to one minor release until code mode leaves its experiment.
 agent-code = [
-    "panel-agents[pydantic-ai]>=0.1.3",
+    "panel-agents[pydantic-ai]>=0.2.0rc1",
     "pydantic-ai-harness[code-mode] >=0.79,<0.80",
 ]
 # Connecting the agent to Model Context Protocol (MCP) servers.
 mcp = [
-    "panel-agents[pydantic-ai]>=0.1.3",
+    # 0.2.0rc0 has panel_agents.oauth, which authenticates OAuth MCP servers with stored tokens;
+    # the floor follows the base dependency's.
+    "panel-agents[mcp,pydantic-ai]>=0.2.0rc1",
+    "mcp >=2.3,<3",
     "pydantic-ai-slim[mcp]",
 ]
 # Provider keys entered in the admin view, stored encrypted; the key can live in the OS keyring.
@@ -171,6 +204,7 @@ select = [
     "I",    # isort
     "PIE",
     "T20",
+    "TID251", # banned imports
     "RUF",
     "UP",
 ]
@@ -178,6 +212,9 @@ extend-unsafe-fixes = [
     "F401", # Unused imports
     "F841", # Unused variables
 ]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"panel_material_ui" = { msg = "Use panel.ui for Material components." }
 
 [tool.ruff.lint.pydocstyle]
 convention = "numpy"
@@ -187,6 +224,7 @@ convention = "numpy"
 "*_test.py" = ["D"]
 "examples/**" = ["D"]
 "manual_tests/**" = ["D", "T201"]
+"benchmarks/**" = ["T201"]
 "src/panel_flowdash/ui/__init__.py" = ["D104"]
 
 [tool.ruff.lint.isort]
@@ -194,7 +232,9 @@ known-first-party = ["panel_flowdash"]
 combine-as-imports = true
 
 [tool.pytest.ini_options]
-addopts = "--pyargs --doctest-ignore-import-errors --color=yes"
+# Spawned processes must be able to import tests.* even with --import-mode=importlib.
+pythonpath = ["."]
+addopts = "--pyargs --import-mode=importlib --doctest-ignore-import-errors --color=yes"
 norecursedirs = "doc .git dist build _build .ipynb_checkpoints examples"
 xfail_strict = true
 minversion = "7"
@@ -213,6 +253,16 @@ core = "sysmon"
 python_version = '3.12'
 no_implicit_optional = true
 check_untyped_defs = true
+
+[tool.hatch.build.hooks.custom]
+path = "hatch_build.py"
+
+# The compiled component bundles are not in git, so they are named here to be packaged.
+[tool.hatch.build.targets.wheel]
+artifacts = ["src/panel_flowdash/dist/**"]
+
+[tool.hatch.build.targets.sdist]
+artifacts = ["src/panel_flowdash/dist/**"]
 
 [tool.hatch.version]
 source = "vcs"

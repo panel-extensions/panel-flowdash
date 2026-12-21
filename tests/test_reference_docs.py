@@ -74,6 +74,15 @@ def test_every_builtin_section_describes_every_key(reference):
         assert not undescribed, f"{name}: keys without a description: {undescribed}"
 
 
+def test_routing_rules_document_each_key_of_the_top_level_list(reference):
+    rules = reference.builtin_sections()["store_routing"]
+    assert {key for key, _ in reference.schema_rows(rules.schema)} == {
+        "[].group",
+        "[].store",
+        "[].default",
+    }
+
+
 def test_section_schemas_list_the_keys_their_loaders_accept():
     assert _properties(ai.SCHEMA) == set(ai._TOP_KEYS)
     assert _properties(ai.SCHEMA, "properties", "providers", "additionalProperties") == set(
@@ -84,6 +93,9 @@ def test_section_schemas_list_the_keys_their_loaders_accept():
     assert set(models["properties"]["settings"]["properties"]) == set(ai.MODEL_SETTINGS)
 
     assert _properties(permissions.SCHEMA) == set(permissions.KEYS)
+    assert _properties(permissions.SCHEMA, "properties", "entra_graph") == set(
+        permissions.ENTRA_GRAPH_KEYS
+    )
     assert _properties(database.SCHEMA) == set(database._KEYS)
     rules = permissions.SCHEMA["properties"]["approval_rules"]["items"]
     assert set(rules["properties"]) == set(permissions._RULE_KEYS)

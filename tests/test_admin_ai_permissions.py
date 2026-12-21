@@ -1,21 +1,27 @@
 """Tests for the admin view's AI and Permissions sections and how the app applies them."""
 
-import getpass
+import asyncio
+import copy
 import json
 import logging
 import os
+import sys
+import weakref
 
 import panel as pn
 import pytest
 from bokeh.document import Document
+from panel.io.state import set_curdoc
 
-from panel_flowdash import ai as ai_module, project as project_module
+from panel_flowdash import ai as ai_module, util as util_module
 from panel_flowdash.admin import ADMIN_ROUTE, AISettings, PermissionsForm
 from panel_flowdash.admin.access import has_sign_in
+from panel_flowdash.admin.form import using_app
 from panel_flowdash.ai import (
     KEY_CHECKS,
     ModelEntry,
     UsageLedger,
+    _fetch_body,
     check_key,
     ledger_for,
     select_model,
@@ -39,21 +45,17 @@ from panel_flowdash.secret_store import (
     fernet_key,
     resolve_secret,
     storage_blocked,
+    valid_endpoint,
 )
+from panel_flowdash.util import watch_models
+from tests._helpers.admin import ME, _section, configured_app as _app
+
+from ._docs import LockedDoc
 
 cryptography = pytest.importorskip("cryptography")
 
-ME = getpass.getuser()
 SECRET = "sk-or-v1-this-is-the-secret-0123456789"
 ENV_SECRET = "sk-env-another-secret-abcdefgh"
-
-
-@pytest.fixture
-def sections(monkeypatch):
-    """Give each test its own copy of the section registry, with the built-in sections."""
-    monkeypatch.setattr(project_module, "_SECTIONS", dict(project_module._SECTIONS))
-    monkeypatch.setattr(project_module, "_entry_points_loaded", True)
-    return project_module._SECTIONS
 
 
 @pytest.fixture(autouse=True)
@@ -67,23 +69,6 @@ def secret_key(monkeypatch, tmp_path):
     KEY_CHECKS.clear()
     yield
     KEY_CHECKS.clear()
-
-
-def _app(tmp_path, text="", **params):
-    (tmp_path / PROJECT_FILE).write_text(f"general:\n  admins: [{ME}]\n{text}")
-    params.setdefault("auth_config", AuthConfig())
-    return FlowDashApp(
-        registry={},
-        project_dir=tmp_path,
-        store=params.pop("store", MemoryAssetStore()),
-        notifications=False,
-        include_builtin_components=False,
-        **params,
-    )
-
-
-def _section(app, name):
-    return app._admin_view(f"{ADMIN_ROUTE}/{name}").view(name)
 
 
 def _document_text(viewable) -> str:
@@ -131,6 +116,62 @@ class TestSecrets:
         monkeypatch.delenv("MY_KEY")
         assert "MY_KEY" in describe_secret("${MY_KEY}").error
 
+    @pytest.mark.parametrize(
+        "setting",
+        [
+            "api_key: ${OTHER_KEY}",
+            "base_url: https://example.org/v1?x=1",
+            "base_url: http://169.254.169.254/latest/meta-data/",
+            "base_url: https://user@example.com/",
+        ],
+    )
+    def test_provider_rejects_unscoped_keys_and_invalid_urls(self, sections, setting):
+        with pytest.raises(ProjectError):
+            parse_project(f"ai:\n  providers:\n    openai:\n      {setting}\n")
+
+    def test_a_cloud_provider_url_sends_its_key_over_https(self, sections, monkeypatch):
+        monkeypatch.setenv("FLOWDASH_ALLOW_PRIVATE_ENDPOINTS", "127.0.0.1 10.0.0.0/8")
+        with pytest.raises(ProjectError, match="https"):
+            parse_project(
+                "ai:\n  providers:\n    openai:\n      base_url: http://gateway.example/v1\n"
+            )
+        config = {"providers": {"openrouter": {"base_url": "http://8.8.8.8/v1"}}}
+        with pytest.raises(SecretError, match="https"):
+            ai_module.model_object(ModelEntry("openrouter:test"), config)
+        for url in (
+            "https://gateway.example/v1",
+            "http://localhost:4000/v1",
+            "http://10.0.0.5/v1",
+        ):
+            parse_project(f"ai:\n  providers:\n    openai:\n      base_url: {url}\n")
+        parse_project("ai:\n  providers:\n    ollama:\n      base_url: http://gpu.example:11434\n")
+
+    def test_a_plain_http_provider_url_fails_before_pydantic_ai_is_needed(self, monkeypatch):
+        monkeypatch.setitem(sys.modules, "pydantic_ai", None)
+        monkeypatch.setitem(sys.modules, "pydantic_ai.models", None)
+        config = {"providers": {"openrouter": {"base_url": "http://8.8.8.8/v1"}}}
+        with pytest.raises(SecretError, match="https"):
+            ai_module.model_object(ModelEntry("openrouter:test"), config)
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "http://[fd00:ec2::254]",
+            "http://100.100.100.200",
+            "https://example.org/\x00",
+            "https://example.org/\x7f",
+        ],
+    )
+    def test_endpoint_rejects_metadata_and_controls(self, url):
+        assert not valid_endpoint(url)
+
+    def test_missing_configured_key_never_uses_default(self, monkeypatch):
+        pytest.importorskip("pydantic_ai")
+        monkeypatch.delenv("FLOWDASH_AI_MISSING", raising=False)
+        config = {"providers": {"openai": {"api_key": "${FLOWDASH_AI_MISSING}"}}}
+        with pytest.raises(SecretError):
+            ai_module.model_object(ModelEntry("openai:test"), config)
+
     def test_the_project_file_refuses_a_key_written_in_it(self, sections, tmp_path):
         text = "ai:\n  providers:\n    openai:\n      api_key: sk-plain-text\n"
         with pytest.raises(ProjectError) as info:
@@ -141,6 +182,26 @@ class TestSecrets:
 
 
 class TestKeysNeverReachTheBrowserOrTheFile:
+    def test_web_settings_only_show_key_presence(self, sections, tmp_path, monkeypatch):
+        monkeypatch.setenv("BRAVE_SEARCH_API_KEY", SECRET)
+        app = _app(tmp_path)
+        view = _section(app, "ai")
+        assert view._web_provider.value == "off"
+        view._web_provider.value = "brave"
+        view._web_limit.value = 12
+        view._web_allow.value = "example.org, example.com"
+        view._web_deny.value = "private.example.org"
+        view._save_web(None)
+        assert view.ai()["web_tables"] == {
+            "provider": "brave",
+            "monthly_limit": 12,
+            "allow": ["example.org", "example.com"],
+            "deny": ["private.example.org"],
+        }
+        assert "brave: set" in view._web_usage.object
+        assert SECRET not in _document_text(app._admin_view(f"{ADMIN_ROUTE}/ai"))
+        assert SECRET not in (tmp_path / PROJECT_FILE).read_text()
+
     def test_a_stored_key_is_encrypted_in_the_file_and_never_sent(
         self, sections, tmp_path, caplog
     ):
@@ -168,6 +229,7 @@ class TestKeysNeverReachTheBrowserOrTheFile:
     def test_a_key_from_the_environment_is_written_as_a_reference(
         self, sections, tmp_path, monkeypatch
     ):
+        monkeypatch.setenv("FLOWDASH_AI_ENV_VARS", "TEAM_OPENAI_KEY")
         monkeypatch.setenv("TEAM_OPENAI_KEY", ENV_SECRET)
         app = _app(tmp_path, "ai:\n  models:\n    - id: openai:gpt-6\n")
         view = _section(app, "ai")
@@ -196,6 +258,33 @@ class TestKeysNeverReachTheBrowserOrTheFile:
         assert model is not None and model.model_name == "gpt-6"
         assert SECRET not in os.environ.values()
 
+    async def test_key_check_uses_the_url_being_typed(self, sections, tmp_path, monkeypatch):
+        async def check(name, key, url):
+            assert url == "http://localhost:11331"
+            return ai_module.KeyCheck(True, "Reachable.")
+
+        monkeypatch.setattr("panel_flowdash.admin.ai.check_key", check)
+        view = _section(_app(tmp_path), "ai")
+        view.open_key_dialog("ollama")
+        view._base_url._process_events({"value_input": "http://localhost:11331"})
+        assert (await view.test_typed()).ok
+
+    async def test_provider_requests_decline_redirects(self, monkeypatch):
+        from types import SimpleNamespace
+
+        from tornado.httpclient import AsyncHTTPClient
+
+        redirects = []
+
+        async def fetch(self, url, **kwargs):
+            redirects.append(kwargs.get("follow_redirects", True))
+            return SimpleNamespace(code=302, reason="Found", body=b"")
+
+        monkeypatch.setattr(AsyncHTTPClient, "fetch", fetch)
+        assert not (await check_key("openai", SECRET)).ok
+        await ai_module.list_models("openai", SECRET, fetch=_fetch_body)
+        assert redirects == [False, False]
+
     async def test_a_rejected_key_says_so_without_the_key(self):
         seen = {}
 
@@ -209,6 +298,106 @@ class TestKeysNeverReachTheBrowserOrTheFile:
 
 
 class TestModels:
+    def test_zero_limit_shows_a_full_spend_bar(self, sections, tmp_path):
+        app = _app(tmp_path, "ai:\n  models: [{id: openai:a, monthly_limit: 0}]\n")
+        (row,) = _section(app, "ai")._table.object
+        assert row["spend"]["bar"]["share"] == 1
+
+    def test_models_withdrawn_only_from_explore(self, sections, tmp_path, monkeypatch):
+        pytest.importorskip("pydantic_ai")
+        from panel_agents import ModelChoice
+        from panel_agents.adapters.pydantic_ai import AgentRunner
+
+        monkeypatch.setattr(AgentRunner, "unavailable_reason", lambda self, target: None)
+        app = _app(tmp_path, "ai:\n  models: [{id: openai:a}, {id: openai:b}]\n")
+        session = app._agent_session
+        session.set_models(
+            [ModelChoice("openai:a")], "openai:a", [], list(session.entries.values())
+        )
+        assert session.plan_request("openai:a", surface="explore")[0] is None
+        assert session.plan_request("openai:a")[0] == "openai:a"
+
+    def test_refresh_preserves_a_code_only_agent(self, sections, tmp_path):
+        pytest.importorskip("pydantic_ai")
+        from pydantic_ai.models.test import TestModel
+
+        from panel_flowdash.agent.assistant import create_agent
+
+        app = _app(tmp_path, agent=create_agent(TestModel()))
+        session = app._agent_session
+        target = session.runner.agent.model
+        before = session.plan_request(target)
+        assert before[0] is not None
+        app._refresh_models()
+        assert session.plan_request(target) == before
+
+    async def test_destroy_stops_runners_and_checks(self, sections, tmp_path):
+        pytest.importorskip("pydantic_ai")
+        from panel_agents import events
+        from pydantic_ai.exceptions import ApprovalRequired
+        from pydantic_ai.toolsets import FunctionToolset
+
+        from panel_flowdash.agent.assistant import create_agent
+        from tests._helpers.agent import scripted
+
+        active = []
+        paused = asyncio.Event()
+
+        class Tools(FunctionToolset):
+            async def __aenter__(self):
+                active.append(self)
+                return await super().__aenter__()
+
+            async def __aexit__(self, *args):
+                active.remove(self)
+                return await super().__aexit__(*args)
+
+        def publish():
+            raise ApprovalRequired()
+
+        agent = create_agent(scripted(("publish", {})), toolsets=[Tools([publish])])
+        doc = Document()
+        with set_curdoc(doc):
+            app = _app(tmp_path, agent=agent)
+        session = app._agent_session
+        runner = session.runner
+
+        def on_event(event):
+            if isinstance(event, events.ApprovalRequested):
+                paused.set()
+
+        runner.state.subscribe(on_event)
+        pending = asyncio.get_running_loop().create_future()
+        session._checks.add(pending)
+        run = asyncio.create_task(runner.run("Publish"))
+        try:
+            await asyncio.wait_for(paused.wait(), timeout=5)
+            assert active and not run.done()
+        finally:
+            for callback in list(doc.session_destroyed_callbacks):
+                callback(None)
+        await asyncio.wait_for(run, timeout=5)
+        assert pending.cancelled()
+        assert not active
+        assert [run.status for run in runner.state.runs.values()] == ["cancelled"]
+
+    def test_destroy_continues_after_cleanup_errors(self, sections, tmp_path, monkeypatch):
+        pytest.importorskip("pydantic_ai")
+        from pydantic_ai.models.test import TestModel
+
+        from panel_flowdash.agent.assistant import create_agent
+
+        session = _app(tmp_path, agent=create_agent(TestModel()))._agent_session
+        stopped = []
+
+        def fail():
+            raise RuntimeError("already closed")
+
+        monkeypatch.setattr(session.runner, "close", fail)
+        session._audit_stops.extend([fail, lambda: stopped.append(True)])
+        session._destroy(None)
+        assert stopped
+
     def test_code_models_come_first_and_the_file_adds_limits_and_models(self, sections, tmp_path):
         text = (
             "ai:\n  default: anthropic:claude-haiku\n  models:\n"
@@ -295,6 +484,362 @@ class TestModels:
         view = _section(_app(tmp_path), "ai")
         assert await view.suggest_models() == []
         assert "Set a provider's key" in view._model_id.helper_text
+
+    def test_a_model_added_without_touching_offered_to_is_offered_everywhere(
+        self, sections, tmp_path
+    ):
+        view = _section(_app(tmp_path), "ai")
+        view.open_model(None)
+        assert view._offered.value == ["assistant", "explore"]
+        assert not view._offered_note.visible
+        view._model_id.value = "openai:gpt-6.2-sol"
+        view._label.value = "Sol"
+        assert view.save_model()
+        (model,) = load_project(tmp_path / PROJECT_FILE).get("ai")["models"]
+        assert model == {"id": "openai:gpt-6.2-sol", "label": "Sol"}
+
+    def test_a_model_offered_to_no_one_says_it_is_hidden(self, sections, tmp_path):
+        text = "ai:\n  models:\n    - id: openai:a\n    - id: openai:b\n      offered_to: []\n"
+        view = _section(_app(tmp_path, text), "ai")
+        rows = {row["id"]: row for row in view._table.object}
+        assert rows["openai:b"]["status"]["label"] == "Hidden: offered to no one"
+        assert rows["openai:b"]["offered"] == "No one"
+        assert rows["openai:a"]["status"]["label"] != "Hidden: offered to no one"
+        view.open_model("openai:b")
+        assert view._offered.value == [] and view._offered_note.visible
+        view._offered.value = ["explore"]
+        assert not view._offered_note.visible
+
+    def test_only_a_model_offered_to_the_assistant_can_be_the_default(self, sections, tmp_path):
+        text = (
+            "ai:\n  models:\n    - id: openai:a\n    - id: openai:b\n      offered_to: [explore]\n"
+        )
+        app = _app(tmp_path, text)
+        view = _section(app, "ai")
+        rows = {row["id"]: row for row in view._table.object}
+        assert rows["openai:b"]["default"]["disabled"]
+        assert "Offer openai:b to Ask" in rows["openai:b"]["default"]["title"]
+        assert not rows["openai:a"]["default"]["disabled"]
+        assert not view.set_default("openai:b")
+        assert "Offer openai\\:b to Ask" in view._alert.object
+        assert "default" not in load_project(tmp_path / PROJECT_FILE).get("ai")
+        assert view.set_default("openai:a")
+
+    def test_a_default_the_assistant_is_not_offered_is_passed_over(self, sections, tmp_path):
+        text = (
+            "ai:\n  default: openai:b\n  models:\n    - id: openai:a\n"
+            "    - id: openai:b\n      offered_to: []\n"
+        )
+        app = _app(tmp_path, text)
+        assert app._model_entries(app._project_section("ai"))[1] == "openai:a"
+        rows = {row["id"]: row for row in _section(app, "ai")._table.object}
+        assert rows["openai:a"]["default"]["icon"] == "radio_button_checked"
+
+    def test_the_drawer_keeps_the_default_offered_to_the_assistant(self, sections, tmp_path):
+        text = "ai:\n  default: openai:b\n  models:\n    - id: openai:a\n    - id: openai:b\n"
+        view = _section(_app(tmp_path, text), "ai")
+        view.open_model("openai:b")
+        view._offered.value = ["explore"]
+        assert not view.save_model()
+        assert "is the default model" in view._drawer_alert.object
+        assert "offered_to" not in load_project(tmp_path / PROJECT_FILE).get("ai")["models"][1]
+        view.open_model("openai:a")
+        view._offered.value = ["explore"]
+        assert view.save_model()
+
+    def test_open_sessions_offer_a_saved_model_without_a_reload(
+        self, sections, tmp_path, monkeypatch
+    ):
+        pytest.importorskip("pydantic_ai")
+        from panel_agents.adapters.pydantic_ai import AgentRunner
+
+        monkeypatch.setattr(util_module, "_MODEL_SESSIONS", weakref.WeakKeyDictionary())
+        # Every model can be picked, without a provider key.
+        monkeypatch.setattr(AgentRunner, "unavailable_reason", lambda self, target: None)
+        text = "ai:\n  models:\n    - id: openai:a\n    - id: openai:b\n      offered_to: [assistant]\n"
+        app = _app(tmp_path, text, home="explore")
+        other = _app(tmp_path, text, home="explore")
+        session = app._agent_session
+        docs = [Document(), Document()]
+        for doc, each in zip(docs, (app, other), strict=True):
+            watch_models(doc, tmp_path / PROJECT_FILE, each._refresh_models)
+        chat, feed = session.drawer.chat, app._editor.explore_feed
+        assert [c.id for c in chat.model_picker.choices] == ["openai:a", "openai:b"]
+        assert [c.id for c in feed.chat.model_picker.choices] == ["openai:a"]
+        chat.model_id = "openai:b"
+        app._home_content("/")
+        landing = app._home_page.ask
+        assert [c.id for c in landing.picker.choices] == ["openai:a"]
+        view = _section(app, "ai")
+        view.open_model(None)
+        view._model_id.value = "openai:c"
+        view._label.value = "Sea"
+        assert view.save_model()
+        for picker in (chat.model_picker, other._agent_session.drawer.chat.model_picker):
+            assert [(c.id, c.name) for c in picker.choices] == [
+                ("openai:a", "openai:a"),
+                ("openai:b", "openai:b"),
+                ("openai:c", "Sea"),
+            ]
+        assert chat.model_id == "openai:b"
+        assert [c.id for c in feed.chat.model_picker.choices] == ["openai:a", "openai:c"]
+        assert "openai:c" in session.entries
+        assert [c.id for c in landing.picker.choices] == ["openai:a", "openai:c"]
+        assert session.plan_request("openai:c")[0] == "openai:c"
+
+    async def test_a_save_reaches_the_open_sessions_on_the_same_project_file_only(
+        self, sections, tmp_path, monkeypatch
+    ):
+        pytest.importorskip("pydantic_ai")
+        from panel_agents.adapters.pydantic_ai import AgentRunner
+
+        monkeypatch.setattr(util_module, "_MODEL_SESSIONS", weakref.WeakKeyDictionary())
+        monkeypatch.setattr(AgentRunner, "unavailable_reason", lambda self, target: None)
+        text = "ai:\n  models:\n    - id: openai:a\n    - id: openai:b\n"
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        sessions = {}
+        for name, directory in (("mine", tmp_path), ("same", tmp_path), ("other", elsewhere)):
+            doc = LockedDoc()
+            with set_curdoc(doc):
+                sessions[name] = (doc, _app(directory, text))
+        assert set(util_module._MODEL_SESSIONS) == {doc for doc, _ in sessions.values()}
+        # The admin saves from a session of their own, outside the served ones here.
+        view = _section(_app(tmp_path, text), "ai")
+        view.open_model(None)
+        view._model_id.value = "openai:c"
+        assert view.save_model()
+        await asyncio.sleep(0)
+
+        def picked(name):
+            chat = sessions[name][1]._agent_session.drawer.chat
+            return [c.id for c in chat.model_picker.choices]
+
+        assert picked("mine") == picked("same") == ["openai:a", "openai:b", "openai:c"]
+        assert picked("other") == ["openai:a", "openai:b"]
+        doc, _ = sessions["same"]
+        doc.end()
+        assert doc not in util_module._MODEL_SESSIONS
+
+    def test_a_saved_model_limited_to_a_group_stays_out_of_other_peoples_pickers(
+        self, sections, tmp_path, monkeypatch
+    ):
+        pytest.importorskip("pydantic_ai")
+        from panel_agents.adapters.pydantic_ai import AgentRunner
+
+        monkeypatch.setattr(util_module, "_MODEL_SESSIONS", weakref.WeakKeyDictionary())
+        monkeypatch.setattr(AgentRunner, "unavailable_reason", lambda self, target: None)
+        text = "ai:\n  models:\n    - id: openai:a\n    - id: openai:b\n"
+        from panel_flowdash.app import resolve_identity
+
+        apps, docs = {}, {ME: Document(), "bo": Document()}
+        for user, groups in ((ME, {"analysts"}), ("bo", set())):
+            monkeypatch.setattr(
+                "panel_flowdash.app.resolve_identity",
+                lambda config, user=user, groups=groups: Identity(
+                    user=user, groups=frozenset(groups)
+                ),
+            )
+            apps[user] = _app(tmp_path, text)
+            watch_models(docs[user], tmp_path / PROJECT_FILE, apps[user]._refresh_models)
+        monkeypatch.setattr("panel_flowdash.app.resolve_identity", resolve_identity)
+        view = _section(_app(tmp_path, text), "ai")
+        view.open_model(None)
+        view._model_id.value = "openai:c"
+        view._groups.param.update(options=["analysts"], value=["analysts"])
+        assert view.save_model()
+        for user, offered in (
+            (ME, ["openai:a", "openai:b", "openai:c"]),
+            ("bo", ["openai:a", "openai:b"]),
+        ):
+            chat = apps[user]._agent_session.drawer.chat
+            assert [c.id for c in chat.model_picker.choices] == offered
+        assert apps["bo"]._agent_session.plan_request("openai:c")[0] is None
+
+    def test_an_open_session_left_with_no_model_refuses_requests(
+        self, sections, tmp_path, monkeypatch
+    ):
+        pytest.importorskip("pydantic_ai")
+        from panel_agents.adapters.pydantic_ai import AgentRunner
+
+        monkeypatch.setattr(util_module, "_MODEL_SESSIONS", weakref.WeakKeyDictionary())
+        monkeypatch.setattr(AgentRunner, "unavailable_reason", lambda self, target: None)
+        text = "ai:\n  models:\n    - id: openai:a\n    - id: openai:b\n"
+        app, doc = _app(tmp_path, text), Document()
+        watch_models(doc, tmp_path / PROJECT_FILE, app._refresh_models)
+        session = app._agent_session
+        chat = session.drawer.chat
+        chat.model_id = "openai:b"
+        assert session.plan_request("openai:b")[0] == "openai:b"
+        view = _section(app, "ai")
+        for model_id in ("openai:a", "openai:b"):
+            view.open_model(model_id)
+            view._groups.param.update(options=["nobody"], value=["nobody"])
+            assert view.save_model()
+        assert chat.model_picker.choices == []
+        assert session.plan_request("openai:b") == (
+            None,
+            {},
+            "No model is offered to you any more.",
+        )
+        view.open_model("openai:a")
+        view._groups.value = []
+        assert view.save_model()
+        assert [c.id for c in chat.model_picker.choices] == ["openai:a"]
+        assert session.plan_request("openai:a")[0] == "openai:a"
+        assert session.plan_request("openai:b")[0] is None
+
+    def _edited_model_app(
+        self, tmp_path, monkeypatch, models="    - id: openai:a\n    - id: openai:b\n", **params
+    ):
+        """Return an app on *models*, openai:a and openai:b, keyed by ``$FD_KEY_OLD``, and its watched doc."""
+        pytest.importorskip("pydantic_ai")
+        from panel_agents.adapters.pydantic_ai import AgentRunner
+
+        monkeypatch.setattr(util_module, "_MODEL_SESSIONS", weakref.WeakKeyDictionary())
+        monkeypatch.setattr(AgentRunner, "unavailable_reason", lambda self, target: None)
+        monkeypatch.setenv("FLOWDASH_AI_ENV_VARS", "FD_KEY_OLD,FD_KEY_NEW")
+        monkeypatch.setenv("FD_KEY_OLD", "sk-old")
+        monkeypatch.setenv("FD_KEY_NEW", "sk-new")
+        from pydantic_ai.models.function import FunctionModel
+
+        async def stream(messages, info):
+            yield "ok"
+
+        def keyed_model(entry, ai):
+            # Like the provider's model, made with the key the file names; no client package needed.
+            model = FunctionModel(stream_function=stream, model_name=entry.id)
+            model.api_key = resolve_secret(ai_module.provider_config(ai, "openai")["api_key"])
+            return model
+
+        monkeypatch.setattr(ai_module, "model_object", keyed_model)
+        text = (
+            f"ai:\n  models:\n{models}"
+            "  providers:\n    openai:\n      api_key: '${FD_KEY_OLD}'\n"
+        )
+        app, doc = _app(tmp_path, text, **params), Document()
+        watch_models(doc, tmp_path / PROJECT_FILE, app._refresh_models)
+        monkeypatch.setattr(app, "_notify", lambda *_a, **_kw: None)
+        return app, doc
+
+    @staticmethod
+    def _replace_key(app, variable):
+        view = _section(app, "ai")
+        view.open_key_dialog("openai")
+        view._use_env.value = True
+        view._env_name.value = variable
+        assert view.save_key()
+
+    async def test_an_edited_key_reaches_an_open_session_on_its_next_request(
+        self, sections, tmp_path, monkeypatch
+    ):
+        pytest.importorskip("pydantic_ai")
+        from pydantic_ai.models.function import FunctionModel
+
+        from panel_flowdash.agent.assistant import create_agent
+
+        built = []
+
+        async def stream(messages, info):
+            yield "ok"
+
+        def factory(target, choice):
+            built.append((choice.id, target.api_key))
+            return create_agent(FunctionModel(stream_function=stream))
+
+        app, _doc = self._edited_model_app(
+            tmp_path, monkeypatch, agent_factory=factory, explore_agent_factory=factory
+        )
+        session = app._agent_session
+        runner = session.runner
+        session.drawer.chat.model_id = "openai:b"
+        await runner.run("Hi")
+        assert built[-1] == ("openai:b", "sk-old")
+        self._replace_key(app, "FD_KEY_NEW")
+        for each in session.runners:
+            assert each.model.api_key == "sk-new"
+        await runner.run("Again")
+        assert built[-1] == ("openai:b", "sk-new")
+        assert session.drawer.chat.model_id == "openai:b"
+        await session.explore_runner.run("Explore")
+        assert built[-1] == ("openai:a", "sk-new")
+        # A save that leaves a model's key as it was keeps its agent.
+        count = len(built)
+        view = _section(app, "ai")
+        view.open_model("openai:b")
+        view._label.value = "Bee"
+        assert view.save_model()
+        await runner.run("Once more")
+        assert len(built) == count
+
+    def test_an_edited_key_reaches_a_runner_on_its_agent_s_own_model(
+        self, sections, tmp_path, monkeypatch
+    ):
+        app, _doc = self._edited_model_app(tmp_path, monkeypatch)
+        session = app._agent_session
+        runner = session.explore_runner
+        runner.model = None
+        assert session.model_id(session.running_model("explore", runner.agent)) == "openai:a"
+        self._replace_key(app, "FD_KEY_NEW")
+        assert runner.model.api_key == "sk-new"
+
+    def test_an_edited_label_shows_in_the_open_session_s_picker(
+        self, sections, tmp_path, monkeypatch
+    ):
+        app, _doc = self._edited_model_app(tmp_path, monkeypatch)
+        chat = app._agent_session.drawer.chat
+        chat.model_id = "openai:b"
+        view = _section(app, "ai")
+        view.open_model("openai:b")
+        view._label.value = "Bee"
+        assert view.save_model()
+        assert [(c.id, c.name) for c in chat.model_picker.choices] == [
+            ("openai:a", "openai:a"),
+            ("openai:b", "Bee"),
+        ]
+        assert chat.model_id == "openai:b"
+
+    async def test_a_removed_model_is_still_refused_after_an_edit(
+        self, sections, tmp_path, monkeypatch
+    ):
+        app, _doc = self._edited_model_app(tmp_path, monkeypatch)
+        session = app._agent_session
+        session.drawer.chat.model_id = "openai:b"
+        view = _section(app, "ai")
+        assert view.remove_model("openai:b")
+        self._replace_key(app, "FD_KEY_NEW")
+        assert [c.id for c in session.drawer.chat.model_picker.choices] == ["openai:a"]
+        model_id, _kwargs, note = session.plan_request("openai:b")
+        assert model_id is None and "no longer offered" in note
+        assert session.runner.model.api_key == "sk-new"
+        assert session.plan_request(session.runner.model)[0] == "openai:a"
+
+    def test_refresh_refuses_the_last_withdrawn_model(self, sections, tmp_path, monkeypatch):
+        app, _doc = self._edited_model_app(tmp_path, monkeypatch)
+        session = app._agent_session
+        assert session.plan_request("openai:a")[0] == "openai:a"
+        (tmp_path / PROJECT_FILE).write_text("ai: {models: []}\n")
+        app._refresh_models()
+        assert session.plan_request("openai:a")[0] is None
+
+    def test_a_fallback_no_longer_offered_runs_with_its_edited_key(
+        self, sections, tmp_path, monkeypatch
+    ):
+        models = (
+            "    - id: openai:a\n      monthly_limit: 5\n      fallback: openai:b\n"
+            "    - id: openai:b\n"
+        )
+        app, _doc = self._edited_model_app(tmp_path, monkeypatch, models=models)
+        session = app._agent_session
+        view = _section(app, "ai")
+        view.open_model("openai:b")
+        view._groups.param.update(options=["nobody"], value=["nobody"])
+        assert view.save_model()
+        self._replace_key(app, "FD_KEY_NEW")
+        ledger_for(tmp_path).add("openai:a", 5.0)
+        model_id, kwargs, _note = session.plan_request("openai:a")
+        assert model_id == "openai:b"
+        assert kwargs["model"].api_key == "sk-new"
 
     def test_removing_a_model_drops_the_fallbacks_to_it(self, sections, tmp_path):
         text = "ai:\n  models:\n    - id: openai:a\n      fallback: openai:b\n    - id: openai:b\n"
@@ -498,6 +1043,43 @@ class TestPersonLimit:
 
 
 class TestPermissions:
+    def test_a_group_is_added_with_the_button_beside_its_field(self, sections, tmp_path):
+        form = _section(_app(tmp_path), "permissions")
+        chosen = form._widgets["admin_groups"]
+        (field,) = chosen._flowdash_parts
+        button = next(
+            obj
+            for obj in chosen._flowdash_layout.select(pn.ui.IconButton)
+            if "flowdash-names-add" in obj.css_classes
+        )
+        assert field.placeholder == "Add a group" and button.disabled
+        field._process_events({"value_input": "  ops "})
+        assert not button.disabled
+        button.clicks += 1
+        assert chosen.value == ["ops"] and field.value_input == "" and button.disabled
+        field._process_events({"value_input": "ops"})
+        field.param.trigger("enter_pressed")
+        assert chosen.value == ["ops"]
+        form.editable = False
+        field._process_events({"value_input": "eng"})
+        assert button.disabled
+
+    def test_a_new_group_is_offered_to_everyone_without_being_given_to_anyone(
+        self, sections, tmp_path
+    ):
+        form = _section(_app(tmp_path), "permissions")
+        form.add_person("dana")
+        assert form._add_group.disabled
+        form._new_group._process_events({"value_input": " analysts "})
+        assert not form._add_group.disabled
+        form._add_group.clicks += 1
+        assert form._new_group.value_input == "" and form._add_group.disabled
+        row = next(row for row in form._people.object if row["id"] == "dana")
+        assert "analysts" in row["groups"]["options"] and row["groups"]["value"] == []
+        assert "people" not in form.changes()
+        form._on_person_edit("dana", "groups", ["analysts"])
+        assert form.changes()["people"] == {"dana": {"groups": ["analysts"]}}
+
     def test_saved_permissions_apply_to_new_sessions(self, sections, tmp_path, monkeypatch):
         store = MemoryAssetStore()
         app = _app(tmp_path, store=store)
@@ -593,6 +1175,37 @@ class TestPermissions:
         )
         assert locked().admin_groups == frozenset({"code"})
 
+    def test_a_read_only_form_ignores_changes_sent_from_the_browser(self, sections, tmp_path):
+        text = (
+            "permissions:\n"
+            "  people:\n    bo:\n      groups: [ops]\n"
+            "  sensitive_components: [Sources/*]\n"
+            "  approval_rules:\n    - tool: run_sql\n"
+        )
+        app = _app(tmp_path, text)
+        with using_app(app):
+            form = PermissionsForm(load_project(tmp_path / PROJECT_FILE), editable=False)
+        before = copy.deepcopy(form._extra)
+        (rule,) = [row["id"] for row in form._rules.object if row["id"].startswith("file-")]
+
+        form._people._handle_msg({"type": "action", "row": "bo", "action": "remove"})
+        form._people._handle_msg({"type": "edit", "row": "bo", "key": "groups", "value": []})
+        form._people._handle_msg({"type": "edit", "row": "bo", "key": "assistant", "value": False})
+        form._sensitive._handle_msg({"type": "action", "row": "Sources/*", "action": "remove"})
+        form._rules._handle_msg({"type": "edit", "row": rule, "key": "on", "value": False})
+        form._rules._handle_msg({"type": "action", "row": rule, "action": "remove"})
+
+        assert form._extra == before and not form.dirty
+
+    def test_the_assistant_switch_ignores_the_browser_when_code_decides(self, sections, tmp_path):
+        text = "permissions:\n  people:\n    bo:\n      groups: [ops]\n"
+        form = _section(_app(tmp_path, text, agent_authorize=lambda identity: True), "permissions")
+
+        form._people._handle_msg({"type": "edit", "row": "bo", "key": "assistant", "value": False})
+        assert not form.dirty
+        form._people._handle_msg({"type": "edit", "row": "bo", "key": "groups", "value": []})
+        assert form.dirty
+
     def test_a_rule_without_a_tool_is_refused(self, sections, tmp_path):
         form = _section(_app(tmp_path), "permissions")
         assert not form.add_rule(" ", "")
@@ -606,6 +1219,111 @@ class TestFailClosed:
     @pytest.fixture(autouse=True)
     def fresh(self, monkeypatch):
         monkeypatch.setattr("panel_flowdash.permissions._LAST_GOOD", {})
+
+    def test_missing_permissions_keep_last_good_or_fail_closed(self, sections, tmp_path):
+        path = tmp_path / PROJECT_FILE
+        path.write_text("permissions:\n  default_allow: false\n")
+        assert not project_permissions(path)["default_allow"]
+        path.unlink()
+        assert not project_permissions(path)["default_allow"]
+        with pytest.raises(PermissionsUnavailable):
+            project_permissions(path, strict=True)
+
+    def test_schedules_recheck_workspace_membership(self, sections, tmp_path):
+        path = tmp_path / PROJECT_FILE
+        path.write_text("users:\n  access: invited\n")
+        app = FlowDashApp._without_session(
+            {}, project=path, project_dir=tmp_path, store=MemoryAssetStore()
+        )
+        ctx = app._schedule_context(follow_settings=True)
+        directory = app._user_directory(create=True)
+        user = "ada@example.com"
+        directory.add_member(user)
+        directory.set_groups(user, ["editors"])
+        assert ctx.workspace_groups(user) == {"editors"}
+        directory.revoke(user)
+        assert ctx.workspace_groups(user) is None
+
+    def test_schedules_recognize_admins_outside_the_directory(
+        self, sections, tmp_path, monkeypatch
+    ):
+        path = tmp_path / PROJECT_FILE
+        path.write_text(
+            "general: {admins: [auth:admin@example.com]}\nusers: {access: invited}\n"
+            "permissions: {admin_groups: [ops], people: {alice: {groups: [ops]}}}\n"
+        )
+        monkeypatch.setenv("FLOWDASH_ADMINS", "bob")
+        app = FlowDashApp._without_session(
+            {}, project=path, project_dir=tmp_path, store=MemoryAssetStore()
+        )
+        ctx = app._schedule_context(follow_settings=True)
+        assert ctx.workspace_groups("admin@example.com") == set()
+        assert ctx.workspace_groups("bob") == set()
+        assert ctx.workspace_groups("alice") == {"ops"}
+        assert ctx.workspace_groups("guest@example.com") is None
+
+    def test_local_schedules_allow_anonymous(self, sections, tmp_path):
+        app = _app(
+            tmp_path, auth_config=AuthConfig(user_groups={"anonymous": frozenset({"local"})})
+        )
+        with pn.config.set(oauth_provider=None, basic_auth=None):
+            assert app._schedule_context().workspace_groups("anonymous") == {"local"}
+
+    @pytest.mark.parametrize("provider", [None, "github"])
+    def test_schedules_refuse_removed_logins(self, sections, tmp_path, provider):
+        path = tmp_path / PROJECT_FILE
+        path.write_text("users: {access: signed_in}\n")
+        app = FlowDashApp._without_session(
+            {}, project=path, project_dir=tmp_path, store=MemoryAssetStore()
+        )
+        directory = app._user_directory(create=True)
+        email = "ada@example.com"
+        directory.add_member(email)
+        directory.see(email, provider="github", login="octo")
+        directory.revoke(email)
+        assert directory.remove(email)
+        with pn.config.set(oauth_provider=provider):
+            assert app._schedule_context().workspace_groups("octo") is None
+
+    def test_permissions_apply_to_schedules_and_refresh(self, sections, tmp_path):
+        path = tmp_path / PROJECT_FILE
+        path.write_text("permissions:\n  default_allow: false\n")
+        app = FlowDashApp._without_session(
+            {}, project=path, project_dir=tmp_path, store=MemoryAssetStore()
+        )
+        ctx = app._schedule_context(follow_settings=True)
+        assert not ctx.allow_by_default()
+        path.write_text("permissions:\n  default_allow: true\n")
+        ctx.refresh()
+        assert ctx.allow_by_default()
+        path.unlink()
+        with pytest.raises(PermissionsUnavailable):
+            ctx.refresh()
+
+    def test_named_basic_auth_watches_admin_group_changes(self, sections, tmp_path, monkeypatch):
+        app = _app(tmp_path)
+        app._identity = Identity(user="alice", oauth_user="alice")
+        doc = LockedDoc()
+        monkeypatch.setattr(pn.state, "add_periodic_callback", lambda *a, **kw: None)
+        with pn.config.set(oauth_provider=None, basic_auth={"alice": "pw"}), set_curdoc(doc):
+            app._watch_access()
+            assert app._access_watched and app._document_guarded(doc)
+            (tmp_path / PROJECT_FILE).write_text("permissions: {admin_groups: [ops]}\n")
+            assert not app._refresh_groups()
+            assert app._access_ended
+
+    def test_refresh_groups_without_an_auth_config(self, sections, tmp_path):
+        app = _app(tmp_path)
+        app.auth_config = None
+        assert app._refresh_groups()
+
+    def test_default_allow_change_retires_session(self, sections, tmp_path, monkeypatch):
+        app = _app(tmp_path, store=MemoryAssetStore())
+        monkeypatch.setattr(app, "_retire_session", lambda: None)
+        monkeypatch.setattr(
+            app, "_fresh_auth_config", lambda: AuthConfig(default_allow=not app._default_allow())
+        )
+        assert not app._refresh_groups()
 
     def test_a_broken_file_after_a_good_read_keeps_the_permissions(self, sections, tmp_path):
         path = tmp_path / PROJECT_FILE
@@ -720,6 +1438,68 @@ async def test_a_caller_passed_model_does_not_skip_the_fallback(sections, tmp_pa
     assert calls == ["cheap"]
 
 
+@pytest.mark.parametrize("amount", [-1.0, float("nan"), float("inf")])
+def test_invalid_cost_does_not_change_file_usage(tmp_path, amount):
+    ledger = UsageLedger(tmp_path / "usage.json")
+    ledger.add("a", 0.25)
+    with pytest.raises(ValueError, match="finite and non-negative"):
+        ledger.add("a", amount)
+    assert ledger.month("a") == (0.25, 1)
+
+
+async def test_budget_counts_failed_attempts(tmp_path):
+    pytest.importorskip("pydantic_ai")
+    from types import SimpleNamespace
+
+    from panel_flowdash.agent.session import _Budget
+
+    ledger = UsageLedger(tmp_path / "usage.json")
+    budget = _Budget(ModelEntry("a", monthly_limit=1), ledger, "ada")
+    attempt = SimpleNamespace(usage=SimpleNamespace(cost=0.25))
+    response = SimpleNamespace(usage=SimpleNamespace(cost=0.75), failed_attempts=[attempt])
+    await budget.after_model_request(None, request_context=None, response=response)
+    assert ledger.person_spent("a", "ada") == 1
+
+
+def test_unreadable_usage_denies_spend_and_preserves_data(tmp_path):
+    path = tmp_path / "usage.json"
+    path.write_text("{")
+    ledger = UsageLedger(path)
+    assert ledger.spent("a") == float("inf")
+    assert ledger.person_spent("a", "me") == float("inf")
+    ledger.add("a", 0.1)
+    assert path.read_text() == "{"
+
+
+async def test_budget_stops_next_model_request(sections, tmp_path, monkeypatch):
+    pytest.importorskip("pydantic_ai")
+    from panel_agents import ModelChoice
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    from panel_flowdash.agent.assistant import create_agent
+
+    calls = []
+
+    async def stream(messages, info):
+        calls.append(1)
+        if len(calls) == 1:
+            yield {0: DeltaToolCall(name="list_components", json_args="{}", tool_call_id="one")}
+        else:
+            yield "done"
+
+    model = FunctionModel(stream_function=stream)
+    app = _app(
+        tmp_path,
+        "ai:\n  models: [{id: 'fn:main', monthly_limit: 1}]\n",
+        agent=create_agent(model),
+        agent_models=[ModelChoice("fn:main", model=model)],
+    )
+    monkeypatch.setattr("panel_flowdash.model_node.response_cost", lambda response: 1.5)
+    await app._agent_session.runner.run("List components", model=model)
+    assert len(calls) == 1
+    assert app._usage_ledger().spent("fn:main") == 1.5
+
+
 def _add_spend(directory, times):
     ledger = UsageLedger(directory / ".flowdash" / "usage.json")
     for _ in range(times):
@@ -800,6 +1580,9 @@ class TestStoredSecretsWithSignIn:
     def test_the_dialog_reads_the_apps_signed_in_identity(self, sections, tmp_path, monkeypatch):
         monkeypatch.delenv(KEY_ENV)
         app = _app(tmp_path, "ai:\n  models:\n    - id: openrouter:ibm/granite\n")
+        (tmp_path / PROJECT_FILE).write_text(
+            f"general:\n  admins: [{ME}, auth:alice]\nai:\n  models:\n    - id: openrouter:ibm/granite\n"
+        )
         app._identity = Identity(user="alice", oauth_user="alice")
         view = _section(app, "ai")
         view.open_key_dialog("openrouter")
@@ -844,3 +1627,22 @@ def test_last_used_older_than_a_day_shows_the_day_without_padding(module):
 
     ago = importlib.import_module(f"panel_flowdash.admin.{module}")._ago
     assert ago(dt.datetime(2026, 1, 5, tzinfo=dt.UTC)) == "5 Jan"
+
+
+def test_a_model_s_fingerprint_follows_its_key_without_holding_it(monkeypatch):
+    entry = ModelEntry("openai:a", "A")
+    ai = {"providers": {"openai": {"api_key": "${FD_KEY}"}}}
+    monkeypatch.setenv("FLOWDASH_AI_ENV_VARS", "FD_KEY")
+    monkeypatch.setenv("FD_KEY", "sk-first")
+    first = ai_module.model_fingerprint(entry, ai)
+    assert len(first) == 64
+    assert ai_module.model_fingerprint(ModelEntry("openai:a", "Renamed"), ai) == first
+    # Settings go into every request, so they don't make the model again.
+    settings = ModelEntry("openai:a", settings={"temperature": 0.2})
+    assert ai_module.model_fingerprint(settings, ai) == first
+    coded = ModelEntry("openai:a", model=object())
+    coded_first = ai_module.model_fingerprint(coded, ai)
+    monkeypatch.setenv("FD_KEY", "sk-second")
+    assert ai_module.model_fingerprint(entry, ai) != first
+    # A model given in code ignores the provider's key.
+    assert ai_module.model_fingerprint(coded, ai) == coded_first

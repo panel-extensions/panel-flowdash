@@ -4,11 +4,8 @@ import itertools
 
 import pandas as pd
 import panel as pn
-import param
 import pytest
-from panel.viewable import Viewer
 
-from panel_flowdash import register
 from panel_flowdash.asset_store import AssetItem, AssetModel
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.placeholders import Placeholder
@@ -24,67 +21,14 @@ from panel_flowdash.ui.node_card import (
 )
 from panel_flowdash.ui.status_bar import canvas_issues, select_on_canvas
 from panel_flowdash.ui.text import escape_markdown
-from tests.test_editor import CHART, COMPONENTS, FAILING_COMPONENTS, SELECTOR
-
-
-@register(
-    page=False, component=True, title="Rows", provides=[{"key": "rows", "type": "DataFrame"}]
+from tests._helpers.components import CHART, COMPONENTS, FAILING_COMPONENTS, SELECTOR
+from tests._helpers.tables import (
+    CUSTOM,
+    ROWS,
+    TABLE,
+    TABLE_COMPONENTS,
+    _texts,
 )
-class RowSource(Viewer):
-    """Publishes a DataFrame."""
-
-    size = param.Integer(default=3)
-
-    @param.output(param.DataFrame)
-    @param.depends("size")
-    def rows(self):
-        return pd.DataFrame({"a": range(self.size), "b": range(self.size)})
-
-    def __panel__(self):
-        return "rows"
-
-
-@register(
-    page=False,
-    component=True,
-    title="Table",
-    description="Shows rows.",
-    config=["title", "page_size"],
-    default_size={"height": 300},
-)
-class Table(Viewer):
-    """A view with config and one required DataFrame input."""
-
-    rows = param.DataFrame(
-        default=None, allow_None=True, metadata={"flowdash": {"required": True}}
-    )
-    title = param.String(default="Turbines")
-    page_size = param.Integer(default=10, bounds=(1, 100))
-
-    def __panel__(self):
-        return pn.pane.Markdown(self.param.title)
-
-
-def custom_editor(data, schema, *, id, type, on_patch):
-    button = pn.widgets.Button(label=f"custom {data['title']}")
-    button.on_click(lambda _event: on_patch({"title": "From custom"}))
-    return button
-
-
-@register(
-    page=False, component=True, title="Custom", config=["title"], config_editor=custom_editor
-)
-class Custom(Viewer):
-    """A view whose config has its own editor."""
-
-    title = param.String(default="Mine")
-
-    def __panel__(self):
-        return self.title
-
-
-ROWS, TABLE, CUSTOM = "Demo/rows", "Demo/table", "Demo/custom"
-TABLE_COMPONENTS = {ROWS: RowSource, TABLE: Table, CUSTOM: Custom}
 
 
 @pytest.fixture
@@ -94,18 +38,6 @@ def editor():
 
 def _card(editor, instance_id) -> NodeCard:
     return next(n["view"] for n in editor._flow.nodes if n["id"] == instance_id)
-
-
-def _texts(viewables) -> list[str]:
-    """Collect the text of every Typography, button and chip under *viewables*."""
-    texts = []
-    for viewable in viewables:
-        for obj in pn.panel(viewable).select(lambda o: hasattr(o, "param")):
-            for name in ("object", "label"):
-                value = getattr(obj, name, None) if name in obj.param else None
-                if isinstance(value, str) and value:
-                    texts.append(value)
-    return texts
 
 
 class TestNodeCard:
@@ -315,7 +247,7 @@ class TestInspector:
     async def test_custom_config_editor(self, editor):
         custom = editor.add_component(CUSTOM)
         select_on_canvas(editor._flow, node_id=custom)
-        button = next(iter(pn.Column(*editor._inspector._body).select(pn.widgets.Button)))
+        button = next(iter(pn.ui.Column(*editor._inspector._body).select(pn.ui.Button)))
         assert button.label == "custom Mine"
         button.clicks += 1
         assert editor._component_instances[custom].title == "From custom"
@@ -359,7 +291,7 @@ class TestInspector:
             for b in body.select(pn.viewable.Viewable)
             if "fd-inspector-menu" in getattr(b, "css_classes", [])
         )
-        labels = [item["label"] for item in menu.items]
+        labels = [item["label"] for item in menu.items if item]
         assert labels == ["Duplicate", "Remove from dashboard"]
         editor._inspector._on_node_menu(table, menu.items[-1])
         assert editor._tile_items == []
@@ -410,11 +342,27 @@ class TestInspector:
             for b in body.select(pn.viewable.Viewable)
             if "fd-inspector-menu" in getattr(b, "css_classes", [])
         )
-        assert [item["label"] for item in menu.items] == ["Duplicate", "Remove from dashboard"]
+        assert [item["label"] for item in menu.items if item] == [
+            "Duplicate",
+            "Remove from dashboard",
+        ]
         assert editor._inspector._tab_labels == ["Settings", "Data", "Tile", "History"]
         mine = editor.add_component(TABLE)
         select_on_canvas(editor._flow, node_id=mine)
         assert editor._inspector._tab_labels == ["Settings", "Data", "Tile"]
+
+    async def test_summarize_input_html_for_a_table_without_dtypes(self):
+        from panel_flowdash.ui.inspector import summarize_input_html
+
+        class Grid:
+            shape = (3, 2)
+            columns = ("a", "b")
+
+            def head(self, n=5):
+                return self
+
+        html = summarize_input_html(Grid())
+        assert "3 rows" in html and "<code>a</code>" in html and "<code>b</code>" in html
 
     async def test_summarize_input_html_for_rich_types(self, monkeypatch):
         from panel_flowdash import port_types
@@ -522,9 +470,9 @@ class TestInspector:
         inspector.collapse_button.clicks += 1
         assert inspector.collapsed and inspector.current_width < 60
         inspector.expand_button.clicks += 1
-        assert not inspector.collapsed and inspector.current_width == 367
+        assert not inspector.collapsed and inspector.current_width == 360
         inspector.width = 480
-        assert inspector.__panel__().styles["width"] == "487px"
+        assert inspector.__panel__().styles["width"] == "480px"
 
     async def test_placeholder_selection(self, editor):
         editor.load_model(
@@ -543,7 +491,7 @@ class TestInspector:
             for b in pn.Column(*editor._inspector._body).select(pn.viewable.Viewable)
             if "fd-inspector-menu" in getattr(b, "css_classes", [])
         )
-        assert [item["label"] for item in menu.items] == ["Remove from dashboard"]
+        assert [item["label"] for item in menu.items if item] == ["Remove from dashboard"]
 
     @pytest.mark.parametrize("component_id", ["Gone/widget", SELECTOR])
     async def test_placeholder_node_and_tile_are_separate_views(self, component_id):

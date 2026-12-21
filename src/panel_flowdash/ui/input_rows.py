@@ -16,66 +16,7 @@ from collections.abc import Callable
 import param
 from panel.custom import Children
 
-from .compiled import CompiledComponent
-
-_HERE = pathlib.Path(__file__).parent
-
-#: Styles the one-line value summaries of :func:`panel_flowdash.ui.inspector.summarize_input_html`.
-INPUT_DATA_CSS = """
-.fd-inp-data {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
-  line-height: 16px;
-  color: var(--mui-palette-text-secondary, #666);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.fd-inp-data .fd-mi {
-  flex: none;
-  font-family: "Material Icons";
-  font-size: 14px;
-  line-height: 1;
-  color: var(--mui-palette-text-disabled, #888);
-  font-feature-settings: "liga";
-}
-.fd-inp-data .fd-inp-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-.fd-inp-data code {
-  font-family: "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
-  color: var(--mui-palette-text-primary, inherit);
-}
-.fd-inp-chips {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  overflow: hidden;
-  min-width: 0;
-}
-.fd-inp-chip {
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  padding: 0 7px;
-  border-radius: 10px;
-  background: var(--mui-palette-action-selected, rgba(128, 128, 128, 0.14));
-  color: var(--mui-palette-text-primary, inherit);
-  font-size: 11px;
-  line-height: 18px;
-  font-weight: 500;
-  white-space: nowrap;
-  max-width: 96px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.fd-inp-err { color: var(--mui-palette-error-main, #d32f2f); }
-"""
+from .compiled import DIST_PATH, AssetSheet, CompiledComponent
 
 
 def _offers(row: dict) -> frozenset[str]:
@@ -115,15 +56,19 @@ class InputRows(CompiledComponent):
 
     top = param.Integer(default=16, doc="The room above the heading in px.")
 
-    _bundle = _HERE / "InputRows.bundle.js"
+    _bundle = DIST_PATH / "InputRows.bundle.js"
 
-    _esm = "input_rows.jsx"
+    _esm = pathlib.Path(__file__).with_name("input_rows.jsx")
 
     def __init__(self, **params):
         params.setdefault("sizing_mode", "stretch_width")
         params.setdefault("margin", 0)
         params.setdefault("css_classes", ["fd-input-rows"])
-        params["stylesheets"] = [INPUT_DATA_CSS, *params.get("stylesheets", [])]
+        params["stylesheets"] = [
+            AssetSheet("input-rows"),
+            AssetSheet("column-icon"),
+            *params.get("stylesheets", []),
+        ]
         super().__init__(**params)
         self._action_callbacks: list[Callable[[str, str], t.Any]] = []
         self._shown: list[dict] = list(self.rows)
@@ -166,9 +111,9 @@ class IssueList(CompiledComponent):
 
     more = param.Integer(default=0, doc="How many issues are left out.")
 
-    _bundle = _HERE / "IssueList.bundle.js"
+    _bundle = DIST_PATH / "IssueList.bundle.js"
 
-    _esm = "issue_list.jsx"
+    _esm = pathlib.Path(__file__).with_name("issue_list.jsx")
 
     def __init__(self, **params):
         params.setdefault("sizing_mode", "stretch_width")

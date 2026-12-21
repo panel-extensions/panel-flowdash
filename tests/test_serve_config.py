@@ -1,17 +1,16 @@
 """Tests for the project configuration `flowdash serve` reads from `__init__.py`."""
 
-import argparse
 import re
 import sys
-import textwrap
+from types import SimpleNamespace
 
 import panel as pn
 import pytest
-from panel.command.serve import Serve as PanelServe
 
-import panel_flowdash.command.serve as serve_module
 from panel_flowdash.app import FlowDashApp
-from panel_flowdash.command.serve import PROJECT_OPTIONS, Serve
+from panel_flowdash.command.serve import PROJECT_OPTIONS
+from panel_flowdash.schedules import schedules_for
+from tests._helpers.projects import _serve, _write_init
 
 PROJECT_INIT = """
 import param
@@ -49,53 +48,6 @@ title = "Project Title"
 """
 
 
-@pytest.fixture
-def project(tmp_path, monkeypatch):
-    """A served project directory with a single component, and no ``__init__.py`` yet."""
-    section = tmp_path / "CfgSection"
-    section.mkdir()
-    (section / "__init__.py").write_text("")
-    (section / "cfg_chart.py").write_text(
-        "from panel_flowdash import register\n\n"
-        "@register(page=False, component=True)\n"
-        "def app(config):\n"
-        "    return 'chart'\n"
-    )
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(sys, "path", list(sys.path))
-    monkeypatch.setattr(pn.config, "authorize_callback", None)
-    monkeypatch.setattr(PanelServe, "invoke", lambda self, args: None)
-    yield tmp_path
-    for name in [m for m in sys.modules if m == "CfgSection" or m.startswith("CfgSection.")]:
-        del sys.modules[name]
-
-
-def _serve(project_dir, monkeypatch, *cli_args):
-    """Run ``flowdash serve`` up to starting the server and return what it built."""
-    calls = {}
-    build_routes = FlowDashApp.build_routes
-
-    def record_build_routes(**kwargs):
-        calls["routes"] = kwargs
-        calls["built"] = build_routes(**kwargs)
-        return calls["built"]
-
-    def record_build_applications(routes, title, location):
-        calls["title"] = title
-        return {}
-
-    monkeypatch.setattr(FlowDashApp, "build_routes", record_build_routes)
-    monkeypatch.setattr(serve_module, "build_applications", record_build_applications)
-    parser = argparse.ArgumentParser()
-    serve = Serve(parser)
-    serve.invoke(parser.parse_args([str(project_dir), *cli_args]))
-    return calls
-
-
-def _write_init(project_dir, source):
-    (project_dir / "__init__.py").write_text(textwrap.dedent(source))
-
-
 def test_every_option_is_a_flowdash_app_parameter():
     assert set(PROJECT_OPTIONS) <= set(FlowDashApp.param)
     assert list(PROJECT_OPTIONS) == sorted(PROJECT_OPTIONS)
@@ -122,6 +74,17 @@ def test_project_options_reach_build_routes(project, monkeypatch):
     assert kwargs["title"] == "Project Title"
     assert callable(kwargs["configure_layout"])
     assert calls["title"] == "Project Title"
+
+
+@pytest.mark.parametrize(
+    "options, split", [('{"mode": "split"}', True), ('{"mode": "split", "split": False}', False)]
+)
+def test_project_split_mode_sets_the_layout_and_respects_an_explicit_split(
+    project, monkeypatch, options, split
+):
+    _write_init(project, f"editor_options = {options}\n")
+    routes = _serve(project, monkeypatch)["routes"]
+    assert routes["editor_options"] == {"mode": "dashboard", "split": split}
 
 
 async def test_project_options_reach_the_app_and_editor(project, monkeypatch):
@@ -191,6 +154,17 @@ def test_cli_flags_override_project_options(project, monkeypatch):
     assert kwargs["nav_variant"] == "left"
     assert kwargs["home_dashboard"] == "ops"
     assert calls["title"] == "CLI Title"
+
+
+def test_serve_resolves_named_stores_before_building_routes(project, monkeypatch):
+    (project / "flowdash.yaml").write_text(
+        "stores: {team: {type: json, path: team}}\nstore_routing: [{default: team}]\n"
+    )
+    calls = _serve(project, monkeypatch)
+    store = calls["routes"]["store"]
+    assert store.stores["team"].path == project / "team"
+    assert calls["serve"]._schedule_params["store"] is store
+    assert not (project / "assets.db").exists()
 
 
 def test_defaults_without_project_init(project, monkeypatch):
@@ -334,3 +308,49 @@ def test_serve_refuses_invalid_models_at_startup(
     with pytest.raises(SystemExit):
         _serve(project, monkeypatch, *cli)
     assert re.search(message, capsys.readouterr().err)
+
+
+SCHEDULE_INIT = """
+from panel_flowdash import MemoryAssetStore
+
+store = MemoryAssetStore()
+
+
+def slack(message):
+    pass
+
+
+def user_groups_of(user):
+    return ["sales"]
+
+
+deliveries = {"slack": slack}
+"""
+
+
+def test_serve_starts_the_schedules_with_the_projects_options(project, monkeypatch):
+    _write_init(project, SCHEDULE_INIT)
+
+    calls = _serve(project, monkeypatch)
+    kwargs = calls["routes"]
+    assert kwargs["user_groups_of"].__name__ == "user_groups_of"
+    assert set(kwargs["deliveries"]) == {"slack"}
+
+    calls["serve"].customize_server(SimpleNamespace(address=None, port=5006))
+    scheduler = schedules_for(project)._scheduler
+    try:
+        context = scheduler.context
+        assert context.groups_of is kwargs["user_groups_of"]
+        assert context.channels()["slack"] is kwargs["deliveries"]["slack"]
+    finally:
+        pn.state.cancel_task(scheduler.name)
+
+
+def test_a_project_can_turn_its_schedules_off(project, monkeypatch):
+    _write_init(project, SCHEDULE_INIT + "schedule_reports = False\n")
+
+    calls = _serve(project, monkeypatch)
+    assert calls["routes"]["schedule_reports"] is False
+
+    calls["serve"].customize_server(SimpleNamespace(address=None, port=5006))
+    assert getattr(schedules_for(project), "_scheduler", None) is None

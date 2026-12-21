@@ -1,0 +1,11 @@
+:host {
+  margin-left: -38px !important;
+  width: calc(100% + 38px) !important;
+  max-width: none !important;
+}
+@media (max-width: 599.95px) {
+  :host { margin-left: 0 !important; width: 100% !important; }
+}
+@container (max-width: 720px) {
+  :host { margin-left: 0 !important; width: 100% !important; }
+}

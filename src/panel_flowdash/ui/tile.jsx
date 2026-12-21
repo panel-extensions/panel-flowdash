@@ -31,7 +31,7 @@ const NOTE_SX = {
     position: "absolute", width: "1px", height: "1px", padding: 0, overflow: "hidden",
     clip: "rect(0 0 0 0)", whiteSpace: "nowrap",
   },
-  "& .MuiChip-icon": {fontSize: 18, color: "text.secondary", m: 0},
+  "& .MuiChip-icon": {fontSize: "1.25rem", color: "text.secondary", m: 0},
 }
 
 // As panel-material-ui's description tooltips, so tabbing past an action does not open one.
@@ -61,7 +61,7 @@ function statusSx(color) {
     flex: "none",
     fontSize: "0.75rem",
     fontWeight: 500,
-    gap: "6px",
+    gap: "8px",
     lineHeight: "20px",
     px: 1,
     whiteSpace: "nowrap",
@@ -89,14 +89,14 @@ function fill(view) {
 }
 
 const COUNT_SX = {
-  "& .MuiBadge-badge": {fontSize: 10, height: 14, minWidth: 14, px: "3px", top: 2, right: 2},
+  "& .MuiBadge-badge": {fontSize: "var(--fd-text-xs, 0.6875rem)", height: 14, minWidth: 14, px: "2px", top: 2, right: 2},
 }
 
 function Note({note, warning, send}) {
   if (note.kind === "warning") {
     return warning
   }
-  const icon = <MIcon sx={note.count ? {fontSize: 18} : undefined}>{note.icon}</MIcon>
+  const icon = <MIcon sx={note.count ? {fontSize: "1.25rem"} : undefined}>{note.icon}</MIcon>
   const chip = (
     <Chip
       className={(note.classes || []).join(" ")}
@@ -125,7 +125,7 @@ function MoreMenu({items, label, onAction}) {
           sx={ACTION_SX}
           onClick={(event) => setAnchor(event.currentTarget)}
         >
-          <MIcon sx={{fontSize: 20}}>more_vert</MIcon>
+          <MIcon sx={{fontSize: "1.25rem"}}>more_vert</MIcon>
         </IconButton>
       </Tip>
       <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>
@@ -134,13 +134,31 @@ function MoreMenu({items, label, onAction}) {
             key={index}
             onClick={() => { setAnchor(null); onAction(item.action) }}
           >
-            {item.icon && <ListItemIcon><MIcon sx={{fontSize: 20}}>{item.icon}</MIcon></ListItemIcon>}
+            {item.icon && <ListItemIcon><MIcon sx={{fontSize: "1.25rem"}}>{item.icon}</MIcon></ListItemIcon>}
+            {!item.icon && items.some((other) => other.icon) ? <ListItemIcon/> : null}
             <ListItemText>{item.label}</ListItemText>
           </MenuItem>
         ))}
       </Menu>
     </>
   )
+}
+
+// Bokeh sizes the plot and its canvas from their transformed bounds. Use
+// the CSS size instead so it doesn't shrink them a second time in Split.
+function plotElements(view, plots) {
+  if (view?.canvas_view) {
+    plots.add(view.el)
+    plots.add(view.canvas_view.el)
+  } else {
+    for (const child of view?.child_views ?? []) { plotElements(child, plots) }
+  }
+}
+
+function plotBox() {
+  const box = Element.prototype.getBoundingClientRect.call(this)
+  if (Math.round(box.width) === this.offsetWidth) { return box }
+  return new DOMRect(box.x, box.y, this.offsetWidth, this.offsetHeight)
 }
 
 export function render({model, view}) {
@@ -164,11 +182,34 @@ export function render({model, view}) {
   const dialog = model.get_child("dialog")
 
   useEffect(() => {
-    const handler = () => fill(view.get_child_view(model.object))
+    let plots = new Set()
+    const handler = () => {
+      const child = view.get_child_view(model.object)
+      fill(child)
+      if (chrome || !view.el.closest(".muuri-grid-item")) { return }
+      const current = new Set()
+      plotElements(child, current)
+      for (const el of current) {
+        if (!plots.has(el)) { el.getBoundingClientRect = plotBox }
+      }
+      for (const el of plots) {
+        if (!current.has(el)) { delete el.getBoundingClientRect }
+      }
+      plots = current
+    }
+    // TileGrid can mount a plot before Layout has a height. Its host then
+    // grows with the grid but Bokeh needs to measure the canvas again.
+    const resize = () => view.schedule_layout()
     model.on("lifecycle:update_layout", handler)
+    model.on("lifecycle:resize", resize)
     handler()
-    return () => model.off("lifecycle:update_layout", handler)
-  }, [])
+    resize()
+    return () => {
+      for (const el of plots) { delete el.getBoundingClientRect }
+      model.off("lifecycle:update_layout", handler)
+      model.off("lifecycle:resize", resize)
+    }
+  }, [chrome])
   fill(model.object ? view.get_child_view(model.object) : null)
 
   const send = (msg) => model.send_msg(msg)
@@ -211,7 +252,7 @@ export function render({model, view}) {
               sx={ACTION_SX}
               onClick={() => send({type: "inspect"})}
             >
-              <MIcon sx={{fontSize: 20}}>data_object</MIcon>
+              <MIcon sx={{fontSize: "1.25rem"}}>data_object</MIcon>
             </IconButton>
           </Tip>
         )}
@@ -222,7 +263,7 @@ export function render({model, view}) {
             sx={ACTION_SX}
             onClick={() => send({type: "expand"})}
           >
-            <MIcon sx={{fontSize: 20}}>open_in_full</MIcon>
+            <MIcon sx={{fontSize: "1.25rem"}}>open_in_full</MIcon>
           </IconButton>
         </Tip>
         {menu.length > 0 && (

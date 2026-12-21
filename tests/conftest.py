@@ -1,19 +1,52 @@
 """Holds fixtures and configuration for the test suite."""
 
+import json
 import os
+import statistics
 import uuid
+from functools import partial
+from pathlib import Path
 
+import panel as pn
 import pytest
+from bokeh.document import Document
 from panel.config import panel_extension
+from panel.io.document import set_curdoc
 from panel.io.reload import _local_modules, _modules, _watched_files
 from panel.io.state import state
 from panel.theme import Design
 
+pytest_plugins = [
+    "tests._helpers.code_panel",
+    "tests._helpers.config_choices",
+    "tests._helpers.editors",
+    "tests._helpers.fakes",
+    "tests._helpers.import_restricted_components",
+    "tests._helpers.input_literals",
+    "tests._helpers.layout",
+    "tests._helpers.mcp_oauth",
+    "tests._helpers.projects",
+    "tests._helpers.command_palette",
+    "tests._helpers.store_errors",
+    "tests._helpers.transform_editor_previews",
+    "tests._helpers.view_header",
+]
+
 optional_markers = {
+    "benchmarks": {
+        "help": "Run the performance and memory benchmark scenarios",
+        "marker-descr": "Runs benchmark scenarios",
+        "skip-reason": "Test only runs with the --benchmarks option.",
+    },
     "ui": {
         "help": "Runs UI related tests",
         "marker-descr": "UI test marker",
         "skip-reason": "Test only runs with the --ui option.",
+    },
+    "visual": {
+        "help": "Runs the screenshot tests of the main pages (tests/ui/test_ui_visual.py)",
+        "marker-descr": "Screenshot test marker",
+        "skip-reason": "Test only runs with the --visual option.",
     },
 }
 
@@ -50,29 +83,135 @@ FLAKY_UI_TESTS = {
 }
 
 
+def pytest_sessionstart(session):
+    """A browser cannot render the components without the bundles."""
+    if not session.config.getoption("--ui"):
+        return
+
+    from ._components import compiler
+
+    if missing := compiler.missing():
+        pytest.exit(
+            f"The component bundles are missing ({', '.join(missing)}). "
+            "Run `pixi run compile` (or `python scripts/compile_components.py`).",
+            returncode=pytest.ExitCode.USAGE_ERROR,
+        )
+
+
 def pytest_addoption(parser):
     """Add extra command line options."""
     for marker, info in optional_markers.items():
         parser.addoption(f"--{marker}", action="store_true", default=False, help=info["help"])
+    parser.addoption(
+        "--update-visual",
+        action="store_true",
+        default=False,
+        help="Write the screenshot tests' baselines instead of comparing with them.",
+    )
     parser.addoption("--repeat", action="store", help="Number of times to repeat each test")
     parser.addoption(
         "--shard",
         action="store",
         default=None,
         metavar="I/N",
-        help="Run only the I-th of N interleaved slices of the collected tests (1-based).",
+        help="Run only the I-th of N balanced slices of the collected tests (1-based).",
+    )
+    parser.addoption(
+        "--durations-file",
+        action="store",
+        default=None,
+        metavar="PATH",
+        help="JSON mapping of nodeid to seconds used by --shard for duration-weighted balancing.",
+    )
+    parser.addoption(
+        "--write-durations",
+        action="store",
+        default=None,
+        metavar="PATH",
+        help=(
+            "Write fresh per-test durations (setup + call + teardown) to PATH as JSON. "
+            "To refresh tests/ui/durations.json from CI, download and merge the "
+            "ui_durations_Linux_* artifacts."
+        ),
     )
 
 
-def pytest_configure(config):
-    """Add extra markers."""
-    for marker, info in optional_markers.items():
-        config.addinivalue_line("markers", "{}: {}".format(marker, info["marker-descr"]))
+DEFAULT_UI_DURATIONS = Path(__file__).parent / "ui" / "durations.json"
 
-    config.addinivalue_line("markers", "internet: mark test as requiring an internet connection")
-    config.addinivalue_line(
-        "markers", "failures: carries failures along edges (propagate_failures)"
-    )
+
+def _xdist_group(item) -> str | None:
+    marker = item.get_closest_marker("xdist_group")
+    if marker is None:
+        return None
+    if marker.args:
+        return str(marker.args[0])
+    name = marker.kwargs.get("name")
+    return str(name) if name is not None else None
+
+
+def _load_durations(config) -> dict[str, float]:
+    path_opt = config.getoption("--durations-file", default=None)
+    path = Path(path_opt) if path_opt else DEFAULT_UI_DURATIONS
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {str(k): float(v) for k, v in data.items() if isinstance(v, (int, float)) and v >= 0}
+
+
+def _group_items(items):
+    """Group items that share an ``xdist_group`` marker so they stay on one shard."""
+    groups: list[list] = []
+    by_name: dict[str, list] = {}
+    for item in items:
+        group = _xdist_group(item)
+        if group is None:
+            groups.append([item])
+        else:
+            bucket = by_name.get(group)
+            if bucket is None:
+                bucket = []
+                by_name[group] = bucket
+                groups.append(bucket)
+            bucket.append(item)
+    return groups
+
+
+def _partition_shards(items, count: int, durations: dict[str, float] | None = None):
+    """Split *items* into *count* balanced shards, keeping ``xdist_group`` units together.
+
+    When *durations* contains timings for at least one collected item, groups are
+    assigned with Longest Processing Time (LPT) bin-packing and ordered heaviest
+    first inside each shard so xdist workers start the slowest tests first.
+    Modules with module-scoped fixtures must carry an ``xdist_group`` marker so
+    heaviest-first ordering does not interleave their tests and rebuild the fixture.
+    Otherwise groups are interleaved round-robin across shards.
+    """
+    units = _group_items(items)
+    shards: list[list] = [[] for _ in range(count)]
+    if durations and any(item.nodeid in durations for item in items):
+        if "__default__" in durations and durations["__default__"] > 0:
+            fallback = durations["__default__"]
+        else:
+            known = [v for k, v in durations.items() if k != "__default__" and v > 0]
+            fallback = statistics.median(known) if known else 1.0
+        weighted = [
+            (sum(durations.get(item.nodeid, fallback) for item in unit), unit) for unit in units
+        ]
+        weighted.sort(key=lambda pair: (-pair[0], pair[1][0].nodeid))
+        loads = [0.0] * count
+        for weight, unit in weighted:
+            best = min(range(count), key=lambda i: (loads[i], i))
+            shards[best].extend(unit)
+            loads[best] += weight
+    else:
+        for position, unit in enumerate(units):
+            shards[position % count].extend(unit)
+    return shards
 
 
 def _select_shard(config, items):
@@ -85,14 +224,55 @@ def _select_shard(config, items):
         raise pytest.UsageError(f"--shard expects I/N, got {shard!r}") from None
     if not 1 <= index <= count:
         raise pytest.UsageError(f"--shard index must be between 1 and {count}, got {index}")
-    # Interleaving spreads each module's tests over every shard, so the slow
-    # modules do not pile up in one shard and the shards take about as long.
-    keep, drop = [], []
-    for position, item in enumerate(items):
-        (keep if position % count == index - 1 else drop).append(item)
+    durations = _load_durations(config)
+    shards = _partition_shards(items, count, durations)
+    keep = shards[index - 1]
+    keep_ids = {id(item) for item in keep}
+    drop = [item for item in items if id(item) not in keep_ids]
     if drop:
         config.hook.pytest_deselected(items=drop)
-        items[:] = keep
+    items[:] = keep
+
+
+class _DurationRecorder:
+    """Collect per-test durations on the pytest controller when --write-durations is set."""
+
+    def __init__(self, out_path: str):
+        self._out_path = Path(out_path)
+        self._recorded: dict[str, dict[str, float]] = {}
+
+    def pytest_runtest_logreport(self, report):
+        # Older xdist versions append @group after sharding. Match loadgroup's
+        # rule so an @ inside a parameter ID stays part of the duration key.
+        nodeid = report.nodeid
+        if nodeid.rfind("@") > nodeid.rfind("]"):
+            nodeid = nodeid.rsplit("@", 1)[0]
+        phases = self._recorded.setdefault(nodeid, {})
+        phases[report.when] = float(report.duration)
+
+    def pytest_sessionfinish(self, session, exitstatus):
+        if not self._recorded:
+            return
+        durations = {
+            nodeid: round(sum(phases.values()), 2)
+            for nodeid, phases in sorted(self._recorded.items())
+        }
+        self._out_path.parent.mkdir(parents=True, exist_ok=True)
+        self._out_path.write_text(json.dumps(durations, indent=2) + "\n", encoding="utf-8")
+
+
+def pytest_configure(config):
+    """Add extra markers and initialize duration recording if requested."""
+    for marker, info in optional_markers.items():
+        config.addinivalue_line("markers", "{}: {}".format(marker, info["marker-descr"]))
+
+    config.addinivalue_line("markers", "internet: mark test as requiring an internet connection")
+    config.addinivalue_line(
+        "markers", "failures: carries failures along edges (propagate_failures)"
+    )
+    out_path = config.getoption("--write-durations", default=None)
+    if out_path and not hasattr(config, "workerinput"):
+        config.pluginmanager.register(_DurationRecorder(out_path), "flowdash_duration_recorder")
 
 
 def _mark_flaky(config, items):
@@ -114,6 +294,87 @@ def pytest_collection_modifyitems(config, items):
         for item in items:
             if marker in item.keywords:
                 item.add_marker(skip)
+
+
+@pytest.fixture(autouse=True)
+def no_model(monkeypatch):
+    """Only use models configured by the test, not the developer's environment."""
+    monkeypatch.delenv("FLOWDASH_AGENT_MODEL", raising=False)
+    monkeypatch.delenv("FLOWDASH_AGENT_MODELS", raising=False)
+
+
+@pytest.fixture
+def memory_store():
+    from panel_flowdash import MemoryAssetStore
+
+    return MemoryAssetStore()
+
+
+@pytest.fixture
+def make_store(request):
+    """Reopen the same data in another session. Only @all_stores tests use disk."""
+    backend = getattr(request, "param", "memory")
+    if backend == "memory":
+        memory = request.getfixturevalue("memory_store")
+        return lambda: memory
+    tmp_path = request.getfixturevalue("tmp_path")
+    if backend == "sqlite":
+        from panel_flowdash.asset_store import AssetStore
+
+        def open_sqlite():
+            store = AssetStore(tmp_path / "assets.db")
+            request.addfinalizer(store.close)
+            return store
+
+        return open_sqlite
+    if backend == "json":
+        from panel_flowdash.json_store import JSONFolderAssetStore
+
+        return partial(JSONFolderAssetStore, tmp_path / "assets")
+    if backend == "sql":
+        database = request.getfixturevalue("sql_database")
+        from panel_flowdash.sql_store import SQLAssetStore
+
+        return partial(SQLAssetStore, database)
+    raise ValueError(f"Unknown test store: {backend}")
+
+
+@pytest.fixture
+def store(make_store):
+    return make_store()
+
+
+@pytest.fixture
+def sections(monkeypatch):
+    """Isolate the section registry and skip discovery of installed plugins."""
+    from panel_flowdash import project
+
+    monkeypatch.setattr(project, "_SECTIONS", dict(project._SECTIONS))
+    monkeypatch.setattr(project, "_entry_points_loaded", True)
+    return project._SECTIONS
+
+
+@pytest.fixture(name="location")
+def fake_location(monkeypatch):
+    from ._helpers.fakes import FakeLocation
+
+    location = FakeLocation()
+    monkeypatch.setattr(pn.state, "_location", location)
+    return location
+
+
+@pytest.fixture
+def served_stylesheets(monkeypatch):
+    """Give ordinary widgets served URLs instead of standalone CSS during construction."""
+    from panel_flowdash.ui.compiled import AssetSheet
+
+    monkeypatch.setattr(AssetSheet, "url", lambda sheet, doc: f"/assets/{sheet.name}.css")
+
+
+@pytest.fixture
+def allow_local_endpoints(monkeypatch):
+    """Let FlowDash connect to the test servers these tests run on this machine."""
+    monkeypatch.setenv("FLOWDASH_ALLOW_PRIVATE_ENDPOINTS", "127.0.0.1 ::1 localhost")
 
 
 @pytest.fixture(autouse=True)
@@ -139,30 +400,57 @@ def deprecations_warn_again():
     _deprecated.reset_warnings()
 
 
+# Server ids owned by module-scoped fixtures that survive function-scoped server_cleanup.
+_PERSISTENT_SERVERS: set[str] = set()
+
+
+@pytest.fixture(autouse=True)
+def authorize_callback_restored():
+    """Put back Panel's authorize callback, which `FlowDashApp.build_routes` gives the sign-in gate."""
+    import panel as pn
+
+    before = pn.config.authorize_callback
+    yield
+    pn.config.authorize_callback = before
+
+
 @pytest.fixture(autouse=True)
 def server_cleanup():
     """Clean up server state after each test."""
     try:
         yield
     finally:
-        state.reset()
+        preserved_servers = {
+            sid: state._servers.pop(sid)
+            for sid in list(_PERSISTENT_SERVERS)
+            if sid in state._servers
+        }
+        preserved_threads = {
+            sid: state._threads.pop(sid)
+            for sid in list(_PERSISTENT_SERVERS)
+            if sid in state._threads
+        }
+        try:
+            state.reset()
+        finally:
+            state._servers.update(preserved_servers)
+            state._threads.update(preserved_threads)
         _watched_files.clear()
         _modules.clear()
         _local_modules.clear()
 
 
 @pytest.fixture(autouse=True)
-def no_model_lists(monkeypatch):
-    """Keep model listing off the network; a test that wants lists replaces ``_fetch_body``."""
+def isolate_ai(monkeypatch):
+    """Keep usage and model lists local to a test and model discovery offline."""
     from panel_flowdash import ai
 
-    async def unreachable(url, headers):
+    async def unreachable(url, headers, **kwargs):
         raise OSError("no network in tests")
 
+    monkeypatch.setattr(ai, "_LEDGERS", {})
+    monkeypatch.setattr(ai, "_MODEL_LISTS", {})
     monkeypatch.setattr(ai, "_fetch_body", unreachable)
-    ai._MODEL_LISTS.clear()
-    yield
-    ai._MODEL_LISTS.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -201,3 +489,18 @@ def sql_database(tmp_path):
     yield db
     db.metadata.drop_all(db.engine)
     db.dispose()
+
+
+@pytest.fixture
+def served_under(monkeypatch):
+    """Serve the current document under a server prefix and a proxy's root path."""
+    monkeypatch.setattr(pn.state.param._base_url, "readonly", False)
+    monkeypatch.setattr(pn.state.param._base_url, "constant", False)
+    doc = Document()
+
+    def serve(prefix, root="/"):
+        monkeypatch.setattr(pn.state, "_base_url", root)
+        monkeypatch.setitem(pn.state._base_urls, doc, f"{prefix}/")
+
+    with set_curdoc(doc):
+        yield serve

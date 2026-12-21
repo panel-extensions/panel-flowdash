@@ -40,7 +40,7 @@ from sqlalchemy.dialects import mysql
 from sqlalchemy.engine import URL, Connection, Engine, make_url
 from sqlalchemy.exc import DBAPIError, IntegrityError, SQLAlchemyError
 
-from panel_flowdash.ai import ADMIN_LOG_SIZE, UsageLedger, month_key
+from panel_flowdash.ai import ADMIN_LOG_SIZE, UsageLedger, check_cost, month_key
 from panel_flowdash.asset_store import (
     BUSY_TIMEOUT,
     DASHBOARD_KIND,
@@ -48,8 +48,10 @@ from panel_flowdash.asset_store import (
     AssetModel,
     AssetStoreError,
     BaseAssetStore,
+    _decode_comments,
     _enable_wal,
     check_revision,
+    decode_model,
 )
 from panel_flowdash.audit import AuditTrail
 from panel_flowdash.auth import Identity, Permission
@@ -118,6 +120,12 @@ def _tables(prefix: str) -> tuple[sa.MetaData, dict[str, sa.Table]]:
             sa.Column("created_at", _TIME, nullable=False),
             sa.Column("updated_at", _TIME, nullable=False),
         ),
+        "comments": sa.Table(
+            f"{prefix}asset_comments",
+            metadata,
+            sa.Column("asset_id", _KEY, primary_key=True),
+            sa.Column("document_json", _LONG_TEXT, nullable=False),
+        ),
         "history": sa.Table(
             f"{prefix}asset_history",
             metadata,
@@ -162,7 +170,90 @@ def _tables(prefix: str) -> tuple[sa.MetaData, dict[str, sa.Table]]:
             sa.Column("person", _KEY),
             sa.Column("entry_json", _LONG_TEXT, nullable=False),
         ),
+        # OAuth connections to MCP servers, their pending authorizations and
+        # refresh leases, keyed by kind, server and user (see panel_flowdash.oauth).
+        "oauth": sa.Table(
+            f"{prefix}oauth",
+            metadata,
+            sa.Column("kind", sa.String(16), primary_key=True),
+            sa.Column("server", _KEY, primary_key=True),
+            sa.Column("user", _KEY, primary_key=True),
+            sa.Column("data_json", _LONG_TEXT, nullable=False),
+            sa.Column("expires_at", _TIME),
+        ),
+        # The user directory (see panel_flowdash.users). People are global; their
+        # memberships, invites and the access settings are per workspace, "default"
+        # while a server serves one project.
+        "users": sa.Table(
+            f"{prefix}users",
+            metadata,
+            sa.Column("id", sa.String(36), primary_key=True),
+            sa.Column("email", _KEY, nullable=False, unique=True),
+            sa.Column("name", sa.Text),
+            sa.Column("provider", sa.String(64)),
+            sa.Column("subject", _KEY),
+            # The user name the app knows them by (owner of their assets, key in
+            # the project file's permissions); their email for most providers.
+            sa.Column("login", _KEY),
+            sa.Column("created_at", _TIME, nullable=False),
+            sa.Column("last_seen_at", _TIME),
+            sa.Column("disabled_at", _TIME),
+        ),
+        "memberships": sa.Table(
+            f"{prefix}memberships",
+            metadata,
+            sa.Column("user_id", sa.String(36), primary_key=True),
+            sa.Column("workspace", _KEY, primary_key=True),
+            sa.Column("role", sa.String(16), nullable=False),
+            sa.Column("groups_json", sa.Text, nullable=False),
+            sa.Column("invited_by", _KEY),
+            sa.Column("created_at", _TIME, nullable=False),
+            sa.Column("revoked_at", _TIME),
+            sa.Column("revoked_by", _KEY),
+            # Dropped from Admin's list; the revocation stays in force.
+            sa.Column("removed_at", _TIME),
+        ),
+        "invites": sa.Table(
+            f"{prefix}invites",
+            metadata,
+            sa.Column("id", sa.String(64), primary_key=True),
+            sa.Column("email", _KEY, nullable=False, index=True),
+            sa.Column("workspace", _KEY, nullable=False),
+            sa.Column("role", sa.String(16), nullable=False),
+            sa.Column("groups_json", sa.Text, nullable=False),
+            sa.Column("note", sa.Text),
+            sa.Column("invited_by", _KEY),
+            sa.Column("created_at", _TIME, nullable=False),
+            sa.Column("consumed_at", _TIME),
+            sa.Column("consumed_by", sa.String(36)),
+        ),
+        # One row per refused account and day, so every process logs a refusal once.
+        "refusals": sa.Table(
+            f"{prefix}refusals",
+            metadata,
+            sa.Column("workspace", _KEY, primary_key=True),
+            sa.Column("account", _KEY, primary_key=True),
+            sa.Column("day", sa.String(10), primary_key=True),
+        ),
+        "access": sa.Table(
+            f"{prefix}access",
+            metadata,
+            sa.Column("workspace", _KEY, primary_key=True),
+            sa.Column("data_json", sa.Text, nullable=False),
+            sa.Column("updated_by", _KEY),
+            sa.Column("updated_at", _TIME, nullable=False),
+        ),
     }
+    invites = tables["invites"]
+    # At most one pending invite per address and workspace, also across hosts.
+    sa.Index(
+        f"{prefix}invites_pending",
+        invites.c.email,
+        invites.c.workspace,
+        unique=True,
+        postgresql_where=invites.c.consumed_at.is_(None),
+        sqlite_where=invites.c.consumed_at.is_(None),
+    ).ddl_if(dialect=("sqlite", "postgresql"))
     return metadata, tables
 
 
@@ -285,6 +376,18 @@ class Database:
             try:
                 with self.begin(write=True) as conn:
                     self.metadata.create_all(conn, checkfirst=True)
+                    if conn.dialect.name in ("mysql", "mariadb"):
+                        invites = self.tables["invites"]
+                        indexes = {
+                            idx["name"] for idx in sa.inspect(conn).get_indexes(invites.name)
+                        }
+                        for index in invites.indexes:
+                            if (
+                                index.name == f"{self.prefix}invites_pending"
+                                and index.name in indexes
+                            ):
+                                # Index.drop() would also honor the create-time dialect filter.
+                                conn.execute(sa.schema.DropIndex(index))
                 break
             except SQLAlchemyError:
                 # Another process creating the same tables at the same moment.
@@ -381,6 +484,7 @@ class SQLAssetStore(BaseAssetStore):
         self.db = _as_database(db, prefix)
         self._assets = self.db.tables["assets"]
         self._history = self.db.tables["history"]
+        self._comments = self.db.tables["comments"]
         self._warned: set[tuple[t.Any, ...]] = set()
 
     def __repr__(self) -> str:  # noqa: D105
@@ -410,15 +514,24 @@ class SQLAssetStore(BaseAssetStore):
                 revision=row.revision,
                 permission=json.loads(row.permission_json),
             )
-            model = AssetModel.from_dict(data)
+            model = decode_model(data, lambda name, exc: self._warn(row, name, exc))
         except MALFORMED_ERRORS as exc:
             key = (row.asset_id, row.revision)
             if key not in self._warned:
                 self._warned.add(key)
                 logger.warning("Skipping malformed asset row %r (%r)", row.asset_id, exc)
             return None
+        model.created_at = _utc(row.created_at)
         model.updated_at = _utc(row.updated_at)
         return model
+
+    def _warn(self, row: t.Any, name: str, exc: BaseException) -> None:
+        key = (row.asset_id, row.revision, name)
+        if key not in self._warned:
+            self._warned.add(key)
+            logger.warning(
+                "Ignoring malformed %s of asset %r (%s)", name, row.asset_id, type(exc).__name__
+            )
 
     def _load_any(self, asset_id: str) -> AssetModel | None:
         found = self._select(self._assets.c.asset_id == asset_id)
@@ -463,9 +576,16 @@ class SQLAssetStore(BaseAssetStore):
     ) -> AssetModel | None:
         model = self._load_any(ref)
         if model is not None:
-            return model
-        titled = self._select(self._assets.c.title == ref, self._assets.c.kind == DASHBOARD_KIND)
-        return self._pick_titled(titled, identity, default_allow)
+            return self._viewable(model, identity, default_allow)
+        return self._pick_titled(self._titled(ref), identity, default_allow)
+
+    def _titled(self, title: str) -> list[AssetModel]:
+        return self._select(self._assets.c.title == title, self._assets.c.kind == DASHBOARD_KIND)
+
+    def has_assets(self) -> bool:
+        """Check for existing assets without loading their models."""
+        with self.db.begin() as conn:
+            return conn.execute(sa.select(self._assets.c.asset_id).limit(1)).first() is not None
 
     # -- writing -----------------------------------------------------------
 
@@ -483,6 +603,17 @@ class SQLAssetStore(BaseAssetStore):
             row = conn.execute(
                 self.db.lock(self._assets, c.asset_id == dashboard.asset_id)
             ).first()
+            if dashboard._expected_metadata is not None:
+                dashboard._check_metadata(
+                    None
+                    if row is None
+                    else (
+                        row.user_id,
+                        row.title,
+                        Permission.from_dict(json.loads(row.permission_json)),
+                        None,
+                    )
+                )
             revision = check_revision(dashboard, None if row is None else row.revision)
             model_json = json.dumps({**data, "revision": revision})
             now = _now()
@@ -515,6 +646,15 @@ class SQLAssetStore(BaseAssetStore):
 
         dashboard.revision = self.db.run(save)
 
+    def _restore_metadata(self, model: AssetModel) -> None:
+        values = {
+            "created_at": model.created_at or model.updated_at,
+            "updated_at": model.updated_at,
+            "revision": model.revision,
+        }
+        if fields := {key: value for key, value in values.items() if value is not None}:
+            self._update(fields, self._assets.c.asset_id == model.asset_id)
+
     def _update(self, values: dict[str, t.Any], *where: t.Any) -> bool:
         def update(conn: Connection) -> bool:
             return (
@@ -540,20 +680,62 @@ class SQLAssetStore(BaseAssetStore):
     def set_owner(self, asset_id: str, owner: str) -> bool:
         return self._update({"user_id": owner}, self._assets.c.asset_id == asset_id)
 
+    def _read_comments(self, conn, asset_id):
+        table = self._comments
+        raw = conn.scalar(sa.select(table.c.document_json).where(table.c.asset_id == asset_id))
+        return _decode_comments(raw)
+
+    def load_comments(self, asset_id):
+        with self.db.begin() as conn:
+            return self._read_comments(conn, asset_id)
+
+    def _write_comments(self, conn, asset_id, document):
+        table = self._comments
+        conn.execute(sa.delete(table).where(table.c.asset_id == asset_id))
+        if document:
+            conn.execute(
+                sa.insert(table).values(asset_id=asset_id, document_json=json.dumps(document))
+            )
+
+    def update_comments(self, asset_id, change):
+        def update(conn):
+            if not self._lock_asset(conn, asset_id):
+                return None
+            document = change(self._read_comments(conn, asset_id))
+            self._write_comments(conn, asset_id, document)
+            return document
+
+        return self.db.run(update)
+
+    def delete_comments(self, asset_id):
+        self.update_comments(asset_id, lambda _: {})
+
     def delete_asset(self, user_id: str, asset_id: str) -> bool:
+        return self._delete(user_id, asset_id, False, None)
+
+    def delete_asset_unless_discussed(self, user_id, asset_id, expected_revision=None):
+        return self._delete(user_id, asset_id, True, expected_revision)
+
+    def _delete(self, user_id, asset_id, check_comments, expected):
         c = self._assets.c
 
         def delete(conn: Connection) -> bool:
-            deleted = conn.execute(
-                sa.delete(self._assets).where(c.asset_id == asset_id, c.user_id == user_id)
-            ).rowcount
+            if not self._lock_asset(conn, asset_id):
+                return False
+            if check_comments:
+                document = self._read_comments(conn, asset_id)
+                if any(not c.get("thread") for c in document.get("comments") or []):
+                    return False
+            query = sa.delete(self._assets).where(c.asset_id == asset_id, c.user_id == user_id)
+            if expected is not None:
+                query = query.where(c.revision == expected)
+            deleted = conn.execute(query).rowcount
             if deleted:
                 conn.execute(sa.delete(self._history).where(self._history.c.asset_id == asset_id))
+                self._write_comments(conn, asset_id, {})
             return deleted > 0
 
         return self.db.run(delete)
-
-    # -- history -----------------------------------------------------------
 
     def _read_history(self, conn: Connection, asset_id: str) -> list[dict[str, t.Any]]:
         h = self._history.c
@@ -602,8 +784,8 @@ class SQLAssetStore(BaseAssetStore):
 
     def replace_history(self, asset_id: str, records: list[dict[str, t.Any]]) -> None:
         def replace(conn: Connection) -> None:
-            self._lock_asset(conn, asset_id)
-            self._write_history(conn, asset_id, records)
+            if self._lock_asset(conn, asset_id):
+                self._write_history(conn, asset_id, records)
 
         self.db.run(replace)
 
@@ -621,7 +803,8 @@ class SQLAssetStore(BaseAssetStore):
             return kept
 
         def change(conn: Connection) -> list[dict[str, t.Any]]:
-            self._lock_asset(conn, asset_id)
+            if not self._lock_asset(conn, asset_id):
+                return []
             records = self._read_history(conn, asset_id)
             kept = rewrite(records)
             if kept is not records:
@@ -636,6 +819,7 @@ class SQLAssetStore(BaseAssetStore):
         self,
         model: AssetModel,
         history: t.Sequence[dict[str, t.Any]] = (),
+        comments: dict[str, t.Any] | None = None,
     ) -> bool:
         """Add *model* with its *history* as it is, keeping its revision; False if its id is taken.
 
@@ -657,12 +841,14 @@ class SQLAssetStore(BaseAssetStore):
                     revision=model.revision or 0,
                     model_json=json.dumps(data),
                     permission_json=json.dumps(permission),
-                    created_at=when,
+                    created_at=model.created_at or when,
                     updated_at=when,
                 )
             )
             if history:
                 self._write_history(conn, model.asset_id, list(history))
+            if comments:
+                self._write_comments(conn, model.asset_id, comments)
             return True
 
         return self.db.run(add)
@@ -715,6 +901,7 @@ class SQLUsageLedger(UsageLedger):
         spend = self._t["spend"]
         c = spend.c
         month = month_key(when)
+        check_cost(cost)
         amount = round(cost or 0.0, 6)
 
         def add(conn: Connection) -> None:
@@ -739,6 +926,28 @@ class SQLUsageLedger(UsageLedger):
             add,
             level=logging.ERROR,
         )
+
+    def reserve_request(self, model_id: str, limit: int) -> bool:
+        spend = self._t["spend"]
+        c = spend.c
+        month = month_key()
+
+        def reserve(conn):
+            key = (c.month == month, c.model_id == model_id, c.person == "")
+            row = conn.execute(self.db.lock(spend, *key)).first()
+            if (row.requests if row else 0) >= limit:
+                return False
+            if row:
+                conn.execute(sa.update(spend).where(*key).values(requests=c.requests + 1))
+            else:
+                conn.execute(
+                    sa.insert(spend).values(
+                        month=month, model_id=model_id, person="", usd=0, requests=1
+                    )
+                )
+            return True
+
+        return self._safely("count a search", reserve, False)
 
     def _rows(self, model_id: str, when: dt.datetime | None) -> list[t.Any] | None:
         """Return the month's spend rows of *model_id*, or None if the database can't be read."""
@@ -805,13 +1014,19 @@ class SQLUsageLedger(UsageLedger):
         return update
 
     def see(
-        self, user: str, groups: t.Iterable[str] = (), when: dt.datetime | None = None
+        self,
+        user: str,
+        groups: t.Iterable[str] = (),
+        when: dt.datetime | None = None,
+        *,
+        provider_groups: t.Iterable[str] = (),
     ) -> None:
         stamp = (when or _now()).isoformat(timespec="seconds")
         groups = sorted(groups)
+        provider = sorted(provider_groups)
 
         def change(person: dict[str, t.Any]) -> None:
-            person.update(last_seen=stamp, groups=groups)
+            person.update(last_seen=stamp, groups=groups, provider_groups=provider)
 
         self._safely("record a visit", self._change_person(user, change))
 
@@ -990,9 +1205,16 @@ class SQLUsageLedger(UsageLedger):
 
 
 class SQLAuditTrail(AuditTrail):
-    """The audit log in a database: one row per entry, newest last."""
+    """Keep the newest *max_entries* audit rows, or all rows by default."""
 
-    def __init__(self, db: Database | str | URL, *, prefix: str = DEFAULT_PREFIX):
+    def __init__(
+        self,
+        db: Database | str | URL,
+        *,
+        prefix: str = DEFAULT_PREFIX,
+        max_entries: int | None = None,
+    ):
+        self.max_entries = max_entries
         super().__init__(None)
         self.db = _as_database(db, prefix)
         self._table = self.db.tables["audit"]
@@ -1013,12 +1235,25 @@ class SQLAuditTrail(AuditTrail):
             "entry_json": json.dumps(entry, default=str),
         }
 
-    def _write(self, entry: dict[str, t.Any]):
+    def _write(self, entry: dict[str, t.Any]) -> bool:
         try:
-            self.db.run(lambda conn: conn.execute(sa.insert(self._table).values(self._row(entry))))
+
+            def append(conn):
+                conn.execute(sa.insert(self._table).values(self._row(entry)))
+                if self.max_entries:
+                    seq = self._table.c.seq
+                    cutoff = conn.scalar(
+                        sa.select(seq).order_by(seq.desc()).offset(self.max_entries).limit(1)
+                    )
+                    if cutoff is not None:
+                        conn.execute(sa.delete(self._table).where(seq <= cutoff))
+
+            self.db.run(append)
         except Exception:
             # Logging must never end an agent run or a query.
             logger.exception("Could not write an audit entry")
+            return False
+        return True
 
     def entries(self, limit: int | None = None) -> list[dict[str, t.Any]]:
         c = self._table.c
@@ -1045,6 +1280,124 @@ class SQLAuditTrail(AuditTrail):
         if rows:
             self.db.run(lambda conn: conn.execute(sa.insert(self._table), rows))
         return len(rows)
+
+
+class SQLOAuthStore:
+    """OAuth records for MCP servers, one JSON document per kind, server and user.
+
+    ``panel_flowdash.oauth`` keeps three kinds: ``conn`` (a connection with its
+    encrypted tokens), ``state`` (a pending authorization, keyed by its state's
+    hash) and ``lease`` (who refreshes a connection's tokens until when).
+    """
+
+    def __init__(self, db: Database | str | URL, *, prefix: str = DEFAULT_PREFIX):
+        self.db = _as_database(db, prefix)
+        self._table = self.db.tables["oauth"]
+
+    def __repr__(self) -> str:  # noqa: D105
+        return f"SQLOAuthStore({self.db})"
+
+    def _key(self, kind: str, server: str, user: str) -> tuple[t.Any, ...]:
+        table = self._table
+        return (table.c.kind == kind, table.c.server == server, table.c.user == user)
+
+    def get(self, kind: str, server: str, user: str = "") -> dict[str, t.Any] | None:
+        """Return the document stored for *kind*, *server* and *user*, or None."""
+        row = self.db.run(
+            lambda conn: conn.execute(
+                sa.select(self._table.c.data_json).where(*self._key(kind, server, user))
+            ).first(),
+            write=False,
+        )
+        return json.loads(row.data_json) if row is not None else None
+
+    def update(
+        self,
+        kind: str,
+        server: str,
+        user: str,
+        change: Callable[[dict[str, t.Any] | None], dict[str, t.Any] | None],
+        expires_at: dt.datetime | None = None,
+    ) -> dict[str, t.Any] | None:
+        """Replace the document with what *change* makes of it (None deletes it), atomically."""
+        table, key = self._table, self._key(kind, server, user)
+
+        def work(conn: Connection) -> dict[str, t.Any] | None:
+            row = conn.execute(self.db.lock(table, *key)).first()
+            data = change(json.loads(row.data_json) if row is not None else None)
+            if data is None:
+                if row is not None:
+                    conn.execute(sa.delete(table).where(*key))
+                return None
+            values = {"data_json": json.dumps(data), "expires_at": expires_at}
+            if row is None:
+                conn.execute(
+                    sa.insert(table).values(kind=kind, server=server, user=user, **values)
+                )
+            else:
+                conn.execute(sa.update(table).where(*key).values(**values))
+            return data
+
+        return self.db.run(work)
+
+    def put(
+        self,
+        kind: str,
+        server: str,
+        user: str,
+        data: dict[str, t.Any],
+        expires_at: dt.datetime | None = None,
+    ) -> None:
+        """Store *data* for *kind*, *server* and *user*, dropping documents of *kind* that expired."""
+        self.db.run(
+            lambda conn: conn.execute(
+                sa.delete(self._table).where(
+                    self._table.c.kind == kind, self._table.c.expires_at < _now()
+                )
+            )
+        )
+        self.update(kind, server, user, lambda _old: data, expires_at)
+
+    def take(self, kind: str, server: str, user: str = "") -> dict[str, t.Any] | None:
+        """Delete and return the document stored for *kind*, *server* and *user*."""
+        taken: list[dict[str, t.Any] | None] = [None]
+
+        def change(old: dict[str, t.Any] | None) -> None:
+            taken[0] = old
+
+        self.update(kind, server, user, change)
+        return taken[0]
+
+    def try_lease(self, server: str, user: str, owner: str, seconds: float) -> bool:
+        """Take the lease on *server* and *user* for *owner*, unless someone else holds it."""
+        now, table, key = _now(), self._table, self._key("lease", server, user)
+
+        def work(conn: Connection) -> bool:
+            row = conn.execute(self.db.lock(table, *key)).first()
+            until = now + dt.timedelta(seconds=seconds)
+            values = {"data_json": json.dumps(owner), "expires_at": until}
+            if row is None:
+                conn.execute(
+                    sa.insert(table).values(kind="lease", server=server, user=user, **values)
+                )
+                return True
+            if json.loads(row.data_json) != owner and (_utc(row.expires_at) or now) > now:
+                return False
+            conn.execute(sa.update(table).where(*key).values(**values))
+            return True
+
+        return self.db.run(work)
+
+    def release_lease(self, server: str, user: str, owner: str) -> None:
+        """Give up *owner*'s lease on *server* and *user*."""
+        table = self._table
+        self.db.run(
+            lambda conn: conn.execute(
+                sa.delete(table).where(
+                    *self._key("lease", server, user), table.c.data_json == json.dumps(owner)
+                )
+            )
+        )
 
 
 def _empty(db: Database, *names: str) -> bool:
@@ -1075,7 +1428,7 @@ def migrate(
         target = SQLAssetStore(db)
         for model in source.all_assets(None):
             history = source.load_history(model.asset_id)
-            if target.import_asset(model, history):
+            if target.import_asset(model, history, source.load_comments(model.asset_id)):
                 counts["assets"] += 1
                 counts["history"] += len(history)
             else:
@@ -1106,6 +1459,7 @@ __all__ = [
     "Database",
     "SQLAssetStore",
     "SQLAuditTrail",
+    "SQLOAuthStore",
     "SQLUsageLedger",
     "database",
     "migrate",

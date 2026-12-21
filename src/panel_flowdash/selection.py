@@ -5,10 +5,9 @@ of the chart's data, such as ``category in [A, B]`` or ``10 <= price <= 20``,
 and the node that made it. A filter takes it and keeps the rows matching every
 predicate; an empty selection keeps every row.
 
-The chart a selection is made on should read the unfiltered data and show its
-own selection, as Vega-Lite and HoloViews do, so only other views are filtered
-by it. Feeding the chart from the filter its selection drives is a cycle,
-which the editor refuses.
+Linked charts highlight rows matching every selection, including their own.
+Tables and other non-chart views filter to those rows. This needs no edges
+between views, which would form a cycle in the dataflow graph.
 
 :func:`from_vega` and :func:`from_holoviews` turn what those libraries report
 into a ``Selection``, and :func:`link_selection` gives a component a debounced
@@ -25,13 +24,14 @@ import typing as t
 import weakref
 from dataclasses import dataclass
 
-import numpy as np
 import pandas as pd
 import panel as pn
 import param
 from panel.viewable import Viewer
 
+from panel_flowdash.geometry import simplify_lasso
 from panel_flowdash.port_types import register_port_type
+from panel_flowdash.queryable import Predicate
 from panel_flowdash.registry import register
 from panel_flowdash.value_text import error_text
 
@@ -49,162 +49,6 @@ COALESCE = 10
 COALESCE_MAX = 200
 
 
-def _temporal_kind(value: t.Any) -> str | None:
-    if isinstance(value, (dt.datetime, pd.Timestamp, np.datetime64)):
-        return "datetime"
-    if isinstance(value, dt.date):
-        return "date"
-    return None
-
-
-def _as_datetime(value: t.Any) -> t.Any:
-    """Return a numpy or pandas datetime as a Python one; NaT as None."""
-    if isinstance(value, np.datetime64):
-        value = pd.Timestamp(value)
-    if value is pd.NaT:
-        return None
-    if isinstance(value, pd.Timestamp):
-        return value.to_pydatetime(warn=False)
-    return value
-
-
-def _plain(value: t.Any) -> t.Any:
-    """Return a numpy scalar as the Python value JSON can hold."""
-    item = getattr(value, "item", None)
-    return item() if callable(item) and getattr(value, "ndim", None) == 0 else value
-
-
-def _parse_temporal(value: t.Any, kind: str | None) -> t.Any:
-    if kind == "datetime" and isinstance(value, str):
-        return dt.datetime.fromisoformat(value)
-    if kind == "date" and isinstance(value, str):
-        return dt.date.fromisoformat(value)
-    return value
-
-
-def _short(value: t.Any) -> str:
-    if _temporal_kind(value) == "datetime":
-        stamp = pd.Timestamp(value)
-        if pd.isna(stamp):
-            return "NaT"
-        if stamp == stamp.normalize():
-            return stamp.strftime("%Y-%m-%d")
-        return stamp.strftime("%Y-%m-%d %H:%M:%S")
-    return str(value)
-
-
-def _comparable(value: t.Any, column: pd.Series) -> t.Any:
-    """Return *value* as a value of *column*'s type where they are temporal."""
-    if value is None or not pd.api.types.is_datetime64_any_dtype(column.dtype):
-        return value
-    if isinstance(value, (dt.date, np.datetime64)) and not pd.isna(value):
-        stamp = pd.Timestamp(value)
-        zone = getattr(column.dtype, "tz", None)
-        if zone is not None:
-            stamp = stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp
-            stamp = stamp.tz_convert(zone)
-        elif stamp.tzinfo is not None:
-            stamp = stamp.tz_convert("UTC").tz_localize(None)
-        return stamp
-    return value
-
-
-@dataclass(frozen=True)
-class Predicate:
-    """Rows whose ``field`` lies in a range or is one of a set of values.
-
-    ``op`` is ``"range"``, with ``values`` the ``(start, end)`` bounds, either
-    of which may be None, or ``"in"``, with ``values`` the values to keep.
-    ``closed`` says which bounds of a range are included: ``"both"``, or
-    ``"left"`` for ``start <= x < end``.
-    """
-
-    field: str
-    op: t.Literal["range", "in"]
-    values: tuple
-    closed: t.Literal["both", "left"] = "both"
-
-    def __post_init__(self):
-        """Store the values as a tuple and check the predicate."""
-        object.__setattr__(self, "values", tuple(self.values))
-        if self.op not in ("range", "in"):
-            raise ValueError(f"A predicate's op is 'range' or 'in', not {self.op!r}.")
-        if self.closed not in ("both", "left"):
-            raise ValueError(
-                f"A range is closed on 'both' ends or the 'left', not {self.closed!r}."
-            )
-        if self.op == "range" and len(self.values) != 2:
-            raise ValueError(f"A range predicate takes (start, end), got {self.values!r}.")
-
-    def mask(self, frame: pd.DataFrame) -> pd.Series:
-        """Return which rows of *frame* match.
-
-        Bounds and values are made comparable with the column: on a datetime
-        column dates become midnights, and naive datetimes, which charts
-        report in UTC, are converted to the column's timezone. A range on an
-        unordered categorical column raises ``ValueError``.
-        """
-        column = frame[self.field]
-        if self.op == "in":
-            return column.isin([_comparable(v, column) for v in self.values])
-        if isinstance(column.dtype, pd.CategoricalDtype) and not column.dtype.ordered:
-            raise ValueError(
-                f"The column {self.field!r} holds unordered categories, so it has no range to "
-                "select; select its values instead."
-            )
-        start, end = (_comparable(v, column) for v in self.values)
-        keep = pd.Series(True, index=frame.index)
-        if start is not None:
-            keep &= column >= start
-        if end is not None:
-            keep &= (column < end) if self.closed == "left" else (column <= end)
-        return keep
-
-    def to_dict(self) -> dict[str, t.Any]:
-        """Return the predicate as a dict JSON can hold.
-
-        Dates and datetimes are written in ISO format, and ``types`` names
-        the kind of each value that was one, e.g. ``[None, "datetime"]``.
-        """
-        values, types = [], []
-        for value in self.values:
-            kind = _temporal_kind(value)
-            types.append(kind)
-            if kind is not None:
-                value = _as_datetime(value)
-                kind = None if value is None else kind
-            types[-1] = kind
-            values.append(_plain(value) if kind is None else value.isoformat())
-        data = {"field": self.field, "op": self.op, "values": values, "closed": self.closed}
-        if any(types):
-            data["types"] = types
-        return data
-
-    @classmethod
-    def from_dict(cls, data: t.Mapping[str, t.Any]) -> Predicate:
-        """Return the predicate :meth:`to_dict` described."""
-        types = data.get("types") or [None] * len(data["values"])
-        values = tuple(
-            _parse_temporal(value, kind) for value, kind in zip(data["values"], types, strict=True)
-        )
-        return cls(data["field"], data["op"], values, data.get("closed", "both"))
-
-    def __str__(self) -> str:
-        """Describe the predicate, e.g. ``category in [A, B]`` or ``10 <= price < 20``.
-
-        Datetimes are shown to the second, and as dates when they are midnights.
-        """
-        if self.op == "in":
-            return f"{self.field} in [{', '.join(map(_short, self.values))}]"
-        start, end = (None if v is None else _short(v) for v in self.values)
-        upper = "<" if self.closed == "left" else "<="
-        if start is None:
-            return f"{self.field} {upper} {end}"
-        if end is None:
-            return f"{self.field} >= {start}"
-        return f"{start} <= {self.field} {upper} {end}"
-
-
 @dataclass(frozen=True)
 class Selection:
     """A plot selection: rows matching every predicate, made on the node ``source``.
@@ -215,7 +59,7 @@ class Selection:
     refuse them: ``index`` holds rows named by their position in the chart's
     data, such as a Vega-Lite point selection without fields, and
     ``unsupported`` says why another kind of selection cannot filter data,
-    such as a lasso or a brush on a repeating time unit.
+    such as a brush on a repeating time unit.
     """
 
     predicates: tuple[Predicate, ...] = ()
@@ -237,7 +81,7 @@ class Selection:
     @property
     def fields(self) -> list[str]:
         """The fields the predicates are on, in order."""
-        return [p.field for p in self.predicates]
+        return [f for p in self.predicates for f in p.fields]
 
     def check_filterable(self) -> None:
         """Raise ``ValueError`` if the selection cannot be applied to data as predicates on fields."""
@@ -250,27 +94,74 @@ class Selection:
                 "'fields' or a HoloViews element with a key column."
             )
 
-    def filter(self, frame: pd.DataFrame) -> pd.DataFrame:
-        """Return the rows of *frame* matching every predicate; an empty selection keeps them all."""
+    def filter(self, frame: t.Any) -> t.Any:
+        """Return the rows of *frame* matching every predicate; an empty selection keeps them all.
+
+        Accepts a pandas DataFrame, any Narwhals-compatible frame, or a
+        :class:`~panel_flowdash.queryable.Queryable`.
+        """
+        import narwhals as nw
+
+        from panel_flowdash.queryable import (
+            NarwhalsQueryable,
+            _implements_queryable,
+            apply_predicates,
+            as_queryable,
+            is_queryable,
+            queryable_dataset,
+        )
+
         self.check_filterable()
-        missing = [f for f in self.fields if f not in frame.columns]
-        if missing:
-            raise ValueError(
-                f"The data has no column {missing[0]!r} to apply the selection to. "
-                f"Its columns are: {', '.join(map(str, frame.columns))}."
-            )
-        if not self.predicates:
-            return frame
-        keep = pd.Series(True, index=frame.index)
-        for predicate in self.predicates:
-            try:
-                keep &= predicate.mask(frame)
-            except TypeError as exc:
+        if isinstance(frame, pd.DataFrame):
+            missing = [f for f in self.fields if f not in frame.columns]
+            if missing:
                 raise ValueError(
-                    f"The selection on {predicate.field!r} cannot be compared with the column's "
-                    f"values of type {frame[predicate.field].dtype}: {exc}"
-                ) from exc
-        return frame[keep]
+                    f"The data has no column {missing[0]!r} to apply the selection to. "
+                    f"Its columns are: {', '.join(map(str, frame.columns))}."
+                )
+            if not self.predicates:
+                return frame
+            keep = pd.Series(True, index=frame.index)
+            for predicate in self.predicates:
+                try:
+                    keep &= predicate.mask(frame)
+                except TypeError as exc:
+                    raise ValueError(
+                        f"The selection on {predicate.field!r} cannot be compared with the column's "
+                        f"values of type {frame[predicate.field].dtype}: {exc}"
+                    ) from exc
+            return frame[keep]
+        if is_queryable(frame):
+            q = as_queryable(frame)
+            schema = q.schema()
+            missing = [f for f in self.fields if f not in schema]
+            if missing:
+                raise ValueError(
+                    f"The data has no column {missing[0]!r} to apply the selection to. "
+                    f"Its columns are: {', '.join(schema)}."
+                )
+            if not self.predicates:
+                return frame
+            filtered_q, unapplied = apply_predicates(q, self.predicates)
+            if unapplied:
+                first = unapplied[0]
+                raise ValueError(
+                    f"The selection on {first.column!r} could not be applied: {first.reason}"
+                )
+            if _implements_queryable(frame):
+                return filtered_q
+            if isinstance(frame, (nw.DataFrame, nw.LazyFrame)) and isinstance(
+                filtered_q, NarwhalsQueryable
+            ):
+                return filtered_q.frame
+            if isinstance(filtered_q, NarwhalsQueryable):
+                return filtered_q.to_native()
+            if (dataset := queryable_dataset(filtered_q)) is not None:
+                return dataset
+            return filtered_q
+        raise TypeError(
+            f"Selection.filter expects a DataFrame or Queryable, got {type(frame).__name__}."
+        )
 
     def to_dict(self) -> dict[str, t.Any]:
         """Return the selection as a dict of plain values, e.g. to store it."""
@@ -612,10 +503,13 @@ def _dims(element) -> list[str]:
 
 
 def _categorical(frame: pd.DataFrame, dim: str) -> bool:
-    column = frame[dim]
+    return _categorical_dtype(frame[dim].dtype)
+
+
+def _categorical_dtype(dtype):
     return not (
-        pd.api.types.is_numeric_dtype(column) or pd.api.types.is_datetime64_any_dtype(column)
-    ) or pd.api.types.is_bool_dtype(column)
+        pd.api.types.is_numeric_dtype(dtype) or pd.api.types.is_datetime64_any_dtype(dtype)
+    ) or pd.api.types.is_bool_dtype(dtype)
 
 
 def _range(field: str, start, end) -> Predicate:
@@ -623,7 +517,53 @@ def _range(field: str, start, end) -> Predicate:
     return Predicate(field, "range", (start, end))
 
 
-def from_holoviews(stream, element=None, *, key: str | None = None, source: str | None = None):
+def from_geometry(event, x: str, y: str, *, source: str | None = None, key: str | None = None):
+    """Read a Bokeh geometry or a datashader-bokeh selection_geometry event."""
+    geometry = event.get("geometry", event) if event else None
+    if not geometry:
+        return Selection(source=source)
+    kind = geometry["type"]
+    if kind == "poly":
+        return _lasso(zip(geometry["x"], geometry["y"], strict=True), x, y, source)
+    if kind == "legend":
+        return Selection((Predicate(geometry["column"], "in", (geometry["category"],)),), source)
+    if kind == "tap":
+        keys = geometry.get("keys") or {}
+        if key and key in keys:
+            return Selection((Predicate(key, "in", (keys[key],)),), source)
+        geometry = geometry.get("bin")
+        if not geometry:
+            return Selection(source=source)
+    if kind in ("rect", "tap"):
+        closed = "left" if kind == "tap" else "both"
+        return Selection(
+            tuple(
+                Predicate(
+                    field, "range", sorted((geometry[axis + "0"], geometry[axis + "1"])), closed
+                )
+                for field, axis in ((x, "x"), (y, "y"))
+            ),
+            source,
+        )
+    return Selection(source=source, unsupported=f"Unknown selection geometry {kind!r}.")
+
+
+def _lasso(points, x, y, source, viewport=()):
+    points = tuple(points)
+    if len(points) < 3:
+        return Selection(source=source)
+    try:
+        shape = simplify_lasso(points, *viewport)
+    except (TypeError, ValueError) as exc:
+        return Selection(source=source, unsupported=f"Invalid lasso: {exc}")
+    if shape is None:
+        return Selection(source=source)
+    return Selection((Predicate(x, "within", (shape,), y=y),), source)
+
+
+def from_holoviews(
+    stream, element=None, *, key: str | None = None, source: str | None = None, viewport=None
+):
     """Return the selection a HoloViews stream reports.
 
     ``BoundsXY``, ``BoundsX`` and ``BoundsY`` give ranges on the element's
@@ -633,24 +573,45 @@ def from_holoviews(stream, element=None, *, key: str | None = None, source: str 
     values of *key*: by default the element's first key dimension when it is
     categorical and its values are unique, such as the categories of
     ``Bars``, and the rows' positions otherwise, which filters refuse. A
-    ``Lasso`` stream's polygon cannot be a filter and is unsupported. For a
-    ``DynamicMap``, the element it shows last is used, and for an
-    ``Overlay`` its layer, if the layers agree on their dimensions. On
+    Lasso supplies a polygon in data coordinates. Pass ``viewport=(x_range,
+    y_range, width, height)`` to simplify it to one pixel. Otherwise the
+    tolerance is 0.5% of the gesture's extent on each axis.
+    Use :func:`from_geometry` for plain Bokeh geometry events. SelectionXY
+    supplies ranges or explicit categories. For a ``DynamicMap``, the element
+    it shows last is used, and for an ``Overlay`` its layer, if the layers
+    agree on their dimensions. On
     ``Bars`` and ``Histogram`` the y axis is a measure per group, so a
     ``BoundsXY`` box keeps only its x range and ``BoundsY`` is unsupported.
     """
     name = type(stream).__name__
-    element = _element(element)
+    element = _element(element if element is not None else getattr(stream, "source", None))
     if isinstance(element, str):
         return Selection(source=source, unsupported=element)
     if name == "Lasso":
-        return Selection(
-            source=source,
-            unsupported=(
-                "A lasso selects a polygon, which cannot filter other data. Use a box "
-                "selection, or Bokeh's lasso tool with a Selection1D stream and a key column."
-            ),
-        )
+        dims = _dims(element) if element is not None else []
+        if len(dims) < 2 or type(element).__name__ in _AGGREGATING_ELEMENTS:
+            return Selection(source=source, unsupported="A lasso needs two data dimensions.")
+        if stream.geometry is None:
+            return Selection(source=source)
+        if viewport is None:
+            viewport = ()
+        return _lasso(stream.geometry, dims[0], dims[1], source, viewport)
+    if name == "SelectionXY" and element is not None:
+        predicates = []
+        for dim, values in zip(
+            _dims(element), (stream.x_selection, stream.y_selection), strict=False
+        ):
+            if values is not None:
+                predicates.append(
+                    Predicate(dim, "in", values)
+                    if isinstance(values, list)
+                    else _range(dim, *values)
+                )
+            if type(element).__name__ in _AGGREGATING_ELEMENTS:
+                break
+        if predicates:
+            return Selection(tuple(predicates), source)
+        name = "BoundsXY"
     if name in ("BoundsXY", "BoundsX", "BoundsY"):
         if element is None:
             raise ValueError(f"A {name} selection needs the element, to name its dimensions.")
@@ -681,9 +642,14 @@ def from_holoviews(stream, element=None, *, key: str | None = None, source: str 
                 pairs.append((dims[1], y0, y1))
         else:
             pairs = [(dims[0] if name == "BoundsX" else dims[1], *bounds)]
-        frame = element.dframe()
         for dim, _, _ in pairs:
-            if dim in frame and _categorical(frame, dim):
+            # HoloViews can inspect the dtype without expanding an image or collecting a lazy table.
+            if hasattr(element, "interface"):
+                categorical = _categorical_dtype(element.interface.dtype(element, dim))
+            else:
+                frame = element.dframe()
+                categorical = dim in frame and _categorical(frame, dim)
+            if categorical:
                 return Selection(
                     source=source,
                     unsupported=(
@@ -805,10 +771,9 @@ class SelectionLink(param.Parameterized):
         """Follow the selections of *pane*, replacing what was linked before.
 
         The pane's ``debounce`` is set to this link's unless it was set
-        before. *spec* defaults to the pane's object. Replacing a linked pane
-        or stream clears the selection.
+        before. *spec* defaults to the pane's object. A replacement pane can
+        restore the current brush without publishing an intermediate clear.
         """
-        relinked = bool(self._unwatch)
         self.unlink()
         if pane.debounce == pane.param.debounce.default:
             pane.debounce = self.debounce
@@ -850,12 +815,10 @@ class SelectionLink(param.Parameterized):
             lambda: state["unwatch"](),
             lambda: pane.param.unwatch(pane_watcher),
         ]
-        if relinked:
-            self.clear()
         return self
 
     def link_stream(self, stream, element=None, *, key: str | None = None) -> SelectionLink:
-        """Follow a HoloViews ``BoundsXY``, ``BoundsX``, ``BoundsY`` or ``Selection1D`` stream.
+        """Follow HoloViews bounds, SelectionXY, Lasso or Selection1D events.
 
         Replacing a linked pane or stream clears the selection.
         """
@@ -918,8 +881,8 @@ def link_selection(
     editor unlinks it when the component is removed.
 
     Pass the *link* returned before when the component replaces its pane,
-    e.g. after its data changed, so the output keeps one link; the new pane
-    starts with nothing selected. Pass *source*, the node id or a function
+    e.g. after its data changed, so the output keeps one link. Restore
+    the brush in the new Vega spec or call ``link.clear()`` to discard it. Pass *source*, the node id or a function
     returning it, when linking outside the component's creation and outside
     a served session, where the node cannot be looked up.
     """
@@ -976,12 +939,11 @@ def _set(ref, name, value):
     title="Filter by selection",
     icon="filter_alt",
     description=(
-        "Keeps the rows of a DataFrame that match a chart's selection, wired from the chart's "
-        "selection output: within each brushed range and among the clicked values. An empty "
-        "selection keeps every row. Feed the chart itself the unfiltered data, so it keeps "
-        "showing everything with its selection highlighted."
+        "Filter a DataFrame for a transform or Python function using a chart's selection output. "
+        "An empty selection keeps every row. Do not use this node for views: dashboard views "
+        "already follow linked selections."
     ),
-    summary="Keeps a DataFrame's rows that match a chart's selection; feed the chart the unfiltered data.",
+    summary="Filter a DataFrame by selection for a transform or Python function, not for views.",
     tags=["transform", "filter"],
     requires=[
         {"key": "data", "type": "DataFrame", "required": True},
@@ -1023,10 +985,11 @@ class SelectionFilter(Viewer):
     def __panel__(self):
         """Return a line saying how many rows the selection keeps."""
         from panel_flowdash.ui.text import text_typography
+        from panel_flowdash.ui.tokens import m
 
         summary = param.rx(
             param.bind(
                 lambda data, selection: self._summary(), self.param.data, self.param.selection
             )
         )
-        return text_typography(summary, sizing_mode="stretch_width", margin=(5, 10))
+        return text_typography(summary, sizing_mode="stretch_width", margin=m(2, 4))

@@ -16,7 +16,9 @@ from panel.viewable import Viewer
 from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND, AssetModel
 from panel_flowdash.component_spec import ComponentSpec, _ports_from_metadata
 from panel_flowdash.port_types import normalize_port_type
-from panel_flowdash.ui.compiled import CompiledComponent
+from panel_flowdash.routing import navigate
+from panel_flowdash.ui.chips import chip_sx as role_chip_sx
+from panel_flowdash.ui.compiled import DIST_PATH, CompiledComponent
 from panel_flowdash.ui.launcher import unique_title
 from panel_flowdash.ui.roles import ROLE_ICONS, ROLES, component_role, is_builtin
 from panel_flowdash.value_text import error_text
@@ -25,7 +27,6 @@ if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
     from panel_flowdash.registry import RegistryEntry
 
-_HERE = pathlib.Path(__file__).parent
 
 DESCRIPTION = "Building blocks for dashboards. Outputs of one connect to inputs of another."
 
@@ -211,7 +212,9 @@ def usage_index(
     usage: dict[str, list[DashboardRef]] = {}
     for model in dashboards:
         ref = DashboardRef(model.asset_id, model.title, model.kind)
-        for cid in dict.fromkeys(aliases.get(i.component_id, i.component_id) for i in model.items):
+        for cid in dict.fromkeys(
+            aliases.get(i.component_id, i.component_id) for i in model.nodes()
+        ):
             usage.setdefault(cid, []).append(ref)
     return usage
 
@@ -266,6 +269,14 @@ class GalleryBrowser(CompiledComponent):
 
     role_labels = param.Dict(default=ROLE_FILTERS, doc="The role chips' labels by role, in order.")
 
+    chip_sx = param.Dict(
+        default={
+            "on": role_chip_sx("filter", selected=True),
+            "off": role_chip_sx("filter", selected=False),
+        },
+        doc="Internal: the role chips' ``sx`` when selected (``on``) and not (``off``).",
+    )
+
     input_types = param.List(
         default=[], doc="The Accepts menu's types, ``{'key', 'label'}`` each; none hides it."
     )
@@ -285,9 +296,9 @@ class GalleryBrowser(CompiledComponent):
 
     selected = param.String(default=None, allow_None=True, doc="Component shown in the details.")
 
-    _bundle = _HERE / "GalleryBrowser.bundle.js"
+    _bundle = DIST_PATH / "GalleryBrowser.bundle.js"
 
-    _esm = "gallery_browser.jsx"
+    _esm = pathlib.Path(__file__).with_name("gallery_browser.jsx")
 
     def __init__(self, **params):
         params.setdefault("sizing_mode", "stretch_both")
@@ -396,7 +407,7 @@ class ComponentGallery(Viewer):
             for d in app.store.list_accessible(
                 app._identity, default_allow=app._default_allow(), kind=None
             )
-            if d.kind in (DASHBOARD_KIND, REPORT_KIND)
+            if d.kind in (DASHBOARD_KIND, REPORT_KIND) and app._kind_on(d.kind)
         ]
         self._editable = [d for d in dashboards if app._can_edit_dashboard(d)]
         usage = usage_index(dashboards, usable)
@@ -441,14 +452,17 @@ class ComponentGallery(Viewer):
         """Return the Add to menu: editable dashboards, then reports, then New, with dividers."""
         dashboards = [d for d in self._editable if d.kind != REPORT_KIND]
         reports = [d for d in self._editable if d.kind == REPORT_KIND]
-        return [
+        items = [
             *({"label": d.title, "icon": "dashboard", "asset_id": d.asset_id} for d in dashboards),
             *([None] if dashboards else []),
             *({"label": d.title, "icon": "article", "asset_id": d.asset_id} for d in reports),
             *([None] if reports else []),
-            dict(_NEW_DASHBOARD),
-            dict(_NEW_REPORT),
+            *([dict(_NEW_DASHBOARD)] if self._app._kind_on(DASHBOARD_KIND) else []),
+            *([dict(_NEW_REPORT)] if self._app._kind_on(REPORT_KIND) else []),
         ]
+        while items and items[-1] is None:
+            items.pop()
+        return items
 
     # ------------------------------------------------------------------
     # Actions
@@ -506,7 +520,7 @@ class ComponentGallery(Viewer):
         """
         app = self._app
         entry = self._entries.get(component_id)
-        if entry is None:
+        if entry is None or (asset_id is None and not app._kind_on(kind)):
             return None
         if asset_id is None and kind == REPORT_KIND:
             try:
@@ -523,10 +537,17 @@ class ComponentGallery(Viewer):
             if not app._create_new_dashboard(self._new_dashboard_title(entry), ask=False):
                 return None
         else:
-            if pn.state.location is not None:
-                pn.state.location.param.update(
-                    pathname=f"{_ASSET_ROUTE_PREFIX}{asset_id}", search="?edit=true"
+            model = app.store.load_for_access(
+                app._identity, asset_id, default_allow=app._default_allow()
+            )
+            if model is not None and not app._kind_on(model.kind):
+                app._notify(
+                    "info",
+                    f"{model.kind.capitalize()}s are turned off in this app.",
+                    duration=4000,
                 )
+                return None
+            navigate(f"{_ASSET_ROUTE_PREFIX}{asset_id}", "?edit=true")
             generation = app._begin_navigation()
             await app._run_navigation_task(
                 app._load_dashboard(asset_id, edit=True, generation=generation)

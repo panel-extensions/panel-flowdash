@@ -46,6 +46,8 @@ import datetime as dt
 import io
 import json
 import re
+import stat
+import tempfile
 import typing as t
 import uuid
 import zipfile
@@ -60,6 +62,7 @@ from panel_flowdash.asset_store import (
     AssetModel,
     BaseAssetStore,
 )
+from panel_flowdash.favicon import IMAGE_SUFFIXES, is_image
 from panel_flowdash.project import (
     Project,
     ProjectError,
@@ -69,6 +72,7 @@ from panel_flowdash.project import (
     parse_project_data,
     sections,
 )
+from panel_flowdash.secret_store import changed_destinations, is_destination
 from panel_flowdash.value_text import error_text, redact_secrets
 
 if t.TYPE_CHECKING:
@@ -127,6 +131,9 @@ MAX_FILE_BYTES = 5 * 1024 * 1024
 
 #: The largest asset or edit history an archive may hold, uncompressed.
 MAX_ENTRY_BYTES = 256 * 1024 * 1024
+MAX_MANIFEST_BYTES = 4 * 1024 * 1024
+MAX_PROJECT_FILE_BYTES = 4 * 1024 * 1024
+MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 
 #: The access settings, as (section, key): who administers the project and who may see
 #: and do what. ``None`` is the whole section. An import keeps the project's own unless
@@ -136,7 +143,11 @@ _ACCESS_KEYS = {name: key for name, key in ACCESS if key is not None}
 _ACCESS_SECTIONS = {name for name, key in ACCESS if key is None}
 _ACCESS_LABELS = {"general": "Admins", "permissions": "Permissions"}
 
-_REFERENCE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}$")
+#: An archive must not redirect a deployment's user directory or asset writes.
+KEPT_SECTIONS = ("users", "database", "stores", "store_routing")
+_KEPT_DETAIL = "Kept: imports never change who can sign in or where assets are stored"
+
+_REFERENCE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
 _REMOVED = object()
 _ASSET_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 _ANY_REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)((?::-[^}]*)?)\}")
@@ -165,17 +176,9 @@ _KEY_VALUE = re.compile(
 )
 
 
-def _holds_secret(text: str, env_values: Sequence[str] = ()) -> bool:
-    from panel_flowdash.audit import _SECRET_VALUE
-
-    return (
-        redact_secrets(text) != text
-        or bool(_SECRET_VALUE.search(text) or _KEY_VALUE.search(text))
-        or any(secret in text for secret in env_values)
-    )
-
-
-def strip_secrets(value: t.Any, path: tuple = ()) -> tuple[t.Any, list[tuple]]:
+def strip_secrets(
+    value: t.Any, path: tuple = (), *, redact_inline: bool = False
+) -> tuple[t.Any, list[tuple]]:
     """Return a copy of *value* without its secrets, and the paths of the values left out.
 
     Left out are encrypted values, text under a credential-like key that is
@@ -183,9 +186,10 @@ def strip_secrets(value: t.Any, path: tuple = ()) -> tuple[t.Any, list[tuple]]:
     anywhere: a URL's password or ``key=`` parameter, a bearer token, a
     private key, a key of a well-known shape (``sk-...``, ``ghp_...``,
     ``xoxb-...``) or the value of one of the server's secret environment
-    variables.
+    variables. With *redact_inline*, mask credentials in text rather than
+    dropping required asset fields such as a pending turn's question.
     """
-    from panel_flowdash.audit import _secret_env_values
+    from panel_flowdash.audit import _redact_text, _secret_env_values
 
     env_values = _secret_env_values()
     removed: list[tuple] = []
@@ -208,7 +212,13 @@ def strip_secrets(value: t.Any, path: tuple = ()) -> tuple[t.Any, list[tuple]]:
                 out_list.append(None if kept is _REMOVED else kept)
             return out_list
         if isinstance(node, str) and not _REFERENCE.match(node.strip()):
-            if (secret_key and node) or _holds_secret(node, env_values):
+            if secret_key and node:
+                removed.append(where)
+                return _REMOVED
+            masked = _KEY_VALUE.sub("***", _redact_text(node, env_values))
+            if masked != node:
+                if redact_inline:
+                    return masked
                 removed.append(where)
                 return _REMOVED
         return node
@@ -280,12 +290,31 @@ def _set_path(value: t.Any, path: Sequence, new: t.Any) -> None:
         value[last] = new
 
 
-def _merge(ours: t.Any, theirs: t.Any) -> t.Any:
-    """Merge *theirs* into *ours*: mappings key by key, with our value winning where both have one."""
+def _holds_secret(value: t.Any, secret_key: bool = False) -> bool:
+    if _is_encrypted(value):
+        return True
+    if isinstance(value, Mapping):
+        return any(_holds_secret(v, _is_secret_name(k)) for k, v in value.items())
+    if isinstance(value, list):
+        return any(_holds_secret(v, secret_key) for v in value)
+    return secret_key and value not in (None, "")
+
+
+def _merge(ours: t.Any, theirs: t.Any, depth: int = 0) -> t.Any:
+    """Merge *theirs* into *ours*: mappings key by key, with our value winning where both have one.
+
+    A setting of ours holding a credential stays whole when *theirs* sends
+    it elsewhere (another ``url``, ``base_url`` or ``host``), so the merge
+    never pairs our credential with their server.
+    """
     if isinstance(ours, Mapping) and isinstance(theirs, Mapping):
+        if depth and _holds_secret(ours) and changed_destinations(ours, theirs):
+            return copy.deepcopy(ours)
         merged = dict(copy.deepcopy(theirs))
         for key, value in ours.items():
-            merged[key] = _merge(value, theirs[key]) if key in theirs else copy.deepcopy(value)
+            merged[key] = (
+                _merge(value, theirs[key], depth + 1) if key in theirs else copy.deepcopy(value)
+            )
         return merged
     return copy.deepcopy(ours)
 
@@ -317,8 +346,21 @@ def _theme_files(raw: Mapping[str, t.Any], directory: Path | None) -> dict[str, 
         if not isinstance(value, str) or not value or "://" in value or value.startswith("data:"):
             continue
         path = (root / value).resolve()
-        if path.is_file() and path.is_relative_to(root):
-            files[path.relative_to(root).as_posix()] = path
+        if not (path.is_file() and path.is_relative_to(root)):
+            continue
+        rel = path.relative_to(root)
+        # Only an image goes in, never a dotfile, the project file or a database it names.
+        if (
+            any(part.startswith(".") for part in rel.parts)
+            or rel.suffix.lower() not in IMAGE_SUFFIXES
+        ):
+            continue
+        try:
+            if path.stat().st_size > MAX_FILE_BYTES or not is_image(path.read_bytes(), rel.suffix):
+                continue
+        except OSError:
+            continue
+        files[rel.as_posix()] = path
     return files
 
 
@@ -347,7 +389,7 @@ def _source_rows(registry: SourceRegistry | None) -> list[dict[str, t.Any]]:
 
 def _asset_sources(model: AssetModel) -> set[str]:
     found: set[str] = set()
-    for item in model.items:
+    for item in model.nodes():
         for key in SOURCE_KEYS:
             value = item.config.get(key)
             if isinstance(value, str) and value:
@@ -406,13 +448,13 @@ def export_project(
         for rel, path in sorted(files.items()):
             archive.write(path, _FILES_DIR + rel)
         for model in sorted(models, key=lambda m: (m.kind, m.title.casefold(), m.asset_id)):
-            data = model.to_dict()
+            data, _ = strip_secrets(model.to_dict(), redact_inline=True)
             data["revision"] = None
             entry = f"{_ASSETS_DIR}{model.asset_id}.json"
             archive.writestr(entry, json.dumps(data, indent=1, default=str))
-            meta = {"id": model.asset_id, "title": model.title, "kind": model.kind}
+            meta = {"id": model.asset_id, "title": data["title"], "kind": model.kind}
             if history:
-                records = store.load_history(model.asset_id)
+                records, _ = strip_secrets(store.load_history(model.asset_id), redact_inline=True)
                 if records:
                     archive.writestr(
                         f"{_ASSETS_DIR}{model.asset_id}.history.json",
@@ -484,6 +526,32 @@ def _safe_relative(name: str) -> str | None:
     return path.as_posix()
 
 
+def _theme_target(sections, rel, content, directory=None):
+    theme = sections.get("theme")
+    name = PurePosixPath(rel)
+    if (
+        not isinstance(theme, Mapping)
+        or not any(theme.get(key) == rel for key in _THEME_FILES)
+        or _safe_relative(rel) != rel
+        or any(part.startswith(".") or ":" in part for part in name.parts)
+        or name.suffix.lower() not in IMAGE_SUFFIXES
+    ):
+        raise ArchiveError(f"{rel!r} is not a local theme image.")
+    if len(content) > MAX_FILE_BYTES or not is_image(content, name.suffix):
+        raise ArchiveError(f"{rel!r} is not a valid image.")
+    if directory is None:
+        return None
+    target = directory.resolve()
+    for i, part in enumerate(name.parts):
+        target /= part
+        if target.is_symlink() or (
+            target.exists()
+            and not (target.is_file() if i == len(name.parts) - 1 else target.is_dir())
+        ):
+            raise ArchiveError(f"Invalid theme image destination: {rel!r}.")
+    return target
+
+
 def read_archive(data: bytes | t.BinaryIO | str | Path) -> Archive:
     """Read an archive written by `export_project`; raises `ArchiveError` when it isn't one."""
     try:
@@ -500,10 +568,27 @@ def _read_archive(data: bytes | t.BinaryIO | str | Path) -> Archive:
         raise ArchiveError(f"Not a FlowDash project archive: {exc}") from None
     with archive:
         names = set(archive.namelist())
+        remaining = MAX_ARCHIVE_BYTES
+
+        def read(name: str, limit: int, what: str) -> bytes:
+            nonlocal remaining
+            info = archive.getinfo(name)
+            if stat.S_IFMT(info.external_attr >> 16) not in (0, stat.S_IFREG):
+                raise ArchiveError(f"{what} is not a regular file.")
+            limit = min(limit, remaining)
+            if info.file_size <= limit:
+                with archive.open(info) as stream:
+                    raw = stream.read(limit + 1)
+                if len(raw) <= limit:
+                    remaining -= len(raw)
+                    return raw
+            size = f"{limit} bytes" if limit < 1024**2 else f"{limit // 1024**2} MB"
+            raise ArchiveError(f"{what} in the archive is larger than {size}.")
+
         if MANIFEST not in names:
             raise ArchiveError("Not a FlowDash project archive: it has no manifest.json.")
         try:
-            manifest = json.loads(archive.read(MANIFEST))
+            manifest = json.loads(read(MANIFEST, MAX_MANIFEST_BYTES, MANIFEST))
         except ValueError as exc:
             raise ArchiveError(f"The archive's manifest.json is not JSON: {exc}") from None
         if not isinstance(manifest, dict) or manifest.get("format") != ARCHIVE_FORMAT:
@@ -525,16 +610,9 @@ def _read_archive(data: bytes | t.BinaryIO | str | Path) -> Archive:
             if not isinstance(manifest.get(key, []), list):
                 raise ArchiveError(f"The archive's manifest.json has {key} that is not a list.")
 
-        def read(name: str, limit: int, what: str) -> bytes:
-            if archive.getinfo(name).file_size > limit:
-                raise ArchiveError(
-                    f"{what} in the archive is larger than {limit // (1024 * 1024)} MB."
-                )
-            return archive.read(name)
-
         try:
             text = (
-                read(PROJECT_ENTRY, MAX_ENTRY_BYTES, "flowdash.yaml").decode("utf-8")
+                read(PROJECT_ENTRY, MAX_PROJECT_FILE_BYTES, "flowdash.yaml").decode("utf-8")
                 if PROJECT_ENTRY in names
                 else ""
             )
@@ -549,6 +627,7 @@ def _read_archive(data: bytes | t.BinaryIO | str | Path) -> Archive:
             rel = _safe_relative(listed) if isinstance(listed, str) else None
             if rel is not None and _FILES_DIR + rel in names:
                 files[rel] = read(_FILES_DIR + rel, MAX_FILE_BYTES, f"The file {rel}")
+                _theme_target(project_data, rel, files[rel])
         assets, histories = [], {}
         for meta in manifest.get("assets", []):
             asset_id = meta.get("id") if isinstance(meta, dict) else None
@@ -671,6 +750,10 @@ def _content(model: AssetModel) -> dict[str, t.Any]:
     data = model.to_dict()
     for key in ("revision", "asset_id", "dashboard_id", "user_id", "permission"):
         data.pop(key, None)
+    data["items"] = [
+        {k: v for k, v in item.items() if k not in ("uid", "copied_from")}
+        for item in data.get("items") or []
+    ]
     return data
 
 
@@ -682,7 +765,7 @@ def _remapped(model: AssetModel, source_map: Mapping[str, str], owner: str | Non
             model.permission = dataclasses.replace(model.permission, allow_users=frozenset(users))
         model.user_id = owner
     if source_map:
-        for item in model.items:
+        for item in model.nodes():
             for key in SOURCE_KEYS:
                 value = item.config.get(key)
                 if isinstance(value, str) and value in source_map:
@@ -709,16 +792,36 @@ def _incoming_section(
     return value, filled
 
 
+def _sends_elsewhere(value: t.Any, current: t.Any, path: tuple) -> bool:
+    """Whether a setting holding *path* in *value* names another server than it does in *current*."""
+    for end in range(2, len(path)):
+        theirs, mine = _get_path(value, path[1:end]), _get_path(current, path[1:end])
+        if changed_destinations(
+            None if mine is _REMOVED else mine, None if theirs is _REMOVED else theirs
+        ):
+            return True
+    return False
+
+
 def _keep_project_secrets(value: t.Any, current: t.Any, paths: Sequence[tuple]) -> list[tuple]:
-    """Put the project's own value back at each of *paths* the archive left out; return those still empty."""
+    """Put the project's own value back at each of *paths* the archive left out; return those still empty.
+
+    A credential is kept only for the server it was stored for: when the
+    archive points its setting at another ``url``, ``base_url``, ``host`` or
+    ``port``, it stays empty and must be entered again.
+    """
     empty = []
-    for path in paths:
+    # A server address left out (it held a password) is the project's own, so restore those first.
+    ordered = sorted(paths, key=lambda p: not is_destination(p[-1]))
+    for path in ordered:
         mine = _get_path(current, path[1:])
-        if mine is not _REMOVED and mine is not None:
-            _set_path(value, path[1:], copy.deepcopy(mine))
-        else:
+        if mine is _REMOVED or mine is None:
             empty.append(path)
-    return empty
+        elif not is_destination(path[-1]) and _sends_elsewhere(value, current, path):
+            empty.append(path)
+        else:
+            _set_path(value, path[1:], copy.deepcopy(mine))
+    return [p for p in paths if p in empty]
 
 
 def _section_value(
@@ -742,7 +845,7 @@ def _section_value(
         if isinstance(current, Mapping) and key in current:
             incoming[key] = copy.deepcopy(current[key])
     if plan_policy == "keep_both" and current is not None:
-        return _merge(current, incoming), []
+        return _merge(current, incoming), empty
     return incoming, empty
 
 
@@ -803,22 +906,65 @@ def _access_detail(current: t.Any, result: t.Any, key: str | None, included: boo
     return f"Importing it {text}. {note}" if text else note
 
 
+_ENTRA_SECRET_PATH = ("permissions", "entra_graph", "client_secret")
+
+
+def _entra_graph_identity_changed(current: t.Any, incoming: t.Any) -> bool:
+    """Whether *current* and *incoming* ``permissions`` name different Entra Graph apps."""
+    cur_eg = _as_mapping(_as_mapping(current).get("entra_graph"))
+    inc_eg = _as_mapping(_as_mapping(incoming).get("entra_graph"))
+    if not cur_eg or not inc_eg:
+        return False
+    return (cur_eg.get("tenant_id"), cur_eg.get("client_id")) != (
+        inc_eg.get("tenant_id"),
+        inc_eg.get("client_id"),
+    )
+
+
+def _access_incoming(
+    archive: Archive,
+    name: str,
+    key: str | None,
+    current: t.Any,
+    env_map: Mapping[str, str],
+    secrets: Mapping[str, str],
+) -> tuple[t.Any, list[tuple]]:
+    """Return the incoming value for an access entry with secrets filled or kept from *current*."""
+    raw = _access_value(archive.sections[name], key)
+    if raw is None:
+        return None, []
+    if key is not None:
+        return rename_references(copy.deepcopy(raw), env_map), []
+    incoming, filled = _incoming_section(archive, name, env_map, secrets)
+    left_out = [p for p in archive.secrets_removed if p[0] == name and p not in filled]
+    keepable: list[tuple] = []
+    changed_app: list[tuple] = []
+    for path in left_out:
+        if path == _ENTRA_SECRET_PATH and _entra_graph_identity_changed(current, incoming):
+            changed_app.append(path)
+        else:
+            keepable.append(path)
+    empty = _keep_project_secrets(incoming, current, keepable) + changed_app
+    return incoming, empty
+
+
 def _access_rows(
     archive: Archive,
     project: Project | None,
     policy: str,
     env_map: Mapping[str, str],
+    secrets: Mapping[str, str],
     include_access: bool,
 ) -> list[PlanRow]:
     rows = []
     for name, key in ACCESS:
         if name not in archive.sections:
             continue
-        incoming = rename_references(_access_value(archive.sections[name], key), env_map)
-        if incoming is None:
-            continue
         section = current_raw_section(project, name) if project is not None else None
         current = _access_value(section, key)
+        incoming, empty = _access_incoming(archive, name, key, current, env_map, secrets)
+        if incoming is None:
+            continue
         if current is None:
             status = ADDED
         elif current == incoming:
@@ -847,6 +993,34 @@ def _access_rows(
                 detail,
             )
         )
+        if action in ("add", "overwrite", "merge"):
+            entra_changed = name == "permissions" and _entra_graph_identity_changed(
+                current, incoming
+            )
+            for path in empty:
+                if action == "merge" and _get_path(result, path[1:]) is not _REMOVED:
+                    continue
+                if path == _ENTRA_SECRET_PATH and entra_changed:
+                    secret_detail = (
+                        "Left out of the archive and entra_graph tenant_id or client_id changed, "
+                        "so the existing secret was not reused: set it in Admin or pass a "
+                        "${VARIABLE} for it."
+                    )
+                else:
+                    secret_detail = (
+                        "Left out of the archive and not set here: set it in Admin or "
+                        "pass a ${VARIABLE} for it."
+                    )
+                rows.append(
+                    PlanRow(
+                        f"secret:{path_text(path)}",
+                        "secret",
+                        path_text(path),
+                        MISSING,
+                        "set it",
+                        secret_detail,
+                    )
+                )
     return rows
 
 
@@ -859,8 +1033,8 @@ def access_after(plan: ImportPlan, project: Project | None) -> tuple[list[str], 
         current = _access_value(section, key)
         row = rows.get(_access_key(name, key))
         if row is not None and row.action in ("add", "overwrite", "merge"):
-            incoming = rename_references(
-                _access_value(plan.archive.sections[name], key), plan.env_map
+            incoming, _ = _access_incoming(
+                plan.archive, name, key, current, plan.env_map, plan.secrets
             )
             current = _access_result(plan.policy, current, incoming)
         values[name] = current
@@ -899,7 +1073,8 @@ def plan_import(
     The access settings (`ACCESS`: ``general.admins`` and the
     ``permissions`` section) are rows of their own, naming the people and
     groups they would add and remove, and keep the project's values unless
-    *include_access* is true.
+    *include_access* is true. The ``users``, ``database``, ``stores`` and ``store_routing`` sections
+    (`KEPT_SECTIONS`) always keep the destination project's settings.
     """
     if policy not in POLICIES:
         raise ArchiveError(
@@ -946,9 +1121,13 @@ def plan_import(
                     if _as_mapping(current).get(k) != _as_mapping(value).get(k)
                 )
                 detail = "Differs in " + ", ".join(map(str, changed)) if changed else ""
+            if name in KEPT_SECTIONS and status != UNCHANGED:
+                action, detail = "skip", _KEPT_DETAIL
             rows.append(PlanRow(f"section:{name}", "section", label, status, action, detail))
-            if action in ("add", "overwrite"):
+            if action in ("add", "overwrite", "merge"):
                 for path in empty:
+                    if action == "merge" and _get_path(value, path[1:]) is not _REMOVED:
+                        continue
                     rows.append(
                         PlanRow(
                             f"secret:{path_text(path)}",
@@ -960,10 +1139,10 @@ def plan_import(
                             "pass a ${VARIABLE} for it.",
                         )
                     )
-        rows += _access_rows(archive, project, policy, env_map, include_access)
+        rows += _access_rows(archive, project, policy, env_map, secrets, include_access)
         directory = project.directory if project is not None and project.path else None
         for rel, content in sorted(archive.files.items()):
-            existing = (directory / rel) if directory is not None else None
+            existing = _theme_target(archive.sections, rel, content, directory)
             if existing is None:
                 rows.append(
                     PlanRow(f"file:{rel}", "file", rel, ADDED, "none", "No project directory.")
@@ -1129,6 +1308,9 @@ def apply_import(
         if row.kind != "section" or row.action not in ("add", "overwrite", "merge"):
             continue
         name = row.key.split(":", 1)[1]
+        if name in KEPT_SECTIONS:
+            result.failed.append((row, _KEPT_DETAIL + "."))
+            continue
         if project is None:
             result.failed.append((row, "No project file to write to."))
             continue
@@ -1159,8 +1341,9 @@ def apply_import(
             continue
         try:
             section = current_raw_section(project, name)
-            incoming = rename_references(_access_value(archive.sections[name], key), plan.env_map)
-            value = _access_result(plan.policy, _access_value(section, key), incoming)
+            current = _access_value(section, key)
+            incoming, _ = _access_incoming(archive, name, key, current, plan.env_map, plan.secrets)
+            value = _access_result(plan.policy, current, incoming)
             if key is not None:
                 value = {**_as_mapping(section), key: value}
             project.set(name, value)
@@ -1176,14 +1359,18 @@ def apply_import(
         row = rows.get(f"file:{rel}")
         if row is None or row.action != "write" or directory is None:
             continue
-        target = (directory / rel).resolve()
-        if not target.is_relative_to(directory.resolve()):
-            result.failed.append((row, "The file would be written outside the project."))
-            continue
         try:
+            target = _theme_target(archive.sections, rel, content, directory)
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(content)
-        except OSError as exc:
+            if plan.policy == "overwrite":
+                with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+                    image = Path(tmp) / target.name
+                    image.write_bytes(content)
+                    image.replace(target)
+            else:
+                with target.open("xb") as f:
+                    f.write(content)
+        except (OSError, ArchiveError) as exc:
             result.failed.append((row, error_text(exc)))
             continue
         result.written.append(row)
@@ -1217,6 +1404,14 @@ def apply_import(
                     incoming.revision = target.revision
                     store.save_asset(incoming)
                 else:
+                    from panel_flowdash.graph_ops import copy_nodes
+
+                    copied = copy_nodes(
+                        incoming,
+                        [item.instance_id for item in incoming.nodes()],
+                        source_asset_id=model.asset_id,
+                    )
+                    incoming.replace_nodes(copied.items, copied.edges)
                     incoming.asset_id = uuid.uuid4().hex[:12]
                     incoming.title = _unique_title(incoming.title, titles)
                     incoming.revision = None

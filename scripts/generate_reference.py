@@ -49,6 +49,7 @@ EXTENSION_POINTS: dict[str, tuple[str, ...]] = {
     "Components and pages": (
         "panel_flowdash.registry.register",
         "panel_flowdash.port_types.register_port_type",
+        "panel_flowdash.port_types.register_converter",
     ),
     "Node actions": (
         "panel_flowdash.node_actions.register_node_action",
@@ -92,6 +93,8 @@ EXTENSION_POINTS: dict[str, tuple[str, ...]] = {
         "panel_flowdash.sidebar.SidebarItem",
         "panel_flowdash.sidebar.SidebarAction",
         "panel_flowdash.sidebar.SidebarContext",
+        "panel_flowdash.sidebar.BreadcrumbSegment",
+        "panel_flowdash.sidebar.BreadcrumbItem",
     ),
 }
 
@@ -494,20 +497,16 @@ def schema_type(schema: Mapping[str, t.Any]) -> str:
 
 def schema_rows(schema: Mapping[str, t.Any], prefix: str = "") -> Iterator[tuple[str, Mapping]]:
     """Yield each key path of a section's schema with its own schema."""
+    if schema.get("type") == "array" and isinstance(schema.get("items"), Mapping):
+        yield from schema_rows(schema["items"], f"{prefix}[]")
+        return
     for key, sub in (schema.get("properties") or {}).items():
         path = f"{prefix}.{key}" if prefix else key
         yield path, sub
-        yield from _nested_rows(sub, path)
+        yield from schema_rows(sub, path)
     extra = schema.get("additionalProperties")
     if isinstance(extra, Mapping):
         yield from schema_rows(extra, f"{prefix}.<name>" if prefix else "<name>")
-
-
-def _nested_rows(schema: Mapping[str, t.Any], path: str) -> Iterator[tuple[str, Mapping]]:
-    if schema.get("type") == "array" and isinstance(schema.get("items"), Mapping):
-        yield from schema_rows(schema["items"], f"{path}[]")
-    elif schema.get("properties") or isinstance(schema.get("additionalProperties"), Mapping):
-        yield from schema_rows(schema, path)
 
 
 def builtin_sections() -> dict[str, t.Any]:

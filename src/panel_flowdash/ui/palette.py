@@ -11,14 +11,15 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 
 import panel as pn
-import panel_material_ui as pmui
 import param
-from panel.custom import Child, JSComponent
+from panel.custom import Child
 from panel.viewable import Viewer
 
 from panel_flowdash.component_spec import ComponentSpec, _ports_from_metadata
 from panel_flowdash.registry import RegistryEntry
+from panel_flowdash.ui.compiled import CompiledJSComponent
 from panel_flowdash.ui.roles import ROLE_ICONS, component_role
+from panel_flowdash.ui.tokens import SURFACE_CARD
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +43,7 @@ EMPTY_MESSAGE = "No components match"
 
 _PALETTE_SX = {
     "px": 0.5,
-    "& .MuiListItemButton-root": {"borderRadius": 1, "py": 0.5, "minHeight": 0, "gap": 1.25},
+    "& .MuiListItemButton-root": {"borderRadius": 1, "py": 0.5, "minHeight": 0, "gap": 1.5},
     "& .MuiListItemButton-root:hover .MuiListItemText-primary": {"textDecoration": "none"},
     "& .MuiListItemText-root": {"my": 0, "minWidth": 0},
     "& .MuiListItemText-primary": {"fontSize": "0.8125rem", "fontWeight": 500},
@@ -74,13 +75,13 @@ _PALETTE_SX = {
         "bgcolor": "rgba(var(--mui-palette-primary-mainChannel) / 0.12)",
     },
     "& .MuiListItemIcon-root:has(.MuiIcon-colorAction)": {"bgcolor": "action.hover"},
-    "& .MuiListItemIcon-root .MuiIcon-root": {"fontSize": "1.125rem"},
+    "& .MuiListItemIcon-root .MuiIcon-root": {"fontSize": "1.25rem"},
     # The drag handle is drawn in CSS, so the item stays one MenuList entry
     # whose drag payload and click behave exactly as before.
     "& .MuiListItemButton-root[draggable='true']::after": {
         "content": '"drag_indicator"',
         "fontFamily": "'Material Icons'",
-        "fontSize": "1.125rem",
+        "fontSize": "1.25rem",
         "lineHeight": 1,
         "color": "text.disabled",
         "ml": "auto",
@@ -373,7 +374,7 @@ def palette_items(entries: Iterable[PaletteEntry], query: str = "") -> list[dict
 
 
 _SEARCH_SX = {
-    "& .MuiOutlinedInput-root": {"borderRadius": 2, "bgcolor": "action.hover", "pl": 1.25},
+    "& .MuiOutlinedInput-root": {"borderRadius": 2, "bgcolor": "action.hover", "pl": 1.5},
     "& .MuiOutlinedInput-notchedOutline": {"borderColor": "transparent"},
     # Adornments drawn in CSS, as TextInput has none: a search icon and the `/` key.
     "& .MuiOutlinedInput-root::before": {
@@ -385,11 +386,11 @@ _SEARCH_SX = {
     },
     "& .MuiOutlinedInput-root::after": {
         "content": '"/"',
-        "mr": 1.25,
-        "px": 0.75,
+        "mr": 1.5,
+        "px": 0.5,
         "fontSize": "0.75rem",
         "lineHeight": "16px",
-        "borderRadius": 0.5,
+        "borderRadius": 1,
         "border": 1,
         "borderColor": "divider",
         "color": "text.secondary",
@@ -399,15 +400,13 @@ _SEARCH_SX = {
 }
 
 
-class SearchShortcut(JSComponent):
+class SearchShortcut(CompiledJSComponent):
     """Shows ``search`` and focuses its input when ``/`` is pressed outside a text field.
 
     Escape in the field clears it.
     """
 
     search = Child()
-
-    _esm = "palette_search_shortcut.js"
 
 
 class ComponentPalette(Viewer):
@@ -442,7 +441,7 @@ class ComponentPalette(Viewer):
         super().__init__(**params)
         self._items = items
         self._header_end = header_end
-        self.menu = pmui.MenuList(
+        self.menu = pn.ui.MenuList(
             draggable=True,
             drag_type=drag_type,
             highlight=False,
@@ -456,7 +455,7 @@ class ComponentPalette(Viewer):
         )
         self.menu.on_click(on_click)
         self.menu.param.watch(self._sync_empty, "items")
-        self.search = pmui.TextInput(
+        self.search = pn.ui.TextInput(
             placeholder="Search components",
             size="small",
             sizing_mode="stretch_width",
@@ -469,15 +468,15 @@ class ComponentPalette(Viewer):
             sizing_mode="stretch_width",
             margin=self._search_margin(),
         )
-        self._empty = pmui.Typography(
+        self._empty = pn.ui.Typography(
             EMPTY_MESSAGE,
             variant="body2",
             sx={"color": "text.secondary"},
             margin=(12, 16),
             visible=False,
         )
-        self._hint = pmui.Paper(
-            pmui.Typography(
+        self._hint = pn.ui.Paper(
+            pn.ui.Typography(
                 HINT,
                 variant="caption",
                 sx={
@@ -499,7 +498,7 @@ class ComponentPalette(Viewer):
             variant="outlined",
             sizing_mode="stretch_width",
             margin=(12, 12),
-            sx={"p": 1, "borderRadius": 2, "bgcolor": "background.default"},
+            sx={"p": 1, "borderRadius": 2, "bgcolor": SURFACE_CARD},
         )
         # The list scrolls in its own region between the search field and the
         # hint, so neither scrolls away and the hint never covers an entry.

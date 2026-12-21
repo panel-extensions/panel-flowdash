@@ -21,12 +21,10 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import Context, ContextVar, copy_context
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime
 
 from panel_agents import current_run_id, current_tool_call_id
-
-from panel_flowdash._deprecated import module_getattr, old_names
 
 # Who makes the edits of a turn.
 TURN_ACTORS = ("agent", "user")
@@ -36,6 +34,12 @@ TURN_STATUSES = ("pending",)
 
 # The ids a turn can have. The editor makes ``t`` followed by 8 hex digits.
 TURN_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+
+# Protected turns use their generated Explore run id as the turn id. The
+# empty reference is the inert form, including on an unrecognized record.
+_PROTECTED_ID = re.compile(r"explore-[0-9a-f]{16}")
+PROTECTED_NAMESPACE_PATTERN = re.compile(r"[a-z][a-z0-9_.-]{0,62}")
+_PROTECTED_KEY = re.compile(PROTECTED_NAMESPACE_PATTERN.pattern + r":[0-9a-f]{32}")
 
 # How many turns a dashboard keeps. Past it the oldest turns that created no
 # node still on the dashboard are dropped, so the file stays well within the size
@@ -81,6 +85,9 @@ class AssetTurn:
         What the turn changed, a few words per change.
     status
         ``None`` for a turn that ran, ``"pending"`` for a planned one that has not.
+    protected
+        A namespaced host lookup key in place of a private chat request, or
+        an empty string for an unreadable marker. Ordinary turns omit it.
     """
 
     id: str
@@ -90,13 +97,33 @@ class AssetTurn:
     question: str | None = None
     summary: str | None = None
     status: str | None = None
+    protected: str | None = field(default=None, repr=False)
+
+    @classmethod
+    def protected_turn(cls, run_id: str, key: str) -> AssetTurn:
+        """Keep the lookup key out of the question, summary and public run index."""
+        if not _PROTECTED_ID.fullmatch(run_id) or not _PROTECTED_KEY.fullmatch(key):
+            raise ValueError("Invalid protected turn reference.")
+        return cls(id=run_id, actor="agent", at=_now(), protected=key)
+
+    def valid_reference(self, namespace: str) -> bool:
+        return (
+            isinstance(self.protected, str)
+            and self.protected.partition(":")[0] == namespace
+            and _PROTECTED_KEY.fullmatch(self.protected) is not None
+            and _PROTECTED_ID.fullmatch(self.id) is not None
+            and self.actor == "agent"
+            and all(
+                value is None for value in (self.run, self.question, self.summary, self.status)
+            )
+        )
 
     def to_dict(self) -> dict[str, t.Any]:
         """Return the turn as JSON data, leaving out fields that are not set."""
+        if self.protected is not None:
+            return {"id": self.id, "actor": "agent", "at": self.at, "protected": self.protected}
         return {
-            f.name: getattr(self, f.name)
-            for f in fields(self)
-            if getattr(self, f.name) is not None
+            name: val for name in _TURN_FIELD_NAMES if (val := getattr(self, name)) is not None
         }
 
     @classmethod
@@ -110,12 +137,24 @@ class AssetTurn:
         """
         if not isinstance(data, dict):
             raise TurnError("turn", f"must be a mapping, not {type(data).__name__}.")
+        if "protected" in data:
+            key = data["protected"]
+            if (
+                not isinstance(key, str)
+                or not _PROTECTED_KEY.fullmatch(key)
+                or not isinstance(data.get("id"), str)
+                or not _PROTECTED_ID.fullmatch(data["id"])
+                or data.keys() != {"id", "actor", "at", "protected"}
+                or data.get("actor") != "agent"
+            ):
+                key = ""
+            data = {"id": data.get("id"), "actor": "agent", "at": data.get("at"), "protected": key}
         values = {}
-        for f in fields(cls):
-            value = data.get(f.name)
+        for name in _TURN_FIELD_NAMES:
+            value = data.get(name)
             if value is not None and not isinstance(value, str):
-                raise TurnError(f.name, f"must be a string, got {value!r}.")
-            values[f.name] = value
+                raise TurnError(name, f"must be a string, got {value!r}.")
+            values[name] = value
         turn = cls(**values)
         if turn.id is None:
             raise TurnError("id", "is required.")
@@ -146,6 +185,17 @@ class AssetTurn:
         return turn
 
 
+_TURN_FIELD_NAMES = tuple(f.name for f in fields(AssetTurn))
+
+
+def _clone_turn(turn: AssetTurn) -> AssetTurn:
+    if type(turn) is AssetTurn:
+        cloned = AssetTurn.__new__(AssetTurn)
+        cloned.__dict__ = turn.__dict__.copy()
+        return cloned
+    return copy.deepcopy(turn)
+
+
 def decode_turns(value: t.Any) -> list[AssetTurn]:
     """Return stored turns, which may be missing (None), as a list of :class:`AssetTurn`.
 
@@ -158,6 +208,8 @@ def decode_turns(value: t.Any) -> list[AssetTurn]:
         return []
     if not isinstance(value, list):
         raise TypeError(f"turns must be a list, not {type(value).__name__}")
+    if not value:
+        return []
     turns = [AssetTurn.from_dict(item) for item in value]
     ids = [turn.id for turn in turns]
     if len(set(ids)) != len(ids):
@@ -167,8 +219,16 @@ def decode_turns(value: t.Any) -> list[AssetTurn]:
 
 
 def strip_questions(turns: t.Iterable[dict[str, t.Any]]) -> list[dict[str, t.Any]]:
-    """Return copies of exported turns without the questions asked in them."""
-    return [{k: copy.deepcopy(v) for k, v in turn.items() if k != "question"} for turn in turns]
+    """Return exported turns without questions or live host references."""
+    return [
+        {
+            k: "" if k == "protected" else copy.deepcopy(v)
+            for k, v in turn.items()
+            if k != "question"
+        }
+        for turn in turns
+        if turn.get("status") != "pending"
+    ]
 
 
 @dataclass(frozen=True)
@@ -293,7 +353,7 @@ class TurnLog:
 
     def reset(self, turns: t.Iterable[AssetTurn], *, keep_open: bool = False):
         """Replace the turns, e.g. with a loaded dashboard's; *keep_open* keeps the open ones open."""
-        self.turns = [copy.deepcopy(turn) for turn in turns]
+        self.turns = [_clone_turn(turn) for turn in turns]
         ids = {turn.id for turn in self.turns}
         if keep_open:
             by_id = {turn.id: turn for turn in self.turns}
@@ -316,7 +376,7 @@ class TurnLog:
 
     def snapshot(self) -> list[AssetTurn]:
         """Return copies of the turns, for a model to keep."""
-        return copy.deepcopy(self.turns)
+        return [_clone_turn(turn) for turn in self.turns]
 
     def end_user_turn(self):
         """Close the person's open turn, so their next edit opens a new one."""
@@ -406,7 +466,7 @@ class TurnLog:
         turn = next((t for t in self.turns if t.id == turn_id), None)
         if turn is None or turn.status != "pending":
             return None
-        self._claimed[turn.id] = copy.deepcopy(turn)
+        self._claimed[turn.id] = _clone_turn(turn)
         turn.status = None
         turn.actor = "agent"
         turn.at = _now()
@@ -554,11 +614,11 @@ def change_labels(old: t.Any, new: t.Any) -> list[str]:
             label = "Changed the tile layout"
         elif path[0] == "settings":
             label = "Changed the settings"
-        elif path[0] == "filters":
+        elif path[0] in ("filters", "selections"):
             # A removed node stops being excluded with it.
             if _without_excluded(change.old, placed) == (change.new or []):
                 continue
-            label = "Changed the filters"
+            label = "Changed the filters" if path[0] == "filters" else "Changed linked selections"
         elif path[0] == "report":
             # The blocks of a removed node go with it.
             if _without_removed(change.old, placed) == change.new:
@@ -574,6 +634,7 @@ def change_labels(old: t.Any, new: t.Any) -> list[str]:
 __all__ = [
     "MAX_QUESTION_LENGTH",
     "MAX_TURNS",
+    "PROTECTED_NAMESPACE_PATTERN",
     "TURN_ACTORS",
     "TURN_ID_PATTERN",
     "TURN_STATUSES",
@@ -585,6 +646,3 @@ __all__ = [
     "strip_questions",
     "summary_cut_short",
 ]
-
-
-__getattr__ = module_getattr(__name__, old_names(globals()))

@@ -3,10 +3,12 @@
 import asyncio
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import panel as pn
 import param
 import pytest
+from bokeh.document import Document
 from panel.viewable import Viewer
 
 from panel_flowdash import (
@@ -404,12 +406,13 @@ def test_saving_before_the_next_tick_leaves_the_dashboard_saved(monkeypatch, rew
     editor.dispose()
 
 
-class _Doc:
+class _Doc(Document):
     """A served session's document, collecting the callbacks scheduled on its event loop."""
 
-    session_context = object()
+    session_context = SimpleNamespace(server_context=object())
 
     def __init__(self):
+        super().__init__()
         self.ticks = []
 
     def add_next_tick_callback(self, callback):

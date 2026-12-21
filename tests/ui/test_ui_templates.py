@@ -77,7 +77,7 @@ def _open_from_a_template(page):
 def _open_dialog(page):
     _open_from_a_template(page)
     dialog = page.get_by_role("dialog")
-    expect(dialog.get_by_text("Create dashboard")).to_be_visible()
+    expect(dialog.get_by_role("heading", name="Create dashboard")).to_be_visible()
     return dialog
 
 
@@ -96,7 +96,7 @@ def test_blank_is_chosen_and_creates_as_before(page):
     expect(dialog.get_by_text("Blank", exact=True)).to_be_visible()
     expect(dialog.get_by_text("Start from an empty canvas")).to_be_visible()
     dialog.get_by_label("Name", exact=True).fill("Fresh")
-    dialog.get_by_role("button", name="Create", exact=True).click()
+    dialog.get_by_role("button", name="Create dashboard", exact=True).click()
     wait_until(lambda: [m.title for m in store._all_assets()] == ["Fresh"], page)
 
 
@@ -111,7 +111,7 @@ def test_choose_a_template_bind_its_slots_and_create(page):
     dialog.get_by_role("button", name="Next", exact=True).click()
 
     expect(dialog.get_by_text("Create dashboard: KPI overview")).to_be_visible()
-    create = dialog.get_by_role("button", name="Create", exact=True)
+    create = dialog.get_by_role("button", name="Create dashboard", exact=True)
     expect(create).to_be_disabled()
     _pick(page, dialog, "Data", "Sales")
     expect(create).to_be_enabled()
@@ -198,11 +198,10 @@ def test_the_templates_are_a_labelled_radio_group(page):
 
 def _select_opens_by_keyboard() -> bool:
     """Whether the installed panel-material-ui Select opens from the keyboard (it sets open via onOpen)."""
+    import inspect
     from pathlib import Path
 
-    import panel_material_ui
-
-    jsx = Path(panel_material_ui.__file__).parent / "widgets" / "Select.jsx"
+    jsx = Path(inspect.getfile(pn.ui.Select)).with_name("Select.jsx")
     return jsx.exists() and "onOpen" in jsx.read_text()
 
 

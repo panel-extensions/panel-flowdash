@@ -2,24 +2,18 @@
 
 import pytest
 
-from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui import status_bar
 from panel_flowdash.ui.status_bar import select_on_canvas
-from tests.test_ui_layout_tab import CHART, MAP, ChartView, MapView
+from tests._helpers.layout import CHART, MAP
 
 
-@pytest.fixture
-def editor():
-    return FlowDash({MAP: MapView, CHART: ChartView}, notifications=False)
-
-
-@pytest.fixture(params=["dashboard", "split"])
-def placed(request, editor):
-    editor.mode = "wiring"
-    ids = [editor.add_component(MAP), editor.add_component(CHART)]
-    editor.mode = request.param
-    editor.dirty = False
-    return editor, ids
+@pytest.fixture(params=[False, True], ids=["dashboard", "split"])
+def placed(request, layout_editor):
+    layout_editor.mode = "wiring"
+    ids = [layout_editor.add_component(MAP), layout_editor.add_component(CHART)]
+    layout_editor.param.update(mode="dashboard", split=request.param)
+    layout_editor.dirty = False
+    return layout_editor, ids
 
 
 def _selected(editor):
@@ -70,11 +64,11 @@ class TestCanvasToGrid:
         editor._flow.selection = {"nodes": ["not-on-the-grid"], "edges": []}
         assert editor._tile_grid.selected is None
 
-    async def test_selection_made_in_another_tab_applies(self, editor):
-        map_id = editor.add_component(MAP)
-        select_on_canvas(editor._flow, node_id=map_id)
-        editor.mode = "dashboard"
-        assert _selected(editor) == map_id
+    async def test_selection_made_in_another_tab_applies(self, layout_editor):
+        map_id = layout_editor.add_component(MAP)
+        select_on_canvas(layout_editor._flow, node_id=map_id)
+        layout_editor.mode = "dashboard"
+        assert _selected(layout_editor) == map_id
 
     async def test_view_mode_has_no_selected_tile(self, placed):
         editor, (map_id, _chart_id) = placed
@@ -92,9 +86,7 @@ class TestGridToCanvas:
         assert editor._flow.selection == {"nodes": [chart_id], "edges": []}
         inspector = editor._inspector
         assert inspector._shown == ("node", chart_id)
-        # A tile clicked in the Layout tab shows its options first.
-        tab = "Tile" if editor.mode == "dashboard" else "Settings"
-        assert inspector._tab_labels[inspector._node_tabs.active] == tab
+        assert inspector._tab_labels[inspector._node_tabs.active] == "Tile"
 
     async def test_closed_tile_keeps_its_node_selected(self, placed):
         editor, (map_id, _chart_id) = placed

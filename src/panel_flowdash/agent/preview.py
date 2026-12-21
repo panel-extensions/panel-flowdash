@@ -7,7 +7,8 @@ import math
 import typing as t
 
 from panel_flowdash.dataflow_engine import exception_text, failure_text
-from panel_flowdash.util import is_failure, missing_inputs
+from panel_flowdash.port_types import convert_value, table_conversion
+from panel_flowdash.util import ReactiveError, is_failure, missing_inputs
 from panel_flowdash.value_text import held_table_names, safe_repr, safe_str
 
 if t.TYPE_CHECKING:
@@ -19,6 +20,7 @@ _MAX_COLUMNS = 50
 _MAX_ROWS = 20
 # Characters of JSON a whole report may take; samples are dropped past it.
 _MAX_REPORT = 20_000
+_OMITTED = "omitted, the report is too long; preview fewer nodes"
 
 
 def _scalar(value: t.Any) -> t.Any:
@@ -65,6 +67,32 @@ def sample_value(value: t.Any, rows: int = 5) -> dict[str, t.Any]:
         if value.shape[1] > _MAX_COLUMNS:
             sample["columns_not_shown"] = int(value.shape[1] - _MAX_COLUMNS)
         return sample
+    from panel_flowdash.queryable import queryable_frame, try_as_queryable
+
+    if (queryable := try_as_queryable(value)) is not None:
+        try:
+            schema = queryable.schema()
+            shown_cols = list(schema)[:_MAX_COLUMNS]
+            head_df = queryable_frame(
+                queryable,
+                columns=shown_cols if len(shown_cols) < len(schema) else None,
+                limit=rows,
+                schema=schema,
+            )
+            head_rows = [
+                {safe_str(k): _scalar(v) for k, v in record.items()}
+                for record in head_df.iter_rows(named=True)
+            ]
+        except Exception as exc:
+            return {"type": "failure", "error": failure_text(ReactiveError(exc))}
+        sample = {
+            "type": type(value).__name__,
+            "columns": {safe_str(c): schema[c].dtype for c in shown_cols},
+            "head": head_rows,
+        }
+        if len(schema) > _MAX_COLUMNS:
+            sample["columns_not_shown"] = len(schema) - _MAX_COLUMNS
+        return sample
     if pd is not None and isinstance(value, pd.Series):
         return {
             "type": "Series",
@@ -90,6 +118,20 @@ def sample_value(value: t.Any, rows: int = 5) -> dict[str, t.Any]:
     if tables := held_table_names(value):
         sample["tables"] = tables[:_MAX_ITEMS]
     return sample
+
+
+def _as_table(value: t.Any, port_type: str | None, node: t.Any) -> t.Any:
+    """Return an output that converts to a table, e.g. a query's lazy result, as that table.
+
+    A conversion that fails is sampled as the failure it is.
+    """
+    chain = table_conversion(port_type)
+    if not chain or value is None or is_failure(value):
+        return value
+    try:
+        return convert_value(value, chain, node)
+    except Exception as exc:
+        return ReactiveError(exc)
 
 
 def output_failures(editor: FlowDash, instance_id: str) -> dict[str, str]:
@@ -142,6 +184,18 @@ def node_health(editor: FlowDash, instance_id: str) -> tuple[str, str | None]:
     return "ok", None
 
 
+def _compact_schema(
+    schema: dict[str, list[dict[str, str]]],
+) -> dict[str, list[dict[str, str]]]:
+    return {
+        port: [
+            {"name": _scalar(col["name"]), "type": _scalar(col["type"])}
+            for col in cols[:_MAX_COLUMNS]
+        ]
+        for port, cols in schema.items()
+    }
+
+
 def preview_editor(
     editor: FlowDash,
     names: t.Mapping[str, str],
@@ -163,11 +217,13 @@ def preview_editor(
         Whether to include the current value of each output. Leave it off
         for someone the dashboard hides its outputs from.
     rows
-        How many rows or items each sample shows, at most 20. A DataFrame
-        shows at most 50 columns, and once the report grows past about
-        20,000 characters samples are left out, oldest node first, sparing
-        the nodes in *keep* until last; the newest of those always keeps its
-        sample.
+        How many rows or items each sample shows, at most 20. A table
+        shows at most 50 columns. Samples are read newest node first, the
+        nodes in *keep* before the others. The first sample that would grow
+        the report past about 20,000 characters is read, then left out, and
+        the rest are left out without being read; the newest node in *keep*
+        always keeps its sample. Cached output schemas are added after the
+        samples, where room is left. Every node keeps its status.
     invalid
         Problems the config checks of the components found, by instance id.
         Such a node keeps running and is reported ``invalid``.
@@ -190,6 +246,7 @@ def preview_editor(
     """
     graph = editor.graph
     nodes: dict[str, dict[str, t.Any]] = {}
+    sampled: dict[str, tuple[dict, t.Any, t.Any, t.Any]] = {}
     for item in editor._tile_items:
         instance_id = item["instance_id"]
         name = names.get(instance_id, instance_id)
@@ -203,6 +260,8 @@ def preview_editor(
         spec = editor._component_specs.get(item["component_id"])
         state = graph.get_state(instance_id)
         entry: dict[str, t.Any] = {"component": item["component_id"], "status": "ok"}
+        if item.get("description"):
+            entry["description"] = item["description"]
         status, message = node_health(editor, instance_id)
         if status in ("ok", "pending") and (failed := output_failures(editor, instance_id)):
             status = "failed"
@@ -214,23 +273,58 @@ def preview_editor(
             entry["status"] = status
             entry["message"] = _scalar(message)
         if samples and spec is not None and state is not None:
-            entry["outputs"] = {
-                port.name: sample_value(getattr(state, port.name, None), rows)
-                for port in spec.outputs
-            }
+            sampled[name] = (item, spec, state, editor._component_instances.get(instance_id))
         nodes[name] = entry
     order = ["ok", "pending", "waiting", "missing", "restricted", "invalid", "failed", "error"]
     status = max((n["status"] for n in nodes.values()), key=order.index, default="ok")
-    size = len(json.dumps(nodes, default=str))
-    # The nodes to keep are the ones the agent is asking about, so the others' samples
-    # go first, oldest first, and the newest node to keep always keeps its own.
+    # The nodes to keep are the ones the agent is asking about, so their samples are read
+    # first, newest first, and the newest of them always keeps its own; the others follow,
+    # newest first. Once a sample does not fit, the rest are not read at all.
     kept = [name for name in nodes if name in keep] if keep else []
     kept = kept or list(nodes)[-1:]
-    trimmed = [name for name in nodes if name not in kept] + kept[:-1]
-    for entry in (nodes[name] for name in trimmed):
-        if size <= _MAX_REPORT:
-            break
-        if "outputs" in entry:
-            size -= len(json.dumps(entry["outputs"], default=str))
-            entry["outputs"] = "omitted, the report is too long; preview fewer nodes"
+    first = kept[-1:]
+    priority = first + kept[-2::-1] + [name for name in reversed(nodes) if name not in kept]
+    # Every sampled node gets at least the omission marker, so its cost is reserved up front.
+    marker = len(json.dumps({"outputs": _OMITTED}))
+    size = len(json.dumps(nodes, default=str)) + marker * len(sampled)
+    full = False
+    for name in priority:
+        if name not in sampled:
+            continue
+        entry = nodes[name]
+        item, spec, state, node = sampled[name]
+        if not full:
+            outputs = {
+                port.name: sample_value(
+                    _as_table(getattr(state, port.name, None), port.type, node), rows
+                )
+                for port in spec.outputs
+            }
+            cost = len(json.dumps({"outputs": outputs}, default=str)) - marker
+            if name in first or size + cost <= _MAX_REPORT:
+                entry["outputs"] = outputs
+                size += cost
+                continue
+            full = True
+        entry["outputs"] = _OMITTED
+    # Cached schemas are extras: they only take what room the samples left, in the same order.
+    for name in priority:
+        if name not in sampled:
+            continue
+        entry = nodes[name]
+        cached = sampled[name][0].get("output_schema") or {}
+        outputs = entry["outputs"]
+        if outputs is not _OMITTED:
+            cached = {
+                port: cols
+                for port, cols in cached.items()
+                if outputs.get(port, {}).get("type") != "DataFrame"
+            }
+        compact = _compact_schema(cached) if cached else None
+        if not compact:
+            continue
+        cost = len(json.dumps({"output_schema": compact}, default=str))
+        if size + cost <= _MAX_REPORT:
+            entry["output_schema"] = compact
+            size += cost
     return {"status": status, "nodes": nodes}

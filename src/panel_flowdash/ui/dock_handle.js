@@ -17,14 +17,20 @@ export function render({ el, model }) {
   function extent(rect) {
     return vertical ? rect.width : rect.height
   }
-  function highest(target) {
-    // A panel docked to the side may take a share of the window; one docked
-    // under the page a share of the layout holding it.
-    let room = window.innerWidth
-    if (!vertical) {
-      const parent = target.parentElement || (target.getRootNode() && target.getRootNode().host)
-      room = parent ? extent(parent.getBoundingClientRect()) : window.innerHeight
+  function container(target) {
+    // A Material layout wraps each child in a display: contents element with no box.
+    let parent = target.parentElement || target.getRootNode().host
+    while (parent && getComputedStyle(parent).display === "contents") {
+      parent = parent.parentElement || parent.getRootNode().host
     }
+    return parent
+  }
+  function highest(target) {
+    const parent = container(target)
+    let room = vertical ? window.innerWidth : window.innerHeight
+    // The node editor leaves a strip of workspace; Ask uses a share of the window.
+    if (parent && (model.reserve != null || !vertical)) room = extent(parent.getBoundingClientRect())
+    if (model.reserve != null) return Math.max(model.min_size, Math.floor(room - model.reserve))
     return Math.round(Math.min(room * model.max_ratio, model.max_size == null ? Infinity : model.max_size))
   }
   function clamp(size, target) {
@@ -51,19 +57,27 @@ export function render({ el, model }) {
     label(target)
   }
   const observer = new ResizeObserver(measure)
-  requestAnimationFrame(() => {
+  const frame = requestAnimationFrame(() => {
     const target = dock()
-    if (target) observer.observe(target)
+    if (target) {
+      observer.observe(target)
+      const parent = container(target)
+      if (model.reserve != null && parent) observer.observe(parent)
+    }
     measure()
   })
   window.addEventListener("resize", measure)
   model.on("remove", () => {
+    cancelAnimationFrame(frame)
     observer.disconnect()
     window.removeEventListener("resize", measure)
   })
   function resize(target, size) {
     describe(size)
-    if (vertical) {
+    if (model.reserve != null) {
+      // CSS caps the preferred size on reload and when the workspace shrinks.
+      target.style[vertical ? "width" : "height"] = `${size}px`
+    } else if (vertical) {
       // Within its share of the window as the window narrows, as dragging keeps it.
       const width = `clamp(${model.min_size}px, ${size}px, ${model.max_ratio * 100}vw)`
       target.style.width = width
@@ -106,9 +120,17 @@ export function render({ el, model }) {
       : {ArrowUp: 24, ArrowDown: -24}
     const step = keys[event.key]
     const target = dock()
-    if (!step || !target) return
+    if (!target) return
+    let size
+    if (step) {
+      // A server round trip can still be applying an earlier key repeat to the layout.
+      const current = model.reserve != null && model.size != null
+        ? clamp(model.size, target) : extent(target.getBoundingClientRect())
+      size = clamp(current + step, target)
+    } else if (model.reserve != null && event.key === "Home") size = model.min_size
+    else if (model.reserve != null && event.key === "End") size = highest(target)
+    else return
     event.preventDefault()
-    const size = clamp(extent(target.getBoundingClientRect()) + step, target)
     resize(target, size)
     model.size = size
   })

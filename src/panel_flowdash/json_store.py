@@ -12,6 +12,7 @@ import re
 import tempfile
 import threading
 import time
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -21,11 +22,11 @@ except ImportError:  # Windows
     fcntl = None
     import msvcrt
 
-from panel_flowdash._deprecated import module_getattr, old_names
 from panel_flowdash.asset_store import (
     DASHBOARD_KIND,
     MALFORMED_ERRORS,
     REPORT_KIND,
+    AssetConflictError,
     AssetModel,
     AssetStoreError,
     BaseAssetStore,
@@ -34,15 +35,10 @@ from panel_flowdash.asset_store import (
     blank_report,
     check_revision,
     decode_kind,
-    decode_settings,
+    decode_model,
     initial_permission,
 )
 from panel_flowdash.auth import Identity, Permission
-from panel_flowdash.global_filters import decode_filters
-from panel_flowdash.groups import decode_groups
-from panel_flowdash.parameters import decode_parameters
-from panel_flowdash.report import decode_report
-from panel_flowdash.turns import decode_turns
 
 log = logging.getLogger(__name__)
 
@@ -72,6 +68,39 @@ class _ReadOnlyError(AssetStoreError, PermissionError):
 
 class _MissingFolderError(AssetStoreError, FileNotFoundError):
     pass
+
+
+def _model_json(model: AssetModel, **metadata) -> str:
+    fields = model.to_dict()
+    if model._creation_id is not None:
+        fields["creation_id"] = model._creation_id
+    fields.update(metadata)
+    return json.dumps(fields, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
+
+
+def _decode_model(fields: dict, warn) -> AssetModel:
+    model = decode_model(fields, warn)
+    model._creation_id = fields.get("creation_id")
+    if model.revision is None:
+        model.revision = 0
+    return model
+
+
+def _history_line(record: dict) -> str:
+    return json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n"
+
+
+def _decode_history(text: str) -> list[dict]:
+    records = []
+    for line in text.splitlines():
+        try:
+            record = json.loads(line)
+        except ValueError:
+            # A line cut short by a crash while it was appended.
+            continue
+        if isinstance(record, dict):
+            records.append(record)
+    return records
 
 
 def _slug(title: str) -> str:
@@ -184,8 +213,10 @@ class JSONFolderAssetStore(BaseAssetStore):
         self.path = Path(path)
         self.read_only = read_only
         self._create = create
-        self._warned: set[tuple[Path, int]] = set()
-        self._cache: dict[Path, tuple[tuple[int, int, int], AssetModel | None]] = {}
+        self._warned: set[tuple] = set()
+        self._warn_lock = threading.Lock()
+        self._cache: dict[Path, tuple[tuple[int, int, int], AssetModel | str]] = {}
+        self._skipped: list[tuple[Path, str]] = []
         self._unreachable = False
         self._thread_lock = threading.Lock()
         self._lock_warned = False
@@ -195,8 +226,8 @@ class JSONFolderAssetStore(BaseAssetStore):
     def save_asset(self, dashboard: AssetModel) -> None:
         """Write *dashboard*, refusing to replace a file another user owns.
 
-        Raises :class:`AssetConflictError` if the file holds a different
-        revision than *dashboard* was loaded at.
+        Raises :class:`AssetConflictError` if the dashboard was replaced
+        or the file holds a different revision than *dashboard* was loaded at.
         """
         self._check_writable()
         if not _SAFE_ID.match(dashboard.asset_id):
@@ -206,17 +237,55 @@ class JSONFolderAssetStore(BaseAssetStore):
             )
         with self._locked():
             stored = self._fields_on_disk(self.path / f"{dashboard.asset_id}.json")
+            if dashboard._expected_metadata is not None:
+                dashboard._check_metadata(
+                    None
+                    if not stored
+                    else (
+                        stored.get("user_id"),
+                        stored.get("title"),
+                        Permission.from_dict(stored.get("permission", {})),
+                        stored.get("creation_id"),
+                    )
+                )
+            creation_id = stored.get("creation_id") if stored else uuid.uuid4().hex
+            revision = _decode_revision(stored.get("revision"))
+            if stored and revision is None:
+                revision = 0
+            if (
+                stored
+                and dashboard._creation_id is not None
+                and dashboard._creation_id != creation_id
+            ):
+                raise AssetConflictError(dashboard.asset_id, dashboard.revision, revision)
             owner = stored.get("user_id")
             if isinstance(owner, str) and owner != dashboard.user_id:
                 raise AssetStoreError(
                     f"The dashboard id {dashboard.asset_id!r} is already used by another user."
                 )
-            revision = _decode_revision(stored.get("revision"))
-            if stored and revision is None:
-                revision = 0
             revision = check_revision(dashboard, revision)
-            self._write(dataclasses.replace(dashboard, revision=revision))
+            self._write(
+                dataclasses.replace(dashboard, revision=revision, _creation_id=creation_id)
+            )
+        dashboard._creation_id = creation_id
         dashboard.revision = revision
+
+    def _created_path(self, asset_id: str) -> Path:
+        return self.path / ".flowdash" / "created" / asset_id
+
+    def _restore_metadata(self, model: AssetModel) -> None:
+        # Only moved assets have a creation time. Keep it outside the model JSON.
+        with self._locked():
+            if model.revision == 0:
+                self._write(model)
+            if model.created_at is not None:
+                created = self._created_path(model.asset_id)
+                created.parent.mkdir(parents=True, exist_ok=True)
+                created.write_text(model.created_at.isoformat(), encoding="utf-8")
+            if model.updated_at is not None:
+                path = self.path / f"{model.asset_id}.json"
+                stamp = model.updated_at.timestamp()
+                os.utime(path, (stamp, stamp))
 
     def load(self, asset_id: str) -> AssetModel | None:
         """Load a dashboard by id whoever owns it, or None if it is missing or unusable.
@@ -242,14 +311,14 @@ class JSONFolderAssetStore(BaseAssetStore):
 
         Only files whose size, modification time or inode changed since the
         last scan are parsed again, so the models are shared with that cache
-        and must not be mutated. Files that cannot be used are left out and
-        logged as :meth:`parse_file` describes; a missing or unreadable folder
-        gives an empty list.
+        and must not be mutated. See :meth:`skipped` for files left out and
+        why. A missing or unreadable folder gives an empty list for both.
         """
         try:
             with os.scandir(self.path) as entries:
                 paths = [Path(e.path) for e in entries if e.name.endswith(".json") and e.is_file()]
         except OSError as exc:
+            self._skipped = []
             if not self._create and isinstance(exc, FileNotFoundError):
                 # A folder the store does not create is expected to be missing at times.
                 self._cache = {}
@@ -264,32 +333,46 @@ class JSONFolderAssetStore(BaseAssetStore):
         # Build a fresh cache so deleted files drop out; replacing the dict in one
         # assignment keeps concurrent listings from tripping over each other.
         previous, cache = self._cache, {}
+        skipped = []
         for path in paths:
+            mtime = None
             try:
                 stat = path.stat()
-            except OSError:
-                # Removed since the folder was listed.
-                continue
-            key = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
-            hit = previous.get(path)
-            # Empty files are re-checked so a stale reservation gets reported.
-            if hit is not None and hit[0] == key and stat.st_size:
-                cache[path] = hit
-                continue
-            try:
-                cache[path] = (key, self._parse(path, stat))
+                mtime = stat.st_mtime_ns
+                key = (stat.st_ino, mtime, stat.st_size)
+                hit = previous.get(path)
+                # Empty files are re-checked so a stale reservation gets reported.
+                if hit is not None and hit[0] == key and stat.st_size:
+                    cache[path] = hit
+                else:
+                    cache[path] = (key, self._parse(path, stat))
             except FileNotFoundError:
                 continue
             except OSError as exc:
-                self._warn_once(
-                    path, stat.st_mtime_ns, "Skipping dashboard file %s: cannot read it (%s)", exc
+                reason = self._warn_once(
+                    path, mtime, "Skipping dashboard file %s: cannot read it (%s)", exc
                 )
-        self._cache = cache
-        found = [
-            (path, key[1], model) for path, (key, model) in cache.items() if model is not None
-        ]
+                skipped.append((path, reason))
+        found = []
+        for path, (key, result) in cache.items():
+            if isinstance(result, str):
+                skipped.append((path, result))
+            else:
+                found.append((path, key[1], result))
         found.sort(key=lambda f: (-f[1], f[2].asset_id))
+        self._cache = cache
+        self._skipped = skipped
         return [(path, model) for path, _, model in found]
+
+    def skipped(self) -> list[tuple[Path, str]]:
+        """Return a copy of the ``(path, reason)`` pairs from the last :meth:`scan`.
+
+        Each reason includes the path, just as in the log. Unchanged files
+        stay on the list without another warning. A newly reserved empty file
+        appears here but is only logged if it stays empty. Before the first
+        scan or if the folder was unreachable, the list is empty.
+        """
+        return self._skipped.copy()
 
     def delete_asset(self, user_id: str, asset_id: str) -> bool:
         self._check_writable()
@@ -297,10 +380,30 @@ class JSONFolderAssetStore(BaseAssetStore):
             model = self._load_any(asset_id)
             if model is None or model.user_id != user_id:
                 return False
-            (self.path / f"{asset_id}.json").unlink(missing_ok=True)
-            self._history_path(asset_id).unlink(missing_ok=True)
-            self._comments_path(asset_id).unlink(missing_ok=True)
+            self._delete_files(asset_id)
         return True
+
+    def delete_asset_unless_discussed(
+        self, user_id: str, asset_id: str, expected_revision: int | None = None
+    ) -> bool:
+        self._check_writable()
+        with self._locked():
+            model = self._load_any(asset_id)
+            if model is None or model.user_id != user_id:
+                return False
+            if expected_revision is not None and model.revision != expected_revision:
+                return False
+            document = self.load_comments(asset_id)
+            if any(not c.get("thread") for c in document.get("comments") or []):
+                return False
+            self._delete_files(asset_id)
+        return True
+
+    def _delete_files(self, asset_id):
+        (self.path / f"{asset_id}.json").unlink(missing_ok=True)
+        self._history_path(asset_id).unlink(missing_ok=True)
+        self._comments_path(asset_id).unlink(missing_ok=True)
+        self._created_path(asset_id).unlink(missing_ok=True)
 
     def _comments_path(self, asset_id: str) -> Path:
         return self.path / _COMMENTS_DIR / f"{asset_id}.json"
@@ -357,21 +460,12 @@ class JSONFolderAssetStore(BaseAssetStore):
             text = self._history_path(asset_id).read_text(encoding="utf-8")
         except OSError:
             return []
-        records = []
-        for line in text.splitlines():
-            try:
-                record = json.loads(line)
-            except ValueError:
-                # A line cut short by a crash while it was appended.
-                continue
-            if isinstance(record, dict):
-                records.append(record)
-        return records
+        return _decode_history(text)
 
     def append_history(self, asset_id: str, record: dict) -> None:
         if not self._keeps_history(asset_id):
             return
-        line = json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n"
+        line = _history_line(record)
         with self._locked():
             if not (self.path / f"{asset_id}.json").exists():
                 return
@@ -405,7 +499,7 @@ class JSONFolderAssetStore(BaseAssetStore):
         handle, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
         with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as f:
             for record in records:
-                f.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
+                f.write(_history_line(record))
         try:
             _replace(tmp, target)
         except OSError:
@@ -457,6 +551,7 @@ class JSONFolderAssetStore(BaseAssetStore):
                 user_id=user_id,
                 title=title,
                 revision=1,
+                _creation_id=uuid.uuid4().hex,
                 kind=kind,
                 permission=initial_permission(user_id, kind),
                 report=blank_report() if kind == REPORT_KIND else None,
@@ -540,14 +635,19 @@ class JSONFolderAssetStore(BaseAssetStore):
         the reason. The model is a private copy, not shared with the cache of
         :meth:`scan`. Raises ``OSError`` if the file cannot be read.
 
+        For a file in this folder, run :meth:`scan` and look up its path in
+        ``dict(store.skipped())`` for the reason. Parsing one file does not
+        change the last scan's results.
+
         Does not check that *path* is inside the folder: build paths from
         :meth:`scan`, or use :meth:`load` to look a dashboard up by id.
         """
         path = Path(path)
-        return self._parse(path, path.stat())
+        result = self._parse(path, path.stat())
+        return None if isinstance(result, str) else result
 
-    def _parse(self, path: Path, stat: os.stat_result) -> AssetModel | None:
-        """Parse one file whose *stat* was just read.
+    def _parse(self, path: Path, stat: os.stat_result) -> AssetModel | str:
+        """Return the model or the reason for skipping a file whose *stat* was just read.
 
         Raises ``OSError`` if the file cannot be read, so callers do not cache
         what may be a passing failure.
@@ -557,75 +657,49 @@ class JSONFolderAssetStore(BaseAssetStore):
             # Only seen while another process claims an id without hard links,
             # unless that process died before filling the file in.
             if time.time_ns() - mtime > _STALE_RESERVATION_NS:
-                self._warn_once(
+                return self._warn_once(
                     path,
                     mtime,
                     "Skipping dashboard file %s: it is empty, likely left by a writer that "
                     "crashed while creating it; delete it to free the id %r",
                     path.stem,
                 )
-            return None
+            return f"Skipping dashboard file {path}: it is empty; a writer may be creating it"
         data = path.read_bytes()
+        dropped: list[tuple[str, BaseException]] = []
         try:
-            fields = json.loads(data.decode("utf-8"))
-            # Settings, turns, parameters, groups, the report and the filters are optional, so bad ones are dropped below
-            # instead of the file.
-            settings = fields.pop("settings", None) if isinstance(fields, dict) else None
-            turns = fields.pop("turns", None) if isinstance(fields, dict) else None
-            parameters = fields.pop("parameters", None) if isinstance(fields, dict) else None
-            groups = fields.pop("groups", None) if isinstance(fields, dict) else None
-            report = fields.pop("report", None) if isinstance(fields, dict) else None
-            filters = fields.pop("filters", None) if isinstance(fields, dict) else None
-            model = AssetModel.from_dict(fields)
-        except MALFORMED_ERRORS as exc:
-            self._warn_once(path, mtime, "Skipping dashboard file %s: malformed (%r)", exc)
-            return None
-        try:
-            model.settings = decode_settings(settings)
-        except MALFORMED_ERRORS as exc:
-            self._warn_once(
-                path, mtime, "Ignoring malformed settings in dashboard file %s (%r)", exc
+            model = _decode_model(
+                json.loads(data.decode("utf-8")),
+                lambda name, exc: dropped.append((name, exc)),
             )
-        try:
-            model.turns = decode_turns(turns)
         except MALFORMED_ERRORS as exc:
-            self._warn_once(path, mtime, "Ignoring malformed turns in dashboard file %s (%r)", exc)
-        try:
-            model.parameters = decode_parameters(parameters)
-        except MALFORMED_ERRORS as exc:
-            self._warn_once(
-                path, mtime, "Ignoring malformed parameters in dashboard file %s (%r)", exc
-            )
-        try:
-            model.groups = decode_groups(groups)
-        except MALFORMED_ERRORS as exc:
-            self._warn_once(
-                path, mtime, "Ignoring malformed groups in dashboard file %s (%r)", exc
-            )
-        try:
-            model.report = decode_report(report)
-        except MALFORMED_ERRORS as exc:
-            self._warn_once(
-                path, mtime, "Ignoring malformed report in dashboard file %s (%r)", exc
-            )
-        try:
-            model.filters = decode_filters(filters)
-        except MALFORMED_ERRORS as exc:
-            self._warn_once(
-                path, mtime, "Ignoring malformed filters in dashboard file %s (%r)", exc
-            )
-        if model.revision is None:
-            model.revision = 0
+            return self._warn_once(path, mtime, "Skipping dashboard file %s: malformed (%r)", exc)
         model.updated_at = datetime.fromtimestamp(mtime / 1e9, UTC)
         if model.asset_id != path.stem:
-            self._warn_once(
+            return self._warn_once(
                 path,
                 mtime,
                 "Skipping dashboard file %s: it holds dashboard id %r but is named for %r",
                 model.asset_id,
                 path.stem,
             )
-            return None
+        # Only a dashboard that loads reports the sections it lost, so the
+        # warning for a skipped file is the reason it was skipped.
+        for name, exc in dropped:
+            self._warn_once(
+                path,
+                mtime,
+                f"Ignoring malformed {name} in dashboard file %s (%s)",
+                type(exc).__name__,
+                section=name,
+            )
+        try:
+            created = self._created_path(model.asset_id).read_text(encoding="utf-8")
+            model.created_at = datetime.fromisoformat(created)
+        except FileNotFoundError:
+            return model
+        except (OSError, ValueError) as exc:
+            self._warn_once(path, mtime, "Ignoring invalid creation time for %s (%r)", exc)
         return model
 
     @staticmethod
@@ -642,19 +716,30 @@ class JSONFolderAssetStore(BaseAssetStore):
             return {}
         return data if isinstance(data, dict) else {}
 
-    def _warn_once(self, path: Path, mtime: int, message: str, *args: object) -> None:
-        # Keyed on mtime so a file that is fixed and then broken again warns again.
-        if (path, mtime) not in self._warned:
-            self._warned.add((path, mtime))
-            log.warning(message, path, *args)
+    def _warn_once(
+        self,
+        path: Path,
+        mtime: int | None,
+        message: str,
+        *args: object,
+        section: str | None = None,
+    ) -> str:
+        reason = message % (path, *args)
+        # A failed stat has no mtime to deduplicate by and stays silent.
+        key = (path, mtime) if section is None else (path, mtime, section)
+        with self._warn_lock:
+            if mtime is None or key in self._warned:
+                return reason
+            self._warned.add(key)
+        log.warning(reason)
+        return reason
 
     def _write(self, model: AssetModel, *, exclusive: bool = False) -> None:
         """Atomically write *model*; with *exclusive*, raise FileExistsError if it exists."""
         target = self.path / f"{model.asset_id}.json"
         handle, tmp = tempfile.mkstemp(dir=self.path, prefix=f".{target.name}.", suffix=".tmp")
         with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as f:
-            json.dump(model.to_dict(), f, indent=2, ensure_ascii=False, sort_keys=True)
-            f.write("\n")
+            f.write(_model_json(model))
             f.flush()
             os.fsync(f.fileno())
         try:
@@ -666,6 +751,3 @@ class JSONFolderAssetStore(BaseAssetStore):
             with contextlib.suppress(OSError):
                 os.unlink(tmp)
             raise
-
-
-__getattr__ = module_getattr(__name__, old_names(globals()))

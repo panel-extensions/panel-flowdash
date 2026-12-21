@@ -2,16 +2,18 @@ import asyncio
 
 import panel as pn
 import pytest
+from panel.io.state import set_curdoc
 from panel_agents import RunState, events as ev
 from panel_agents.components.approval import ApprovalCard
 
 from panel_flowdash import register
-from panel_flowdash.asset_store import AssetItem, MemoryAssetStore
+from panel_flowdash.asset_store import CHAT_KIND, AssetItem, MemoryAssetStore
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.explore import EARLIER_AGENT, EARLIER_KIND, ExploreFeed
 from panel_flowdash.turns import agent_edits
-
-from .test_agent_ops import COMPONENTS, _editor
+from panel_flowdash.ui.tokens import SURFACE_CARD
+from tests._helpers.components import _session_doc
+from tests._helpers.editors import COMPONENTS, _editor
 
 
 @register(page=False, component=True, title="Note", tags=["view"])
@@ -49,6 +51,121 @@ def _feed(editor, runner=None) -> ExploreFeed:
         feed.attach(runner)
     feed.shown = True
     return feed
+
+
+@pytest.mark.parametrize("callback", ["on_open", "on_close"])
+def test_inspector_callbacks_require_an_inspector(editor, callback):
+    with pytest.raises(ValueError, match="inspector=True"):
+        editor.explore_feed.configure_chat(**{callback: lambda *args: None})
+
+
+def test_empty_chat_configuration_does_not_register_session_callbacks(editor):
+    feed = editor.explore_feed
+    doc, _ = _session_doc()
+    with set_curdoc(doc):
+        feed.configure_chat()
+        feed.configure_chat()
+    assert not doc.session_destroyed_callbacks
+    assert not feed.chat_configured
+
+
+def test_composer_action_is_hidden_in_a_read_only_chat(editor):
+    chat = editor.store.create_asset("alice", "Notes", kind=CHAT_KIND)
+    editor.load(chat.asset_id)
+    feed = _feed(editor, _Runner())
+    assert not feed.chat.readonly
+    editor.read_only = True
+    feed.configure_chat(composer_action=pn.ui.Button(label="Attach"))
+    assert feed.chat.readonly
+    assert not feed.chat.footer_lead
+
+
+@pytest.mark.parametrize("leave", ["hide", "dashboard"])
+def test_inspector_only_opens_and_stays_open_in_a_visible_chat(editor, leave):
+    chat = editor.store.create_asset("alice", "Notes", kind=CHAT_KIND)
+    editor.load(chat.asset_id)
+    feed = _feed(editor, _Runner())
+    opened, closed = [], []
+    feed.configure_chat(
+        inspector=True, on_open=opened.append, on_close=lambda: closed.append(True)
+    )
+    view = pn.ui.Markdown("Excerpt")
+    feed.open_inspector(view)
+    if leave == "hide":
+        feed.shown = False
+    else:
+        editor.new_dashboard("Other")
+    feed.open_inspector(view)
+    assert opened == [view]
+    assert closed == [True]
+    assert not feed.inspector.opened
+    assert not feed.inspector.body.objects
+
+
+def test_inspector_stays_with_its_chat_and_releases_content_on_change(editor):
+    first = editor.store.create_asset("alice", "First", kind=CHAT_KIND)
+    second = editor.store.create_asset("alice", "Second", kind=CHAT_KIND)
+    editor.load(first.asset_id)
+    feed = _feed(editor, _Runner())
+    opened, closed = [], []
+    feed.configure_chat(
+        inspector=True, on_open=opened.append, on_close=lambda: closed.append(True)
+    )
+    view = pn.ui.TextInput(value="Private")
+    feed.open_inspector(view, title="Selection")
+    assert opened == [view]
+    assert feed.outline.folded
+    editor.load(first.asset_id)
+    assert not closed
+    editor.load(second.asset_id)
+    assert closed == [True]
+    assert not feed.outline.folded
+    assert not feed.inspector.body.objects
+    assert not feed.inspector.title
+    feed.close_inspector()
+    assert closed == [True]
+
+
+def test_end_of_session_discards_the_host_controls_and_open_view(editor):
+    chat = editor.store.create_asset("alice", "Notes", kind=CHAT_KIND)
+    editor.load(chat.asset_id)
+    feed = _feed(editor, _Runner())
+    doc, context = _session_doc()
+    closed = []
+    with set_curdoc(doc):
+        feed.configure_chat(
+            inspector=True,
+            composer_action=pn.ui.Button(label="Attach"),
+            on_close=lambda: closed.append(True),
+        )
+    feed.open_inspector(pn.ui.Markdown("First"))
+    feed.open_inspector(pn.ui.Markdown("Second"))
+    slot = feed.inspector.body
+    assert len(slot) == 1 and slot[0].object == "Second"
+    for callback in doc.session_destroyed_callbacks:
+        callback(context)
+    assert not slot.objects
+    assert closed == [True]
+    assert feed.inspector is None
+    assert not feed.chat_configured
+    assert feed.chat.footer_lead == [feed.scope_chip]
+
+
+def test_action_alone_keeps_the_chat_row_and_only_appears_in_chat(editor):
+    feed = _feed(editor, _Runner())
+    action = pn.ui.Button(label="Attach")
+    feed.configure_chat(composer_action=action)
+    assert feed.chat_configured
+    with pytest.raises(RuntimeError, match="already configured"):
+        feed.configure_chat(inspector=True)
+    assert not feed.chat.footer_lead
+    chat = editor.store.create_asset("alice", "Notes", kind=CHAT_KIND)
+    editor.load(chat.asset_id)
+    feed.open_inspector(pn.ui.Markdown("Ignored"))
+    assert feed.inspector is None
+    assert feed._chat_row in feed.__panel__().objects
+    scope, attachment = feed.chat.footer_lead
+    assert scope is feed.scope_chip and attachment.control is action
 
 
 def _messages(feed, run_id):
@@ -303,6 +420,18 @@ def test_the_composer_needs_an_agent_and_edit_rights(editor):
     assert feed.chat.readonly
 
 
+def test_the_feed_is_the_page_and_its_cells_and_composer_are_cards(editor):
+    feed = _feed(editor, _Runner())
+    chat = feed.chat
+    # No raised card around the answers: at elevation 0 MUI adds no dark-mode overlay.
+    assert chat.feed.card_params["elevation"] == 0
+    assert chat.feed.sx["bgcolor"] == "transparent"
+    assert chat.cells
+    for cell in chat.cells.values():
+        assert any(SURFACE_CARD in css for css in cell.__panel__().stylesheets)
+    assert any(SURFACE_CARD in css for css in chat.feed.active_widget.stylesheets)
+
+
 def test_explore_takes_the_place_of_the_canvas_and_grid(editor):
     row = editor._ask_row
     assert row[1] is editor._editor_row
@@ -399,7 +528,7 @@ def test_the_bar_follows_changes_made_in_one_update(editor):
     bar = editor._dashboard_bar
     editor.editable = False
     editor.param.update(surface="report", ask=True)
-    assert bar.output_toggle.value == "report" and bar.ask_button.value
+    assert bar.ask_button.value
     editor.param.update(assistant=True, read_only=True)
     assert bar.edit_button not in bar._actions
     bar.param.update(layout="full", placement="header")
@@ -409,7 +538,7 @@ def test_the_bar_follows_changes_made_in_one_update(editor):
 def test_the_phone_menu_shows_explore_as_ask(editor):
     bar = editor._dashboard_bar
     editor.editable = False
-    bar._phone_query.phone = True
+    bar.breakpoint = "xs"
     (ask,) = [item for item in bar.overflow.items if item and item["action"] == "mode:explore"]
     assert ask["label"] == "Ask"
     bar._on_overflow(ask)
@@ -479,10 +608,12 @@ def test_viewers_do_not_see_the_names_of_restricted_nodes(editor):
 
 def test_the_narrow_breakpoint_matches_the_shells():
     import panel_flowdash.app  # noqa: F401
-    from panel_flowdash.explore import NARROW_BREAKPOINT
-    from panel_flowdash.ui.shell import NARROW_BREAKPOINT as SHELL
+    from panel_flowdash.ui.compiled import AssetSheet
+    from panel_flowdash.ui.shell import NARROW_BREAKPOINT
 
-    assert NARROW_BREAKPOINT == SHELL
+    css = AssetSheet("explore-feed").text()
+    assert f"(max-width: {NARROW_BREAKPOINT - 0.05}px)" in css
+    assert f"(min-width: {NARROW_BREAKPOINT}px)" in css
 
 
 def test_the_feed_shows_the_latest_page_and_earlier_pages_on_request(editor):
@@ -539,3 +670,15 @@ def test_the_feed_hands_itself_to_the_chat_notice_hooks(editor, monkeypatch):
         ]
     )
     assert ("c1", "run-7", feed) in seen
+
+
+def test_trace_dialog_stays_mounted_outside_chat(editor):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    assert not feed._in_chat()
+    assert feed._trace in feed._layout.objects
+
+    feed.docked = True
+    feed.sync()
+    assert feed._trace in feed._layout.objects
+    assert feed._layout.min_width == 0

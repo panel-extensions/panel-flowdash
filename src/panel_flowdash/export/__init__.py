@@ -118,7 +118,10 @@ def dashboard_yaml(editor: FlowDash) -> str | None:
         return None
     redacted = any(turn.run is not None and editor.run_redacted(turn.run) for turn in editor.turns)
     data = editor.export_dashboard(questions=not redacted)
-    return redact_secrets(export_text(data, "yaml", editor_restricted_edges(editor)))
+    asset_id = editor.dashboard.asset_id if editor.dashboard is not None else None
+    return redact_secrets(
+        export_text(data, "yaml", editor_restricted_edges(editor), asset_id=asset_id)
+    )
 
 
 def write(document: ExportDocument, format: str, *, dashboard: str | None = None) -> bytes:

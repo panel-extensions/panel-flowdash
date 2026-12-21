@@ -7,8 +7,8 @@ from panel.tests.util import wait_until
 
 from panel_flowdash import FlowDash, MemoryAssetStore
 from panel_flowdash.asset_store import AssetItem
+from tests._helpers.on_connect import COMPONENTS, Table
 
-from ..test_on_connect import COMPONENTS, Table
 from .util import center, serve_component, stable_box
 
 pytest.importorskip("playwright")
@@ -58,6 +58,7 @@ def _editor(page, items):
         store=store,
         user="alice",
         dashboard=model.asset_id,
+        mode="wiring",
     )
     serve_component(page, editor)
     return editor

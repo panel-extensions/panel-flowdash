@@ -13,9 +13,9 @@ from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND
 from panel_flowdash.auth import resolve_identity
+from tests._helpers.agent import scripted
+from tests._helpers.ui.shell import _serve_app
 
-from ..test_agent_tools import scripted
-from .test_ui_shell import _serve_app
 from .util import AGENT_RUN_TIMEOUT, DASHBOARD_LOAD_TIMEOUT
 
 pytest.importorskip("playwright")
@@ -69,7 +69,7 @@ def test_a_chat_answer_is_added_to_a_new_dashboard_and_opened(page):
     expect(menu.get_by_text("Fleet overview", exact=True)).to_be_visible()
     expect(menu.get_by_text("New report", exact=True)).to_be_visible()
     menu.get_by_text("New dashboard", exact=True).click()
-    snackbar = page.locator(".fd-snackbar")
+    snackbar = page.locator(".pa-snackbar")
     expect(snackbar).to_contain_text(
         "Added “Write me a note” to Write me a note", timeout=DASHBOARD_LOAD_TIMEOUT
     )
@@ -77,7 +77,7 @@ def test_a_chat_answer_is_added_to_a_new_dashboard_and_opened(page):
     assert [i.instance_id for i in made.items] == ["memo"]
     # The chat keeps its answer, and the card says where it went.
     assert [i.instance_id for i in store._load_any(chat.asset_id).items] == ["memo"]
-    expect(card.locator(".answer-card-placed")).to_contain_text("On Write me a note")
+    expect(card.locator(".pa-answer-card-status")).to_contain_text("On Write me a note")
     expect(card.get_by_role("button", name="Add to Write me a note")).to_be_visible()
 
     snackbar.get_by_role("button", name="Open").click()
@@ -133,7 +133,7 @@ def test_a_reloaded_chat_shows_its_answer_and_adds_it_to_a_new_dashboard(page):
     page.locator(".fd-add-to-menu .MuiPopover-paper").get_by_text(
         "New dashboard", exact=True
     ).click()
-    expect(page.locator(".fd-snackbar")).to_contain_text(
+    expect(page.locator(".pa-snackbar")).to_contain_text(
         "Added “Write me a note” to Write me a note", timeout=DASHBOARD_LOAD_TIMEOUT
     )
     (made,) = store.all_assets(DASHBOARD_KIND)

@@ -15,13 +15,12 @@ import io
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
 from panel_flowdash.admin.audit import _when
 from panel_flowdash.admin.form import current_app
-from panel_flowdash.admin.kit import caption
+from panel_flowdash.admin.kit import caption, toolbar
 from panel_flowdash.asset_store import AssetStoreError
 from panel_flowdash.feedback import (
     DATASET_NAME,
@@ -33,6 +32,7 @@ from panel_flowdash.feedback import (
 )
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
 from panel_flowdash.ui.data_table import DataTable
+from panel_flowdash.ui.text import escape_markdown
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -81,7 +81,7 @@ class FeedbackAdmin(Viewer):
         self.editable = editable
         self._app: FlowDashApp | None = current_app()
         self._items: list[FeedbackItem] = []
-        self._rating = pmui.Select(
+        self._rating = pn.ui.Select(
             label="Rating",
             options={"All": ALL, **{label: key for key, label in RATINGS.items()}},
             value=ALL,
@@ -90,7 +90,7 @@ class FeedbackAdmin(Viewer):
             css_classes=["flowdash-feedback-rating"],
         )
         self._rating.link(self, value="rating", bidirectional=True)
-        self._state = pmui.Select(
+        self._state = pn.ui.Select(
             label="Status",
             options=STATES,
             value="open",
@@ -99,14 +99,14 @@ class FeedbackAdmin(Viewer):
             css_classes=["flowdash-feedback-state"],
         )
         self._state.link(self, value="state", bidirectional=True)
-        self._refresh = pmui.Button(
+        self._refresh = pn.ui.Button(
             label="Refresh",
             icon="refresh",
             variant="text",
             margin=0,
             on_click=lambda _e: self.refresh(),
         )
-        self._export = pmui.FileDownload(
+        self._export = pn.ui.FileDownload(
             callback=self._cases_file,
             filename=f"{DATASET_NAME}.yaml",
             label="Export reviewed as eval cases",
@@ -116,18 +116,17 @@ class FeedbackAdmin(Viewer):
             css_classes=["flowdash-feedback-export"],
         )
         self._count = caption("", styles={"white-space": "nowrap"})
-        self._alert = pmui.Alert(
+        self._alert = pn.ui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
-        toolbar = pn.Row(
+        filters = toolbar(
             self._rating,
             self._state,
             pn.layout.HSpacer(),
             self._refresh,
             self._export,
             margin=(0, 0, 16, 0),
-            sizing_mode="stretch_width",
-            styles={"gap": "8px", "align-items": "center", "flex-wrap": "wrap"},
+            styles={"gap": "8px"},
         )
         self._table = DataTable(
             columns=FEEDBACK_COLUMNS,
@@ -139,7 +138,7 @@ class FeedbackAdmin(Viewer):
         self._table.on_action(self._on_action)
         self._layout = pn.Column(
             self._alert,
-            toolbar,
+            filters,
             self._table,
             pn.Row(self._count, margin=(8, 0, 0, 0)),
             caption(
@@ -235,7 +234,7 @@ class FeedbackAdmin(Viewer):
         if total > SHOWN:
             text = f"Showing the latest {SHOWN} of {text}"
         reviewed = sum(item.reviewed for item in self._items)
-        self._count.object = f"{text}; {reviewed:,} reviewed in all."
+        self._count.object = escape_markdown(f"{text}; {reviewed:,} reviewed in all.")
 
     def _find(self, key: str) -> FeedbackItem | None:
         return next((item for item in self._items if item.key == key), None)
@@ -252,7 +251,9 @@ class FeedbackAdmin(Viewer):
             updated = set_reviewed(store, item.asset_id, item.run, item.node, reviewed, user)
         except AssetStoreError as error:
             self._table.reset_edits()
-            self._alert.param.update(object=f"Could not update the chat: {error}", visible=True)
+            self._alert.param.update(
+                object=f"Could not update the chat: {escape_markdown(error)}", visible=True
+            )
             return None
         if updated is None:
             self.refresh()

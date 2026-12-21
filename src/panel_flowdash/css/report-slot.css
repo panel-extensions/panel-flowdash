@@ -1,0 +1,3 @@
+:host { min-height: 28px; opacity: 0.35; transition: opacity 0.15s; }
+:host(:hover), :host(:focus-within), :host(.fd-report-insert-last) { opacity: 1; }
+@media (hover: none) { :host { opacity: 1; } }

@@ -1,7 +1,6 @@
 """UI tests that dragging tiles, nodes, palette entries and report blocks selects no text."""
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 from panel.tests.util import wait_until
 
@@ -25,7 +24,7 @@ def notes(config):
 
 @register(page=False, component=True, title="Region")
 def region(config):
-    return pmui.Select(label="Region", options=["North", "South"])
+    return pn.ui.Select(label="Region", options=["North", "South"])
 
 
 COMPONENTS = {"T/notes": notes, "T/region": region}
@@ -49,11 +48,10 @@ _BODY_USER_SELECT = (
 
 
 def _editor(mode="dashboard"):
-    editor = FlowDash(COMPONENTS, notifications=False, user="alice", history_coalesce=0)
+    editor = FlowDash(COMPONENTS, notifications=False, user="alice", history_coalesce=0, mode=mode)
     editor.new_dashboard("Drag")
     for instance_id in ("first", "second", "third"):
         editor.add_component("T/notes", instance_id=instance_id)
-    editor.mode = mode
     return editor
 
 
@@ -171,8 +169,8 @@ def test_reordering_report_blocks_selects_no_text(page):
             "blocks": [{"heading": "Summary"}, {"text": TEXT}, {"text": TEXT}],
         }
     )
+    editor.surface = "report"
     serve_component(page, editor)
-    page.get_by_role("button", name="Report", exact=True).click()
     report = page.locator(".flowdash-report")
     expect(report.locator(".fd-report-handle button")).to_have_count(
         3, timeout=DASHBOARD_LOAD_TIMEOUT
@@ -208,9 +206,7 @@ def test_a_press_between_tiles_selects_no_text_but_tile_text_stays_selectable(pa
     )
     assert page.evaluate(_SELECTED) == ""
 
-    text = stable_box(tiles.nth(1).get_by_text("Lorem ipsum").first, page)
-    _drag(page, (text["x"] + 5, text["y"] + 8), (text["x"] + text["width"] - 10, text["y"] + 30))
-    assert "ipsum" in page.evaluate(_SELECTED)
+    _select_tile_text(page, tiles)
 
 
 def test_a_selection_made_before_dragging_another_tile_is_kept(page, browser_name):
@@ -243,8 +239,10 @@ def test_a_selection_made_before_dragging_another_tile_is_kept(page, browser_nam
 
 
 def _select_tile_text(page, tiles):
+    # Pressed well inside the line: Chromium starts no selection from the first
+    # few pixels of a line at a fractional x, next to the tile's unselectable frame.
     text = stable_box(tiles.nth(1).get_by_text("Lorem ipsum").first, page)
-    _drag(page, (text["x"] + 5, text["y"] + 8), (text["x"] + text["width"] - 10, text["y"] + 30))
+    _drag(page, (text["x"] + 20, text["y"] + 8), (text["x"] + text["width"] - 10, text["y"] + 30))
     assert "ipsum" in page.evaluate(_SELECTED)
 
 

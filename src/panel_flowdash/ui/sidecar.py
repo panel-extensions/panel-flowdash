@@ -11,27 +11,26 @@ it is open:
 - The assistant's drawer. In a window narrower than :data:`SHARED_SLOT_BELOW`
   the two share one slot: opening the drawer folds the sidecar, and opening
   the sidecar closes the drawer.
-- The space budget. Where the open sidecar would leave the content less than
-  its minimum, it folds, until the person opens it or selects something
-  there; that holds until the window is resized.
+- The space budget. At the default width the sidecar folds where the content
+  would get less than its minimum. A width chosen by dragging takes priority.
 """
 
 from __future__ import annotations
 
+import panel as pn
 import param
 
 # Below this window width the assistant's drawer and the sidecar share one slot.
 SHARED_SLOT_BELOW = 1600
 
 SIDECAR_WIDTH = 360
-SIDECAR_MIN_WIDTH = 300
-SIDECAR_MAX_WIDTH = 560
 FOLDED_WIDTH = 44
+SIDECAR_MIN_WIDTH = FOLDED_WIDTH
+BOTTOM_HEIGHT = 400
+CANVAS_STRIP = 24
 
 # The least room the open sidecar leaves the canvas or the tile grid, and the
-# canvas and the grid side by side in the Split tab. The single pane's minimum is
-# low: in narrow windows the sidecar is where code fields are edited, as the code
-# panel needs more room, so it folds only where the canvas would be unusable.
+# canvas and the grid side by side in the Split tab, before a manual resize.
 CONTENT_MIN_WIDTH = 240
 SPLIT_MIN_WIDTH = 980
 
@@ -69,6 +68,7 @@ class SidecarFold(param.Parameterized):
     # Inputs
     # ------------------------------------------------------------------
 
+    @pn.io.hold()
     def user_toggle(self, open_: bool):
         """Record the person opening or folding the sidecar, and apply it."""
         self.user_open = open_
@@ -130,7 +130,7 @@ class SidecarFold(param.Parameterized):
     def _shares_slot(self) -> bool:
         width = self._window()
         # Before the browser reports its width the two share a slot, the narrower case.
-        return width is None or width < SHARED_SLOT_BELOW
+        return not self.editor._inspector.bottom and (width is None or width < SHARED_SLOT_BELOW)
 
     def room(self) -> int | None:
         """Return the width left to the canvas or the grid beside the open sidecar, or None if unknown."""
@@ -138,7 +138,7 @@ class SidecarFold(param.Parameterized):
         if width is None:
             return None
         editor = self.editor
-        taken = editor._inspector.width
+        taken = 0 if editor._inspector.bottom else editor._inspector.width
         if editor._side_panel.visible:
             taken += editor._side_panel.width or 0
         if self.drawer_open:
@@ -149,7 +149,7 @@ class SidecarFold(param.Parameterized):
         room = self.room()
         if room is None:
             return True
-        minimum = SPLIT_MIN_WIDTH if self.editor.mode == "split" else CONTENT_MIN_WIDTH
+        minimum = SPLIT_MIN_WIDTH if self.editor._is_split else CONTENT_MIN_WIDTH
         return room >= minimum
 
     def _phone(self) -> bool:
@@ -165,13 +165,19 @@ class SidecarFold(param.Parameterized):
             return True
         if self._phone():
             return self.drawer_open and self._latest == "drawer"
-        if (
-            self.drawer_open
-            and self._latest == "drawer"
-            and (self._shares_slot() or not self.fits())
-        ):
+        drawer_first = self.drawer_open and self._latest == "drawer"
+        if drawer_first and self._shares_slot():
             return True
-        return not self._override and not self.fits()
+        # A drag (including a restored width) can deliberately leave only a strip
+        # of canvas. The browser caps it to the room beside the palette.
+        inspector = self.editor._inspector
+        if (
+            inspector.bottom
+            or inspector.width != SIDECAR_WIDTH
+            or inspector.handle.size is not None
+        ):
+            return False
+        return (drawer_first or not self._override) and not self.fits()
 
     def sync(self):
         """Fold or open the sidecar as :meth:`folded` decides."""

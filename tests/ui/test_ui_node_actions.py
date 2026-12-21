@@ -1,17 +1,19 @@
 """UI tests of node actions a library adds to the node menus, and the provenance chip of a view."""
 
+import panel as pn
 import param
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import AssetItem, MemoryAssetStore
+from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.node_actions import NodeAction, register_node_action, unregister_node_action
-from tests.test_node_actions import Measured
-from tests.ui.util import serve_component
+from tests._helpers.node_cards import Measured
+from tests._helpers.ui.spec_settings import Chart, Rows
+from tests.ui.util import serve_component, stable_box
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -120,28 +122,25 @@ def test_a_view_shows_a_warning_provenance_in_view_mode(page):
     expect(note).to_have_accessible_description("Installed capacity")
     # On a narrow tile only the icon is left.
     tile = page.locator(".flowdash-tile").filter(has=note)
-    tile.first.evaluate("el => { el.style.width = '200px' }")
+    tile.first.evaluate("el => { el.style.setProperty('width', '200px', 'important') }")
     expect(label).to_be_hidden()
     assert note.bounding_box()["width"] >= 24
 
 
-def test_a_tap_shows_a_warnings_detail(browser):
-    context = browser.new_context(
+def test_a_tap_shows_a_warnings_detail(new_cached_context):
+    context = new_cached_context(
         viewport={"width": 900, "height": 900}, has_touch=True, is_mobile=True
     )
     page = context.new_page()
-    try:
-        serve_component(page, _warning_app)
-        note = page.get_by_role("button", name="Warning: First 100,000 rows").first
-        tooltip = page.get_by_role("tooltip").filter(has_text="Installed capacity")
-        expect(tooltip).to_have_count(0)
-        note.tap()
-        expect(tooltip).to_be_visible()
-        expect(note).to_have_attribute("aria-expanded", "true")
-        note.tap()
-        expect(tooltip).to_be_hidden()
-    finally:
-        context.close()
+    serve_component(page, _warning_app)
+    note = page.get_by_role("button", name="Warning: First 100,000 rows").first
+    tooltip = page.get_by_role("tooltip").filter(has_text="Installed capacity")
+    expect(tooltip).to_have_count(0)
+    note.tap()
+    expect(tooltip).to_be_visible()
+    expect(note).to_have_attribute("aria-expanded", "true")
+    note.tap()
+    expect(tooltip).to_be_hidden()
 
 
 def test_a_titled_tile_keeps_its_title_beside_a_warning(page):
@@ -195,9 +194,7 @@ _CONTRAST = """el => {
 
 @pytest.mark.parametrize("dark", [False, True], ids=["light", "dark"])
 def test_a_warnings_label_reads_against_the_tile(page, dark):
-    import panel_material_ui as pmui
-
-    serve_component(page, lambda: pmui.Page(main=[_warning_app()], dark_theme=dark))
+    serve_component(page, lambda: pn.ui.Page(main=[_warning_app()], dark_theme=dark))
     note = page.get_by_role("button", name="Warning: First 100,000 rows").first
     label = note.locator(".label")
     expect(label).to_be_visible()
@@ -280,3 +277,95 @@ def test_escape_closes_a_pinned_warning_and_stays_in_edit_mode(page):
     # With no note open Escape clears the selection as before.
     page.keyboard.press("Escape")
     wait_until(lambda: editor._flow.selection["nodes"] == [], page, timeout=10000)
+
+
+@register(page=False, component=True, title="Queried chart", config=["spec"], extensions=["vega"])
+class QueriedChart(Chart):
+    """A chart of its own query's numbers, with no label while a changed spec reruns, as a failing draft has none."""
+
+    rerunning = param.Boolean(default=False, precedence=-1)
+
+    def __flowdash_provenance__(self):
+        if self.rerunning:
+            return None
+        return {
+            "label": "Custom query",
+            "detail": "Computed by this node's query.",
+            "kind": "ad hoc",
+        }
+
+
+# Records the top of *el* every frame, until window.__stopTops is set.
+_RECORD_TOPS = """el => {
+  window.__tops = []
+  window.__stopTops = false
+  const tick = () => {
+    window.__tops.push(el.isConnected ? el.getBoundingClientRect().top : null)
+    if (!window.__stopTops) { requestAnimationFrame(tick) }
+  }
+  tick()
+}"""
+
+
+@pytest.mark.parametrize(
+    "unlabelled", [False, True], ids=["label-kept", "label-gone-while-rerunning"]
+)
+def test_editing_a_spec_does_not_move_the_sidecar_below_the_provenance_chip(page, unlabelled):
+    built = {}
+
+    def app():
+        editor = FlowDash(
+            {"T/rows": Rows, "T/chart": QueriedChart},
+            notifications=False,
+            include_builtin_components=False,
+        )
+        rows = editor.add_component("T/rows", instance_id="rows", position=(0, 0))
+        chart = editor.add_component("T/chart", instance_id="chart", position=(320, 0))
+        editor.connect(rows, "data", chart, "data")
+        instance = editor._component_instances[chart]
+        doc = pn.state.curdoc
+
+        def finished():
+            instance.rerunning = False
+            built["reruns"] = built.get("reruns", 0) + 1
+            editor.refresh_provenance([chart])
+
+        def rerun(_event):
+            # As a query rerun in the background, which labels its result anew when it lands,
+            # and has no label meanwhile if *unlabelled*.
+            instance.rerunning = unlabelled
+            editor.refresh_provenance([chart])
+            doc.add_timeout_callback(finished, 600)
+
+        instance.param.watch(rerun, "spec")
+        built["editor"] = editor
+        return editor
+
+    page.set_viewport_size({"width": 1440, "height": 900})
+    serve_component(page, app)
+    editor = built["editor"]
+    page.locator(".react-flow__node[data-id='chart']").click()
+    wait_until(lambda: editor._flow.selection.get("nodes") == ["chart"], page, timeout=15000)
+    page.get_by_role("button", name="Layout").click()
+    wait_until(lambda: editor.mode == "dashboard", page, timeout=15000)
+    sidecar = page.locator(".fd-sidecar")
+    sidecar.get_by_role("tab", name="Spec", exact=True).click(timeout=15000)
+    chip = page.locator(".fd-inspector-provenance .flowdash-provenance-chip")
+    expect(chip).to_contain_text("Custom query", timeout=15000)
+    panel = page.locator(".fd-spec-tab .fd-code-panel")
+    expect(panel).to_be_visible(timeout=15000)
+    tabs = sidecar.get_by_role("tablist").first
+    stable_box(tabs, page)
+    tabs.evaluate(_RECORD_TOPS)
+    chip.evaluate("el => { window.__chip = el }")
+    title = panel.get_by_role("textbox", name="Title", exact=True)
+    title.fill("Capacity by year")
+    title.press("Enter")
+    wait_until(lambda: built.get("reruns") == 1, page, timeout=15000)
+    expect(chip).to_contain_text("Custom query")
+    page.wait_for_timeout(300)
+    tops = page.evaluate("() => { window.__stopTops = true; return window.__tops }")
+    assert None not in tops
+    assert max(tops) - min(tops) < 1, f"the tabs moved: {sorted(set(tops))}"
+    # The chip is the one shown before, not one rebuilt on each refresh.
+    assert page.evaluate("() => window.__chip.isConnected")

@@ -25,6 +25,7 @@ from panel_flowdash.ui.text import (
     text_alert,
     text_typography,
 )
+from tests._helpers.ui.escaping import _FOUND
 
 from ..untrusted_payloads import ALL, PAYLOADS
 from .util import serve_component
@@ -77,7 +78,7 @@ def _canvas():
     for i, (name, payload) in enumerate(PAYLOADS.items()):
         items.append(AssetItem(f"m{i}", f"Views/{name} {payload}", 400, 150 * i, {}))
         edges.append(AssetEdge("p", f"{name} {payload}", f"gone{i}", "x"))
-    editor = _editor()
+    editor = _editor(mode="wiring")
     editor.load_model(AssetModel("d", "u", ALL, items=items, edges=edges))
     return editor
 
@@ -148,31 +149,6 @@ SURFACES = {
     "page_error": _page_error,
     "helpers": _helpers,
 }
-
-# Collects what the payloads produced, in the page and in every shadow root.
-_FOUND = """() => {
-  const roots = [document];
-  for (let i = 0; i < roots.length; i++) {
-    for (const el of roots[i].querySelectorAll("*")) {
-      if (el.shadowRoot) roots.push(el.shadowRoot);
-    }
-  }
-  const found = {math: 0, images: [], links: [], text: ""};
-  for (const root of roots) {
-    found.math += root.querySelectorAll("mjx-container").length;
-    for (const img of root.querySelectorAll("img")) {
-      if ((img.getAttribute("src") || "").includes("evil")) found.images.push(img.getAttribute("src"));
-    }
-    for (const a of root.querySelectorAll("a[href]")) {
-      const href = a.getAttribute("href");
-      if (/evil|javascript|data:|vbscript/i.test(href)) found.links.push(href);
-    }
-    for (const a of root.querySelectorAll("mjx-container a")) {
-      a.dispatchEvent(new MouseEvent("click", {bubbles: true, cancelable: true}));
-    }
-  }
-  return found;
-}"""
 
 
 def _serve(page, build):

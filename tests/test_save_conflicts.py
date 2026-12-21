@@ -7,7 +7,6 @@ import threading
 import time
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 from bokeh.document import Document
 from panel.io.state import set_curdoc
@@ -30,7 +29,7 @@ from panel_flowdash.editor import FlowDash
 from panel_flowdash.json_store import _LOCK_FILE
 from panel_flowdash.util import page_dialog
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
-from tests.test_store_errors import location, make_app  # noqa: F401
+from tests._helpers.stores import all_stores
 
 WIDGET = next(iter(BUILTIN_COMPONENTS))
 
@@ -38,31 +37,6 @@ WIDGET = next(iter(BUILTIN_COMPONENTS))
 def _dashboard_files(folder):
     # On Windows the store locks a .flowdash.lock file in the folder.
     return [p.name for p in folder.iterdir() if p.name != _LOCK_FILE]
-
-
-@pytest.fixture(params=["memory", "sqlite", "json", "sql"])
-def make_store(request, tmp_path):
-    """Return a factory for stores sharing one backend, as separate server processes would."""
-    memory = MemoryAssetStore()
-    db = request.getfixturevalue("sql_database") if request.param == "sql" else None
-
-    def make():
-        if request.param == "memory":
-            return memory
-        if request.param == "sqlite":
-            return AssetStore(tmp_path / "dashboards.db")
-        if db is not None:
-            from panel_flowdash.sql_store import SQLAssetStore
-
-            return SQLAssetStore(db)
-        return JSONFolderAssetStore(tmp_path / "dashboards")
-
-    return make
-
-
-@pytest.fixture
-def store(make_store):
-    return make_store()
 
 
 @pytest.fixture
@@ -73,10 +47,11 @@ def doc():
 
 
 def _click(dialog, label):
-    button = next(b for b in dialog.select(pmui.Button) if b.label == label)
+    button = next(b for b in dialog.select(pn.ui.Button) if b.label == label)
     button.clicks += 1
 
 
+@all_stores
 class TestStoreRevisions:
     def test_create_and_save_number_revisions(self, store):
         model = store.create_asset("alice", "Sales")
@@ -288,6 +263,7 @@ def _editors(store, asset_id, n=2):
 
 
 class TestEditorSave:
+    @all_stores
     def test_stale_editor_save_raises_and_keeps_its_canvas(self, store):
         created = store.create_asset("alice", "Sales")
         first, second = _editors(store, created.asset_id)
@@ -400,7 +376,7 @@ class TestConflictDialog:
         dialog = page_dialog()
         assert dialog.open
         assert dialog.title == "Dashboard changed since you opened it"
-        assert {b.label for b in dialog.select(pmui.Button)} == {
+        assert {b.label for b in dialog.select(pn.ui.Button)} == {
             "Keep editing",
             "Reload",
             "Save as copy",
@@ -444,7 +420,7 @@ class TestConflictDialog:
     def test_double_click_saves_one_copy(self, store, doc):
         self._conflict(store)
         dialog = page_dialog()
-        button = next(b for b in dialog.select(pmui.Button) if b.label == "Save as copy")
+        button = next(b for b in dialog.select(pn.ui.Button) if b.label == "Save as copy")
 
         button.clicks += 1
         button.clicks += 1
@@ -464,8 +440,8 @@ class TestConflictDialog:
 class TestAppConflict:
     async def test_save_as_copy_follows_the_new_dashboard(
         self,
-        make_app,  # noqa: F811
-        location,  # noqa: F811
+        make_app,
+        location,
         doc,
         monkeypatch,
     ):
@@ -490,7 +466,7 @@ class TestAppConflict:
         labels = [item["label"] for item in app._menu_list.items[-1]["items"]]
         assert "Sales (copy)" in labels
 
-    async def test_plain_save_keeps_the_location(self, make_app, location):  # noqa: F811
+    async def test_plain_save_keeps_the_location(self, make_app, location):
         store = MemoryAssetStore()
         app = await make_app(store)
         model = store.create_asset(app._user_id, "Sales")

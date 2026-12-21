@@ -6,7 +6,7 @@ import textwrap
 import pytest
 
 from panel_flowdash.app import FlowDashApp
-from panel_flowdash.asset_store import MemoryAssetStore
+from panel_flowdash.asset_store import AssetEdge, AssetItem, AssetModel, MemoryAssetStore
 from panel_flowdash.auth import Identity
 from panel_flowdash.component_library import (
     ComponentLibraryError,
@@ -347,6 +347,33 @@ class TestApp:
         assert not app._editor._component_authorized("Lib/source")
         assert app._editor._component_authorized("Lib/chart")
 
+    def test_library_can_declare_aliases_on_a_builtin_at_import(
+        self, tmp_path, libraries, monkeypatch
+    ):
+        from fdlib_dict._nodes import SourceNode
+
+        monkeypatch.setitem(BUILTIN_COMPONENTS, "Builtins/source", SourceNode)
+        (tmp_path / "fdlib_renames.py").write_text(
+            "from fdlib_dict._nodes import SourceNode, secret\n"
+            "metadata = SourceNode.__panel_app_metadata__\n"
+            "metadata.aliases.append('Former/source')\n"
+            "metadata.port_aliases['previous'] = 'value'\n"
+            "__flowdash_components__ = {'Lib/secret': secret}\n"
+        )
+        store = MemoryAssetStore()
+        model = AssetModel(
+            "d",
+            "alice",
+            "Data",
+            items=[AssetItem("a", "Former/source"), AssetItem("b", "Missing/chart")],
+            edges=[AssetEdge("a", "previous", "b", "previous")],
+        )
+        store.save_asset(model)
+        FlowDashApp.build_routes(registry={}, store=store, component_libraries=["fdlib_renames"])
+        saved = store.get_asset("d")
+        assert saved.items[0].component_id == "Builtins/source"
+        assert saved.edges == [AssetEdge("a", "value", "b", "previous")]
+
     async def test_build_routes_merges_once_for_every_session(self, tmp_path, libraries):
         routes = FlowDashApp.build_routes(
             project_dir=_project(tmp_path),
@@ -356,4 +383,4 @@ class TestApp:
         )
         first, second = routes["/"](), routes["/"]()
         assert first._registry["Lib/source"] is second._registry["Lib/source"]
-        assert "/Lib/secret" not in routes
+        assert not first._is_route("/Lib/secret")

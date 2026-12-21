@@ -8,7 +8,7 @@ from panel_flowdash import MemoryAssetStore, register
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.tile_layout import tile_entry
 
-from .util import serve_component
+from .util import serve_component, stable_box
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -43,7 +43,7 @@ def _pick(page, label, option, current):
 def _done(page, editor):
     page.get_by_role("button", name="Done").click()
     if editor.dirty:
-        page.get_by_role("dialog").get_by_role("button", name="Save", exact=True).click()
+        page.get_by_role("dialog").get_by_role("button", name="Save and leave", exact=True).click()
     wait_until(lambda: not editor.editable, timeout=8000)
 
 
@@ -126,18 +126,21 @@ def test_unframed_tiles_line_up_with_framed_ones(page):
     tiles = page.locator(".flowdash-tile")
     expect(tiles.nth(1).get_by_text("Text in a card", exact=True)).to_be_visible()
     heading = tiles.nth(0).get_by_role("heading", name="Heading")
-    arranging = _text_left(heading)
+    # Compare insets, since the layout frame can be scaled or centered.
+    frame = stable_box(tiles.first, page)
+    scale = frame["width"] / tiles.first.evaluate("el => el.offsetWidth")
+    arranging = (_text_left(heading) - frame["x"]) / scale
 
-    editor.editable = False
+    _done(page, editor)
     expect(tiles).to_have_count(3)
     wait_until(lambda: _framed(tiles.nth(1)), page=page)
     assert not _framed(tiles.nth(0)) and not _framed(tiles.nth(2))
 
     left = _text_left(heading)
     assert abs(left - _text_left(tiles.nth(1).get_by_text("Text in a card", exact=True))) <= 1
-    assert abs(left - arranging) <= 1
     card = tiles.nth(1).bounding_box()
+    assert abs(left - card["x"] - arranging) <= 1
     rule = tiles.nth(2).locator(".MuiDivider-root").bounding_box()
-    # The rule spans the cards' content box: inside their border and 8 px inset.
-    assert abs(rule["x"] - (card["x"] + 9)) <= 1
-    assert abs(rule["x"] + rule["width"] - (card["x"] + card["width"] - 9)) <= 1
+    # The rule spans the cards' content box: inside their border and 12 px inset.
+    assert abs(rule["x"] - (card["x"] + 13)) <= 1
+    assert abs(rule["x"] + rule["width"] - (card["x"] + card["width"] - 13)) <= 1

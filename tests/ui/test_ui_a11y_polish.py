@@ -46,7 +46,7 @@ def _serve(page, width=1440):
 
     page.set_viewport_size({"width": width, "height": 900})
     routes = {"/": factory, "/asset/[^/]+": factory}
-    serve_component(page, routes, suffix=f"/asset/{model.asset_id}?edit=true")
+    serve_component(page, routes, suffix=f"/asset/{model.asset_id}?edit=true&view=dataflow")
     expect(page.get_by_role("button", name="Done")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     return apps[0], store, model.asset_id
 
@@ -138,7 +138,7 @@ def test_escape_dismisses_the_import_dialog_and_drops_the_file(page):
     editor = app._editor
     editor._pending_import = editor.to_model()
     editor._import_dialog.open = True
-    dialog = page.get_by_role("dialog").filter(has_text="Load dashboard file")
+    dialog = page.get_by_role("dialog").filter(has_text="Replace the canvas?")
     expect(dialog).to_be_visible()
     page.keyboard.press("Escape")
     expect(dialog).to_be_hidden()

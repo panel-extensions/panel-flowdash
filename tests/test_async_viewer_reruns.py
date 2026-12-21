@@ -1,6 +1,7 @@
 """A re-run of an async ``__panel__`` keeps only its own subscriptions, and clones stay tracked."""
 
 import asyncio
+from contextlib import nullcontext
 
 import panel as pn
 import param
@@ -11,7 +12,7 @@ from panel.io.state import set_curdoc
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.util import _SteppedParamMethod
-from tests.test_async_viewer_subscriptions import COMPONENTS, FIRED, MARKERS, _subscribe
+from tests._helpers.async_viewer_subscriptions import COMPONENTS, FIRED, MARKERS, _subscribe
 
 GATE: dict[str, asyncio.Event] = {}
 
@@ -111,3 +112,24 @@ async def test_a_clone_runs_inside_the_same_steps():
     clone = pane.clone()
     await clone.eval(clone.object)
     assert entered
+
+
+async def test_a_run_superseded_before_it_starts_closes_its_coroutine():
+    counter = _Counter()
+    pane = _SteppedParamMethod(counter.view, run=lambda: nullcontext)
+    await _settle()
+    created = []
+    evaluate = pane.eval
+
+    def tracked(ref):
+        result = evaluate(ref)
+        created.append(result._awaitable)
+        return result
+
+    pane.eval = tracked
+    counter.count = 1
+    counter.count = 2
+    await _settle()
+    assert pane._pane.object == "count 2"
+    # Closed, not left to warn that it was never awaited.
+    assert [coro.cr_frame for coro in created] == [None, None]

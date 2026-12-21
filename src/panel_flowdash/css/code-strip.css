@@ -1,0 +1,7 @@
+:host { align-items: center; flex-wrap: nowrap; padding: 0 0 0 16px; box-sizing: border-box;
+  border-bottom: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
+  background: var(--mui-palette-background-paper, #fff); }
+:host { flex: none !important; }
+:host(.fd-cp-footer) { border-bottom: none; padding: 0 12px;
+  border-top: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12)); }
+:host(.fd-cp-subheader) { padding: 0 12px; }

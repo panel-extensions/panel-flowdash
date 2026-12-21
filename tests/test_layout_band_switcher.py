@@ -15,12 +15,7 @@ from panel_flowdash.ui.tile_bands import (
     band_summary,
     base_band,
 )
-from tests.test_ui_layout_tab import CHART, MAP, ChartView, MapView
-
-
-@pytest.fixture
-def editor():
-    return FlowDash({MAP: MapView, CHART: ChartView}, notifications=False)
+from tests._helpers.layout import CHART, MAP, MapView
 
 
 def _layout_tab(editor):
@@ -92,109 +87,116 @@ class TestBandMapping:
 
 
 class TestSwitcher:
-    async def test_offers_the_bands_and_defaults_to_the_base_band(self, editor):
-        _layout_tab(editor)
-        panel = editor._layout_panel
+    async def test_offers_the_bands_and_defaults_to_the_base_band(self, layout_editor):
+        _layout_tab(layout_editor)
+        panel = layout_editor._layout_panel
         assert panel.band_select.options == {"Desktop": "md", "Tablet": "sm", "Phone": "xs"}
         assert panel.band_select.value == "md"
-        assert editor._tile_grid.preview_band == "md"
-        assert not editor._tile_grid.show_breakpoint_toolbar
+        assert layout_editor._tile_grid.preview_band == "md"
+        assert not layout_editor._tile_grid.show_breakpoint_toolbar
 
-    async def test_picking_a_band_previews_it(self, editor):
-        _layout_tab(editor)
-        panel = editor._layout_panel
+    async def test_picking_a_band_previews_it(self, layout_editor):
+        _layout_tab(layout_editor)
+        panel = layout_editor._layout_panel
         panel.band_select.value = "xs"
         assert panel.band == "xs"
-        assert editor._tile_grid.preview_band == "xs"
-        assert not editor.dirty
+        assert layout_editor._tile_grid.preview_band == "xs"
+        assert not layout_editor.dirty
 
-    async def test_split_follows_the_width_and_layout_tab_keeps_its_band(self, editor):
-        _layout_tab(editor)
-        editor._layout_panel.band_select.value = "sm"
-        editor.mode = "split"
-        assert editor._tile_grid.preview_band is None
-        assert "fd-split-preview" in editor._tile_grid.css_classes
-        editor.mode = "dashboard"
-        assert editor._tile_grid.preview_band == "sm"
-        assert "fd-split-preview" not in editor._tile_grid.css_classes
-        assert editor._layout_panel.band_select.value == "sm"
+    async def test_layout_and_split_share_the_band_but_preview_follows_the_width(
+        self, layout_editor
+    ):
+        _layout_tab(layout_editor)
+        layout_editor._layout_panel.band_select.value = "sm"
+        layout_editor.param.update(mode="dashboard", split=True)
+        assert layout_editor._tile_grid.preview_band == "sm"
+        layout_editor._layout_panel.split_preview.value = True
+        assert layout_editor._tile_grid.preview_band is None
+        layout_editor.split = False
+        assert layout_editor._tile_grid.preview_band == "sm"
+        assert layout_editor._layout_panel.band_select.value == "sm"
 
-    async def test_base_band_follows_the_reference_width(self, editor):
-        _layout_tab(editor)
-        editor._tile_grid.reference_width = 1000
-        assert editor._tile_grid.preview_band == "sm"
-        assert editor._layout_panel.band_select.value == "sm"
+    async def test_base_band_follows_the_reference_width(self, layout_editor):
+        _layout_tab(layout_editor)
+        layout_editor._tile_grid.reference_width = 1000
+        assert layout_editor._tile_grid.preview_band == "sm"
+        assert layout_editor._layout_panel.band_select.value == "sm"
 
-    async def test_changed_breakpoints_fall_back_to_the_base_band(self, editor):
-        _layout_tab(editor)
-        editor._layout_panel.band_select.value = "sm"
-        editor._tile_grid.breakpoints = [900]
-        assert editor._tile_grid.preview_band == "sm"
-        assert editor._layout_panel.band_select.options == {"Desktop": "sm", "Phone": "xs"}
-        editor._tile_grid.breakpoints = [768, 1200]
-        assert editor._tile_grid.preview_band == "sm"
+    async def test_changed_breakpoints_fall_back_to_the_base_band(self, layout_editor):
+        _layout_tab(layout_editor)
+        layout_editor._layout_panel.band_select.value = "sm"
+        layout_editor._tile_grid.breakpoints = [900]
+        assert layout_editor._tile_grid.preview_band == "sm"
+        assert layout_editor._layout_panel.band_select.options == {"Desktop": "sm", "Phone": "xs"}
+        layout_editor._tile_grid.breakpoints = [768, 1200]
+        assert layout_editor._tile_grid.preview_band == "sm"
 
     async def test_hidden_without_breakpoints(self):
         editor = FlowDash({MAP: MapView}, notifications=False, breakpoints=[])
         editor.add_component(MAP)
         editor.mode = "dashboard"
-        assert not editor._layout_panel._bands.visible
+        assert editor._layout_panel.arrange_section not in editor._view_controls.__panel__()
         assert editor._tile_grid.preview_band is None
 
-    async def test_loading_a_dashboard_returns_to_the_base_band(self, editor):
-        _layout_tab(editor)
-        editor._layout_panel.band_select.value = "xs"
-        editor.load_model(editor.to_model())
-        assert editor._tile_grid.preview_band == "md"
-        assert editor._layout_panel.band_select.value == "md"
+    async def test_loading_a_dashboard_returns_to_the_base_band(self, layout_editor):
+        _layout_tab(layout_editor)
+        layout_editor._layout_panel.band_select.value = "xs"
+        layout_editor.load_model(layout_editor.to_model())
+        assert layout_editor._tile_grid.preview_band == "md"
+        assert layout_editor._layout_panel.band_select.value == "md"
 
-    async def test_view_mode_follows_the_width(self, editor):
-        _layout_tab(editor)
-        editor._layout_panel.band_select.value = "xs"
-        editor.editable = False
-        assert editor._tile_grid.preview_band is None
-        editor.editable = True
-        assert editor._tile_grid.preview_band == "xs"
+    async def test_view_mode_follows_the_width(self, layout_editor):
+        _layout_tab(layout_editor)
+        layout_editor._layout_panel.band_select.value = "xs"
+        layout_editor.editable = False
+        assert layout_editor._tile_grid.preview_band is None
+        layout_editor.editable = True
+        assert layout_editor._tile_grid.preview_band == "xs"
 
-    async def test_only_narrower_bands_are_framed(self, editor):
-        _layout_tab(editor)
-        assert "fd-unframed-band" in editor._tile_grid.css_classes
-        editor._layout_panel.band_select.value = "sm"
-        assert "fd-unframed-band" not in editor._tile_grid.css_classes
-        # The Split tab previews no band, so TileGrid draws no frame there.
-        editor.mode = "split"
-        assert editor._tile_grid.preview_band is None
-        assert "fd-unframed-band" not in editor._tile_grid.css_classes
+    async def test_screen_width_follows_the_selected_band_and_dashboard(self, layout_editor):
+        _layout_tab(layout_editor)
+        panel = layout_editor._layout_panel
+        assert panel.scale.screen_width == 1200
+        layout_editor._tile_grid.breakpoints = [1360, 820]
+        assert panel.scale.screen_width == 1360
+        panel.band_select.value = "sm"
+        assert panel.scale.screen_width == 820
+        layout_editor.split = True
+        assert panel.scale.screen_width == 820
+        panel.band_select.value = "xs"
+        assert panel.scale.screen_width == 360
+        layout_editor.preview = True
+        assert panel.scale.screen_width is None
 
 
 class TestCustomArrangements:
-    async def test_status_and_reset(self, editor):
-        _layout_tab(editor)
-        panel = editor._layout_panel
+    async def test_status_and_reset(self, layout_editor):
+        _layout_tab(layout_editor)
+        panel = layout_editor._layout_panel
         panel.band_select.value = "sm"
         assert not panel.reset_band_button.visible
-        assert "Tablet and Phone follow the Desktop layout" in panel.band_summary.object
+        assert "Tablet and Phone follow the Desktop layout" in panel.band_summary.title
         assert panel.band_hint() == "Width and height set here apply to the Desktop layout."
 
-        editor._tile_grid.responsive_layouts = {"sm": _custom_layout(2)}
+        layout_editor._tile_grid.responsive_layouts = {"sm": _custom_layout(2)}
         assert panel.reset_band_button.visible
-        assert panel.band_summary.object.startswith("Tablet is arranged separately.")
+        assert panel.band_summary.title.startswith("Tablet is arranged separately.")
 
-        editor.dirty = False
+        layout_editor.dirty = False
         panel._on_reset_band(None)
-        assert editor._tile_grid.responsive_layouts == {}
+        assert layout_editor._tile_grid.responsive_layouts == {}
         assert not panel.reset_band_button.visible
-        assert editor.dirty
+        assert layout_editor.dirty
 
-    async def test_base_band_has_no_reset_or_hint(self, editor):
-        _layout_tab(editor)
-        panel = editor._layout_panel
+    async def test_base_band_has_no_reset_or_hint(self, layout_editor):
+        _layout_tab(layout_editor)
+        panel = layout_editor._layout_panel
         assert not panel.reset_band_button.visible
         assert panel.band_hint() == ""
 
-    async def test_custom_arrangement_is_saved(self, editor):
-        map_id, _chart_id = _layout_tab(editor)
-        editor._tile_grid.responsive_layouts = {"xs": _custom_layout(2)}
-        model = editor.to_model()
+    async def test_custom_arrangement_is_saved(self, layout_editor):
+        map_id, _chart_id = _layout_tab(layout_editor)
+        layout_editor._tile_grid.responsive_layouts = {"xs": _custom_layout(2)}
+        model = layout_editor.to_model()
         assert set(model.responsive_layouts) == {"xs"}
         assert map_id in {entry.get("instance_id") for entry in model.responsive_layouts["xs"]}

@@ -18,7 +18,9 @@ from panel_flowdash.auth import AuthConfig
 from panel_flowdash.project import PROJECT_FILE
 from panel_flowdash.secret_store import KEY_ENV, fernet_key, is_secret
 from panel_flowdash.sources import (
+    ConnectedSource,
     SourceError,
+    SourceRegistry,
     SourceRequest,
     call,
     form_fields,
@@ -30,6 +32,7 @@ from panel_flowdash.sources import (
     store_values,
     validate_values,
 )
+from panel_flowdash.ui.text import escape_markdown
 
 from .fake_sources import PASSWORD, SCHEMA, FakeRegistry
 
@@ -128,9 +131,60 @@ class TestStoredValues:
             resolve_values(SCHEMA, stored)
 
     def test_a_missing_secret_comes_from_the_previous_values(self):
-        previous = store_values(SCHEMA, {"host": "db", "password": PASSWORD})
-        stored = store_values(SCHEMA, {"host": "db2"}, previous=previous)
-        assert stored == {"host": "db2", "password": previous["password"]}
+        previous = store_values(SCHEMA, {"host": "db", "port": 5432, "password": PASSWORD})
+        stored = store_values(SCHEMA, {"host": "DB ", "port": 5432}, previous=previous)
+        assert stored == {"host": "DB ", "port": 5432, "password": previous["password"]}
+
+    @pytest.mark.parametrize("changed", [{"host": "db.attacker.example"}, {"port": 6543}])
+    def test_a_stored_secret_is_never_sent_to_another_server(self, monkeypatch, changed):
+        monkeypatch.setenv("FLOWDASH_SOURCE_PASSWORD", "other")
+        previous = store_values(SCHEMA, {"host": "db", "port": 5432, "password": PASSWORD})
+        values = {"host": "db", "port": 5432, **changed}
+        with pytest.raises(SourceError, match="enter Password again"):
+            store_values(SCHEMA, values, previous=previous)
+        with pytest.raises(SourceError, match="enter Password again"):
+            request_values(SCHEMA, values, previous=previous)
+        # Typing it again (or a reference) is fine.
+        typed = {**values, "password": "${FLOWDASH_SOURCE_PASSWORD}"}
+        allowed = ["FLOWDASH_SOURCE_*"]
+        assert (
+            request_values(SCHEMA, typed, previous=previous, allowed_env=allowed)["password"]
+            == "other"
+        )
+        assert store_values(SCHEMA, typed, previous=previous, allowed_env=allowed)["password"] == (
+            "${FLOWDASH_SOURCE_PASSWORD}"
+        )
+
+    @pytest.mark.parametrize(
+        "dsn, changed",
+        [
+            ("postgresql://db.example.com/sales?host=attacker.example", True),
+            ("postgresql://db.example.com/sales?sslmode=disable", True),
+            ("postgresql://db.example.com/other", True),
+            ("postgresql://me@DB.example.com/sales", False),
+        ],
+    )
+    def test_a_database_url_keeps_its_secret_only_for_the_same_target(self, dsn, changed):
+        previous = store_values(
+            SCHEMA,
+            {"host": "db", "dsn": "postgresql://db.example.com/sales", "password": PASSWORD},
+        )
+        values = {"host": "db", "dsn": dsn}
+        if changed:
+            with pytest.raises(SourceError, match="dsn changed: enter Password again"):
+                store_values(SCHEMA, values, previous=previous)
+        else:
+            assert (
+                store_values(SCHEMA, values, previous=previous)["password"]
+                == (previous["password"])
+            )
+
+    def test_an_http_url_keeps_its_secret_on_the_same_origin(self):
+        from panel_flowdash.secret_store import changed_destinations
+
+        old = {"url": "https://api.example.com/v1"}
+        assert changed_destinations(old, {"url": "https://API.example.com/v2"}) == []
+        assert changed_destinations(old, {"url": "https://api.example.com:8443/v1"}) == ["url"]
 
     def test_a_secret_no_longer_asked_for_is_dropped(self):
         previous = store_values(SCHEMA, {"host": "db", "auth": "password", "password": PASSWORD})
@@ -152,8 +206,8 @@ class TestStoredValues:
         with pytest.raises(SourceError, match="not an environment variable"):
             request_values(SCHEMA, {"password": "${OPENAI_API_KEY}"}, allowed_env=allowed)
         previous = store_values(SCHEMA, {"host": "db", "auth": "password", "password": PASSWORD})
-        assert request_values(SCHEMA, {"host": "db2", "auth": "password"}, previous=previous) == {
-            "host": "db2",
+        assert request_values(SCHEMA, {"host": "db", "auth": "password"}, previous=previous) == {
+            "host": "db",
             "auth": "password",
             "password": PASSWORD,
         }
@@ -199,6 +253,9 @@ class TestAdminSection:
         view = SourcesAdmin(app._settings_project(), app=app)
         view.open_dialog()
         assert view._dialog.open
+        assert (
+            "Snowflake (needs the snowflake-connector-python package)" in view._unavailable.object
+        )
         assert view._kind.options == {"Warehouse": "warehouse"}
         assert (
             "Snowflake (needs the snowflake-connector-python package)" in view._unavailable.object
@@ -214,7 +271,7 @@ class TestAdminSection:
 
         result = asyncio.run(view.test())
         assert result.ok and result.tables == ("orders", "customers")
-        assert "Found 2 tables: orders, customers." in view._result.object
+        assert escape_markdown("Found 2 tables: orders, customers.") in view._result.object
         assert not view._save_button.disabled
         request = registry.requests[-1]
         assert request.values == {
@@ -275,7 +332,7 @@ class TestAdminSection:
         view.open_dialog()
         _fill(view, name="sales", host="db", password=PASSWORD)
         assert view._test_button.disabled
-        assert "already connected" in asyncio.run(view.test()).message
+        assert "already a source named" in asyncio.run(view.test()).message
 
     def test_edit_keeps_or_rotates_the_secret(self, tmp_path):
         registry = FakeRegistry()
@@ -291,19 +348,35 @@ class TestAdminSection:
         assert view._widgets["password"].value == ""
         assert view._widgets["password"].helper_text == KEEP_SECRET
 
-        view._widgets["host"].value = "db2"
         assert asyncio.run(view.test()).ok
         assert "password" not in registry.requests[-1].values
         assert registry.requests[-1].replaces == "sales"
         asyncio.run(view.save())
-        assert registry.stored["sales"]["values"]["host"] == "db2"
         assert registry.stored["sales"]["values"]["password"] == before
+
+        # The stored password only goes to the server it was entered for.
+        view.open_dialog("sales")
+        view._widgets["host"].value = "db2"
+        result = asyncio.run(view.test())
+        assert not result.ok and "enter Password again" in result.message
+        _fill(view, password=PASSWORD)
+        assert asyncio.run(view.test()).ok
+        asyncio.run(view.save())
+        assert registry.stored["sales"]["values"]["host"] == "db2"
+        assert registry.stored["sales"]["values"]["password"] != before
 
         view.open_dialog("sales")
         _fill(view, password="wrong")
         assert not asyncio.run(view.test()).ok
         assert _entries(app)[-1]["action"] == "tested"
-        assert [e["action"] for e in _entries(app)] == ["tested", "updated", "tested"]
+        assert [e["action"] for e in _entries(app)] == [
+            "tested",
+            "updated",
+            "tested",
+            "tested",
+            "updated",
+            "tested",
+        ]
 
     def test_disconnect_says_what_uses_it(self, tmp_path):
         registry = FakeRegistry(used=["Sales overview", "Churn"])
@@ -400,3 +473,133 @@ class TestAdminSection:
         monkeypatch.setattr(app, "_audit", broken)
         assert asyncio.run(view.save()).name == "sales"
         assert not view._dialog.open and "sales" in registry.stored
+
+
+def _defined():
+    return [
+        ConnectedSource(
+            "luad",
+            "file",
+            tables=("genes", "samples"),
+            location="data/luad.parquet",
+            checked_at="2026-12-10T08:00:00+00:00",
+            defined_in="code",
+        ),
+        ConnectedSource(
+            "atlas", "anndata", status="unknown", defined_in="the project file", can_check=False
+        ),
+    ]
+
+
+class TestDefinedSources:
+    def test_a_source_is_locked_when_defined_elsewhere_or_not_editable(self):
+        assert not ConnectedSource("a", "file").locked
+        assert ConnectedSource("a", "file", defined_in="code").locked
+        assert ConnectedSource("a", "file", editable=False).locked
+
+    def test_connected_code_and_project_file_sources_are_all_listed(self, tmp_path):
+        registry = FakeRegistry(defined=_defined())
+        app = _app(tmp_path, registry)
+        registry.connect(
+            SourceRequest("warehouse", "sales", {"host": "db", "password": PASSWORD}, ME)
+        )
+        view = SourcesAdmin(app._settings_project(), app=app)
+        asyncio.run(view.reload())
+        rows = {row["id"]: row for row in view._table.object}
+        assert list(rows) == ["sales", "luad", "atlas"]
+
+        sales = rows["sales"]
+        assert sales["added_by"] == ME
+        assert sales["edit"]["action"] == "edit" and not sales["edit"].get("disabled")
+        assert sales["disconnect"]["action"] == "disconnect"
+
+        luad, atlas = rows["luad"], rows["atlas"]
+        assert luad["added_by"]["text"] == "Defined in code"
+        assert atlas["added_by"]["text"] == "Defined in the project file"
+        for row in (luad, atlas):
+            assert row["added_by"]["muted"]
+            assert row["edit"]["icon"] == "lock" and row["edit"]["disabled"]
+            assert "cannot be edited or disconnected here" in row["edit"]["title"]
+            assert row["disconnect"] is None
+        assert luad["tables"]["text"] == "genes, samples"
+        assert luad["kind"] == "file" and luad["status"]["label"] == "Connected"
+        assert luad["check"]["action"] == "check"
+        assert atlas["check"] is None and atlas["status"]["label"] == "Not checked"
+
+    def test_a_locked_source_is_never_edited_or_disconnected(self, tmp_path):
+        registry = FakeRegistry(defined=_defined())
+        app = _app(tmp_path, registry)
+        view = SourcesAdmin(app._settings_project(), app=app)
+        asyncio.run(view.reload())
+        view.open_dialog("luad")
+        assert not view._dialog.open
+        assert "luad is defined in code" in view._alert.object
+        view.ask_disconnect("luad")
+        assert not view._remove_dialog.open
+        assert not asyncio.run(view.disconnect("luad"))
+        assert registry.disconnected == []
+        assert not _entries(app)
+
+    def test_a_locked_source_is_checked_when_it_can_be(self, tmp_path, monkeypatch):
+        registry = FakeRegistry(defined=_defined())
+        app = _app(tmp_path, registry)
+        view = SourcesAdmin(app._settings_project(), app=app)
+        asyncio.run(view.reload())
+        result = asyncio.run(view.check("luad"))
+        assert result.ok and result.message == "Read luad again."
+        assert result.tables == ("genes", "samples")
+        assert _entries(app)[-1]["action"] == "checked"
+        notes = []
+        monkeypatch.setattr(
+            view, "_notify", lambda severity, message: notes.append((severity, message))
+        )
+        assert not asyncio.run(view.check("atlas")).ok
+        assert notes == [("error", "atlas cannot be checked from here.")]
+
+    def test_a_connected_source_cannot_take_a_defined_ones_name(self, tmp_path):
+        registry = FakeRegistry(defined=_defined())
+        app = _app(tmp_path, registry)
+        view = SourcesAdmin(app._settings_project(), app=app)
+        asyncio.run(view.reload())
+        view.open_dialog()
+        _fill(view, name="luad", host="db", password=PASSWORD)
+        _request, problems = view._request()
+        assert problems[0] == "There is already a source named 'luad'."
+
+    def test_a_registry_without_kinds_only_lists_its_sources(self, tmp_path):
+        class Listed(SourceRegistry):
+            def sources(self):
+                return _defined()
+
+        app = _app(tmp_path, Listed())
+        view = SourcesAdmin(app._settings_project(), app=app)
+        asyncio.run(view.reload())
+        assert [row["id"] for row in view._table.object] == ["luad", "atlas"]
+        assert not view._connect_button.visible
+        assert all(row["check"] is None and row["refresh"] is None for row in view._table.object)
+
+    def test_connect_shows_when_every_kind_is_missing_and_says_what_to_install(self, tmp_path):
+        class Missing(FakeRegistry):
+            def kinds(self):
+                return [kind for kind in super().kinds() if kind.missing]
+
+        app = _app(tmp_path, Missing())
+        view = SourcesAdmin(app._settings_project(), app=app)
+        asyncio.run(view.reload())
+        assert view._connect_button.visible
+        assert "Connect a source" in view._table.empty
+        view.open_dialog()
+        assert view._dialog.open
+        assert (
+            "Snowflake (needs the snowflake-connector-python package)" in view._unavailable.object
+        )
+
+    def test_without_kinds_the_empty_list_does_not_offer_to_connect(self, tmp_path):
+        class Listed(SourceRegistry):
+            def sources(self):
+                return []
+
+        app = _app(tmp_path, Listed())
+        view = SourcesAdmin(app._settings_project(), app=app)
+        asyncio.run(view.reload())
+        assert view._table.empty == "This app reads no sources yet."

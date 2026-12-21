@@ -35,7 +35,6 @@ import typing as t
 import weakref
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
@@ -52,34 +51,15 @@ from panel_flowdash.decisions import (
 )
 from panel_flowdash.model_node import CONTEXT_KEY, ModelService
 from panel_flowdash.registry import register
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
+from panel_flowdash.ui.text import text_typography
+from panel_flowdash.ui.tokens import m
 from panel_flowdash.util import Skipped, is_failure, is_skipped
 
 logger = logging.getLogger(__name__)
 
 #: How many outputs a Route has.
 BRANCHES = 4
-
-_CSS = """
-:host { --fd-decision: #c2185b; }
-.fd-gate { display: flex; flex-direction: column; gap: 6px; font-size: 0.875rem; }
-.fd-gate-q { color: var(--mui-palette-text-secondary, #666); font-size: 0.8125rem; }
-.fd-gate-state { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
-.fd-gate-state .material-icons { font-size: 18px; }
-.fd-gate-open { color: var(--mui-palette-success-main, #2e7d32); }
-.fd-gate-closed { color: var(--mui-palette-text-secondary, #666); }
-.fd-gate-review { color: var(--mui-palette-warning-dark, #b45309); }
-.fd-gate-meter { position: relative; height: 8px; border-radius: 4px;
-  background: color-mix(in srgb, var(--fd-decision) 14%, transparent); }
-.fd-gate-meter > span { position: absolute; inset: 0 auto 0 0; border-radius: 4px;
-  background: var(--fd-decision); }
-.fd-gate-meter > i { position: absolute; top: -3px; bottom: -3px; width: 2px;
-  background: var(--mui-palette-text-primary, #222); }
-.fd-gate-text { font-size: 0.875rem; line-height: 1.43; overflow-wrap: anywhere; }
-.fd-gate-meta { color: var(--mui-palette-text-secondary, #666); font-size: 0.75rem; }
-.fd-review { border: 1px solid var(--mui-palette-warning-main, #ed6c02); border-radius: 8px;
-  padding: 8px 12px;
-  background: color-mix(in srgb, var(--mui-palette-warning-main, #ed6c02) 6%, transparent); }
-"""
 
 
 def _service(editor_ref) -> ModelService | None:
@@ -241,7 +221,9 @@ class Gate(_DecisionGate):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self._view = pn.Column(margin=0, sizing_mode="stretch_width", stylesheets=[_CSS])
+        self._view = pn.Column(
+            margin=0, sizing_mode="stretch_width", stylesheets=[stylesheet("gate")]
+        )
         self._evaluate()
 
     def _p(self, decision: Decision) -> tuple[str, float]:
@@ -361,11 +343,11 @@ class Gate(_DecisionGate):
             meta += f" · fails {self.on_failure}"
             parts.append(f'<div class="fd-gate-meta">{html.escape(meta)}</div>')
         objects: list[t.Any] = [
-            pn.pane.HTML(
+            AssetHTML(
                 f'<div class="fd-gate">{"".join(parts)}</div>',
                 margin=0,
                 sizing_mode="stretch_width",
-                stylesheets=[_CSS],
+                stylesheets=[AssetSheet("gate")],
             )
         ]
         if self.state == "review":
@@ -384,11 +366,11 @@ class Gate(_DecisionGate):
 
 def _text(text: str, margin: tuple[int, ...]) -> pn.pane.HTML:
     """Return *text* escaped, since it holds cell values and option names (Typography renders markup)."""
-    return pn.pane.HTML(
+    return AssetHTML(
         f'<div class="fd-gate-text">{html.escape(text)}</div>',
         margin=margin,
         sizing_mode="stretch_width",
-        stylesheets=[_CSS],
+        stylesheets=[AssetSheet("gate")],
     )
 
 
@@ -401,7 +383,7 @@ def _review_card(
     someone who may review.
     """
     buttons = [
-        pmui.Button(
+        pn.ui.Button(
             label=label,
             variant="outlined",
             color=color,
@@ -417,10 +399,10 @@ def _review_card(
     )
     return pn.Column(
         _text(reason, margin=(0, 0, 4, 0)),
-        pmui.Typography(note, variant="caption", sx={"color": "text.secondary"}, margin=0),
-        pn.Row(*buttons, margin=(6, 0, 0, 0)),
+        pn.ui.Typography(note, variant="caption", sx={"color": "text.secondary"}, margin=0),
+        pn.Row(*buttons, margin=m(t=3)),
         css_classes=["fd-review"],
-        stylesheets=[_CSS],
+        stylesheets=[stylesheet("gate")],
         margin=(4, 0),
         sizing_mode="stretch_width",
     )
@@ -492,7 +474,9 @@ class Route(_DecisionGate):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self._view = pn.Column(margin=0, sizing_mode="stretch_width", stylesheets=[_CSS])
+        self._view = pn.Column(
+            margin=0, sizing_mode="stretch_width", stylesheets=[stylesheet("gate")]
+        )
         self._evaluate()
 
     @param.depends(
@@ -586,11 +570,11 @@ class Route(_DecisionGate):
                 )
         lines.append(f'<div class="fd-gate-meta">{html.escape(self.reason)}</div>')
         objects: list[t.Any] = [
-            pn.pane.HTML(
+            AssetHTML(
                 f'<div class="fd-gate">{"".join(lines)}</div>',
                 margin=0,
                 sizing_mode="stretch_width",
-                stylesheets=[_CSS],
+                stylesheets=[AssetSheet("gate")],
             )
         ]
         if review and decision is not None:
@@ -679,7 +663,9 @@ class RowGate(_GateBase):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self._view = pn.Column(margin=0, sizing_mode="stretch_width", stylesheets=[_CSS])
+        self._view = pn.Column(
+            margin=0, sizing_mode="stretch_width", stylesheets=[stylesheet("gate")]
+        )
         self._evaluate()
 
     def _column(self, frame) -> str | None:
@@ -756,11 +742,11 @@ class RowGate(_GateBase):
         objects: list[t.Any] = []
         if counts:
             objects.append(
-                pn.pane.HTML(
+                AssetHTML(
                     f'<div class="fd-gate-meta">{html.escape(counts)}</div>',
                     margin=0,
                     sizing_mode="stretch_width",
-                    stylesheets=[_CSS],
+                    stylesheets=[AssetSheet("gate")],
                 )
             )
         if held:
@@ -770,14 +756,14 @@ class RowGate(_GateBase):
                 label = f"{first} · p = {fraction(p)}"
                 actions = (
                     [
-                        pmui.Button(
+                        pn.ui.Button(
                             label="Reject",
                             size="small",
                             variant="text",
                             color="error",
                             on_click=lambda _e, k=key: self.decide_row(k, "fail"),
                         ),
-                        pmui.Button(
+                        pn.ui.Button(
                             label="Approve",
                             size="small",
                             variant="text",
@@ -804,15 +790,15 @@ class RowGate(_GateBase):
             )
             objects.append(
                 pn.Column(
-                    pmui.Typography(
+                    pn.ui.Typography(
                         f"Needs review: {len(held)} row{'s' if len(held) != 1 else ''}",
                         variant="subtitle2",
                         margin=0,
                     ),
                     *rows,
-                    pmui.Typography(note, variant="caption", sx={"color": "text.secondary"}),
+                    pn.ui.Typography(note, variant="caption", sx={"color": "text.secondary"}),
                     css_classes=["fd-review"],
-                    stylesheets=[_CSS],
+                    stylesheets=[stylesheet("gate")],
                     margin=(4, 0),
                     sizing_mode="stretch_width",
                 )
@@ -868,7 +854,7 @@ class AnyOf(Viewer):
 
     def __panel__(self):
         """Return a line saying how many inputs are open."""
-        return pmui.Typography(self._count, variant="body2", margin=0)
+        return text_typography(self._count, variant="body2", margin=0)
 
 
 GATE_COMPONENTS = {

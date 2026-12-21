@@ -9,6 +9,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
+from panel_flowdash.ui import inspect_sheet
 
 from .util import serve_component
 
@@ -39,6 +40,18 @@ class Report(Viewer):
 
     def __panel__(self):
         return pn.pane.Markdown("report tile")
+
+
+@register(page=False, component=True, title="Pending frame")
+class PendingFrame(Viewer):
+    """A source whose frame has not arrived, as a query still running."""
+
+    @param.output(param.DataFrame)
+    def frame(self):
+        return None
+
+    def __panel__(self):
+        return pn.pane.Markdown("pending tile", height=120)
 
 
 @register(page=False, component=True, title="Divider")
@@ -75,6 +88,7 @@ def _editor(**params):
         {
             "Test/turbines": Turbines,
             "Test/report": Report,
+            "Test/pending": PendingFrame,
             "Test/divider": Divider,
             "Test/guarded": Guarded,
         },
@@ -129,8 +143,8 @@ def test_untitled_tile_gives_content_the_top_and_reveals_actions_on_hover_and_fo
     wait_until(lambda: _opacity(expand) == "0", page=page)
     tile = page.locator(".flowdash-tile")
     assert ("flowdash-tile-framed" in tile.get_attribute("class")) is cards
-    # No title bar row: only the card padding and the pane margins sit above the content.
-    assert content.bounding_box()["y"] - tile.bounding_box()["y"] < 32
+    # No title bar row: only the tile's 12 px padding and the pane margins sit above the content.
+    assert content.bounding_box()["y"] - tile.bounding_box()["y"] < 36
 
     page.get_by_text("turbines tile").hover()
     wait_until(lambda: _opacity(expand) == "1", page=page)
@@ -171,7 +185,9 @@ def test_expand_shows_the_tile_full_screen_and_restores_it(page):
     expect(page.locator(".flowdash-tile").get_by_text("turbines tile")).to_be_visible()
 
 
-def test_inspect_sheet_sits_beside_the_tile_on_wide_screens(page):
+@pytest.mark.parametrize("width", [inspect_sheet.SHEET_WIDTH, 480])
+def test_inspect_sheet_sits_beside_the_tile_on_wide_screens(page, monkeypatch, width):
+    monkeypatch.setattr(inspect_sheet, "SHEET_WIDTH", width)
     page.set_viewport_size({"width": 1440, "height": 900})
     editor = _editor(inspect_outputs=True)
     editor.add_component("Test/turbines")
@@ -182,6 +198,7 @@ def test_inspect_sheet_sits_beside_the_tile_on_wide_screens(page):
 
     sheet = page.locator(".flowdash-inspect-sheet .MuiDrawer-paper")
     expect(sheet.get_by_text("30 rows, 10 columns")).to_be_visible()
+    expect(page.locator(".flowdash-inspecting")).to_have_css("padding-right", f"{width}px")
     expect(sheet.get_by_role("button", name="Download CSV")).to_be_visible()
     expect(sheet.get_by_role("button", name="Copy as Python")).to_be_visible()
     expect(sheet.locator("tbody tr")).to_have_count(10)
@@ -220,6 +237,22 @@ def test_waiting_tile_says_what_it_needs(page):
     expect(tile.get_by_text("This tile needs Frame")).to_be_visible()
     expect(tile.locator(".flowdash-tile-status")).to_have_text("Waiting")
     expect(tile.get_by_text("report tile")).to_be_hidden()
+
+
+def test_a_connected_waiting_tile_says_it_waits_for_its_source(page):
+    editor = _editor()
+    source = editor.add_component("Test/pending")
+    target = editor.add_component("Test/report")
+    assert editor.connect(source, "frame", target, "frame") is True
+    editor.editable = False
+    serve_component(page, editor)
+
+    tile = page.locator(".flowdash-tile").nth(1)
+    expect(tile.get_by_text("Waiting for Frame")).to_be_visible()
+    expect(
+        tile.get_by_text(f"It appears once {editor.node_name(source)} has a value.")
+    ).to_be_visible()
+    expect(tile.get_by_text("connected in the editor")).to_have_count(0)
 
 
 def test_more_menu_shows_the_component_in_the_editor(page):
@@ -288,7 +321,7 @@ def test_refused_tile_says_restricted_without_the_error(page, tmp_path):
     page.screenshot(path=tmp_path / "restricted.png")
 
 
-# The models reachable from the tile's model, less those of its view.
+# Count the tile's own models, excluding its view and imported sheets shared by the page.
 _CHROME_MODELS = """() => {
   const isModel = (x) => x && typeof x === "object" && x.id && x.properties && x.type
   const reach = (root) => {
@@ -296,7 +329,7 @@ _CHROME_MODELS = """() => {
     const stack = [root]
     while (stack.length) {
       const m = stack.pop()
-      if (!isModel(m) || acc.has(m)) continue
+      if (!isModel(m) || acc.has(m) || m.type === "ImportedStyleSheet") continue
       acc.add(m)
       for (const p of Object.values(m.properties)) {
         let v
@@ -328,5 +361,5 @@ def test_a_tiles_chrome_is_one_model_around_its_view(page):
     expect(
         page.locator(".flowdash-tile-header").get_by_text("Turbines", exact=True)
     ).to_be_visible()
-    # The tile, its data model and its stylesheet; the title, status, actions and notes are data.
+    # The tile, its data model and its inline stylesheet. The title and actions are data.
     assert page.evaluate(_CHROME_MODELS) <= 3

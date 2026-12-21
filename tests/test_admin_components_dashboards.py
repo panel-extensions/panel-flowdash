@@ -1,6 +1,5 @@
 """Tests for the admin view's Components and Dashboards sections and how the app applies them."""
 
-import getpass
 import io
 import json
 import logging
@@ -8,9 +7,7 @@ import zipfile
 
 import pytest
 
-from panel_flowdash import project as project_module, register
 from panel_flowdash.admin import ADMIN_ROUTE
-from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import (
     CHAT_KIND,
     AssetItem,
@@ -19,62 +16,19 @@ from panel_flowdash.asset_store import (
     AssetStoreError,
     MemoryAssetStore,
 )
-from panel_flowdash.auth import AuthConfig, Identity, Permission
-from panel_flowdash.component_library import normalize_components
+from panel_flowdash.auth import Identity, Permission
 from panel_flowdash.component_settings import load_components, project_components
 from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.project import PROJECT_FILE, ProjectError, load_project, parse_project
 from panel_flowdash.ui.data_table import DataTable
-
-ME = getpass.getuser()
-
-
-@register(page=False, component=True, title="Number", provides=[{"key": "value", "type": "int"}])
-def number(config):
-    return "number"
-
-
-@register(page=False, component=True, title="Image", tags=["media"])
-def image(config):
-    return "image"
-
-
-@register(page=False, component=True, title="Map", aliases=["Old/map"])
-def map_view(config):
-    return "map"
-
-
-NUMBER, IMAGE, MAP = "T/number", "T/image", "T/map"
-COMPONENTS = {NUMBER: number, IMAGE: image, MAP: map_view}
-
-
-@pytest.fixture
-def sections(monkeypatch):
-    """Give each test its own copy of the section registry, with the built-in sections."""
-    monkeypatch.setattr(project_module, "_SECTIONS", dict(project_module._SECTIONS))
-    monkeypatch.setattr(project_module, "_entry_points_loaded", True)
-    return project_module._SECTIONS
-
-
-def _app(tmp_path, text="", store=None, identity=None, admins=(ME,), **params):
-    general = f"general:\n  admins: [{', '.join(admins)}]\n" if admins else ""
-    (tmp_path / PROJECT_FILE).write_text(general + text)
-    params.setdefault("auth_config", AuthConfig())
-    params.setdefault("notifications", False)
-    app = FlowDashApp(
-        registry=normalize_components(COMPONENTS),
-        project_dir=tmp_path,
-        store=store if store is not None else MemoryAssetStore(),
-        include_builtin_components=False,
-        **params,
-    )
-    if identity is not None:
-        app._identity = identity
-    return app
-
-
-def _section(app, name):
-    return app._admin_view(f"{ADMIN_ROUTE}/{name}").view(name)
+from tests._helpers.admin import (
+    IMAGE,
+    MAP,
+    ME,
+    NUMBER,
+    _app,
+    _section,
+)
 
 
 def _palette_ids(editor):
@@ -91,6 +45,15 @@ def _dashboard(store, owner, title, *components):
     ]
     store.save_asset(model)
     return model
+
+
+def test_the_used_by_links_are_under_the_prefix(sections, tmp_path, served_under):
+    served_under("/w/x")
+    store = MemoryAssetStore()
+    asset = _dashboard(store, ME, "Plant", MAP)
+    view = _section(_app(tmp_path, store=store), "components")
+    view.open_component(MAP)
+    assert f'href="/w/x/asset/{asset.asset_id}?edit=true"' in view._details.object
 
 
 class TestSection:
@@ -626,9 +589,12 @@ def test_every_admin_table_fills_its_columns(sections, tmp_path):
         "  approval_rules:\n    - {tool: run_sql}\n"
     )
     app = _app(tmp_path, text, store=store)
+    users = _section(app, "users")
+    users.directory(create=True).add_member("bo@example.com")
+    users.invite(["ada@example.com"])
 
     missing = {}
-    for name in ("assets", "components", "ai", "permissions"):
+    for name in ("assets", "components", "ai", "permissions", "users"):
         view = _section(app, name)
         for attr, table in vars(view).items():
             if isinstance(table, DataTable):
@@ -638,5 +604,5 @@ def test_every_admin_table_fills_its_columns(sections, tmp_path):
                     c["key"] for c in table.columns if c["key"] not in keys
                 ]
 
-    assert len(missing) == 6
+    assert len(missing) == 8
     assert all(keys == [] for keys in missing.values()), missing

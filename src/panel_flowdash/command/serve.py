@@ -8,15 +8,13 @@ import importlib.util
 import logging
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import panel as pn
 from bokeh.command.subcommand import Argument
-from bokeh.embed.bundle import extension_dirs
-from bokeh.server.views.multi_root_static_handler import MultiRootStaticHandler
 from panel.command.serve import Serve as _PanelServe
 from panel.io.application import build_applications
-from panel.io.server import DocHandler, WSHandler
 
 from panel_flowdash._deprecated import warn_deprecated
 from panel_flowdash.admin.access import allow_adding_admins, show_admin_link
@@ -28,16 +26,26 @@ from panel_flowdash.asset_store import (
     AssetStoreError,
     BaseAssetStore,
 )
-from panel_flowdash.auth import AuthConfig, make_authorize_callback
+from panel_flowdash.auth import AuthConfig, make_authorize_callback, wrap_auth_provider
 from panel_flowdash.component_library import ComponentLibraryError
-from panel_flowdash.database import DATABASE_ENV, DatabaseConfig, database_config, stores
-from panel_flowdash.project import PROJECT_FILE, ProjectError, find_project, load_project
+from panel_flowdash.database import (
+    DATABASE_ENV,
+    DatabaseConfig,
+    database_config,
+    project_sqlite_url,
+    stores,
+)
+from panel_flowdash.project import PROJECT_FILE, Project, ProjectError, find_project, load_project
 from panel_flowdash.registry import PackageResolutionError, build_registry
+from panel_flowdash.routing import claim_components_endpoints, trailing_slash_redirect
+from panel_flowdash.routing_store import project_store
+from panel_flowdash.users import env_admins
 
 log = logging.getLogger(__name__)
 
 # fd's routes are tornado handlers, so Panel's ASGI servers (--server) can't serve it.
-_EXCLUDED_ARGS = ("files", "--args", "--server")
+# FlowDash is always served on every path below its root, see customize_applications.
+_EXCLUDED_ARGS = ("files", "--args", "--server", "--subpaths")
 
 # FlowDashApp parameters a project ``__init__.py`` may set by defining a module
 # attribute of the same name. Each value is validated against the parameter.
@@ -63,6 +71,7 @@ PROJECT_OPTIONS = (
     "controls_position",
     "data_chips",
     "database_url",
+    "deliveries",
     "editor_class",
     "editor_options",
     "header_layout",
@@ -77,66 +86,66 @@ PROJECT_OPTIONS = (
     "notifications",
     "page_options",
     "propagate_failures",
+    "schedule_reports",
     "sections",
     "settings_class",
     "suggest_questions",
     "title",
     "tool_authorize",
     "trusted_proxies",
+    "user_groups_of",
 )
 
 # Options that also have a CLI flag; an explicit flag takes precedence.
 _CLI_OPTIONS = ("home_dashboard", "nav_variant", "title")
 
 
-def _root_route_kwargs(tornado_app, kwargs: dict) -> dict:
-    """Bind a handler to the app served at ``/``, as Bokeh binds its own route handlers."""
-    prefix = tornado_app.prefix
-    return {
-        **kwargs,
-        "application_context": tornado_app._applications["/"],
-        "bokeh_websocket_path": f"{prefix}/ws",
-    }
-
-
-class _NotFoundWSHandler(WSHandler):
-    """The websocket of a page served by :class:`_NotFoundHandler`, at ``<url>/ws``."""
-
-    def __init__(self, tornado_app, *args, **kwargs):
-        super().__init__(tornado_app, *args, **_root_route_kwargs(tornado_app, kwargs))
-
-
-class _NotFoundHandler(DocHandler):
-    """Tornado's ``default_handler_class``: the app at ``/`` with a 404 status.
-
-    The app reads the browser's location, so for a URL no route matches it
-    renders its own "page does not exist" view instead of Tornado's bare 404.
-    Tornado uses one class for every unmatched request, so the page's
-    websocket, at ``<url>/ws``, is handed to :class:`_NotFoundWSHandler`.
-    """
-
-    def __new__(cls, tornado_app, request, **kwargs):
-        if request.path.endswith("/ws"):
-            return _NotFoundWSHandler(tornado_app, request, **kwargs)
-        return super().__new__(cls)
-
-    def __init__(self, tornado_app, *args, **kwargs):
-        super().__init__(tornado_app, *args, **_root_route_kwargs(tornado_app, kwargs))
-
-    async def get(self, *args, **kwargs):
-        self.set_status(404)
-        await super().get(*args, **kwargs)
-
-
 def _project_admins(project_file: Path | None, project_dir: Path) -> list[str]:
     """Return the admins the project file names, read without loading its other sections."""
     from panel_flowdash.admin.sections import project_admins
     from panel_flowdash.app import _unloaded_project
+    from panel_flowdash.project import file_present
 
     path = project_file or project_dir / PROJECT_FILE
-    if not path.is_file():
+    if not file_present(path):
         return []
-    return project_admins(_unloaded_project(path, {}))
+    project = _unloaded_project(path, {})
+    if project is None:
+        raise ValueError(f"The project file {path} can't be read")
+    return project_admins(project, fresh=True, strict=True)
+
+
+def _other_admins_exist() -> bool:
+    """Whether ``FLOWDASH_ADMINS`` or the user directory name admins; raises when it can't be told."""
+    from panel_flowdash.users import directory_admins, installed_gate
+
+    gate = installed_gate()
+    in_directory = bool(directory_admins(gate.directory())) if gate is not None else False
+    return bool(env_admins()) or in_directory
+
+
+def _admins_exist(
+    current_auth_config, project_file: Path | None, project_dir: Path
+) -> bool | None:
+    """Whether any admin source names an admin; None when one can't be read.
+
+    Every source is read, so one that can't be is never skipped.
+    """
+    try:
+        found = [
+            bool(current_auth_config(strict=True).admin_groups),
+            bool(_project_admins(project_file, project_dir)),
+            _other_admins_exist(),
+        ]
+    except Exception as exc:
+        log.warning("Not printing the admin link: the admins can't all be read: %s", exc)
+        return None
+    return any(found)
+
+
+def _admins_may_exist(current_auth_config, project_file: Path | None, project_dir: Path) -> bool:
+    """Whether any admin source names an admin, or can't be read, so no default link is offered."""
+    return _admins_exist(current_auth_config, project_file, project_dir) is not False
 
 
 def _project_auth_config(
@@ -152,19 +161,12 @@ def _project_auth_config(
 
     path = project_file or project_dir / PROJECT_FILE
 
-    def current() -> AuthConfig:
-        # Raises PermissionsUnavailable for a broken file with nothing read before; the
-        # authorize callback then denies.
-        return effective_auth_config(auth_config, project_permissions(path), in_code)
+    def current(strict: bool = False) -> AuthConfig:
+        # Raises PermissionsUnavailable for a broken file with nothing read before, or
+        # with *strict* for any broken file; the authorize callback then denies.
+        return effective_auth_config(auth_config, project_permissions(path, strict), in_code)
 
     return current
-
-
-def _admin_groups(current) -> frozenset[str]:
-    try:
-        return current().admin_groups
-    except Exception:
-        return frozenset()
 
 
 def _resolve_store(
@@ -172,15 +174,25 @@ def _resolve_store(
     project_dir: Path,
     db_path: str | None,
     database: DatabaseConfig | None = None,
+    project: Project | None = None,
 ) -> tuple[BaseAssetStore, str]:
     """Return the project's dashboard store and a description for the log.
 
     A project ``__init__.py`` selects the backend by defining ``store``;
-    otherwise the *database* is used if one is configured, else a SQLite
+    otherwise the named stores or *database* are used if configured, else a SQLite
     database, at *db_path* if given. A project folder holding a database
     from before dashboards became assets keeps it until 0.2.0.
     """
     store = getattr(init_mod, "store", None)
+    if (
+        store is None
+        and project is not None
+        and ("stores" in project or "store_routing" in project)
+    ):
+        if db_path:
+            raise ValueError("--db-path conflicts with the project's named stores.")
+        routed = project_store(project, database, project_dir=project_dir)
+        return routed, f"named stores: {', '.join(routed.stores)}"
     if store is None and database is not None:
         if db_path:
             print(  # noqa: T201
@@ -256,6 +268,10 @@ def _project_options(init_mod, project_dir: Path) -> dict:
                 file=sys.stderr,
             )
             raise SystemExit(1) from None
+        if name == "editor_options" and value.get("mode") == "split":
+            value = {"split": True, **value, "mode": "dashboard"}
+        if name == "database_url":
+            value = project_sqlite_url(value, project_dir)
         options[name] = value
     return options
 
@@ -286,6 +302,9 @@ class Serve(_PanelServe):
 
     _admin_link_prefix: str | None = None
     _ssl = False
+    _schedule_params: dict | None = None
+    _oauth_patterns: list | None = None
+    _current_auth_config: Callable[..., AuthConfig] | None = None
 
     name = "serve"
     help = "Launch the FlowDash dashboard server from a project directory."
@@ -433,6 +452,7 @@ class Serve(_PanelServe):
         package = args.package
         if package is None:
             sys.path.insert(0, str(project_dir))
+        # Project code may rely on this working directory, but FlowDash must not.
         os.chdir(str(project_dir))
 
         try:
@@ -477,7 +497,16 @@ class Serve(_PanelServe):
         auth_config = AuthConfig.from_module(init_mod)
         # The admin view shows the fields the project's __init__.py sets as locked.
         sources["auth_config"] = "__init__.py"
-        for name in ("default_allow", "admin_groups", "user_groups"):
+        for name in (
+            "default_allow",
+            "admin_groups",
+            "user_groups",
+            "group_claims",
+            "group_map",
+            "unmapped_groups",
+            "entra_graph",
+            "group_header",
+        ):
             if hasattr(init_mod, name):
                 sources[f"auth_config.{name}"] = "__init__.py"
         current_auth_config = _project_auth_config(
@@ -486,6 +515,7 @@ class Serve(_PanelServe):
             project_file,
             project_dir,
         )
+        self._current_auth_config = current_auth_config
 
         try:
             project = (
@@ -493,9 +523,11 @@ class Serve(_PanelServe):
                 if project_file is not None and project_file.is_file()
                 else None
             )
-            database = database_config(options.get("database_url"), project)
+            database = database_config(
+                options.get("database_url"), project, project_dir=project_dir
+            )
             store, store_description = _resolve_store(
-                init_mod, project_dir, args.db_path, database
+                init_mod, project_dir, args.db_path, database, project
             )
         except (ImportError, ProjectError, ValueError, AssetStoreError) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)  # noqa: T201
@@ -506,7 +538,11 @@ class Serve(_PanelServe):
         # Refused pages redirect to the app's own access-denied view.
         url_prefix = "/" + args.prefix.strip("/") if getattr(args, "prefix", None) else ""
         pn.config.authorize_callback = make_authorize_callback(
-            registry, current_auth_config, denied_route=ACCESS_DENIED_ROUTE, url_prefix=url_prefix
+            registry,
+            current_auth_config,
+            denied_route=ACCESS_DENIED_ROUTE,
+            url_prefix=url_prefix,
+            trusted_proxies=options.get("trusted_proxies", ()),
         )
 
         # Pages whose permissions are not literals in the source are imported now
@@ -538,6 +574,7 @@ class Serve(_PanelServe):
                 registry=registry,
                 auth_config=auth_config,
                 settings_sources=sources,
+                url_prefix=url_prefix,
                 **options,
             )
         except (ComponentLibraryError, ProjectError) as exc:
@@ -547,15 +584,45 @@ class Serve(_PanelServe):
         log.info(f"Serving FlowDash from '{project_dir}' on port {args.port}")
         log.info(f"Dashboard store: {store_description}")
 
+        # Started from customize_server, so schedules run before anyone opens the app.
+        self._schedule_params = dict(
+            registry=registry,
+            store=store,
+            package=package,
+            auth_config=auth_config,
+            settings_sources=sources,
+            **options,
+        )
+        if project_dir.is_dir():
+            self._schedule_params["project_dir"] = project_dir
         self._apps = build_applications(routes, title=title, location=True)
+        from panel_flowdash.oauth_routes import build_project_oauth_context, oauth_extra_patterns
+
+        self._oauth_patterns = oauth_extra_patterns(
+            build_project_oauth_context(
+                project_dir=project_dir,
+                project_file=project_file,
+                database_url=options.get("database_url"),
+                mcp_servers=options.get("mcp_servers"),
+                get_auth_config=current_auth_config,
+                get_project_admins=lambda: [
+                    *_project_admins(project_file, project_dir),
+                    *env_admins(),
+                ],
+                trusted_proxies=options.get("trusted_proxies") or (),
+                url_prefix=url_prefix,
+                client_name=title or "FlowDash",
+            )
+        )
         if options.get("admin_link", True) and args.admin_link:
             allow_adding_admins()
-        if options.get("admin_link", True) and (
-            args.admin_link
-            or not (
-                _admin_groups(current_auth_config) or _project_admins(project_file, project_dir)
-            )
-        ):
+        admins = (
+            _admins_exist(current_auth_config, project_file, project_dir)
+            if options.get("admin_link", True)
+            else None
+        )
+        # --admin-link adds an admin to those there are, never past a source that can't be read.
+        if admins is not None and (args.admin_link or not admins):
             # Printed from customize_server, once the server is bound to its port.
             self._admin_link_prefix = url_prefix
 
@@ -564,10 +631,17 @@ class Serve(_PanelServe):
         super().invoke(args)
 
     def customize_applications(self, args, applications):
-        return self._apps
+        # Served on every path below the root, the app reads its page from the
+        # URL, so a page can be reloaded and shared (holoviz/panel#9209).
+        args.subpaths = []
+        return super().customize_applications(args, self._apps)
 
     def customize_server(self, server):
         server = super().customize_server(server)
+        if (tornado_app := getattr(server, "_tornado", None)) is not None:
+            claim_components_endpoints(tornado_app)
+        if self._schedule_params is not None:
+            FlowDashApp.start_schedules(**self._schedule_params)
         if self._admin_link_prefix is not None:
             show_admin_link(
                 server_base_url(
@@ -578,16 +652,16 @@ class Serve(_PanelServe):
 
     def customize_kwargs(self, args, server_kwargs):
         kwargs = super().customize_kwargs(args, server_kwargs)
+        if self._current_auth_config is not None and kwargs.get("auth_provider") is not None:
+            kwargs["auth_provider"] = wrap_auth_provider(
+                kwargs["auth_provider"], self._current_auth_config
+            )
         # Resolved by Bokeh from --ssl-certfile or BOKEH_SSL_CERTFILE.
         self._ssl = bool(kwargs.get("ssl_certfile"))
-        # A dashboard opened from home requests some stylesheets relative to its
-        # route, e.g. /dash/static/extensions/..., with Panel 1.11.1; the cause is not
-        # narrowed down yet. Drop this route with the xfail on
-        # test_opening_a_dashboard_from_home_loads_its_resources_from_the_root.
-        kwargs["extra_patterns"].append(
-            (r"/.+/static/extensions/(.*)", MultiRootStaticHandler, dict(root=extension_dirs))
-        )
-        # Only requests no route matches reach the default handler, so unlike a
-        # catch-all route it cannot shadow static files or login endpoints.
-        kwargs.setdefault("default_handler_class", _NotFoundHandler)
+        if self._oauth_patterns:
+            kwargs["extra_patterns"].extend(self._oauth_patterns)
+        kwargs["extra_patterns"] = [
+            *(kwargs.get("extra_patterns") or []),
+            trailing_slash_redirect(),
+        ]
         return kwargs

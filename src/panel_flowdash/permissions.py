@@ -14,9 +14,10 @@ permissions:
       when: {command: "action:refresh"}
 ```
 
-``default_allow`` and ``admin_groups`` are those of `AuthConfig` and only
-apply when the project's ``__init__.py`` (or the app's ``auth_config``)
-does not set them. ``people`` adds groups to people, as
+``default_allow``, ``admin_groups``, ``group_claims``, ``group_map``,
+``unmapped_groups``, ``entra_graph`` and ``group_header`` are those of
+`AuthConfig` and only apply when the project's ``__init__.py`` (or the app's
+``auth_config``) does not set them. ``people`` adds groups to people, as
 ``AuthConfig.user_groups`` does, and with ``assistant: false`` keeps the
 assistant from someone. ``assistant_groups`` limits the assistant to their
 members, unless the app has an ``agent_authorize``. The
@@ -37,14 +38,41 @@ import typing as t
 from collections.abc import Mapping
 from pathlib import Path
 
-from panel_flowdash.auth import AuthConfig, Identity
-from panel_flowdash.project import Project, ProjectError, Section, SectionError, _parse
+from panel_flowdash.auth import (
+    DEFAULT_GRAPH_CACHE_TTL,
+    DEFAULT_GRAPH_TIMEOUT,
+    ENTRA_GRAPH_KEYS,
+    UNMAPPED_GROUPS_MODES,
+    AuthConfig,
+    EntraGraphConfig,
+    Identity,
+    is_valid_entra_tenant,
+    is_valid_graph_cache_ttl,
+    is_valid_graph_timeout,
+    normalize_group_map,
+)
+from panel_flowdash.project import (
+    Project,
+    ProjectError,
+    Section,
+    SectionError,
+    _parse,
+    file_present,
+    file_seen,
+    note_file,
+)
+from panel_flowdash.secret_store import check_scope, check_secret
 
 logger = logging.getLogger(__name__)
 
 KEYS = (
     "default_allow",
     "admin_groups",
+    "group_claims",
+    "group_map",
+    "unmapped_groups",
+    "entra_graph",
+    "group_header",
     "people",
     "assistant_groups",
     "sensitive_components",
@@ -52,7 +80,15 @@ KEYS = (
 )
 
 # The AuthConfig fields the section may set.
-AUTH_FIELDS = ("default_allow", "admin_groups")
+AUTH_FIELDS = (
+    "default_allow",
+    "admin_groups",
+    "group_claims",
+    "group_map",
+    "unmapped_groups",
+    "entra_graph",
+    "group_header",
+)
 
 _RULE_KEYS = ("tool", "when", "enabled")
 
@@ -75,6 +111,84 @@ SCHEMA: dict[str, t.Any] = {
             "description": (
                 "Groups whose members administer the app; applies when the app's "
                 "`auth_config` does not set them."
+            ),
+        },
+        "group_claims": {
+            **_NAMES,
+            "default": ["groups", "roles"],
+            "description": (
+                "OIDC/OAuth `user_info` claim keys to read group values from; applies when "
+                "the app's `auth_config` does not set them."
+            ),
+        },
+        "group_map": {
+            "type": "object",
+            "description": (
+                "Maps identity provider group values (such as Entra ID object-ID GUIDs or "
+                "Okta group names) to one FlowDash group name or a list of them; applies "
+                "when the app's `auth_config` does not set it."
+            ),
+            "additionalProperties": {
+                "type": ["string", "array"],
+                "items": {"type": "string"},
+            },
+        },
+        "unmapped_groups": {
+            "enum": list(UNMAPPED_GROUPS_MODES),
+            "default": "pass",
+            "description": (
+                "What to do with identity provider groups not listed in `group_map`: "
+                "`pass` keeps them as-is; `drop` ignores them. Applies when the app's "
+                "`auth_config` does not set it."
+            ),
+        },
+        "entra_graph": {
+            "type": "object",
+            "additionalProperties": False,
+            "description": (
+                "Microsoft Graph credentials for resolving Microsoft Entra ID group overage "
+                "(`_claim_names` for over 200 groups in a JWT, or `hasgroups` for implicit "
+                "flow); applies when the app's `auth_config` does not set it."
+            ),
+            "properties": {
+                "tenant_id": {
+                    "type": "string",
+                    "description": "Microsoft Entra tenant ID (GUID) or tenant domain.",
+                },
+                "client_id": {
+                    "type": "string",
+                    "description": (
+                        "App registration client ID granted read access to group memberships."
+                    ),
+                },
+                "client_secret": {
+                    "description": (
+                        "App registration client secret, as a `${VARIABLE}` reference or an "
+                        "encrypted secret; never written in plain text."
+                    ),
+                },
+                "timeout": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "default": DEFAULT_GRAPH_TIMEOUT,
+                    "x-unit": "s",
+                    "description": "Total timeout budget for a Microsoft Graph overage lookup.",
+                },
+                "cache_ttl": {
+                    "type": "number",
+                    "minimum": 0,
+                    "default": DEFAULT_GRAPH_CACHE_TTL,
+                    "x-unit": "s",
+                    "description": "How long a user's fetched overage groups stay cached per login.",
+                },
+            },
+        },
+        "group_header": {
+            "type": "string",
+            "description": (
+                "HTTP request header carrying comma- or semicolon-separated group values "
+                "(e.g. `X-Forwarded-Groups`). Read only from peers listed in `trusted_proxies`; "
+                "applies when the app's `auth_config` does not set it."
             ),
         },
         "people": {
@@ -141,6 +255,69 @@ def _names(value: t.Any) -> bool:
     return isinstance(value, list) and all(isinstance(v, str) and v.strip() for v in value)
 
 
+#: The variables a project file's ``entra_graph.client_secret`` may name besides ``FLOWDASH_ENTRA_*``.
+ENTRA_SECRET_ENV = ("ENTRA_CLIENT_SECRET", "ENTRA_GRAPH_CLIENT_SECRET")
+
+
+def entra_secret_problem(secret: t.Any) -> str | None:
+    """Return why the project file's ``entra_graph.client_secret`` may not be used, or None.
+
+    A reference may name only ``FLOWDASH_ENTRA_*``, `ENTRA_SECRET_ENV` or the
+    variables the operator lists in ``FLOWDASH_ENTRA_ENV_VARS``, so whoever
+    edits the file cannot send the server's other secrets to Microsoft.
+    """
+    return check_secret(secret, "entra_graph.client_secret") or check_scope(
+        secret, "ENTRA", ENTRA_SECRET_ENV
+    )
+
+
+def _entra_graph_problems(item: t.Any) -> list[tuple[tuple, str, bool]]:
+    """Return validation problems for a ``permissions.entra_graph`` mapping."""
+    if not isinstance(item, Mapping):
+        return [
+            (
+                (),
+                "`entra_graph` is a mapping with `tenant_id`, `client_id` and `client_secret`.",
+                False,
+            )
+        ]
+    problems: list[tuple[tuple, str, bool]] = []
+    for key in item:
+        if key not in ENTRA_GRAPH_KEYS:
+            known = ", ".join(f"`{k}`" for k in ENTRA_GRAPH_KEYS)
+            problems.append(((key,), f"Unknown key {key!r}; known: {known}.", True))
+    tenant_id = item.get("tenant_id")
+    if not is_valid_entra_tenant(tenant_id):
+        problems.append(
+            (("tenant_id",), "`tenant_id` is a Microsoft Entra tenant ID or domain.", False)
+        )
+    client_id = item.get("client_id")
+    if not isinstance(client_id, str) or not client_id.strip():
+        problems.append(
+            (("client_id",), "`client_id` is the app registration's client ID.", False)
+        )
+    secret = item.get("client_secret")
+    if secret is None:
+        problems.append(
+            (
+                ("client_secret",),
+                "`client_secret` is required as a `${VARIABLE}` reference or an encrypted secret.",
+                False,
+            )
+        )
+    else:
+        secret_error = entra_secret_problem(secret)
+        if secret_error is not None:
+            problems.append((("client_secret",), secret_error, False))
+    if "timeout" in item and not is_valid_graph_timeout(item["timeout"]):
+        problems.append((("timeout",), "`timeout` is a finite positive number of seconds.", False))
+    if "cache_ttl" in item and not is_valid_graph_cache_ttl(item["cache_ttl"]):
+        problems.append(
+            (("cache_ttl",), "`cache_ttl` is a finite non-negative number of seconds.", False)
+        )
+    return problems
+
+
 def load_permissions(section: Section) -> dict[str, t.Any]:
     """Check the ``permissions`` section and return it as plain data."""
     value = section.value
@@ -161,6 +338,37 @@ def load_permissions(section: Section) -> dict[str, t.Any]:
             problem((key,), "`default_allow` is true or false.")
         elif key in ("admin_groups", "assistant_groups") and not _names(item):
             problem((key,), f"`{key}` is a list of group names.")
+        elif key == "group_claims" and (not _names(item) or not item):
+            problem((key,), "`group_claims` is a non-empty list of claim names.")
+        elif key == "group_map":
+            if not isinstance(item, Mapping):
+                problem(
+                    (key,),
+                    "`group_map` maps identity provider group values to FlowDash group names.",
+                )
+                continue
+            for raw_group, target in item.items():
+                if not isinstance(raw_group, str) or not raw_group.strip():
+                    problem((key, raw_group), "Mapped group keys must be non-empty text.", True)
+                elif isinstance(target, str):
+                    if not target.strip():
+                        problem(
+                            (key, raw_group),
+                            "Mapped group value is a group name or a list of group names.",
+                        )
+                elif not _names(target):
+                    problem(
+                        (key, raw_group),
+                        "Mapped group value is a group name or a list of group names.",
+                    )
+        elif key == "unmapped_groups" and item not in UNMAPPED_GROUPS_MODES:
+            choices = ", ".join(f"`{m}`" for m in UNMAPPED_GROUPS_MODES)
+            problem((key,), f"`unmapped_groups` is one of {choices}.")
+        elif key == "entra_graph":
+            for path, message, at_key in _entra_graph_problems(item):
+                problem((key, *path), message, at_key)
+        elif key == "group_header" and (not isinstance(item, str) or not item.strip()):
+            problem((key,), "`group_header` is a non-empty HTTP header name.")
         elif key == "sensitive_components" and not _names(item):
             problem((key,), "`sensitive_components` is a list of component ids or patterns.")
         elif key == "people":
@@ -231,26 +439,32 @@ _LAST_GOOD: dict[str, tuple[int, dict[str, t.Any]]] = {}
 _LAST_GOOD_LOCK = threading.Lock()
 
 
-def project_permissions(path: str | os.PathLike) -> dict[str, t.Any]:
+def project_permissions(path: str | os.PathLike, strict: bool = False) -> dict[str, t.Any]:
     """Return the ``permissions`` section of the project file at *path*, read again when it changes.
 
     A file that cannot be read or parsed, or whose section is invalid, does
     not loosen anything: the permissions last read from it stay in force,
     logged as an error, and with none read before `PermissionsUnavailable`
     is raised, so callers deny access rather than fall back to defaults.
-    No file at all sets nothing.
+    With *strict* it is raised whenever the file can't be read now, for
+    decisions such as handing out the first admin that must see the file
+    as it is. No file at all sets nothing.
     """
     file = Path(path)
     key = str(file.resolve())
     try:
+        if not file_present(file):
+            if not file_seen(file):
+                return {}
+            raise FileNotFoundError(file)
+        note_file(file)
         stamp = file.stat().st_mtime_ns
-    except FileNotFoundError:
-        return {}
     except OSError as exc:
-        return _last_good(key, exc)
+        return _last_good(key, exc, strict)
     with _LAST_GOOD_LOCK:
         cached = _LAST_GOOD.get(key)
-    if cached is not None and cached[0] == stamp:
+    # A strict read sees the file as it is: an edit may keep the timestamp.
+    if not strict and cached is not None and cached[0] == stamp:
         return cached[1]
     try:
         data, positions = _parse(file.read_text(encoding="utf-8"), key)
@@ -262,15 +476,17 @@ def project_permissions(path: str | os.PathLike) -> dict[str, t.Any]:
             else {}
         )
     except (ProjectError, SectionError, OSError, UnicodeDecodeError, TypeError, ValueError) as exc:
-        return _last_good(key, exc)
+        return _last_good(key, exc, strict)
     with _LAST_GOOD_LOCK:
         _LAST_GOOD[key] = (stamp, value)
     return value
 
 
-def _last_good(key: str, exc: Exception) -> dict[str, t.Any]:
+def _last_good(key: str, exc: Exception, strict: bool = False) -> dict[str, t.Any]:
     with _LAST_GOOD_LOCK:
         cached = _LAST_GOOD.get(key)
+    if strict:
+        raise PermissionsUnavailable(f"The permissions in the project file cannot be read: {exc}")
     if cached is None:
         logger.error("Denying access: the permissions in %s cannot be read: %s", key, exc)
         raise PermissionsUnavailable(
@@ -328,6 +544,21 @@ def effective_auth_config(
         changes["default_allow"] = permissions["default_allow"]
     if "admin_groups" in permissions and "admin_groups" not in in_code:
         changes["admin_groups"] = frozenset(permissions["admin_groups"])
+    if "group_claims" in permissions and "group_claims" not in in_code:
+        changes["group_claims"] = tuple(permissions["group_claims"])
+    if "group_map" in permissions and "group_map" not in in_code:
+        changes["group_map"] = normalize_group_map(permissions["group_map"])
+    if "unmapped_groups" in permissions and "unmapped_groups" not in in_code:
+        changes["unmapped_groups"] = permissions["unmapped_groups"]
+    if "entra_graph" in permissions and "entra_graph" not in in_code:
+        graph = permissions["entra_graph"]
+        problem = entra_secret_problem(graph.get("client_secret")) if graph else None
+        if problem:
+            logger.warning("Microsoft Graph group lookups are off: %s", problem)
+        else:
+            changes["entra_graph"] = EntraGraphConfig.from_mapping(graph)
+    if "group_header" in permissions and "group_header" not in in_code:
+        changes["group_header"] = permissions["group_header"]
     people = permissions.get("people") or {}
     if people:
         user_groups = {user: frozenset(groups) for user, groups in config.user_groups.items()}

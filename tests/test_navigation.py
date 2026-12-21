@@ -6,74 +6,44 @@ and driving the registered callbacks the way the frontend would.
 """
 
 import asyncio
+import logging
 import sys
+import types
 from contextlib import asynccontextmanager
 from functools import partial
 from types import SimpleNamespace
 
 import panel as pn
-import panel_material_ui as pmui
-import param
 import pytest
 from bokeh.document import Document
 from panel.io.state import set_curdoc
 
-from panel_flowdash.app import ASSET_ROUTE_PREFIX, LAUNCHER_ROUTE, FlowDashApp
-from panel_flowdash.asset_store import AssetItem, AssetStore
-
-
-class FakeLocation(param.Parameterized):
-    """A minimal stand-in for ``pn.state.location``.
-
-    The real :class:`panel.io.location.Location` watches ``pathname`` and
-    reaches for ``state.curdoc.session_context``, which does not exist
-    outside a live server session. This exposes just the attributes the
-    navigation code touches.
-    """
-
-    pathname = param.String(default="/")
-    search = param.String(default="")
-
-
-def _create_project(tmp_path):
-    section = tmp_path / "Analytics"
-    section.mkdir()
-    (section / "__init__.py").write_text("")
-    (section / "selector.py").write_text(
-        "from panel_flowdash import register\n\n"
-        "@register(page=False, component=True, provides=['company'])\n"
-        "def app(config):\n"
-        "    return 'selector'\n"
-    )
-    (section / "chart.py").write_text(
-        "from panel_flowdash import register\n\n"
-        "@register(page=False, component=True, requires=['company'])\n"
-        "def app(config):\n"
-        "    return 'chart'\n"
-    )
-    (section / "page.py").write_text(
-        "from panel_flowdash import register\n\n"
-        "@register(page=True, title='Overview')\n"
-        "def app():\n"
-        "    return 'page content'\n"
-    )
+from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, LAUNCHER_ROUTE, FlowDashApp
+from panel_flowdash.asset_store import AssetItem, AssetStore, MemoryAssetStore
+from panel_flowdash.ui.home import HOME_BROWSE_URL
+from tests._helpers.fakes import FakeLocation
+from tests._helpers.projects import _shows_progress, project_package
 
 
 @pytest.fixture
-async def app(tmp_path):
+def shadowed_analytics(monkeypatch):
+    """A top-level ``Analytics`` that is not a package, as another test's leftovers can be."""
+    monkeypatch.setitem(sys.modules, "Analytics", types.ModuleType("Analytics"))
+
+
+@pytest.fixture
+async def app(tmp_path, shadowed_analytics):
     """A FlowDashApp with a fake Location so navigation code paths run."""
-    _create_project(tmp_path)
-    sys.path.insert(0, str(tmp_path))
     previous = pn.state._location
     pn.state._location = FakeLocation()
     try:
-        store = AssetStore(tmp_path / "test.db")
-        instance = FlowDashApp(project_dir=tmp_path, store=store)
-        await instance._ensure_components_loaded()
-        yield instance
+        with project_package(tmp_path) as (project_dir, package):
+            store = AssetStore(tmp_path / "test.db")
+            instance = FlowDashApp(project_dir=project_dir, package=package, store=store)
+            await instance._ensure_components_loaded()
+            yield instance
     finally:
         pn.state._location = previous
-        sys.path.remove(str(tmp_path))
 
 
 def _click_item(app, item):
@@ -86,6 +56,14 @@ def _fire_action(app, name, item):
     """Invoke an on_action callback the way the frontend would."""
     for cb in app._menu_list._on_action_callbacks.get(name, []):
         cb(item)
+
+
+def test_the_project_imports_under_a_package_no_other_test_shares(app):
+    """A top-level ``Analytics`` that is not this project's cannot stand in for it."""
+    module_name = app._editor._component_entries["Analytics/selector"].module_name
+    assert module_name == f"{app.package}.Analytics.selector"
+    assert sys.modules[module_name].__file__.startswith(str(app.project_dir))
+    app._editor.add_component("Analytics/selector")
 
 
 class TestCanvasReset:
@@ -133,7 +111,7 @@ class TestCanvasReset:
 class TestMenuClickNavigation:
     async def test_plain_item_click_navigates(self, app):
         calls = []
-        app._navigate_to = lambda path, search="": calls.append(path)
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
 
         _click_item(app, {"path": "/Analytics/page"})
 
@@ -142,7 +120,7 @@ class TestMenuClickNavigation:
     async def test_click_after_action_still_navigates(self, app):
         """Regression: an action must not swallow the next plain nav click."""
         calls = []
-        app._navigate_to = lambda path, search="": calls.append(path)
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
 
         # Enter edit mode via the Edit action on some dashboard.
         dash = app.store.create_asset(app._user_id, "Dash A")
@@ -172,7 +150,7 @@ class TestMenuClickNavigation:
 
     async def test_click_without_path_is_ignored(self, app):
         calls = []
-        app._navigate_to = lambda path, search="": calls.append(path)
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
         _click_item(app, {"label": "No path here"})
         assert calls == []
 
@@ -180,7 +158,7 @@ class TestMenuClickNavigation:
 class TestRequestNavigation:
     async def test_clean_state_navigates_directly(self, app):
         calls = []
-        app._navigate_to = lambda path, search="": calls.append(path)
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
         app._dirty = False
 
         app._request_navigation("/Analytics/page")
@@ -190,7 +168,7 @@ class TestRequestNavigation:
 
     async def test_dirty_dashboard_prompts_before_navigating(self, app):
         calls = []
-        app._navigate_to = lambda path, search="": calls.append(path)
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
         app._current_dashboard = app.store.create_asset(app._user_id, "Dirty")
         app._dirty = True
 
@@ -203,13 +181,73 @@ class TestRequestNavigation:
     async def test_dirty_without_current_dashboard_navigates(self, app):
         """A dirty flag without a loaded dashboard should not block navigation."""
         calls = []
-        app._navigate_to = lambda path, search="": calls.append(path)
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
         app._current_dashboard = None
         app._dirty = True
 
         app._request_navigation("/Analytics/page")
 
         assert calls == ["/Analytics/page"]
+
+
+class TestBrowserHistory:
+    """Back and Forward, which the browser reports as a navigating URL change."""
+
+    @staticmethod
+    def _move(app, path, search="", old_path="/Analytics/page", old_search=""):
+        location = pn.state.location
+        location.navigating = True
+        try:
+            location.param.update(pathname=path, search=search)
+            app._on_history(
+                SimpleNamespace(name="pathname", old=old_path),
+                SimpleNamespace(name="search", old=old_search),
+            )
+        finally:
+            location.navigating = False
+
+    async def test_back_shows_the_page_moved_to(self, app):
+        calls = []
+        app._navigate_to = lambda path, search="", **kw: calls.append((path, search))
+
+        self._move(app, "/", "?view=browse")
+
+        assert calls == [("/", "?view=browse")]
+
+    async def test_a_change_the_app_made_is_not_followed(self, app):
+        calls = []
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
+        pn.state.location.pathname = "/components"
+
+        app._on_history(SimpleNamespace(name="pathname", old="/"))
+
+        assert calls == []
+
+    async def test_back_from_unsaved_edits_returns_to_them_and_asks(self, app):
+        calls = []
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
+        app._current_dashboard = app.store.create_asset(app._user_id, "Dirty")
+        app._dirty = True
+        edited = f"{ASSET_ROUTE_PREFIX}{app._current_dashboard.asset_id}"
+
+        self._move(app, "/", old_path=edited, old_search="?edit=true")
+
+        assert calls == []
+        assert (pn.state.location.pathname, pn.state.location.search) == (edited, "?edit=true")
+        assert app._unsaved_dialog.open is True
+        assert app._pending_navigation == ("/", "")
+
+    async def test_back_from_edit_mode_only_switches_the_mode(self, app, monkeypatch):
+        calls, modes = [], []
+        app._navigate_to = lambda path, search="", **kw: calls.append(path)
+        monkeypatch.setattr(app, "_show_view_mode", lambda: modes.append("view"))
+        app._current_dashboard = app.store.create_asset(app._user_id, "Clean")
+        shown = f"{ASSET_ROUTE_PREFIX}{app._current_dashboard.asset_id}"
+
+        self._move(app, shown, old_path=shown, old_search="?edit=true")
+
+        assert calls == []
+        assert modes == ["view"]
 
 
 class _GatedLoads:
@@ -238,17 +276,11 @@ def _dashboard(app, title, component_id, **settings):
 
 
 def _goto(app, path):
-    pn.state.location.param.update(pathname=path, search="")
-    return asyncio.create_task(app._load_page_layout())
-
-
-def _shows_progress(app):
-    return any(
-        "flowdash-loading" in obj.css_classes
-        for main in app._page.main
-        if isinstance(main, pn.layout.Panel)
-        for obj in main.select(pn.Column)
+    route, sep, query = path.partition("?")
+    pn.state.location.param.update(
+        pathname=route or "/", search=f"?{query}" if sep and query else ""
     )
+    return asyncio.create_task(app._load_page_layout())
 
 
 class TestLauncherRoute:
@@ -259,14 +291,17 @@ class TestLauncherRoute:
         app.home_dashboard = "Plant"
         await _goto(app, "/")
         assert app._current_dashboard.asset_id == home.asset_id
-        assert app._launcher_path() == LAUNCHER_ROUTE
+        assert app._launcher_path() == HOME_BROWSE_URL
         await _goto(app, LAUNCHER_ROUTE)
+        assert pn.state.location.pathname == "/" and pn.state.location.search == "?view=browse"
         assert app._current_dashboard is None
         assert app._on_launcher()
         assert app._launcher is not None
         await _goto(app, "/")
         assert app._current_dashboard.asset_id == home.asset_id
         assert not app._on_launcher()
+        await _goto(app, HOME_BROWSE_URL)
+        assert app._current_dashboard is None and app._on_launcher()
 
     async def test_deleting_another_dashboard_keeps_the_home_dashboard_shown(self, app):
         home = _dashboard(app, "Plant", "Analytics/chart")
@@ -279,21 +314,38 @@ class TestLauncherRoute:
         assert list(app._page.main) == shown
 
     async def test_without_a_home_dashboard_both_show_the_launcher(self, app):
-        assert app._launcher_path() == "/"
-        for path in ("/", LAUNCHER_ROUTE):
+        assert app._launcher_path() == HOME_BROWSE_URL
+        for path in ("/", LAUNCHER_ROUTE, HOME_BROWSE_URL):
             await _goto(app, path)
             assert app._current_dashboard is None and app._on_launcher()
+            if path == LAUNCHER_ROUTE:
+                assert pn.state.location.pathname == "/"
+                assert pn.state.location.search == "?view=browse"
 
     def test_the_route_is_served_and_reserved(self, tmp_path):
         from panel_flowdash import SidebarSection
 
-        assert LAUNCHER_ROUTE in FlowDashApp.build_routes(project_dir=tmp_path)
-        for route in ("browse", "dashboards"):
-            section = SidebarSection(
-                id="d", label="D", icon="x", route=route, view=lambda ctx, path: None
-            )
-            with pytest.raises(ValueError, match="clashes with the launcher"):
-                FlowDashApp._validate_section_routes([section], {})
+        app = FlowDashApp.build_routes(project_dir=tmp_path, store=MemoryAssetStore())["/"]()
+        assert app._is_route(LAUNCHER_ROUTE)
+        assert app._is_route("/dashboards")
+        section = SidebarSection(
+            id="d", label="D", icon="x", route="browse", view=lambda ctx, path: None
+        )
+        with pytest.raises(ValueError, match="clashes with the launcher"):
+            FlowDashApp._validate_section_routes([section], {})
+        dash_section = SidebarSection(
+            id="d", label="D", icon="x", route="dashboards", view=lambda ctx, path: None
+        )
+        with pytest.raises(ValueError, match="overlaps with section"):
+            FlowDashApp.build_routes(project_dir=tmp_path, sections=[dash_section])
+
+    async def test_missing_dashboard_all_dashboards_opens_dashboards_page(self, app):
+        navigated = []
+        app._navigate_url = navigated.append
+        view = app._missing_dashboard_view("missing")
+        all_dash = next(b for b in view.actions if b.label == "All dashboards")
+        all_dash.clicks += 1
+        assert navigated == ["/dashboards"]
 
 
 class TestStaleNavigation:
@@ -398,7 +450,7 @@ class TestStaleNavigation:
         await asyncio.wait_for(cancelled.wait(), 1)
         await asyncio.wait_for(first, 1)
 
-        assert not any(isinstance(obj, pmui.Column) for obj in app._page.main)
+        assert not any(isinstance(obj, pn.ui.Column) for obj in app._page.main)
 
     async def test_cancelling_navigation_itself_propagates(self, app):
         started = asyncio.Event()
@@ -600,18 +652,18 @@ class TestMenuActiveSync:
 @pytest.fixture
 async def menubar_app(tmp_path):
     """A FlowDashApp configured with the header MenuBar navigation."""
-    _create_project(tmp_path)
-    sys.path.insert(0, str(tmp_path))
     previous = pn.state._location
     pn.state._location = FakeLocation()
     try:
-        store = AssetStore(tmp_path / "test.db")
-        instance = FlowDashApp(project_dir=tmp_path, store=store, nav_variant="menubar")
-        await instance._ensure_components_loaded()
-        yield instance
+        with project_package(tmp_path) as (project_dir, package):
+            store = AssetStore(tmp_path / "test.db")
+            instance = FlowDashApp(
+                project_dir=project_dir, package=package, store=store, nav_variant="menubar"
+            )
+            await instance._ensure_components_loaded()
+            yield instance
     finally:
         pn.state._location = previous
-        sys.path.remove(str(tmp_path))
 
 
 def _labels(items):
@@ -652,7 +704,7 @@ class TestMenuBarVariant:
 
     async def test_menubar_click_navigates(self, menubar_app):
         calls = []
-        menubar_app._navigate_to = lambda path, search="": calls.append(path)
+        menubar_app._navigate_to = lambda path, search="", **kw: calls.append(path)
         item = _find_menu_bar_item(menubar_app._menu_bar.items, "Overview")
         assert item is not None
         menubar_app._on_menu_bar_click(item)
@@ -698,18 +750,18 @@ class TestMenuBarVariant:
 
 
 async def _nav_variant_app(tmp_path, nav_variant):
-    _create_project(tmp_path)
-    sys.path.insert(0, str(tmp_path))
     previous = pn.state._location
     pn.state._location = FakeLocation()
     try:
-        store = AssetStore(tmp_path / "test.db")
-        instance = FlowDashApp(project_dir=tmp_path, store=store, nav_variant=nav_variant)
-        await instance._ensure_components_loaded()
-        yield instance
+        with project_package(tmp_path) as (project_dir, package):
+            store = AssetStore(tmp_path / "test.db")
+            instance = FlowDashApp(
+                project_dir=project_dir, package=package, store=store, nav_variant=nav_variant
+            )
+            await instance._ensure_components_loaded()
+            yield instance
     finally:
         pn.state._location = previous
-        sys.path.remove(str(tmp_path))
 
 
 @pytest.fixture
@@ -908,18 +960,16 @@ class KeyedActionFlowDashApp(FlowDashApp):
 
 @asynccontextmanager
 async def _subclass_app(tmp_path, cls, **params):
-    _create_project(tmp_path)
-    sys.path.insert(0, str(tmp_path))
     previous = pn.state._location
     pn.state._location = FakeLocation()
     try:
-        store = AssetStore(tmp_path / "test.db")
-        instance = cls(project_dir=tmp_path, store=store, **params)
-        await instance._ensure_components_loaded()
-        yield instance
+        with project_package(tmp_path) as (project_dir, package):
+            store = AssetStore(tmp_path / "test.db")
+            instance = cls(project_dir=project_dir, package=package, store=store, **params)
+            await instance._ensure_components_loaded()
+            yield instance
     finally:
         pn.state._location = previous
-        sys.path.remove(str(tmp_path))
 
 
 @pytest.fixture
@@ -997,7 +1047,6 @@ class TestLauncherCardMenu:
         app.store.create_asset(app._user_id, "Dash A")
         (menu,) = _launcher_menus(app)
         assert _labels(menu.items) == [
-            "Open",
             "Edit",
             "Rename",
             "Duplicate",
@@ -1013,14 +1062,14 @@ class TestLauncherCardMenu:
         app._can_administer_dashboard = lambda asset_id: False
         app._can_edit_dashboard = lambda dashboard: False
         (menu,) = _launcher_menus(app)
-        assert _labels(menu.items) == ["Open", "Duplicate", "Download as file", "Download as YAML"]
+        assert _labels(menu.items) == ["Duplicate", "Download as file", "Download as YAML"]
 
     async def test_viewer_card_lists_subclass_viewer_action(self, copy_app):
         copy_app.store.create_asset(copy_app._user_id, "Dash A")
         copy_app._can_administer_dashboard = lambda asset_id: False
         copy_app._can_edit_dashboard = lambda dashboard: False
         (menu,) = _launcher_menus(copy_app)
-        assert _labels(menu.items) == ["Open", "Copy"]
+        assert _labels(menu.items) == ["Copy"]
 
 
 class TestDashboardActionDispatch:
@@ -1234,14 +1283,14 @@ class TestOverlay:
     def test_the_overlay_exists_without_a_served_document(self, tmp_path):
         assert pn.state.curdoc is None
         app = FlowDashApp(project_dir=tmp_path, store=AssetStore(tmp_path / "test.db"))
-        dialog = pmui.Dialog("About", open=False)
+        dialog = pn.ui.Dialog("About", open=False)
         app.overlay.append(dialog)
         assert list(app.overlay) == [dialog]
         assert app.overlay not in app._page_dialogs
 
     async def test_every_page_lays_out_the_overlay_and_keeps_its_state(self, app):
         dashboard = _dashboard(app, "Plant", "Analytics/chart")
-        dialog = pmui.Dialog("About", open=False)
+        dialog = pn.ui.Dialog("About", open=False)
         app.overlay.append(dialog)
         paths = (
             "/",
@@ -1258,12 +1307,12 @@ class TestOverlay:
             assert app.overlay[0] is dialog and dialog.open, path
 
     async def test_a_new_dashboard_lays_out_the_overlay(self, app):
-        app.overlay.append(pmui.Dialog("About", open=False))
+        app.overlay.append(pn.ui.Dialog("About", open=False))
         app._create_new_dashboard("Fresh")
         assert app.overlay in list(app._page.main)
 
     async def test_the_access_denied_page_lays_out_the_overlay(self, app):
-        app.overlay.append(pmui.Dialog("Sign in", open=True))
+        app.overlay.append(pn.ui.Dialog("Sign in", open=True))
         app._permissions_error = "Permissions could not be read."
         await _goto(app, "/")
         assert "Access is denied" in app._page.main[0].object
@@ -1278,7 +1327,7 @@ class TestOverlay:
 
 
 def _covered(app):
-    return "& .main-content::after" in app._page.sx
+    return app._navigation_progress.loading_page > 0
 
 
 async def _until_uncovered(app):
@@ -1303,6 +1352,17 @@ class TestNavigationCover:
         await _until_uncovered(app)
         assert app._current_dashboard.asset_id == slow.asset_id
 
+    async def test_the_browser_learns_where_a_navigation_goes(self, app):
+        # Its first segment tells the browser whether a section's navigation stays in view.
+        slow = _dashboard(app, "Slow", "Analytics/selector")
+        gate = _GatedLoads(app, "Analytics/selector")
+
+        app._navigate_to(f"{ASSET_ROUTE_PREFIX}{slow.asset_id}")
+        await gate.started.wait()
+        assert app._navigation_progress.loading_path == f"{ASSET_ROUTE_PREFIX}{slow.asset_id}"
+        gate.release.set()
+        await _until_uncovered(app)
+
     async def test_a_newer_navigation_uncovers_the_page_without_waiting_for_a_stale_one(self, app):
         slow = _dashboard(app, "Slow", "Analytics/selector")
         gate = _GatedLoads(app, "Analytics/selector")
@@ -1314,14 +1374,333 @@ class TestNavigationCover:
         gate.release.set()
         assert not _covered(app)
 
-    async def test_a_failed_load_still_uncovers_the_page(self, app, monkeypatch):
+    async def test_a_failed_load_shows_a_generic_error_without_its_details(
+        self, app, monkeypatch, caplog
+    ):
+        async def fail():
+            raise RuntimeError("boom in /srv/private.db password=hunter2")
+
+        monkeypatch.setattr(app, "_load_page_layout", fail)
+        app._navigation_requests = app._loading_navigation = 1
+        app._navigation_progress.loading_page = 1
+        with caplog.at_level(logging.ERROR, logger="panel_flowdash"):
+            await app._load_navigated_page(1)
+        assert not _covered(app)
+        shown = app._page.main[0].object
+        assert "could not be loaded" in shown
+        for leak in ("boom", "private.db", "hunter2", "RuntimeError", "Traceback", "<pre>"):
+            assert leak not in shown
+        assert app._navigation_progress in list(app._page.main)
+        # The log keeps the error, with the credentials masked.
+        assert "boom in /srv/private.db" in caplog.text
+        assert "hunter2" not in caplog.text
+
+    async def test_a_refused_load_says_so_without_naming_what_was_refused(self, app, monkeypatch):
+        async def fail():
+            try:
+                raise PermissionError("secret-resource-marker")
+            except PermissionError as exc:
+                raise RuntimeError("wrapped secret-resource-marker") from exc
+
+        monkeypatch.setattr(app, "_load_page_layout", fail)
+        app._navigation_requests = app._loading_navigation = 1
+        app._navigation_progress.loading_page = 1
+        await app._load_navigated_page(1)
+        shown = app._page.main[0].object
+        assert "Access is denied" in shown
+        assert "secret-resource-marker" not in shown
+        assert "Traceback" not in shown
+
+    async def test_a_failed_switch_between_dashboards_leaves_the_first_one(self, app, monkeypatch):
+        plant = _dashboard(app, "Plant", "Analytics/selector")
+        depot = _dashboard(app, "Depot", "Analytics/selector")
+        app._navigate_to(f"{ASSET_ROUTE_PREFIX}{plant.asset_id}")
+        await _until_uncovered(app)
+        app._editor.editable = True
+        assert app._current_dashboard.asset_id == plant.asset_id
+        assert app._editor._tile_items
+
+        def refuse(*args, **kwargs):
+            raise PermissionError("depot-marker")
+
+        monkeypatch.setattr(app.store, "load_for_access", refuse)
+        app._navigate_to(f"{ASSET_ROUTE_PREFIX}{depot.asset_id}")
+        await _until_uncovered(app)
+        assert "Access is denied" in app._page.main[0].object
+        assert app._current_dashboard is None
+        assert not app._editor.editable
+        assert not app._editor._tile_items
+
+    async def test_a_navigation_failing_before_its_page_loads_ends_and_shows_an_error(
+        self, app, monkeypatch
+    ):
+        def fail(*args, **kwargs):
+            raise RuntimeError("breadcrumb boom")
+
+        monkeypatch.setattr(app, "_sync_menu_active", fail)
+        app._navigate_to(LAUNCHER_ROUTE)
+        assert not _covered(app)
+        assert "could not be loaded" in app._page.main[0].object
+
+        monkeypatch.undo()
+        app._navigate_to(COMPONENTS_ROUTE)
+        await _until_uncovered(app)
+        assert "could not be loaded" not in str(app._page.main[0])
+        assert pn.state.location.pathname == COMPONENTS_ROUTE
+
+    async def test_a_stale_navigation_failing_leaves_the_latest_one_loading(
+        self, app, monkeypatch
+    ):
         async def fail():
             raise RuntimeError("boom")
 
         monkeypatch.setattr(app, "_load_page_layout", fail)
-        app._navigation_requests = app._pending_navigation = 1
-        app._sync_page_sx()
-        assert _covered(app)
+        app._navigation_requests = app._loading_navigation = 2
+        app._navigation_progress.loading_page = 2
         with pytest.raises(RuntimeError):
             await app._load_navigated_page(1)
+        assert _covered(app)
+
+    async def test_the_browser_starting_a_navigation_is_confirmed(self, app):
+        progress = app._navigation_progress
+        progress._handle_msg({"type": "request", "request": 1})
+        assert progress.acknowledged == 1
         assert not _covered(app)
+
+    @pytest.mark.parametrize("request_number", [None, 0, "1", True])
+    async def test_a_malformed_navigation_start_is_not_confirmed(self, app, request_number):
+        progress = app._navigation_progress
+        progress._handle_msg({"type": "request", "request": request_number})
+        assert progress.acknowledged == 0
+
+    async def test_the_unsaved_changes_question_ends_a_navigation_the_browser_started(
+        self, app, monkeypatch
+    ):
+        monkeypatch.setattr(app, "_has_unsaved_changes", lambda: True)
+        monkeypatch.setattr(app._unsaved_view, "show", lambda changes: None)
+        progress = app._navigation_progress
+        app._request_navigation(LAUNCHER_ROUTE)
+        progress._handle_msg({"type": "request", "request": 1})
+        assert app._pending_navigation == (LAUNCHER_ROUTE, "")
+        assert progress.acknowledged == 1
+        assert not _covered(app)
+
+    async def test_retry_loads_the_page_of_the_stalled_navigation_again(self, app):
+        slow = _dashboard(app, "Slow", "Analytics/selector")
+        gate = _GatedLoads(app, "Analytics/selector")
+        app._navigate_to(f"{ASSET_ROUTE_PREFIX}{slow.asset_id}")
+        await gate.started.wait()
+        gate.started.clear()
+        progress = app._navigation_progress
+        stalled = progress.loading_page
+
+        progress._handle_msg({"type": "retry", "navigation": stalled})
+        assert progress.loading_page > stalled
+        await gate.started.wait()
+        assert _covered(app)
+        gate.release.set()
+        await _until_uncovered(app)
+        assert app._current_dashboard.asset_id == slow.asset_id
+
+    async def test_retry_still_loads_after_the_load_rewrote_the_url(self, app):
+        slow = _dashboard(app, "Slow", "Analytics/selector")
+        gate = _GatedLoads(app, "Analytics/selector")
+        app._navigate_to(f"{ASSET_ROUTE_PREFIX}{slow.asset_id}")
+        await gate.started.wait()
+        gate.started.clear()
+        progress = app._navigation_progress
+        stalled = progress.loading_page
+        pn.state.location.pathname = LAUNCHER_ROUTE
+
+        progress._handle_msg({"type": "retry", "navigation": stalled})
+        assert progress.loading_page > stalled
+        gate.release.set()
+        await _until_uncovered(app)
+
+    @pytest.mark.parametrize("navigation", [None, 0, "1", True, 7])
+    async def test_retry_ignores_a_navigation_that_is_not_loading(self, app, navigation):
+        reloads = []
+        app._navigate_to = lambda *args: reloads.append(args)
+        app._navigation_progress._handle_msg({"type": "retry", "navigation": navigation})
+        assert reloads == []
+
+    async def test_retry_does_nothing_once_the_navigation_has_loaded(self, app):
+        app._navigate_to(COMPONENTS_ROUTE)
+        await _until_uncovered(app)
+        reloads = []
+        app._navigate_to = lambda *args: reloads.append(args)
+        app._navigation_progress._handle_msg({"type": "retry", "navigation": 1})
+        assert reloads == []
+
+    async def test_retry_does_nothing_for_a_click_held_back_by_unsaved_changes(
+        self, app, monkeypatch
+    ):
+        app._navigate_to(COMPONENTS_ROUTE)
+        await _until_uncovered(app)
+        monkeypatch.setattr(app, "_has_unsaved_changes", lambda: True)
+        monkeypatch.setattr(app._unsaved_view, "show", lambda changes: None)
+        reloads = []
+        monkeypatch.setattr(app, "_navigate_to", lambda *args: reloads.append(args))
+        app._request_navigation(LAUNCHER_ROUTE)
+        app._navigation_progress._handle_msg(
+            {"type": "retry", "navigation": app._navigation_requests}
+        )
+        assert reloads == []
+        assert app._pending_navigation == (LAUNCHER_ROUTE, "")
+
+
+@pytest.fixture(params=["rail", "left", "right"])
+async def docked_app(tmp_path, request):
+    """A FlowDashApp with an agent docked beside its pages, in each nav variant."""
+    pytest.importorskip("pydantic_ai")
+    previous = pn.state._location
+    pn.state._location = FakeLocation()
+    try:
+        instance = FlowDashApp(
+            registry={},
+            project_dir=tmp_path,
+            store=AssetStore(tmp_path / "test.db"),
+            nav_variant=request.param,
+            agent_models=["test"],
+        )
+        # Let the page load the app schedules on creation run first, so it does not supersede ours.
+        await asyncio.sleep(0)
+        yield instance
+    finally:
+        pn.state._location = previous
+
+
+def _shown_column(app):
+    """What the docked page shows: a section's column, or the loading placeholder."""
+    if app.nav_variant == "rail":
+        return app._agent_session.drawer.main
+    return app._nav_row.objects[app.nav_variant == "left"]
+
+
+def _add_section(app, id, view):
+    from panel_flowdash import SidebarSection
+
+    app.add_section(SidebarSection(id=id, label=id.title(), icon="star", route=id, view=view))
+
+
+class TestSectionPages:
+    """A section's view updating one page for each of its paths keeps it mounted."""
+
+    @staticmethod
+    def _data_page(app, gate=None):
+        page = pn.Column("tables")
+        paths = []
+
+        async def view(ctx, path):
+            # Like Lumen's Data page: one page per session, updated for each path.
+            paths.append(path)
+            if gate is not None:
+                await gate.wait()
+            page[:] = [path or "tables"]
+            return page
+
+        _add_section(app, "data", view)
+        return page, paths
+
+    async def test_a_page_shown_again_for_another_path_stays_mounted(self, docked_app):
+        app = docked_app
+        page, paths = self._data_page(app)
+
+        await _goto(app, "/data")
+        main = list(app._page.main)
+        docked = list(app._agent_session.drawer._layout.objects)
+        nav_row = list(app._nav_row.objects)
+        shown = _shown_column(app)
+        assert list(shown.objects) == [page]
+
+        await _goto(app, "/data/metrics")
+
+        assert paths == ["", "metrics"]
+        assert page.objects[0].object == "metrics"
+        # A new column around the same page would make the browser mount it anew.
+        assert _shown_column(app) is shown
+        assert list(shown.objects) == [page]
+        assert app._page.main == main
+        assert app._agent_session.drawer._layout.objects == docked
+        assert app._nav_row.objects == nav_row
+
+        other = pn.Column("other")
+        _add_section(app, "other", lambda ctx, path: other)
+        await _goto(app, "/other")
+        assert list(_shown_column(app).objects) == [other]
+
+    async def test_a_slow_view_keeps_its_page_instead_of_a_placeholder(self, docked_app):
+        app = docked_app
+        app._loading_screen = partial(FlowDashApp._loading_screen, app, delay=0)
+        gate = asyncio.Event()
+        page, _ = self._data_page(app, gate)
+
+        # Arriving at the section shows the placeholder until its page is ready.
+        arrive = _goto(app, "/data")
+        await asyncio.sleep(0.05)
+        assert "flowdash-loading" in pn.panel(_shown_column(app)).css_classes
+        gate.set()
+        await arrive
+        main = list(app._page.main)
+        shown = _shown_column(app)
+
+        gate.clear()
+        move = _goto(app, "/data/metrics")
+        await asyncio.sleep(0.05)
+        assert _shown_column(app) is shown
+        assert list(app._page.main) == main
+        gate.set()
+        await move
+
+        assert page.objects[0].object == "metrics"
+        assert _shown_column(app) is shown
+        assert list(app._page.main) == main
+
+    async def test_another_page_lets_the_section_page_go(self, docked_app):
+        app = docked_app
+        page, _ = self._data_page(app)
+        await _goto(app, "/data")
+        assert app._content_wrapper is not None
+
+        await _goto(app, LAUNCHER_ROUTE)
+
+        assert app._content_wrapper is None
+        await _goto(app, "/data/metrics")
+        assert list(_shown_column(app).objects) == [page]
+
+
+async def test_an_app_built_again_in_a_session_takes_over_the_history_watcher(
+    tmp_path, monkeypatch
+):
+    import panel_flowdash.app as app_module
+
+    previous = pn.state._location
+    location = FakeLocation()
+    pn.state._location = location
+    monkeypatch.setattr(app_module, "sync_route", lambda route: True)
+    monkeypatch.setattr(app_module, "claim_served_components_endpoints", lambda: None)
+    try:
+        with project_package(tmp_path) as (project_dir, package):
+            first = FlowDashApp(
+                project_dir=project_dir, package=package, store=AssetStore(tmp_path / "a.db")
+            )
+            second = FlowDashApp(
+                project_dir=project_dir, package=package, store=AssetStore(tmp_path / "b.db")
+            )
+            calls = []
+            monkeypatch.setattr(first, "_navigate_to", lambda *a, **kw: calls.append("first"))
+            monkeypatch.setattr(second, "_navigate_to", lambda *a, **kw: calls.append("second"))
+            location.navigating = True
+            location.pathname = "/asset/abc"
+            assert calls == ["second"]
+    finally:
+        pn.state._location = previous
+
+
+def test_the_page_links_of_the_nav_menu_are_under_the_prefix(tmp_path, served_under, monkeypatch):
+    served_under("/w/x")
+    app = FlowDashApp(project_dir=tmp_path, store=MemoryAssetStore())
+    entry = SimpleNamespace(section="Sec", title="Page", name="page", page_path="/Sec/page")
+    monkeypatch.setattr(app, "_accessible_page_entries", lambda: {"Sec/page": entry})
+    items = [i for group in app._build_nav_menu_items() for i in group.get("items", ())]
+    assert [i["href"] for i in items if i["path"] == "/Sec/page"] == ["/w/x/Sec/page"]

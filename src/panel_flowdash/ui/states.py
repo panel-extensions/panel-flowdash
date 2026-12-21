@@ -4,18 +4,23 @@ from __future__ import annotations
 
 import difflib
 import html
+import logging
 import threading
 import typing as t
+from collections import deque
 
 import panel as pn
-import panel_material_ui as pmui
 import param
-from panel.custom import JSComponent
-from panel.viewable import Viewer
+from panel.viewable import Viewable, Viewer
 
 from panel_flowdash.auth import ANONYMOUS_USER
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
+from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.text import text_typography
+from panel_flowdash.ui.tokens import RADIUS, SURFACE_CARD, WIDTH, m, px
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
+
+logger = logging.getLogger(__name__)
 
 if t.TYPE_CHECKING:
     from panel_flowdash.asset_store import AssetModel
@@ -71,15 +76,15 @@ class EmptyState(Viewer):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self._icon = pmui.Avatar(
+        self._icon = pn.ui.Avatar(
             content=f":material/{self.icon}:",
             margin=0,
             align="center",
             sx={
                 "width": 64,
                 "height": 64,
-                "borderRadius": "20px",
-                "fontSize": "32px",
+                "borderRadius": 3,
+                "fontSize": "var(--fd-title-lg, 1.75rem)",
                 **_TONES[self.tone],
             },
         )
@@ -108,11 +113,11 @@ class EmptyState(Viewer):
                 *self.actions,
                 gap="8px",
                 justify_content="center",
-                margin=(20, 0, 0, 0),
+                margin=m(t=6),
                 sizing_mode="stretch_width",
                 visible=bool(self.actions),
             ),
-            margin=(72, 16, 32, 16),
+            margin=m(8, 5, 7, 5),
             sizing_mode="stretch_width",
             styles={"align-items": "center"},
             css_classes=["flowdash-empty-state"],
@@ -124,7 +129,7 @@ class EmptyState(Viewer):
 
 
 def _button(label: str, on_click: t.Callable | None, variant: str = "contained", **kwargs):
-    button = pmui.Button(label=label, variant=variant, margin=0, **kwargs)
+    button = pn.ui.Button(label=label, variant=variant, margin=0, **kwargs)
     if on_click is not None:
         button.on_click(lambda _event: on_click())
     return button
@@ -165,7 +170,7 @@ def dashboard_not_found(
     """Build the page for a dashboard id that does not exist (or that the user may not see)."""
     body = []
     if similar:
-        menu = pmui.MenuList(
+        menu = pn.ui.MenuList(
             items=[
                 {
                     "label": model.title,
@@ -180,8 +185,8 @@ def dashboard_not_found(
             sizing_mode="stretch_width",
         )
         menu.on_click(lambda item: on_open(item["asset_id"]))
-        paper = pmui.Paper(
-            pmui.Typography(
+        paper = pn.ui.Paper(
+            pn.ui.Typography(
                 "Similar dashboards",
                 variant="caption",
                 margin=(8, 16, 0, 16),
@@ -192,13 +197,14 @@ def dashboard_not_found(
             margin=0,
             max_width=420,
             sizing_mode="stretch_width",
+            sx={"bgcolor": SURFACE_CARD},
         )
         body.append(
             pn.Row(
                 pn.HSpacer(),
                 paper,
                 pn.HSpacer(),
-                margin=(20, 0, 0, 0),
+                margin=m(t=6),
                 sizing_mode="stretch_width",
             )
         )
@@ -283,7 +289,7 @@ class LoadingSkeleton(Viewer):
         super().__init__(**params)
 
         def block(height, width=None, **kwargs):
-            return pmui.Skeleton(
+            return pn.ui.Skeleton(
                 pn.Spacer(height=height),
                 variant="rounded",
                 animation="wave",
@@ -301,7 +307,7 @@ class LoadingSkeleton(Viewer):
         )
         tiles = [
             pn.Column(
-                block(14, 160, margin=(12, 12, 10, 12)),
+                block(14, 160, margin=m(4, 4, 3, 4)),
                 block(240, margin=(0, 12, 12, 12)),
                 sizing_mode="stretch_width",
                 styles={
@@ -324,6 +330,250 @@ class LoadingSkeleton(Viewer):
     def __panel__(self):
         """Render the placeholder."""
         return self._layout
+
+
+def _bar(height: int, width: int | None = None, **params) -> Viewable:
+    return pn.ui.Skeleton(
+        pn.Spacer(height=height),
+        variant="rounded",
+        animation="wave",
+        height=height,
+        width=width,
+        sizing_mode="stretch_width" if width is None else "fixed",
+        **params,
+    )
+
+
+#: The width (percent) and height (px) of a tile whose saved layout does not say.
+_TILE_SIZE = (50, 320)
+
+#: The blocks of a report that saves none, or a chat's answers.
+_BLOCKS = ({"text": ""}, {"node": ""}, {"text": ""})
+
+#: The height of a node block of a report whose saved block does not say.
+_BLOCK_HEIGHT = 320
+
+
+def _tile_skeleton(width: float, height: int) -> Viewable:
+    return pn.Column(
+        _bar(14, 160, margin=m(4, 4, 3)),
+        pn.ui.Skeleton(
+            pn.Spacer(sizing_mode="stretch_both"),
+            variant="rounded",
+            animation="wave",
+            sizing_mode="stretch_both",
+            margin=m(0, 4, 4),
+        ),
+        height=height,
+        sizing_mode="stretch_width",
+        margin=0,
+        styles={
+            "flex": f"1 1 calc({width:g}% - {px(5)})",
+            "min-width": "280px",
+            "border": "1px solid var(--mui-palette-divider)",
+            "border-radius": f"{RADIUS['lg']}px",
+        },
+    )
+
+
+def _dashboard_skeleton(model: AssetModel) -> list[Viewable]:
+    """Return the tiles where the dashboard's saved layout puts them, at its saved sizes."""
+    shown = [entry for entry in model.tile_layout if entry.get("visible") is not False]
+    shown.sort(key=lambda entry: entry.get("index", 0))
+    top = [entry for entry in shown if entry.get("area") == "top"]
+    grid = [entry for entry in shown if entry.get("area") in (None, "grid")]
+    if not model.tile_layout:
+        grid = [{}] * min(len(model.nodes()) or 4, 4)
+    objects = []
+    if top:
+        objects.append(
+            pn.Row(
+                *(_bar(36, 200, margin=0) for _ in top),
+                styles={"gap": px(5), "flex-wrap": "wrap"},
+                sizing_mode="stretch_width",
+                margin=m(b=5),
+            )
+        )
+    objects.append(
+        pn.FlexBox(
+            *(
+                _tile_skeleton(
+                    entry.get("width") or _TILE_SIZE[0], int(entry.get("height") or _TILE_SIZE[1])
+                )
+                for entry in grid
+            ),
+            gap=px(5),
+            margin=0,
+            sizing_mode="stretch_width",
+        )
+    )
+    return objects
+
+
+def _report_skeleton(model: AssetModel, title: Viewable) -> list[Viewable]:
+    """Return the report's title and blocks as lines and boxes, in its reading column."""
+    blocks = (model.kind == "report" and (model.report or {}).get("blocks")) or _BLOCKS
+    objects = []
+    for block in blocks:
+        if "heading" in block:
+            objects.append(_bar(22, 240, margin=m(t=5)))
+        elif "text" in block:
+            objects.append(
+                pn.Column(
+                    _bar(14, margin=0),
+                    _bar(14, margin=0),
+                    _bar(14, 280, margin=0),
+                    styles={"gap": px(3)},
+                    sizing_mode="stretch_width",
+                    margin=0,
+                )
+            )
+        else:
+            objects.append(_bar(int(block.get("height") or _BLOCK_HEIGHT), margin=0))
+    return [
+        pn.Column(
+            title,
+            *objects,
+            styles={
+                "gap": px(5),
+                "width": "100%",
+                "max-width": f"{WIDTH['reading']}px",
+                "margin-inline": "auto",
+            },
+            sizing_mode="stretch_width",
+            margin=0,
+        )
+    ]
+
+
+def asset_skeleton(model: AssetModel) -> Viewable:
+    """Return the placeholder of a dashboard, report or chat while it loads, shaped like it.
+
+    Built from the saved model alone, before any of its components run: the
+    title, then a dashboard's tiles at the sizes its layout saved, a
+    report's blocks or a chat's answers.
+    """
+    title = text_typography(model.title or "", variant="h5", margin=m(b=5))
+    if model.kind in ("report", "chat"):
+        body = _report_skeleton(model, title)
+    else:
+        body = [title, *_dashboard_skeleton(model)]
+    return pn.Column(
+        *body,
+        margin=m(5),
+        sizing_mode="stretch_width",
+        css_classes=["flowdash-loading", ASSET_LOADING_CLASS],
+    )
+
+
+#: The CSS class of the placeholder of a dashboard or report while it loads, see `asset_skeleton`.
+ASSET_LOADING_CLASS = "fd-asset-loading"
+
+#: The CSS class of the placeholder a tile or report block shows until its view is rendered.
+VIEW_LOADING_CLASS = "fd-view-loading"
+
+#: The least height of that placeholder, for a tile or block whose height follows its content.
+VIEW_LOADING_MIN_HEIGHT = 120
+
+
+def view_loading() -> Viewable:
+    """Return the placeholder a tile or report block shows until its view is rendered.
+
+    It fills the space its tile or block gives it, so the page keeps its
+    layout as the views replace their placeholders. A tile shows its view
+    inside it, see :meth:`~panel_flowdash.ui.tile.Tile.show_in_place`.
+    """
+    return pn.Column(
+        pn.ui.Skeleton(
+            pn.Spacer(sizing_mode="stretch_both"),
+            variant="rounded",
+            animation="wave",
+            sizing_mode="stretch_both",
+            margin=0,
+        ),
+        sizing_mode="stretch_both",
+        min_height=VIEW_LOADING_MIN_HEIGHT,
+        margin=0,
+        css_classes=[VIEW_LOADING_CLASS],
+    )
+
+
+def is_view_loading(view: Viewable) -> bool:
+    """Whether *view* is the placeholder of a view that renders later, see `view_loading`."""
+    return VIEW_LOADING_CLASS in getattr(view, "css_classes", ())
+
+
+#: The CSS class of what a tile or report block shows when its view failed to render.
+VIEW_FAILED_CLASS = "fd-view-failed"
+
+
+def view_failed() -> Viewable:
+    """Return what a tile or report block shows in place of a view that failed to render."""
+    return text_typography(
+        "This view could not be shown.",
+        variant="body2",
+        margin=m(4),
+        sx={"color": "text.secondary"},
+        css_classes=[VIEW_FAILED_CLASS],
+    )
+
+
+def swap_in(place: t.Callable[[Viewable], None], view: Viewable, what: str):
+    """Place *view* with *place*, or a failure note when rendering it raises."""
+    try:
+        place(view)
+    except Exception:
+        logger.exception("Failed to render the view of %s", what)
+        place(view_failed())
+
+
+def render_in_turn(
+    swaps: t.Iterable[t.Callable[[], bool]],
+    on_done: t.Callable[[], None] | None = None,
+):
+    """Run *swaps*, which replace placeholders with their views, one per tick of the session.
+
+    Each runs in a callback of its own, so the browser receives each view as
+    soon as it is rendered, rather than all of them once the slowest is, and
+    a click in between is handled in between. A swap returns whether it
+    rendered anything; one that did not, as its placeholder was replaced
+    meanwhile, takes no tick of its own. One that raises is logged and the
+    rest still run. *on_done*, if given, runs once every swap has finished.
+    Outside a served session they all run at once.
+    """
+    pending = deque(swaps)
+    doc = pn.state.curdoc
+
+    def run(swap) -> bool:
+        try:
+            return swap()
+        except Exception:
+            logger.exception("Failed to replace a loading placeholder")
+            return True
+
+    if doc is None or doc.session_context is None:
+        try:
+            for swap in pending:
+                run(swap)
+        finally:
+            if on_done is not None:
+                on_done()
+        return
+
+    def run_next():
+        # One message per view: a swap changes the placeholder and the tile around it.
+        with pn.io.hold(doc):
+            while pending and not run(pending.popleft()):
+                pass
+        if pending:
+            doc.add_next_tick_callback(run_next)
+        elif on_done is not None:
+            on_done()
+
+    if pending:
+        doc.add_next_tick_callback(run_next)
+    elif on_done is not None:
+        on_done()
 
 
 def _is_source(entry: RegistryEntry, editor: FlowDash) -> bool | None:
@@ -365,13 +615,13 @@ class StartCard(Viewer):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self._title = pmui.Typography("Start with a data source", variant="subtitle1", margin=0)
+        self._title = pn.ui.Typography("Start with a data source", variant="subtitle1", margin=0)
         self._steps = pn.pane.HTML(margin=(4, 0, 4, 0), sizing_mode="stretch_width")
-        self.add_button = pmui.Button(
+        self.add_button = pn.ui.Button(
             icon="add", variant="contained", size="small", margin=0, visible=False
         )
         self.add_button.on_click(self._on_add)
-        self.import_button = pmui.Button(
+        self.import_button = pn.ui.Button(
             label="Import a .json file", icon="upload_file", variant="text", size="small", margin=0
         )
         self.import_button.on_click(lambda _event: self.editor._dashboard_bar.open_import())
@@ -379,7 +629,7 @@ class StartCard(Viewer):
             self.add_button, self.import_button, gap="8px", margin=(8, 0, 0, 0)
         )
         self._source: str | None = None
-        self._card = pmui.Paper(
+        self._card = pn.ui.Paper(
             self._title,
             self._steps,
             self._actions,
@@ -387,13 +637,13 @@ class StartCard(Viewer):
             width=380,
             margin=0,
             # The canvas's bottom panel; lift the card to about the middle of the canvas.
-            stylesheets=[":host { margin-bottom: max(24px, calc(50vh - 300px)) !important; }"],
+            stylesheets=[stylesheet("start-card")],
+            # Dashed, as an empty state, but otherwise a level-1 surface.
             sx={
-                "p": 2.5,
+                "p": px(5),
                 "borderStyle": "dashed",
-                "borderWidth": 2,
-                "borderRadius": "16px",
-                "bgcolor": "background.paper",
+                "borderRadius": 2,
+                "bgcolor": SURFACE_CARD,
             },
             css_classes=["flowdash-start-card"],
         )
@@ -418,7 +668,7 @@ class StartCard(Viewer):
         else:
             self._title.object = "Start with a data source"
             self._steps.object = (
-                "<ol style='margin:0;padding-left:20px;line-height:1.7;"
+                "<ol style='margin:0;padding-left:24px;line-height:1.7;"
                 "color:var(--mui-palette-text-secondary)'>"
                 f"<li>Drag {name} from the palette onto the canvas</li>"
                 "<li>Drop a view on its output port to connect it</li>"
@@ -440,9 +690,9 @@ class StartCard(Viewer):
 
 
 def _instance_title(model: AssetModel, instance_id: str, titles: dict[str, str]) -> str:
-    for item in model.items:
-        if item.instance_id == instance_id:
-            return item.config.get("title") or titles.get(item.component_id, item.component_id)
+    item = model.node(instance_id)
+    if item is not None:
+        return item.config.get("title") or titles.get(item.component_id, item.component_id)
     return instance_id
 
 
@@ -463,8 +713,8 @@ def describe_changes(
     component ids to their titles.
     """
     titles = titles or {}
-    before = {item.instance_id: item for item in saved.items} if saved is not None else {}
-    after = {item.instance_id: item for item in current.items}
+    before = {item.instance_id: item for item in saved.nodes()} if saved is not None else {}
+    after = {item.instance_id: item for item in current.nodes()}
     changes: list[tuple[str, str]] = []
 
     def name(model, instance_id):
@@ -482,8 +732,8 @@ def describe_changes(
         if (old.x, old.y) != (new.x, new.y):
             moved = True
 
-    old_edges = {_edge_key(e): e for e in saved.edges} if saved is not None else {}
-    new_edges = {_edge_key(e): e for e in current.edges}
+    old_edges = {_edge_key(e): e for e in saved.all_edges()} if saved is not None else {}
+    new_edges = {_edge_key(e): e for e in current.all_edges()}
 
     def connection(model, key):
         source, _source_port, target, target_port = key
@@ -533,24 +783,27 @@ class UnsavedChangesDialog(Viewer):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self.leave_button = pmui.Button(
+        self.leave_button = pn.ui.Button(
             label="Leave without saving", color="error", variant="text", margin=0
         )
-        self.stay_button = pmui.Button(label="Keep editing", variant="text", margin=0)
-        self.save_button = pmui.Button(label="Save and leave", variant="contained", margin=0)
+        self.stay_button = cancel_button("Keep editing")
+        self.save_button = primary_button("Save and leave")
         self._answered = threading.Lock()
         self.leave_button.on_click(self._answer_with("on_leave"))
         self.stay_button.on_click(self._answer_with("on_stay"))
         self.save_button.on_click(self._answer_with("on_save"))
-        self._changes = pn.pane.HTML(
-            margin=(0, 0, 8, 0), sizing_mode="stretch_width", stylesheets=[_CHANGES_CSS]
+        self._changes = AssetHTML(
+            margin=(0, 0, 8, 0),
+            sizing_mode="stretch_width",
+            stylesheets=[AssetSheet("unsaved-changes")],
         )
         self.changes: list[tuple[str, str]] = []
-        self.dialog = pmui.Dialog(
-            objects=[self._changes],
-            actions=[self.leave_button, pn.layout.HSpacer(), self.stay_button, self.save_button],
+        self.dialog = make_dialog(
+            self._changes,
             title="Save changes before leaving?",
-            open=False,
+            primary=self.save_button,
+            cancel=self.stay_button,
+            extra=[self.leave_button],
         )
         self.dialog.param.watch(self._on_dismissed, "open")
 
@@ -598,33 +851,3 @@ class UnsavedChangesDialog(Viewer):
     def __panel__(self):
         """Render the dialog."""
         return self.dialog
-
-
-class LeavePageGuard(JSComponent):
-    """Has the browser ask before the page is reloaded, closed or left while `active`.
-
-    Navigation inside the app goes through :class:`UnsavedChangesDialog`; this
-    covers leaving the page itself, where the browser shows its own prompt.
-    """
-
-    active = param.Boolean(default=False, doc="Whether leaving the page asks first.")
-
-    _esm = "states_leave_page_guard.js"
-
-    def __init__(self, **params):
-        params.setdefault("height", 0)
-        params.setdefault("width", 0)
-        params.setdefault("margin", 0)
-        super().__init__(**params)
-
-
-_CHANGES_CSS = """
-.changes { list-style: none; margin: 0; padding: 0; font-size: 14px;
-  color: var(--mui-palette-text-secondary); }
-.changes li { display: flex; gap: 10px; align-items: center; padding: 4px 0; }
-.changes li.more { padding-left: 28px; }
-.changes .material-icons { font-family: 'Material Icons'; font-size: 18px; line-height: 1;
-  font-style: normal; font-weight: normal; letter-spacing: normal; text-transform: none;
-  white-space: nowrap; direction: ltr; -webkit-font-smoothing: antialiased;
-  font-feature-settings: 'liga'; }
-"""

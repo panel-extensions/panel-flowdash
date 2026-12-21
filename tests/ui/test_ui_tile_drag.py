@@ -1,7 +1,6 @@
 """UI tests for dragging components between the tile grid, the top bar and the sidebar."""
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 from panel.tests.util import wait_until
 
@@ -21,7 +20,7 @@ pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference alrea
 
 @register(page=False, component=True, sidebar=True, title="Region")
 def region(config):
-    return pmui.Select(label="Region", options=["North", "South"])
+    return pn.ui.Select(label="Region", options=["North", "South"])
 
 
 @register(page=False, component=True, title="Chart", default_size={"width": 600, "height": 300})
@@ -242,8 +241,18 @@ def test_a_tile_dropped_above_the_grid_goes_to_an_empty_top_bar(page):
     serve_component(page, editor)
     assert _areas(editor)[TOP] == []
     grid = _grid_box(page)
-    _drag_tile(page, "Heading", (grid["x"] + grid["width"] / 2, grid["y"] - 20))
+    picker = page.locator(".fd-arrange-for")
+
+    def top_bar_offered():
+        expect(picker.get_by_role("group", name="Screen size being arranged")).to_be_visible()
+        expect(page.locator(".fd-tile-drag-layer [data-area='top']")).to_have_text("Top bar")
+
+    target = (grid["x"] + grid["width"] / 2, grid["y"] - 20)
+    _drag_tile(page, "Heading", target, before_release=top_bar_offered)
     wait_until(lambda: _areas(editor)[TOP] == ["heading"], page, timeout=8000)
+    row = stable_box(page.locator(".fd-controls-bar"), page)
+    strip = stable_box(picker, page)
+    assert strip["y"] + strip["height"] <= row["y"]
 
 
 _FOCUSED = """() => {
@@ -281,8 +290,10 @@ def test_tiles_keep_their_sizes_when_a_component_is_removed_in_the_split(page):
     # Desktop shows the tiles at their own sizes.
     editor._split_view.preferences.sizes = (20.0, 80.0)
     editor._split_view.restore()
-    page.get_by_role("button", name="Split").click()
-    wait_until(lambda: editor.mode == "split", page, timeout=8000)
+    page.get_by_role("button", name="Layout").click()
+    wait_until(lambda: editor.mode == "dashboard", page, timeout=8000)
+    page.get_by_role("button", name="Show the dataflow beside").click()
+    wait_until(lambda: editor._is_split, page, timeout=8000)
     wait_until(lambda: tile_sizes_match(page, editor), page, timeout=8000)
     # The KPI leads the grid, so removing it shifts every tile after it.
     page.locator(".react-flow__node").filter(has_text="KPI").first.click()

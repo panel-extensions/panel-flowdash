@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import base64
 import html
+import itertools
+import math
+from string import Template
 
+from panel_flowdash.auto_layout import TILE_GUTTER
 from panel_flowdash.export.document import (
     KPI,
     Block,
@@ -18,8 +22,13 @@ from panel_flowdash.export.document import (
     Table,
     Text,
 )
+from panel_flowdash.report import CompactGroup
+from panel_flowdash.ui.tokens import GUTTER, RADIUS, TYPE, WIDTH
 
-STYLESHEET = """
+# The document is a reading column: the reading width with a gutter either side.
+# The file stands alone, without the token stylesheet, so the scales' values are
+# written in.
+STYLESHEET = Template("""
 :root {
   color-scheme: light;
   --fd-text: #1f2328;
@@ -35,32 +44,34 @@ body {
   font: 15px/1.6 Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 main {
-  max-width: 860px;
+  max-width: ${main_width}px;
   margin: 0 auto;
-  padding: 48px 32px 64px;
+  padding: 48px ${gutter}px 64px;
 }
 h1, h2, h3, h4 { font-weight: 500; line-height: 1.25; margin: 1.6em 0 0.5em; }
-h1.fd-title { font-size: 2rem; font-weight: 400; margin-top: 0; }
-h2 { font-size: 1.45rem; }
-h3 { font-size: 1.2rem; }
-h4 { font-size: 1.05rem; }
+h1 { font-size: ${title_lg}; }
+h1.fd-title { font-weight: 400; margin-top: 0; }
+h2 { font-size: ${title_md}; }
+h3 { font-size: ${title_sm}; }
+h4 { font-size: 1em; }
 p { margin: 0.6em 0; }
 a { color: #0b62c4; }
 .fd-provenance {
   color: var(--fd-muted);
-  font-size: 0.85rem;
+  font-size: ${small};
   border-bottom: 1px solid var(--fd-rule);
   padding-bottom: 12px;
   margin-bottom: 24px;
 }
-.fd-provenance dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 6px 0 0; }
+.fd-provenance dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 8px 0 0; }
 .fd-provenance dt { font-weight: 500; }
 .fd-provenance dd { margin: 0; }
-.fd-block { margin: 18px 0; break-inside: avoid; }
-figure { margin: 18px 0; break-inside: avoid; }
+.fd-block { margin: 16px 0; break-inside: avoid; }
+.fd-text { overflow-wrap: anywhere; }
+figure { margin: 16px 0; break-inside: avoid; }
 figure img { max-width: 100%; height: auto; display: block; }
-figcaption, .fd-caption { color: var(--fd-muted); font-size: 0.85rem; margin-top: 6px; }
-.fd-kpis { display: flex; flex-wrap: wrap; gap: 12px; margin: 18px 0; }
+figcaption, .fd-caption { color: var(--fd-muted); font-size: ${small}; margin-top: 4px; }
+.fd-kpis { display: flex; flex-wrap: wrap; gap: 12px; margin: 16px 0; }
 .fd-kpi {
   flex: 1 1 160px;
   border: 1px solid var(--fd-rule);
@@ -68,14 +79,18 @@ figcaption, .fd-caption { color: var(--fd-muted); font-size: 0.85rem; margin-top
   padding: 12px 16px;
   break-inside: avoid;
 }
-.fd-kpi-label { color: var(--fd-muted); font-size: 0.85rem; }
-.fd-kpi-value { font-size: 1.8rem; line-height: 1.2; }
-.fd-kpi-detail { color: var(--fd-muted); font-size: 0.85rem; }
-table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
-th, td { text-align: left; padding: 4px 10px; border-bottom: 1px solid var(--fd-rule); vertical-align: top; }
+.fd-compact { container-type: inline-size; margin: 16px 0; }
+.fd-compact > div { display: grid; gap: ${tile_gap}px; }
+.fd-compact > div > div { min-width: 0; overflow-wrap: anywhere; }
+.fd-compact .fd-kpis { margin: 0; }
+.fd-kpi-label { color: var(--fd-muted); font-size: ${small}; }
+.fd-kpi-value { font-size: ${title_lg}; line-height: 1.2; }
+.fd-kpi-detail { color: var(--fd-muted); font-size: ${small}; }
+table { border-collapse: collapse; width: 100%; font-size: ${small}; }
+th, td { text-align: left; padding: 4px 12px; border-bottom: 1px solid var(--fd-rule); vertical-align: top; }
 th { font-weight: 500; border-bottom-width: 2px; }
 .fd-table { overflow-x: auto; }
-pre { background: var(--fd-panel); padding: 12px; border-radius: 6px; overflow-x: auto; font-size: 0.85rem; }
+pre { background: var(--fd-panel); padding: 12px; border-radius: ${radius_sm}px; overflow-x: auto; font-size: ${small}; }
 .fd-placeholder {
   border: 1px dashed var(--fd-rule);
   border-radius: 8px;
@@ -92,7 +107,16 @@ pre { background: var(--fd-panel); padding: 12px; border-radius: 6px; overflow-x
   .fd-table { overflow: visible; }
   h2, h3, h4 { break-after: avoid; }
 }
-"""
+""").substitute(
+    main_width=WIDTH["reading"] + 2 * GUTTER["wide"],
+    tile_gap=TILE_GUTTER,
+    gutter=GUTTER["wide"],
+    title_lg=TYPE["title-lg"].size,
+    title_md=TYPE["title-md"].size,
+    title_sm=TYPE["title-sm"].size,
+    small=TYPE["text-md"].size,
+    radius_sm=RADIUS["sm"],
+)
 
 
 def safe_url(url: str | None) -> str | None:
@@ -149,7 +173,7 @@ def _table(block: Table) -> str:
     )
 
 
-def _block(block: Block, level: int) -> str:
+def _block(block: Block, level: int, groups: dict[str, CompactGroup]) -> str:
     if isinstance(block, Heading):
         tag = f"h{min(block.level + 1, 4)}"
         return f"<{tag}>{_e(block.text)}</{tag}>"
@@ -183,32 +207,40 @@ def _block(block: Block, level: int) -> str:
         title = f"<strong>{_e(block.title)}</strong><br>" if block.title else ""
         return f'<div class="fd-block fd-placeholder">{title}{_e(block.reason)}</div>'
     if isinstance(block, Section):
-        return _section(block, level)
+        return _section(block, level, groups)
     return ""
 
 
-def _blocks(blocks: list[Block], level: int) -> str:
-    """Render blocks, setting runs of KPIs side by side as the dashboard does."""
-    parts: list[str] = []
-    run: list[KPI] = []
-    for block in blocks:
+def _blocks(blocks: list[Block], level: int, groups: dict[str, CompactGroup]) -> str:
+    def row_kind(block):
+        if group := groups.get(getattr(block, "node", None)):
+            return group
         if isinstance(block, KPI):
-            run.append(block)
-            continue
-        if run:
-            parts.append(f'<div class="fd-kpis">{"".join(_kpi(k) for k in run)}</div>')
-            run = []
-        parts.append(_block(block, level))
-    if run:
-        parts.append(f'<div class="fd-kpis">{"".join(_kpi(k) for k in run)}</div>')
+            return "kpi"
+        return None
+
+    parts = []
+    for kind, group in itertools.groupby(blocks, key=row_kind):
+        if isinstance(kind, CompactGroup):
+            tiles = []
+            for _, tile in itertools.groupby(group, key=lambda b: b.node):
+                content = "".join(_block(b, level, groups) for b in tile)
+                tiles.append(f"<div>{content}</div>")
+            parts.append(
+                f'<div class="fd-compact"><div class="fd-group-{kind.index}">{"".join(tiles)}</div></div>'
+            )
+        elif kind == "kpi":
+            parts.append(f'<div class="fd-kpis">{"".join(_kpi(k) for k in group)}</div>')
+        else:
+            parts.extend(_block(block, level, groups) for block in group)
     return "\n".join(p for p in parts if p)
 
 
-def _section(section: Section, level: int) -> str:
+def _section(section: Section, level: int, groups: dict[str, CompactGroup]) -> str:
     classes = "fd-section fd-page-break" if section.page_break_before else "fd-section"
     tag = f"h{min(level + 1, 4)}"
     title = f"<{tag}>{_e(section.title)}</{tag}>" if section.title else ""
-    return f'<section class="{classes}">{title}\n{_blocks(section.blocks, level + 1)}</section>'
+    return f'<section class="{classes}">{title}\n{_blocks(section.blocks, level + 1, groups)}</section>'
 
 
 def provenance_html(document: ExportDocument) -> str:
@@ -227,15 +259,46 @@ def provenance_html(document: ExportDocument) -> str:
     )
 
 
+def _compact_css(group: CompactGroup) -> str:
+    """Match TileGrid's compactRows at each width of the reading column."""
+    selector = f".fd-group-{group.index}"
+    gap = TILE_GUTTER
+    rules = []
+    # Report blocks span the reading column. Saved dashboard percentages
+    # determine which tiles share a row, not how wide the report draws them.
+    columns = math.ceil((WIDTH["reading"] + gap) / (group.maximum + gap))
+    for n in range(1, columns + 1):
+        lower = max(group.maximum, (n - 1) * (group.maximum + gap) - gap)
+        minimum = n * (group.minimum + gap) - gap
+        # Counting from the end starts each full line in column one, so
+        # only the first line can be short.
+        rules.append(f"""
+@container (width > {lower:g}px) and (width >= {minimum}px) {{
+  {selector} {{
+    grid-template-columns: repeat({n}, minmax(0, {group.maximum}px));
+    justify-content: space-between;
+  }}
+  {selector} > * {{ grid-column: auto; }}
+  {selector} > :where(:nth-last-child({n}n)) {{ grid-column: 1; }}
+}}""")
+    return "".join(rules)
+
+
 def write_html(document: ExportDocument) -> str:
     """Return *document* as one self-contained HTML page, with a print stylesheet."""
-    body = _blocks(document.blocks, 1)
+    body = _blocks(document.blocks, 1, document.compact_groups)
+    styles = STYLESHEET
+    if document.compact_groups:
+        css = "".join(
+            _compact_css(group) for group in dict.fromkeys(document.compact_groups.values())
+        )
+        styles += f"@media screen {{{css}}}"
     return (
         "<!doctype html>\n"
         '<html lang="en">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f'<meta name="generator" content="{_e(document.provenance.generator)}">\n'
-        f"<title>{_e(document.title)}</title>\n<style>{STYLESHEET}</style>\n</head>\n"
+        f"<title>{_e(document.title)}</title>\n<style>{styles}</style>\n</head>\n"
         f'<body>\n<main>\n<h1 class="fd-title">{_e(document.title)}</h1>\n'
         f"{provenance_html(document)}\n{body}\n</main>\n</body>\n</html>\n"
     )

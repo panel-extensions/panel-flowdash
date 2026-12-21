@@ -17,12 +17,11 @@ import typing as t
 from functools import partial
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
 from panel_flowdash.admin.form import current_app, current_section
-from panel_flowdash.admin.kit import DRAWER_SX, caption, cell, chip, esc, lock
+from panel_flowdash.admin.kit import DRAWER_SX, caption, cell, chip, esc, lock, toolbar
 from panel_flowdash.asset_store import DASHBOARD_KIND
 from panel_flowdash.component_settings import (
     SCHEMA as COMPONENTS_SCHEMA,
@@ -30,6 +29,9 @@ from panel_flowdash.component_settings import (
     load_components,
 )
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection, register_section
+from panel_flowdash.routing import route_url
+from panel_flowdash.ui.chips import chip as role_chip, style_chip
+from panel_flowdash.ui.compiled import AssetSheet
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.gallery import (
     ROLE_FILTERS,
@@ -38,7 +40,9 @@ from panel_flowdash.ui.gallery import (
     gallery_entry,
     usage_index,
 )
+from panel_flowdash.ui.multi_choice import ChipsMultiChoice
 from panel_flowdash.ui.palette import editor_presets
+from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.value_text import error_text
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
 
@@ -46,8 +50,6 @@ if t.TYPE_CHECKING:
     from panel_flowdash.registry import RegistryEntry
 
 FILTERS = {**ROLE_FILTERS, "off": "Off"}
-
-_CHIP_SX = {"fontSize": "0.875rem"}
 
 COMPONENT_COLUMNS = [
     {"key": "on", "label": "On", "width": "64px", "kind": "switch"},
@@ -61,24 +63,6 @@ COMPONENT_COLUMNS = [
     {"key": "access", "label": "Access", "width": "1.1fr", "kind": "chip"},
 ]
 
-_ICON_CSS = """
-.k .comp .mi { font-family: 'Material Icons'; font-size: 20px; line-height: 1; flex: 0 0 auto;
-  color: var(--mui-palette-primary-text, var(--mui-palette-primary-main)); font-style: normal; font-weight: normal;
-  -webkit-font-feature-settings: 'liga'; font-feature-settings: 'liga'; }
-"""
-
-_DETAILS_CSS = """
-.k dl { display: grid; grid-template-columns: 120px 1fr; gap: 10px 16px; margin: 0; }
-.k dt { color: var(--mui-palette-text-secondary); font-size: 0.8125rem; letter-spacing: 0.25px; }
-.k dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.k .preset { display: flex; flex-direction: column; padding: 8px 12px;
-  border: 1px solid var(--mui-palette-divider); border-top: none; }
-.k .preset:first-child { border-top: 1px solid var(--mui-palette-divider);
-  border-radius: 4px 4px 0 0; }
-.k .preset:last-child { border-radius: 0 0 4px 4px; }
-.k .preset:only-child { border-radius: 4px; }
-.k a { color: var(--mui-palette-primary-text, var(--mui-palette-primary-main)); text-decoration: none; }
-"""
 
 _OVERLINE_SX = {
     "color": "text.secondary",
@@ -173,26 +157,20 @@ class ComponentsSettings(Viewer):
         super().__init__(editable=editable, **params)
         self.project = project
         self._app = current_app()
-        self._alert = pmui.Alert(
+        self._alert = pn.ui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
         self._chips = {
-            key: pmui.Chip(
-                label=label, size="medium", margin=0, sx=_CHIP_SX, css_classes=[f"filter-{key}"]
-            )
+            key: role_chip(label, "filter", css_classes=[f"filter-{key}"])
             for key, label in FILTERS.items()
         }
         for key, widget in self._chips.items():
             widget.on_click(partial(self._set_filter, key))
-        toolbar = pn.Row(
+        filters = toolbar(
             *self._chips.values(),
-            margin=0,
-            sizing_mode="stretch_width",
             styles={
-                "padding": "10px 12px",
-                "align-items": "center",
+                "padding": "8px 12px",
                 "gap": "8px",
-                "flex-wrap": "wrap",
                 "border-bottom": "1px solid var(--mui-palette-divider)",
             },
         )
@@ -200,7 +178,7 @@ class ComponentsSettings(Viewer):
             columns=COMPONENT_COLUMNS,
             searchable=True,
             search_placeholder="Search by name, id, tag or port",
-            toolbar=toolbar,
+            toolbar=filters,
             footer=caption(
                 "Off hides a component from the component list and the agent; dashboards "
                 "using it keep working, and their editors are told.",
@@ -377,11 +355,11 @@ class ComponentsSettings(Viewer):
         with pn.io.hold():
             for key, widget in self._chips.items():
                 active = key == self.filter
-                widget.param.update(
+                style_chip(
+                    widget,
+                    "filter",
+                    selected=active,
                     label=f"{FILTERS[key]} {counts[key]}",
-                    icon="check" if active else None,
-                    variant="filled" if active else "outlined",
-                    color="primary" if active else "default",
                     visible=key == "all" or counts[key] > 0 or active,
                 )
             self._table.object = [
@@ -451,7 +429,8 @@ class ComponentsSettings(Viewer):
 
     def _show_problems(self, problems: t.Sequence[Problem]):
         self._alert.param.update(
-            object="\n\n".join(p.message for p in problems), visible=bool(problems)
+            object="\n\n".join(escape_markdown(p.message) for p in problems),
+            visible=bool(problems),
         )
 
     def _record(self, action: str, component_id: str):
@@ -518,35 +497,37 @@ class ComponentsSettings(Viewer):
     # ------------------------------------------------------------------
 
     def _build_drawer(self):
-        self._drawer_icon = cell("", stylesheets=[_ICON_CSS], sizing_mode=None, width=28)
-        self._drawer_title = pmui.Typography("", variant="h6", margin=0, sx={"fontWeight": 400})
+        self._drawer_icon = cell(
+            "", stylesheets=[AssetSheet("admin-icon")], sizing_mode=None, width=28
+        )
+        self._drawer_title = pn.ui.Typography("", variant="h6", margin=0, sx={"fontWeight": 400})
         self._drawer_subtitle = caption("")
-        close = pmui.IconButton(icon="close", description="Close", size="small", margin=0)
+        close = pn.ui.IconButton(icon="close", description="Close", size="small", margin=0)
         close.on_click(lambda _event: self.close_component())
-        self._drawer_alert = pmui.Alert(
+        self._drawer_alert = pn.ui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
-        self._details = cell("", stylesheets=[_DETAILS_CSS])
-        self._presets_list = cell("", stylesheets=[_DETAILS_CSS])
-        self._placed_by = pmui.MultiChoice(
+        self._details = cell("", stylesheets=[AssetSheet("admin-details")])
+        self._presets_list = cell("", stylesheets=[AssetSheet("admin-details")])
+        self._placed_by = ChipsMultiChoice(
             label="Who can place it",
             placeholder="Everyone",
             options=[],
             sizing_mode="stretch_width",
             margin=0,
         )
-        self._approval = pmui.Switch(
+        self._approval = pn.ui.Switch(
             label="Agent needs approval to place it", value=False, margin=0
         )
         self._approval_note = cell("")
         self._code_rules = cell("")
-        open_list = pmui.Button(
+        open_list = pn.ui.Button(
             label="Open in the component list", variant="outlined", color="default", margin=0
         )
         open_list.on_click(lambda _event: self._open_list())
-        done = pmui.Button(label="Done", variant="contained", margin=0)
+        done = pn.ui.Button(label="Done", variant="contained", margin=0)
         done.on_click(lambda _event: self.done())
-        overline = lambda text: pmui.Typography(
+        overline = lambda text: text_typography(
             text, variant="overline", sx=_OVERLINE_SX, margin=(12, 0, 0, 0)
         )
         head = pn.Row(
@@ -560,7 +541,7 @@ class ComponentsSettings(Viewer):
             styles={
                 "align-items": "flex-start",
                 "gap": "8px",
-                "padding": "20px 20px 12px 20px",
+                "padding": "24px 24px 12px 24px",
                 "box-sizing": "border-box",
                 "flex": "0 0 auto",
             },
@@ -579,7 +560,7 @@ class ComponentsSettings(Viewer):
             sizing_mode="stretch_width",
             styles={
                 "gap": "12px",
-                "padding": "4px 20px 20px 20px",
+                "padding": "4px 24px 24px 24px",
                 "overflow-y": "auto",
                 "flex": "1 1 auto",
                 "min-height": "0",
@@ -595,7 +576,7 @@ class ComponentsSettings(Viewer):
             styles={
                 "gap": "8px",
                 "border-top": "1px solid var(--mui-palette-divider)",
-                "padding": "16px 20px",
+                "padding": "16px 24px",
                 "box-sizing": "border-box",
                 "flex": "0 0 auto",
             },
@@ -614,7 +595,7 @@ class ComponentsSettings(Viewer):
             },
             css_classes=["flowdash-admin-component-drawer"],
         )
-        self._drawer = pmui.Drawer(
+        self._drawer = pn.ui.Drawer(
             body, anchor="right", variant="temporary", size=460, open=False, sx=DRAWER_SX
         )
         self._drawer.param.watch(self._on_drawer_open, "open")
@@ -673,7 +654,10 @@ class ComponentsSettings(Viewer):
             '<span class="muted">None</span>'
         )
         used_links = (
-            ", ".join(f'<a href="{esc(ref.path)}?edit=true">{esc(ref.title)}</a>' for ref in used)
+            ", ".join(
+                f'<a href="{esc(route_url(ref.path, "edit=true"))}">{esc(ref.title)}</a>'
+                for ref in used
+            )
             or '<span class="muted">No dashboard yet</span>'
         )
         details = [
@@ -727,8 +711,10 @@ class ComponentsSettings(Viewer):
             self._drawer_icon.object = (
                 f'<div class="k"><div class="comp">{_icon(described.display_icon)}</div></div>'
             )
-            self._drawer_title.object = described.title
-            self._drawer_subtitle.object = f"{described.role_name} · {status} · {where}"
+            self._drawer_title.object = escape_markdown(described.title)
+            self._drawer_subtitle.object = escape_markdown(
+                f"{described.role_name} · {status} · {where}"
+            )
             self._details.object = (
                 f'<div class="k">{description}<dl>'
                 + "".join(f"<dt>{esc(k)}</dt><dd>{v}</dd>" for k, v in details)

@@ -8,12 +8,9 @@ import pytest
 from panel.tests.util import wait_until
 
 from panel_flowdash import (
-    AssetItem,
-    MemoryAssetStore,
     SidebarAction,
     SidebarItem,
     SidebarSection,
-    register,
 )
 from panel_flowdash.ai import UsageLedger
 from panel_flowdash.app import FlowDashApp
@@ -21,63 +18,30 @@ from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.shell import RAIL_PREFERENCE
+from tests._helpers.ui.shell import COMPONENTS, _overflow, _serve_app, _store_with
 
-from .util import serve_component, stable_box
+from .util import edit_button, serve_component, stable_box
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
 # The app re-renders the editor as it loads a dashboard, so a click can reach
 # Bokeh as a model it already knows, which only warns; see test_ui.py.
-pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
-
-
-@register(page=False, component=True, title="Note")
-def note(config):
-    return "note tile"
-
-
-COMPONENTS = {"Test/note": note}
-
-
-def _overflow(page):
-    """The dashboard bar's overflow menu button."""
-    return page.get_by_role("button", name="More actions")
+pytestmark = [
+    pytest.mark.ui,
+    pytest.mark.filterwarnings("ignore:reference already known"),
+    pytest.mark.xdist_group(__name__),
+    pytest.mark.usefixtures("shared_server"),
+]
 
 
 def _path(page):
     return urlparse(page.url).path
 
 
-def _store_with(*titles):
-    store = MemoryAssetStore()
-    user = resolve_identity().user
-    ids = []
-    for title in titles:
-        model = store.create_asset(user, title)
-        model.items = [AssetItem(instance_id="n1", component_id="Test/note", x=0, y=0)]
-        store.save_asset(model)
-        ids.append(model.asset_id)
-    return store, ids
-
-
-def _serve_app(page, store, suffix, apps=None, **params):
-    def factory():
-        app = FlowDashApp(
-            registry=normalize_components(COMPONENTS), store=store, notifications=False, **params
-        )
-        if apps is not None:
-            apps.append(app)
-        return app
-
-    routes = {
-        "/": factory,
-        "/components": factory,
-        "/browse": factory,
-        "/dashboards": factory,
-        "/asset/[^/]+": factory,
-    }
-    serve_component(page, routes, suffix=suffix)
+def _current_crumb(scope):
+    """The breadcrumb's current page label."""
+    return scope.locator('nav.MuiBreadcrumbs-root [aria-current="page"] .nb-label')
 
 
 def test_edit_and_done_switch_modes_and_url(page):
@@ -92,7 +56,7 @@ def test_edit_and_done_switch_modes_and_url(page):
     assert apps[0]._editor.editable
 
     page.get_by_role("button", name="Done").click()
-    page.get_by_role("button", name="Refresh").wait_for()
+    edit_button(page).wait_for()
     wait_until(lambda: "edit=true" not in page.url, page, timeout=10000)
     assert not apps[0]._editor.editable
 
@@ -110,7 +74,7 @@ def test_done_with_unsaved_changes_asks_and_discards(page):
     dialog = page.get_by_role("dialog")
     dialog.get_by_role("button", name="Leave without saving").click()
 
-    page.get_by_role("button", name="Refresh").wait_for()
+    edit_button(page).wait_for()
     wait_until(lambda: len(apps[0]._editor._tile_items) == 1, page, timeout=10000)
     assert not apps[0]._editor.dirty
     assert "edit=true" not in page.url
@@ -127,8 +91,11 @@ def test_breadcrumb_switches_dashboards(page):
 
     wait_until(lambda: _path(page) == f"/asset/{depot}", page, timeout=10000)
     # Checked on the server: slow runners can take long to repaint the header.
-    wait_until(lambda: apps[0]._shell.dashboard_switcher.label == "Depot", page, timeout=20000)
-    assert apps[0]._current_dashboard.asset_id == depot
+    wait_until(
+        lambda: apps[0]._shell.breadcrumb.segments[-1]["label"] == "Depot", page, timeout=20000
+    )
+    # The breadcrumb names Depot while it loads, so it is loaded a while later.
+    wait_until(lambda: apps[0]._current_dashboard.asset_id == depot, page, timeout=20000)
 
 
 # Pages start at "/": the test server resolves bundles loaded after the first
@@ -137,11 +104,14 @@ def test_rail_navigates_and_marks_the_route(page):
     store, _ = _store_with("Plant")
     _serve_app(page, store, "/")
 
-    page.get_by_role("button", name="Components").click()
+    page.get_by_role("button", name="Components", exact=True).click()
 
     wait_until(lambda: _path(page) == "/components", page, timeout=10000)
     # The rail item and the breadcrumb's current page.
-    expect(page.get_by_role("button", name="Components", exact=True)).to_have_count(2)
+    expect(
+        page.locator(".pmui-navigation-rail").get_by_role("button", name="Components", exact=True)
+    ).to_have_count(1)
+    expect(_current_crumb(page)).to_have_text("Components")
     page.get_by_text("Building blocks for dashboards").wait_for()
     page.get_by_role("button", name="Home", exact=True).last.click()
     wait_until(lambda: _path(page) == "/", page, timeout=10000)
@@ -153,7 +123,10 @@ def test_rail_groups_destinations_into_sections(page):
 
     rail = page.locator(".pmui-navigation-rail")
     assets = rail.get_by_role("group", name="Assets")
-    expect(assets.get_by_role("button", name="Browse")).to_be_visible()
+    expect(assets.get_by_role("button")).to_have_text(
+        [re.compile("Dashboards$"), re.compile("Reports$")]
+    )
+    expect(assets.get_by_role("button", name="Browse")).to_have_count(0)
     data = rail.get_by_role("group", name="Data")
     expect(data.get_by_role("button", name="Components")).to_be_visible()
     expect(rail.get_by_role("group").get_by_role("link", name="Help")).to_have_count(0)
@@ -165,13 +138,30 @@ def test_the_launcher_stays_reachable_with_a_home_dashboard(page):
     _serve_app(page, store, "/", home_dashboard="Plant")
 
     page.get_by_text("note tile").wait_for()
-    page.get_by_role("button", name="Browse", exact=True).first.click()
+    # Open Browse through the command palette; /browse also redirects here.
+    page.locator(".pmui-command-palette-trigger").first.click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_role("combobox").fill("Browse")
+    dialog.get_by_role("combobox").press("Enter")
 
-    wait_until(lambda: _path(page) == "/browse", page, timeout=10000)
+    wait_until(
+        lambda: _path(page) == "/" and urlparse(page.url).query == "view=browse",
+        page,
+        timeout=10000,
+    )
     page.get_by_role("button", name="New", exact=True).wait_for()
     page.get_by_text("Depot").first.wait_for()
+    # Dashboards in the command palette opens the Dashboards asset page.
+    page.locator(".pmui-command-palette-trigger").first.click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_role("combobox").fill("Dashboards")
+    # Enter runs the option selected, once the search has narrowed the list to it.
+    expect(dialog.get_by_role("option").first).to_contain_text("Dashboards")
+    dialog.get_by_role("combobox").press("Enter")
+    wait_until(lambda: _path(page) == "/dashboards", page, timeout=10000)
+    expect(page.locator(".flowdash-browse-header h1")).to_have_text("Dashboards")
     page.get_by_role("button", name="Home", exact=True).first.click()
-    wait_until(lambda: _path(page) == "/", page, timeout=10000)
+    wait_until(lambda: _path(page) == "/" and urlparse(page.url).query == "", page, timeout=10000)
     page.get_by_text("note tile").wait_for()
 
 
@@ -189,7 +179,7 @@ def test_rail_collapses_behind_a_menu_button_on_narrow_screens(page):
     store, _ = _store_with("Plant")
     _serve_app(page, store, "/")
 
-    expect(page.get_by_role("button", name="Components")).to_be_hidden()
+    expect(page.get_by_role("button", name="Components", exact=True)).to_be_hidden()
     page.get_by_role("button", name="Open drawer").click()
     page.locator(".MuiListItemButton-root").filter(has_text="Components").click()
     wait_until(lambda: _path(page) == "/components", page, timeout=10000)
@@ -205,7 +195,7 @@ def test_the_rail_collapses_from_its_button_and_stays_collapsed(page, monkeypatc
     store, _ = _store_with("Plant")
     _serve_app(page, store, "/")
 
-    page.get_by_role("button", name="Components").click()
+    page.get_by_role("button", name="Components", exact=True).click()
     wait_until(lambda: _path(page) == "/components", page, timeout=10000)
     rail = page.locator("nav.rail")
     expect(rail).to_have_css("width", "80px")
@@ -220,8 +210,10 @@ def test_the_rail_collapses_from_its_button_and_stays_collapsed(page, monkeypatc
     show = header.get_by_role("button", name="Show navigation")
     expect(show).to_have_attribute("aria-expanded", "false")
     # The breadcrumb and the search stay in the top bar.
-    expect(header.get_by_role("button", name="Components", exact=True)).to_be_visible()
-    expect(header.get_by_role("button", name="Search", exact=True)).to_be_visible()
+    expect(_current_crumb(header)).to_have_text("Components")
+    from panel_flowdash.ui.command_palette import PLACEHOLDER
+
+    expect(header.get_by_role("button", name=PLACEHOLDER, exact=True)).to_be_visible()
     wait_until(
         lambda: (
             [p.get("preferences", {}).get(RAIL_PREFERENCE) for p in ledger.people().values()]
@@ -252,10 +244,10 @@ def test_the_command_palette_collapses_and_shows_the_rail(page):
     rail = page.locator("nav.rail")
     expect(rail).to_have_css("width", "80px")
 
-    page.keyboard.press("Control+k")
+    page.keyboard.press("ControlOrMeta+k")
     page.get_by_role("option").filter(has_text="Collapse navigation").click()
     expect(rail).to_have_css("width", "0px")
-    page.keyboard.press("Control+k")
+    page.keyboard.press("ControlOrMeta+k")
     page.get_by_role("option").filter(has_text="Show navigation").click()
     expect(rail).to_have_css("width", "80px")
 
@@ -265,7 +257,7 @@ def test_standalone_editor_view_mode_offers_edit(page):
     editor.add_component("Test/note")
     serve_component(page, editor)
 
-    page.get_by_role("button", name="Refresh").wait_for()
+    edit_button(page).wait_for()
     page.get_by_role("button", name="Edit").click()
     page.get_by_role("button", name="Done").wait_for()
     wait_until(lambda: editor.editable, page, timeout=10000)
@@ -274,7 +266,12 @@ def test_standalone_editor_view_mode_offers_edit(page):
 def test_save_follows_unsaved_changes(page):
     store, (dash,) = _store_with("Plant")
     editor = FlowDash(
-        COMPONENTS, notifications=False, store=store, dashboard=dash, user=resolve_identity().user
+        COMPONENTS,
+        notifications=False,
+        store=store,
+        dashboard=dash,
+        user=resolve_identity().user,
+        mode="wiring",
     )
     serve_component(page, editor)
 
@@ -327,7 +324,7 @@ def test_overflow_downloads_and_clears(page, tmp_path):
 
     with page.expect_download() as download:
         _overflow(page).click()
-        page.get_by_role("menuitem", name=re.compile(r"Download$")).click()
+        page.get_by_role("menuitem", name=re.compile(r"Download as file$")).click()
     assert download.value.suggested_filename == "Wired_pair.json"
     path = tmp_path / "export.json"
     download.value.save_as(path)
@@ -335,7 +332,7 @@ def test_overflow_downloads_and_clears(page, tmp_path):
 
     _overflow(page).click()
     clear = page.get_by_role("menuitem", name="Clear canvas")
-    download_item = page.get_by_role("menuitem", name=re.compile(r"Download$"))
+    download_item = page.get_by_role("menuitem", name=re.compile(r"Download as file$"))
     style = "el => getComputedStyle(el).color"
     assert clear.evaluate(style) != download_item.evaluate(style)
     clear.click()
@@ -358,7 +355,7 @@ def test_import_file_from_the_overflow_menu(page, tmp_path):
     editor = editors[0]
 
     _overflow(page).click()
-    page.get_by_role("menuitem", name="Import file").click()
+    page.get_by_role("menuitem", name="Import a file").click()
     page.get_by_role("dialog").locator("input[type=file]").set_input_files(path)
 
     wait_until(
@@ -444,7 +441,7 @@ def test_custom_sidebar_section_in_rail_and_narrow_drawer(page):
     page.get_by_role("menuitem", name="Weekly Summary").click()
     wait_until(lambda: _path(page) == "/reports/weekly", page, timeout=10000)
     page.get_by_text("Weekly Summary body").wait_for()
-    expect(header.get_by_role("button", name="Reports", exact=True)).to_be_visible()
+    expect(header.get_by_role("link", name="Reports", exact=True)).to_be_visible()
     expect(header.get_by_role("button", name="Weekly Summary", exact=True)).to_be_visible()
     # The active rail destination is marked and gets the tinted pill behind its icon.
     expect(reports_button).to_have_attribute("aria-current", "page")
@@ -464,7 +461,7 @@ def test_custom_sidebar_section_in_rail_and_narrow_drawer(page):
     )
     page.locator("#loader").wait_for(state="hidden", timeout=30000)
     page.get_by_text("Weekly Summary body").wait_for(timeout=15000)
-    expect(header.get_by_role("button", name="Reports", exact=True)).to_be_visible()
+    expect(header.get_by_role("link", name="Reports", exact=True)).to_be_visible()
     expect(header.get_by_role("button", name="Weekly Summary", exact=True)).to_be_visible()
 
     # An item added outside this session appears when the rail menu opens.
@@ -489,7 +486,10 @@ def test_custom_sidebar_section_in_rail_and_narrow_drawer(page):
     expect(reports_button).to_be_hidden()
     page.get_by_role("button", name="Open drawer").click()
     drawer = page.locator(".MuiDrawer-paper.sidebar")
-    expect(drawer.get_by_role("button", name="Reports", exact=True)).to_be_visible()
+    reports_row = drawer.get_by_role("button", name="Reports", exact=True).and_(
+        drawer.locator(".MuiListItemButton-root")
+    )
+    expect(reports_row).to_be_visible()
     expect(
         drawer.locator(".MuiListItemButton-root")
         .filter(has_text="Weekly Summary")
@@ -529,18 +529,18 @@ def test_rail_menu_refreshes_its_section_once_after_resizes_and_keyboard(page):
     _serve_app(page, store, "/", apps=apps, sections=[reports])
 
     page.set_viewport_size({"width": 1280, "height": 800})
-    nav = page.get_by_role("navigation")
-    reports_button = nav.get_by_role("button", name="Reports", exact=True)
+    rail = page.locator(".pmui-navigation-rail")
+    reports_button = rail.get_by_role("button", name="Reports", exact=True)
     expect(reports_button).to_be_visible()
 
     # Cross the 600 px breakpoint three times so the rail and the observer re-render repeatedly.
     for _ in range(3):
         page.set_viewport_size({"width": 390, "height": 844})
         expect(reports_button).to_be_hidden()
-        wait_until(lambda: apps[0]._shell._viewport.narrow, page, timeout=10000)
+        wait_until(lambda: apps[0]._shell.narrow, page, timeout=10000)
         page.set_viewport_size({"width": 1280, "height": 800})
         expect(reports_button).to_be_visible()
-        wait_until(lambda: not apps[0]._shell._viewport.narrow, page, timeout=10000)
+        wait_until(lambda: not apps[0]._shell.narrow, page, timeout=10000)
 
     # Opening the rail menu by click must invoke items() exactly once.
     before_click = calls[0]
@@ -612,3 +612,64 @@ def test_external_ctx_navigate_opens_one_popup_without_leaving_app(page):
     assert _path(page) == "/components"
     expect(page.get_by_text("Building blocks for dashboards")).to_be_visible()
     popup.close()
+
+
+@pytest.mark.parametrize("nav_variant", ["rail", "left"])
+def test_a_section_page_updated_in_place_stays_mounted_across_its_paths(page, nav_variant):
+    import weakref
+
+    import panel as pn
+
+    store, _ = _store_with("Plant")
+    labels = ["Tables", "Metrics", "Sources"]
+    pages = weakref.WeakKeyDictionary()
+
+    def data_view(ctx, path):
+        # Like Lumen's Data page: one page per session with its own nav, updated for each path.
+        label = (path or "tables").capitalize()
+        if ctx.app not in pages:
+            nav = pn.ui.MenuList(
+                items=[{"label": name, "url": f"/data/{name.lower()}"} for name in labels],
+                css_classes=["data-nav"],
+                width=200,
+            )
+            nav.on_click(lambda item, ctx=ctx: ctx.navigate(item["url"]))
+            content = pn.Column(css_classes=["data-content"])
+            pages[ctx.app] = (nav, content, pn.Row(nav, content))
+        nav, content, row = pages[ctx.app]
+        nav.active = labels.index(label)
+        content[:] = [pn.ui.Typography(f"{label} page", variant="h5")]
+        return row
+
+    data = SidebarSection(id="data", label="Data", icon="storage", route="data", view=data_view)
+    routes = FlowDashApp.build_routes(
+        registry=normalize_components(COMPONENTS),
+        store=store,
+        notifications=False,
+        sections=[data],
+        nav_variant=nav_variant,
+    )
+    page.set_viewport_size({"width": 1280, "height": 800})
+    serve_component(page, routes, suffix="/data/tables")
+
+    nav = page.locator(".data-nav")
+    expect(page.get_by_text("Tables page")).to_be_visible()
+    # Watch every frame: a remount takes the nav out of the document for a frame or more.
+    nav.evaluate(
+        """el => {
+            window.dataNav = el;
+            window.navLostFrames = 0;
+            const watch = () => {
+                if (!window.dataNav.isConnected) window.navLostFrames += 1;
+                requestAnimationFrame(watch);
+            };
+            requestAnimationFrame(watch);
+        }"""
+    )
+    for label in ["Metrics", "Sources", "Tables"]:
+        nav.locator(".MuiListItemButton-root").filter(has_text=label).click()
+        wait_until(lambda label=label: _path(page) == f"/data/{label.lower()}", page)
+        expect(page.get_by_text(f"{label} page")).to_be_visible()
+    page.wait_for_timeout(1200)
+    assert page.evaluate("window.navLostFrames") == 0
+    assert nav.evaluate("el => el === window.dataNav")

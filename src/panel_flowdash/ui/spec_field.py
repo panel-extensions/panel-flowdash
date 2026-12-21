@@ -28,9 +28,7 @@ import typing as t
 from functools import partial
 
 import panel as pn
-import panel_material_ui as pmui
 import param
-from panel.custom import JSComponent
 from panel.layout import Column
 from panel.widgets import CodeEditor
 from panel.widgets.base import CompositeWidget
@@ -50,7 +48,9 @@ from panel_flowdash.spec_settings import (
     text_spans,
     unrepresented_paths,
 )
-from panel_flowdash.ui.code_field import ACE_THEME_CSS
+from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, CompiledJSComponent, stylesheet
+from panel_flowdash.ui.text import escape_markdown, text_typography
+from panel_flowdash.ui.tokens import m
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
@@ -74,24 +74,12 @@ NOT_SET = "Not set"
 #: What a control shows for a value in the spec it cannot show.
 SET_IN_SPEC = "Set in the spec"
 
-# Hides a control's own label from sight but not from assistive technology.
-_HIDDEN_LABEL_CSS = """
-.MuiInputLabel-root, .MuiFormLabel-root {
-  position: absolute !important;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-}
-fieldset > legend { display: none !important; }
-"""
 
 _RADIO_SX = {
     "& .MuiToggleButton-root, & .MuiButton-root": {
         "textTransform": "none",
         "whiteSpace": "nowrap",
-        "px": 0.75,
+        "px": 1,
         "minWidth": 0,
     },
 }
@@ -105,30 +93,8 @@ _GROUP_SX = {
     "fontWeight": 600,
 }
 
-_EDITOR_CSS = """
-.ace_gutter-cell.fd-spec-only {
-  box-shadow: inset 3px 0 0 var(--mui-palette-warning-main, #ed6c02);
-}
-.ace_gutter-cell.fd-spec-changed-row {
-  box-shadow: inset 3px 0 0 var(--mui-palette-success-main, #2e7d32);
-}
-.fd-spec-changed {
-  position: absolute;
-  background: rgba(46, 125, 50, 0.16);
-}
-"""
 
-_UNSHOWN_CSS = """
-:host { min-width: 0; }
-.fd-spec-path { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 13px;
-  line-height: 20px; color: var(--mui-palette-text-primary); }
-.fd-spec-path code { font-family: var(--fd-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fd-spec-path span { color: var(--mui-palette-text-secondary); font-size: 12px; white-space: nowrap; }
-"""
-
-
-class AceGoto(JSComponent):
+class AceGoto(CompiledJSComponent):
     """Puts the cursor on a line of the visible Ace editor beside it, scrolled into view and focused."""
 
     goto = param.Dict(
@@ -138,8 +104,6 @@ class AceGoto(JSComponent):
         editor, scrolled into view, and gives it focus; *count* tells requests
         for the same line apart.""",
     )
-
-    _esm = "spec_field_ace_goto.js"
 
 
 def _css_name(key: str) -> str:
@@ -221,10 +185,10 @@ class SpecEditor(CompositeWidget):
         self._changed: list = []
         self._controls: dict[str, tuple[SpecSetting, t.Any]] = {}
         self._spans: dict = {}
-        self._label = pmui.Typography(
+        self._label = text_typography(
             self.label or "", variant="caption", sx=_CAPTION_SX, margin=0
         )
-        self.mode_toggle = pmui.RadioButtonGroup(
+        self.mode_toggle = pn.ui.RadioButtonGroup(
             options=MODES,
             value=self.mode,
             size="small",
@@ -242,7 +206,7 @@ class SpecEditor(CompositeWidget):
         self.mode_toggle.link(self, value="mode", bidirectional=True)
         # The paths the form cannot show, each with a link to its lines in the text.
         self.unshown = pn.Column(
-            margin=(10, 0, 0, 0),
+            margin=m(t=4),
             sizing_mode="stretch_width",
             visible=False,
             css_classes=["fd-spec-unshown"],
@@ -259,21 +223,21 @@ class SpecEditor(CompositeWidget):
             sizing_mode="stretch_width",
             margin=0,
             css_classes=["fd-spec-editor"],
-            stylesheets=[ACE_THEME_CSS, _EDITOR_CSS],
+            stylesheets=[stylesheet("ace-theme"), stylesheet("spec-gutter")],
             styles={
                 "border": "1px solid var(--mui-palette-divider, #ccc)",
                 "border-radius": "4px",
             },
         )
-        self.status = pmui.Typography(
+        self.status = pn.ui.Typography(
             variant="caption", margin=(4, 0, 0, 0), css_classes=["fd-spec-status"]
         )
         self._goto = AceGoto()
         self._labels: dict[str, dict[str, t.Any]] = {}
-        self._notes = pmui.Typography(
+        self._notes = pn.ui.Typography(
             variant="caption",
             sx=_CAPTION_SX,
-            margin=(6, 0, 0, 0),
+            margin=m(t=3),
             visible=False,
             css_classes=["fd-spec-notes"],
         )
@@ -281,7 +245,7 @@ class SpecEditor(CompositeWidget):
             self._label,
             pn.layout.HSpacer(),
             self.mode_toggle,
-            margin=(0, 0, 6, 0),
+            margin=m(b=3),
             sizing_mode="stretch_width",
             align="center",
         )
@@ -302,7 +266,7 @@ class SpecEditor(CompositeWidget):
         self.param.watch(self._syntax_set, "syntax")
         self.param.watch(self._layout_set, "layout")
         self.param.watch(self._disabled_set, "disabled")
-        self.param.watch(lambda e: setattr(self._label, "object", e.new or ""), "label")
+        self.param.watch(lambda e: setattr(self._label, "object", escape_markdown(e.new)), "label")
         self._rebuild_form()
         self._show_text(self.value)
         self._sync_form()
@@ -363,30 +327,31 @@ class SpecEditor(CompositeWidget):
         # its own, hidden, so it is named for assistive technology.
         common: dict[str, t.Any] = {
             "margin": 0,
+            "align": "center",
             "label": setting.title,
             "css_classes": ["fd-spec-setting", f"fd-spec-{_css_name(setting.key)}"],
         }
         if setting.widget != "switch":
-            common["stylesheets"] = [_HIDDEN_LABEL_CSS]
+            common["stylesheets"] = [stylesheet("spec-hidden-label")]
         if setting.doc:
             common["description"] = setting.doc
         if setting.widget == "switch":
-            return pmui.Switch(value=False, size="small", **common)
+            return pn.ui.Switch(value=False, size="small", **common)
         if setting.widget == "radio":
-            return pmui.RadioButtonGroup(options=[], size="small", sx=_RADIO_SX, **common)
+            return pn.ui.RadioButtonGroup(options=[], size="small", sx=_RADIO_SX, **common)
         if setting.widget == "select":
-            return pmui.Select(
+            return pn.ui.Select(
                 options=[],
                 size="small",
                 sizing_mode="stretch_width",
-                **common,
+                **{**common, "stylesheets": [*common["stylesheets"], stylesheet("column-icon")]},
             )
         if setting.widget == "integer":
             widget = OptionalIntInput
         elif setting.widget == "number":
             widget = OptionalFloatInput
         else:
-            return pmui.TextInput(size="small", sizing_mode="stretch_width", **common)
+            return pn.ui.TextInput(size="small", sizing_mode="stretch_width", **common)
         return widget(
             value=None,
             size="small",
@@ -397,7 +362,7 @@ class SpecEditor(CompositeWidget):
 
     def _row(self, setting: SpecSetting, control: t.Any) -> pn.Row:
         """Lay a control out beside its label, as one row of the form."""
-        label = pmui.Typography(
+        label = text_typography(
             "" if setting.widget == "switch" else setting.title,
             variant="body2",
             width=_LABEL_WIDTH,
@@ -405,7 +370,7 @@ class SpecEditor(CompositeWidget):
             align="center",
             css_classes=["fd-spec-label"],
         )
-        return pn.Row(label, control, margin=(3, 0), sizing_mode="stretch_width", align="center")
+        return pn.Row(label, control, margin=m(2, 0), sizing_mode="stretch_width", align="center")
 
     def _rebuild_form(self, *_events):
         groups: dict[str | None, list] = {}
@@ -420,11 +385,11 @@ class SpecEditor(CompositeWidget):
         for group, rows in groups.items():
             if group:
                 objects.append(
-                    pmui.Typography(
+                    text_typography(
                         group,
                         variant="caption",
                         sx=_GROUP_SX,
-                        margin=(10 if objects else 2, 0, 2, 0),
+                        margin=m(t=4 if objects else 1, b=1),
                         css_classes=["fd-spec-group"],
                     )
                 )
@@ -480,8 +445,11 @@ class SpecEditor(CompositeWidget):
         self._notes.object = " ".join(notes)
         self._notes.visible = bool(notes)
 
+    @pn.io.hold()
     def _control_changed(self, setting: SpecSetting, event):
-        if self._syncing or self.error is not None:
+        # `disabled` is the editor's own param, which the browser cannot set,
+        # unlike the controls' and the text editor's, which it can.
+        if self._syncing or self.error is not None or self.disabled:
             return
         value = event.new
         if setting.widget in ("select", "radio"):
@@ -489,7 +457,7 @@ class SpecEditor(CompositeWidget):
         try:
             new = setting.write(self.value or {}, value)
         except SpecPathError as exc:
-            self.status.object = error_text(exc)
+            self.status.object = escape_markdown(error_text(exc))
             self._sync_form()
             return
         if new != self.value or list(new) != list(self.value or {}):
@@ -539,6 +507,8 @@ class SpecEditor(CompositeWidget):
     def flush(self) -> bool:
         """Apply text typed and not applied yet, returning whether the text is a valid spec."""
         self._pauses += 1
+        if self.disabled:
+            return self.error is None
         text = self.editor.value_input
         if text != self._applied or self.error is not None:
             return self._apply_text(text)
@@ -621,7 +591,7 @@ class SpecEditor(CompositeWidget):
         rows: list = []
         if unknown:
             rows.append(
-                pmui.Typography(
+                pn.ui.Typography(
                     "Not in the form",
                     variant="caption",
                     sx=_GROUP_SX,
@@ -630,7 +600,7 @@ class SpecEditor(CompositeWidget):
                 )
             )
         for path in unknown:
-            link = pmui.Button(
+            link = pn.ui.Button(
                 label=f"Edit in {self.syntax_label}",
                 icon="edit_note",
                 variant="text",
@@ -642,19 +612,19 @@ class SpecEditor(CompositeWidget):
                 css_classes=["fd-spec-edit-in-text"],
             )
             link.on_click(partial(self._reveal_clicked, path))
-            label = pn.pane.HTML(
+            label = AssetHTML(
                 f'<div class="fd-spec-path"><code>{html.escape(path_text(path))}</code>'
                 f"<span>{html.escape(_summary(get_path(spec, path)))}</span></div>",
                 margin=0,
                 align="center",
                 sizing_mode="stretch_width",
-                stylesheets=[_UNSHOWN_CSS],
+                stylesheets=[AssetSheet("spec-paths")],
             )
             rows.append(
                 pn.Row(
                     label,
                     link,
-                    margin=(1, 0),
+                    margin=m(1, 0),
                     sizing_mode="stretch_width",
                     align="center",
                     css_classes=["fd-spec-unshown-row"],
@@ -670,13 +640,14 @@ class SpecEditor(CompositeWidget):
             return parse_spec_yaml(text)
         return parse_spec(text), None
 
+    @pn.io.hold()
     def _apply_text(self, text: str) -> bool:
         """Take the spec *text* holds, keeping the text as typed, or say why it is not a spec."""
         try:
             spec, doc = self._parse(text)
         except SpecTextError as exc:
             self.error = error_text(exc)
-            self.status.object = f"Not applied. {self.error}"
+            self.status.object = f"Not applied. {escape_markdown(self.error)}"
             self.editor.annotations = [
                 {
                     "row": exc.line - 1,
@@ -708,7 +679,7 @@ class SpecEditor(CompositeWidget):
         return True
 
     def _edited(self, event):
-        if self._syncing:
+        if self._syncing or self.disabled:
             return
         self._pauses += 1
         self._apply_text(event.new or "")
@@ -719,7 +690,7 @@ class SpecEditor(CompositeWidget):
             self.unsent = unsent
 
     def _typing(self, *_events):
-        if self._syncing:
+        if self._syncing or self.disabled:
             return
         self._sync_unsent()
         if not self.unsent and self.error is not None:
@@ -735,7 +706,12 @@ class SpecEditor(CompositeWidget):
 
         async def later():
             await asyncio.sleep(APPLY_DELAY)
-            if pause == self._pauses and self.live and self.editor.value_input != self._applied:
+            if (
+                pause == self._pauses
+                and self.live
+                and not self.disabled
+                and self.editor.value_input != self._applied
+            ):
                 self._apply_text(self.editor.value_input)
 
         param.parameterized.async_executor(later)

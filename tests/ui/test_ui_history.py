@@ -14,9 +14,9 @@ from pydantic_ai import Agent
 
 from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
 from panel_flowdash.util import _dialogs, open_dialog
+from tests._helpers.agent import scripted
+from tests._helpers.ui.shell import _serve_app, _store_with
 
-from ..test_agent_tools import scripted
-from .test_ui_shell import _serve_app, _store_with
 from .util import open_assistant
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
@@ -164,12 +164,16 @@ def wind_app(page, tmp_path, monkeypatch):
     from panel_flowdash.app import FlowDashApp
     from panel_flowdash.auth import resolve_identity
     from panel_flowdash.registry import build_registry
+    from tests._helpers.ui.wind_energy import EXAMPLE, EXAMPLE_LOAD_TIMEOUT
 
-    from .test_ui_example_wind_energy import EXAMPLE, EXAMPLE_LOAD_TIMEOUT
     from .util import serve_component
 
     if not (EXAMPLE / "_data" / "turbines.csv.gz").exists():
         pytest.skip("Example data not available.")
+    # Headless Chromium draws WebGL in software, where the turbine map's 71,790 points
+    # stalled the page for up to a minute when the grid reflowed after the added tile.
+    # The revert is what this measures, so the map's deck.gl scripts fail to load.
+    page.route(re.compile(r".*/deck\.gl@[^/]+/"), lambda route: route.abort())
     monkeypatch.setenv("WIND_ENERGY_DB", str(tmp_path / "dashboards.db"))
     monkeypatch.setattr(sys, "path", [str(EXAMPLE), *sys.path])
     spec = importlib.util.spec_from_file_location("wind_energy_init", EXAMPLE / "__init__.py")
@@ -234,7 +238,7 @@ def test_reverting_a_large_dashboard_ends_quickly(page, wind_app, monkeypatch):
     monkeypatch.setattr(FlowDash, "_hydrate_model", counted)
     monkeypatch.setattr(FlowDash, "_restore_version", timed)
 
-    page.keyboard.press("Control+k")
+    page.keyboard.press("ControlOrMeta+k")
     search = page.get_by_role("combobox", name=re.compile("^Search dashboards"))
     search.press_sequentially("markdown")
     search.press("Enter")
@@ -248,7 +252,7 @@ def test_reverting_a_large_dashboard_ends_quickly(page, wind_app, monkeypatch):
     wait_until(lambda: not editor.edit_history.busy, page, timeout=20000)
 
     # The browser renders this dashboard slowly on busy runners, so the steps get its load timeout.
-    from .test_ui_example_wind_energy import EXAMPLE_LOAD_TIMEOUT
+    from tests._helpers.ui.wind_energy import EXAMPLE_LOAD_TIMEOUT
 
     page.get_by_role("button", name="Artifacts").click(timeout=EXAMPLE_LOAD_TIMEOUT)
     page.get_by_text(re.compile(r" edited$")).click(timeout=EXAMPLE_LOAD_TIMEOUT)
@@ -272,8 +276,8 @@ def test_reverting_a_large_dashboard_ends_quickly(page, wind_app, monkeypatch):
     assert editor.settings.description == ""
 
 
-def test_escape_does_not_dismiss_the_overwrite_question(page):
-    """Escape cannot leave the agent's apply waiting on a question nobody can answer."""
+def test_escape_answers_the_overwrite_question_with_keep(page):
+    """Escape cancels the question, so the agent's apply ends and the user's edits stay."""
     store, (dash,) = _store_with("Plant")
     agent = Agent(
         scripted(("add_node", {"component": "Test/note"})),
@@ -307,10 +311,6 @@ def test_escape_does_not_dismiss_the_overwrite_question(page):
     dialog = page.get_by_role("dialog")
     expect(dialog.get_by_text("Apply version 1?")).to_be_visible()
     page.keyboard.press("Escape")
-    page.wait_for_timeout(500)
-    expect(dialog.get_by_text("Apply version 1?")).to_be_visible()
-
-    dialog.get_by_role("button", name="Keep my changes").click()
     expect(page.get_by_role("dialog")).to_have_count(0)
     # The apply is answered, so its button stops spinning and the canvas keeps the edit.
     expect(page.locator(".MuiButton-loading")).to_have_count(0)

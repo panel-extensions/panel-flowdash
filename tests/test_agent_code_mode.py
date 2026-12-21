@@ -27,11 +27,13 @@ from panel_flowdash.agent.assistant import create_agent
 from panel_flowdash.agent.code_mode import (
     CODE_MODE_TOOLS,
     ScriptApprovals,
+    instructions,
     script_result,
     uses_code_mode,
 )
 from panel_flowdash.agent.steps import REFUSED
-from panel_flowdash.agent.tools import FlowDashDeps, ToolText, approval_policy
+from panel_flowdash.agent.tool_calls import ToolText, _noted
+from panel_flowdash.agent.tools import TOOLS, FlowDashDeps, approval_policy
 
 from .test_agent_ops import _editor
 from .test_agent_tools import _app, scripted
@@ -151,7 +153,7 @@ async def test_the_model_sees_run_code_beside_the_tools_that_stay_tool_calls(ops
     await _runner(ops, scripts).run("Hello")
     assert "run_code" in scripts.tools
     assert not set(scripts.tools) & set(CODE_MODE_TOOLS)
-    for name in ("save_dashboard", "delete_dashboard", "share_dashboard", "edit_report"):
+    for name in ("save_dashboard", "delete_dashboard", "share_dashboard", "new_dashboard"):
         assert name in scripts.tools
     assert "Work in code mode" in scripts.instructions
     assert "def add_node(" in scripts.instructions
@@ -182,6 +184,62 @@ connect(source="a.nope", target="a.value")
     assert "a:" in ops.get_dashboard()
 
 
+async def test_reads_return_their_data_beside_the_fenced_message(ops):
+    code = """
+add_node(component="T/number", name="a")
+p = await preview_dashboard()
+v = await validate_dashboard()
+d = await list_dashboards()
+[p["message"], sorted(p["preview"]), v["issues"], [x["title"] for x in d["dashboards"]]]
+"""
+    scripts = Scripts(code)
+    await _runner(ops, scripts).run("Read it")
+    ((message, preview, issues, dashboards),) = scripts.results
+    assert message.startswith("The preview") and "<data-" in message
+    assert preview and issues == [] and dashboards == ["Mine"]
+
+
+def test_text_added_to_a_tool_result_keeps_its_data():
+    added = ToolText("Added.", node="a") + " It is shown."
+    noted = _noted(added, "Copied it.")
+    assert noted == "Added. It is shown. Copied it."
+    assert noted.data == {"node": "a"}
+
+
+def test_every_dashboard_tool_is_either_a_script_function_or_a_tool_call():
+    tool_calls = {
+        "add_web_table",
+        "ask_in_report",
+        "copy_nodes",
+        "create_asset",
+        "delete_dashboard",
+        "edit_report",
+        "export_report",
+        "get_report",
+        "list_templates",
+        "move_nodes",
+        "new_dashboard",
+        "new_dashboard_from_template",
+        "replace_dashboard",
+        "report_text",
+        "run_pending",
+        "save_dashboard",
+        "search_web_tables",
+        "set_report",
+        "share_dashboard",
+        "view_dashboard",
+    }
+    assert not tool_calls & set(CODE_MODE_TOOLS)
+    assert tool_calls | set(CODE_MODE_TOOLS) == {func.__name__ for func in TOOLS}
+
+
+def test_the_instructions_name_only_what_the_run_offers():
+    assert "lay out the tiles" in instructions(CODE_MODE_TOOLS)
+    text = instructions(("get_dashboard", "add_node", "connect"))
+    assert "add the nodes, connect them." in text
+    assert "tiles" not in text and "validate" not in text
+
+
 async def test_a_refusal_stops_a_script():
     assert script_result(ToolText("Added.", node="a")) == {"message": "Added.", "node": "a"}
     with pytest.raises(RuntimeError, match="Refused: not yours"):
@@ -189,7 +247,9 @@ async def test_a_refusal_stops_a_script():
 
 
 @pytest.mark.parametrize("approved", [True, False])
-async def test_a_call_needing_approval_waits_for_the_user_in_the_middle_of_a_script(ops, approved):
+async def test_a_call_needing_approval_waits_for_the_user_in_the_middle_of_a_script(
+    ops, approved, caplog
+):
     code = """
 add_node(component="T/number", name="a")
 try:
@@ -205,8 +265,10 @@ s
     asked = _decide(runner.state, approved)
     await runner.run("Build it")
     assert [(e.tool_name, e.args) for e in asked] == [
-        ("add_node", {"component": "T/scaled", "config": None, "name": "s"})
+        ("add_node", {"component": "T/scaled", "config": None, "name": "s", "description": None})
     ]
+    # panel-agents warns when it gives up waiting for the stream to report a request.
+    assert "did not report deferred tool calls" not in caplog.text
     (result,) = scripts.results
     text = ops.get_dashboard()
     assert "  d:" in text and "  a:" in text

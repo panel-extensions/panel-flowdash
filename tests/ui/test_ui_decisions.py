@@ -18,7 +18,7 @@ from pydantic_ai.models.function import FunctionModel
 from panel_flowdash import FlowDash, decisions, model_node, register
 from panel_flowdash.ai import ModelEntry
 from panel_flowdash.model_node import CONTEXT_KEY, ModelService
-from tests.test_decisions import MODEL, Expensive, Genes, Provider
+from tests._helpers.decisions import MODEL, Expensive, Genes, Provider
 
 from .util import serve_component
 
@@ -94,14 +94,12 @@ def _gate(editor, source, node):
 
 @pytest.mark.parametrize("dark", [False, True], ids=["light", "dark"])
 def test_a_closed_gate_greys_what_it_holds_on_the_canvas(page, dark):
-    import panel_material_ui as pmui
-
     editor = _editor(Provider(p=0.32), mode="wiring")
     source, node = _decide(editor)
     gate, held = _gate(editor, source, node)
     _run(editor._component_instances[node].regenerate())
     page.set_viewport_size({"width": 1440, "height": 900})
-    serve_component(page, pmui.Page(main=[editor], dark_theme=dark))
+    serve_component(page, pn.ui.Page(main=[editor], dark_theme=dark))
     card = page.locator(f".react-flow__node[data-id='{held}']")
     badge = card.locator(".fd-skip-badge")
     expect(badge).to_have_text(REASON, timeout=15000)
@@ -134,13 +132,11 @@ def test_a_skipped_tile_shows_the_gates_reason(page):
 
 @pytest.mark.parametrize("dark", [False, True], ids=["light", "dark"])
 def test_a_per_row_decision_adds_its_columns(page, dark):
-    import panel_material_ui as pmui
-
     editor = _editor(Provider(), editable=False)
     _source, node = _decide(editor, per_row=True)
     table = editor.add_component("Demo/rows", position=(640, 0))
     editor.connect(node, "table", table, "rows")
-    serve_component(page, pmui.Page(main=[editor], dark_theme=dark))
+    serve_component(page, pn.ui.Page(main=[editor], dark_theme=dark))
     tile = page.locator(".fd-model-node")
     run = tile.get_by_role("button", name="Decide 4 rows")
     expect(run).to_be_visible(timeout=15000)
