@@ -1688,9 +1688,12 @@ def accepts_queryable_delivery(
     port_type: str | None = None,
 ) -> bool:
     """Whether an input port can receive a :class:`Queryable` or Narwhals frame via delivery."""
-    if parameter is None or type(parameter).__name__ == "Parameter":
-        return True
-    if type(parameter).__name__ == "ClassSelector" and _declared_class(parameter) is None:
+    pname = type(parameter).__name__
+    if (
+        parameter is None
+        or pname == "Parameter"
+        or (pname == "ClassSelector" and getattr(parameter, "class_", None) is None)
+    ):
         return True
     return delivery_kind(parameter, port_type) is not None
 

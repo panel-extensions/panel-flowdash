@@ -1266,5 +1266,13 @@ def test_an_in_memory_table_of_any_backend_is_sent_shown_and_stored_as_rows(back
         "data": "(a table of 2 rows; columns: n)"
     }
     assert tool_node.result_kind(frame) == "table"
-    stored = ToolResult(tool="t", key="k", kind="table", at="now", value=frame).to_data()
-    assert stored["value"] == {"columns": ["n"], "index": [0, 1], "data": [[1], [2]]}
+    result = ToolResult(tool="t", key="k", kind="table", at="now", value=frame)
+    assert result.to_data()["value"] == {"columns": ["n"], "index": [0, 1], "data": [[1], [2]]}
+
+    service = _service({"rows": NodeTool("rows", len, "Rows")})
+    editor, _, node = _editor(service, tool="rows", arguments={"data": "{{ value }}"})
+    tool = _tool(editor, node)
+    tool._use(result)
+    assert isinstance(tool.table, pd.DataFrame)
+    assert tool.table["n"].tolist() == [1, 2]
+    assert tool._body_objects()

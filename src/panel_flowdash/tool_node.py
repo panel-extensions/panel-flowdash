@@ -506,9 +506,9 @@ def _is_image(value: t.Any) -> bool:
 
 
 def as_table(value: t.Any) -> t.Any:
-    """Return *value* as a table, None when it cannot be one."""
+    """Return *value* as a pandas table, None when it cannot be one."""
     if is_table(value):
-        return value
+        return pandas_table(value)
     try:
         import pandas as pd
 
@@ -575,9 +575,7 @@ class ToolResult:
         if self.kind == "table":
             frame = as_table(value)
             if frame is not None and len(frame) <= _MAX_STORED_ROWS:
-                data["value"] = json.loads(
-                    pandas_table(frame).to_json(orient="split", date_format="iso")
-                )
+                data["value"] = json.loads(frame.to_json(orient="split", date_format="iso"))
         elif self.kind in ("text", "json"):
             try:
                 text = json.dumps(_json_ready(value))
