@@ -146,6 +146,19 @@ def test_the_message_shares_as_much_of_the_table_as_the_sharing_level_allows():
     assert "EGFR" not in nothing and "hr (float64)" not in nothing
 
 
+@pytest.mark.parametrize("backend", ["polars", "pyarrow", "narwhals"])
+def test_an_in_memory_table_of_any_backend_is_shared_like_a_pandas_one(backend):
+    data = {"gene": ["EGFR", "KRAS"], "hr": [1.28, 1.35]}
+    if backend == "narwhals":
+        frame = pytest.importorskip("narwhals").from_native(pd.DataFrame(data))
+    else:
+        module = pytest.importorskip(backend)
+        frame = module.table(data) if backend == "pyarrow" else module.DataFrame(data)
+    sample = build_message("Rank {{ data }}", {"data": frame}, "sample")
+    assert "2 rows; columns: gene (" in sample and "hr (float64)" in sample
+    assert "EGFR,1.28" in sample and "Aggregates" in sample
+
+
 @pytest.mark.parametrize("spec", [ALTAIR_SPEC, PLOTLY_SPEC], ids=["altair", "plotly"])
 @pytest.mark.parametrize("sharing", ["sample", "schema", "none"])
 def test_a_charts_spec_is_never_sent_with_its_data(spec, sharing):

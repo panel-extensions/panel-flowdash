@@ -18,6 +18,7 @@ from panel_flowdash import FlowDash, MemoryAssetStore
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.component_spec import InputPort
 from panel_flowdash.util import (
+    ResultCache,
     _confirmations,
     _dialogs,
     call_locked,
@@ -781,3 +782,16 @@ def test_a_gated_view_waits_on_the_source_of_its_missing_input_when_labels_repea
     state.primary = "rows"
 
     assert body.visible and not placeholder.visible
+
+
+def test_a_result_cache_keeps_the_most_recently_used_results():
+    cache = ResultCache(2)
+    cache.put("a", 1)
+    cache.put("b", 2)
+    assert cache.get("a") == 1
+    cache.put("c", 3)
+    assert (cache.get("a"), cache.get("b"), cache.get("c"), len(cache)) == (1, None, 3, 2)
+    cache.put(None, 4)
+    assert cache.get(None) is None and len(cache) == 2
+    cache.clear()
+    assert not cache
