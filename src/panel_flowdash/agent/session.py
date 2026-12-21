@@ -1496,6 +1496,9 @@ class _SessionRunner(AgentRunner):
         editor.end_turn()
         self._session.publish_user_edits()
         self.deps.start_request(prompt if isinstance(prompt, str) else None, run_id)
+        self.deps.offers_palette = any(
+            isinstance(ts, ActionToolset) for ts in [*base_toolsets, *extra_toolsets]
+        )
         if answering is not None:
             try:
                 editor.answer_pending(answering, run_id)

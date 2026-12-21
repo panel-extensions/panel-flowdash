@@ -1423,3 +1423,91 @@ async def test_an_extension_tool_edits_a_copy_and_takes_it_back_when_it_fails(
         # The copies the failed call made are gone, and its retry ran out.
         assert _nodes(exploration.editor) == ["base", "sc", "s2"]
         assert call.status == "failed"
+
+
+def _parallel_follow_up(adapter, factor):
+    """An Explore agent whose own async edit of s2 yields to its own read, both in one step."""
+    from pydantic_ai import Agent, FunctionToolset
+
+    from panel_flowdash.agent import DashboardToolCalls, FlowDashDeps, OperationError, guarded
+    from tests._helpers.agent import responses
+
+    async def rescale(ctx, factor: int) -> str:
+        ctx.deps.ops.set_config("s2", {"factor": factor})
+        await asyncio.sleep(0.01)
+        if factor > 5:
+            raise OperationError("A factor above 5 hides the trend; use at most 5.")
+        return f"Scaled by {factor}."
+
+    async def peek(ctx) -> str:
+        return "Peeked."
+
+    toolset = FunctionToolset(max_retries=0)
+    capabilities = []
+    if adapter == "capability":
+        toolset.add_function(rescale, takes_ctx=True)
+        toolset.add_function(peek, takes_ctx=True)
+        capabilities.append(DashboardToolCalls(["peek"], editing=["rescale"]))
+    else:
+        # Registered without sequential=True, the helper alone keeps the calls apart.
+        toolset.add_function(guarded(rescale, lock=True, listen=True), takes_ctx=True)
+        toolset.add_function(guarded(peek), takes_ctx=True)
+    return Agent(
+        responses([("rescale", {"factor": factor}), ("peek", {})]),
+        deps_type=FlowDashDeps,
+        toolsets=[toolset],
+        capabilities=capabilities,
+    )
+
+
+@pytest.mark.parametrize("adapter", ["guarded", "capability"])
+@pytest.mark.parametrize("factor", [3, 7], ids=["kept", "taken-back"])
+async def test_a_read_alongside_an_extension_edit_keeps_its_copies_apart(
+    store, monkeypatch, adapter, factor
+):
+    app, _ = _open(store, monkeypatch, explore_agent=_scaled_chain())
+    session = app._agent_session
+    runner = session.explore_runner
+    await runner.run("Scale it")
+    runner.agent = _parallel_follow_up(adapter, factor)
+    runner.messages = []
+    await runner.run("Rescale and look")
+    exploration = session.explorations.exploration()
+    edit, read = runner.state.tool_calls["call-0-0"], runner.state.tool_calls["call-0-1"]
+    assert _config(exploration, "s2") == {}
+    # The read neither takes the edit's rollback nor its note about the copies.
+    assert "s2_2" not in str(read.result)
+    if factor == 3:
+        assert str(read.result) == "Peeked."
+        assert _config(exploration, "s2_2") == {"factor": 3}
+        assert "Use 's2_2'" in str(edit.result)
+    else:
+        assert _nodes(exploration.editor) == ["base", "sc", "s2"]
+        assert edit.status == "failed"
+
+
+async def test_a_cancelled_edit_takes_back_its_copies_while_a_read_waits(store, monkeypatch):
+    from panel_flowdash.agent import FlowDashDeps, run_tool_call
+
+    app, _ = _open(store, monkeypatch, explore_agent=_scaled_chain())
+    session = app._agent_session
+    await session.explore_runner.run("Scale it")
+    exploration = session.explorations.exploration()
+    deps = FlowDashDeps(session.explorations)
+    copied = asyncio.Event()
+
+    async def rescale():
+        deps.ops.set_config("s2", {"factor": 3})
+        copied.set()
+        await asyncio.sleep(10)
+
+    edit = asyncio.ensure_future(run_tool_call(deps, rescale, run_id="next", lock=True))
+    await copied.wait()
+    read = asyncio.ensure_future(run_tool_call(deps, lambda: "Peeked.", run_id="next"))
+    await asyncio.sleep(0)
+    assert not read.done()
+    edit.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await edit
+    assert await read == "Peeked."
+    assert _nodes(exploration.editor) == ["base", "sc", "s2"]

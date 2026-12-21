@@ -146,7 +146,8 @@ instructions is sent with each request. `create_agent` takes three options for t
   offered need: to keep the `# revision:` line of the YAML `get_dashboard` returns
   for `replace_dashboard`, to title with `set_title`, to filter with `add_filter`
   and how to write a report with `edit_report` or `set_report`. Either way the
-  instructions of each run name only the tools that run is offered.
+  instructions of each run name only the dashboard tools that run is offered, and
+  the command palette only while the session offers its tools.
 - `catalogue`: `"full"` (the default), `"compact"` for component ids and titles only,
   or `"none"`. Without `list_components` and with `"none"` the agent cannot discover
   components. The full catalogue takes up to 13,500 characters; past that it lists
@@ -175,7 +176,12 @@ waiting for another request's edits before they change it, recorded as the agent
 edits, and with refusals (`PermissionError`, `NotApplied`) reported to the model
 rather than retried. Name them in a `DashboardToolCalls` capability, those that
 change the dashboard as `editing`, or wrap each function with
-`guarded(func, lock=True, listen=True)` before adding it to a toolset:
+`guarded(func, lock=True, listen=True)` before adding it to a toolset with
+`sequential=True`. Either way an editing call runs on its own rather than alongside
+the model's other calls of the step, and calls on an Explore answer take turns, so a
+failed edit takes back only its own copies. To run your own code this way outside a
+tool function, call `run_tool_call(deps, call, run_id=ctx.run_id, ...)`: without
+`run_id`, the call belongs to the run the request is already pinned to.
 
 ```python
 from panel_flowdash.agent import DashboardToolCalls

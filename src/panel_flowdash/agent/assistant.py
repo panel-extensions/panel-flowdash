@@ -268,8 +268,8 @@ class Offer:
     """What a run of the agent is offered, which decides what its instructions say.
 
     ``tools`` are the names of the dashboard tools the run is offered, after its
-    profile and the agent's own subset; ``palette`` whether the command palette's
-    tools may be; ``handover`` the kind of asset create_asset makes, if it is
+    profile and the agent's own subset; ``palette`` whether the session offers
+    the command palette's tools; ``handover`` the kind of asset create_asset makes, if it is
     offered; ``components`` those of ``_NAMED_COMPONENTS`` the user may place.
     """
 
@@ -370,7 +370,9 @@ _FRAGMENTS = (
 )
 
 
-def instruction_fragments(offer: Offer, *, default: bool = True) -> tuple[str, ...]:
+def instruction_fragments(
+    offer: Offer, *, default: bool = True, fragments: tuple[_Fragment, ...] = _FRAGMENTS
+) -> tuple[str, ...]:
     """Return the names of the fragments of the instructions of a run with *offer*.
 
     Without *default*, for an agent with instructions of its own, only the
@@ -378,19 +380,21 @@ def instruction_fragments(offer: Offer, *, default: bool = True) -> tuple[str, .
     """
     return tuple(
         fragment.name
-        for fragment in _FRAGMENTS
+        for fragment in fragments
         if (default or not fragment.general) and fragment.when(offer)
     )
 
 
-def compose_instructions(offer: Offer, *, default: bool = True) -> str:
+def compose_instructions(
+    offer: Offer, *, default: bool = True, fragments: tuple[_Fragment, ...] = _FRAGMENTS
+) -> str:
     """Return the instructions of a run with *offer*, see :func:`instruction_fragments`."""
-    names = set(instruction_fragments(offer, default=default))
+    names = set(instruction_fragments(offer, default=default, fragments=fragments))
     return "".join(
         fragment.text.format(target=offer.handover)
         if fragment.name == "handover"
         else fragment.text
-        for fragment in _FRAGMENTS
+        for fragment in fragments
         if fragment.name in names
     )
 
@@ -405,11 +409,11 @@ def offer_for(deps: t.Any, tools: t.Collection[str] | None = None) -> Offer:
         name for name in _TOOL_NAMES if (tools is None or name in tools) and run_offers(deps, name)
     )
     if not isinstance(deps, FlowDashDeps):
-        return Offer(offered, palette=True, components=frozenset(_NAMED_COMPONENTS))
+        return Offer(offered, components=frozenset(_NAMED_COMPONENTS))
     ops = deps.ops
     return Offer(
         offered,
-        palette=deps.profile in PALETTE_PROFILES,
+        palette=deps.offers_palette and deps.profile in PALETTE_PROFILES,
         handover=ops.handover_kind() if "create_asset" in offered else None,
         components=frozenset(
             spec.component_id for spec in ops._placeable_specs(components=_NAMED_COMPONENTS)
@@ -420,8 +424,8 @@ def offer_for(deps: t.Any, tools: t.Collection[str] | None = None) -> Offer:
 # What every agent is told, also one with its own instructions only.
 SAFETY = _SAVING + _RIGHTS + _UNTRUSTED
 
-#: The default instructions of a run offered every dashboard tool and component they name,
-#: but no handover, whose text names the kind of asset it makes.
+#: The default instructions of a run offered every dashboard tool and component they name
+#: and the command palette, but no handover, whose text names the kind of asset it makes.
 INSTRUCTIONS = compose_instructions(
     Offer(tools=frozenset(_TOOL_NAMES), palette=True, components=frozenset(_NAMED_COMPONENTS))
 )
@@ -469,9 +473,11 @@ EDITING = """\
   change the dashboard. The Explore view is where people ask analysis questions.
 """
 
-#: What the Explore agent is told, besides ``SAFETY`` and the catalogue.
-EXPLORE_INSTRUCTIONS = (
-    """\
+#: The dashboard tools the Explore agent gets: reading the dashboard and adding its own nodes.
+EXPLORE_TOOLS = ASKING_TOOLS
+
+# What the Explore agent may not do and where its numbers come from, said whatever it is offered.
+_EXPLORE = """\
 Answer questions about the open asset or the project data in a chat.
 Results appear in the feed. Build on existing nodes and metrics, put each result
 in a query node, and chart it when that helps. Every number you state comes
@@ -480,27 +486,58 @@ answer from its card.
 
 How to work:
 """
-    + _START
-    + _LOOKUP
-    + """\
+
+_EXPLORE_BUILD = """\
 - Add the nodes an answer needs with add_node, giving each a short
   descriptive name in snake_case, e.g. revenue_by_region, and connect them to
   existing nodes with connect. Connect an output only to an input of a
   compatible type.
+"""
+
+_EXPLORE_PREVIEW = """\
 - Run preview_dashboard to read the results, fix nodes that failed, and
   answer from what the nodes output.
+"""
+
+_BESIDE = """\
 - Your nodes are built beside the asset. Its own nodes are there to read
   and connect from, never to change. Use its data sources; a source it does
   not have may be added as offered, without config of its own.
+"""
+
+_COPIES = """\
 - Earlier answers stay as they are. Changing a node of one changes a copy of
   it, whose new name the tool result gives; use that name from then on.
+"""
+
+_EXPLORE_SELECTIONS = (
+    """\
 - Put charts and views that should respond to a selection in the same answer.
   """
     + _LINKED_SELECTIONS
 )
 
-#: The dashboard tools the Explore agent gets: reading the dashboard and adding its own nodes.
-EXPLORE_TOOLS = ASKING_TOOLS
+# The Explore agent's instructions, in the order they are said, by the same rule as _FRAGMENTS.
+_EXPLORE_FRAGMENTS = (
+    _Fragment("explore", _EXPLORE),
+    _Fragment("start", _START, _tools("get_dashboard")),
+    _Fragment("lookup", _LOOKUP, _tools("list_components", "get_dashboard")),
+    _Fragment("explore_build", _EXPLORE_BUILD, _tools("add_node", "connect")),
+    _Fragment("explore_preview", _EXPLORE_PREVIEW, _tools("preview_dashboard")),
+    _Fragment("beside", _BESIDE),
+    _Fragment(
+        "copies",
+        _COPIES,
+        lambda offer: any(offer.has(name) for name in ("set_config", "connect", "set_transform")),
+    ),
+    _Fragment("explore_selections", _EXPLORE_SELECTIONS, _tools("add_node")),
+)
+
+#: What the Explore agent is told when offered all of ``EXPLORE_TOOLS``, besides ``SAFETY``
+#: and the catalogue.
+EXPLORE_INSTRUCTIONS = compose_instructions(
+    Offer(frozenset(EXPLORE_TOOLS)), fragments=_EXPLORE_FRAGMENTS
+)
 
 
 NO_MODEL = (
@@ -584,7 +621,7 @@ TOOL_RETRIES = 3
 def create_agent(
     model: t.Any = None,
     *,
-    instructions: str | None = None,
+    instructions: str | t.Callable[[Offer], str] | None = None,
     model_settings: dict[str, t.Any] | None = None,
     tools: t.Collection[str] | None = None,
     default_instructions: bool = True,
@@ -605,7 +642,9 @@ def create_agent(
         A pydantic-ai model or model name, e.g. ``"openai:gpt-5"``. Defaults
         to ``FLOWDASH_AGENT_MODEL``.
     instructions
-        Extra instructions appended to the defaults, e.g. about the project's data.
+        Extra instructions appended to the defaults, e.g. about the project's data,
+        or a function returning them from the run's :class:`Offer`, called at the
+        start of each run, so they too name only tools the run has.
     model_settings
         pydantic-ai model settings for every request, e.g. ``{"temperature": 0}``.
     tools
@@ -631,8 +670,8 @@ def create_agent(
         instructions are composed at the start of each run from what it is
         offered (:func:`offer_for`), so they name only tools the run has,
         see :func:`instruction_fragments`. The line about the command
-        palette is left out of these, since create_agent cannot tell
-        whether a session adds those tools.
+        palette is said only while the session offers its tools
+        (``FlowDashDeps.offers_palette``).
     catalogue
         How the components the user may place are described at every run:
         ``"full"`` with ports and config (only ids and titles once it is
@@ -663,12 +702,14 @@ def create_agent(
         return (configured is None or name in configured) and run_offers(deps, name)
 
     def text_for(deps: t.Any) -> str:
-        composed = compose_instructions(offer_for(deps, configured), default=default_instructions)
-        if not instructions:
+        offer = offer_for(deps, configured)
+        composed = compose_instructions(offer, default=default_instructions)
+        own = instructions(offer) if callable(instructions) else instructions
+        if not own:
             return composed
         if default_instructions:
-            return f"{composed}\n{instructions}"
-        return f"{instructions}\n\n{composed}"
+            return f"{composed}\n{own}"
+        return f"{own}\n\n{composed}"
 
     # Written at the start of each run, so the rules about tools name only those the run
     # offers, and sent as literal text, so the provider's prompt cache keeps them:
@@ -726,10 +767,15 @@ def create_explore_agent(
 
     It has the tools to read the dashboard and add nodes of its own
     (``EXPLORE_TOOLS``), and is told at every run which dashboard is open.
-    *instructions* are appended to ``EXPLORE_INSTRUCTIONS``, and *kwargs*
-    are passed on to `create_agent`.
+    Its instructions, ``EXPLORE_INSTRUCTIONS`` with all those tools, name
+    only the tools each run is offered. *instructions* are appended to them,
+    and *kwargs* are passed on to `create_agent`.
     """
-    text = EXPLORE_INSTRUCTIONS + (f"\n{instructions}" if instructions else "")
+
+    def text(offer: Offer) -> str:
+        explore = compose_instructions(offer, fragments=_EXPLORE_FRAGMENTS)
+        return explore + (f"\n{instructions}" if instructions else "")
+
     kwargs.setdefault("tools", EXPLORE_TOOLS)
     kwargs.setdefault("name", "Explore")
     agent = create_agent(model, instructions=text, default_instructions=False, **kwargs)

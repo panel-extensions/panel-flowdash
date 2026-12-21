@@ -15,6 +15,7 @@ from panel_flowdash import MemoryAssetStore, register
 from panel_flowdash.agent import DashboardOps, FlowDashDeps
 from panel_flowdash.agent.assistant import (
     _ASK,
+    _COMMANDS,
     _FILTERS,
     _REPORT,
     _REPORT_DATA,
@@ -60,7 +61,8 @@ async def test_default_agent_offers_every_tool_and_the_full_instructions():
     # view_dashboard is offered only while a browser shows the dashboard, which this run has not.
     assert seen["tools"] == [func.__name__ for func in TOOLS if func.__name__ not in UNAVAILABLE]
     instructions, catalogue = seen["instructions"].split("\n\nComponents you may place", 1)
-    assert instructions + "\n" == INSTRUCTIONS
+    # A run outside a session is not offered the command palette's tools, nor told of them.
+    assert instructions + "\n" == INSTRUCTIONS.replace(_COMMANDS, "")
     assert "in(" in catalogue or "out(" in catalogue
 
 
@@ -73,7 +75,7 @@ async def test_a_dashboard_without_a_report_is_offered_no_report_tools_nor_their
     ]
     instructions = seen["instructions"].split("\n\nComponents you may place", 1)[0]
     report_rules = _REPORT + _REPORT_DATA + _ASK + _RUN_PENDING
-    assert instructions + "\n" == INSTRUCTIONS.replace(report_rules, "")
+    assert instructions + "\n" == INSTRUCTIONS.replace(report_rules, "").replace(_COMMANDS, "")
     own = await _request(surface="workspace", default_instructions=False, catalogue="none")
     assert own["instructions"] == (_TITLE + _FILTERS + SAFETY + _REVISION).strip()
 

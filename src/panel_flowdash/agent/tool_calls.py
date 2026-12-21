@@ -5,12 +5,15 @@ Needs the ``panel-flowdash[agent]`` extra.
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import dataclasses
 import functools
 import inspect
 import json
 import logging
 import typing as t
+import weakref
 from collections.abc import Collection
 
 from panel_agents import current_run_id
@@ -28,6 +31,15 @@ if t.TYPE_CHECKING:
     from .tools import FlowDashDeps
 
 logger = logging.getLogger(__name__)
+
+# Operations that change more than asked keep one call's rollback and notes at a time
+# (begin_call ... abort_call or take_notes), so calls on them take turns, also a read
+# the model calls alongside an edit. Each lock is held only for the call's own work.
+_CALL_LOCKS: weakref.WeakKeyDictionary[t.Any, asyncio.Lock] = weakref.WeakKeyDictionary()
+# The operations whose call this task is in, so a call made inside one does not wait on itself.
+_IN_CALL: contextvars.ContextVar[frozenset[int]] = contextvars.ContextVar(
+    "flowdash_in_call", default=frozenset()
+)
 
 
 async def run_tool_call(
@@ -48,7 +60,9 @@ async def run_tool_call(
     - Operations that change more than asked, e.g. ``ExplorationOps``
       copying an earlier answer's node to change it, take that back when the
       call fails or is cancelled (``abort_call``) and report it when it
-      succeeds (``take_notes``), also in a ``ToolReturn``.
+      succeeds (``take_notes``), also in a ``ToolReturn``. Calls on such
+      operations take turns, also those the model makes in parallel, so one
+      call's failure takes back only its own changes.
     - The edits count as the agent's, in the turn of its run, and the edit
       history is flushed after every call.
     - With *listen*, ``deps.edit_listeners`` hear the dashboard before and
@@ -69,22 +83,52 @@ async def run_tool_call(
     call
         Called without arguments; its result, awaited if need be, is the tool's.
     run_id
-        The run of the tool call, ``ctx.run_id``.
+        The run of the tool call, ``ctx.run_id``. Without
+        ``deps.start_request``, a request is pinned to the dashboard open
+        when its run first calls a tool, so pass it; when omitted, the call
+        belongs to the run already pinned.
     lock, listen, repin
         The call's policy, see above. A tool that changes the dashboard
-        takes *lock* and *listen*.
+        takes *lock* and *listen*, and is registered with
+        ``sequential=True`` so it does not run alongside the model's other
+        calls of the step.
     """
-    refusal = deps.check_pin(run_id)
+    # Without the caller's run, the call belongs to the run the pin already has, so it neither
+    # resets that pin nor clears its refusal; the same identity is checked again after waiting.
+    pin = run_id if run_id is not None else deps._run_id
+    refusal = deps.check_pin(pin)
     if refusal is not None:
         return refusal
-    run = current_run_id() or run_id or deps._run_id
+    run = current_run_id() or pin
     if lock:
         refusal = await deps.wait_to_edit(run)
         if refusal is None:
-            refusal = deps.check_pin(run_id)
+            refusal = deps.check_pin(pin)
         if refusal is not None:
             return refusal
     ops = deps.ops
+    if getattr(ops, "begin_call", None) is None or id(ops) in _IN_CALL.get():
+        return await _call(deps, ops, call, run, listen, repin)
+    async with _CALL_LOCKS.setdefault(ops, asyncio.Lock()):
+        # The user may have moved while the call waited for another to end.
+        refusal = deps.check_pin(pin)
+        if refusal is not None:
+            return refusal
+        entered = _IN_CALL.set(_IN_CALL.get() | {id(ops)})
+        try:
+            return await _call(deps, ops, call, run, listen, repin)
+        finally:
+            _IN_CALL.reset(entered)
+
+
+async def _call(
+    deps: FlowDashDeps,
+    ops: t.Any,
+    call: t.Callable[[], t.Any],
+    run: str | None,
+    listen: bool,
+    repin: bool,
+) -> t.Any:
     begin, abort = getattr(ops, "begin_call", None), getattr(ops, "abort_call", None)
     take_notes = getattr(ops, "take_notes", None)
     if begin is not None:
@@ -132,8 +176,10 @@ def guarded(
 ) -> t.Callable[..., t.Awaitable[t.Any]]:
     """Return tool function *func*, which takes the ``RunContext`` first, run by :func:`run_tool_call`.
 
-    Add the result to a toolset as *func* would be, e.g.
-    ``toolset.add_function(guarded(add_chart, lock=True, listen=True), takes_ctx=True)``.
+    Add the result to a toolset as *func* would be; one that changes the
+    dashboard runs on its own, e.g.
+    ``toolset.add_function(guarded(add_chart, lock=True, listen=True), takes_ctx=True,
+    sequential=True)``.
     """
 
     @functools.wraps(func)
@@ -155,7 +201,8 @@ class DashboardToolCalls(AbstractCapability[t.Any]):
 
     Every call of a tool in *tools* or *editing* goes through
     :func:`run_tool_call`; those in *editing*, which change the dashboard,
-    with ``lock`` and ``listen``. Other tools run as they are. Pass it in
+    with ``lock`` and ``listen``, and each on its own rather than alongside
+    the model's other calls of the step. Other tools run as they are. Pass it in
     ``create_agent(capabilities=[...])``.
 
     Parameters
@@ -184,6 +231,14 @@ class DashboardToolCalls(AbstractCapability[t.Any]):
                 f"{', '.join(own)} already run as FlowDash's dashboard tools; "
                 "name only your own tools."
             )
+
+    async def prepare_tools(self, ctx, tool_defs):
+        return [
+            dataclasses.replace(tool_def, sequential=True)
+            if tool_def.name in self.editing and not tool_def.sequential
+            else tool_def
+            for tool_def in tool_defs
+        ]
 
     async def wrap_tool_execute(self, ctx, *, call, tool_def, args, handler):
         if tool_def.name not in self.tools:

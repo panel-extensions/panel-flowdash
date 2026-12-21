@@ -19,6 +19,7 @@ from pydantic_ai import Agent, FunctionToolset, ModelRetry, ToolReturn
 from pydantic_ai.exceptions import UnexpectedModelBehavior
 from pydantic_ai.messages import (
     ModelResponse,
+    TextPart,
     ToolCallPart,
 )
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
@@ -1188,3 +1189,37 @@ def test_the_lifecycle_is_public():
 
     assert agent.DashboardToolCalls is DashboardToolCalls
     assert agent.guarded is guarded and agent.run_tool_call is run_tool_call
+
+
+@pytest.mark.parametrize("lock", [False, True], ids=["read", "edit"])
+async def test_a_call_without_its_run_keeps_the_pin_of_the_run_already_pinned(
+    store, monkeypatch, lock
+):
+    first = store.create_asset("alice", "First")
+    second = store.create_asset("alice", "Second")
+    app = _app(store, monkeypatch)
+    app._load_dashboard_sync(first.asset_id)
+    deps = FlowDashDeps(LiveDashboardOps(app))
+    ran = []
+    # No start_request: a built-in tool's call pins the run, then a direct call joins it.
+    assert deps.check_pin("the-run") is None
+    assert await run_tool_call(deps, lambda: ran.append(1) or "Ran.", lock=lock) == "Ran."
+    app._load_dashboard_sync(second.asset_id)
+    assert deps.check_pin("the-run").startswith("Refused:")
+    # The refusal sticks for a direct call that names no run, and for the run's next tool call.
+    result = await run_tool_call(deps, lambda: ran.append(2), lock=lock)
+    assert result.startswith("Refused:") and "switched to another dashboard" in result
+    assert deps.check_pin("the-run").startswith("Refused:")
+    assert ran == [1]
+
+
+async def test_the_capability_runs_editing_tools_on_their_own(ops):
+    seen = {}
+
+    def model(messages, info):
+        seen.update({tool.name: tool.sequential for tool in info.function_tools})
+        return ModelResponse(parts=[TextPart("ok")])
+
+    agent = _extension("capability", FunctionModel(model), _read, _read)
+    await agent.run("Hi", deps=FlowDashDeps(ops))
+    assert seen == {"read": False, "edit": True}

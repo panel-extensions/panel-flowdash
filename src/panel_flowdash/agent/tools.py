@@ -242,6 +242,9 @@ class FlowDashDeps:
     #: Called with what a request waits for while it waits to edit, then with None.
     on_edit_wait: t.Callable[[str | None], None] | None = field(default=None, repr=False)
     _locked: str | None = field(default=None, repr=False)
+    #: Whether the request is offered the command palette's tools, which the session
+    #: adds; its instructions tell the agent about them only then.
+    offers_palette: bool = field(default=False, repr=False)
     #: The agent the runs are of, ``"assistant"`` or ``"explore"``; None tells it by *ops*,
     #: ``"explore"`` for an exploration's.
     surface: str | None = field(default=None, repr=False)
@@ -324,6 +327,7 @@ class FlowDashDeps:
         finally:
             self._release_edits()
             self._save_review = None
+            self.offers_palette = False
             self._reset(_UNPINNED)
 
     def _reset(self, pinned: t.Any, run_id: str | None = None):

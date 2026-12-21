@@ -1,12 +1,15 @@
 """The agent's instructions are composed from what each run is offered, and name no tool it is not."""
 
+import os
 import re
+from pathlib import Path
 
 import pytest
 
 pytest.importorskip("pydantic_ai")
 
 from panel_flowdash import MemoryAssetStore
+from panel_flowdash.agent import DashboardOps, FlowDashDeps
 from panel_flowdash.agent.assistant import (
     _FRAGMENTS,
     EXPLORE_INSTRUCTIONS,
@@ -20,6 +23,7 @@ from panel_flowdash.agent.assistant import (
 from panel_flowdash.agent.ops import ReportInsertion
 from panel_flowdash.agent.tools import LAYOUT_TOOLS, TOOLS
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
+from panel_flowdash.editor import FlowDash
 from tests._helpers.agent import _app
 from tests._helpers.agent_report_session import REPORT_COMPONENTS, _open, _seeing
 
@@ -27,27 +31,9 @@ NAMES = [func.__name__ for func in TOOLS] + ["list_commands", "run_command"]
 # Tool names that are also English words, e.g. "connect the output itself", are left out.
 NAMED = [name for name in NAMES if "_" in name]
 
-BUILD = ["build", "together", "names"]
-CHECK = ["ports", "preview", "selections"]
-GRAPH = [*BUILD, *CHECK]
-SAFE = ["saving", "rights", "untrusted"]
-SAFE_COMMANDS = ["saving", "commands", "rights", "untrusted"]
-
 
 def _mentioned(text: str) -> set[str]:
     return {name for name in NAMED if re.search(rf"\b{name}\b", text)}
-
-
-def _fragments(instructions: str) -> list[str]:
-    """The fragments the prepared instructions say, in order."""
-    found = []
-    for fragment in _FRAGMENTS:
-        text = fragment.text
-        if fragment.name == "handover":
-            text = text.split("{target}")[0]
-        if text.strip() in instructions:
-            found.append(fragment.name)
-    return found
 
 
 def _report(monkeypatch, agent):
@@ -79,114 +65,200 @@ def _exploring(monkeypatch, agent, kind=DASHBOARD_KIND):
     return session.explore_runner
 
 
-# The fragments each run's prepared instructions say: per profile, with nothing open,
-# on a standalone report, and with subsets of the tools.
+def _bare(monkeypatch, agent):
+    """A run outside a session, on the built-in catalogue, which the session tests leave out."""
+    editor = FlowDash(include_builtin_components=True)
+    editor.surface = "report"
+
+    class Runner:
+        async def run(self, prompt):
+            try:
+                await agent.run(prompt, deps=FlowDashDeps(DashboardOps(editor)))
+            finally:
+                editor.dispose()
+
+    return Runner()
+
+
+def _no_palette(monkeypatch, agent):
+    store = MemoryAssetStore()
+    model = store.create_asset("alice", "Notes", kind=DASHBOARD_KIND)
+    app = _app(store, monkeypatch, components=REPORT_COMPONENTS, agent=agent, agent_palette=False)
+    app._load_dashboard_sync(model.asset_id)
+    return app._agent_session.runner
+
+
+def _agent(**params):
+    return lambda seen: create_agent(_seeing(seen), catalogue="none", **params)
+
+
+def _explore(**params):
+    return lambda seen: create_explore_agent(_seeing(seen), catalogue="none", **params)
+
+
+# Each run's prepared tool names and instructions: per profile, with nothing open, on a
+# standalone report, with and without the command palette, and with subsets of the tools.
 SCENARIOS = {
-    "dashboard_edit": (
-        _dashboard,
-        {},
-        [
-            *("format", "start", "lookup", *BUILD, "parameters", "groups", *CHECK, "tiles"),
-            *("arrange_canvas", "arrange_tiles", "yaml", "handover", "title", "filters"),
-            *SAFE_COMMANDS,
-            "revision",
-        ],
-    ),
+    "dashboard_edit": (_dashboard, _agent()),
     "dashboard_edit_on_its_report": (
         lambda mp, agent: _dashboard(mp, agent, surface="report"),
-        {},
-        [
-            *("format", "start", "lookup", *BUILD, "parameters", "groups", *CHECK, "tiles"),
-            *("arrange_canvas", "arrange_tiles", "yaml", "handover", "title", "filters"),
-            *("report", "report_data", "ask", "run_pending", *SAFE_COMMANDS, "revision"),
-        ],
+        _agent(),
     ),
-    "report_edit": (
-        _report,
-        {},
-        [
-            *("format", "start", "lookup", *BUILD, "parameters", "groups", *CHECK),
-            *("arrange_canvas", "handover", "title", "report", "report_data", "ask"),
-            *("run_pending", *SAFE_COMMANDS),
-        ],
-    ),
-    "report_insert": (
-        _inserting,
-        {},
-        ["format", "start", "lookup", *BUILD, "groups", *CHECK, "report", "report_data", *SAFE],
-    ),
-    "explore": (_exploring, {}, ["format", "start", "lookup", *GRAPH, *SAFE]),
-    "chat": (
-        lambda mp, agent: _exploring(mp, agent, CHAT_KIND),
-        {},
-        ["format", "start", "lookup", *GRAPH, *SAFE],
-    ),
-    "nothing_open": (
-        _nothing_open,
-        {},
-        [
-            *("format", "start", "open_or_new", "lookup", "new_dashboard", "templates"),
-            *(*BUILD, "parameters", "groups", *CHECK, "tiles", "arrange_canvas"),
-            *("arrange_tiles", "yaml", "title", "filters", *SAFE_COMMANDS, "revision"),
-        ],
-    ),
+    "dashboard_edit_without_palette": (_no_palette, _agent()),
+    "report_edit": (_report, _agent()),
+    "report_insert": (_inserting, _agent()),
+    "explore": (_exploring, _agent()),
+    "chat": (lambda mp, agent: _exploring(mp, agent, CHAT_KIND), _agent()),
+    "nothing_open": (_nothing_open, _agent()),
     "nothing_open_without_dashboards": (
         lambda mp, agent: _nothing_open(mp, agent, kinds=[REPORT_KIND]),
-        {},
-        [
-            *("format", "start", "lookup", *BUILD, "parameters", "groups", *CHECK, "tiles"),
-            *("arrange_canvas", "arrange_tiles", "yaml", "title", "filters", *SAFE_COMMANDS),
-            "revision",
-        ],
+        _agent(),
     ),
-    "layout_tools": (
-        _report,
-        {"tools": LAYOUT_TOOLS},
-        [
-            *("format", "handover", "title", "report", "report_data", "ask", "run_pending"),
-            *SAFE_COMMANDS,
-        ],
-    ),
-    "layout_tools_own": (
-        _report,
-        {"tools": LAYOUT_TOOLS, "default_instructions": False},
-        ["handover", "title", "report", "report_data", "ask", "run_pending", *SAFE],
-    ),
-    "a_writer_alone": (
-        _report,
-        {"tools": ["edit_report"], "default_instructions": False},
-        ["report", *SAFE],
-    ),
+    "outside_a_session": (_bare, _agent()),
+    "outside_a_session_without_tools": (_bare, _agent(tools=[])),
+    "layout_tools": (_report, _agent(tools=LAYOUT_TOOLS)),
+    "layout_tools_own": (_report, _agent(tools=LAYOUT_TOOLS, default_instructions=False)),
+    "a_writer_alone": (_report, _agent(tools=["edit_report"], default_instructions=False)),
     "a_writer_while_inserting": (
         _inserting,
-        {"tools": ["get_dashboard", "set_report", "run_pending"], "default_instructions": False},
-        SAFE,
+        _agent(tools=["get_dashboard", "set_report", "run_pending"], default_instructions=False),
     ),
     "replacing_yaml": (
         _dashboard,
-        {"tools": ["get_dashboard", "replace_dashboard"], "default_instructions": False},
-        [*SAFE, "revision"],
+        _agent(tools=["get_dashboard", "replace_dashboard"], default_instructions=False),
     ),
+    "explore_agent": (_exploring, _explore()),
+    "explore_agent_in_a_chat": (lambda mp, agent: _exploring(mp, agent, CHAT_KIND), _explore()),
+    "explore_agent_reading": (_exploring, _explore(tools=["get_dashboard"])),
+    "explore_agent_without_tools": (_exploring, _explore(tools=[])),
 }
+
+SNAPSHOT = Path(__file__).parent / "snapshots" / "agent_instructions.txt"
+UPDATE = os.environ.get("FLOWDASH_UPDATE_SNAPSHOTS") == "1"
+
+
+def _sections(instructions: str) -> list[str]:
+    """Split *instructions* into its paragraphs and bullets, each with its own lines."""
+    sections: list[str] = []
+    blank = True
+    for line in instructions.splitlines():
+        if not line.strip():
+            blank = True
+            continue
+        if blank or line.startswith("- "):
+            sections.append(line)
+        else:
+            sections[-1] += "\n" + line
+        blank = False
+    return sections
+
+
+def _key(section: str) -> str:
+    words = re.findall(r"[A-Za-z0-9_/]+", section)[:6]
+    return "-".join(words).lower() or "empty"
+
+
+def _read_snapshot() -> tuple[dict[str, str], dict[str, tuple[list[str], list[str]]]]:
+    """The shared sections by key, and each scenario's tool names and section keys, in order."""
+    sections: dict[str, list[str]] = {}
+    scenarios: dict[str, list[str]] = {}
+    current = None
+    for line in SNAPSHOT.read_text().splitlines() if SNAPSHOT.exists() else ():
+        if line.startswith("## section "):
+            current = sections.setdefault(line[len("## section ") :], [])
+        elif line.startswith("## scenario "):
+            current = scenarios.setdefault(line[len("## scenario ") :], [])
+        elif current is not None:
+            current.append(line)
+    texts = {key: "\n".join(lines).strip("\n") for key, lines in sections.items()}
+    parsed = {}
+    for name, lines in scenarios.items():
+        tools = lines[0].removeprefix("tools:").split()
+        parsed[name] = (tools, [line for line in lines[1:] if line])
+    return texts, parsed
+
+
+def _write_snapshot(results: dict[str, tuple[list[str], list[str]]]) -> None:
+    keys: dict[str, str] = {}
+    taken: set[str] = set()
+    for _, sections in results.values():
+        for section in sections:
+            if section in keys:
+                continue
+            key, n = _key(section), 1
+            while key in taken:
+                n += 1
+                key = f"{_key(section)}-{n}"
+            keys[section] = key
+            taken.add(key)
+    out = [
+        "# The tool names and instructions each scenario of tests/test_agent_instructions.py",
+        "# prepares, the instructions split into sections shared between scenarios. Regenerate",
+        "# with FLOWDASH_UPDATE_SNAPSHOTS=1 and review the diff.",
+        "",
+    ]
+    for name, (tools, sections) in results.items():
+        out += [f"## scenario {name}", f"tools: {' '.join(tools)}".rstrip()]
+        out += [keys[section] for section in sections]
+        out.append("")
+    for section, key in keys.items():
+        out += [f"## section {key}", section, ""]
+    SNAPSHOT.parent.mkdir(exist_ok=True)
+    SNAPSHOT.write_text("\n".join(out))
+
+
+async def _prepared(monkeypatch, scenario):
+    setup, make = SCENARIOS[scenario]
+    seen = {}
+    runner = setup(monkeypatch, make(seen))
+    await runner.run("Hi")
+    return sorted(seen["tools"]), _sections(seen["instructions"])
+
+
+async def test_prepared_tools_and_instructions_match_the_snapshot(monkeypatch):
+    results = {}
+    for scenario in SCENARIOS:
+        with monkeypatch.context() as patched:
+            results[scenario] = await _prepared(patched, scenario)
+    if UPDATE:
+        _write_snapshot(results)
+    texts, expected = _read_snapshot()
+    assert list(expected) == list(SCENARIOS)
+    for scenario, (tools, sections) in results.items():
+        assert tools == expected[scenario][0], scenario
+        assert sections == [texts[key] for key in expected[scenario][1]], scenario
 
 
 @pytest.mark.parametrize("scenario", SCENARIOS)
-async def test_prepared_instructions_follow_what_the_run_is_offered(monkeypatch, scenario):
-    setup, params, expected = SCENARIOS[scenario]
-    seen = {}
-    runner = setup(monkeypatch, create_agent(_seeing(seen), catalogue="none", **params))
-    await runner.run("Hi")
-    instructions = seen["instructions"]
-    assert _fragments(instructions) == expected
-    assert _mentioned(instructions) <= seen["tools"]
+async def test_prepared_instructions_name_only_tools_the_run_has(monkeypatch, scenario):
+    tools, sections = await _prepared(monkeypatch, scenario)
+    assert _mentioned("\n".join(sections)) <= set(tools)
 
 
-async def test_the_explore_agent_names_only_its_tools(monkeypatch):
-    seen = {}
-    runner = _exploring(monkeypatch, create_explore_agent(_seeing(seen), catalogue="none"))
-    await runner.run("How many?")
-    assert _mentioned(seen["instructions"]) <= seen["tools"]
-    assert EXPLORE_INSTRUCTIONS.strip() in seen["instructions"]
+def test_the_palette_is_mentioned_only_while_the_session_offers_it():
+    _, expected = _read_snapshot()
+    for scenario, offered in [
+        ("dashboard_edit", True),
+        ("dashboard_edit_without_palette", False),
+        ("outside_a_session", False),
+        ("outside_a_session_without_tools", False),
+    ]:
+        tools, keys = expected[scenario]
+        assert ("run_command" in tools) is offered, scenario
+        assert any(key.startswith("list_commands") for key in keys) is offered, scenario
+
+
+def test_the_explore_agent_is_told_only_of_the_tools_it_is_offered():
+    _, expected = _read_snapshot()
+    tools, reading = expected["explore_agent_reading"]
+    assert tools == ["get_dashboard"]
+    assert any(key.startswith("start-with-get_dashboard") for key in reading)
+    _, without = expected["explore_agent_without_tools"]
+    for keys in (reading, without):
+        # The read-only and provenance rules stay; the rules of the tools it lacks go.
+        assert any(key.startswith("answer-questions") for key in keys)
+        assert any(key.startswith("your-nodes-are-built") for key in keys)
+        assert not any(key.startswith(("add-the-nodes", "run-preview_dashboard")) for key in keys)
 
 
 def test_every_fragment_names_only_tools_its_condition_requires():
