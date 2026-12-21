@@ -14,9 +14,12 @@ from pydantic_ai.models.function import FunctionModel
 from panel_flowdash import MemoryAssetStore, register
 from panel_flowdash.agent import DashboardOps, FlowDashDeps
 from panel_flowdash.agent.assistant import (
+    _ASK,
     _FILTERS,
     _REPORT,
+    _REPORT_DATA,
     _REVISION,
+    _RUN_PENDING,
     _TITLE,
     INSTRUCTIONS,
     SAFETY,
@@ -69,9 +72,10 @@ async def test_a_dashboard_without_a_report_is_offered_no_report_tools_nor_their
         if func.__name__ not in UNAVAILABLE and func.__name__ not in REPORT_TOOLS
     ]
     instructions = seen["instructions"].split("\n\nComponents you may place", 1)[0]
-    assert instructions + "\n" == INSTRUCTIONS.replace(_REPORT, "")
+    report_rules = _REPORT + _REPORT_DATA + _ASK + _RUN_PENDING
+    assert instructions + "\n" == INSTRUCTIONS.replace(report_rules, "")
     own = await _request(surface="workspace", default_instructions=False, catalogue="none")
-    assert own["instructions"] == (SAFETY + _REVISION + _TITLE + _FILTERS).strip()
+    assert own["instructions"] == (_TITLE + _FILTERS + SAFETY + _REVISION).strip()
 
 
 async def test_subset_keeps_tool_order_and_collapses_duplicates():
@@ -87,7 +91,9 @@ async def test_own_instructions_keep_the_safety_rules():
     assert (
         seen["instructions"]
         == "Answer questions about data.\n\n"
-        + (SAFETY + _REVISION + _TITLE + _FILTERS + _REPORT).strip()
+        + (
+            _TITLE + _FILTERS + _REPORT + _REPORT_DATA + _ASK + _RUN_PENDING + SAFETY + _REVISION
+        ).strip()
     )
     assert "never put\n  links or images" in seen["instructions"]
     assert all(rule in INSTRUCTIONS for rule in SAFETY.splitlines())

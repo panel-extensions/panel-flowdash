@@ -141,10 +141,12 @@ instructions is sent with each request. `create_agent` takes three options for t
 - `tools`: the names of the dashboard tools to offer, e.g. `["set_config",
   "remove_node"]`. It selects tools; approvals and the user's rights apply as before.
 - `default_instructions=False`: leave out the instructions about the YAML format and
-  how to work on a dashboard, which name every dashboard tool. The agent still gets
-  the rules about saving, refusals and untrusted text after your own `instructions`,
-  and, when it is offered `replace_dashboard`, the rule to keep the `# revision:`
-  line of the YAML `get_dashboard` returns, which `replace_dashboard` needs.
+  how to work on a dashboard. The agent still gets the rules about saving, refusals
+  and untrusted text after your own `instructions`, and the rules the tools it is
+  offered need: to keep the `# revision:` line of the YAML `get_dashboard` returns
+  for `replace_dashboard`, to title with `set_title`, to filter with `add_filter`
+  and how to write a report with `edit_report` or `set_report`. Either way the
+  instructions of each run name only the tools that run is offered.
 - `catalogue`: `"full"` (the default), `"compact"` for component ids and titles only,
   or `"none"`. Without `list_components` and with `"none"` the agent cannot discover
   components. The full catalogue takes up to 13,500 characters; past that it lists

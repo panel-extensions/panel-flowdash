@@ -1029,7 +1029,7 @@ async def add_node(
     and reuse the node.
 
     Args:
-        component: A component id from list_components, e.g. "Views/kpi".
+        component: A component id from the catalogue or list_components.
         config: Values for some of its config fields.
         name: A short descriptive name for the node, e.g. "paid_by_region":
             letters, digits, "_" and "-", starting with a letter or "_", no "__",
@@ -2340,55 +2340,64 @@ def _has_report(ops: t.Any) -> bool:
     )
 
 
-def in_profile(deps: t.Any, name: str) -> bool:
-    """Whether a run with *deps* may be offered dashboard tool *name*, by its profile.
+#: The tools that lay out tiles, which a standalone report does not have.
+_TILE_TOOLS = ("place_tile", "arrange_tiles")
 
-    Always, without ``FlowDashDeps``. The tool's own conditions, e.g. a
-    vision model for view_dashboard, apply besides.
+#: The tools that make or list dashboards, offered only while dashboards are turned on.
+_DASHBOARD_LISTING = (
+    "list_dashboards",
+    "new_dashboard",
+    "list_templates",
+    "new_dashboard_from_template",
+)
+
+
+def run_offers(deps: t.Any, name: str) -> bool:
+    """Whether a run with *deps* is offered dashboard tool *name*.
+
+    By its profile, see ``PROFILE_TOOLS``, and what the open session has:
+    tiles, dashboards turned on, a report of its own, a web tables service
+    or an asset to hand over to. Always, without ``FlowDashDeps``. The
+    toolset offers its tools and the default agent's instructions name them
+    by this predicate; only view_dashboard's condition, a model that reads
+    images, is checked by the tool itself.
     """
     if not isinstance(deps, FlowDashDeps):
         return True
     profile = deps.profile
-    if name in ("search_web_tables", "add_web_table") and not web_tables.service(deps.ops.editor):
+    ops = deps.ops
+    editor = getattr(ops, "editor", None)
+    if name in ("search_web_tables", "add_web_table") and not web_tables.service(editor):
         return False
     if name == "create_asset":
         return (
             profile in PALETTE_PROFILES
             and deps.surface is not None
-            and isinstance(deps.ops, LiveDashboardOps)
-            and deps.ops.handover_kind() is not None
+            and isinstance(ops, LiveDashboardOps)
+            and ops.handover_kind() is not None
         )
-    if name in _OTHER_ASSETS and deps.surface is not None and open_model(deps.ops) is not None:
+    if name in _OTHER_ASSETS and deps.surface is not None and open_model(ops) is not None:
         return False
     if name not in PROFILE_TOOLS[profile]:
         return False
-    return not (profile == "dashboard_edit" and name in REPORT_TOOLS and not _has_report(deps.ops))
+    if name in _TILE_TOOLS and getattr(editor, "is_report", False):
+        return False
+    if name in _DASHBOARD_LISTING:
+        kinds = getattr(editor, "asset_kinds", None)
+        if kinds is not None and DASHBOARD_KIND not in kinds:
+            return False
+    return not (profile == "dashboard_edit" and name in REPORT_TOOLS and not _has_report(ops))
 
 
-def _in_profile(name: str, prepare):
-    """Return *prepare* for tool *name*, leaving the tool out of runs whose profile lacks it."""
+def _offered(name: str, prepare):
+    """Return *prepare* for tool *name*, leaving the tool out of runs not offered it, see :func:`run_offers`."""
 
     async def offer(ctx: RunContext[t.Any], tool_def: ToolDefinition) -> ToolDefinition | None:
-        if not in_profile(ctx.deps, name):
+        if not run_offers(ctx.deps, name):
             return None
         return tool_def if prepare is None else await prepare(ctx, tool_def)
 
     return offer
-
-
-async def _while_dashboards_on(
-    ctx: RunContext[FlowDashDeps], tool_def: ToolDefinition
-) -> ToolDefinition | None:
-    """Offer a tool for dashboards only while dashboards are turned on."""
-    kinds = getattr(ctx.deps.ops.editor, "asset_kinds", None)
-    return tool_def if kinds is None or DASHBOARD_KIND in kinds else None
-
-
-async def _offer_tiles(
-    ctx: RunContext[FlowDashDeps], tool_def: ToolDefinition
-) -> ToolDefinition | None:
-    """Offer the tools that lay out tiles only where there are tiles: a standalone report has none."""
-    return None if ctx.deps.ops.editor.is_report else tool_def
 
 
 async def _describe_handover(ctx: RunContext[FlowDashDeps], tool_def: ToolDefinition):
@@ -2410,12 +2419,6 @@ _PREPARE = {
     create_asset: _describe_handover,
     save_dashboard: _describe_save,
     view_dashboard: _offer_view,
-    list_dashboards: _while_dashboards_on,
-    new_dashboard: _while_dashboards_on,
-    list_templates: _while_dashboards_on,
-    new_dashboard_from_template: _while_dashboards_on,
-    place_tile: _offer_tiles,
-    arrange_tiles: _offer_tiles,
 }
 
 
@@ -2449,7 +2452,7 @@ def dashboard_toolset(
 
     The tools that change the dashboard run one at a time when the model
     calls several at once; the tools that only read it run in parallel.
-    Each run is offered only those its profile has, see ``PROFILE_TOOLS``.
+    Each run is offered only those :func:`run_offers` offers it.
 
     Raises
     ------
@@ -2474,7 +2477,7 @@ def dashboard_toolset(
             _guarded(func, local_filter if func is add_filter else None),
             takes_ctx=True,
             name=func.__name__,
-            prepare=_in_profile(func.__name__, _PREPARE.get(func)),
+            prepare=_offered(func.__name__, _PREPARE.get(func)),
             args_validator=_validate_handover if func is create_asset else None,
             sequential=func in SEQUENTIAL_TOOLS,
         )

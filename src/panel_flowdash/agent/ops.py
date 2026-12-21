@@ -2069,7 +2069,7 @@ class DashboardOps:
         Parameters
         ----------
         component
-            A component id, e.g. ``"Views/kpi"``.
+            A component id from the catalogue.
         config
             Values for some of its config fields.
         position
