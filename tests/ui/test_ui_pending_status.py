@@ -1,6 +1,7 @@
 """UI tests: a node whose async output is computing shows as updating on its card and tile."""
 
 import asyncio
+import threading
 
 import panel as pn
 import param
@@ -34,6 +35,11 @@ class Counter(Viewer):
         return button
 
 
+# Held until the test has seen every place that shows the update: a fixed delay
+# can end before a busy runner gets through the checks.
+RELEASE = threading.Event()
+
+
 class SlowDouble(Viewer):
     n = param.Integer(default=0)
 
@@ -42,7 +48,8 @@ class SlowDouble(Viewer):
     async def doubled(self):
         n = self.n
         if n:
-            await asyncio.sleep(1.5)
+            while not RELEASE.is_set():
+                await asyncio.sleep(0.05)
         return n * 2
 
     def __panel__(self):
@@ -74,6 +81,7 @@ def test_a_computing_node_shows_updating_on_its_card_and_tile(page):
     ops.add_node("Test/echo", name="echo")
     ops.connect("counter.value", "slow.n")
     ops.connect("slow.doubled", "echo.n")
+    RELEASE.clear()
     serve_component(page, editor)
 
     echo_card = page.locator(f'.react-flow__node[data-id="{ops.instance_id("echo")}"] .fd-card')
@@ -83,10 +91,13 @@ def test_a_computing_node_shows_updating_on_its_card_and_tile(page):
 
     page.get_by_role("button", name="Bump").click()
 
-    expect(echo_card).to_have_class("fd-card fd-pending")
-    expect(echo_tile.locator(".flowdash-tile-status")).to_have_text("Updating")
-    expect(page.get_by_role("button", name="Updating 2 components")).to_be_visible()
-    expect(page.locator(".flowdash-tile").filter(has_text="Echo 2")).to_be_visible(timeout=5000)
+    try:
+        expect(echo_card).to_have_class("fd-card fd-pending")
+        expect(echo_tile.locator(".flowdash-tile-status")).to_have_text("Updating")
+        expect(page.get_by_role("button", name="Updating 2 components")).to_be_visible()
+    finally:
+        RELEASE.set()
+    expect(page.locator(".flowdash-tile").filter(has_text="Echo 2")).to_be_visible()
     expect(echo_card).to_have_class("fd-card fd-ok")
     expect(page.get_by_role("button", name="All outputs up to date")).to_be_visible()
     expect(
