@@ -121,17 +121,20 @@ def test_tiles_lose_their_edit_decorations_when_editing_is_done(page, tab):
     wait_until(lambda: apps[0]._editor.mode == "dashboard", page, timeout=10000)
     if tab == "Split":
         page.get_by_role("button", name="Show the dataflow beside").click()
-    # Split shows the dashboard at the pane's width, without handles.
-    wait_until(
-        lambda: (
-            apps[0]._editor.mode == "dashboard"
-            and apps[0]._editor._is_split == (tab == "Split")
-            and ((page.evaluate(_GRID_STATE) or {}).get("shownHandles", 0) > 0)
-            == (tab == "Layout")
-        ),
-        page,
-        timeout=10000,
-    )
+
+    def editing():
+        editor = apps[0]._editor
+        if editor.mode != "dashboard" or editor._is_split != (tab == "Split"):
+            return False
+        state = page.evaluate(_GRID_STATE)
+        if state is None:
+            return False
+        if tab == "Split":
+            # The dashboard sits in the right-hand pane, beside the dataflow.
+            return state["grid"][0] > 720
+        return state["shownHandles"] > 0
+
+    wait_until(editing, page, timeout=10000)
     # Not the hidden grid the page preloads the tiles' code with.
     page.locator(".muuri-grid-item").filter(visible=True).first.click(position={"x": 30, "y": 60})
     wait_until(lambda: apps[0]._editor._tile_grid.selected is not None, page, timeout=10000)
@@ -139,6 +142,12 @@ def test_tiles_lose_their_edit_decorations_when_editing_is_done(page, tab):
     page.get_by_role("button", name="Done").click()
     edit_button(page).wait_for()
     page.mouse.move(1, 1)
+    # The grid lays the tiles out again after editing; wait for it to finish.
+    wait_until(
+        lambda: (page.evaluate(_GRID_STATE) or {}).get("tiles") == viewed["tiles"],
+        page,
+        timeout=10000,
+    )
     state = _settled_state(page)
     assert {"muuri-no-handles", "muuri-no-card"} <= set(state["gridClasses"])
     assert state["shownHandles"] == 0

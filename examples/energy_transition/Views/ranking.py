@@ -122,7 +122,7 @@ class app(pn.viewable.Viewer):
         return ctx.chart(spec, title=self._heading(self.snapshot, self.metric, self.ascending))
 
     def __panel__(self):
-        return pn.Column(
+        return pn.ui.Column(
             heading(
                 pn.bind(
                     self._heading, self.param.snapshot, self.param.metric, self.param.ascending

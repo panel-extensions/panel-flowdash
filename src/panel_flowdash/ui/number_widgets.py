@@ -21,7 +21,7 @@ import unicodedata
 
 import panel as pn
 import param
-from panel.widgets.base import CompositeWidget
+from panel.ui.widgets import CompositeWidget
 
 from panel_flowdash.transforms import format_spec_bound_problem
 from panel_flowdash.ui.text import escape_markdown, text_typography
@@ -168,11 +168,11 @@ def _next_limit(limits: list[float]) -> float | int:
     return 100
 
 
-def _label(text: str, description: str | None) -> pn.Row:
-    tooltip = pn.widgets.TooltipIcon(
+def _label(text: str, description: str | None) -> pn.ui.Row:
+    tooltip = pn.ui.TooltipIcon(
         value=description or "", margin=(0, 0, 0, 4), visible=bool(description)
     )
-    return pn.Row(
+    return pn.ui.Row(
         text_typography(text, variant="caption", sx=_LABEL_SX, margin=(0, 0, 2, 0)),
         tooltip,
         margin=0,
@@ -371,7 +371,7 @@ class ThresholdsInput(CompositeWidget):
         remove.on_click(removed)
         return remove
 
-    def _unreadable(self, index: int, entry: t.Any) -> tuple[pn.Row]:
+    def _unreadable(self, index: int, entry: t.Any) -> tuple[pn.ui.Row]:
         """Show a stored entry that is no ``[limit, color]`` pair, so it can be removed."""
         note = text_typography(
             f"Can't read {entry!r}; the KPI ignores it.",
@@ -381,7 +381,7 @@ class ThresholdsInput(CompositeWidget):
             sizing_mode="stretch_width",
         )
         return (
-            pn.Row(
+            pn.ui.Row(
                 note,
                 self._remove_button(index),
                 margin=(0, 0, 8, 0),
@@ -401,7 +401,7 @@ class ThresholdsInput(CompositeWidget):
         finally:
             self._syncing = False
 
-    def _row(self, index: int, limit: t.Any, color: t.Any) -> tuple[pn.Row, pn.ui.ColorPicker]:
+    def _row(self, index: int, limit: t.Any, color: t.Any) -> tuple[pn.ui.Row, pn.ui.ColorPicker]:
         number = pn.ui.FloatInput(
             label="Up to",
             value=float(limit),
@@ -460,7 +460,7 @@ class ThresholdsInput(CompositeWidget):
         select.param.watch(color_picked, "value")
         picker.param.watch(custom_picked, "value")
         return (
-            pn.Row(
+            pn.ui.Row(
                 number,
                 select,
                 remove,

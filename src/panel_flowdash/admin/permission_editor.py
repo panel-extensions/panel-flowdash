@@ -23,7 +23,7 @@ from panel_flowdash.auth import Permission
 from panel_flowdash.project import Problem
 from panel_flowdash.ui.dialogs import make_dialog
 from panel_flowdash.ui.text import escape_markdown, text_typography
-from panel_flowdash.ui.tokens import SURFACE_CARD, m
+from panel_flowdash.ui.tokens import SURFACE_CARD, host_limits, m
 
 _SPLIT = re.compile(r"[,\n]+")
 _UNSET: t.Any = object()
@@ -185,7 +185,7 @@ class PermissionEditor(Viewer):
             stylesheets=list(self._effective_stylesheets),
             css_classes=["flowdash-permission-effective"],
         )
-        self._effective_box = pn.Column(
+        self._effective_box = pn.ui.Column(
             self._effective_cell,
             margin=0,
             sizing_mode="stretch_width",
@@ -253,19 +253,19 @@ class PermissionEditor(Viewer):
                 self._effective_box,
                 self._lockout_warn,
                 self._alert,
-                pn.Row(
+                pn.ui.Row(
                     self._allow_users,
                     self._allow_groups,
                     margin=(4, 0, 0, 0),
                     sizing_mode="stretch_width",
-                    styles={"gap": "12px", "flex-wrap": "wrap"},
+                    sx={"gap": "12px", "flexWrap": "wrap"},
                 ),
-                pn.Row(
+                pn.ui.Row(
                     self._deny_users,
                     self._deny_groups,
                     margin=(4, 0, 0, 0),
                     sizing_mode="stretch_width",
-                    styles={"gap": "12px", "flex-wrap": "wrap"},
+                    sx={"gap": "12px", "flexWrap": "wrap"},
                 ),
             ]
         )
@@ -273,18 +273,18 @@ class PermissionEditor(Viewer):
             items.append(
                 toolbar(
                     self._clear_btn,
-                    pn.layout.HSpacer(),
+                    pn.ui.HSpacer(),
                     self._cancel_btn,
                     self._save_btn,
                     margin=m(t=4),
                     styles={"flex-wrap": "nowrap", "gap": "8px"},
                 )
             )
-        inner = pn.Column(
+        inner = pn.ui.Column(
             *items,
             margin=0,
             sizing_mode="stretch_width",
-            styles={"gap": "8px"},
+            sx={"gap": "8px"},
         )
         classes = ["flowdash-permission-editor", *css_classes]
         if framed:
@@ -332,7 +332,8 @@ class PermissionEditor(Viewer):
             size="small",
             sizing_mode="stretch_width",
             margin=0,
-            styles={"flex": "1 1 180px", "min-width": "160px"},
+            styles={"flex": "1 1 180px"},
+            stylesheets=[host_limits(min_width="160px")],
             css_classes=[f"flowdash-permission-{css}"],
         )
 

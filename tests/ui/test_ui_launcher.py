@@ -32,7 +32,7 @@ def _user():
     return resolve_identity(AuthConfig()).user
 
 
-def _serve(page, tmp_path, dashboards=()):
+def _serve(page, tmp_path, dashboards=(), *, pages=None):
     """Serve the app's launcher over a store holding *dashboards* (title, owner) pairs.
 
     The dashboards are stored as last edited one minute apart, the first most recently.
@@ -49,7 +49,7 @@ def _serve(page, tmp_path, dashboards=()):
             )
     routes = FlowDashApp.build_routes(
         tmp_path,
-        registry=normalize_components({"Test/gauge": gauge}),
+        registry=normalize_components({"Test/gauge": gauge, **(pages or {})}),
         store=store,
         notifications=False,
     )
@@ -64,6 +64,25 @@ def _cards(page):
 def _open_menu(page, title):
     page.get_by_role("button", name=f"More actions for {title}").click()
     return page.get_by_role("menu")
+
+
+def test_page_cards_share_a_row_on_desktop(page, tmp_path):
+    @register(page=True, component=False, title="Overview")
+    def overview(config):
+        return "overview"
+
+    @register(page=True, component=False, title="Forecast")
+    def forecast(config):
+        return "forecast"
+
+    page.set_viewport_size({"width": 1280, "height": 800})
+    _serve(page, tmp_path, pages={"Test/overview": overview, "Test/forecast": forecast})
+    cards = page.locator(".flowdash-page-card")
+    expect(cards.first).to_be_visible()
+    expect(cards.nth(1)).to_be_visible()
+    left, right = (card.bounding_box() for card in cards.all())
+    assert left["y"] == right["y"]
+    assert right["x"] - left["x"] - left["width"] == pytest.approx(16, abs=1)
 
 
 def test_card_menu_lists_actions(page, tmp_path):

@@ -15,7 +15,7 @@ def join_labels(labels: list[str]) -> str:
     return f"{', '.join(labels[:-1])} and {labels[-1]}"
 
 
-class WaitingPlaceholder(pn.Column):
+class WaitingPlaceholder(pn.ui.Column):
     """A centred icon, what the tile needs and how to provide it."""
 
     def __init__(self, **params):
@@ -33,12 +33,11 @@ class WaitingPlaceholder(pn.Column):
         )
         params.setdefault("css_classes", ["flowdash-waiting"])
         super().__init__(
-            pn.layout.VSpacer(),
             icon_badge("input", color="text.secondary"),
             self.headline,
             self.hint,
-            pn.layout.VSpacer(),
             margin=0,
+            sx={"justifyContent": "center"},
             sizing_mode="stretch_both",
             # Canvas nodes shrink to their content, so a stretching placeholder
             # needs its own minimum size to leave the node any room.

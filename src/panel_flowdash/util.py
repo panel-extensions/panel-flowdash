@@ -112,7 +112,7 @@ def panel_call(app: Callable, /, **kwargs) -> Viewable:
     """Call a component callable and return a renderable view of the result.
 
     Sync callables are called immediately. Async ones must not be: calling them
-    here would only produce an un-awaited coroutine, which ``pn.panel`` wraps as
+    here would only produce an un-awaited coroutine, which ``pn.ui.panel`` wraps as
     a string. Instead they are deferred to a zero-argument closure that Panel's
     ``ParamFunction`` awaits (or iterates, for async generators) on the event
     loop when the view is rendered.
@@ -123,22 +123,22 @@ def panel_call(app: Callable, /, **kwargs) -> Viewable:
             async for obj in app(**kwargs):
                 yield obj
 
-        return pn.panel(view)
+        return pn.ui.panel(view)
 
     if is_coroutine(app):
 
         async def view():
             return await app(**kwargs)
 
-        return pn.panel(view)
+        return pn.ui.panel(view)
 
     result = app(**kwargs)
     if inspect.isawaitable(result) or inspect.isasyncgen(result):
         # A sync callable that returns an awaitable, so the predicates above
         # could not have caught it. Rendering it directly would leak it
         # un-awaited, so hand it to Panel to resolve on the event loop.
-        return pn.panel(_as_deferred(result))
-    return pn.panel(result)
+        return pn.ui.panel(_as_deferred(result))
+    return pn.ui.panel(result)
 
 
 class _Stepped:
@@ -423,7 +423,7 @@ def _locked_step(doc: Document, context: contextvars.Context, call: Callable, *a
     return context.run(run)
 
 
-class _SteppedParamMethod(pn.pane.ParamMethod):
+class _SteppedParamMethod(pn.ui.ParamMethod):
     """A ``ParamMethod`` whose every evaluation of an async method runs step by step.
 
     *run* is called at each evaluation and returns the step factory for that run,
@@ -471,7 +471,7 @@ def panel_viewer(
 
     A ``Viewable`` is its own view and is returned as it is.
 
-    ``pn.panel`` calls ``__panel__`` synchronously, so an ``async def __panel__``
+    ``pn.ui.panel`` calls ``__panel__`` synchronously, so an ``async def __panel__``
     would be wrapped un-awaited. ``ParamMethod`` handles both, and additionally
     re-renders when the method declares ``param.depends``. With *step*, every
     run of an async ``__panel__`` executes inside ``step()``, as `stepped`
@@ -485,8 +485,8 @@ def panel_viewer(
             runs = lambda: step
         if runs is not None:
             return _SteppedParamMethod(instance.__panel__, run=runs)
-        return pn.pane.ParamMethod(instance.__panel__)
-    return pn.panel(instance)
+        return pn.ui.ParamMethod(instance.__panel__)
+    return pn.ui.panel(instance)
 
 
 def _input_label(port: InputPort) -> str:
@@ -535,7 +535,7 @@ def gate_view(
     placeholder = WaitingPlaceholder()
     # The view is wrapped rather than toggled itself, since a component may
     # manage the `visible` of the objects it returns.
-    body = pn.Column(view, margin=0, sizing_mode="stretch_both")
+    body = pn.ui.Column(view, margin=0, sizing_mode="stretch_both")
 
     def update(*_):
         missing_keys = {u["key"] for u in check_requirements(state, requires)}
@@ -560,7 +560,7 @@ def gate_view(
     # One plain watcher rather than bound refs, so the editor can release it
     # with the rest of the node's wiring when the node is removed.
     watcher = state.param.watch(update, [p.name for p in ports])
-    gated = pn.Column(placeholder, body, margin=0, sizing_mode="stretch_both")
+    gated = pn.ui.Column(placeholder, body, margin=0, sizing_mode="stretch_both")
     gated.refresh_gate = update
     return gated, partial(state.param.unwatch, watcher)
 

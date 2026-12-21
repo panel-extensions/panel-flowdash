@@ -893,7 +893,7 @@ def map_summary(spec: Mapping[str, t.Any], frame: t.Any, truncated: bool = False
     return text
 
 
-class _DeckGLPane(AssetStylesheets, pn.pane.DeckGL):
+class _DeckGLPane(AssetStylesheets, pn.ui.DeckGL):
     __abstract = True
 
     # Tile actions and MapLibre controls live in different shadow roots.

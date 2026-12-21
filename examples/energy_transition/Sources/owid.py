@@ -56,9 +56,9 @@ class app(pn.viewable.Viewer):
         )
 
     def __panel__(self):
-        return pn.Column(
+        return pn.ui.Column(
             heading("Country Energy & CO₂"),
-            pn.pane.Markdown(
+            pn.ui.Markdown(
                 pn.bind(self._summary, self.param.first_year, self.param.continents),
                 margin=(0, 10),
             ),

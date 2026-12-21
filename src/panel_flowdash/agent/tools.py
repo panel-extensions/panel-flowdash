@@ -607,7 +607,7 @@ def render_dashboard(value: t.Any, **options) -> t.Any:
     import panel as pn
 
     text = value if isinstance(value, str) else yaml.safe_dump(value or {}, sort_keys=False)
-    return pn.widgets.CodeEditor(
+    return pn.ui.CodeEditor(
         value=text, language="yaml", readonly=True, sizing_mode="stretch_both", min_height=300
     )
 
@@ -902,8 +902,8 @@ def render_picture(value: t.Any, **options) -> t.Any:
     with Image.open(io.BytesIO(image.data)) as picture:
         width, height = picture.size
     thumbnail = min(THUMBNAIL_WIDTH, width)
-    pane = pn.pane.JPG if image.media_type == "image/jpeg" else pn.pane.PNG
-    return pn.Column(
+    pane = pn.ui.JPG if image.media_type == "image/jpeg" else pn.ui.PNG
+    return pn.ui.Column(
         pane(
             image.data,
             width=thumbnail,

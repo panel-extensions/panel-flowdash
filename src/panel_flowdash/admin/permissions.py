@@ -282,7 +282,7 @@ class PermissionsForm(SettingsForm):
         )
         self._add_group.on_click(lambda _event: self.add_group())
         self._new_group.param.watch(self._sync_add_group, ["value_input", "disabled"])
-        people_tab = pn.Column(
+        people_tab = pn.ui.Column(
             policy,
             heading(
                 "People",
@@ -353,7 +353,7 @@ class PermissionsForm(SettingsForm):
             sizing_mode="stretch_width",
             margin=(8, 0, 0, 0),
         )
-        agent_tab = pn.Column(
+        agent_tab = pn.ui.Column(
             heading("Who gets Ask", margin=(16, 0, 4, 0)),
             toolbar(
                 self._assistant_text,
@@ -398,7 +398,7 @@ class PermissionsForm(SettingsForm):
             css_classes=["flowdash-admin-permission-tabs"],
         )
         self._render()
-        return pn.Column(self._tabs, sizing_mode="stretch_width", margin=0)
+        return pn.ui.Column(self._tabs, sizing_mode="stretch_width", margin=0)
 
     # ------------------------------------------------------------------
     # What the tables show

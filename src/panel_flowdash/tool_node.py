@@ -538,7 +538,7 @@ def as_figure(value: t.Any) -> t.Any:
     as a figure, a tool's string would be markup.
     """
     if _is_image(value):
-        return pn.pane.Image(io.BytesIO(value.data), sizing_mode="stretch_width")
+        return pn.ui.Image(io.BytesIO(value.data), sizing_mode="stretch_width")
     if value is None or isinstance(value, (str, bytes, Mapping, list, tuple, int, float, bool)):
         return None
     return value
@@ -1800,7 +1800,7 @@ class Tool(_AutoRefresh, Viewer):
     # ----------------------------------------------------------------------
 
     def _build_view(self):
-        self._stale_text = pn.pane.HTML("", margin=0, sizing_mode="stretch_width")
+        self._stale_text = pn.ui.HTML("", margin=0, sizing_mode="stretch_width")
         self._stale_button = pn.ui.Button(
             label="Run again",
             icon="refresh",
@@ -1810,7 +1810,7 @@ class Tool(_AutoRefresh, Viewer):
             margin=0,
             on_click=self._on_run,
         )
-        self._stale_bar = pn.Row(
+        self._stale_bar = pn.ui.Row(
             self._stale_text,
             self._stale_button,
             margin=0,
@@ -1818,11 +1818,11 @@ class Tool(_AutoRefresh, Viewer):
             css_classes=["fd-tool-stale"],
             stylesheets=[stylesheet("tool-result")],
         )
-        self._approval_holder = pn.Column(margin=0, sizing_mode="stretch_width", visible=False)
+        self._approval_holder = pn.ui.Column(margin=0, sizing_mode="stretch_width", visible=False)
         self._progress = pn.ui.LinearProgress(
             variant="indeterminate", visible=False, sizing_mode="stretch_width", margin=0
         )
-        self._body = pn.Column(margin=0, sizing_mode="stretch_width")
+        self._body = pn.ui.Column(margin=0, sizing_mode="stretch_width")
         self._caption = AssetHTML(
             "", margin=0, sizing_mode="stretch_width", stylesheets=[AssetSheet("tool-result")]
         )
@@ -1847,12 +1847,12 @@ class Tool(_AutoRefresh, Viewer):
         self._log = AssetHTML(
             "", margin=0, sizing_mode="stretch_width", stylesheets=[AssetSheet("tool-result")]
         )
-        self._view = pn.Column(
+        self._view = pn.ui.Column(
             self._stale_bar,
             self._approval_holder,
             self._progress,
             self._body,
-            pn.Row(
+            pn.ui.Row(
                 self._caption,
                 self._run_button,
                 self._revoke_button,
@@ -1894,7 +1894,7 @@ class Tool(_AutoRefresh, Viewer):
         if self.table is not None:
             frame = self.table
             return [
-                pn.pane.DataFrame(
+                pn.ui.DataFrame(
                     frame.head(20), index=False, margin=0, sizing_mode="stretch_width"
                 ),
                 markdown_pane(
@@ -1904,7 +1904,7 @@ class Tool(_AutoRefresh, Viewer):
                 ),
             ]
         if self.figure is not None:
-            return [pn.panel(self.figure, sizing_mode="stretch_width")]
+            return [pn.ui.panel(self.figure, sizing_mode="stretch_width")]
         # A tool's text may echo anything, so it is shown as text, never as markup.
         return [
             markdown_pane(

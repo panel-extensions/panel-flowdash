@@ -85,7 +85,7 @@ from panel_flowdash.ui.text import (
 )
 from panel_flowdash.ui.tile_layout import tile_entry, update_tile
 from panel_flowdash.ui.tile_options import TileOptions
-from panel_flowdash.ui.tokens import m
+from panel_flowdash.ui.tokens import aligned_children, host_limits, m
 from panel_flowdash.util import is_failure
 from panel_flowdash.value_text import held_table_names, is_plain, safe_frame, safe_str
 
@@ -227,7 +227,7 @@ def _heading(text: str, margin=(16, 0, 4, 0), caps: bool = False) -> pn.ui.Typog
     return text_typography(text, variant="subtitle2", margin=margin, sx=sx)
 
 
-def _avatar(icon: str) -> pn.pane.HTML:
+def _avatar(icon: str) -> pn.ui.HTML:
     return AssetHTML(
         f'<div class="fd-avatar"><span aria-hidden="true">{_esc(icon)}</span></div>',
         width=36,
@@ -237,7 +237,7 @@ def _avatar(icon: str) -> pn.pane.HTML:
     )
 
 
-def _header_icon(icon: str) -> pn.pane.HTML:
+def _header_icon(icon: str) -> pn.ui.HTML:
     return AssetHTML(
         f'<div class="fd-insp-icon"><span aria-hidden="true">{_esc(icon)}</span></div>',
         width=22,
@@ -283,7 +283,7 @@ def _port_heading(port, margin) -> Viewable:
         label, variant="subtitle2", margin=0, sx=_SECTION_SX, css_classes=["fd-data-heading"]
     )
     if not port.type:
-        return pn.Row(heading, margin=margin)
+        return pn.ui.Row(heading, margin=margin)
     return pn.ui.Tooltip(
         object=heading, title=f"Type: {port.type}", placement="left", margin=margin
     )
@@ -359,7 +359,7 @@ def value_preview(editor: t.Any, value: t.Any, hooked: bool = False) -> list[Vie
     return [_caption(summary, margin=(0, 0, 4, 0)), editor._value_preview(value)]
 
 
-def _markdown(text: str) -> pn.pane.HTML:
+def _markdown(text: str) -> pn.ui.HTML:
     """Render a component's Markdown with no outer margins, and its HTML shown as typed."""
     rendered = _MARKDOWN.render(text)
     return AssetHTML(
@@ -473,7 +473,7 @@ def _table_preview(value: t.Any) -> list[Viewable]:
             for i in numeric
         )
         align = f"{selectors} {{ text-align: right; }}\n"
-    table = pn.pane.DataFrame(
+    table = pn.ui.DataFrame(
         head,
         index=False,
         sizing_mode="stretch_width",
@@ -622,9 +622,9 @@ def _literal_caption(is_set: bool, required: bool) -> str:
 
 def _dense(widget: Viewable, stretch: bool = True) -> None:
     """Make a form field about 36px high and, with *stretch*, as wide as the panel."""
-    if isinstance(widget, pn.widgets.CompositeWidget):
+    if isinstance(widget, pn.ui.widgets.CompositeWidget):
         # e.g. a number format's preset and custom fields.
-        for part in widget._composite.select(pn.widgets.Widget):
+        for part in widget._composite.select(pn.ui.widgets.Widget):
             if part is not widget and isinstance(part, _LINE_FIELDS):
                 _dense(part, stretch=False)
     params: dict[str, t.Any] = {"width": None, "sizing_mode": "stretch_width"} if stretch else {}
@@ -636,7 +636,7 @@ def _dense(widget: Viewable, stretch: bool = True) -> None:
     widget.param.update(**params)
 
 
-def _pair_fields(layout: pn.Column) -> None:
+def _pair_fields(layout: pn.ui.Column) -> None:
     """Put a number field on one row with the one-line field before it, e.g. Table and Limit."""
     objects, pairs = list(layout.objects), []
     i = 0
@@ -646,7 +646,7 @@ def _pair_fields(layout: pn.Column) -> None:
         if isinstance(first, _LINE_FIELDS) and isinstance(second, _NUMBER_FIELDS):
             first.margin, second.margin = (6, 4, 6, 0), (6, 0, 6, 4)
             pairs.append(
-                pn.Row(
+                pn.ui.Row(
                     first,
                     second,
                     margin=0,
@@ -709,8 +709,8 @@ class Inspector(Viewer):
         self._releases: list[t.Callable[[], None]] = []
         self._shown: tuple[str, str] | None = None
         self._status_dot: pn.ui.Tooltip | None = None
-        self._status_dot_pane: pn.pane.HTML | None = None
-        self._status_line: pn.pane.HTML | None = None
+        self._status_dot_pane: pn.ui.HTML | None = None
+        self._status_line: pn.ui.HTML | None = None
         self._status_info: tuple[str, str] = ("Up to date", "success")
         self._node_status: tuple[str, str] | None = None
         self._config_status: tuple[str, str] | None = None
@@ -718,7 +718,7 @@ class Inspector(Viewer):
         self._code_fields: list[CodeField] = []
         self._has_inline_close = False
         self._no_settings = False
-        self._data_column: pn.Column | None = None
+        self._data_column: pn.ui.Column | None = None
         self._data_view: tuple[str, ComponentSpec] | None = None
         self._node_tabs: pn.ui.Tabs | None = None
         self._doc = None
@@ -738,10 +738,10 @@ class Inspector(Viewer):
         self._pending_tab: tuple[str, str] | None = None
         # The labels of the shown component's tabs, and the later turn its History shows.
         self._tab_labels: list[str] = []
-        self._history_column: pn.Column | None = None
+        self._history_column: pn.ui.Column | None = None
         self._history_turn: str | None = None
         self._history_release: t.Callable[[], None] | None = None
-        self._spec_column: pn.Column | None = None
+        self._spec_column: pn.ui.Column | None = None
         self._opening = False
         self._refresh_inputs: t.Callable[[], None] = lambda: None
         self._filling_inputs = False
@@ -751,9 +751,9 @@ class Inspector(Viewer):
         self._draft: ConfigDraft | None = None
         # The choices last offered per node, so a form shown again starts with them.
         self._choices: dict[str, dict[str, Choices]] = {}
-        self._choice_holder: pn.Column | None = None
+        self._choice_holder: pn.ui.Column | None = None
         # The form whose choices are being asked for, and whether to ask again after.
-        self._choices_busy: pn.Column | None = None
+        self._choices_busy: pn.ui.Column | None = None
         self._choices_again = False
         self._form_key: tuple = ()
 
@@ -813,7 +813,8 @@ class Inspector(Viewer):
             *self._expand_buttons.values(),
             sizing_mode="stretch_both",
             margin=0,
-            styles={"overflow": "auto", "min-width": "0", "min-height": "0"},
+            styles={"overflow": "auto"},
+            stylesheets=[host_limits(min_width="0", min_height="0")],
             sx=_PANEL_SX,
         )
         self.handle = DockHandle(
@@ -833,7 +834,7 @@ class Inspector(Viewer):
         )
         self.handle.param.watch(self._on_resized, "size")
         self.bottom_handle.param.watch(self._on_resized, "size")
-        self._frame = pn.Row(
+        self._frame = pn.ui.Row(
             self.handle,
             self.bottom_handle,
             self._panel,
@@ -1175,7 +1176,8 @@ class Inspector(Viewer):
                 "whiteSpace": "nowrap",
                 "& > p": {"marginBlock": "0 !important"},
             },
-            styles={"min-width": "0", "flex-shrink": "1"},
+            styles={"flex-shrink": "1"},
+            stylesheets=[host_limits(min_width="0")],
             css_classes=["fd-inspector-title"],
         )
         stack_items: list[Viewable] = [name_text]
@@ -1220,11 +1222,12 @@ class Inspector(Viewer):
                 pn.ui.FlexBox(
                     *sub_parts,
                     align_items="center",
+                    sx=aligned_children(),
                     flex_wrap="nowrap",
                     gap="4px",
                     margin=0,
                     sizing_mode="fixed",
-                    styles={"min-width": "0"},
+                    stylesheets=[host_limits(min_width="0")],
                 )
             )
         title_stack = pn.ui.FlexBox(
@@ -1537,7 +1540,7 @@ class Inspector(Viewer):
         count = len(instance_ids)
         grouped = [i for i in instance_ids if editor.group_of(i) is not None]
         objects: list[Viewable] = [
-            pn.Row(
+            pn.ui.Row(
                 _avatar("select_all"),
                 text_typography(
                     f"{count} components selected",
@@ -1578,7 +1581,7 @@ class Inspector(Viewer):
             )
             move_button.on_click(lambda _event: editor.offer_move(instance_ids, "move"))
             copy_button.on_click(lambda _event: editor.offer_move(instance_ids, "copy"))
-            objects.append(pn.Row(move_button, copy_button, margin=0))
+            objects.append(pn.ui.Row(move_button, copy_button, margin=0))
         objects.append(
             _caption(
                 f"{len(grouped)} of them already belong to a group. Ungroup them first."
@@ -1607,9 +1610,9 @@ class Inspector(Viewer):
         )
         label.param.watch(lambda event: editor.rename_group(group_id, event.new), "value")
         objects: list[Viewable] = [
-            pn.Row(
+            pn.ui.Row(
                 _avatar("workspaces"),
-                pn.Column(
+                pn.ui.Column(
                     text_typography(
                         group.title, variant="subtitle1", margin=0, sx={"fontWeight": 500}
                     ),
@@ -1704,7 +1707,7 @@ class Inspector(Viewer):
                 ("edit", "Edit spec") if offered == "spec" else ("code", "Show definition")
             )
             edit = (icon, label, partial(editor.edit_spec, instance_id))
-        self._data_column = pn.Column(margin=m(4, 5, 5), sizing_mode="stretch_width")
+        self._data_column = pn.ui.Column(margin=m(4, 5, 5), sizing_mode="stretch_width")
         self._inputs = None
         if spec.inputs:
             self._inputs = InputRows()
@@ -1758,12 +1761,11 @@ class Inspector(Viewer):
             (TILE, self._tile_tab(instance_id, item, spec)),
         ]
         if self._has_spec_tab(instance_id, spec):
-            self._spec_column = pn.Column(
+            self._spec_column = pn.ui.Column(
                 margin=0,
                 sizing_mode="stretch_width" if self.sheet else "stretch_both",
                 css_classes=["fd-spec-tab", "fd-in-sheet"] if self.sheet else ["fd-spec-tab"],
-                styles=self._spec_styles(),
-                stylesheets=[stylesheet("inspector-spec")],
+                stylesheets=self._spec_sheets(),
             )
             pages.insert(1, (SPEC, self._spec_column))
         if editor.made_by_agent(instance_id):
@@ -1875,7 +1877,7 @@ class Inspector(Viewer):
         """
         if self.sheet:
             return page
-        return pn.Column(
+        return pn.ui.Column(
             page,
             margin=0,
             sizing_mode="stretch_both",
@@ -1958,11 +1960,13 @@ class Inspector(Viewer):
         """Whether the component has a Spec tab: a spec field to edit, or a definition to read."""
         return self.editor._spec_to_edit(instance_id) is not None
 
-    def _spec_styles(self):
+    def _spec_sheets(self) -> list[str]:
         # The two panes share the height only in the sidebar.
         if self.bottom:
-            return {"min-height": "220px", "min-width": "500px"}
-        return {"min-height": "360px", "min-width": "0"}
+            limits = host_limits(min_height=220, min_width=500)
+        else:
+            limits = host_limits(min_height=360, min_width=0)
+        return [stylesheet("inspector-spec"), limits]
 
     def _spec_tab_active(self) -> bool:
         tabs = self._node_tabs
@@ -1980,7 +1984,7 @@ class Inspector(Viewer):
         if not column.objects:
             column[:] = [panel]
 
-    def _keep_spec_text(self, column: pn.Column | None = None):
+    def _keep_spec_text(self, column: pn.ui.Column | None = None):
         """Apply text typed in the code panel the Spec tab holds, before it renders afresh."""
         column = column or self._spec_column
         panel = self.editor._code_panel
@@ -1993,8 +1997,8 @@ class Inspector(Viewer):
             self._keep_spec_text(column)
             column[:] = []
 
-    def _new_history_column(self) -> pn.Column:
-        return pn.Column(
+    def _new_history_column(self) -> pn.ui.Column:
+        return pn.ui.Column(
             margin=m(4, 5, 5), sizing_mode="stretch_width", css_classes=["fd-history"]
         )
 
@@ -2030,7 +2034,7 @@ class Inspector(Viewer):
     # Settings
 
     def _settings_tab(self, instance_id: str, item: dict, spec: ComponentSpec) -> Viewable:
-        return pn.Column(
+        return pn.ui.Column(
             self._config_form(instance_id, spec),
             *([self._inputs] if self._inputs is not None else []),
             margin=m(4, 5, 5),
@@ -2054,7 +2058,7 @@ class Inspector(Viewer):
         )
         if in_panel:
             names = [n for n in names if n not in in_panel]
-            return pn.Column(
+            return pn.ui.Column(
                 self._spec_caption(instance_id, config_state, in_panel),
                 self._settings_form(instance_id, spec, config_state, names, bool(in_panel)),
                 margin=0,
@@ -2083,7 +2087,7 @@ class Inspector(Viewer):
 
         watcher = panel.param.watch(sync, ["dirty", "instance_id", "field"])
         self._releases.append(partial(panel.param.unwatch, watcher))
-        return pn.Column(
+        return pn.ui.Column(
             caption,
             margin=(0, 0, 4, 0),
             sizing_mode="stretch_width",
@@ -2104,15 +2108,15 @@ class Inspector(Viewer):
             caption = (
                 _caption("This component has no settings.")
                 if not spec.inputs and not has_spec
-                else pn.Column(margin=0, visible=False)
+                else pn.ui.Column(margin=0, visible=False)
             )
             if not has_choices(spec) or not any(takes_literal(p) for p in spec.inputs):
                 return caption
             # The choices are offered for the values of the unconnected inputs.
             self._form_key = ()
-            holder = pn.Column(pn.Column(margin=0), self._choices_progress(), margin=0)
+            holder = pn.ui.Column(pn.ui.Column(margin=0), self._choices_progress(), margin=0)
             self._watch_choices(instance_id, spec, None, None, [], holder)
-            return pn.Column(caption, holder, margin=0, sizing_mode="stretch_width")
+            return pn.ui.Column(caption, holder, margin=0, sizing_mode="stretch_width")
         draft = None
         if spec.check_config is not None:
             draft = editor._pending_edits.get(instance_id) or ConfigDraft(
@@ -2138,7 +2142,7 @@ class Inspector(Viewer):
                     if draft is None
                     else draft.propose,
                 )
-            form = custom.__panel__() if hasattr(custom, "__panel__") else pn.panel(custom)
+            form = custom.__panel__() if hasattr(custom, "__panel__") else pn.ui.panel(custom)
             labels = {(config_state.param[n].label or n): n for n in names}
             self._wire_code_fields(
                 instance_id,
@@ -2152,7 +2156,7 @@ class Inspector(Viewer):
             )
             if draft is None:
                 return form
-            return pn.Column(form, draft.alert, margin=0, sizing_mode="stretch_width")
+            return pn.ui.Column(form, draft.alert, margin=0, sizing_mode="stretch_width")
 
         if draft is not None:
             self._releases += draft.bind(config_state, names)
@@ -2165,7 +2169,7 @@ class Inspector(Viewer):
             watcher = config_state.param.watch(record, names)
             self._releases.append(partial(config_state.param.unwatch, watcher))
             edited = config_state
-        holder = pn.Column(
+        holder = pn.ui.Column(
             self._param_form(instance_id, edited, names, self._choices.get(instance_id, {})),
             margin=0,
             sizing_mode="stretch_width",
@@ -2175,7 +2179,7 @@ class Inspector(Viewer):
             self._watch_choices(instance_id, spec, config_state, edited, names, holder)
         objects = [holder] if draft is None else [holder, draft.alert]
         if self.editor._rejected_config.get(instance_id):
-            rejected = pn.Column(margin=0, sizing_mode="stretch_width")
+            rejected = pn.ui.Column(margin=0, sizing_mode="stretch_width")
 
             def show_rejected(*_events):
                 alert = self._rejected_alert(instance_id, config_state)
@@ -2187,7 +2191,7 @@ class Inspector(Viewer):
             objects.insert(0, rejected)
         if len(objects) == 1:
             return holder
-        return pn.Column(*objects, margin=0, sizing_mode="stretch_width")
+        return pn.ui.Column(*objects, margin=0, sizing_mode="stretch_width")
 
     @staticmethod
     def _choices_progress() -> pn.ui.LinearProgress:
@@ -2231,14 +2235,14 @@ class Inspector(Viewer):
         state: param.Parameterized,
         names: list[str],
         choices: dict[str, Choices],
-    ) -> pn.Param:
+    ) -> pn.ui.Param:
         widgets = form_widgets(state, names, choices)
         self._form_key = widgets_key(widgets)
         for name in names:
             label = field_label(state.param[name])
             if label != state.param[name].label:
                 widgets[name] = {**widgets.get(name, {}), "label": label}
-        form = pn.Param(
+        form = pn.ui.Param(
             state,
             parameters=names,
             widgets=widgets or None,
@@ -2299,7 +2303,7 @@ class Inspector(Viewer):
 
     def has_unsent_text(self) -> bool:
         """Whether a code field shown holds typed text it has not applied yet."""
-        body = pn.Column(*self._body)
+        body = pn.ui.Column(*self._body)
         return any(field.unsent for field in (*body.select(CodeField), *body.select(SpecEditor)))
 
     async def settle(self) -> bool:
@@ -2601,7 +2605,7 @@ class Inspector(Viewer):
         The hook may query a database, so in a session it runs on a worker
         thread while the tab says the preview is loading.
         """
-        holder = pn.Column(margin=0, sizing_mode="stretch_width")
+        holder = pn.ui.Column(margin=0, sizing_mode="stretch_width")
         if not wants_preview_hook(value, instance):
             holder[:] = self._preview(value)
             return holder
@@ -2629,7 +2633,9 @@ class Inspector(Viewer):
     def _tile_tab(self, instance_id: str, item: dict, spec: ComponentSpec) -> Viewable:
         """Return the tile's options, which follow the grid and the component's area."""
         self.tile_options = TileOptions(self.editor, instance_id, item, spec, style=_dense)
-        return pn.Column(self.tile_options.layout, sizing_mode="stretch_width", margin=m(4, 5, 5))
+        return pn.ui.Column(
+            self.tile_options.layout, sizing_mode="stretch_width", margin=m(4, 5, 5)
+        )
 
     # ------------------------------------------------------------------
     # A selected connection
@@ -2660,9 +2666,9 @@ class Inspector(Viewer):
             margin=(4, 0, 0, 0),
         )
         disconnect.on_click(lambda _event: editor.disconnect(*mapping))
-        header = pn.Row(
+        header = pn.ui.Row(
             _avatar("functions"),
-            pn.Column(
+            pn.ui.Column(
                 _caption("Connection", margin=0),
                 text_typography(
                     connection_title(editor, mapping),
@@ -2682,9 +2688,9 @@ class Inspector(Viewer):
             margin=(0, 0, 8, 0),
             sizing_mode="stretch_width",
         )
-        steps = pn.Row(
+        steps = pn.ui.Row(
             _heading("Transform steps"),
-            pn.layout.HSpacer(),
+            pn.ui.HSpacer(),
             _caption("Applied in order", margin=m(t=5)),
             margin=0,
             sizing_mode="stretch_width",
@@ -2715,6 +2721,8 @@ class Inspector(Viewer):
         self.bottom_handle.visible = not collapsed and bottom
         if self.sheet:
             self._frame.styles = {}
+            self._frame.stylesheets = []
+            self._frame.sx = {}
             return
         # Only the content scrolls at strip sizes. The handle stays on the outer edge.
         sx = {"borderTop" if bottom else "borderLeft": 1, **_PANEL_SX}
@@ -2722,20 +2730,22 @@ class Inspector(Viewer):
             sx.update(minWidth="300px", minHeight="220px")
         self._panel.sx = sx
         if self._spec_column is not None:
-            self._spec_column.styles = self._spec_styles()
+            self._spec_column.stylesheets = self._spec_sheets()
         size = self.height if bottom else self.width
-        dimension = "height" if bottom else "width"
+        self._frame.sx = {"flexDirection": "column" if bottom else "row"}
         self._frame.styles = {
-            "flex": "none",
-            "flex-direction": "column" if bottom else "row",
-            "min-width": "0",
-            "min-height": "0",
+            "flex": f"0 0 {FOLDED_WIDTH if collapsed else size}px",
             "width": "100%",
             "height": "100%",
-            dimension: f"{FOLDED_WIDTH if collapsed else size}px",
-            "max-width": "none" if bottom else f"calc(100% - {CANVAS_STRIP}px)",
-            "max-height": f"calc(100% - {CANVAS_STRIP}px)" if bottom else "none",
         }
+        self._frame.stylesheets = [
+            host_limits(
+                min_width=0,
+                min_height=0,
+                max_width="none" if bottom else f"calc(100% - {CANVAS_STRIP}px)",
+                max_height=f"calc(100% - {CANVAS_STRIP}px)" if bottom else "none",
+            )
+        ]
         self._sync_badge()
 
     def _sync_badge(self):

@@ -10,7 +10,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash.home import DataChip
 from panel_flowdash.ui.chips import chip as role_chip, chip_sx, style_chip
-from panel_flowdash.ui.tokens import px
+from panel_flowdash.ui.tokens import host_limits, px
 
 #: From this many tables on, the popover has a search box.
 SEARCH_FROM = 9
@@ -110,7 +110,8 @@ class SourceChip(Viewer):
             sizing_mode="stretch_width",
             margin=0,
             sx=_MENU_SX,
-            styles={"overflow-y": "auto", "min-height": "0"},
+            styles={"overflow-y": "auto"},
+            stylesheets=[host_limits(min_height="0")],
             css_classes=["flowdash-home-source-tables"],
             on_click=self._on_item,
         )
@@ -125,7 +126,7 @@ class SourceChip(Viewer):
             css_classes=["flowdash-home-source-popover"],
         )
         self.popup.param.watch(self._on_open, "open")
-        self._view = pn.Row(
+        self._view = pn.ui.Row(
             self.chip,
             self.popup,
             margin=0,

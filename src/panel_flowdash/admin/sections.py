@@ -56,7 +56,7 @@ from panel_flowdash.project import (
 )
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, CompiledJSComponent
 from panel_flowdash.ui.text import escape_markdown, text_typography
-from panel_flowdash.ui.tokens import SURFACE_CARD
+from panel_flowdash.ui.tokens import SURFACE_CARD, host_limits
 
 logger = logging.getLogger(__name__)
 
@@ -764,7 +764,7 @@ class ThemePreview(Viewer):
         self._layout = pn.ui.Paper(
             toolbar(
                 pn.ui.Typography("Preview", variant="subtitle1", sx={"fontWeight": 500}, margin=0),
-                pn.layout.HSpacer(),
+                pn.ui.HSpacer(),
                 self._schemes,
                 margin=(0, 0, 12, 0),
                 styles={"flex-wrap": "nowrap"},
@@ -774,7 +774,8 @@ class ThemePreview(Viewer):
             variant="outlined",
             margin=(16, 0, 0, 0),
             sizing_mode="stretch_width",
-            styles={"flex": "1 1 420px", "min-width": "0", "max-width": "520px"},
+            styles={"flex": "1 1 420px"},
+            stylesheets=[host_limits(min_width="0", max_width="520px")],
             sx={"p": 2, "bgcolor": SURFACE_CARD},
             css_classes=["flowdash-theme-preview"],
         )
@@ -813,7 +814,7 @@ class FaviconTools(Viewer):
         super().__init__()
         self._form = form
         self._directory = _project_directory(form.project)
-        self._preview = pn.pane.HTML(
+        self._preview = pn.ui.HTML(
             "", margin=0, sizing_mode="stretch_width", css_classes=["flowdash-favicon-preview"]
         )
         self._upload = pn.ui.FileInput(
@@ -840,7 +841,7 @@ class FaviconTools(Viewer):
         for key in ("favicon", "logo"):
             form.widget(key).param.watch(lambda _event: self.refresh(), "value")
         form.param.watch(lambda _event: self.refresh(), "editable")
-        self._layout = pn.Column(
+        self._layout = pn.ui.Column(
             toolbar(
                 self._preview,
                 self._upload,

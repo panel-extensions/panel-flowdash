@@ -295,7 +295,7 @@ class AnswerCard(AssetStylesheets, _BaseAnswerCard):
         self._add_menu_view: Viewable | None = None
         self._scroller: Reveal | None = None
         self._slot_bridge: SlotBridge | None = None
-        self._overlay_row: pn.Row | None = None
+        self._overlay_row: pn.ui.Row | None = None
         self._busy = False
         self.key = key
 
@@ -377,7 +377,7 @@ class AnswerCard(AssetStylesheets, _BaseAnswerCard):
             target = children[0]
         else:
             if self._overlay_row is None:
-                self._overlay_row = pn.Row(*children, margin=0, width=0, height=0)
+                self._overlay_row = pn.ui.Row(*children, margin=0, width=0, height=0)
             elif list(self._overlay_row.objects) != children:
                 self._overlay_row.objects = children
             target = self._overlay_row

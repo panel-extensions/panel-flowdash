@@ -472,7 +472,7 @@ class TestInspector:
         inspector.expand_button.clicks += 1
         assert not inspector.collapsed and inspector.current_width == 360
         inspector.width = 480
-        assert inspector.__panel__().styles["width"] == "480px"
+        assert inspector.__panel__().styles["flex"] == "0 0 480px"
 
     async def test_placeholder_selection(self, editor):
         editor.load_model(

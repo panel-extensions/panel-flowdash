@@ -1627,7 +1627,7 @@ def deliver_for_port(
 ) -> t.Any:
     """Adapt a :class:`Queryable` or frame *value* to what a consumer's input port declares.
 
-    - ``param.DataFrame``, ``param.DataFrameLike`` (e.g. ``pn.widgets.Tabulator``),
+    - ``param.DataFrame``, ``param.DataFrameLike`` (e.g. ``pn.ui.Tabulator``),
       ``ClassSelector(class_=pd.DataFrame)``, and inputs annotated or typed as
       ``pd.DataFrame`` receive ``to_pandas()`` (a zero-copy no-op for pandas frames).
     - Inputs declaring ``Queryable``, ``nw.DataFrame``, or ``nw.LazyFrame``

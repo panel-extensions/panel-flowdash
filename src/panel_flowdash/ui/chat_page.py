@@ -25,7 +25,7 @@ from panel_flowdash.ui.chips import chip_sx
 from panel_flowdash.ui.compiled import AssetSheet, CompiledJSComponent, stylesheet
 from panel_flowdash.ui.menus import menu_stylesheets
 from panel_flowdash.ui.text import escape_markdown
-from panel_flowdash.ui.tokens import BREAKPOINTS, WIDTH, px
+from panel_flowdash.ui.tokens import BREAKPOINTS, WIDTH, host_limits, px
 
 #: The width of the chat page's reading column, in pixels.
 READING_WIDTH = WIDTH["reading"]
@@ -121,7 +121,8 @@ class ChatBar(Viewer):
             },
             align="center",
             min_width=0,
-            styles={"flex": "0 1 auto", "min-width": "0"},
+            styles={"flex": "0 1 auto"},
+            stylesheets=[host_limits(min_width="0")],
             css_classes=["fd-chat-title"],
         )
         self.rename = pn.ui.IconButton(
@@ -180,20 +181,21 @@ class ChatBar(Viewer):
         if on_menu is not None:
             self.menu.on_click(on_menu)
         make.stylesheets = [*make.stylesheets, stylesheet("off-phone")]
-        self._layout = pn.Row(
+        self._layout = pn.ui.Row(
             self.back,
             self.heading,
             self.field,
             self.save_title,
             self.rename,
             self.note,
-            pn.layout.HSpacer(),
+            pn.ui.HSpacer(),
             self.make,
             self.menu,
             margin=0,
             align="center",
             min_width=0,
-            styles={"padding": f"{px(4)} {px(5)} {px(4)} {px(6)}", "align-items": "center"},
+            sx={"alignItems": "center"},
+            styles={"padding": f"{px(4)} {px(5)} {px(4)} {px(6)}"},
             sizing_mode="stretch_width",
             css_classes=["fd-chat-bar"],
             stylesheets=[stylesheet("chat-bar")],
@@ -246,7 +248,7 @@ class ChatOutline(Viewer):
         self._on_pick = on_pick
         self.list = pn.ui.MenuList(items=[], dense=True, margin=0, sizing_mode="stretch_width")
         self.list.param.watch(self._picked, "active")
-        self._layout = pn.Column(
+        self._layout = pn.ui.Column(
             pn.ui.Typography(
                 "In this chat",
                 variant="overline",

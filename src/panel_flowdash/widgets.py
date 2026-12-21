@@ -101,7 +101,7 @@ class _WidgetComponent(Viewer):
         if self._rebuild_config:
             # The view is a stable container, so a swapped widget replaces its
             # content instead of the tile's view.
-            self._view = pn.Column(self._widget, margin=0, sizing_mode="stretch_width")
+            self._view = pn.ui.Column(self._widget, margin=0, sizing_mode="stretch_width")
             self.param.watch(self._rebuild_widget, list(self._rebuild_config))
         self._sync_widget()
 

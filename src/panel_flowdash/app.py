@@ -1341,7 +1341,7 @@ class FlowDashApp(Viewer):
             variant="docked",
             width_policy="fixed",
         )
-        self._nav_row = pn.Row(sizing_mode="stretch_both")
+        self._nav_row = pn.ui.Row(sizing_mode="stretch_both")
         if self.nav_variant == "menubar":
             self._build_nav_bar()
         self._menubar_mode = self.nav_variant == "menubar"
@@ -1382,7 +1382,7 @@ class FlowDashApp(Viewer):
         self._build_dialog()
         self._build_unsaved_dialog()
         self._build_share_dialog()
-        self._overlay = pn.Column(margin=0, sizing_mode="stretch_width")
+        self._overlay = pn.ui.Column(margin=0, sizing_mode="stretch_width")
         # Not in the page header: outside the rail variant the header is
         # primary-coloured and gives its children an inverted palette.
         shared_dialog = page_dialog()
@@ -2383,7 +2383,7 @@ class FlowDashApp(Viewer):
         return getattr(self, "_editor", None)
 
     @property
-    def overlay(self) -> pn.Column:
+    def overlay(self) -> pn.ui.Column:
         """A layout for overlays an embedder adds, such as their own dialogs.
 
         Laid out beside the main content of every page, in the page's palette
@@ -2664,7 +2664,7 @@ class FlowDashApp(Viewer):
         try:
             self._content_wrapper = self._shown_page = None
             self._page.sidebar = []
-            self._page.main = [alert_pane(notice, alert_type="danger")] if notice else []
+            self._page.main = [alert_pane(notice, severity="error")] if notice else []
         except Exception:
             logger.exception("Could not clear the page of a retired session")
         location = pn.state.location
@@ -2984,7 +2984,7 @@ class FlowDashApp(Viewer):
         )
         if isinstance(result, pn.viewable.Viewer):
             return panel_viewer(result)
-        return pn.panel(result)
+        return pn.ui.panel(result)
 
     @staticmethod
     def _render_error_pane(exc: Exception):
@@ -2993,8 +2993,7 @@ class FlowDashApp(Viewer):
         return alert_pane(
             f"**{err_name}**: {escape_markdown(error_text(exc))}\n<hr>\n"
             f"<pre> {escape_html(redact_secrets(traceback.format_exc()))}</pre>\n",
-            alert_type="danger",
-            styles={"color": "black"},
+            severity="error",
         )
 
     async def _render_section_view(self, section: SidebarSection, subpath: str):
@@ -3505,12 +3504,12 @@ class FlowDashApp(Viewer):
             keys = ", ".join(code_span(u["key"]) for u in blocking)
             return alert_pane(
                 f"**{escape_markdown(entry.title)}** is waiting for: {keys}",
-                alert_type="warning",
+                severity="warning",
             )
 
         app = await asyncio.to_thread(entry.load)
         if not callable(app):
-            return pn.panel(app)
+            return pn.ui.panel(app)
         kwargs = self._add_kwargs_dict(app, context=context, instance_config=instance_config)
         if inspect.isasyncgenfunction(app):
             # Cannot be awaited to a single value, so defer it to a ParamFunction
@@ -3521,7 +3520,7 @@ class FlowDashApp(Viewer):
         result = await asyncio.to_thread(app, **kwargs)
         if isinstance(result, pn.viewable.Viewer):
             return panel_viewer(result)
-        return pn.panel(result)
+        return pn.ui.panel(result)
 
     async def _render_page(self, key):
         entry = self._entry_from_key(key)
@@ -5203,7 +5202,7 @@ class FlowDashApp(Viewer):
             self._page.main = [
                 alert_pane(
                     f"**Access is denied.** {escape_markdown(self._permissions_error)}",
-                    alert_type="danger",
+                    severity="error",
                 ),
                 self._overlay,
             ]
@@ -6497,7 +6496,7 @@ class FlowDashApp(Viewer):
             )
         self._content_wrapper = self._shown_page = None
         self._page.main = [
-            self._nav_content(alert_pane(message, alert_type="danger")),
+            self._nav_content(alert_pane(message, severity="error")),
             self._dialog,
             self._unsaved_dialog,
             *self._page_dialogs,

@@ -373,7 +373,9 @@ def test_a_tile_shows_its_view_and_its_padding_in_one_message(page, serve_exampl
     padded = [events for events in recorder.since(0) if _changes(events, "body_margin")]
     assert padded
     for events in padded:
-        assert _changes(events, "children"), [e.get("attr") for e in events]
+        # Classic layouts send their children, Material ones their objects.
+        swapped = _changes(events, "children") or _changes(events, "objects")
+        assert swapped, [e.get("attr") for e in events]
 
 
 def _changes(events, attr):

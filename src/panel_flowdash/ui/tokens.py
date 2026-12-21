@@ -196,6 +196,35 @@ def at_least(breakpoint: str) -> str:
     return f"(min-width: {BREAKPOINTS[breakpoint]}px)"
 
 
+#: The sizing limits ``host_limits`` accepts. Panel's ESM components (every
+#: ``pn.ui`` component) write ``styles`` inline on their host and clear the
+#: inline ``min-*``/``max-*`` sizes whenever a sizing parameter (width, height,
+#: margin, sizing_mode...) changes, so limits given in ``styles`` silently stop
+#: applying. Classic Bokeh layouts kept them.
+HOST_LIMITS = ("min_width", "max_width", "min_height", "max_height")
+
+
+def host_limits(**limits: int | str) -> str:
+    """Return a ``:host`` stylesheet pinning size limits on a component.
+
+    Use it instead of ``styles={"min-width": ...}`` on ``pn.ui`` components:
+    ``stylesheets=[host_limits(min_width=0)]``. Integers are pixels.
+    """
+    unknown = set(limits) - set(HOST_LIMITS)
+    if unknown:
+        raise ValueError(
+            f"host_limits takes {', '.join(HOST_LIMITS)}, not {', '.join(sorted(unknown))}"
+        )
+    rules = " ".join(
+        f"{name.replace('_', '-')}: {f'{value}px' if isinstance(value, int) and value else value} !important;"
+        for name, value in limits.items()
+    )
+    return f":host {{ {rules} }}"
+
+
+_GUTTER_CSS = f"var(--fd-gutter, {GUTTER['narrow']}px)"
+
+
 def page_column(width: str) -> dict[str, str]:
     """Return the ``styles`` of a page's one centred column, *width* ``"reading"`` or ``"wide"``.
 
@@ -203,14 +232,14 @@ def page_column(width: str) -> dict[str, str]:
     keeps as padding, so its content is never wider than the token. Give the
     width to this column only, never to its children. The width and gutter
     come from the token stylesheet FlowDashApp adds to every page; outside
-    it they fall back to the token's px value and the narrow gutter.
+    it they fall back to the token's px value and the narrow gutter. The
+    column also needs ``page_column_limit(width)`` among its stylesheets.
     """
     if width not in WIDTH:
         raise ValueError(f"width must be one of {', '.join(WIDTH)}, got {width!r}")
-    gutter = f"var(--fd-gutter, {GUTTER['narrow']}px)"
+    gutter = _GUTTER_CSS
     return {
         "width": "100%",
-        "max-width": f"calc(var(--fd-width-{width}, {WIDTH[width]}px) + 2 * {gutter})",
         "margin": "0 auto",
         "padding-left": gutter,
         "padding-right": gutter,
@@ -218,8 +247,27 @@ def page_column(width: str) -> dict[str, str]:
     }
 
 
+def page_column_limit(width: str) -> str:
+    """Return the stylesheet capping a ``page_column(width)`` at the width token and gutters."""
+    if width not in WIDTH:
+        raise ValueError(f"width must be one of {', '.join(WIDTH)}, got {width!r}")
+    return host_limits(
+        max_width=f"calc(var(--fd-width-{width}, {WIDTH[width]}px) + 2 * {_GUTTER_CSS})"
+    )
+
+
 #: The CSS class of a page's centred column, for the tests and for hosts.
 PAGE_COLUMN_CLASS = "fd-page-column"
+
+
+def aligned_children(sx: dict | None = None) -> dict:
+    """Return ``sx`` for a ``pn.ui.FlexBox`` whose children follow its ``align_items``.
+
+    Material layouts give every child an ``align-self`` from the child's own
+    ``align`` (``start`` by default), which overrides the box's ``align_items``;
+    classic FlexBoxes left ``align-self`` alone. ``auto`` defers to the box again.
+    """
+    return {"& > * > *": {"alignSelf": "auto !important"}, **(sx or {})}
 
 
 def px(step: int) -> str:

@@ -29,7 +29,13 @@ from panel_flowdash.project import Problem, Project, ProjectSection, sections
 from panel_flowdash.sidebar import SECTION_NAV_CLASS
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.text import alert_pane, escape_markdown, text_typography
-from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, m, page_column
+from panel_flowdash.ui.tokens import (
+    PAGE_COLUMN_CLASS,
+    host_limits,
+    m,
+    page_column,
+    page_column_limit,
+)
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
@@ -174,19 +180,20 @@ class AdminPage(Viewer):
         )
         self._wizard_button.on_click(lambda _event: self.select(SETUP_SECTION))
         # Actions a section view offers in the header, e.g. Users' "Invite people".
-        self._section_actions = pn.Row(margin=0, styles={"gap": "8px"})
+        self._section_actions = pn.ui.Row(margin=0, sx={"gap": "8px"})
         self._discard_button.on_click(lambda _event: self.discard())
         self._save_button.on_click(lambda _event: self.save())
-        header = pn.Row(
-            pn.Column(
+        header = pn.ui.Row(
+            pn.ui.Column(
                 self._title,
                 self._description,
                 margin=0,
                 sizing_mode="stretch_width",
                 min_width=0,
-                styles={"min-width": "0", "flex": "1 1 240px"},
+                styles={"flex": "1 1 240px"},
+                stylesheets=[host_limits(min_width="0")],
             ),
-            pn.Row(
+            pn.ui.Row(
                 self._section_actions,
                 self._wizard_button,
                 self._status,
@@ -194,40 +201,41 @@ class AdminPage(Viewer):
                 self._save_button,
                 margin=0,
                 min_width=0,
-                styles={
-                    "align-items": "flex-start",
+                sx={
+                    "alignItems": "flex-start",
                     "gap": "8px",
-                    "margin-left": "auto",
-                    "flex-wrap": "wrap",
-                    "justify-content": "flex-end",
-                    "max-width": "100%",
+                    "flexWrap": "wrap",
+                    "justifyContent": "flex-end",
                 },
+                styles={"margin-left": "auto"},
+                stylesheets=[host_limits(max_width="100%")],
             ),
             sizing_mode="stretch_width",
             min_width=0,
             margin=(0, 0, 8, 0),
-            styles={"align-items": "flex-start", "gap": "8px", "flex-wrap": "wrap"},
+            sx={"alignItems": "flex-start", "gap": "8px", "flexWrap": "wrap"},
         )
-        self._body = pn.Column(sizing_mode="stretch_width", min_width=0, margin=0)
-        self._content = pn.Column(
+        self._body = pn.ui.Column(sizing_mode="stretch_width", min_width=0, margin=0)
+        self._content = pn.ui.Column(
             header,
             self._body,
             sizing_mode="stretch_width",
             min_width=0,
             margin=0,
             styles=self._content_styles("reading"),
-            stylesheets=[stylesheet("admin-content")],
+            stylesheets=self._content_sheets("reading"),
             css_classes=["flowdash-admin-content", PAGE_COLUMN_CLASS],
         )
         self._menus: dict[str, pn.ui.MenuList] = {}
         self._nav = self._build_nav()
-        self._layout = pn.Row(
+        self._layout = pn.ui.Row(
             self._nav,
             self._content,
             sizing_mode="stretch_both",
             min_width=0,
             margin=0,
-            styles={"min-height": "100%", "min-width": "0", "align-items": "stretch"},
+            sx={"alignItems": "stretch"},
+            stylesheets=[host_limits(min_height="100%", min_width="0")],
             css_classes=["flowdash-admin"],
         )
         first = next(iter(self._sections), None)
@@ -236,7 +244,7 @@ class AdminPage(Viewer):
         else:
             self._title.object = "Admin"
             self._body[:] = [
-                alert_pane("No project file section has admin settings.", alert_type="info")
+                alert_pane("No project file section has admin settings.", severity="info")
             ]
 
     # ------------------------------------------------------------------
@@ -297,7 +305,7 @@ class AdminPage(Viewer):
             menu.param.watch(self._on_menu, "active")
             self._menus[group] = menu
             items.append(menu)
-        items.append(pn.layout.VSpacer())
+        items.append(pn.ui.VSpacer())
         path = str(Path(self.project.path).resolve()) if self.project.path else None
         where = f"Saved in {path}. " if path else "Not saved to a file. "
         items.append(
@@ -320,17 +328,16 @@ class AdminPage(Viewer):
                 css_classes=["flowdash-admin-saved-in"],
             )
         )
-        return pn.Column(
+        return pn.ui.Column(
             *items,
             width=240,
             margin=0,
             sizing_mode="stretch_height",
-            styles={
-                "flex": "0 0 240px",
-                "border-right": "1px solid var(--mui-palette-divider)",
-                "min-height": "calc(100vh - 56px)",
-            },
-            stylesheets=[stylesheet("hide-below-lg")],
+            styles={"flex": "0 0 240px", "border-right": "1px solid var(--mui-palette-divider)"},
+            stylesheets=[
+                stylesheet("hide-below-lg"),
+                host_limits(min_height="calc(100vh - 56px)"),
+            ],
             css_classes=["flowdash-admin-nav", SECTION_NAV_CLASS],
         )
 
@@ -383,7 +390,7 @@ class AdminPage(Viewer):
                 view = alert_pane(
                     f"The settings of **{escape_markdown(section.label)}** could not be shown: "
                     f"{escape_markdown(error_text(exc))}",
-                    alert_type="danger",
+                    severity="error",
                 )
             if isinstance(view, SettingsForm):
                 view.param.watch(lambda _event, name=name: self._on_dirty(name), "dirty")
@@ -412,8 +419,9 @@ class AdminPage(Viewer):
             self._body[:] = [view]
             self._section_actions[:] = list(getattr(view, "header_actions", None) or [])
             # Forms read as a column; tables and the other views get the wide one.
-            self._content.styles = self._content_styles(
-                "reading" if isinstance(view, SettingsForm) else "wide"
+            width = "reading" if isinstance(view, SettingsForm) else "wide"
+            self._content.param.update(
+                styles=self._content_styles(width), stylesheets=self._content_sheets(width)
             )
             # Setup can be run again from General, e.g. after skipping it.
             self._wizard_button.visible = name == "general" and self._on_select is not None
@@ -432,9 +440,12 @@ class AdminPage(Viewer):
             **page_column(width),
             "padding-top": "24px",
             "padding-bottom": "48px",
-            "min-width": "0",
             "flex": "1 1 auto",
         }
+
+    @staticmethod
+    def _content_sheets(width: str) -> list[str]:
+        return [stylesheet("admin-content"), page_column_limit(width), host_limits(min_width=0)]
 
     def _form(self) -> SettingsForm | None:
         view = self._views.get(self.section) if self.section else None

@@ -135,7 +135,7 @@ class ProjectTransfer(Viewer):
             css_classes=["flowdash-import-access"],
         )
         self._include_access.param.watch(lambda _event: self.replan(), "value")
-        self._sources = pn.Column(margin=0, sizing_mode="stretch_width")
+        self._sources = pn.ui.Column(margin=0, sizing_mode="stretch_width")
         self._summary = pn.ui.Alert(
             object="", severity="info", visible=False, sizing_mode="stretch_width", margin=0
         )
@@ -158,7 +158,7 @@ class ProjectTransfer(Viewer):
             css_classes=["flowdash-import-apply"],
         )
         self._import_button.on_click(lambda _event: self.apply())
-        self._layout = pn.Column(
+        self._layout = pn.ui.Column(
             self._alert,
             heading("Export", margin=(8, 0, 4, 0)),
             caption(
@@ -169,7 +169,7 @@ class ProjectTransfer(Viewer):
             toolbar(
                 self._chats,
                 self._history,
-                pn.layout.HSpacer(),
+                pn.ui.HSpacer(),
                 self._export_button,
                 margin=(12, 0, 0, 0),
                 styles={"gap": "16px"},
@@ -191,8 +191,8 @@ class ProjectTransfer(Viewer):
             self._sources,
             self._summary,
             self._table,
-            pn.Row(
-                pn.layout.HSpacer(),
+            pn.ui.Row(
+                pn.ui.HSpacer(),
                 self._import_button,
                 margin=(12, 0, 0, 0),
                 sizing_mode="stretch_width",
@@ -322,12 +322,12 @@ class ProjectTransfer(Viewer):
             self._source_selects[name] = select
         self._sources[:] = [
             caption("Use these of this project's sources for the archive's:"),
-            pn.Row(
+            pn.ui.Row(
                 *self._source_selects.values(),
                 margin=(4, 0, 12, 0),
                 sizing_mode="stretch_width",
                 min_width=0,
-                styles={"gap": "12px", "flex-wrap": "wrap"},
+                sx={"gap": "12px", "flexWrap": "wrap"},
             ),
         ]
 

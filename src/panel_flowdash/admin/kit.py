@@ -11,7 +11,7 @@ from panel.util import edit_readonly
 
 from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.text import text_typography
-from panel_flowdash.ui.tokens import MUI_SPACING_UNIT, SURFACE_CARD, m
+from panel_flowdash.ui.tokens import MUI_SPACING_UNIT, SURFACE_CARD, host_limits, m
 
 KIT_CSS = AssetSheet("admin-kit")
 
@@ -61,7 +61,7 @@ def lock(text: str, where: str | None = None) -> str:
     return f'<span class="lock" title="{esc(where or "Set in code")}">{LOCK_SVG}{esc(text)}</span>'
 
 
-def cell(markup: str, **params) -> pn.pane.HTML:
+def cell(markup: str, **params) -> pn.ui.HTML:
     """Return an HTML cell in the kit's style; *markup* must already be escaped."""
     params.setdefault("margin", 0)
     params.setdefault("sizing_mode", "stretch_width")
@@ -78,22 +78,31 @@ EDGE_INSET = MUI_SPACING_UNIT
 EDGE_BUTTON_SX = {"minWidth": 0, "px": f"{EDGE_INSET}px"}
 
 
-def toolbar(*objects, **params) -> pn.Row:
+def toolbar(*objects, **params) -> pn.ui.Row:
     """Return a row of *objects* centred on one line, wrapping when it runs out of room."""
-    styles = {"align-items": "center", "flex-wrap": "wrap", **params.pop("styles", {})}
+    styles = dict(params.pop("styles", {}))
+    sx = {
+        "alignItems": styles.pop("align-items", "center"),
+        "flexWrap": styles.pop("flex-wrap", "wrap"),
+    }
+    if "gap" in styles:
+        sx["gap"] = styles.pop("gap")
+    if "justify-content" in styles:
+        sx["justifyContent"] = styles.pop("justify-content")
+    sx.update(params.pop("sx", {}))
     params.setdefault("margin", 0)
     params.setdefault("sizing_mode", "stretch_width")
     # Panel otherwise infers min_width as the sum of the children's widths, which stops flex-wrap from wrapping.
     params.setdefault("min_width", 0)
     stylesheets = [stylesheet("admin-center"), *params.pop("stylesheets", [])]
-    return pn.Row(*objects, styles=styles, stylesheets=stylesheets, **params)
+    return pn.ui.Row(*objects, sx=sx, styles=styles, stylesheets=stylesheets, **params)
 
 
-def heading(text: str, *aside, margin=(24, 0, 8, 0)) -> pn.Row:
+def heading(text: str, *aside, margin=(24, 0, 8, 0)) -> pn.ui.Row:
     """Return a section heading in overline style, with *aside* on the right."""
     return toolbar(
         text_typography(text, variant="overline", sx=HEADING_SX, margin=0),
-        pn.layout.HSpacer(),
+        pn.ui.HSpacer(),
         *aside,
         margin=margin,
         styles={"gap": "12px"},
@@ -109,7 +118,8 @@ def field_size(width: int) -> dict[str, t.Any]:
     return {
         "sizing_mode": "stretch_width",
         "max_width": width,
-        "styles": {"flex": f"0 1 {width}px", "min-width": "140px"},
+        "styles": {"flex": f"0 1 {width}px"},
+        "stylesheets": [host_limits(min_width=140)],
     }
 
 
@@ -124,10 +134,15 @@ _HEADER_SX = {"fontWeight": 500, "fontSize": "0.875rem", "letterSpacing": "0.15p
 def _sized(obj, width: str):
     if width.endswith("fr"):
         flex = f"{width[:-2]} 1 0"
-        styles = {"flex": flex, "min-width": "0"}
+        styles = {"flex": flex}
     else:
-        styles = {"flex": f"0 0 {width}", "min-width": "0"}
-    return pn.Column(obj, margin=0, styles={**styles, "align-self": "center"})
+        styles = {"flex": f"0 0 {width}"}
+    return pn.ui.Column(
+        obj,
+        margin=0,
+        styles={**styles, "align-self": "center"},
+        stylesheets=[host_limits(min_width=0)],
+    )
 
 
 class Table(pn.viewable.Viewer):
@@ -153,7 +168,7 @@ class Table(pn.viewable.Viewer):
         super().__init__()
         self._columns = list(columns)
         self._empty = empty
-        header = pn.Row(
+        header = pn.ui.Row(
             *(
                 _sized(
                     text_typography(title, sx=_HEADER_SX, margin=0)
@@ -165,10 +180,12 @@ class Table(pn.viewable.Viewer):
             ),
             margin=0,
             sizing_mode="stretch_width",
+            sx={"alignItems": "center", "gap": f"{_ROW_GAP}px"},
             styles=self._row_styles(header=True),
+            stylesheets=self._row_limits(),
         )
-        self._rows = pn.Column(margin=0, sizing_mode="stretch_width")
-        body = pn.Column(
+        self._rows = pn.ui.Column(margin=0, sizing_mode="stretch_width")
+        body = pn.ui.Column(
             header,
             self._rows,
             margin=0,
@@ -201,14 +218,14 @@ class Table(pn.viewable.Viewer):
 
     def _row_styles(self, header: bool = False) -> dict[str, str]:
         return {
-            "gap": f"{_ROW_GAP}px",
             "padding": f"{14 if header else 10}px {_ROW_PAD_X}px",
-            "align-items": "center",
             "border-bottom": "1px solid var(--mui-palette-divider)",
             "width": "100%",
-            "min-width": f"{self._min_width()}px",
             "box-sizing": "border-box",
         }
+
+    def _row_limits(self) -> list[str]:
+        return [host_limits(min_width=self._min_width())]
 
     def set_rows(self, rows: Sequence[tuple[str, Sequence[t.Any]]]):
         """Show *rows*, each a key (its CSS class suffix) and its cells."""
@@ -216,14 +233,16 @@ class Table(pn.viewable.Viewer):
             self._rows[:] = [cell(f'<span class="muted">{esc(self._empty)}</span>', margin=m(4))]
             return
         self._rows[:] = [
-            pn.Row(
+            pn.ui.Row(
                 *(
                     _sized(obj, width)
                     for obj, (_, width) in zip(cells, self._columns, strict=False)
                 ),
                 margin=0,
                 sizing_mode="stretch_width",
+                sx={"alignItems": "center", "gap": f"{_ROW_GAP}px"},
                 styles=self._row_styles(),
+                stylesheets=self._row_limits(),
                 css_classes=["flowdash-admin-row", f"flowdash-admin-row-{_css(key)}"],
             )
             for key, cells in rows

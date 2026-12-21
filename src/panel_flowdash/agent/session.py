@@ -1105,7 +1105,7 @@ class AgentSession:
         AgentDrawer has no slot for a host's notices yet, so this reaches into its layout.
         """
         content = getattr(self.drawer, "_content", None)
-        if not isinstance(content, pn.layout.ListLike):
+        if not isinstance(content, pn.ui.layout.ListLike):
             return
         body = getattr(self.drawer, "_body", None)
         index = next((i for i, obj in enumerate(content.objects) if obj is body), None)

@@ -19,7 +19,7 @@ def _model(**fields):
 
 
 def _tiles(skeleton):
-    grid = next(o for o in skeleton.objects if isinstance(o, pn.FlexBox))
+    grid = next(o for o in skeleton.objects if isinstance(o, pn.ui.FlexBox))
     return [(tile.styles["flex"], tile.height) for tile in grid.objects]
 
 
@@ -43,7 +43,7 @@ def test_a_dashboard_skeleton_has_the_saved_tiles_at_their_saved_sizes():
         ("1 1 calc(50% - 16px)", 320),
     ]
     # The control in the top area has a bar of its own above the tiles.
-    assert isinstance(skeleton.objects[1], pn.Row) and len(skeleton.objects[1]) == 1
+    assert isinstance(skeleton.objects[1], pn.ui.Row) and len(skeleton.objects[1]) == 1
 
 
 def test_a_dashboard_without_a_saved_layout_shows_a_tile_per_item_up_to_four():

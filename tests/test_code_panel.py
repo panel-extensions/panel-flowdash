@@ -799,7 +799,7 @@ class TestSpecTab:
         assert active_tab(editor) == "Data"
         assert inspector.current_width == 0
         inspector.bottom_handle.size = height
-        assert inspector._frame.styles["height"] == f"{height}px"
+        assert inspector._frame.styles["flex"] == f"0 0 {height}px"
         other, _ = make_editor()
         other._split_view._on_stored(editor._split_view.storage.value)
         restored = other._inspector

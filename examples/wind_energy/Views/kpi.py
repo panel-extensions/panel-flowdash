@@ -71,7 +71,7 @@ class app(pn.viewable.Viewer):
     def __panel__(self):
         metric = self.param.metric
         reading = (self.param.turbines, metric, self._unit)
-        return pn.Column(
+        return pn.ui.Column(
             pn.ui.Typography(
                 pn.bind(lambda label, metric: label or METRICS[metric], self.param.label, metric),
                 variant="overline",

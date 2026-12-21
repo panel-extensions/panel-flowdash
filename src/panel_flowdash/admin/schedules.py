@@ -221,13 +221,13 @@ class ScheduleDialog(Viewer):
             margin=0,
         )
         self._threshold = pn.ui.FloatInput(label="Threshold", value=0.0, width=130, margin=0)
-        self._alert_row = pn.Row(
+        self._alert_row = pn.ui.Row(
             self._node,
             self._output,
             self._op,
             self._threshold,
             margin=0,
-            styles={"gap": "8px", "flex-wrap": "wrap"},
+            sx={"gap": "8px", "flexWrap": "wrap"},
             visible=False,
             css_classes=["flowdash-schedule-alert"],
         )
@@ -246,20 +246,20 @@ class ScheduleDialog(Viewer):
         self._kind.param.watch(lambda *_e: self._sync(), "value")
         self._frequency.param.watch(lambda *_e: self._sync(), "value")
         self._dialog = make_dialog(
-            pn.Column(
+            pn.ui.Column(
                 self._report,
                 self._kind,
-                pn.Row(
+                pn.ui.Row(
                     self._frequency,
                     self._weekday,
                     self._day,
                     self._time,
                     self._timezone,
                     margin=0,
-                    styles={"gap": "8px", "flex-wrap": "wrap"},
+                    sx={"gap": "8px", "flexWrap": "wrap"},
                 ),
                 self._alert_row,
-                pn.Row(self._channel, self._attach, margin=0, styles={"gap": "8px"}),
+                pn.ui.Row(self._channel, self._attach, margin=0, sx={"gap": "8px"}),
                 self._subscribers,
                 caption(
                     "People by address, or a user name with its address as Name &lt;address&gt;; "
@@ -269,7 +269,7 @@ class ScheduleDialog(Viewer):
                 self._message,
                 margin=0,
                 sizing_mode="stretch_width",
-                styles={"gap": "16px"},
+                sx={"gap": "16px"},
                 css_classes=["flowdash-schedule-dialog"],
             ),
             title="New schedule",
@@ -442,15 +442,15 @@ class EmailSettingsDialog(Viewer):
         save.on_click(lambda _event: self.save())
         self._stored: SMTPSettings | None = None
         self._dialog = make_dialog(
-            pn.Column(
-                pn.Row(self._host, self._port, self._security, margin=0, styles={"gap": "8px"}),
-                pn.Row(self._username, self._password, margin=0, styles={"gap": "8px"}),
+            pn.ui.Column(
+                pn.ui.Row(self._host, self._port, self._security, margin=0, sx={"gap": "8px"}),
+                pn.ui.Row(self._username, self._password, margin=0, sx={"gap": "8px"}),
                 self._sender,
                 self._base_url,
                 self._message,
                 margin=0,
                 sizing_mode="stretch_width",
-                styles={"gap": "16px"},
+                sx={"gap": "16px"},
                 css_classes=["flowdash-smtp-dialog"],
             ),
             title="Email settings",
@@ -617,12 +617,12 @@ class SchedulesAdmin(Viewer):
         )
         self.dialog = ScheduleDialog(self)
         self.email_dialog = EmailSettingsDialog(self)
-        self._layout = pn.Column(
+        self._layout = pn.ui.Column(
             self._alert,
             toolbar(
                 self._new,
                 self._email,
-                pn.layout.HSpacer(),
+                pn.ui.HSpacer(),
                 self._channels,
                 refresh,
                 margin=(0, 0, 16, 0),

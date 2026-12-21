@@ -51,7 +51,7 @@ def _fallback(turn: AssetTurn, redacted: bool) -> Viewable:
     if turn.summary and not redacted:
         objects.append(text_typography(turn.summary, variant="body2", margin=(0, 0, 8, 0)))
     objects.append(text_alert(NOT_RECORDED, severity="info", margin=0))
-    return pn.Column(
+    return pn.ui.Column(
         *objects, margin=0, sizing_mode="stretch_width", css_classes=["flowdash-provenance"]
     )
 
@@ -96,7 +96,7 @@ def _later(
         )
         button.on_click(lambda _event, turn=turn: on_open(turn))
         objects.append(button)
-    return pn.Column(
+    return pn.ui.Column(
         *objects,
         margin=(12, 0, 0, 0),
         sizing_mode="stretch_width",
@@ -201,7 +201,7 @@ def provenance_line(provenance: Provenance) -> Viewable:
                 sx={"color": "text.secondary"},
             )
         )
-    return pn.Column(
+    return pn.ui.Column(
         *objects,
         margin=(0, 0, 12, 0),
         sizing_mode="stretch_width",

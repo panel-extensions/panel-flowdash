@@ -16,7 +16,7 @@ from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, CompiledJSComponen
 from panel_flowdash.ui.node_card import NodeCard
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.tile_layout import GRID_COLUMNS, layout_summary
-from panel_flowdash.ui.tokens import m
+from panel_flowdash.ui.tokens import aligned_children, m
 
 # The bar's horizontal padding, which container queries on it do not count.
 _BAR_PADDING = 12
@@ -320,24 +320,24 @@ class StatusBar(Viewer):
         self.collapse_toggle.param.watch(lambda _e: self.sync_collapse_toggle(), "value")
         self._shortcuts = CanvasShortcuts(active=self.visible, on_key=self._on_shortcut)
         # How the canvas is shown, set apart from the status on its left by a hairline.
-        self.view_controls = pn.Row(
+        self.view_controls = pn.ui.Row(
             self.preview_toggle,
             self.collapse_toggle,
             self.minimap_toggle,
             self.zoom,
             margin=(0, 0, 0, 4),
+            sx={"gap": "2px"},
             styles={
                 "flex": "none",
-                "gap": "2px",
                 "padding-left": "8px",
                 "border-left": "1px solid var(--mui-palette-divider)",
             },
         )
-        self._bar = pn.FlexBox(
+        self._bar = pn.ui.FlexBox(
             self.grid_label,
             self.issues_button,
             self.counts,
-            pn.layout.HSpacer(),
+            pn.ui.HSpacer(),
             self.keys,
             self.view_controls,
             self._shortcuts,
@@ -348,6 +348,7 @@ class StatusBar(Viewer):
             height=32,
             visible=self.param.visible,
             css_classes=["fd-status-bar"],
+            sx=aligned_children(),
             styles={
                 "padding": f"0 {_BAR_PADDING}px",
                 "overflow": "hidden",

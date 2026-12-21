@@ -35,9 +35,9 @@ class app(pn.viewable.Viewer):
                 self.state = states[0]
 
     def __panel__(self):
-        return pn.Column(
+        return pn.ui.Column(
             pn.ui.Select.from_param(self.param.state, label="State"),
-            pn.pane.Markdown(
+            pn.ui.Markdown(
                 pn.rx("**{n}** turbines in {s}").format(
                     n=pn.rx(self.filtered).rx.pipe(len),
                     # State names come from the data, so they are shown as text.

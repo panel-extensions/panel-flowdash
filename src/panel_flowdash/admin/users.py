@@ -215,8 +215,8 @@ class UsersAdmin(Viewer):
         )
         self._people.on_action(self._on_person_action)
         self._people.on_edit(self._on_person_edit)
-        self._dialog_slot = pn.Column(margin=0, sizing_mode="stretch_width")
-        self._layout = pn.Column(
+        self._dialog_slot = pn.ui.Column(margin=0, sizing_mode="stretch_width")
+        self._layout = pn.ui.Column(
             self._alert,
             toolbar(
                 self._summary,
@@ -1000,15 +1000,14 @@ class UsersAdmin(Viewer):
         if not self._guard():
             return None
         rows = [
-            pn.Row(
+            pn.ui.Row(
                 text_typography(invite.email, margin=0, sx={"flex": "1 1 auto"}),
                 cell(chip("Admin" if invite.role == users.ADMIN else "Member"), sizing_mode=None),
                 _copy_button(invite_url(invite.id)),
                 margin=0,
                 sizing_mode="stretch_width",
+                sx={"alignItems": "center", "gap": "16px"},
                 styles={
-                    "align-items": "center",
-                    "gap": "16px",
                     "padding": "8px 0",
                     "border-bottom": "1px solid var(--mui-palette-divider)",
                 },
@@ -1137,14 +1136,14 @@ class InviteDialog:
             self.emails,
             self.preview,
             caption("Paste a list: commas, spaces and new lines split it. Matching ignores case."),
-            pn.Row(
-                pn.Column(
+            pn.ui.Row(
+                pn.ui.Column(
                     pn.ui.Typography("Role", variant="body2", margin=0), self.role, margin=0
                 ),
                 self.groups,
                 margin=0,
                 sizing_mode="stretch_width",
-                styles={"gap": "24px", "align-items": "flex-end"},
+                sx={"gap": "24px", "alignItems": "flex-end"},
             ),
             caption(
                 "Members open what's shared with them and ask questions. Admins also open Admin. "

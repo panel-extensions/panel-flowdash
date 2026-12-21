@@ -95,7 +95,7 @@ class app(pn.viewable.Viewer):
         return ctx.chart(spec, title=self.title, caption=self._caption(self.countries))
 
     def __panel__(self):
-        return pn.Column(
+        return pn.ui.Column(
             heading(self.param.title, pn.bind(self._caption, self.param.countries)),
             vega(
                 pn.bind(self._spec, self.param.countries, self.param.share),

@@ -234,7 +234,7 @@ An empty sequence clears the linked selections.
 
 ## Give a component a selection output
 
-`link_selection` follows a `pn.pane.Vega` or a HoloViews stream and writes
+`link_selection` follows a `pn.ui.Vega` or a HoloViews stream and writes
 the selection to a parameter of the component, stamped with its node id:
 
 ```python
@@ -260,7 +260,7 @@ class BrushChart(Viewer):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self._pane = pn.pane.Vega(self._spec())
+        self._pane = pn.ui.Vega(self._spec())
         self._link = link_selection(self, self._pane)
 
     def _spec(self):

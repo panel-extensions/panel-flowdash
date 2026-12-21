@@ -32,9 +32,9 @@ class app(pn.viewable.Viewer):
         return self.countries[self.countries["iso_code"] == self.country].reset_index(drop=True)
 
     def __panel__(self):
-        return pn.Column(
+        return pn.ui.Column(
             heading("Pick country"),
-            pn.pane.Markdown(
+            pn.ui.Markdown(
                 pn.bind(
                     lambda df, country: (
                         "Waiting for countries"

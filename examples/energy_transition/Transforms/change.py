@@ -73,9 +73,9 @@ class app(pn.viewable.Viewer):
         )
 
     def __panel__(self):
-        return pn.Column(
+        return pn.ui.Column(
             heading("Change between years"),
-            pn.pane.Markdown(
+            pn.ui.Markdown(
                 pn.bind(
                     lambda df, year, metric, base: (
                         "Waiting for countries"

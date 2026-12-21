@@ -70,7 +70,7 @@ class app(pn.viewable.Viewer):
         return f"**{len(projects):,}** projects, **{projects['capacity_mw'].sum():,.0f} MW**"
 
     def __panel__(self):
-        return pn.Column(
+        return pn.ui.Column(
             pn.ui.Typography("Projects", variant="subtitle2", margin=(4, 10, 0, 10)),
-            pn.pane.Markdown(pn.bind(self._summary, self.param.turbines), margin=(0, 10)),
+            pn.ui.Markdown(pn.bind(self._summary, self.param.turbines), margin=(0, 10)),
         )

@@ -594,7 +594,7 @@ class TestFailureOverlay:
             failures,
             lambda failed: FailureMessage(sources=["Quality Gate"], details="ValueError: too few"),
         )
-        (scrim,) = [c for c in overlay.select(pn.Column) if "flowdash-failure" in c.css_classes]
+        (scrim,) = [c for c in overlay.select(pn.ui.Column) if "flowdash-failure" in c.css_classes]
         assert not scrim.visible
 
         failures.failed = {"filtered": object()}
@@ -745,7 +745,7 @@ class TestRestricted:
             failures,
             lambda failed: described.append(failed) or FailureMessage(["Secret metric"], "boom"),
         )
-        (scrim,) = [c for c in overlay.select(pn.Column) if "flowdash-failure" in c.css_classes]
+        (scrim,) = [c for c in overlay.select(pn.ui.Column) if "flowdash-failure" in c.css_classes]
 
         assert scrim.visible
         assert "flowdash-restricted" in scrim.css_classes
@@ -764,7 +764,7 @@ class TestRestricted:
         failures.failed = {}
         failures.failed = self._failure(ValueError("boom")).failed
 
-        (scrim,) = [c for c in overlay.select(pn.Column) if "flowdash-failure" in c.css_classes]
+        (scrim,) = [c for c in overlay.select(pn.ui.Column) if "flowdash-failure" in c.css_classes]
         assert "flowdash-restricted" not in scrim.css_classes
         assert "This tile could not update" in _texts(scrim)
         assert overlay.details_toggle.visible

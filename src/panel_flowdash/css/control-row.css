@@ -1,10 +1,19 @@
-:host(.fd-control-row), :host(.fd-report-control) {
+:host(.fd-control-row), :host(.fd-report-control), :host(.fd-control-full) {
+  align-self: flex-end !important;
+}
+:host(.fd-control-row) .MuiBox-root, :host(.fd-report-control) .MuiBox-root {
   min-height: 50px;
   justify-content: center;
 }
 
 @media (max-width: 599.95px) {
+  .column { width: 100% !important; }
   :host(.fd-control-row), :host(.fd-control-full) {
     width: calc(100% - var(--fd-control-sides, 0px)) !important;
+  }
+  /* A Material layout sets its fixed width as flex-basis and min-width too. */
+  :host(.fd-control-full) {
+    flex: 0 0 auto !important;
+    min-width: 0 !important;
   }
 }

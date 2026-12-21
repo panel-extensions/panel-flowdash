@@ -410,7 +410,7 @@ class TransformEditor(Viewer):
         self._watched: tuple[param.Parameterized, t.Any] | None = None
         self._shown = False
         self._stale = False
-        self._body = pn.Column(sizing_mode="stretch_width", margin=0)
+        self._body = pn.ui.Column(sizing_mode="stretch_width", margin=0)
 
     @property
     def _key(self) -> tuple[str, str, str, str] | None:
@@ -614,7 +614,7 @@ class TransformEditor(Viewer):
             sx={**notice_sx("error"), "p": px(3)},
         )
 
-    def _badge(self, index: int, error: bool) -> pn.pane.HTML:
+    def _badge(self, index: int, error: bool) -> pn.ui.HTML:
         css = "fd-step-badge fd-error" if error else "fd-step-badge"
         return AssetHTML(
             f'<div class="{css}">{index + 1}</div>',
@@ -644,7 +644,7 @@ class TransformEditor(Viewer):
             return widget
 
         last = len(self._steps) - 1
-        header = pn.Row(
+        header = pn.ui.Row(
             self._badge(index, check.error is not None),
             title,
             button("arrow_upward", "Move step up", lambda: self._move(index, -1), index == 0),

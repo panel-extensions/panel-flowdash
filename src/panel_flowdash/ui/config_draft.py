@@ -85,7 +85,7 @@ class ConfigDraft:
         self._checking = 0
         self._syncing = False
         self._applying = False
-        self.alert = pn.Column(margin=0, sizing_mode="stretch_width")
+        self.alert = pn.ui.Column(margin=0, sizing_mode="stretch_width")
         self.on_result: t.Callable[[CheckResult, dict[str, t.Any]], None] | None = None
         self.state: param.Parameterized | None = None
         self._wiring = self._current_wiring()

@@ -402,7 +402,7 @@ class ExploreFeed(Viewer):
             sx={"color": "text.secondary", "textAlign": "center"},
             css_classes=["explore-empty"],
         )
-        self._layout = pn.Column(
+        self._layout = pn.ui.Column(
             sizing_mode="stretch_both",
             margin=0,
             min_width=0,
@@ -454,13 +454,13 @@ class ExploreFeed(Viewer):
         self._on_inspector_open = self._on_inspector_close = None
         self.outline = ChatOutline(on_pick=self._show_answer)
         self.scope_chip = ScopeChip(on_change=self._set_scope)
-        self._chat_column = pn.Column(
+        self._chat_column = pn.ui.Column(
             margin=0, sizing_mode="stretch_both", css_classes=["fd-chat-column"]
         )
-        self._chat_row = pn.Row(
+        self._chat_row = pn.ui.Row(
             self._chat_column, self.outline, margin=0, sizing_mode="stretch_both"
         )
-        self._trace_body = pn.Column(margin=0, sizing_mode="stretch_width")
+        self._trace_body = pn.ui.Column(margin=0, sizing_mode="stretch_width")
         self._trace = make_dialog(
             self._trace_body,
             title="The trace of this answer",
@@ -1409,7 +1409,7 @@ class ExploreFeed(Viewer):
             return self._render_answer(value["exploration"], value.get("node"))
         instance_id = value.get("node")
         note = self._card_note(instance_id, lambda: self._note(instance_id))
-        return pn.Column(note, self._output(instance_id), sizing_mode="stretch_width", margin=0)
+        return pn.ui.Column(note, self._output(instance_id), sizing_mode="stretch_width", margin=0)
 
     def _render_answer(self, run_id: str, node: str | None) -> Viewable:
         """Render an answer of the exploration live as its card."""
@@ -1423,7 +1423,7 @@ class ExploreFeed(Viewer):
             f"explore:{run_id}:{node}", lambda: self._answer_note(exploration, run_id, node)
         )
         card = self._answer_card(exploration, run_id, node)
-        return pn.Column(note, card, sizing_mode="stretch_width", margin=0)
+        return pn.ui.Column(note, card, sizing_mode="stretch_width", margin=0)
 
     def answer_card(self, run_id: str, node: str) -> AnswerCard | None:
         """Return the card shown for the answer *node* of run *run_id*, e.g. to show its SQL tab."""
@@ -1851,7 +1851,7 @@ class ExploreFeed(Viewer):
                     sx={"bgcolor": "transparent", "color": "text.primary"},
                 ),
                 self._dock_title,
-                pn.layout.HSpacer(),
+                pn.ui.HSpacer(),
                 close,
                 margin=0,
                 sizing_mode="stretch_width",
@@ -1903,7 +1903,7 @@ class ExploreFeed(Viewer):
 
     def _render_history(self, turn_ids: list[str], nodes: list[str]) -> Viewable:
         """Render the dashboard's turns from outside Explore, collapsed until shown."""
-        body = pn.Column(sizing_mode="stretch_width", margin=0, visible=False)
+        body = pn.ui.Column(sizing_mode="stretch_width", margin=0, visible=False)
         button = pn.ui.Button(
             label="Show earlier requests and edits",
             icon="expand_more",
@@ -1951,13 +1951,13 @@ class ExploreFeed(Viewer):
                 body.objects = build()
 
         button.on_click(toggle)
-        return pn.Column(button, body, sizing_mode="stretch_width", margin=(4, 0))
+        return pn.ui.Column(button, body, sizing_mode="stretch_width", margin=(4, 0))
 
     def _render_earlier(self, nodes: list[str], editor: FlowDash | None = None) -> Viewable:
         names = self._shown_names(editor)
         rows = []
         for instance_id in nodes:
-            body = pn.Column(sizing_mode="stretch_width", margin=0, visible=False)
+            body = pn.ui.Column(sizing_mode="stretch_width", margin=0, visible=False)
             button = pn.ui.Button(
                 label=names.get(instance_id, instance_id),
                 icon="expand_more",
@@ -1975,8 +1975,8 @@ class ExploreFeed(Viewer):
                     body.objects = [self._output(instance_id, editor)]
 
             button.on_click(toggle)
-            rows.append(pn.Column(button, body, sizing_mode="stretch_width", margin=0))
-        return pn.Column(*rows, sizing_mode="stretch_width", margin=(4, 0))
+            rows.append(pn.ui.Column(button, body, sizing_mode="stretch_width", margin=0))
+        return pn.ui.Column(*rows, sizing_mode="stretch_width", margin=(4, 0))
 
     def _output(
         self, instance_id: str | None, editor: FlowDash | None = None, key: str | None = None
@@ -1993,7 +1993,7 @@ class ExploreFeed(Viewer):
             (i for i, item in enumerate(items) if item["instance_id"] == instance_id), None
         )
         if index is None:
-            return pn.Spacer(height=0)
+            return pn.ui.Spacer(height=0)
         item = items[index]
         placeholder = item.get("placeholder")
         if not dashboard and placeholder is not None and not placeholder.private:
@@ -2017,11 +2017,11 @@ class ExploreFeed(Viewer):
             return self._caption("This output has nothing to show yet.")
         if editor._node_role(item["component_id"]) == "widget":
             # A control takes the height of its widgets.
-            return pn.Column(view, sizing_mode="stretch_width", margin=(4, 8))
+            return pn.ui.Column(view, sizing_mode="stretch_width", margin=(4, 8))
         size = (spec.default_size if spec is not None else None) or {}
         entry = tile_layout.tile_entry(editor, instance_id).get("height") if dashboard else None
         height = max(int(entry or 0), int(size.get("height") or 0), CARD_HEIGHT)
-        return pn.Column(view, height=height, sizing_mode="stretch_width", margin=(4, 8))
+        return pn.ui.Column(view, height=height, sizing_mode="stretch_width", margin=(4, 8))
 
     def _docked_note(self, instance_id: str) -> dict[str, t.Any]:
         """Say where a docked card's view is: on the dashboard beside it, or away from the report beside it."""
@@ -2082,7 +2082,7 @@ class ExploreFeed(Viewer):
 
         key = key or instance_id
         state = (editor or self.editor)._dataflow_graph.get_state(instance_id)
-        body = pn.Column(sizing_mode="stretch_width", margin=(0, 4))
+        body = pn.ui.Column(sizing_mode="stretch_width", margin=(0, 4))
 
         def update(*_):
             value = getattr(state, port, None)

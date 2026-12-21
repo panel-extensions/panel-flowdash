@@ -68,9 +68,9 @@ class app(pn.viewable.Viewer):
         return totals(self.countries)
 
     def __panel__(self):
-        return pn.Column(
+        return pn.ui.Column(
             heading("Totals per year"),
-            pn.pane.Markdown(
+            pn.ui.Markdown(
                 pn.bind(
                     lambda df: (
                         "Waiting for countries"

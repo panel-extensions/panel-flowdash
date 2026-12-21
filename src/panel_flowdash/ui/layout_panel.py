@@ -21,7 +21,7 @@ from panel_flowdash.ui.tile_bands import (
     base_band,
 )
 from panel_flowdash.ui.tile_layout import GRID, move_buttons, off_grid, update_tile
-from panel_flowdash.ui.tokens import SURFACE_CARD, m
+from panel_flowdash.ui.tokens import SURFACE_CARD, aligned_children, m
 
 if t.TYPE_CHECKING:
     from panel.viewable import Viewable
@@ -101,11 +101,11 @@ class LayoutPanel(Viewer):
             description="Preview the dashboard at the pane's width",
             sx={"textTransform": "none", "gap": "4px", "py": "2px", "px": 1},
         )
-        self.split_bar = pn.Row(
+        self.split_bar = pn.ui.Row(
             _caption(
                 "Pane width", margin=0, align="center", visible=self.split_preview.param.value
             ),
-            pn.HSpacer(),
+            pn.ui.HSpacer(),
             self.split_preview,
             sizing_mode="stretch_width",
             margin=(4, 8),
@@ -119,11 +119,12 @@ class LayoutPanel(Viewer):
             sx={"textTransform": "none"},
         )
         self.scale = LayoutScale(margin=0, height=20, css_classes=["fd-layout-scale"])
-        self.arrange_section = pn.FlexBox(
+        self.arrange_section = pn.ui.FlexBox(
             self.band_summary,
             self.scale,
             self.reset_band_button,
             align_items="center",
+            sx=aligned_children(),
             gap="8px",
             justify_content="center",
             margin=0,
@@ -133,8 +134,8 @@ class LayoutPanel(Viewer):
         )
         self.band_select.param.watch(self._on_band_selected, "value")
         self.reset_band_button.on_click(self._on_reset_band)
-        self._off_grid = pn.Column(margin=0, sizing_mode="stretch_width")
-        self.off_grid_section = pn.Column(
+        self._off_grid = pn.ui.Column(margin=0, sizing_mode="stretch_width")
+        self.off_grid_section = pn.ui.Column(
             _heading("Not on the dashboard"),
             self._off_grid,
             margin=0,
@@ -242,7 +243,7 @@ class LayoutPanel(Viewer):
         )
         objects: list[Viewable] = [
             icon,
-            pn.Column(
+            pn.ui.Column(
                 text_typography(entry.title, variant="body2", margin=0),
                 _caption(entry.reason, margin=0),
                 margin=0,
@@ -267,7 +268,7 @@ class LayoutPanel(Viewer):
             )
             objects += move_buttons(self.editor, item, areas=[GRID], margin=0)
         return pn.ui.Paper(
-            pn.Row(*objects, margin=0, sizing_mode="stretch_width", align="center"),
+            pn.ui.Row(*objects, margin=0, sizing_mode="stretch_width", align="center"),
             variant="outlined",
             margin=(0, 0, 8, 0),
             sizing_mode="stretch_width",
@@ -285,6 +286,6 @@ class LayoutPanel(Viewer):
 
     def __panel__(self):
         """Show the components off the grid in the phone's Layout sheet."""
-        return pn.Column(
+        return pn.ui.Column(
             self.off_grid_section, margin=(0, 16, 16, 16), sizing_mode="stretch_width"
         )

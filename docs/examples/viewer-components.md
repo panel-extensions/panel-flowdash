@@ -29,7 +29,7 @@ class app(pn.viewable.Viewer):
         return self.ticker
 
     def __panel__(self):
-        return pn.widgets.Select.from_param(self.param.ticker)
+        return pn.ui.Select.from_param(self.param.ticker)
 ```
 
 **Ports discovered:**
@@ -51,7 +51,7 @@ class app(pn.viewable.Viewer):
     ticker = param.String(default="")
 
     def __panel__(self):
-        return pn.pane.Markdown(
+        return pn.ui.Markdown(
             pn.rx("## {ticker}\n\nPrice: $---").format(ticker=self.param.ticker)
         )
 ```

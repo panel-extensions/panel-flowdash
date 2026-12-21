@@ -21,7 +21,7 @@ from panel_flowdash.projection import Projection
 from panel_flowdash.queryable import NarwhalsQueryable, Predicate, _unwrap_scalar, queryable_frame
 from panel_flowdash.selection import Selection, from_geometry
 from panel_flowdash.ui.text import text_typography
-from panel_flowdash.ui.tokens import m
+from panel_flowdash.ui.tokens import aligned_children, m
 
 try:
     import datashader_rs as ds
@@ -657,7 +657,7 @@ class PointMap:
         )
         self.pane.on_layer_msg("points", self._message)
         self.pane.on_click(self._click)
-        header = [pn.ui.FlexBox(*controls, align_items="center", margin=0)]
+        header = [pn.ui.FlexBox(*controls, align_items="center", sx=aligned_children(), margin=0)]
         if self.projected:
             header.append(text_typography(projection.note, variant="caption", margin=m(1, 3)))
         if not self.data.cartesian:

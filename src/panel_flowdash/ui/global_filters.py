@@ -1046,7 +1046,7 @@ class FilterBar(Viewer):
 
     def __init__(self, **params):
         super().__init__(**params)
-        self._widgets: dict[str, tuple[t.Any, pn.Column]] = {}
+        self._widgets: dict[str, tuple[t.Any, pn.ui.Column]] = {}
         self._syncing = False
         self._pending = False
         self._chips: dict[tuple[str, str], pn.ui.Chip] = {}
@@ -1064,7 +1064,7 @@ class FilterBar(Viewer):
         )
         self._add.on_click(self._on_add)
         # Its widgets are laid out in the row of controls the bar is shown in.
-        self._row = pn.FlexBox(
+        self._row = pn.ui.FlexBox(
             margin=0,
             css_classes=["fd-filter-bar"],
             stylesheets=[stylesheet("controls-inline")],
@@ -1144,7 +1144,7 @@ class FilterBar(Viewer):
                     stylesheets=[stylesheet("filter-remove")],
                 )
                 remove.on_click(lambda _event, c=column: self._remove(c))
-                wrapper = pn.Column(
+                wrapper = pn.ui.Column(
                     widget,
                     remove,
                     margin=0,

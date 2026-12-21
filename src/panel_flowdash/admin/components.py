@@ -43,6 +43,7 @@ from panel_flowdash.ui.gallery import (
 from panel_flowdash.ui.multi_choice import ChipsMultiChoice
 from panel_flowdash.ui.palette import editor_presets
 from panel_flowdash.ui.text import escape_markdown, text_typography
+from panel_flowdash.ui.tokens import host_limits
 from panel_flowdash.value_text import error_text
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
 
@@ -192,7 +193,7 @@ class ComponentsSettings(Viewer):
         self._table.on_action(lambda cid, _action: self.open_component(cid))
         self._table.param.watch(lambda event: setattr(self, "query", event.new), "search")
         self._build_drawer()
-        self._layout = pn.Column(
+        self._layout = pn.ui.Column(
             self._alert,
             self._table,
             self._drawer,
@@ -530,23 +531,22 @@ class ComponentsSettings(Viewer):
         overline = lambda text: text_typography(
             text, variant="overline", sx=_OVERLINE_SX, margin=(12, 0, 0, 0)
         )
-        head = pn.Row(
+        head = pn.ui.Row(
             self._drawer_icon,
-            pn.Column(
+            pn.ui.Column(
                 self._drawer_title, self._drawer_subtitle, margin=0, sizing_mode="stretch_width"
             ),
             close,
             margin=0,
             sizing_mode="stretch_width",
+            sx={"alignItems": "flex-start", "gap": "8px"},
             styles={
-                "align-items": "flex-start",
-                "gap": "8px",
                 "padding": "24px 24px 12px 24px",
                 "box-sizing": "border-box",
                 "flex": "0 0 auto",
             },
         )
-        fields = pn.Column(
+        fields = pn.ui.Column(
             self._drawer_alert,
             self._details,
             overline("Presets in the component list"),
@@ -558,41 +558,36 @@ class ComponentsSettings(Viewer):
             self._approval_note,
             margin=0,
             sizing_mode="stretch_width",
+            sx={"gap": "12px"},
             styles={
-                "gap": "12px",
                 "padding": "4px 24px 24px 24px",
                 "overflow-y": "auto",
                 "flex": "1 1 auto",
-                "min-height": "0",
                 "box-sizing": "border-box",
             },
+            stylesheets=[host_limits(min_height="0")],
         )
-        foot = pn.Row(
+        foot = pn.ui.Row(
             open_list,
-            pn.layout.HSpacer(),
+            pn.ui.HSpacer(),
             done,
             margin=0,
             sizing_mode="stretch_width",
+            sx={"gap": "8px"},
             styles={
-                "gap": "8px",
                 "border-top": "1px solid var(--mui-palette-divider)",
                 "padding": "16px 24px",
                 "box-sizing": "border-box",
                 "flex": "0 0 auto",
             },
         )
-        body = pn.Column(
+        body = pn.ui.Column(
             head,
             fields,
             foot,
             margin=0,
             sizing_mode="stretch_width",
-            styles={
-                "height": "100vh",
-                "display": "flex",
-                "flex-direction": "column",
-                "box-sizing": "border-box",
-            },
+            styles={"height": "100vh", "box-sizing": "border-box"},
             css_classes=["flowdash-admin-component-drawer"],
         )
         self._drawer = pn.ui.Drawer(

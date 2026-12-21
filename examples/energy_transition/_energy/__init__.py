@@ -148,8 +148,8 @@ def full_spec(spec, width="container", height="container"):
     }
 
 
-class Vega(pn.pane.Vega):
-    """``pn.pane.Vega`` that clears point selections to ``[]`` when the spec changes.
+class Vega(pn.ui.Vega):
+    """``pn.ui.Vega`` that clears point selections to ``[]`` when the spec changes.
 
     When a new spec declares the same selections as the old one, Panel 1.11
     (``panel/pane/vega.py``, ``Vega._update_selections``) keeps the Selection
@@ -159,7 +159,7 @@ class Vega(pn.pane.Vega):
     list`` whenever its data changes. Interval selections are ``param.Dict``
     and take None. This override resets point selections to ``[]`` and leaves
     the rest to Panel. It relies on Panel's private ``_update_selections`` and
-    ``_selections``; drop it, and use ``pn.pane.Vega``, once the Panel floor
+    ``_selections``; drop it, and use ``pn.ui.Vega``, once the Panel floor
     resets point selections to ``[]`` instead of None.
     """
 
@@ -206,7 +206,7 @@ def heading(text, caption=None):
         parts.append(
             pn.ui.Typography(caption, variant="caption", sx={"color": "text.secondary"}, margin=0)
         )
-    return pn.Column(
+    return pn.ui.Column(
         *parts,
         margin=0,
         sizing_mode="stretch_width",

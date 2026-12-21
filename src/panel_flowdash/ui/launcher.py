@@ -34,7 +34,7 @@ from panel_flowdash.ui.compiled import AssetHTML, AssetSheet, stylesheet
 from panel_flowdash.ui.dialogs import make_dialog
 from panel_flowdash.ui.settings_dialog import entries_from_permission
 from panel_flowdash.ui.text import text_typography
-from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, m, page_column
+from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, m, page_column, page_column_limit
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -423,8 +423,8 @@ def thumbnail_html(
     return f'<div class="thumb" aria-hidden="true"><div class="inner">{blocks}</div></div>'
 
 
-def _grid(cards: list) -> pn.Column:
-    return pn.Column(
+def _grid(cards: list) -> pn.ui.Column:
+    return pn.ui.Column(
         *cards, margin=0, sizing_mode="stretch_width", stylesheets=[stylesheet("launcher-grid")]
     )
 
@@ -639,11 +639,11 @@ class Launcher(Viewer):
             close_on_click=True,
             css_classes=["flowdash-import-dialog"],
         )
-        self._layout = pn.Column(
+        self._layout = pn.ui.Column(
             sizing_mode="stretch_width",
             margin=0,
             styles=page_column("wide"),
-            stylesheets=[stylesheet("launcher-layout")],
+            stylesheets=[stylesheet("launcher-layout"), page_column_limit("wide")],
             css_classes=["flowdash-launcher", PAGE_COLUMN_CLASS],
         )
         self.refresh()
@@ -848,7 +848,7 @@ class Launcher(Viewer):
             )
             for entry in entries
         ]
-        return pn.Column(
+        return pn.ui.Column(
             self._section_heading(
                 "Pages",
                 pn.ui.Typography(
@@ -864,12 +864,12 @@ class Launcher(Viewer):
             css_classes=["flowdash-launcher-pages"],
         )
 
-    def _section_heading(self, title: str, aside) -> pn.Row:
-        return pn.Row(
+    def _section_heading(self, title: str, aside) -> pn.ui.Row:
+        return pn.ui.Row(
             text_typography(
                 title, variant="h6", margin=0, sx={"fontSize": "1.25rem", "fontWeight": 500}
             ),
-            pn.HSpacer(),
+            pn.ui.HSpacer(),
             aside,
             align="center",
             margin=m(t=7, b=4),

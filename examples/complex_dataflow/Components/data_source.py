@@ -39,9 +39,9 @@ class app(pn.viewable.Viewer):
         return df
 
     def __panel__(self):
-        return pn.Column(
+        return pn.ui.Column(
             pn.ui.IntInput.from_param(self.param.n_rows, label="Max rows"),
-            pn.pane.Markdown(
+            pn.ui.Markdown(
                 pn.rx("Loading up to **{n_rows}** rows. Active filters: **{n_filters}**").format(
                     n_rows=self.param.n_rows,
                     n_filters=pn.rx(len)(self.param.filters),

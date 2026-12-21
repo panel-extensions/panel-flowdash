@@ -22,7 +22,13 @@ from panel_flowdash.ui.health_popover import HealthPopover
 from panel_flowdash.ui.lineage import lineage_pane, show as show_lineage
 from panel_flowdash.ui.menus import menu_stylesheets
 from panel_flowdash.ui.text import escape_markdown, markdown_pane, text_typography
-from panel_flowdash.ui.tokens import BAR_CONTAINER, BAR_CONTAINER_STYLE, BREAKPOINTS
+from panel_flowdash.ui.tokens import (
+    BAR_CONTAINER,
+    BAR_CONTAINER_STYLE,
+    BREAKPOINTS,
+    aligned_children,
+    host_limits,
+)
 from panel_flowdash.util import close_dialog, confirm, open_dialog
 
 if t.TYPE_CHECKING:
@@ -454,7 +460,7 @@ class DashboardBar(Viewer):
         )
         self._lineage = lineage_pane(margin=(8, 0, 0, 0))
         self.info_popup = pn.ui.Popup(
-            pn.Column(self._about, self._lineage, margin=0, sizing_mode="stretch_width"),
+            pn.ui.Column(self._about, self._lineage, margin=0, sizing_mode="stretch_width"),
             anchor_origin={"horizontal": "left", "vertical": "bottom"},
             transform_origin={"horizontal": "left", "vertical": "top"},
             modal=False,
@@ -470,7 +476,7 @@ class DashboardBar(Viewer):
             },
         )
         # The popup takes the button beside it as its trigger.
-        self.info = pn.Row(
+        self.info = pn.ui.Row(
             self.info_button,
             self.info_popup,
             margin=0,
@@ -687,31 +693,40 @@ class DashboardBar(Viewer):
         )
         self.param.watch(lambda _event: self.sync(), "breakpoint")
 
-        self._lead = pn.FlexBox(
+        self._lead = pn.ui.FlexBox(
             align_items="center",
+            sx=aligned_children(),
             flex_wrap="nowrap",
             gap="8px",
             margin=0,
             sizing_mode=None,
-            styles={"min-width": "0", "flex": "0 1 auto"},
+            styles={"flex": "0 1 auto"},
+            stylesheets=[host_limits(min_width="0")],
             css_classes=["fd-dashboard-lead"],
         )
         # The full layout's line under the title, which wraps so the
         # description can take a line of its own.
-        self._meta = pn.FlexBox(
-            align_items="center", flex_wrap="wrap", gap="2px 12px", margin=0, sizing_mode=None
+        self._meta = pn.ui.FlexBox(
+            align_items="center",
+            sx=aligned_children(),
+            flex_wrap="wrap",
+            gap="2px 12px",
+            margin=0,
+            sizing_mode=None,
         )
-        self._title_block = pn.Column(self.title, self._meta, margin=(0, 8, 0, 0), min_width=0)
-        self._actions = pn.FlexBox(
+        self._title_block = pn.ui.Column(self.title, self._meta, margin=(0, 8, 0, 0), min_width=0)
+        self._actions = pn.ui.FlexBox(
             align_items="center",
             flex_wrap="wrap",
             margin=0,
             sizing_mode=None,
-            styles={"width": "fit-content", "max-width": "100%"},
+            sx=aligned_children(),
+            styles={"width": "fit-content"},
+            stylesheets=[host_limits(max_width="100%")],
             css_classes=["fd-dashboard-actions"],
         )
         # A FlexBox rather than a Paper, so the actions wrap below the title on narrow screens.
-        self._bar = pn.FlexBox(
+        self._bar = pn.ui.FlexBox(
             self._lead,
             self._actions,
             align_items="center",
@@ -726,9 +741,9 @@ class DashboardBar(Viewer):
                 self.param.layout,
             ),
             css_classes=["fd-dashboard-bar"],
+            sx=aligned_children({"gap": "8px 16px"}),
             styles={
                 "padding": "8px 16px",
-                "gap": "8px 16px",
                 "background": "var(--mui-palette-background-paper)",
                 "border-bottom": "1px solid var(--mui-palette-divider)",
                 # Its own row is the top bar its items adapt to, as the header is otherwise.
@@ -1544,7 +1559,7 @@ class DashboardBar(Viewer):
         chooser.param.watch(_on_file, "value")
         open_dialog(
             "Import a file",
-            pn.Column(
+            pn.ui.Column(
                 markdown_pane(
                     "Choose a downloaded dashboard file. You can also drop one onto the canvas."
                 ),

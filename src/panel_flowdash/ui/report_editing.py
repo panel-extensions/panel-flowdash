@@ -21,7 +21,7 @@ from panel.viewable import Viewer
 from panel_flowdash.ui.compiled import AssetSheet, CompiledJSComponent
 from panel_flowdash.ui.menus import menu_stylesheets
 from panel_flowdash.ui.text_editor import TextEditor
-from panel_flowdash.ui.tokens import m
+from panel_flowdash.ui.tokens import aligned_children, m
 
 if t.TYPE_CHECKING:
     from collections.abc import Callable
@@ -237,12 +237,13 @@ class TextBlockEditor(Viewer):
             label="Done", size="small", variant="text", margin=0, css_classes=["fd-text-done"]
         )
         self.done.on_click(lambda _event: self.close())
-        self.toolbar = pn.FlexBox(
+        self.toolbar = pn.ui.FlexBox(
             self.insert_value,
             self.value_popup,
-            pn.Spacer(height=0, margin=0, styles={"flex": "1 1 auto"}),
+            pn.ui.Spacer(height=0, margin=0, styles={"flex": "1 1 auto"}),
             self.done,
             align_items="center",
+            sx=aligned_children(),
             flex_wrap="wrap",
             gap="2px",
             margin=m(b=3),
@@ -254,7 +255,7 @@ class TextBlockEditor(Viewer):
             },
             css_classes=["fd-text-toolbar"],
         )
-        self._layout = pn.Column(
+        self._layout = pn.ui.Column(
             self.toolbar,
             self.editor,
             margin=0,
@@ -436,7 +437,7 @@ class InsertBar(Viewer):
             css_classes=["fd-insert-ask-input"],
         )
         self.question.param.watch(lambda _event: self._ask(), "enter_pressed")
-        self._model_slot = pn.Row(margin=0, visible=False, css_classes=["fd-insert-ask-model"])
+        self._model_slot = pn.ui.Row(margin=0, visible=False, css_classes=["fd-insert-ask-model"])
         ask_cancel = pn.ui.Button(
             label="Cancel",
             size="small",
@@ -460,39 +461,41 @@ class InsertBar(Viewer):
         self.empty = pn.ui.Typography(
             "", variant="body2", margin=(4, 0), sx={"color": "text.secondary"}
         )
-        self._node_panel = pn.Column(
+        self._node_panel = pn.ui.Column(
             self.find, self.node_list, margin=0, sizing_mode="stretch_width", visible=False
         )
-        self._group_panel = pn.Column(
+        self._group_panel = pn.ui.Column(
             self.group_list, margin=0, sizing_mode="stretch_width", visible=False
         )
-        self._ask_panel = pn.Column(
+        self._ask_panel = pn.ui.Column(
             self.question,
-            pn.FlexBox(
+            pn.ui.FlexBox(
                 self._model_slot,
-                pn.Spacer(height=0, margin=0, styles={"flex": "1 1 auto"}),
+                pn.ui.Spacer(height=0, margin=0, styles={"flex": "1 1 auto"}),
                 ask_cancel,
                 ask,
                 flex_wrap="wrap",
                 align_items="center",
+                sx=aligned_children(),
                 gap="8px",
                 margin=0,
                 sizing_mode="stretch_width",
             ),
             margin=0,
             sizing_mode="stretch_width",
-            styles={"gap": "8px"},
+            sx={"gap": "8px"},
             visible=False,
         )
         self._layout = pn.ui.Paper(
-            pn.FlexBox(
+            pn.ui.FlexBox(
                 pn.ui.Typography(
                     "Insert", variant="caption", margin=0, sx={"color": "text.secondary"}
                 ),
                 *kinds,
-                pn.Spacer(height=0, margin=0, styles={"flex": "1 1 auto"}),
+                pn.ui.Spacer(height=0, margin=0, styles={"flex": "1 1 auto"}),
                 close,
                 align_items="center",
+                sx=aligned_children(),
                 flex_wrap="wrap",
                 gap="8px",
                 margin=0,
