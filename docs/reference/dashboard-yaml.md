@@ -16,6 +16,7 @@ older pre-releases of panel-flowdash still load.
 flowdash: 1
 title: State Deep Dive
 settings:
+  refresh_enabled: true
   refresh_period: 0
   capacity_unit: MW
 parameters:
@@ -85,7 +86,7 @@ layout:
 | --- | --- | --- |
 | `flowdash` | yes | The format version, `1`. |
 | `title` | no | The dashboard's title. Loading a file into an existing dashboard keeps that dashboard's title. |
-| `settings` | no | Dashboard-wide settings, keyed by the parameter names of the app's `DashboardSettings` class, e.g. `description`, `refresh_period`, `tile_cards`. |
+| `settings` | no | Dashboard-wide settings, keyed by the parameter names of the app's `DashboardSettings` class, e.g. `description`, `refresh_enabled`, `refresh_period`, `tile_cards`. A dashboard without `refresh_enabled` has it on when its `refresh_period` is above 0. |
 | `parameters` | no | The config fields the dashboard can be run with, a mapping from parameter name to parameter. |
 | `turns` | no | Who changed the dashboard and why, a list, oldest first. |
 | `groups` | no | Nodes framed together on the canvas, a mapping from group name to group. |

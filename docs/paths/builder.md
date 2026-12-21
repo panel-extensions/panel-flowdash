@@ -75,8 +75,8 @@ See [Arranging tiles](../how-to/layout-and-sizing.md#arranging-tiles) and
 
 ## 7. Set how the dashboard behaves
 
-**Settings** in the edit bar holds the description, the refresh period and
-what viewers may do: inspect outputs, which also lets them duplicate and
+**Settings** in the edit bar holds the description, whether viewers may
+refresh the dashboard and how often it refreshes, and what else viewers may do: inspect outputs, which also lets them duplicate and
 download the dashboard, and run model nodes.
 
 See [Dashboard Settings and Refresh](../how-to/dashboard-settings.md#the-settings-dialog).

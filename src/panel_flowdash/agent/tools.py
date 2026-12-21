@@ -1370,6 +1370,9 @@ def arrange_tiles(
 def set_settings(ctx: RunContext[FlowDashDeps], settings: dict[str, t.Any]) -> t.Any:
     """Change some dashboard settings, e.g. {"description": "...", "refresh_period": 60}.
 
+    Viewers get a Refresh button only with {"refresh_enabled": true}; setting
+    a refresh_period above 0 turns it on too.
+
     Args:
         settings: The settings to change and their new values.
     """

@@ -88,7 +88,10 @@ def _described_store():
     """The long-titled dashboard with a description, so the title shares its room with the info button."""
     store, dash = _store()
     model = store.load_asset(resolve_identity().user, dash)
-    model.settings = {"description": "Wind capacity commissioned across Texas."}
+    model.settings = {
+        "description": "Wind capacity commissioned across Texas.",
+        "refresh_enabled": True,
+    }
     store.save_asset(model)
     return store, dash
 

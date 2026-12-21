@@ -6403,7 +6403,7 @@ class FlowDashApp(Viewer):
         saved = editor.dashboard
         if saved is not None:
             # Settings never stored are at their defaults, which `to_model` writes out.
-            defaults = editor.settings_class()
+            defaults = editor._stored_settings(saved.settings, quiet=True)
             stored = {name: getattr(defaults, name) for name in editor._settings_names}
             saved = dataclasses.replace(saved, settings={**stored, **saved.settings})
         titles = {cid: entry.title for cid, entry in self._component_entries.items()}

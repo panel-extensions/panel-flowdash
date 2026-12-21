@@ -82,13 +82,21 @@ class TestDashboardBarSections:
         assert bar._actions.objects == [
             bar.ask_button,
             bar.edit_button,
+            bar.fullscreen_button,
+            bar.overflow,
+            bar.download_button,
+        ]
+        assert bar.lead.objects == [bar.title]
+        editor.settings.refresh_enabled = True
+        assert bar._actions.objects == [
+            bar.ask_button,
+            bar.edit_button,
             bar.refresh_button,
             bar.refresh_period,
             bar.fullscreen_button,
             bar.overflow,
             bar.download_button,
         ]
-        assert bar.lead.objects == [bar.title]
 
     async def test_header_placement_leaves_the_title_to_the_host(self, editor):
         editor.editable = False
@@ -102,6 +110,7 @@ class TestDashboardBarSections:
         assert not bar.actions.visible
 
     async def test_view_section_of_a_read_only_dashboard(self, editor):
+        editor.settings.refresh_enabled = True
         editor.param.update(editable=False, read_only=True)
         bar = editor._dashboard_bar
         assert bar._actions.objects == [
@@ -119,13 +128,15 @@ class TestDashboardBarSections:
         assert actions == [
             "mode:explore",
             "mode:edit",
-            "refresh",
             "fullscreen",
             None,
             "download",
             "download_yaml",
             "settings",
         ]
+        editor.settings.refresh_enabled = True
+        actions = [item["action"] if item else None for item in bar.overflow.items]
+        assert actions[:4] == ["mode:explore", "mode:edit", "refresh", "fullscreen"]
         bar.breakpoint = "lg"
         assert [item["action"] for item in bar.overflow.items] == [
             "download",
@@ -157,7 +168,7 @@ class TestDashboardBarSections:
         bar = editor._dashboard_bar
         bar.breakpoint = "xs"
         actions = [item["action"] if item else None for item in bar.overflow.items]
-        assert actions[2:5] == ["refresh", "comments", "fullscreen"]
+        assert actions[2:4] == ["comments", "fullscreen"]
 
     async def test_no_output_switch_entry_at_any_width(self, editor):
         bar = editor._dashboard_bar
@@ -217,7 +228,6 @@ class TestDashboardBarSections:
         assert bar.overflow in bar._actions.objects
         assert [item["action"] for item in bar.overflow.items] == [
             "mode:explore",
-            "refresh",
             "fullscreen",
         ]
 
@@ -357,9 +367,15 @@ class TestPhoneShareAndAbout:
 
 class TestOverflow:
     async def test_edit_items(self, editor):
-        assert _labels(editor) == ["Download as file", "Download as YAML", "Import a file"]
+        assert _labels(editor) == [
+            "Refresh now",
+            "Download as file",
+            "Download as YAML",
+            "Import a file",
+        ]
         editor.add_component(SELECTOR)
         assert _labels(editor) == [
+            "Refresh now",
             "Download as file",
             "Download as YAML",
             "Import a file",

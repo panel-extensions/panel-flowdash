@@ -397,6 +397,17 @@ class TestUnsavedDialog:
         app._load_dashboard_sync(model.asset_id, edit=True)
         assert app._unsaved_changes() == []
 
+    async def test_legacy_refresh_period_defaults_to_enabled(self, app):
+        model = app.store.create_asset(app._user_id, "Plant")
+        model.settings = {"refresh_period": 300}
+        app.store.save_asset(model)
+        app._load_dashboard_sync(model.asset_id, edit=True)
+        editor = app._editor
+        assert editor.settings.refresh_enabled
+        assert app._unsaved_changes() == []
+        editor.settings.refresh_enabled = False
+        assert app._unsaved_changes() != []
+
     async def test_buttons(self, app):
         view = app._unsaved_view
         assert [view.leave_button.label, view.stay_button.label, view.save_button.label] == [

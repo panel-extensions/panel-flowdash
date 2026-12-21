@@ -3112,6 +3112,9 @@ class DashboardOps:
                 )
             if reason := _check_value(params[key], value):
                 raise OperationError(f"Setting '{key}': {reason}")
+        # A schedule only runs with refresh on, so asking for one turns it on.
+        if settings.get("refresh_period") and "refresh_enabled" not in settings:
+            settings = {**settings, "refresh_enabled": True}
         editor.settings.param.update(**settings)
         return editor._settings_values()
 

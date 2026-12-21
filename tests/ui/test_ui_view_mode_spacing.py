@@ -15,7 +15,7 @@ from panel_flowdash.auth import resolve_identity
 from tests._helpers.agent import scripted
 from tests._helpers.ui.shell import _serve_app
 
-from .util import ask_button, refresh_button
+from .util import ask_button, edit_button
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
@@ -137,7 +137,7 @@ def test_tiles_lose_their_edit_decorations_when_editing_is_done(page, tab):
     wait_until(lambda: apps[0]._editor._tile_grid.selected is not None, page, timeout=10000)
 
     page.get_by_role("button", name="Done").click()
-    refresh_button(page).wait_for()
+    edit_button(page).wait_for()
     page.mouse.move(1, 1)
     state = _settled_state(page)
     assert {"muuri-no-handles", "muuri-no-card"} <= set(state["gridClasses"])
