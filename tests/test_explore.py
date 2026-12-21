@@ -681,9 +681,10 @@ def test_trace_dialog_stays_mounted_outside_chat(editor):
     feed.docked = True
     feed.sync()
     assert feed._trace in feed._layout.objects
+    assert feed._layout.min_width == 0
 
 
-def test_the_feed_keeps_a_clicked_answer_in_view_docked_or_not(editor):
+def test_the_feed_mounts_the_keep_in_view_helper_docked_or_not(editor):
     feed = _feed(editor, _Runner())
     feed.sync()
     assert isinstance(feed._keep_in_view, KeepInView)
@@ -692,4 +693,12 @@ def test_the_feed_keeps_a_clicked_answer_in_view_docked_or_not(editor):
     feed.docked = True
     feed.sync()
     assert feed._keep_in_view in feed._layout.objects
-    assert feed._layout.min_width == 0
+
+
+def test_the_keep_in_view_helper_is_busy_while_a_reply_runs(editor):
+    feed = _feed(editor, _Runner())
+    assert not feed._keep_in_view.busy
+    feed.state.running = True
+    assert feed._keep_in_view.busy
+    feed.state.running = False
+    assert not feed._keep_in_view.busy

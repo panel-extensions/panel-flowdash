@@ -9,6 +9,7 @@ const SETTLE = 120
 // smooth scroll without a scroll event.
 const RETRY = 500
 const GAP = 8
+const OWNER = ".flowdash-explore"
 const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "])
 
 function scroller(path, from) {
@@ -19,6 +20,20 @@ function scroller(path, from) {
     }
   }
   return null
+}
+
+// The height of everything after the chat message holding *unit*, which a
+// click in the unit does not change. A new turn or a streaming reply does.
+function followingHeight(unit) {
+  let node = unit
+  while (node && !(node instanceof Element && node.matches(".chat-message"))) {
+    node = node.parentElement || node.getRootNode()?.host
+  }
+  let total = 0
+  for (let next = node?.nextElementSibling; next; next = next.nextElementSibling) {
+    total += next.getBoundingClientRect().height + 1
+  }
+  return total
 }
 
 function reducedMotion() {
@@ -34,10 +49,13 @@ function reveal(unit, box) {
     return false
   }
   let delta = 0
-  if (rect.top < view.top + GAP || rect.height + 2 * GAP > view.height) {
+  if (rect.height > view.height) {
     delta = rect.top - view.top - GAP
-  } else if (rect.bottom > view.bottom - GAP) {
-    delta = rect.bottom - view.bottom + GAP
+  } else {
+    // A unit that fits gets a gap on the edge it overflows, as far as the
+    // chat has room for one, so the opposite edge stays visible.
+    const gap = Math.min(GAP, (view.height - rect.height) / 2)
+    delta = rect.top < view.top ? rect.top - view.top - gap : rect.bottom - view.bottom + gap
   }
   if (Math.abs(delta) < 1) {
     return false
@@ -47,7 +65,7 @@ function reveal(unit, box) {
   return true
 }
 
-export function render({model}) {
+export function render({model, el}) {
   let active = null
 
   const stop = () => {
@@ -66,19 +84,15 @@ export function render({model}) {
     const unitHeight = () => unit.getBoundingClientRect().height
     let height = unitHeight()
     let changed = false
-    // The chat's and the unit's heights at the last check: when the chat grew
-    // while the unit did not, an answer is streaming in and the chat is the
-    // feed's to scroll.
-    let seen = null
-    const state = {box, timer: null}
+    // When what follows the unit's message changes (a reply streams in, a new
+    // turn starts) the chat is the feed's to scroll.
+    const baseline = followingHeight(unit)
+    const state = {box, unit, timer: null}
     const check = () => {
-      const now = [box.scrollHeight, height]
-      if (!unit.isConnected || !box.isConnected ||
-          (seen && seen[1] === now[1] && Math.abs(seen[0] - now[0]) > 2)) {
+      if (!unit.isConnected || !box.isConnected || Math.abs(followingHeight(unit) - baseline) > 2) {
         stop()
         return
       }
-      seen = now
       if (reveal(unit, box)) {
         clearTimeout(state.timer)
         state.timer = setTimeout(check, RETRY)
@@ -117,12 +131,24 @@ export function render({model}) {
     return state
   }
 
+  // The feed this component sits in, across Panel's shadow roots.
+  const owner = () => {
+    let node = el
+    while (node && !(node instanceof Element && node.matches(OWNER))) {
+      node = node.parentElement || node.getRootNode()?.host
+    }
+    return node
+  }
+
   const onClick = (event) => {
-    // Every feed on the page listens; the first one follows the click.
-    if (event.fdKeepInView) {
+    const path = event.composedPath()
+    if (model.busy) {
       return
     }
-    const path = event.composedPath()
+    const feed = owner()
+    if (!feed || !path.includes(feed)) {
+      return
+    }
     let index = -1
     for (const selector of UNITS) {
       index = path.findIndex((node) => node instanceof Element && node.matches(selector))
@@ -134,24 +160,35 @@ export function render({model}) {
     if (!box) {
       return
     }
-    event.fdKeepInView = true
     stop()
     active = follow(path[index], box)
   }
 
   const onKey = (event) => {
-    if (active && SCROLL_KEYS.has(event.key) && !event.composedPath().some(
+    if (!active) {
+      return
+    }
+    // Tab moves focus, and the browser scrolls to it: that is the reader's.
+    if (event.key === "Tab" || (SCROLL_KEYS.has(event.key) && !event.composedPath().some(
       (node) => node instanceof Element && node.matches("input, textarea, [contenteditable]")
-    )) {
+    ))) {
+      stop()
+    }
+  }
+
+  const onFocus = (event) => {
+    if (active && !event.composedPath().includes(active.unit)) {
       stop()
     }
   }
 
   document.addEventListener("click", onClick, true)
   document.addEventListener("keydown", onKey, true)
+  document.addEventListener("focusin", onFocus, true)
   model.on("remove", () => {
     stop()
     document.removeEventListener("click", onClick, true)
     document.removeEventListener("keydown", onKey, true)
+    document.removeEventListener("focusin", onFocus, true)
   })
 }

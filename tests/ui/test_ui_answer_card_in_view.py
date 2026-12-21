@@ -195,3 +195,90 @@ def test_the_readers_own_scrolling_wins(page):
     expect(first.locator(".pa-answer-card-data")).to_be_visible()
     page.wait_for_timeout(1000)
     assert not _in_view(first)
+
+
+@pytest.mark.parametrize("height", [807, 830, 860])
+def test_a_card_that_nearly_fills_the_chat_has_both_edges_in_view(page, height):
+    _serve_chat(page, height)
+    card = _ask_many(page, 3)
+    _settle(page, card)
+    buttons = card.locator(".pa-answer-card-tabs")
+    for name in ("SQL", "Data", "SQL", "Data"):
+        buttons.get_by_role("button", name=name).click()
+        expect(buttons.get_by_role("button", name=name)).to_have_attribute("aria-pressed", "true")
+        wait_until(lambda: _in_view(card), page)
+        # Longer than the retry interval, so a reveal that undid itself shows.
+        page.wait_for_timeout(1500)
+        assert _in_view(card), card.evaluate(VISIBLE)
+
+
+ACTIVE = """() => {
+  let node = document.activeElement
+  while (node && node.shadowRoot && node.shadowRoot.activeElement) node = node.shadowRoot.activeElement
+  return node
+}"""
+
+
+def test_tabbing_on_after_a_switch_keeps_the_focused_control_in_view(page):
+    _serve_chat(page, 900)
+    _ask_many(page, 3)
+    first = page.locator(".pa-answer-card-inner").first
+    _place(page, first, "end")
+    first.locator(".pa-answer-card-tabs").get_by_role("button", name="Data").click()
+    expect(first.locator(".pa-answer-card-data")).to_be_visible()
+    page.wait_for_timeout(1000)
+    # Past the first card's controls, focus lands on the next answer's.
+    for _ in range(40):
+        page.keyboard.press("Tab")
+        focused = page.evaluate_handle(ACTIVE)
+        if focused.evaluate("(el, card) => !card.contains(el)", first.element_handle()):
+            break
+    page.wait_for_timeout(1500)
+    focused = page.evaluate_handle(ACTIVE)
+    top, bottom, view_top, view_bottom = focused.evaluate(VISIBLE)
+    assert view_top - 1 <= top and bottom <= view_bottom + 1, (top, bottom, view_top, view_bottom)
+
+
+def test_a_click_in_another_chat_on_the_page_is_left_alone(page):
+    _serve_chat(page, 900)
+    _ask_many(page, 1)
+    page.evaluate(
+        """() => {
+          const box = document.createElement("div")
+          box.id = "other-chat"
+          box.style.cssText = "position:fixed;top:0;right:0;width:200px;height:120px;overflow-y:auto;overflow-anchor:none;background:white;z-index:9999"
+          box.innerHTML = '<div class="chat-message"><button id="grow">grow</button><div id="more"></div></div><div style="height:600px"></div>'
+          document.body.appendChild(box)
+          document.getElementById("grow").onclick = () => {
+            document.getElementById("more").style.height = "400px"
+          }
+          box.scrollTop = 300
+        }"""
+    )
+    page.evaluate("document.getElementById('grow').click()")
+    page.wait_for_timeout(1000)
+    assert page.evaluate("document.getElementById('other-chat').scrollTop") == 300
+
+
+def test_a_new_turn_after_a_switch_is_left_to_the_feed(page):
+    _serve_chat(page, 900)
+    _ask_many(page, 2)
+    cards = page.locator(".pa-answer-card-inner")
+    _settle(page, cards.last)
+    explore = page.locator(".flowdash-explore")
+    composer = explore.locator("textarea").first
+    composer.fill("How much new capacity came online each year, third try?")
+    messages = page.locator(".chat-message")
+    before = messages.count()
+    composer.press("Enter")
+    # The reply is under way: the question is in the chat and the answer is not.
+    wait_until(lambda: messages.count() > before and cards.count() == 2, page, timeout=10000)
+    cards.nth(1).locator(".pa-answer-card-tabs").get_by_role("button", name="Data").click(
+        force=True
+    )
+    expect(cards).to_have_count(3, timeout=AGENT_RUN_TIMEOUT)
+    last = cards.last
+    # The feed shows its newest answer and the earlier switch does not pull it back.
+    wait_until(lambda: _in_view(last), page, timeout=10000)
+    page.wait_for_timeout(2000)
+    assert _in_view(last), last.evaluate(VISIBLE)

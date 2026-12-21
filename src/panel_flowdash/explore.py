@@ -226,8 +226,11 @@ class KeepInView(CompiledJSComponent):
     push its title or its actions out of the chat. After such a click the
     browser scrolls the chat as little as needed to show the whole card (or
     message), or its top when it is taller than the chat, unless the reader
-    scrolls first. It renders nothing.
+    scrolls first. While a reply is running the chat is the feed's to scroll,
+    so clicks are left alone. It renders nothing.
     """
+
+    busy = param.Boolean(default=False, doc="Whether a reply is running.")
 
 
 def _card_key(answer: tuple[str, str]) -> str:
@@ -482,6 +485,9 @@ class ExploreFeed(Viewer):
             css_classes=["fd-answer-trace"],
         )
         self._keep_in_view = KeepInView(width=0, height=0, margin=0)
+        self.state.param.watch(
+            lambda event: setattr(self._keep_in_view, "busy", event.new), "running"
+        )
         editor.param.watch(self._on_dashboard, "dashboard")
         editor.param.watch(self._on_surface, "surface")
         if "can_comment" in editor.param:
