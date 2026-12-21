@@ -32,7 +32,6 @@ from panel_flowdash.config_check import CheckResult
 from panel_flowdash.history import ARTIFACT_KIND, artifact_id_for
 from panel_flowdash.home import DataChip, chat_scope
 from panel_flowdash.transforms import parse_transform
-from panel_flowdash.turns import agent_edits
 from panel_flowdash.value_text import error_text
 
 from .camera import CaptureUnavailable, look
@@ -43,13 +42,12 @@ from .ops import (
     _NO_OPEN_DASHBOARD,
     DashboardOps,
     NotApplied,
-    NothingChanged,
     OperationError,
-    OutputUnavailable,
     read_revision,
 )
 from .snapshot import DashboardSnapshot
-from .steps import NOT_APPLIED, NOT_AVAILABLE, REFUSED
+from .steps import NOT_AVAILABLE, REFUSED
+from .tool_calls import guarded, text_of as _text
 from .yaml_format import dashboard_to_dict
 
 if t.TYPE_CHECKING:
@@ -653,94 +651,28 @@ def _open_id(ops: DashboardOps) -> str | None:
     return current.asset_id if current is not None else None
 
 
-def _guarded(
-    func: t.Callable, local_filter: t.Callable[..., t.Any] | str | None = None
-) -> t.Callable:
-    """Turn refusals into messages: a fixable request is retried, a forbidden one is reported.
+def _guarded(func: t.Callable, local_filter: t.Callable[..., t.Any] | str | None = None):
+    """Run dashboard tool *func* by :func:`run_tool_call`, with its lock, listen and pin policy.
 
-    A request asking again cannot fix (:class:`NotApplied`) is reported too, so
-    several refused calls in one step do not use up the tool's retries.
-
-    An output that is not available yet (:class:`OutputUnavailable`) is
-    reported too, since asking again does not help until the dashboard changes.
-
-    Every tool first checks the request's pin, see :class:`FlowDashDeps`. Only
-    ``open_dashboard``, called while the user is still on the pinned
-    dashboard, moves the pin to the dashboard it opens.
-
-    The edits a tool makes count as the agent's, in the turn of its run.
+    Only ``open_dashboard``, called while the user is still on the pinned
+    dashboard, moves the pin to the dashboard it opens. add_filter answers a
+    local filter by *local_filter*, see :func:`dashboard_toolset`.
     """
+    call = guarded(
+        func, lock=func in LOCKED_TOOLS, listen=func in EDIT_TOOLS, repin=func is open_dashboard
+    )
+    if func is not add_filter:
+        return call
 
     @functools.wraps(func)
-    async def wrapper(ctx: RunContext[FlowDashDeps], *args, **kwargs):
-        deps = ctx.deps
-        refusal = deps.check_pin(ctx.run_id)
-        if refusal is not None:
-            return refusal
-        if func in LOCKED_TOOLS:
-            refusal = await deps.wait_to_edit(current_run_id() or ctx.run_id)
-            if refusal is None:
-                # The user may have moved to another dashboard while the request waited.
-                refusal = deps.check_pin(ctx.run_id)
-            if refusal is not None:
-                return refusal
-        # Operations that change more than asked, e.g. Explore copying an earlier answer's
-        # node to edit it, take that back when the call fails and report it when it succeeds.
-        begin, abort = getattr(deps.ops, "begin_call", None), getattr(deps.ops, "abort_call", None)
-        take_notes = getattr(deps.ops, "take_notes", None)
-        if begin is not None:
-            begin()
-        listen = func in EDIT_TOOLS and bool(deps.edit_listeners)
-        before = _snapshot(deps.ops) if listen else None
+    async def routed(ctx: RunContext[FlowDashDeps], *args, **kwargs):
         route = _LOCAL_FILTER.set(local_filter)
         try:
-            with agent_edits(current_run_id() or ctx.run_id, deps.question):
-                try:
-                    result = func(ctx, *args, **kwargs)
-                    if inspect.isawaitable(result):
-                        result = await result
-                except BaseException:
-                    if abort is not None:
-                        abort()
-                    raise
-        except NotApplied as exc:
-            return f"{NOT_APPLIED} {error_text(exc)}"
-        except OperationError as exc:
-            raise ModelRetry(error_text(exc)) from exc
-        except PermissionError as exc:
-            return f"{REFUSED} {error_text(exc)}"
-        except (OutputUnavailable, NothingChanged) as exc:
-            prefix = f"{NOT_AVAILABLE} " if isinstance(exc, OutputUnavailable) else ""
-            return f"{prefix}{error_text(exc)}"
+            return await call(ctx, *args, **kwargs)
         finally:
             _LOCAL_FILTER.reset(route)
-            deps.ops.editor.edit_history.flush()
-        notes = take_notes() if take_notes is not None else None
-        if notes:
-            result = f"{_text(result)} {notes}"
-        if func is open_dashboard:
-            deps.repin()
-        after = _snapshot(deps.ops) if listen else None
-        if after is not None:
-            for listener in list(deps.edit_listeners):
-                try:
-                    listener(before, after)
-                except Exception:
-                    logger.exception("An edit listener failed")
-        return result
 
-    return wrapper
-
-
-def _snapshot(ops: DashboardOps) -> str | None:
-    try:
-        return ops.get_dashboard()
-    except (OperationError, PermissionError):
-        return None
-
-
-def _text(value: t.Any) -> str:
-    return value if isinstance(value, str) else json.dumps(value, default=str, indent=1)
+    return routed
 
 
 # --------------------------------------------------------------------------

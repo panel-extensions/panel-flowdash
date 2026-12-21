@@ -169,6 +169,24 @@ agent = create_agent(
 )
 ```
 
+Tools of your own that read or change the open dashboard should run the way the
+dashboard tools do: refused once the person has switched to another dashboard,
+waiting for another request's edits before they change it, recorded as the agent's
+edits, and with refusals (`PermissionError`, `NotApplied`) reported to the model
+rather than retried. Name them in a `DashboardToolCalls` capability, those that
+change the dashboard as `editing`, or wrap each function with
+`guarded(func, lock=True, listen=True)` before adding it to a toolset:
+
+```python
+from panel_flowdash.agent import DashboardToolCalls
+
+agent = create_agent(
+    "anthropic:<model>",
+    toolsets=[my_data_tools],
+    capabilities=[DashboardToolCalls(["describe_table"], editing=["add_chart"])],
+)
+```
+
 An agent passed as `agent=` runs on its own model, so it leaves out the models of
 `agent_models` and of the project file's `ai` section. To build your own agents on
 those models instead, pass factories. FlowDash calls `agent_factory(model, choice)`

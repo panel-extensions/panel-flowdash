@@ -1371,3 +1371,55 @@ def test_the_grid_config_read_inside_a_grid_hold_is_the_one_the_rebuild_applies(
     applied = editor._grid_config()["responsive_layouts"]["sm"]
     entry = next(e for e in applied if e["instance_id"] == "d1")
     assert {key: entry[key] for key in narrow[0]} == narrow[0]
+
+
+def _extension_follow_up(adapter, factor):
+    """An Explore agent whose own tool sets s2's factor, through FlowDash's tool-call lifecycle."""
+    from pydantic_ai import Agent, FunctionToolset
+
+    from panel_flowdash.agent import DashboardToolCalls, FlowDashDeps, OperationError, guarded
+    from tests._helpers.agent import scripted
+
+    def rescale(ctx, factor: int) -> str:
+        ctx.deps.ops.set_config("s2", {"factor": factor})
+        if factor > 5:
+            raise OperationError("A factor above 5 hides the trend; use at most 5.")
+        return f"Scaled by {factor}."
+
+    toolset = FunctionToolset(max_retries=0)
+    capabilities = []
+    if adapter == "guarded":
+        toolset.add_function(guarded(rescale, lock=True, listen=True), takes_ctx=True)
+    else:
+        toolset.add_function(rescale, takes_ctx=True)
+        capabilities.append(DashboardToolCalls([], editing=["rescale"]))
+    return Agent(
+        scripted(("rescale", {"factor": factor})),
+        deps_type=FlowDashDeps,
+        toolsets=[toolset],
+        capabilities=capabilities,
+    )
+
+
+@pytest.mark.parametrize("adapter", ["guarded", "capability"])
+@pytest.mark.parametrize("factor", [3, 7], ids=["kept", "taken-back"])
+async def test_an_extension_tool_edits_a_copy_and_takes_it_back_when_it_fails(
+    store, monkeypatch, adapter, factor
+):
+    app, _ = _open(store, monkeypatch, explore_agent=_scaled_chain())
+    session = app._agent_session
+    runner = session.explore_runner
+    await runner.run("Scale it")
+    runner.agent = _extension_follow_up(adapter, factor)
+    runner.messages = []
+    await runner.run("Rescale")
+    exploration = session.explorations.exploration()
+    assert _config(exploration, "s2") == {}
+    call = runner.state.tool_calls["call-1"]
+    if factor == 3:
+        assert _config(exploration, "s2_2") == {"factor": 3}
+        assert "Scaled by 3." in str(call.result) and "Use 's2_2'" in str(call.result)
+    else:
+        # The copies the failed call made are gone, and its retry ran out.
+        assert _nodes(exploration.editor) == ["base", "sc", "s2"]
+        assert call.status == "failed"

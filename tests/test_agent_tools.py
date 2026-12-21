@@ -1,5 +1,6 @@
 """The dashboard tools driven by a scripted model: artifacts, approvals and the user's rights."""
 
+import asyncio
 import json
 import os
 import re
@@ -14,7 +15,8 @@ pytest.importorskip("pydantic_ai")
 from panel_agents import RunState
 from panel_agents.adapters.pydantic_ai import AgentRunner
 from panel_agents.artifacts import diff
-from pydantic_ai import Agent
+from pydantic_ai import Agent, FunctionToolset, ModelRetry, ToolReturn
+from pydantic_ai.exceptions import UnexpectedModelBehavior
 from pydantic_ai.messages import (
     ModelResponse,
     ToolCallPart,
@@ -22,8 +24,10 @@ from pydantic_ai.messages import (
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 from pydantic_ai.tools import ToolDefinition
 
-from panel_flowdash.agent import DashboardOps, NotApplied, OperationError
+from panel_flowdash.agent import DashboardOps, NotApplied, OperationError, OutputUnavailable
 from panel_flowdash.agent.live import LiveDashboardOps
+from panel_flowdash.agent.ops import NothingChanged
+from panel_flowdash.agent.tool_calls import DashboardToolCalls, guarded, run_tool_call
 from panel_flowdash.agent.tools import (
     ARTIFACT_KIND,
     FlowDashDeps,
@@ -1025,3 +1029,162 @@ class TestTurns:
 )
 def test_an_edit_wait_is_named_in_seconds_under_a_minute(seconds, text):
     assert _duration(seconds) == text
+
+
+# The lifecycle every call on the open asset goes through, FlowDash's tools and an
+# extension's alike: run_tool_call, and its function and capability adapters.
+ADAPTERS = ["guarded", "capability"]
+
+
+def _extension(adapter, model, read, edit, *, retries=0):
+    """An agent with an extension's *read* and *edit* tool, run by *adapter*."""
+    toolset = FunctionToolset(max_retries=retries)
+    capabilities = []
+    if adapter == "guarded":
+        toolset.add_function(guarded(read), takes_ctx=True, name="read")
+        toolset.add_function(guarded(edit, lock=True, listen=True), takes_ctx=True, name="edit")
+    else:
+        toolset.add_function(read, takes_ctx=True, name="read")
+        toolset.add_function(edit, takes_ctx=True, name="edit")
+        capabilities.append(DashboardToolCalls(["read"], editing=["edit"]))
+    return Agent(model, deps_type=FlowDashDeps, toolsets=[toolset], capabilities=capabilities)
+
+
+def _read(ctx):
+    return "Read."
+
+
+@pytest.mark.parametrize("adapter", ADAPTERS)
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        (NotApplied("The chart stays in the grid."), "Not applied: The chart stays in the grid."),
+        (PermissionError("Only editors may."), "Refused: Only editors may."),
+        (
+            OutputUnavailable("sc", "waiting", "no rows"),
+            "Not available: 'sc' is waiting: no rows",
+        ),
+        (NothingChanged("The title is already Sales."), "The title is already Sales."),
+    ],
+    ids=["not-applied", "refused", "unavailable", "nothing-changed"],
+)
+async def test_refusals_are_results_that_use_no_retries(ops, adapter, error, said):
+    def edit(ctx):
+        raise error
+
+    # Two refused calls in one step and a third in the next, with no retries to spend.
+    model = responses([("edit", {}), ("edit", {})], [("edit", {})])
+    agent = _extension(adapter, model, _read, edit, retries=0)
+    result = await agent.run("Edit", deps=FlowDashDeps(ops))
+    assert result.output.count(said) == 3
+
+
+@pytest.mark.parametrize("adapter", ADAPTERS)
+async def test_a_mistake_is_sent_back_until_the_retries_run_out(ops, adapter):
+    calls = []
+
+    def edit(ctx):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OperationError("No port 'valu'; did you mean 'value'?")
+        return "Edited."
+
+    model = responses([("edit", {})], [("edit", {})])
+    result = await _extension(adapter, model, _read, edit, retries=1).run(
+        "Edit", deps=FlowDashDeps(ops)
+    )
+    assert "did you mean 'value'" in result.output and "Edited." in result.output
+    calls.clear()
+    with pytest.raises(UnexpectedModelBehavior, match="max retries"):
+        await _extension(adapter, model, _read, edit, retries=0).run(
+            "Edit", deps=FlowDashDeps(ops)
+        )
+
+
+@pytest.mark.parametrize("adapter", ADAPTERS)
+async def test_only_editing_calls_wait_to_edit_and_are_heard(ops, adapter, monkeypatch, caplog):
+    deps = FlowDashDeps(ops)
+    waits, heard = [], []
+
+    async def wait_to_edit(run_id=None):
+        waits.append(run_id)
+
+    monkeypatch.setattr(deps, "wait_to_edit", wait_to_edit)
+
+    def broken(before, after):
+        raise RuntimeError("listener bug")
+
+    deps.edit_listeners.extend([broken, lambda before, after: heard.append(after)])
+
+    def edit(ctx):
+        ctx.deps.ops.add_node("T/number", name="n")
+        return "Added n."
+
+    # A read and an edit in one step, then a read alone.
+    model = responses([("read", {}), ("edit", {})], [("read", {})])
+    result = await _extension(adapter, model, _read, edit).run("Add", deps=deps)
+    assert "Added n." in result.output and result.output.count("Read.") == 2
+    assert len(waits) == 1
+    # The failing listener is logged and the next one still hears the edit, once.
+    assert len(heard) == 1 and "n:" in heard[0]
+    assert "An edit listener failed" in caplog.text
+
+
+@pytest.mark.parametrize("ending", ["cancelled", "failed"])
+async def test_a_call_that_does_not_finish_takes_back_what_it_changed(ops, monkeypatch, ending):
+    steps = []
+    ops.begin_call = lambda: steps.append("begin")
+    ops.abort_call = lambda: steps.append("abort")
+    ops.take_notes = lambda: steps.append("notes")
+    monkeypatch.setattr(ops.editor.edit_history, "flush", lambda: steps.append("flush"))
+
+    async def work():
+        raise asyncio.CancelledError if ending == "cancelled" else OperationError("No node x.")
+
+    expected = asyncio.CancelledError if ending == "cancelled" else ModelRetry
+    with pytest.raises(expected):
+        await run_tool_call(FlowDashDeps(ops), work, run_id="r1", lock=True, listen=True)
+    assert steps == ["begin", "abort", "flush"]
+
+
+async def test_notes_keep_the_type_of_a_result(ops):
+    ops.take_notes = lambda: "Copied 's2' as 's2_2'."
+    deps = FlowDashDeps(ops)
+    typed = ToolReturn(return_value="Set factor.", metadata={"artifacts": [1]})
+    result = await run_tool_call(deps, lambda: typed, run_id="r1")
+    assert isinstance(result, ToolReturn) and result.metadata == {"artifacts": [1]}
+    assert result.return_value == "Set factor. Copied 's2' as 's2_2'."
+    result = await run_tool_call(deps, lambda: {"rows": 2}, run_id="r1")
+    assert result.endswith("Copied 's2' as 's2_2'.") and json.loads(result.split(" Copied")[0])
+
+
+async def test_a_pin_that_moves_while_waiting_refuses_the_edit(store, monkeypatch):
+    first = store.create_asset("alice", "First")
+    second = store.create_asset("alice", "Second")
+    app = _app(store, monkeypatch)
+    app._load_dashboard_sync(first.asset_id)
+    deps = FlowDashDeps(LiveDashboardOps(app))
+    deps.start_request()
+
+    async def wait_to_edit(run_id=None):
+        app._load_dashboard_sync(second.asset_id)
+
+    monkeypatch.setattr(deps, "wait_to_edit", wait_to_edit)
+    ran = []
+    result = await run_tool_call(deps, lambda: ran.append(1), run_id="r1", lock=True)
+    assert result.startswith("Refused:") and "switched to another dashboard" in result
+    assert not ran
+
+
+def test_the_capability_takes_no_dashboard_tool():
+    with pytest.raises(ValueError, match="set_config already run"):
+        DashboardToolCalls(["lookup"], editing=["set_config"])
+    with pytest.raises(TypeError):
+        DashboardToolCalls("lookup")
+
+
+def test_the_lifecycle_is_public():
+    import panel_flowdash.agent as agent
+
+    assert agent.DashboardToolCalls is DashboardToolCalls
+    assert agent.guarded is guarded and agent.run_tool_call is run_tool_call
