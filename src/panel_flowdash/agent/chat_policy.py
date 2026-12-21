@@ -621,7 +621,7 @@ class ChatTurns:
         try:
             decision = _sync_result(self.policy.begin(run))
             private = isinstance(decision, PrivateRun) and slot is not None and answering is None
-            if slot is not None and not private:
+            if slot is not None and decision is PUBLIC:
                 slot.param.update(objects=[], visible=False)
             if decision is PUBLIC:
                 runner.deps.public_scope = run.scope
