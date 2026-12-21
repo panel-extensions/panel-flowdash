@@ -119,8 +119,8 @@ def _gutter_between_halves(state):
     Muuri can lay the first row out before it has measured the tiles'
     margins, with the two halves touching, and correct it on a later layout.
     """
-    (_, first_right), (second_left, _) = state["tiles"][:2]
-    return second_left > first_right
+    tiles = state["tiles"]
+    return len(tiles) >= 2 and tiles[1][0] > tiles[0][1]
 
 
 @pytest.mark.parametrize("tab", ["Layout", "Split"])
