@@ -1321,6 +1321,8 @@ class DashboardBar(Viewer):
 
     def _sync_view_meta(self, *_events):
         if self.editor.editable:
+            if _events and _events[0].name == "refresh_period":
+                self._update_view_meta()
             return
         self._update_view_meta()
         self._sync_lead()
@@ -1328,7 +1330,9 @@ class DashboardBar(Viewer):
         self._sync_overflow()
 
     def _on_refresh_enabled(self, _event):
-        if not self.editor.editable:
+        if self.editor.editable:
+            self._update_view_meta()
+        else:
             self.sync()
 
     def stamp_refresh(self):

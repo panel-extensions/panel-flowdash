@@ -426,6 +426,18 @@ class TestRun:
         assert _ids(controller, "Actions")[0] == "action:refresh"
         assert "Refresh" in _shortcut_labels(controller)
 
+    async def test_refresh_description_follows_settings_with_a_dirty_canvas(self, app):
+        _open(app, edit=True, components=[SELECTOR])
+        controller, editor = app._command_palette, app._editor
+        editor.settings.param.update(refresh_enabled=True, refresh_period=300)
+        editor.add_component(SELECTOR)
+        assert editor.dirty
+        assert "auto-refresh every 5 min" in _item(controller, "action:refresh")["description"]
+        editor.settings.refresh_enabled = False
+        assert "auto-refresh" not in _item(controller, "action:refresh")["description"]
+        editor.settings.refresh_enabled = True
+        assert "auto-refresh every 5 min" in _item(controller, "action:refresh")["description"]
+
     async def test_refresh_needs_edit_access_while_editing(self, app):
         """A refused save leaves `editable` on but sets `read_only`."""
         _open(app, edit=True)
