@@ -426,6 +426,21 @@ class TestRun:
         assert _ids(controller, "Actions")[0] == "action:refresh"
         assert "Refresh" in _shortcut_labels(controller)
 
+    async def test_refresh_needs_edit_access_while_editing(self, app):
+        """A refused save leaves `editable` on but sets `read_only`."""
+        _open(app, edit=True)
+        controller, editor = app._command_palette, app._editor
+        refreshed = []
+        editor.param.watch(lambda _event: refreshed.append(1), "refresh")
+        editor.read_only = True
+        assert "action:refresh" not in _ids(controller)
+        assert "Refresh" not in _shortcut_labels(controller)
+        controller.run("shortcut:refresh")
+        assert refreshed == []
+        editor.settings.refresh_enabled = True
+        controller.run("shortcut:refresh")
+        assert refreshed == [1]
+
     async def test_theme(self, app):
         dark = app._page.dark_theme
         app._command_palette.run("action:theme")

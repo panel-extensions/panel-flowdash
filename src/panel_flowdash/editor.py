@@ -1627,7 +1627,8 @@ class FlowDash(Viewer):
     refresh = param.Event(
         doc="""
         Triggered every ``settings.refresh_period`` seconds while a dashboard is
-        shown, and whenever the user clicks the refresh button. Components that
+        shown and ``settings.refresh_enabled`` is on, and whenever the user
+        clicks Refresh (the bar button, or Refresh now in the edit menu). Components that
         show live data subscribe to it, see `current_dashboard`.""",
     )
 
@@ -7229,10 +7230,10 @@ class FlowDash(Viewer):
     def _offers_refresh(self) -> bool:
         """Whether the dashboard on screen offers refreshing it now.
 
-        Always while editing; in view mode only when its settings turn
+        Always while an authorized editor is editing; otherwise only when its settings turn
         ``refresh_enabled`` on.
         """
-        return self.editable or self.shown_settings.refresh_enabled
+        return (self.editable and not self.read_only) or self.shown_settings.refresh_enabled
 
     def _stop_refresh_timer(self):
         if self._refresh_timer is not None:

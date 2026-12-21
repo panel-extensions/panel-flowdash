@@ -107,10 +107,19 @@ class TestRefreshMeta:
 
     async def test_label_names_the_period(self, editor):
         editor.settings.refresh_period = 900
+        editor.settings.refresh_enabled = True
         bar = _view(editor)
         bar.stamp_refresh()
         assert re.fullmatch(r"Refreshed \d\d:\d\d, auto-refresh every 15 min", bar.refresh_text)
         assert bar.refresh_button.description == f"Refresh now. {bar.refresh_text}."
+
+    async def test_label_hides_a_retained_period_while_refresh_is_off(self, editor):
+        editor.settings.refresh_period = 900
+        bar = _view(editor)
+        bar.stamp_refresh()
+        assert re.fullmatch(r"Refreshed \d\d:\d\d", bar.refresh_text)
+        editor.settings.refresh_enabled = True
+        assert bar.refresh_text.endswith("auto-refresh every 15 min")
 
     async def test_label_without_a_period(self, editor):
         bar = _view(editor)
@@ -132,6 +141,8 @@ class TestRefreshMeta:
         assert checked == ["Every 5 min"]
 
     async def test_choosing_a_period_applies_it_without_marking_changes(self, editor):
+        editor.settings.refresh_enabled = True
+        editor.dirty = False
         bar = _view(editor)
         item = next(i for i in bar.refresh_period.items if i["label"] == "Every hour")
         bar._on_period_chosen(item)

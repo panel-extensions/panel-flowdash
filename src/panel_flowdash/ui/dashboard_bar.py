@@ -265,13 +265,14 @@ class DashboardBar(Viewer):
     issues), a chip linking to the report or dashboard made from it (or that it
     was made from), and the view actions: Ask, Edit,
     Refresh (its tooltip says when the dashboard was last refreshed) with the
-    auto-refresh period, the editor's ``toolbar_extra`` items, Full screen and
+    auto-refresh period, both only when the dashboard's ``refresh_enabled``
+    setting is on, the editor's ``toolbar_extra`` items, Full screen and
     an overflow menu (Create report or dashboard from this one, Related,
     Download, Settings). In edit mode it shows the title with
     the save state, the Dataflow/Layout/Split
     tabs (Dataflow/Layout for the report), Ask when the host has an assistant,
-    and the edit actions: Settings, an overflow menu (Download, Import file,
-    Clear canvas), Discard, Save and Done.
+    and the edit actions: Settings, an overflow menu (Refresh now, Download,
+    Import file, Clear canvas), Discard, Save and Done.
 
     ``layout`` arranges these parts. With ``"compact"`` they form one line:
     the description sits behind an info button, and Refresh's tooltip says
@@ -1292,7 +1293,7 @@ class DashboardBar(Viewer):
         settings = self.editor.shown_settings
         period = settings.refresh_period
         text = f"Refreshed {self._refreshed_at}" if self._refreshed_at else ""
-        if text and period:
+        if text and period and settings.refresh_enabled:
             text += f", auto-refresh every {format_period(period)}"
         self.refresh_text = text
         self.refresh_label.object = escape_markdown(text)
