@@ -268,14 +268,13 @@ def test_a_new_turn_after_a_switch_is_left_to_the_feed(page):
     explore = page.locator(".flowdash-explore")
     composer = explore.locator("textarea").first
     composer.fill("How much new capacity came online each year, third try?")
-    messages = page.locator(".chat-message")
-    before = messages.count()
     composer.press("Enter")
-    # The reply is under way: the question is in the chat and the answer is not.
-    wait_until(lambda: messages.count() > before and cards.count() == 2, page, timeout=10000)
-    cards.nth(1).locator(".pa-answer-card-tabs").get_by_role("button", name="Data").click(
-        force=True
-    )
+    # Clicked straight after Enter, before the browser has heard that the reply runs.
+    tabs = cards.nth(1).locator(".pa-answer-card-tabs")
+    data = tabs.get_by_role("button", name="Data")
+    data.scroll_into_view_if_needed()
+    data.click()
+    expect(data).to_have_attribute("aria-pressed", "true")
     expect(cards).to_have_count(3, timeout=AGENT_RUN_TIMEOUT)
     last = cards.last
     # The feed shows its newest answer and the earlier switch does not pull it back.

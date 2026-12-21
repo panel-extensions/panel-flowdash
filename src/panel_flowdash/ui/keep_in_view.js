@@ -22,15 +22,16 @@ function scroller(path, from) {
   return null
 }
 
-// The height of everything after the chat message holding *unit*, which a
-// click in the unit does not change. A new turn or a streaming reply does.
-function followingHeight(unit) {
-  let node = unit
-  while (node && !(node instanceof Element && node.matches(".chat-message"))) {
-    node = node.parentElement || node.getRootNode()?.host
+// The height of everything the chat *box* holds after the item containing
+// *unit*, which a click in the unit does not change. A new turn or a
+// streaming reply does.
+function followingHeight(unit, box) {
+  let item = unit
+  while (item && item.parentElement !== box) {
+    item = item.parentElement || item.getRootNode()?.host
   }
   let total = 0
-  for (let next = node?.nextElementSibling; next; next = next.nextElementSibling) {
+  for (let next = item?.nextElementSibling; next; next = next.nextElementSibling) {
     total += next.getBoundingClientRect().height + 1
   }
   return total
@@ -86,10 +87,10 @@ export function render({model, el}) {
     let changed = false
     // When what follows the unit's message changes (a reply streams in, a new
     // turn starts) the chat is the feed's to scroll.
-    const baseline = followingHeight(unit)
+    const baseline = followingHeight(unit, box)
     const state = {box, unit, timer: null}
     const check = () => {
-      if (!unit.isConnected || !box.isConnected || Math.abs(followingHeight(unit) - baseline) > 2) {
+      if (!unit.isConnected || !box.isConnected || Math.abs(followingHeight(unit, box) - baseline) > 2) {
         stop()
         return
       }
@@ -139,6 +140,12 @@ export function render({model, el}) {
     }
     return node
   }
+
+  model.on("busy", () => {
+    if (model.busy) {
+      stop()
+    }
+  })
 
   const onClick = (event) => {
     const path = event.composedPath()
