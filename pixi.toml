@@ -5,7 +5,8 @@ platforms = ["osx-arm64", "linux-64", "win-64"]
 preview = ["pixi-build"]
 # Name the PyPI packages that the pyviz channel's conda packages provide, so PyPI
 # packages depending on them (panel-agents, panel-reactflow, ...) do not install
-# a second copy from PyPI.
+# a second copy from PyPI. The map replaces the PyPI mapping for the whole channel, so
+# it must list every package taken from pyviz (today panel, panel-material-ui and param).
 conda-pypi-map = { "pyviz" = "pixi-pyviz-map.json" }
 requires-pixi = ">=0.68.1"
 
@@ -44,15 +45,13 @@ panel_flowdash = { path = "." }
 # The compile task; the same pin as in [package.host-dependencies].
 esbuild = "==0.28.1"
 nodejs = "*"
-# The rail needs panel-material-ui 0.18's NavigationRail. They have to come from conda, as
-# conda packages depending on Panel (such as holoviews) would otherwise pull a Panel that
-# pins panel-material-ui below 0.18.
+# The rail needs panel-material-ui 0.18's NavigationRail. Panel and panel-material-ui have
+# to come from conda (the pyviz channel, until conda-forge has 1.12 and 0.18), as conda
+# packages depending on Panel (such as holoviews) would otherwise pull a Panel that pins
+# panel-material-ui below 0.18.
 panel = ">=1.12.0"
-# 0.18.0rc3 has Table, which fd's tables subclass; 0.18.0rc5 drops Table messages for actions
-# and edits a row doesn't offer or has disabled, which fd's admin handlers rely on; 0.18.0rc7
-# adds NestedBreadcrumbs navigation options, live Page helpers, Reveal settled scrolling,
-# RadioBoxGroup card variant, and CommandPalette; 0.18.0rc8 keeps a Feed's scroll position,
-# scopes an inline Drawer and lets layouts keep their height.
+# 0.18 has the Table that fd's tables subclass, including the admin handlers' row and edit
+# messages, plus the NavigationRail, Feed and Page features the UI builds on.
 panel-material-ui = ">=0.18.0"
 
 [tasks]

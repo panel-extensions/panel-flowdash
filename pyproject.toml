@@ -68,18 +68,10 @@ dependencies = [
     # 0.2.0rc0 adds StepList, AnswerCard, Snackbar and panel_agents.oauth; 0.2.0rc1 previews
     # an answer's first 10 rows with a Show more toggle.
     "panel-agents >=0.2.0rc1",
-    # Page.rail and Page.header_color arrived in 0.17.0b3; Dialog actions, the dark mode
-    # primary text tint, the non-modal Popup, button ARIA attributes, Fullscreen and Reveal in 0.17.0rc2;
-    # 0.17.0rc3 keeps a click inside Fullscreen from taking the focus; NavigationRail with menus
-    # and sections, which the rail is built on, and the floating label's reserved room arrived
-    # in 0.18.0rc0; 0.18.0rc2 renders compiled MaterialUIComponents such as Tile; 0.18.0rc3
-    # has Table, which fd's tables subclass, and the native Tabulator theme; 0.18.0rc5 drops
-    # Table messages for actions and edits a row doesn't offer or has disabled, which fd's admin
-    # handlers rely on; 0.18.0rc7 adds NestedBreadcrumbs navigation options (menus, search,
-    # keyboard menubar, href/modified clicks, collapse ladder, compact mode), live
-    # Page.title/favicon/apple_touch_icon/leave_confirmation/breakpoint, Reveal settled
-    # scrolling, RadioBoxGroup variant="card", and CommandPalette; 0.18.0rc8 keeps a Feed's scroll
-    # position, scopes an inline Drawer and lets layouts keep their height.
+    # 0.18 has NavigationRail with menus and sections, which the rail is built on, the
+    # Table that fd's tables subclass (with the admin handlers' row and edit messages), the
+    # native Tabulator theme, compiled MaterialUIComponents such as Tile, Page.rail,
+    # Page.header_color and live Page helpers, Dialog actions, Fullscreen and Reveal.
     "panel-material-ui >=0.18.0",
     # The one text editor of comments, report text and the Markdown and Notes tiles.
     "panel-mde >=0.1.0",
@@ -96,7 +88,9 @@ dependencies = [
     "panel-tiles >=0.8.0",
     # Parameter.metadata, read for output port declarations, arrived in 2.3; 2.5 carries
     # failures along edges (ReactiveError, rx error_mode, bind process_failures), batches
-    # cascading watchers, disposes rx expressions and drops a replaced reference's watchers.
+    # cascading watchers, disposes rx expressions and drops a replaced reference's watchers;
+    # 2.6 reads held values as reference tokens, which the dataflow engine accounts for,
+    # and is what Panel 1.12 requires.
     "param >=2.6.0",
     "pyyaml",
     # Spec text is YAML 1.2, so keys like `on` stay strings, edited with its comments kept.

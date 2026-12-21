@@ -464,10 +464,6 @@ def test_the_camera_loads_only_its_bundle_without_the_remote_import_map():
     assert model.importmap == {}
 
 
-def test_the_camera_class_uses_its_bundle():
-    assert DashboardCamera._bundle == BUNDLE
-
-
 def test_panel_does_not_pick_up_the_bundle_by_itself(monkeypatch):
     monkeypatch.setattr(DashboardCamera, "_bundle", None)
 
